@@ -13,6 +13,11 @@
 //! wait, and when it sends nothing for [`SILENT_AFTER`] while this end reads. Nothing here opens
 //! the pipe or checks its server; that is the transport's half (section 3.3.7), which hands
 //! `serve` a connection it has checked.
+//!
+//! An engine too slow for this task works on a thread of its own and is heard through three calls
+//! of [`Stages`]: `ready` and `pump` bring what it sends between two reads, and `fit`, asked once
+//! a second and after each audio frame, tells whether it still works. An engine whose call hangs
+//! stops the `Pong`s and nothing else, and one that keeps failing ends the connection ([`Unfit`]).
 
 use std::io;
 use std::time::Duration;
@@ -25,6 +30,8 @@ use eileen_contracts::speech::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::time::{Instant, MissedTickBehavior};
+
+use crate::lane::Unfit;
 
 /// A `Ping` goes this often, as the core's does (section 3.3.7).
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(1);
@@ -54,11 +61,12 @@ const WAITING_MAX: usize = 2 * 1024 * 1024;
 
 /// How far past [`WAITING_MAX`] an event may still go. The stages take a frame only while
 /// [`WAITING_MAX`] or less waits, and the events one frame causes are few and at most 256 KiB
-/// each, so the cap PCM fills never splits them: an `EndOfTurn` after a `Partial` still goes.
+/// each, so the cap PCM fills never splits them: an `EndOfTurn` after a `Partial` still goes. A
+/// pump can have any number of them, so it asks [`Replies::has_room`] before each.
 const EVENT_ROOM: usize = 1024 * 1024;
 
 /// Why a connection ended, other than the core closing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum PipeError {
     /// The core sent a frame the codec refused.
     #[error("the core sent a frame the speech pipe refuses: {0}")]
@@ -81,6 +89,14 @@ pub(crate) enum PipeError {
     /// The core closed the connection partway through a frame.
     #[error("the core closed the speech pipe partway through a frame")]
     Cut,
+    /// An engine the process is no use without keeps failing ([`Unfit::Failing`]).
+    #[error("{engine} does not work: {why}")]
+    Failing {
+        /// The engine.
+        engine: &'static str,
+        /// What went wrong.
+        why: String,
+    },
 }
 
 /// Why a reply was not sent. Nothing of it was.
@@ -128,6 +144,8 @@ pub(crate) struct PipeEnd {
     owes_pong: bool,
     /// The reader holds part of a frame.
     mid_frame: bool,
+    /// The engine that hangs, as the stages last said: no `Pong` goes while one does.
+    stuck: Option<&'static str>,
 }
 
 impl PipeEnd {
@@ -136,7 +154,13 @@ impl PipeEnd {
     pub(crate) fn open(token: &SessionToken, out: &mut Vec<u8>) -> Result<Self, FrameError> {
         let hello = SpeechHelloFrame { token: token.clone() };
         Frame::new(FrameBody::Hello(hello)).encode_into(out)?;
-        Ok(Self { reader: FrameReader::for_speech(), heard: 0, owes_pong: false, mid_frame: false })
+        Ok(Self {
+            reader: FrameReader::for_speech(),
+            heard: 0,
+            owes_pong: false,
+            mid_frame: false,
+            stuck: None,
+        })
     }
 
     /// The number every frame this end sends carries: the newest audio frame it has read.
@@ -178,6 +202,26 @@ impl PipeEnd {
         Ok((taken, from_core))
     }
 
+    /// Takes the stages' word on their engines. While one is stuck its `Pong`s are owed and not
+    /// sent, which is how the core learns of it: after five seconds without one it ends the
+    /// process and starts it again. An engine that keeps failing ends the connection instead.
+    fn judge(&mut self, engines: Result<(), Unfit>) -> Result<(), PipeError> {
+        let stuck = match engines {
+            Ok(()) => None,
+            Err(Unfit::Stuck { engine }) => Some(engine),
+            Err(Unfit::Failing { engine, why }) => return Err(PipeError::Failing { engine, why }),
+        };
+        if stuck != self.stuck {
+            if let Some(engine) = stuck {
+                tracing::error!(engine, "a call hangs; no Pong until it is back");
+            } else {
+                tracing::info!("the call that hung is back");
+            }
+        }
+        self.stuck = stuck;
+        Ok(())
+    }
+
     /// Appends one `Pong` when a `Ping` waits for its answer, however many came: a `Pong`
     /// carries nothing of a `Ping`'s. `turn` is the turn open at the newest audio frame, which
     /// tells the core's ring whether that frame is finished with (decision D81).
@@ -186,7 +230,7 @@ impl PipeEnd {
         turn: Option<TurnId>,
         out: &mut Vec<u8>,
     ) -> Result<(), FrameError> {
-        if !self.owes_pong {
+        if !self.owes_pong || self.stuck.is_some() {
             return Ok(());
         }
         let turn = turn.map_or([0; 16], |turn| turn.ulid().to_bytes());
@@ -201,8 +245,9 @@ impl PipeEnd {
     }
 }
 
-/// Where the stages put what they send while they take one frame. Each frame carries the number
-/// of the audio frame it follows, so an `EndOfTurn` tells the core's ring which audio is done.
+/// Where the stages put what they send while they take one frame or are pumped. Each frame carries
+/// the number of the audio frame it follows, so an `EndOfTurn` tells the core's ring which audio
+/// is done.
 #[derive(Debug)]
 pub(crate) struct Replies<'a> {
     seq: u64,
@@ -210,27 +255,39 @@ pub(crate) struct Replies<'a> {
 }
 
 impl Replies<'_> {
+    /// Whether an event or PCM sent now is refused by nothing but the codec. A refused reply is
+    /// gone, so whoever has more to send than one frame causes asks this first.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the outbox and the speaking rules ask it"))]
+    pub(crate) const fn has_room(&self) -> bool {
+        self.out.len() <= WAITING_MAX
+    }
+
     /// Sends an event, unless over [`WAITING_MAX`] and [`EVENT_ROOM`] already wait. A refused
     /// one is not sent at all.
     pub(crate) fn event(&mut self, event: SpeechEventFrame) -> Result<(), ReplyError> {
-        self.send(FrameBody::Event(event), WAITING_MAX + EVENT_ROOM)
+        self.event_at(self.seq, event)
+    }
+
+    /// [`Replies::event`] for one that waited for an engine: it carries `seq`, the audio frame
+    /// that caused it. An `EndOfTurn` tells the core's ring that its audio up to there is done
+    /// with, and the frames read while it waited may be the next turn's.
+    pub(crate) fn event_at(&mut self, seq: u64, event: SpeechEventFrame) -> Result<(), ReplyError> {
+        self.send(seq, FrameBody::Event(event), WAITING_MAX + EVENT_ROOM)
     }
 
     /// Sends synthesized samples for playback, unless over [`WAITING_MAX`] already waits. A
     /// refused frame is not sent at all.
     pub(crate) fn pcm(&mut self, header: PcmHeader, samples: Vec<i16>) -> Result<(), ReplyError> {
-        self.send(FrameBody::Pcm { header, samples }, WAITING_MAX)
+        self.send(self.seq, FrameBody::Pcm { header, samples }, WAITING_MAX)
     }
 
     /// Queues a frame unless over `cap` already waits, so what waits for the core stays bounded
     /// however many replies a stage sends for one frame.
-    fn send(&mut self, body: FrameBody, cap: usize) -> Result<(), ReplyError> {
+    fn send(&mut self, seq: u64, body: FrameBody, cap: usize) -> Result<(), ReplyError> {
         if self.out.len() > cap {
             return Err(ReplyError::Full);
         }
-        Frame { seq: self.seq, ..Frame::new(body) }
-            .encode_into(self.out)
-            .map_err(ReplyError::Refused)
+        Frame { seq, ..Frame::new(body) }.encode_into(self.out).map_err(ReplyError::Refused)
     }
 }
 
@@ -244,7 +301,7 @@ impl<'a> Replies<'a> {
 
 /// What sits behind the pipe: the models, or the transcript stub. Its calls run on the
 /// connection's task between two reads, so each returns quickly; work that takes long belongs
-/// on a thread of the stage's own.
+/// on a thread of the stage's own, which `ready`, `pump` and `fit` join to the pipe.
 pub(crate) trait Stages {
     /// Takes one audio frame, in capture order.
     fn audio(&mut self, frame: AudioIn, replies: &mut Replies<'_>);
@@ -252,6 +309,18 @@ pub(crate) trait Stages {
     fn command(&mut self, frame: SpeechCommandFrame, replies: &mut Replies<'_>);
     /// The turn open after the audio taken so far, which each `Pong` reports.
     fn open_turn(&self) -> Option<TurnId>;
+    /// Waits until there is something for [`Stages::pump`]: an engine rang, or a time came.
+    /// [`serve`] calls `pump` whenever it is done and drops it whenever something else comes first,
+    /// so dropping it must lose nothing.
+    fn ready(&self) -> impl Future<Output = ()>;
+    /// Sends what `ready` spoke of, as long as [`Replies::has_room`]. What stays behind must make
+    /// `ready` complete again, or nothing calls for it. The replies carry the newest audio frame
+    /// read.
+    fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit>;
+    /// Whether the engines still work. [`serve`] asks on its own clock, once a second, so that an
+    /// engine that hangs is noticed though it never rings; and after each audio frame, before a
+    /// `Pong` or an event lets the core drop audio that an engine only failed on.
+    fn fit(&self) -> Result<(), Unfit>;
 }
 
 /// Runs one connection until it ends: `Ok` when the core closed it.
@@ -282,9 +351,13 @@ where
     let mut heard_at = start;
     let mut write_by = start + WRITE_WITHIN;
     let mut was_reading = true;
+    // An engine had its say since the last read.
+    let mut pumped = false;
     loop {
         let waiting = !out.is_empty();
-        let reading = unread.is_empty() && out.len() <= WAITING_MAX;
+        let room = out.len() <= WAITING_MAX;
+        let reading = unread.is_empty() && room;
+        let mut rang = false;
         if reading && !was_reading {
             // What the core sent while reads were held back waits unread in the pipe: that
             // silence is this end's own, so the core's counts again from here.
@@ -295,7 +368,8 @@ where
         tokio::select! {
             biased;
             _ = ping.tick() => {
-                if out.len() <= WAITING_MAX {
+                end.judge(stages.fit())?;
+                if room {
                     end.ping(&mut out).map_err(PipeError::Unwritable)?;
                 }
             }
@@ -311,6 +385,10 @@ where
             () = tokio::time::sleep_until(write_by), if waiting => {
                 return Err(PipeError::WriteTimedOut);
             }
+            // The engines and the core take turns. An engine comes before a read, since a replay
+            // keeps reads always ready, and after the next one once it had its say, since one that
+            // rings without end would keep the core from being heard.
+            () = stages.ready(), if room && !pumped => rang = true,
             read = from_core.read(&mut buf), if reading => {
                 let read = read.map_err(|error| PipeError::Read(error.kind()))?;
                 if read == 0 {
@@ -318,12 +396,19 @@ where
                 }
                 heard_at = Instant::now();
                 unread = 0..read;
+                pumped = false;
             }
             // After the read, so bytes the core sent while this process was held up (by memory
             // pressure, say) are read before its silence is judged.
             () = tokio::time::sleep_until(heard_at + SILENT_AFTER), if reading => {
                 return Err(PipeError::Silent);
             }
+            () = stages.ready(), if room && pumped => rang = true,
+        }
+        if rang {
+            pumped = true;
+            let said = stages.pump(&mut Replies { seq: end.heard(), out: &mut out });
+            said.or_else(|unfit| end.judge(Err(unfit)))?;
         }
         if !unread.is_empty() && out.len() <= WAITING_MAX {
             let bytes = buf.get(unread.clone()).unwrap_or_default();
@@ -358,7 +443,10 @@ fn take<S: Stages>(
         taken += took;
         let mut replies = Replies { seq: end.heard(), out };
         match frame {
-            Some(FromCore::Audio(audio)) => stages.audio(audio, &mut replies),
+            Some(FromCore::Audio(audio)) => {
+                stages.audio(audio, &mut replies);
+                end.judge(stages.fit())?;
+            }
             Some(FromCore::Command(command)) => stages.command(command, &mut replies),
             None => {}
         }

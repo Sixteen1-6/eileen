@@ -3,15 +3,15 @@
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
 //! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`) and a stand-in (`stub`).
+//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`), a stand-in (`stub`) and
+//! the joints for slow engines (`lane`, `decoder`, `synth`). The other modules hold a plan only.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
 //!   them, through `sherpa-onnx` and `ort` under the Windows target table.
-//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript-injection
-//!   stub mode ([`cli`]).
+//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript stub ([`cli`]).
 //! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -22,18 +22,17 @@
 //! # Invariants
 //!
 //! - Nothing is sent before the OS has named the pipe's server as the core (`connect::tests`).
-//! - On every connection the `Hello` goes first, each frame sent carries the newest audio frame
-//!   read, and a `Pong` goes only after the stages took the audio read with its `Ping`; it
-//!   reports a turn while any source has one open or opening (`pipe::tests`, `stages::tests`).
-//! - A connection ends on a frame the codec refuses, when the core takes no byte for 2 s while
-//!   some wait, and when it sends nothing for 5 s while this end reads; reading, handing frames
-//!   to the stages and taking their replies stop while over 2 MiB waits for it.
-//! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup`
-//!   run this binary through the supervisor (section 3.1's table keeps this crate out of
-//!   `eileen-cli`'s row; check 15 keeps `ort` in the target tables section 4.1 allows).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside the executable and is 1.28.2
-//!   (its build text names only the commit), and exits with a clear error otherwise (WP4
-//!   acceptance 9).
+//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read
+//!   (an event that waited for an engine, the one that caused it); a `Pong` goes only after the
+//!   stages took the audio read with its `Ping`, and names a turn while one is open or opening.
+//! - A connection ends on a frame the codec refuses, when an engine keeps failing, when the core
+//!   takes no byte for 2 s while some wait, and when it sends nothing for 5 s while this end reads.
+//!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
+//! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
+//! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup` run
+//!   this one through the supervisor (section 3.1's table; check 15 for `ort`'s target tables).
+//! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
+//!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -43,7 +42,7 @@
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - An engine gets a model only as bytes whose size and SHA-256 `models.toml` lists.
-//! - `silero` clears its memory every 5 s, only in quiet; a window that fails is silence.
+//! - `silero` clears its memory every 5 s, only in quiet; a window it fails on reads as the last.
 //! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //!
 //! # Boundaries
@@ -70,7 +69,7 @@
 //!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
 //! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
-//! - A stage's calls run on the connection's task: one that blocks holds back the heartbeat.
+//! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
 //! # Logs and tracing
 //!
@@ -82,24 +81,35 @@
 
 #![forbid(unsafe_code)]
 
+mod asr;
 pub mod cli;
 mod connect;
+mod decoder;
+mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod kokoro;
+mod lane;
 mod listen;
 mod mel;
 #[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
 mod nemo_mel;
+mod nemotron;
 #[cfg(windows)]
 mod onnx;
+mod outbox;
+mod phonemes;
 mod pipe;
 mod run;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod smart_turn;
+mod speaking;
 mod stages;
 mod stub;
+mod synth;
 mod transducer;
 mod turn;
+mod voice;

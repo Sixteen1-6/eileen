@@ -2,6 +2,7 @@
 //! core with the contracts' codec and its `for_core` reader, and a recording [`Stages`] stands
 //! behind the pipe.
 
+use std::future::pending;
 use std::time::Duration;
 
 use eileen_contracts::harness::SessionToken;
@@ -17,6 +18,9 @@ use super::{
     AudioIn, PING_EVERY, PipeError, Replies, ReplyError, SILENT_AFTER, Stages, WAITING_MAX,
     WRITE_WITHIN, serve,
 };
+use crate::lane::Unfit;
+
+mod engines;
 
 const TOKEN: &str = "a-test-token-not-a-secret";
 
@@ -106,6 +110,18 @@ impl Stages for Recorder {
     fn open_turn(&self) -> Option<TurnId> {
         self.open
     }
+
+    fn ready(&self) -> impl Future<Output = ()> {
+        pending()
+    }
+
+    fn pump(&mut self, _replies: &mut Replies<'_>) -> Result<(), Unfit> {
+        Ok(())
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        Ok(())
+    }
 }
 
 /// The core's end of the connection.
@@ -161,12 +177,13 @@ impl Core {
 
 /// Serves one connection whose pipe holds `buffer` bytes each way while `script` plays the core,
 /// and returns how the connection ended and when. The core closes its end when the script ends.
-async fn run<F>(
+async fn run<S, F>(
     buffer: usize,
-    stages: &mut Recorder,
+    stages: &mut S,
     script: impl FnOnce(Core) -> F,
 ) -> (Result<(), PipeError>, Duration)
 where
+    S: Stages,
     F: Future<Output = ()>,
 {
     let (core_side, speech_side) = tokio::io::duplex(buffer);
