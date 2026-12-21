@@ -1000,7 +1000,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `SIGN_IN_ARGUMENTS` (`run`) for Eileen's own executable, each quoted on its own by the
   Desktop Entry rules (`Exec="/usr/bin/eileen" "run"`). An argument with `%`, a backslash or
   a control character is refused, as such a program path already was, and so is one starting
-  with `~`, which systemd's autostart generator expands to the home folder
+  with `~`, which systemd's autostart generator expands to the home folder, and a program path
+  or argument with `$` or `` ` ``, to which the generator's unit adds a backslash it keeps
   (`eileen-shell-linux::autostart::tests::the_entry_starts_eileen_run`,
   `eileen-shell-linux::it::autostart::the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules`,
   `eileen-shell-linux::it::autostart::programs_arguments_and_ids_autostart_cannot_carry_are_refused`).

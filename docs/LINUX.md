@@ -416,7 +416,7 @@ Pull request #31 added the text below to BUILD.md as section 6.12 on 2026-10-22,
   - On Linux, the window handle is an AT-SPI object reference mapped to an `i64` inside the `-linux` crate.
   - Element boxes are window-relative.
   - A contract that cannot express Linux gets an amendment, not a workaround.
-- **Autostart paths.** A program path or argument with `%` or a backslash, or an argument starting with `~`, cannot go into an autostart entry, because systemd's autostart generator, which starts the entries of KDE Plasma's sessions, reads it differently from the specification (it expands such a `~` to the home folder, even quoted). `set_run_at_sign_in` refuses such a path or argument when it writes the entry.
+- **Autostart paths.** A program path or argument with `%`, `$`, `` ` `` or a backslash, or an argument starting with `~`, cannot go into an autostart entry, because systemd's autostart generator, which starts the entries of KDE Plasma's sessions, reads it differently from the specification (it expands such a `~` to the home folder, even quoted, and leaves a backslash before `$` and `` ` `` in the command it runs). `set_run_at_sign_in` refuses such a path or argument when it writes the entry.
 - **Keeping the session awake.**
   - Before systemd 257, logind's block lock does not stop the user's own `Suspend()`, so on Ubuntu 24.04 the desktop's hold must cover suspend too.
   - xdg-desktop-portal's Inhibit checks no lockdown setting and never answers `NotAllowed`. A permission store that masks every flag leaves the request unanswered, so it shows only once the deadline has passed.

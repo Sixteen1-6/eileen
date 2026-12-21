@@ -31,13 +31,14 @@
 //! # Traps
 //!
 //! - The program must be an absolute path in UTF-8, and neither it nor an argument may hold `%`,
-//!   a backslash or a control character, or start with `~`. systemd's autostart generator,
-//!   which starts the entries of KDE Plasma's sessions (`plasma-workspace.target` wants
+//!   a backslash, `$`, `` ` `` or a control character, or start with `~`. systemd's autostart
+//!   generator, which starts the entries of KDE Plasma's sessions (`plasma-workspace.target` wants
 //!   `xdg-desktop-autostart.target`), reads those differently from the specification: it keeps
-//!   `%%` in the program's path, unescapes the path and each argument a second time as a C
-//!   string, and expands an argument `~` or `~/...` to the home folder, quoted or not
-//!   ([xdg-autostart-service.c]). Such an entry would be written correctly and then fail at the
-//!   next sign-in, so it is refused when it is written.
+//!   `%%` in the program's path, unescapes each word a second time as a C string, expands an
+//!   argument `~` or `~/...` to the home folder, quoted or not ([xdg-autostart-service.c]), and
+//!   writes `$` and `` ` `` into its unit's `ExecStart` behind a backslash that the unit's parser
+//!   keeps. Such an entry would be written correctly and then fail at the next sign-in, so it is
+//!   refused when it is written.
 //! - A sign-in must never read half an entry: the file is written beside its place, as a hidden
 //!   `.partial` file no desktop reads, and renamed into it.
 //!
@@ -141,8 +142,10 @@ fn entry(program: &Path, arguments: &[impl AsRef<str>]) -> Result<String, Autost
 /// systemd's autostart generator reads differently from the specification (the module's Traps).
 fn check_word(what: &'static str, word: &str) -> Result<(), AutostartError> {
     let invalid = |detail: &str| AutostartError::Invalid { what, detail: detail.to_owned() };
-    if word.contains(['%', '\\']) {
-        return Err(invalid("holds % or a backslash, which systemd's autostart reads differently"));
+    if word.contains(['%', '\\', '$', '`']) {
+        return Err(invalid(
+            "holds %, $, ` or a backslash, which systemd's autostart reads differently",
+        ));
     }
     if word.chars().any(char::is_control) {
         return Err(invalid("holds a control character"));

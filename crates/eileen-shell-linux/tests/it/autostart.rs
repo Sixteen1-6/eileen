@@ -151,14 +151,14 @@ fn the_autostart_entry_is_written_and_removed() {
 fn the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules() {
     let scratch = Scratch::new("quoting");
     let dir = scratch.autostart();
-    let program = "/opt/a $b \"c\" `d` 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen";
-    let arguments = ["run", "--data-dir", "/home/a b/$c \"d\" `e` 'f' g~"];
+    let program = "/opt/a \"c\" 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen";
+    let arguments = ["run", "--data-dir", "/home/a b/\"d\" 'f' g~"];
     set_run_at_sign_in(&dir, "eileen", Path::new(program), &arguments, true).unwrap();
     let text = fs::read_to_string(dir.join("eileen.desktop")).unwrap();
     let exec = text.lines().find_map(|line| line.strip_prefix("Exec=")).unwrap();
     assert_eq!(
         exec,
-        r#""/opt/a \\$b \\"c\\" \\`d\\` 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen" "run" "--data-dir" "/home/a b/\\$c \\"d\\" \\`e\\` 'f' g~""#,
+        r#""/opt/a \\"c\\" 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen" "run" "--data-dir" "/home/a b/\\"d\\" 'f' g~""#,
         "each word in double quotes, a space between them; the escaping backslashes written twice"
     );
     assert_eq!(command_line(exec), [program, "run", "--data-dir", arguments[2]], "it reads back");
@@ -178,6 +178,8 @@ fn programs_arguments_and_ids_autostart_cannot_carry_are_refused() {
     assert!(program_refused(Path::new("eileen")), "a relative path");
     assert!(program_refused(Path::new("/opt/50%/eileen")), "a percent sign");
     assert!(program_refused(Path::new("/opt/a\\b/eileen")), "a backslash");
+    assert!(program_refused(Path::new("/opt/$b/eileen")), "a dollar sign");
+    assert!(program_refused(Path::new("/opt/a`b/eileen")), "a backtick");
     assert!(program_refused(Path::new("/opt/a\nb/eileen")), "a newline");
     assert!(program_refused(Path::new(OsStr::from_bytes(b"/opt/\xff/eileen"))), "not UTF-8");
     let argument_refused = |argument: &str| {
@@ -187,6 +189,8 @@ fn programs_arguments_and_ids_autostart_cannot_carry_are_refused() {
     assert!(argument_refused("50%"), "a percent sign");
     assert!(argument_refused("%f"), "a field code");
     assert!(argument_refused("a\\b"), "a backslash");
+    assert!(argument_refused("$c"), "a dollar sign, which systemd's autostart keeps escaped");
+    assert!(argument_refused("a`b"), "a backtick, kept escaped the same way");
     assert!(argument_refused("a\nb"), "a newline");
     assert!(argument_refused("~"), "the home folder, which systemd's autostart expands");
     assert!(argument_refused("~/eileen"), "a path under it");
