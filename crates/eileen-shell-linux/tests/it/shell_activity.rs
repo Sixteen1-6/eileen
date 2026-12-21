@@ -1,10 +1,10 @@
 //! `watch_input`'s physical activity on Linux: `LinuxShell` through a bridge on the private bus,
-//! against a fake of GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`, beside the
-//! `GlobalShortcuts` portal fake that `watch_input` needs for its dictation key, with
-//! `shell_host`'s fakes, settings and shells. A key press orders only what the follower has sent:
-//! activity comes on its own connection and task, edges on the shortcuts holder's, and the fake
-//! reports a watch added before it replies. So a test waits for a firing's activity, and the next
-//! edge shows no other came. The fake's items are `pub(super)` for the `ShellHost` suite's stage.
+//! against fakes of GNOME's idle monitor, `org.gnome.Mutter.IdleMonitor`, and of the
+//! `GlobalShortcuts` portal for the dictation key, with `shell_host`'s fakes, settings and shells.
+//! A key press orders only what the follower has sent: activity comes on its own connection, edges
+//! on the shortcuts holder's, and the fake reports a watch added before it replies. So a test first
+//! waits for a firing's activity, or for the watch or refusals the follower sends after it, and
+//! the next edge shows no other came. The fake's items are `pub(super)` for the `ShellHost` suite.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
