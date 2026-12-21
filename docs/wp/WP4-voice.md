@@ -1166,15 +1166,17 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     an answer's head to read, which is why `download_head` exists.
   - **The same.** From rustup, hashing a partial file again before going on, starting once more when
     a resumed file has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not
-    count a try that made it; here the count starts again, and only 1 MiB past the furthest byte
-    reached, so a server that serves no ranges and keeps cutting is given up. From Ollama, giving
-    up a silent connection and judging a redirect before following it.
+    count a try that made it; here the count of five starts again, but a try that threw bytes away
+    stays in it, so a server that serves no ranges and keeps cutting is given up after five
+    requests. From Ollama, giving up a silent connection and judging a redirect before following it.
   - **Better here.** The size is known beforehand, so a wrong one is refused before the first byte
     and no byte over it is written. Each entry names the hosts it may be sent on to, compared
-    exactly; rustup and huggingface_hub follow a redirect to any host. `curl` gives up a connection
-    that stays under 16 KiB/s for 30 s, so a server that sends a byte at a time cannot hold setup
-    for hours, and on macOS a `curl` whose setup was stopped by Ctrl+C ends too. One lock covers the
-    folder: after its yes, a second run says so and touches nothing.
+    exactly; rustup and huggingface_hub follow a redirect to any host. Each MiB has 64 s to come,
+    which is 16 KiB/s, so a server that sends a little now and then is given up after five tries,
+    with what came kept for the next run. A connection just above that is not, nor one that breaks
+    off after each MiB, so 464 MB can still take 8 hours or more. `curl` also ends itself after 30 s
+    under that speed, since on macOS Ctrl+C leaves it running. One lock covers the folder: after its
+    yes, a second run says so and touches nothing.
   - **Refused, not worked with.** An answer that names no length, since the size could then be judged
     only after the bytes. A proxy that strips the length is told so in plain words.
   - `curl` gets no configuration file and only the variables for the proxy, the certificates and

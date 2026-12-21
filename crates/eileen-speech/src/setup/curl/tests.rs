@@ -97,11 +97,10 @@ async fn fetch(
     folder: &Folder,
     model: &Model,
 ) -> Result<Fetched, FetchError> {
-    let waits = Waits {
-        answer: Duration::from_secs(20),
-        piece: Duration::from_millis(500),
-        pause: Duration::ZERO,
-    };
+    // Only a server that goes silent is waited for in vain.
+    let silent = answers.iter().any(|(_, then)| *then == Then::GoSilent);
+    let progress = if silent { Duration::from_millis(500) } else { HANG };
+    let waits = Waits { answer: HANG, progress, pause: Duration::ZERO };
     let fetcher = Fetcher { transport: plain(), models: folder.0.clone(), waits };
     let held = fetcher.hold().unwrap();
     let mut progress = |_| {};
@@ -259,9 +258,22 @@ async fn a_curl_nobody_stops_ends_by_itself() {
         let gone = timeout(HANG, curl.get(&url, 0)).await.expect("a hang").map(|_| ()).unwrap_err();
         assert!(gone.why.starts_with("curl: (28)") && gone.passes, "{gone:?}");
     }
-    // A byte now and then is no connection either: a model of 464 MB would take years.
-    let args = plain().spec("http://models.example/", 0).args;
-    assert!(args.windows(2).any(|pair| pair == ["--speed-limit", "16384"]), "{args:?}");
+}
+
+#[tokio::test]
+async fn a_proxys_yes_is_not_taken_for_the_servers_answer() {
+    let server = Server::new().await;
+    let mut curl = Curl::new(no_proxy);
+    curl.env.push(("https_proxy".into(), format!("http://{}", server.at).into()));
+    // The proxy says it has the connection, and then no server speaks.
+    let answers = [(answer("HTTP/1.1 200 Connection established\n", b""), Then::Close)];
+    let refused = tokio::select! {
+        answer = curl.get("https://models.example/file.onnx", 0) => answer.map(|_| ()).unwrap_err(),
+        () = server.serve(&answers) => unreachable!(),
+    };
+    assert!(refused.why.starts_with("curl: ("), "{refused:?}");
+    let requests = server.requests.borrow();
+    assert!(requests[0].starts_with("CONNECT models.example:443 "), "{}", requests[0]);
 }
 
 #[tokio::test]
@@ -299,6 +311,18 @@ async fn the_users_own_curl_settings_are_not_read() {
     }
     let requests = server.requests.borrow();
     assert!(!requests[0].contains("a-secret"), "{}", requests[0]);
+}
+
+#[test]
+fn the_products_curl_is_run_with_these_arguments() {
+    let args = Curl::new(no_proxy).spec("https://models.example/", 5).args;
+    let expected = [
+        &["--disable", "--silent", "--show-error", "--globoff", "--include"][..],
+        &["--suppress-connect-headers", "--http1.1", "--tlsv1.2", "--proto", "=https"],
+        &["--user-agent", "eileen-setup", "--connect-timeout", "30", "--speed-time", "30"],
+        &["--speed-limit", "16384", "--range", "5-", "--url", "https://models.example/"],
+    ];
+    assert_eq!(args, expected.concat());
 }
 
 #[test]

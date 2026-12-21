@@ -15,13 +15,14 @@
 //!
 //! - From rustup: hashing the partial file again before going on, a fresh start when a resumed file
 //!   has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not count a try
-//!   that made it. Here the count starts again, and only past the furthest byte reached, so a
+//!   that made it. Here the count starts again, except for the tries that threw bytes away, so a
 //!   server that has to start over each time is given up. From Ollama: refusing a redirect before
 //!   following it, and giving up a silent connection.
 //! - Better here: the size is known before the first byte, so a wrong one is refused then and no
 //!   more than it is ever written. The hosts a model may come from are in its entry, where rustup
-//!   and `huggingface_hub` follow a redirect to any host. A slow connection is given up, not only
-//!   a silent one. And a license that asks for acceptance is never accepted by a general yes.
+//!   and `huggingface_hub` follow a redirect to any host. A connection that takes over 64 s for a
+//!   MiB is given up, not only a silent one. And a license that asks for acceptance is never
+//!   accepted by a general yes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;

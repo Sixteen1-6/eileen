@@ -7,9 +7,9 @@
 //! [`super::fetch`] to say. The answer's head comes first on its output (`--include`), then the
 //! file.
 //!
-//! `curl` itself gives up a connection that is too slow. That ends the wait on a server that sends
-//! a byte now and then. It also ends a `curl` left behind on macOS, where nothing stops a child
-//! when Ctrl+C ends setup.
+//! `curl` itself gives up a connection that stays too slow. That ends a `curl` left behind on
+//! macOS, where nothing stops a child when Ctrl+C ends setup. It is no limit on a whole download,
+//! since `curl` starts its 30 s again at each burst: [`super::fetch`] has that one.
 
 use std::ffi::OsString;
 use std::io;

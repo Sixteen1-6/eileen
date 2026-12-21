@@ -24,9 +24,10 @@ const PIECE: usize = 64 * 1024;
 const REDIRECTS: u32 = 3;
 /// The longest address taken from a redirect; GitHub's signed ones are under 1 KiB.
 const MAX_URL: usize = 8 * 1024;
-/// Tries in a row that bring less than [`PROGRESS`], before a model is given up.
+/// Tries in a row that bring less than [`PROGRESS`], before a model is given up. One that threw
+/// bytes away counts for good, so a server that starts over each time is given up too.
 const TRIES: u32 = 5;
-/// How far past every try before it a try has to get for the count of tries to start again.
+/// What a try has to add to the bytes kept for the count of tries to start again.
 const PROGRESS: u64 = 1024 * 1024;
 
 /// How the bytes get here. The product's one is `curl`, the OS's own.
@@ -89,7 +90,7 @@ pub(crate) enum FetchError {
     WrongSize(u64, u64),
     #[error("the connection was cut, or was too slow, after {0} of {1} bytes")]
     Cut(u64, u64),
-    #[error("the server went silent")]
+    #[error("the server did not answer in time, or sent too slowly")]
     Stalled,
     #[error("the file does not have the SHA-256 listed, so it was deleted")]
     WrongHash,
@@ -107,8 +108,8 @@ pub(crate) enum Fetched {
 pub(crate) struct Waits {
     /// For an answer's head, from the start of the connection.
     pub(crate) answer: Duration,
-    /// For the next piece of the file.
-    pub(crate) piece: Duration,
+    /// For each further [`PROGRESS`] of the file, however it is spread over that time.
+    pub(crate) progress: Duration,
     /// Between two tries, times the tries so far.
     pub(crate) pause: Duration,
 }
@@ -117,7 +118,8 @@ impl Default for Waits {
     fn default() -> Self {
         Self {
             answer: Duration::from_secs(30),
-            piece: Duration::from_secs(30),
+            // 16 KiB a second.
+            progress: Duration::from_secs(64),
             pause: Duration::from_secs(1),
         }
     }
@@ -211,16 +213,14 @@ impl<T: Transport> Fetcher<T> {
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), FetchError> {
         let mut tries = 0;
-        // Bytes that come again, after the file was emptied, are no progress.
-        let mut furthest = part.len();
         while part.len() < model.size {
+            let kept = part.len();
             let Err(error) = self.ask(model, part, progress).await else { continue };
             if !error.passes() {
                 return Err(error);
             }
-            if part.len() >= furthest.saturating_add(PROGRESS) {
-                tries = 0;
-                furthest = part.len();
+            if part.len() >= kept.saturating_add(PROGRESS) {
+                tries = part.thrown;
             }
             tries += 1;
             if tries >= TRIES {
@@ -302,15 +302,21 @@ impl<T: Transport> Fetcher<T> {
     ) -> Result<(), FetchError> {
         let mut buffer = vec![0; PIECE];
         while part.len() < model.size {
-            let read = timeout(self.waits.piece, body.read(&mut buffer)).await;
-            // An error of the pipe is the end of the answer too.
-            let read = read.map_err(|_| FetchError::Stalled)?.unwrap_or(0);
-            let piece = buffer.get(..read).unwrap_or_default();
-            if piece.is_empty() {
-                return Err(FetchError::Cut(part.len(), model.size));
-            }
-            part.add(piece)?;
-            progress(part.len());
+            let goal = part.len().saturating_add(PROGRESS).min(model.size);
+            let more = async {
+                while part.len() < goal {
+                    // An error of the pipe is the end of the answer too.
+                    let read = body.read(&mut buffer).await.unwrap_or(0);
+                    let piece = buffer.get(..read).unwrap_or_default();
+                    if piece.is_empty() {
+                        return Err(FetchError::Cut(part.len(), model.size));
+                    }
+                    part.add(piece)?;
+                    progress(part.len());
+                }
+                Ok(())
+            };
+            timeout(self.waits.progress, more).await.map_err(|_| FetchError::Stalled)??;
         }
         Ok(())
     }
@@ -376,6 +382,8 @@ struct Part {
     path: PathBuf,
     file: File,
     seen: Seen,
+    /// How often bytes were thrown away.
+    thrown: u32,
 }
 
 impl Part {
@@ -385,7 +393,7 @@ impl Part {
         let options = options.read(true).write(true).create(true).truncate(false);
         let mut file = options.open(&path).map_err(at(&path))?;
         let seen = Seen::read(&mut file, most).map_err(at(&path))?;
-        let mut part = Self { path, file, seen };
+        let mut part = Self { path, file, seen, thrown: 0 };
         if part.len() > most {
             part.empty()?;
         }
@@ -406,6 +414,7 @@ impl Part {
 
     fn empty(&mut self) -> Result<(), FetchError> {
         self.file.set_len(0).and_then(|()| self.file.rewind()).map_err(at(&self.path))?;
+        self.thrown += u32::from(self.len() > 0);
         self.seen = Seen::default();
         Ok(())
     }
@@ -420,7 +429,7 @@ impl Part {
 
     /// Leaves the file for the next run, unless it is empty.
     fn leave(self) {
-        let Self { path, file, seen } = self;
+        let Self { path, file, seen, .. } = self;
         drop(file);
         if seen.len == 0 {
             // An empty file left behind does no harm.

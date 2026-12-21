@@ -4,9 +4,11 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::future::ready;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready as poll};
 
-use tokio::io::{AsyncWriteExt as _, DuplexStream, duplex};
-use tokio::time::Instant;
+use tokio::io::{AsyncWriteExt as _, DuplexStream, ReadBuf, duplex};
+use tokio::time::{Instant, Sleep};
 
 use super::super::testing::{Folder, entry};
 use super::*;
@@ -246,8 +248,8 @@ async fn a_silent_server_is_given_up_after_five_tries() {
     }
     let start = Instant::now();
     assert!(matches!(fetch(&script, &folder, &model).await, Err(FetchError::Stalled)));
-    // Five times 30 s for a piece, and the pauses of 1, 2, 3 and 4 s between them.
-    assert_eq!(start.elapsed().as_secs(), 5 * 30 + 10);
+    // Five times 64 s for a MiB, and the pauses of 1, 2, 3 and 4 s between them.
+    assert_eq!(start.elapsed().as_secs(), 5 * 64 + 10);
     assert_eq!(folder.read("test/file.onnx.part"), &FILE[..5], "the next run goes on from here");
 }
 
@@ -268,23 +270,85 @@ async fn bytes_that_are_fetched_again_are_no_progress() {
     let mib = usize::try_from(PROGRESS).unwrap();
     let file = vec![7; 8 * mib];
     let model = entry(&file);
-    // It serves no ranges, so each try starts the file again.
-    let (script, folder) = (Script::default(), Folder::new("again"));
-    for cut in [2, 0, 2, 0, 2] {
-        let head = if cut == 0 { status(416) } else { whole(file.len()) };
-        script.then(head, &file[..cut * mib]);
+    // The MiB from the file's start that each answer brings before it is cut, 0 for a server that
+    // does not go on from there. The script fails a request more, and one less.
+    for cuts in [&[1, 2, 3, 4, 5][..], &[1, 3, 1, 3, 1], &[2, 0, 2, 0, 2, 0, 2, 0]] {
+        let (script, folder) = (Script::default(), Folder::new("again"));
+        for cut in cuts {
+            let head = if *cut == 0 { status(416) } else { whole(file.len()) };
+            script.then(head, &file[..cut * mib]);
+        }
+        let gone = fetch(&script, &folder, &model).await;
+        assert!(matches!(gone, Err(FetchError::Cut(..) | FetchError::Range)), "{gone:?}");
     }
-    let gone = fetch(&script, &folder, &model).await;
-    assert!(matches!(gone, Err(FetchError::Cut(..))), "{gone:?}");
-    assert_eq!(script.asked_from(), [0, PROGRESS * 2, 0, PROGRESS * 2, 0]);
+}
 
-    // The first two tries each got further than any before, and the four after them did not.
-    let (script, folder) = (Script::default(), Folder::new("again"));
-    for cut in [1, 3, 1, 3, 1, 3] {
-        script.then(whole(file.len()), &file[..cut * mib]);
+#[tokio::test(start_paused = true)]
+async fn tries_that_each_bring_too_little_are_given_up_though_they_add_up() {
+    // What `curl` leaves of a steady 11 KiB/s, which it cuts after 30 s.
+    let (step, size) = (330 * 1024, 8 * 1024 * 1024);
+    let file = vec![7; size];
+    let (script, folder, model) = (Script::default(), Folder::new("little"), entry(&file));
+    script.then(whole(size), &file[..step]);
+    for tried in 1..5 {
+        script.then(rest(tried * step, size), &file[..step]);
     }
     let gone = fetch(&script, &folder, &model).await;
     assert!(matches!(gone, Err(FetchError::Cut(..))), "{gone:?}");
+    assert_eq!(
+        folder.read("test/file.onnx.part").len(),
+        5 * step,
+        "the next run goes on from here"
+    );
+}
+
+/// Sends a piece of its file every few seconds, and is never silent for long.
+struct Slow {
+    size: usize,
+    every: Duration,
+}
+
+impl Transport for Slow {
+    fn get(&self, _: &str, from: u64) -> impl Future<Output = Result<Answer, NoAnswer>> {
+        let from = usize::try_from(from).unwrap();
+        let head = if from == 0 { whole(self.size) } else { rest(from, self.size) };
+        let body = Box::new(Pieces { every: self.every, next: Box::pin(sleep(self.every)) });
+        ready(Ok(Answer { head, body }))
+    }
+}
+
+struct Pieces {
+    every: Duration,
+    next: Pin<Box<Sleep>>,
+}
+
+impl AsyncRead for Pieces {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        poll!(self.next.as_mut().poll(cx));
+        self.next = Box::pin(sleep(self.every));
+        buf.put_slice(&vec![7; buf.remaining()]);
+        Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_is_given_up_when_a_mib_takes_too_long_and_not_when_the_file_does() {
+    let file = vec![7; 4 * usize::try_from(PROGRESS).unwrap()];
+    // 64 KiB every 25 s is 2.6 KiB/s, and every 3 s it is 21 KiB/s.
+    for (every, fetched, took) in [(25, false, 5 * 64 + 10), (3, true, 64 * 3)] {
+        let (folder, model) = (Folder::new("slow"), entry(&file));
+        let transport = Slow { size: file.len(), every: Duration::from_secs(every) };
+        let fetcher = Fetcher { transport, models: folder.0.clone(), waits: Waits::default() };
+        let held = fetcher.hold().unwrap();
+        let start = Instant::now();
+        let ended = fetcher.fetch(&held, &model, &mut |_| {}).await;
+        assert!(matches!(ended, Ok(_) | Err(FetchError::Stalled)), "{ended:?}");
+        assert_eq!((ended.is_ok(), start.elapsed().as_secs()), (fetched, took));
+    }
 }
 
 /// Never answers.
@@ -319,13 +383,16 @@ async fn a_download_that_keeps_getting_on_is_not_given_up() {
             folder.write("test/file.onnx.part", &vec![1; spoiled]);
             script.then(rest(spoiled, file.len()), &file[spoiled..]);
         }
+        // Four tries that bring nothing throw nothing away either.
+        for _ in 1..TRIES {
+            script.then(whole(file.len()), b"");
+        }
         script.then(whole(file.len()), &file[..progress]);
         for step in 1..8 {
             let from = step * progress;
             script.then(rest(from, file.len()), &file[from..from + progress]);
         }
         assert_eq!(fetch(&script, &folder, &model).await.unwrap(), Fetched::Now);
-        assert!(script.asked_from().len() >= 8, "more tries than are allowed without progress");
     }
 }
 
