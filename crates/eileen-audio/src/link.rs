@@ -475,10 +475,11 @@ impl Link {
         }
     }
 
-    /// Once a second: a `Ping` on the connection, the counts of what was dropped, and any event
-    /// playback reported after the pump stopped taking them.
+    /// Once a second: a `Ping` on the connection, the counts of what was dropped, a microphone
+    /// that gives nothing, and any event playback reported after the pump stopped taking them.
     async fn on_second(&mut self) {
         self.report();
+        self.capture.look();
         self.report_playback();
         if self.live.is_none() {
             return;
