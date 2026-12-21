@@ -1042,6 +1042,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   removes the sockets, their locks and any `eileen` folder the test made. `eileen-supervisor`
   joins the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-stub-harness`
   takes crates beyond its own. It advances BUILD.md 6.12 acceptance 3 by evidence for #624.
+- `wp10/fuzz-recent-xbel` (feature): the `recent_xbel` fuzz target, WP10's ninth, over the
+  reader of `recently-used.xbel`, which any app of the user's writes: `fuzz_entry::recent_xbel`
+  in `eileen-apps-linux` reads the bytes whole and a byte at a time, and holds that both give the
+  same answer, that there are no more items than `<bookmark` start tags, each an absolute path
+  without a NUL and an app name that is not empty, within the input's bytes, and that a file that
+  does not read is `Invalid` with one of the reader's fixed problems, never its text. Ten of its
+  13 seeds come from `tests/fixtures/recent/` (GLib's and KIO's layouts, the odd entries split in
+  two under the replay's 4096-byte cap, and the rest), and three are new: an entity XML does not
+  define, a DTD whose entities are never expanded, and a second root
+  (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`). It runs under the property
+  tests the other entries have
+  (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes`,
+  `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`), which at 50,000
+  cases found a raw NUL in an `href` reaching the path (Surprises): `local_path` refuses it now,
+  as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
+  `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
+  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
+  4.7's table lists it once #205 carries its row.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1765,16 +1783,18 @@ the user's later changes, on 2026-12-13. Still open:
   an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
   for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
   the inotify watch on the folder that LINUX.md section 5 proposes.
-- The eight Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
-  #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
-  built or run in CI: no workflow runs `cargo fuzz build` yet, and `long.yml` does not exist.
-  They were built and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s
-  with no crash (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md
-  section 11 lists but for the cargo-fuzz install. Until WP0 phase B's fuzz job, the owner or
-  CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md
-  section 4.7's table lists the five newer ones once their amendment, #205, merges.
-  All eight entries also run under property tests on stable (`wp10/fuzz-entry-proptests`
-  and #486). Those tests do not run the fuzz targets.
+- The nine Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+  #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`, and
+  `wp10/fuzz-recent-xbel`'s `recent_xbel`) have never been built or run in CI: no workflow runs
+  `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built and fuzzed
+  once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
+  (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
+  but for the cargo-fuzz install; `recent_xbel` has not been built at all. Until WP0 phase B's
+  fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
+  there. BUILD.md section 4.7's table lists the five newer ones once their amendment, #205,
+  merges, and `recent_xbel` once #205 carries its row too, a sixth.
+  All nine entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486
+  and `wp10/fuzz-recent-xbel`). Those tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
   Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
@@ -2227,8 +2247,13 @@ below).
     (#471, 18, `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`), and
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
-    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
-    All eight entries are exercised on stable by property tests in `logic-linux`, which are not
+    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
+    (`wp10/fuzz-recent-xbel`, 13 seeds and one regression,
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
+    has built yet; it runs under property tests on any bytes and on its seeds mutated
+    (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`).
+    The other eight are exercised on stable by property tests in `logic-linux`, which are not
     the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
     on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_any_bytes`,
@@ -2261,7 +2286,7 @@ below).
     this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
     says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
   - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
-    newer targets. Nothing open builds or runs them.
+    newer targets, and should add `recent_xbel` as a sixth. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -3411,6 +3436,11 @@ For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite
   (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
   each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
   writing and closes them, with no truncation or write.
+- quick-xml 0.42.0 passes a raw NUL in an attribute value on, though XML allows no NUL character:
+  it refuses `&#0;` (its `escape.rs`), not the byte itself. So the bookmark reader read
+  `href="file:///a<NUL>b"` as the path `/a<NUL>b`, where an escaped `%00` was refused, until
+  `wp10/fuzz-recent-xbel`, whose property tests found it at about 33,000 cases of seeds mutated.
+  The 256 cases of a pull request's run would rarely meet it.
 
 ## Decisions to record
 
