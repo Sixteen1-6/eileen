@@ -1474,10 +1474,11 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   worker's tool names is `Unknown` and never allowed, whatever `LinuxPathProbe` would answer
   (Still open). Since #456 the pipes answer on Linux, so a Linux run serves the dispatcher on its
   sockets in the runtime folder rather than logging `dispatcher.unserved`, as an OS with no
-  pipes does, and the loopback server checks its callers through `OsCallers` over #463's Linux
-  forms (`crates/eileen-runtime/src/cli/run/servers.rs:138`;
-  `eileen-runtime::cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`,
-  which makes them in a copy of the test binary with a runtime folder of its own).
+  pipes does, both servers over one session registry
+  (`eileen-runtime::cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`,
+  which makes them on Linux's sockets in a copy of the test binary with a runtime folder of its
+  own), and the loopback server checks its callers through `OsCallers` over #463's Linux forms
+  (`crates/eileen-runtime/src/cli/run/servers.rs:138`), a check no test runs on Linux.
 - #657 (`wp2/run-endpoints`, as 96ad742): `eileen run` starts the harness over the servers'
   registry in place of the idle stand-in. `eileen-cli`'s `wiring::endpoints::Endpoints`
   registers each session with the grounds the harness built and the run's own, Eileen's data
@@ -3177,9 +3178,10 @@ more, each with what it asks of whom and what holds until then. A claim marked [
 on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
 Points 21 to 27, above, are #515's, and point 28, above, is #522's
 (`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
-server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
-and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
-follow as a WP10 amendment.
+server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), was composed nowhere
+then; since #641 `eileen run` composes it (`crates/eileen-runtime/src/cli/run/servers.rs:138`),
+and still no test runs its checks on Linux, so a Linux test of it in `eileen-runtime` can follow
+as a WP10 amendment.
 
 29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
     it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
