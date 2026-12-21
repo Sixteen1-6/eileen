@@ -4554,7 +4554,10 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        `LinuxPathProbe` does not read (ext4 marks casefolding per folder [inferred]).
      - `.git` keeps its rule in both forms (`is_dotgit`, paths.rs:212-229: any ASCII case,
        trailing dots and spaces, NTFS short names). It only flags a path, so a write there takes
-       at least tier 2, HUD only: strict on ext4, exact on the mounts above. Git does the same,
+       at least tier 2, HUD only: strict on ext4, exact on the mounts above. This replaces
+       LINUX.md:274's rule, which applies the spellings by file system (as :247 does `GIT~<n>`):
+       the OS-wide rule is a superset of it, costs only a flag, and needs no per-mount fact the
+       probe does not read. Git does the same,
        `core.protectNTFS` being on by default on every OS in its source (`environment.c` lines
        66-67, `PROTECT_NTFS_DEFAULT 1`), though its documentation says "false elsewhere"
        (`Documentation/config/core.adoc` line 62; both read on 2026-12-21).
@@ -4582,11 +4585,11 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   4. **Which spellings are refused.**
      - `/dev`, `/sys`, and `/proc` but a process's folder (`/proc/<pid>`, `self`, `thread-self`):
        off Linux's allow-list in #516, the rule of `LinuxPathProbe`'s `KERNEL_FOLDERS`
-       (`crates/eileen-shell-linux/src/paths/walk.rs:41`), so `Unknown` unopened at place.rs:218;
-       `/dev/null` among them, whose cost for shell redirections point 12 of Findings for other
-       packages weighs, for the owner.
+       (`crates/eileen-shell-linux/src/paths/walk.rs:41-42`), so `Unknown` unopened at
+       place.rs:218; `/dev/null` among them, whose cost for shell redirections point 12 of
+       Findings for other packages weighs, for the owner.
      - A process's folder passes and comes back unopened as the root with its components missing
-       (walk.rs:20-21; LINUX.md:245), to be classed `Credential` by the path alone (LINUX.md:270),
+       (walk.rs:21-22; LINUX.md:245), to be classed `Credential` by the path alone (LINUX.md:270),
        since a session's tokens live in its environment. Options: (i) a fixed rule of Linux's form
        in `tier_three` (paths.rs:114-134): a final path under `/proc` is `Credential`, whatever
        the scope; (ii) `/proc` as an entry of Linux's run-wide credentials. With (ii) a scope built
@@ -4683,8 +4686,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        Directory specification says, so the default is listed and the variable named in `unread`.
        A moved folder is listed where the variable points and at the default (wide.rs:11-16).
        Linux's form reads no `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, which wide.rs:228-234
-       names in `unread` on every Linux run today, and splits list variables at `:`, not `;`
-       (`KUBECONFIG`, wide.rs:140-141).
+       would name in `unread` on every Linux run were it read there (it is not today,
+       wiring/harness.rs:116-120), and splits list variables at `:`, not `;` (`KUBECONFIG`,
+       wide.rs:140-141).
      - `Credential`: wide.rs:79-102's profile list under `HOME`, with `/` (`.ssh`, `.gnupg`,
        `.aws`, `.azure`, `.kube`, `.docker`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`,
        `.vault-token`, `.terraform.d`, `.terraformrc`, `.cargo/credentials` and
@@ -4777,10 +4781,11 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   follows git's own choice to apply its NTFS rule on every OS.
 - Consequences: Until the owner answers, every Linux path stays `Unknown` and S1-L's Claude job
   is refused at its first `Write`; nothing else on Linux changes. On yes, WP2's three pieces come
-  in the order of 8, each with its tests, and LINUX.md section 5's class lists (:269-272) follow
-  by WP10. Windows keeps its behaviour (its form is today's grammar, its strict match still
-  ignores ASCII case, its environment stays upper-cased) but for choice 4's checked conversions
-  and choice 5's final paths at registration, which apply on both OSes. Linux keeps three costs:
+  in the order of 8, each with its tests, and LINUX.md section 5's class lists (:269-272) and
+  its by-file-system `.git` and `GIT~<n>` rules (:247, :274) follow by WP10. Windows keeps its
+  behaviour (its form is today's grammar, its strict match still ignores ASCII case, its
+  environment stays upper-cased) but for choice 4's checked conversions and choice 5's final
+  paths at registration, which apply on both OSes. Linux keeps three costs:
   a question for each existing file on WSLg and ostree until point 10, one for each file with
   hard links (point 8), and one for a job folder on a mount that folds case reached by another
   spelling.
