@@ -30,7 +30,7 @@ use std::sync::Arc;
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_harness::locate::{LocateEnv, locate_claude};
 use eileen_harness::session::HostEnv;
-use eileen_harness::{BrainModel, BrainSetup, HarnessConfig};
+use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig};
 use eileen_runtime::Component;
 use eileen_runtime::cli::{Root, shim_path};
 use eileen_runtime::paths::wide::RunWide;
@@ -40,27 +40,31 @@ use eileen_trace::names;
 
 use super::endpoints::Endpoints;
 
-/// The harness over `sessions`, for the run `root` describes, with the core's `routing`.
+/// The harness over `sessions`, for the run `root` describes, with the core's `routing`,
+/// recording in `doing` what each session is on.
 #[must_use]
 pub fn component(
     root: &Root<'_>,
     sessions: Sessions,
     routing: &RoutingConfig,
+    doing: &Doing,
 ) -> Box<dyn Component> {
     let (data_dir, wide) = run_wide(root);
-    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os(), routing, root.jobs);
+    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os(), routing, root.jobs, doing);
     let endpoints = Arc::new(Endpoints::new(sessions, data_dir, wide));
     eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
 }
 
 /// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
-/// holds it, in the environment `vars`, with the core's `routing` and the run's `jobs`.
+/// holds it, in the environment `vars`, with the core's `routing`, the run's `jobs` and the
+/// record `doing` the dispatcher reads.
 #[must_use]
 pub fn config(
     data_dir: PathBuf,
     vars: impl IntoIterator<Item = (OsString, OsString)>,
     routing: &RoutingConfig,
     jobs: &Jobs,
+    doing: &Doing,
 ) -> HarnessConfig {
     let vars: Vec<(String, String)> = vars
         .into_iter()
@@ -84,6 +88,7 @@ pub fn config(
         claude_exe,
         host,
         jobs: Some(jobs.clone()),
+        doing: doing.clone(),
         brain: Some(brain(routing)),
         models: routing.models.clone(),
         claude_version,
