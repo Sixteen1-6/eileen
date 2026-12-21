@@ -208,7 +208,9 @@ impl Brains {
         for (_, Slot { commands, stop, which, task }) in slots {
             task.abort();
             tasks.push(task);
-            held.push((commands, stop, which));
+            // Its commands go last: a task in the middle of a poll sees them close, and by then
+            // `shut_down` tells it why.
+            held.push((stop, which, commands));
         }
         for task in ending {
             task.abort();
@@ -284,7 +286,8 @@ struct Process {
 }
 
 /// One process from its spawn to its `Exited`, which goes after its endpoints are closed and
-/// after every turn still queued for it has ended.
+/// after every turn still queued for it has ended. A task still running as the component stops
+/// says nothing.
 async fn run(shared: Shared, process: Process) {
     let Process { instance, mut spec, model, mut commands, stop, which } = process;
     let code = match crate::brain_for(model.route, &shared.cfg) {
@@ -315,6 +318,10 @@ async fn run(shared: Shared, process: Process) {
             None
         }
     };
+    // The core has stopped listening: an exit now would be read as a crash.
+    if shut_down(&stop) {
+        return;
+    }
     // Closed first, so a command sent once the core has the `Exited` finds the slot empty.
     commands.close();
     while let Ok(command) = commands.try_recv() {
@@ -324,6 +331,13 @@ async fn run(shared: Shared, process: Process) {
     }
     let exited = BrainEvent::Exited { which: *which.borrow(), instance, code };
     shared.out.deliver(exited, TraceCtx::default()).await;
+}
+
+/// Whether the component is stopping: the slot has gone with no stop ordered. A slot the core
+/// stops or replaces sets the flag before it goes, and one whose process ended goes only once
+/// its commands are closed, so [`run`] asks this before it closes them.
+fn shut_down(stop: &watch::Receiver<bool>) -> bool {
+    stop.has_changed().is_err() && !*stop.borrow()
 }
 
 /// What a process's task lends [`spawned`].
