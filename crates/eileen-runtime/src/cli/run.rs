@@ -260,19 +260,18 @@ fn listen(
 /// Whether `kind` is ignored, as `nohup` leaves SIGHUP and a shell leaves SIGINT for a job it
 /// starts in the background. Listening would replace that, so the run would stop at a signal
 /// the one who started it asked it to ignore. From `/proc/self/status` on Linux; a signal
-/// Eileen already listens for has a handler, so it is never ignored. Elsewhere never.
-#[cfg(unix)]
+/// Eileen already listens for has a handler, so it is never ignored.
+#[cfg(target_os = "linux")]
 fn ignored(kind: tokio::signal::unix::SignalKind) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::fs::read_to_string("/proc/self/status")
-            .is_ok_and(|status| ignored_in(&status, kind.as_raw_value()))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ignored = kind;
-        false
-    }
+    std::fs::read_to_string("/proc/self/status")
+        .is_ok_and(|status| ignored_in(&status, kind.as_raw_value()))
+}
+
+/// Whether `kind` is ignored: never on a Unix other than Linux, which has no
+/// `/proc/self/status` to say so.
+#[cfg(all(unix, not(target_os = "linux")))]
+const fn ignored(_kind: tokio::signal::unix::SignalKind) -> bool {
+    false
 }
 
 /// Whether the `SigIgn` mask of a `/proc/<pid>/status` text has `signal`'s bit set. A text
