@@ -294,8 +294,8 @@ fn an_overflowed_queue_reads_the_list_again() {
     replace(&share, &[a]);
     assert_eq!(next(&reports), "/home/sam/Documents/a.txt", "the thread now waits in the sink");
     // Two names in turn, since the kernel folds an event into the same one queued before it.
-    // Each close of a file opened for writing queues one IN_CLOSE_WRITE; opening without a
-    // truncation leaves no writeback to start, which a loaded runner made take past a minute.
+    // Each close of a file opened for writing queues one IN_CLOSE_WRITE. Opening without a
+    // truncation leaves ext4 no data to force to disk, which took a loaded runner past a minute.
     let flood = ["flood-a", "flood-b"].map(|name| share.join(name));
     for file in &flood {
         fs::write(file, "x").unwrap();
