@@ -46,6 +46,10 @@ tracing.workspace = true
 eileen-shell-win.workspace = true
 eileen-stdx.workspace = true
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eileen-shell-mac.workspace = true
+eileen-stdx.workspace = true
+
 [dev-dependencies]
 eileen-rt.workspace = true
 eileen-stdx.workspace = true

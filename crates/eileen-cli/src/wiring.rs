@@ -18,9 +18,10 @@
 //!   `routing` (the brain's slots and the model names), and the registry as its
 //!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
 //!   read one `routing`.
-//! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
-//!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
-//!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
+//! - **Local time.** On Windows and macOS the offsets from UTC for this year and the next come
+//!   from the zone reader of `eileen-shell-win` or `eileen-shell-mac`; when it cannot read them
+//!   the core speaks UTC and a `local_time.unread` warning says so. On Linux it speaks UTC until
+//!   WP10 wires `eileen-shell-linux`'s reader.
 
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
@@ -140,15 +141,19 @@ const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
 }
 
-/// The PC's offsets from UTC from the start of this year to the end of the next, read from the
-/// system's time zone.
-#[cfg(windows)]
+/// The local offsets from UTC from the start of this year to the end of the next, as the OS's
+/// zone reader gives them.
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn local_time() -> LocalTime {
     use eileen_core::LocalOffset;
+    #[cfg(target_os = "macos")]
+    use eileen_shell_mac::zone;
+    #[cfg(windows)]
+    use eileen_shell_win::zone;
     use eileen_stdx::clock::Clock as _;
 
     let year = eileen_stdx::clock::system().wall().date().y;
-    match eileen_shell_win::zone::local_offsets(year) {
+    match zone::local_offsets(year) {
         Ok(zone) => LocalTime {
             initial_offset_min: zone.initial_min,
             changes: zone
@@ -164,8 +169,8 @@ fn local_time() -> LocalTime {
     }
 }
 
-/// UTC: `eileen-shell-linux` has no zone reader yet (WP10).
-#[cfg(not(windows))]
+/// UTC: WP10 wires `eileen-shell-linux`'s zone reader here.
+#[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
 fn local_time() -> LocalTime {
     LocalTime::default()
 }
