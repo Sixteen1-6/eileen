@@ -13,16 +13,17 @@
 //!   with 403: first with its head alone, so before any body is read, then whole, and nothing
 //!   reaches the core.
 //!
-//! So a hook rests on the owner of its connection that `sock_diag` names, the session field of
-//! that process's `/proc` stat against the registry's entry for the session, and its start
-//! against the accept's moment (`eileen-supervisor`'s `ipc::linux`), through `OsCallers` and
-//! `hook_caller`. It is tested here, not beside the endpoint, since D86's Linux forms are WP10's:
-//! the endpoint's own tests use a fake caller check, and `eileen-supervisor`, which has the real
-//! one, cannot depend on `eileen-runtime`, which depends on it. The hook is a `Stop`, since a
-//! `PostToolUse` is acknowledged and reaches no core (`eileen-runtime`'s `loopback::hooks`).
-//! Every wait is for something the test caused, with no timer of its own: the endpoint's own
-//! deadlines answer every request, the profile's slow-timeout ends a test that never ends, and
-//! the client dies with the test (the supervisor's parent-death signal).
+//! So a hook rests on the owner of its connection that `sock_diag` names and the session field of
+//! that process's `/proc` stat against the registry's entry for the session, through `OsCallers`
+//! and `hook_caller`, and a client started before the accept passes the start check against the
+//! accept's moment (`eileen-supervisor`'s `ipc::linux`, whose own tests refuse a peer too new).
+//! It is tested here, not beside the endpoint, since D86's Linux forms are WP10's: the endpoint's
+//! own tests use a fake caller check, and `eileen-supervisor`, which has the real one, cannot
+//! depend on `eileen-runtime`, which depends on it. The hook is a `Stop`, since a `PostToolUse`
+//! is acknowledged and reaches no core (`eileen-runtime`'s `loopback::hooks`). Every wait is for
+//! something the test caused: the endpoint's own deadlines answer every request, the client's
+//! reads give up after [`PATIENCE`], past those deadlines, the profile's slow-timeout ends a test
+//! that never ends, and the client dies with the test (the supervisor's parent-death signal).
 
 use std::env::{current_exe, var, var_os};
 use std::future::Future;
@@ -202,6 +203,9 @@ impl Endpoint {
     /// input the core's queue took.
     async fn serve(self, placed: Placed, posts: &str) -> (Vec<String>, usize, Vec<Input>) {
         let Self { run, port, jobs, token, shutdown, effects: _effects, inputs, mut queued } = self;
+        // The client is in `jobs` before the endpoint can check it: the test's runtime has one
+        // thread, and `Client::start` blocks it until `spawn` has entered the child, so the
+        // endpoint's accept task cannot run before then, however soon the client connects.
         let client = async {
             let said = Client::start(port, &token, &jobs, placed, posts).said().await;
             shutdown.send(true).unwrap();

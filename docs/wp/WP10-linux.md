@@ -2295,12 +2295,8 @@ below).
     the Linux transport of the speech and dispatcher pipes and the caller checks that the
     dispatcher's roles, the hooks' loopback endpoint and the speech transport decide over (#456,
     #463), over real sockets and processes in `eileen-supervisor` (`tests::ipc::linux`,
-    `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); the
-    hooks' loopback endpoint as `eileen run`'s servers make it (#641), which takes a worker's hook
-    only from a process in that session's job, for a client the test starts in that job, in
-    another session's or in none (`wp10/run-hook-admission`, three tests of
-    `eileen-shell-linux::it::run_admission`); and the shell's component for `eileen run`, which
-    shows toasts, tested as the runtime drives it
+    `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
+    the shell's component for `eileen run`, which shows toasts, tested as the runtime drives it
     against a fake notification server (#455, six of `eileen-shell-linux::it::shell_component`'s
     ten tests; its four others are its mutes, under Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
@@ -2311,7 +2307,11 @@ below).
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
     `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`
     and `eileen-shim::it::core::the_shim_connects_its_session_to_the_core`, in `main`'s run
-    50681040075 at 9c12b35). And measured on this WSL2 machine with the claude CLI 2.1.353
+    50681040075 at 9c12b35). Since `wp10/run-hook-admission`, the hooks' loopback endpoint as
+    `eileen run`'s servers make it (#641), with its real caller check, takes a worker's hook
+    only from a process in that session's job, for a client the test starts in that job, in
+    another session's or in none (three tests of `eileen-shell-linux::it::run_admission`, in
+    `logic-linux`). And measured on this WSL2 machine with the claude CLI 2.1.353
     (`wp10/measure-cli-mcp-session`): the CLI starts the shim as its own child, in its process
     group and session, so the dispatcher's session check (`shim_caller` in
     `crates/eileen-runtime/src/dispatch.rs`) can admit a Linux session's shim (Measured, and
@@ -3060,6 +3060,9 @@ caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), which no test
 `eileen run`'s servers compose it since #641, and since `wp10/run-hook-admission` a Linux test
 runs it as they make it (`eileen-shell-linux::it::run_admission`), in WP10's crate, whose tests
 take both `eileen-runtime` and `eileen-supervisor`, so no amendment of `eileen-runtime` is needed.
+For WP2: `OsCallers`' own doc (`server.rs:143-145`) still says "Off Windows every check is
+`Unsupported`, so no hook is taken there until WP10", which since #463 holds only
+off Windows and Linux; it could read "Off Windows and Linux".
 
 29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
     it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
