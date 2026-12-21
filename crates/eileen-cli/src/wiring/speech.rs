@@ -19,6 +19,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -60,14 +61,15 @@ impl Speech {
     }
 }
 
-/// The speech of the run `root` describes, made and not started.
+/// The speech of the run `root` describes, hearing the lines of `stub` when there is one, made
+/// and not started.
 ///
 /// # Errors
 ///
-/// As `eileen_runtime::cli::speech`: a pipe that could not be made, or an executable with no
-/// name.
-pub fn parts(root: &Root<'_>) -> Result<Speech, CliError> {
-    let made = eileen_runtime::cli::speech(root)?;
+/// As `eileen_runtime::cli::speech`: a pipe that could not be made, a stub where the OS has no
+/// pipes, or an executable with no name.
+pub fn parts(root: &Root<'_>, stub: Option<&Path>) -> Result<Speech, CliError> {
+    let made = eileen_runtime::cli::speech(root, stub)?;
     Ok(made.map_or_else(Speech::default, |(sidecars, connections)| {
         Speech::over(sidecars, connections)
     }))
