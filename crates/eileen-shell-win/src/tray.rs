@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
 use eileen_platform::chord::Chord;
+use eileen_platform::shell_component::GONE;
 use eileen_platform::{PlatformError, TrayItem, TrayState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -172,7 +173,8 @@ impl ShellThread {
     }
 
     /// Queues a command for the shell thread and waits for its answer. An error of the wait or
-    /// of the wake does not take the command back: the thread may still do it later.
+    /// of the wake does not take the command back: the thread may still do it later. [`GONE`]
+    /// says that the thread has ended, and its queue with it.
     fn ask(
         &self,
         call: &'static str,
@@ -183,16 +185,12 @@ impl ShellThread {
             TrySendError::Full(_) => {
                 PlatformError::Refused { what: call, reason: "the shell thread is busy" }
             }
-            TrySendError::Disconnected(_) => {
-                PlatformError::Unavailable { what: "the shell thread" }
-            }
+            TrySendError::Disconnected(_) => GONE,
         })?;
         window::post(self.window, Note::Wake)?;
         answered.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
             RecvTimeoutError::Timeout => PlatformError::DeadlineExceeded { call },
-            RecvTimeoutError::Disconnected => {
-                PlatformError::Unavailable { what: "the shell thread" }
-            }
+            RecvTimeoutError::Disconnected => GONE,
         })?
     }
 }

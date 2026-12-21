@@ -1,13 +1,16 @@
 //! The component's rules over a shell the test holds: what reaches the core, what the tray says,
 //! what is asked again and when, and how the thread ends.
 
+mod ports;
+
+use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::task::Wake;
 
 use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
 use eileen_contracts::ids::SessionId;
-use eileen_contracts::ports::{Backpressure, EffectSource, ShutdownSignal};
+use eileen_contracts::ports::Backpressure;
+use ports::{Bell, Effects, Stop};
 
 use super::*;
 use crate::{FakeShellHost, PowerRequest, ShellInputEvent, Subscription, VirtualKey};
@@ -71,10 +74,11 @@ impl InputSink for Queue {
     }
 }
 
-/// A desk where the core last said `mic`.
+/// A desk where the core said `mic`, and nothing else for a while.
 fn desk(core: &Arc<Core>, mic: MicState) -> Desk {
     let desk = Desk::new(Box::new(Queue(Arc::clone(core))));
     desk.take(hud(mic));
+    desk.lapse(&mut desk.lock());
     desk
 }
 
@@ -117,6 +121,8 @@ struct Seen {
     refuse_hotkey: bool,
     refuse_tray: bool,
     refuse_toasts: bool,
+    /// What it answers to every call once it has ended by itself, until another is opened.
+    ended: Option<PlatformError>,
     hotkeys: Vec<(String, u32)>,
     draws: Vec<TrayState>,
     toasts: Vec<String>,
@@ -126,6 +132,10 @@ impl Seen {
     fn call(&mut self) {
         self.calls += 1;
         drop(self.stop.take_if(|(last, _)| *last == self.calls));
+    }
+
+    fn answer(&self, refused: bool, error: PlatformError) -> Result<(), PlatformError> {
+        self.ended.clone().or_else(|| refused.then_some(error)).map_or(Ok(()), Err)
     }
 }
 
@@ -167,15 +177,11 @@ impl Drop for Shell {
     }
 }
 
-fn answer(refused: bool, error: PlatformError) -> Result<(), PlatformError> {
-    if refused { Err(error) } else { Ok(()) }
-}
-
 impl ShellHost for Shell {
     fn register_hotkey(&self, chord: &str, id: u32) -> Result<(), PlatformError> {
         let mut seen = self.called();
         seen.hotkeys.push((chord.to_owned(), id));
-        answer(seen.refuse_hotkey, TAKEN)
+        seen.answer(seen.refuse_hotkey, TAKEN)
     }
 
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
@@ -184,13 +190,13 @@ impl ShellHost for Shell {
         }
         let mut seen = self.called();
         seen.draws.push(state);
-        answer(seen.refuse_tray, NO_TASKBAR)
+        seen.answer(seen.refuse_tray, NO_TASKBAR)
     }
 
     fn toast(&self, toast: &Toast) -> Result<(), PlatformError> {
         let mut seen = self.called();
         seen.toasts.push(toast.title.clone());
-        answer(seen.refuse_toasts, NO_TOASTS)
+        seen.answer(seen.refuse_toasts, NO_TOASTS)
     }
 
     fn watch_input(
@@ -247,6 +253,7 @@ impl Bench {
         let open: OpenShell<Shell> = Box::new(move |_ask| {
             let mut seen = host.lock().unwrap();
             seen.call();
+            seen.ended = None;
             seen.refuse_start.clone().map_or_else(|| Ok(Shell::new(&host)), Err)
         });
         let parts = ShellParts { open, spawn, report: reporter(&reports), mute };
@@ -268,10 +275,12 @@ impl Bench {
         self.turn();
     }
 
-    /// A pause with nothing new in it ends.
+    /// [`KEEP_EVERY`] passes with nothing new in it, after what is left of [`REACTION`].
     fn a_pause_passes(&mut self) {
         let mut state = self.desk.lock();
-        self.desk.lapse(&mut state);
+        while state.kept {
+            self.desk.lapse(&mut state);
+        }
         drop(state);
         self.turn();
     }
@@ -354,6 +363,33 @@ fn a_press_made_to_mute_never_opens_the_microphone() {
     let starting = Desk::new(Box::new(Queue(Arc::clone(&core))));
     starting.ask(UserInput::ToggleMute);
     assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "nobody knows yet");
+}
+
+#[test]
+fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it() {
+    let core = Core::with_room(9);
+    let desk = Desk::new(Box::new(Queue(Arc::clone(&core))));
+    let press = || {
+        desk.ask(UserInput::ToggleMute);
+        core.heard().pop().unwrap()
+    };
+    let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| desk.take(hud(mic)));
+    desk.take(hud(MicState::Muted));
+    assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
+    assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
+    assert_eq!(desk.lock().pause(), KEEP_EVERY, "and know now");
+    assert_eq!(press(), UserInput::ToggleMute, "so the next one unmutes, however soon");
+    says([MicState::Listening, MicState::Muted]);
+    assert_eq!(press(), UserInput::SetMute(true), "each such mute is news again");
+    says([MicState::Listening, MicState::Muted]);
+    desk.lapse(&mut desk.lock());
+    assert_eq!(desk.lock().pause(), KEEP_EVERY, "they had the time");
+    assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
+    desk.take(hud(MicState::Listening));
+    assert_eq!(press(), UserInput::SetMute(true), "their own mute");
+    // The first of these was on its way before the press.
+    says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
+    assert_eq!(press(), UserInput::ToggleMute, "is no news to them");
 }
 
 #[test]
@@ -478,6 +514,26 @@ fn a_shell_that_does_not_start_is_told_once_and_tried_again() {
 }
 
 #[test]
+fn a_shell_that_ends_during_the_run_is_opened_again() {
+    let mut bench = Bench::new(controls(), Seen::default());
+    bench.core_says(MicState::Muted);
+    bench.draws();
+    let both = ShellReport::Mutes(Mutes { hotkey: Way::Ready, tray: Way::Ready });
+    assert_eq!(bench.reports(), slice::from_ref(&both));
+    bench.seen.lock().unwrap().ended = Some(GONE);
+    bench.toasts([0]);
+    assert!(bench.keeper.host.is_some(), "a toast alone does not tell");
+    bench.a_pause_passes();
+    assert!(bench.keeper.host.is_none(), "dropped at once: two may not run");
+    let neither = Mutes { hotkey: Way::Missing(GONE), tray: Way::Missing(GONE) };
+    assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(neither)), "the hotkey went too");
+    bench.draws();
+    bench.a_pause_passes();
+    assert_eq!(bench.tooltips(), ["Eileen: muted (ctrl+alt+m unmutes)"], "another has both");
+    assert_eq!(bench.reports(), [both]);
+}
+
+#[test]
 fn a_call_under_way_at_the_stop_is_the_last() {
     // Its opening, the hotkey, the tray and three toasts.
     for last in 1..=6 {
@@ -494,8 +550,12 @@ fn a_mute_with_no_chord_registers_nothing() {
     bench.core_says(MicState::Muted);
     bench.a_pause_passes();
     assert_eq!(bench.seen.lock().unwrap().hotkeys, [], "the user left it unbound");
-    let mutes = Mutes { hotkey: Way::Missing(UNBOUND), tray: Way::Ready };
-    assert_eq!(bench.reports(), [ShellReport::Mutes(mutes)]);
+    let mutes = ShellReport::Mutes(Mutes { hotkey: Way::Missing(UNBOUND), tray: Way::Ready });
+    assert_eq!(bench.reports(), slice::from_ref(&mutes));
+    bench.seen.lock().unwrap().ended = Some(GONE);
+    bench.a_pause_passes();
+    bench.a_pause_passes();
+    assert_eq!(bench.reports().last(), Some(&mutes), "still unbound once another is open");
 }
 
 #[test]
@@ -523,61 +583,6 @@ fn a_way_to_mute_reads_as_ready_or_why_not() {
     assert_eq!(Way::Ready.to_string(), "ready");
     let missing = Way::Missing(TAKEN).to_string();
     assert_eq!(missing, "the hotkey was refused: another app has this chord");
-}
-
-/// Effects the test hands over one by one, until it hangs up.
-struct Effects {
-    queue: Arc<Mutex<(VecDeque<Effect>, Option<Waker>)>>,
-}
-
-impl EffectSource for Effects {
-    fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
-        Box::pin(poll_fn(|cx| {
-            let mut held = self.queue.lock().unwrap();
-            held.1 = Some(cx.waker().clone());
-            held.0.pop_front().map_or(Poll::Pending, |body| {
-                Poll::Ready(Some(Envelope {
-                    seq: 1,
-                    at: WallTime(0),
-                    mono: MonoTime(0),
-                    ctx: TraceCtx::default(),
-                    body,
-                }))
-            })
-        }))
-    }
-}
-
-#[derive(Clone, Default)]
-struct Stop(Arc<Mutex<(bool, Option<Waker>)>>);
-
-impl Stop {
-    fn trigger(&self) {
-        let mut held = self.0.lock().unwrap();
-        held.0 = true;
-        if let Some(waker) = held.1.take() {
-            waker.wake();
-        }
-    }
-}
-
-impl ShutdownSignal for Stop {
-    fn wait(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(poll_fn(|cx| {
-            let mut held = self.0.lock().unwrap();
-            held.1 = Some(cx.waker().clone());
-            if held.0 { Poll::Ready(()) } else { Poll::Pending }
-        }))
-    }
-}
-
-struct Bell(SyncSender<()>);
-
-impl Wake for Bell {
-    fn wake(self: Arc<Self>) {
-        // A bell that has rung and was not answered yet need not ring again.
-        let _rung = self.0.try_send(());
-    }
 }
 
 /// A component running on a thread of the test's own, and the ends the test holds.
@@ -674,8 +679,11 @@ fn a_started_shell_draws_hears_and_is_gone_when_the_component_ends() {
     assert_eq!(run.drawn.recv_timeout(SOON).unwrap().tooltip, "Eileen is starting");
     run.core_says(MicState::Muted);
     assert!(run.drawn.recv_timeout(SOON).unwrap().muted, "the core's mute");
-    run.presses.lock().unwrap().as_ref().unwrap()(UserInput::ToggleMute);
-    assert_eq!(run.core.heard(), [UserInput::ToggleMute], "the user's answer to it");
+    for _press in 0..2 {
+        run.presses.lock().unwrap().as_ref().unwrap()(UserInput::ToggleMute);
+    }
+    let heard = run.core.heard();
+    assert_eq!(heard.last(), Some(&UserInput::ToggleMute), "at the latest the second unmutes");
     assert_eq!(run.dropped.load(Ordering::SeqCst), 0, "still there");
     run.ends();
     assert_eq!(run.dropped.load(Ordering::SeqCst), 1, "icon and hotkey went before it ended");

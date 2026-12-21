@@ -199,7 +199,8 @@ impl SecretStore for WinSecretStore {
 pub struct ShellConfig;
 
 /// The shell component: the tray and the mute hotkey, for as long as the run lasts. A shell that
-/// does not start is logged and tried again, and the run goes on without it.
+/// does not start, or that ends during the run, is logged and started again, and the run goes on
+/// without it.
 #[must_use]
 #[expect(
     clippy::trivially_copy_pass_by_ref,

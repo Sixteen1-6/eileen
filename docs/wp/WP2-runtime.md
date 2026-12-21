@@ -1137,12 +1137,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
     mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
     changes it, also of a core that starts again, and until the first one says "Eileen is starting".
     The tooltip names the chord only while it is registered.
+  - **A press just after another mute.** The first press after a mute that no press here asked for
+    only mutes, until the tray has said so for 1 s (`REACTION`), as `doubt.rs` already had it after
+    a mute nothing vouched for. The user may say "Eileen, mute" and reach for the hotkey as well,
+    and their press, arriving just after the muted snapshot, would open the microphone. The second
+    is counted from the end of the drawing, so a press that waited in Windows' queue while the shell
+    thread drew is still in time. **What it costs:** someone who says "mute" and within that second
+    presses on purpose to unmute stays muted. They hear nothing, the icon stays red, and their next
+    press, however soon, unmutes. A mute they pressed for has no such second. One press more is the
+    smaller mistake: the other is a microphone that is on while they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
     30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
     and the tray is drawn again. A chord that is registered is not asked for again, not even after
     sleep or a restart of Explorer: Microsoft's page names no end to a registration but
     `UnregisterHotKey`, and neither PowerToys nor EarTrumpet does it. Not checked on a PC that
     slept.
+  - **A shell that ends during the run.** Any program of the same user can post the note that ends
+    the shell thread's loop, and the hotkey and the icon go with it. `WinShell` then answers `GONE`,
+    since its command queue went too, at the latest when the tray is drawn again after 30 s. The
+    component logs both ways as missing, drops the shell and starts another 30 s later, so both are
+    back in about a minute at most. Not at once, so that a shell which keeps ending costs one start
+    every 30 s and no more.
   - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
     `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
     refused add every later change failed. `set_tray` now writes the tooltip each time, which fails
@@ -1173,15 +1188,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (23), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (25), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
-    core, a press made to mute keeps the microphone off when another mute came first, and a physical
-    press at a tray that says muted turns it on. On Windows' desktop,
-    `component::tests::the_component_runs_the_shell_and_leaves_nothing_of_it`.
-  - **Not verified.** Written on macOS, so the Windows lines have been compiled only against a
-    pretend Windows (the crate's own files over stand-ins for tray-icon and the `ffi` module, not
-    in the repository). There an icon Explorer refused came back; no test in the repository shows
-    it, nor reads what the component logs. The manual check of
+    core, a press made to mute keeps the microphone off when another mute came first, whether its
+    snapshot had arrived or not, and the next physical press turns it on. On Windows' desktop, in
+    CI, `component::tests::the_component_runs_the_shell_and_leaves_nothing_of_it` and
+    `tray::tests::a_shell_whose_thread_ended_says_so_and_another_can_start`.
+  - **Not verified.** CI's Windows lane compiles and lints the crate and runs its desktop tests.
+    What no run has shown: a real click and key press, Explorer restarting or hanging, and sleep and
+    wake. No test in the repository shows that an icon Explorer refused comes back (`tray.rs`; it
+    did over stand-ins for tray-icon and the `ffi` module, which are not in the repository), nor
+    reads what the component logs. The manual check of
     `wp2/shell-tray` and `wp2/shell-hotkey` stands: with a real mouse and keyboard, mute by voice,
     then unmute from the tray and with Ctrl+Alt+M; end Explorer and start it again.
 

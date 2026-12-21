@@ -1,7 +1,9 @@
 //! The shell component of every OS (`eileen_platform::shell_component`) behind the driver and
 //! the real core, over a shell the test holds: a mute from elsewhere shows in the tray, a
-//! physical press undoes it, and what nothing vouches for never does.
+//! physical press undoes it, one made as that mute arrives does not, and what nothing vouches
+//! for never does.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eileen_contracts::core_io::{Toast, UserInput};
@@ -16,7 +18,19 @@ use super::{CoreConfig, Driver, Input, Limits, Probes, Shutdown, envelope, nz, p
 use tokio::time::timeout;
 
 /// Hands each drawing of the tray to the test, and answers everything else as not built.
-struct Tray(Sender<TrayState>);
+struct Tray {
+    drawn: Sender<TrayState>,
+    /// The user reaches for the mute, and presses while the tray turns to muted by itself.
+    reaching: Arc<AtomicBool>,
+    presses: Presses,
+}
+
+/// Where the shell's presses go, once it is open.
+type Presses = Arc<Mutex<Option<AskSink>>>;
+
+fn press(presses: &Presses, asked: UserInput) {
+    presses.lock().unwrap().as_ref().expect("the shell is open")(asked);
+}
 
 const NOT_BUILT: PlatformError = PlatformError::Unavailable { what: "the test's shell" };
 
@@ -25,7 +39,10 @@ impl ShellHost for Tray {
         Err(NOT_BUILT)
     }
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
-        self.0.try_send(state).map_err(|_| NOT_BUILT)
+        if state.muted && self.reaching.swap(false, Ordering::SeqCst) {
+            press(&self.presses, UserInput::ToggleMute);
+        }
+        self.drawn.try_send(state).map_err(|_| NOT_BUILT)
     }
     fn toast(&self, _: &Toast) -> Result<(), PlatformError> {
         Err(NOT_BUILT)
@@ -61,18 +78,19 @@ async fn next(drawn: &mut Receiver<TrayState>) -> Option<String> {
 #[tokio::test]
 async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoes_it() {
     let (draw, mut drawn) = bounded("test.drawn", nz(16));
-    let presses: Arc<Mutex<Option<AskSink>>> = Arc::default();
-    let hold = Arc::clone(&presses);
+    let (presses, reaching) = (Presses::default(), Arc::new(AtomicBool::new(false)));
+    let (hold, reaches) = (Arc::clone(&presses), Arc::clone(&reaching));
     let shell = component(ShellParts {
         open: Box::new(move |ask| {
             *hold.lock().unwrap() = Some(ask);
-            Ok(Tray(draw.clone()))
+            let (drawn, reaching) = (draw.clone(), Arc::clone(&reaches));
+            Ok(Tray { drawn, reaching, presses: Arc::clone(&hold) })
         }),
         spawn: |name, work| eileen_stdx::thread::spawn_named(name, work),
         report: Arc::new(|_report| {}),
         mute: MuteControls { chord: Some("ctrl+alt+m".to_owned()), hotkey: 1, item: "mute" },
     });
-    let press = |asked| presses.lock().unwrap().as_ref().expect("the shell is open")(asked);
+    let press = |asked| press(&presses, asked);
     let (probes, _seen) = Probes::new();
     let (elsewhere, sink) = probes.feeder("elsewhere", &[]);
     let driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
@@ -81,12 +99,18 @@ async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoe
     let run = eileen_rt::task::spawn("test.driver", run);
 
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen is starting"));
-    let muted = envelope(Input::User(UserInput::SetMute(true)));
-    sink.await.unwrap().send(muted).unwrap();
+    let sink = sink.await.unwrap();
+    let mute = || sink.send(envelope(Input::User(UserInput::SetMute(true)))).unwrap();
+    mute();
     press(UserInput::ToggleMute);
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "both meant to mute");
     press(UserInput::ToggleMute);
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: not muted"), "a physical press");
+    reaching.store(true, Ordering::SeqCst);
+    mute();
+    assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "and a press with it");
+    press(UserInput::ToggleMute);
+    assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: not muted"), "the press after");
     press(UserInput::SetMute(true));
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "a program's press");
     press(UserInput::SetMute(true));
