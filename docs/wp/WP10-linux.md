@@ -1085,6 +1085,48 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   core's mute, and a first snapshot that is already muted from the tray's first draw, which a
   core gives only once WP2's store resumes `CoreSnapshotV1::muted` (#634 refuses `--muted`
   until then). No GNOME 50 desktop has run it.
+- `wp10/shell-linux-platform` (feature): `eileen-shell-linux`'s `LinuxPlatform`, what Linux's
+  composition root takes from the crate on the process's one D-Bus bridge. `start(data_dir)`
+  starts the bridge (`Bridge::start`) and reads under `/` with the session's XDG folders;
+  `on_bridge` takes a bridge, a root, the folders and the data folder. `shell_config()` is
+  `ShellConfig::default()` with the platform's bridge, so the shell component starts none of its
+  own, and with `follow_hud` off, as by default, for the root to set (`wp10/shell-follows-mute`,
+  above); `machine_probe()` and `path_probe()` answer one `LinuxMachineProbe`, on the bridge, and
+  one `LinuxPathProbe`, with the folders, as the `Arc<dyn ..>` the runtime takes, the same one
+  at each call so each probe's bound on its held threads holds for the process; and
+  `system_memory()` opens a `LinuxSystemMemory` under the root for each caller, since each
+  sample moves its paging counter. The crate re-exports `Bridge`, so `eileen-cli`, which may
+  take no other `-linux` crate, can name it. Each new test failed when its part broke
+  (`eileen-shell-linux::kit::tests::the_root_pieces_share_one_bridge`,
+  `eileen-shell-linux::kit::tests::the_shell_config_carries_the_platform_bridge_and_the_defaults`,
+  `eileen-shell-linux::kit::tests::start_reads_this_machine_and_this_session_on_one_bridge`,
+  `eileen-shell-linux::kit::tests::the_path_probe_finds_handlers_under_the_platform_folders`,
+  `eileen-shell-linux::kit::tests::a_memory_reading_reads_under_the_platform_root` and
+  `eileen-shell-linux::kit::tests::the_probes_are_made_once_and_each_memory_reading_anew`, with
+  the machine probe on a bridge of its own or with none, the shell config on a bridge of its
+  own, with none or following the HUD, the path probe without the folders, the memory read from
+  the real `/proc`, a probe made at each call or one memory reading shared, and `start` under
+  another root). It advances BUILD.md 6.12 acceptance 3 as far as the root's Linux arm: #457's
+  refresh onto #634's `wire` is to call `shell_config()`, `path_probe()` is for the loopback
+  endpoint and dispatcher that #641 composes with no path probe off Windows, and the machine
+  probe and the memory reading wait for `wp2/s1-live`'s memory sampler and machine profile,
+  which `main` does not compose yet.
+- `wp10/device-rule-linux` (docs): a proposed record for the owner, "The device rule on Linux:
+  what may unmute, approve and deny" (Decisions to record), the rule point 35 of Findings for
+  other packages (#629) names a blocker for Linux once WP2's store persists the core's snapshot.
+  It says what can make each Linux input (the
+  `GlobalShortcuts` portal's `Activated`, the tray's dbusmenu `Event`, a later Linux HUD's
+  `wl_pointer` click): the user's devices, libei through the `RemoteDesktop` portal with and
+  without its restore token, uinput, Xwayland's XTest and any program on the session bus, each
+  beside Windows' checks (#586, #590, #591, #587). It weighs three options, each with what it
+  means on Ubuntu 24.04, where no `GlobalShortcuts` backend runs, and recommends one: the
+  portal's press of the mute hotkey unmutes, approve and deny stay voice-only, the tray stays
+  mute-only, and a Linux HUD sends `physical: false`. It reads mutter 50.7's
+  `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
+  xdg-desktop-portal 1.21.2's `src/remote-desktop.c` (2026-12-21). Points 20 and 35 and the
+  device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
+  advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
+  yes or no: unmute on Linux waits for the answer.
 - `wp10/run-stops-on-sigterm` (amendment of WP2's `eileen-runtime` and `eileen-cli`, with one
   name in WP0's `eileen-trace`): on Unix `eileen run` stops at SIGTERM and SIGHUP as at Ctrl+C
   (SIGINT), so a log out, `systemctl --user stop` or a closed terminal gives the components the
@@ -1708,7 +1750,8 @@ the user's later changes, on 2026-12-13. Still open:
   and logs, starting no other until it returns; `watch` waits at most twice `DEFAULT_DEADLINE`,
   the first count's and the bus's; `load` reads within `DEFAULT_DEADLINE`, since the trait gives
   it none; the composition root on
-  Linux must give the probe a bridge, or `watch` is `Unavailable`; Intel's
+  Linux must give the probe a bridge, or `watch` is `Unavailable`, which
+  `LinuxPlatform::machine_probe` does (`wp10/shell-linux-platform`) and nothing calls yet; Intel's
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
@@ -1781,9 +1824,16 @@ the user's later changes, on 2026-12-13. Still open:
   item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does, and since
   `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
   on Linux unmutes (Findings for other packages, points 34 and 35).
+  The rule's Linux form is proposed under Decisions to record ("The device rule on Linux",
+  `wp10/device-rule-linux`), and the owner's yes or no to it closes this point but for
+  `ShellHost`.
 - The shell component (`wp10/shell-linux-component`): `eileen-cli` does not start it yet, which
-  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); it asks for
-  the session bus once, at start, so a bus that comes up later waits for the next run; it reads
+  the amendment #457 to WP2's `wiring.rs` does, once the owner takes it (open, above); #457's
+  refresh onto #634's `wire` is to call `LinuxPlatform` (`wp10/shell-linux-platform`) for the
+  shell's config on the process's one bridge (#634's off-Windows `local_time` doc says
+  `eileen-shell-linux` has no zone reader, which it has had since #202; the local time zone's
+  bullet below says who calls it). The component asks for the session bus once, at start, so a
+  bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
@@ -2246,7 +2296,9 @@ below).
     the tray and the mute hotkey give sent to the core in a running `eileen run`, which the shell
     component does since `wp10/shell-component-mute` and `eileen-cli` does not start yet (#457),
     unmute, approve and deny as inputs, which wait for
-    the owner's answer on the device rule (Findings for other packages), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    the owner's answer on the device rule (Findings for other packages; proposed as "The
+    device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
+    26.04), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
@@ -2552,7 +2604,11 @@ a press or a click nothing vouches for (#586, #590), and since `wp10/shell-mute-
 now about unmute, approve and deny: nothing on Linux is a way to unmute, and what the rule's Linux
 form is, which of those inputs may then reach the core and from which source, is the owner's
 decision. `ShellHost` still hands no press or click to the core: the owner's Windows answer is a
-sink given to the shell's constructor, not a trait method (CS15, below).
+sink given to the shell's constructor, not a trait method (CS15, below). The proposed record
+"The device rule on Linux: what may unmute, approve and deny" (Decisions to record,
+`wp10/device-rule-linux`) says what can make each of these inputs and recommends that the
+portal's press of the mute hotkey unmute, with approve and deny by voice alone and the tray
+mute-only.
 
 For WP2, from `LinuxPathProbe` (#298): `FakePathProbe` applies Windows' rules of form
 (`path_fully_qualified`, `path_allow_listed`) to every path, so it refuses `/home/u/job/x`, and
@@ -2818,7 +2874,11 @@ Eileen sends no synthetic input on Linux yet, so nothing misreads it today. `Lin
     (WP2's runtime feeds them) then know what they read, and the desktop server's stop on
     physical input (section 2.6, WP5's, with its Linux backend WP10's) needs a source on Linux
     that tells its own injected events apart, such as passing over the activity that comes
-    while it sends, before it rests on this one.
+    while it sends, before it rests on this one. The same fact meets the portal's hotkey press:
+    mutter 50.7's keybindings ask the key's device nothing that tells a virtual one apart
+    (`src/core/keybindings.c`), so a virtual device's key fires a shortcut as a keyboard's does
+    [inferred], which the proposed record "The device rule on Linux" (Decisions to record) weighs
+    for unmute, approve and deny.
 
 From reading where Linux lags in other packages' neutral crates, on `main` at 37c1f94
 (`wp10/neutral-crate-findings`): seven more, each with what it asks of whom and what holds until
@@ -3097,11 +3157,11 @@ reach the core's input queue in `eileen run` on Linux:
     or tray click is vouched for by a device. Since `wp10/shell-component-mute`, a press of the
     mute hotkey or a choice of the tray's mute item, the user's or any program's on the session
     bus, mutes Eileen in `eileen run`. So the day WP2's store persists the snapshot, a Linux mute
-    lasts until the device rule's Linux form lets something unmute, and that rule, a proposed
-    record numbered when its pull request is published (Decisions to record), becomes a blocker
-    for Linux. WP10 takes it as its next wave's first work, and asks of the owner a decision on
-    it before or with the store; asked of WP2: the store's pull request says that Linux has no
-    unmute, so that the two land together.
+    lasts until the device rule's Linux form lets something unmute, and that rule, proposed in
+    `wp10/device-rule-linux` ("The device rule on Linux", Decisions to record), becomes a
+    blocker for Linux until the owner answers it. WP10 asks of the owner a decision on it before
+    or with the store; asked of WP2: the store's pull request says that Linux has no unmute, so
+    that the two land together.
     Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
 
 For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
@@ -3520,7 +3580,7 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
 
 ## Decisions to record
 
-Twenty proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Twenty-one proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D97 (#567, of 2026-12-20; WP10's own D80 came from #114, accepted
 under the owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169,
 which conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds
@@ -4238,6 +4298,167 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
   sections 3, 4, 9 and 11; crates.io's API for `pulseaudio` and `pipewire` and for cpal 0.18.2's
   dependencies, read on 2026-12-18; WSLg's PulseAudio, measured on 2026-12-18 (Measured).
+
+### The device rule on Linux: what may unmute, approve and deny
+
+- Date: 2026-12-21
+- Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
+  recommendation, which the owner can answer yes or no.
+- Amends: LINUX.md section 3's "Global shortcuts", under which a Linux composition root maps no
+  hotkey press or tray choice to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` until
+  the owner decides how BUILD.md sections 2.5 and 2.9 apply on Linux; on yes, those sections and
+  the others Consequences names, by amendment.
+- Needs: BUILD.md takes approve, deny and unmute from the user's own hands alone. An approval
+  comes from the HUD's Allow or Deny (physical clicks only), the approve and deny hotkeys, or
+  speech in the voice window, and never from the tray (section 2.5, BUILD.md:541). A HUD click is
+  physical when Raw Input named a device for it, or named none and `GetCurrentInputMessageSource`
+  says `IMO_HARDWARE` from a touchpad, a touch screen or a pen (section 2.9, :757, since #587,
+  merged as a6774ccf), and the HUD's `physical` flag is false otherwise (section 3.3.6, :2015).
+  The tray's unmute counts only when physical (:757), and the approve, deny and unmute chords
+  only when the hotkey's message came from a keyboard and a device held each modifier (:759, as
+  #591, merged as 0f2c8462, wrote it when the shell dropped the global-hotkey crate). The
+  owner's Windows shell does so: the tray's mute item unmutes only when Raw Input saw a device's
+  button edge on the open menu in the 50 ms before the command (#586, merged as a2bcdb4f,
+  `eileen-shell-win`'s `click.rs`), the mute hotkey only when its message's source is
+  `IMO_HARDWARE` from a keyboard and Raw Input saw a device hold each of the chord's modifiers in
+  the last 2 s (#590, merged as f5f77d77, `hotkey.rs`), and any other press or click only mutes,
+  as does the user's own toggle within 1 s of a mute nothing vouched for (`doubt.rs`). Nothing on
+  Linux names a device for a press or a click, so LINUX.md section 3 holds every Linux input to
+  mute alone: nothing on Linux unmutes but a restart, and once WP2's store persists the core's
+  snapshot nothing does (point 35 of Findings for other packages, from
+  `wp10/shell-component-mute`, #629).
+- What can make each Linux input. The inputs are the `GlobalShortcuts` portal's `Activated` for a
+  hotkey, the tray's dbusmenu `Event` on its mute item, and, once `eileen-hud-linux` is built, a
+  `wl_pointer` button event on the HUD's own surface. Each row is something that can make them,
+  with the Windows check that meets its like:
+
+  | Maker | The portal's `Activated` | The tray's `Event` | A HUD's `wl_pointer` click | On Windows |
+  |---|---|---|---|---|
+  | A keyboard, mouse or touchpad the user touches | Yes | Yes, through the tray host's menu [inferred] | Yes [inferred] | Passes: Raw Input names the device, or the message is `IMO_HARDWARE` |
+  | libei through the `RemoteDesktop` portal's `ConnectToEIS`, after the user's yes in the portal's dialog; a remote session the user turned on, such as GNOME Remote Desktop | Yes | Yes, as a click on the host's menu [inferred] | Yes [inferred] | Refused: `SendInput` names no device and is not `IMO_HARDWARE` |
+  | The same program again with the portal's restore token | Yes, with no dialog [inferred] | Yes [inferred] | Yes [inferred] | Refused, as `SendInput` |
+  | uinput, a kernel virtual device | Yes [inferred] | Yes [inferred] | Yes [inferred] | Not told apart: a virtual device driver, which an administrator installs, names a device to Raw Input [inferred] |
+  | Xwayland's XTest, from an X11 program | Only through libei, as the rows above [inferred, to verify] | The same | The same | Refused, as `SendInput` |
+  | Any program of the user's, by a D-Bus call on the session bus | No: `ShortcutEvents` checks the sender | Yes: the menu answers any caller | No [inferred] | Refused: the tray needs a device's edge on its open menu, and a message posted to the HUD has no source |
+
+  - The portal's press. xdg-desktop-portal-gnome 50.0 has GNOME Settings' dialog choose the
+    triggers (`settings_bind_shortcuts_done`), has GNOME Shell grab them, and turns GNOME Shell's
+    `AcceleratorActivated` into the portal's `Activated` with a timestamp and an activation token
+    alone (`on_shell_activated`), so no device reaches Eileen (`src/globalshortcuts.c`). Mutter
+    50.7 looks a binding up by key code and modifiers, asks the event's device only whether the
+    focused window inhibits shortcuts (`process_event`), and passes a grabbed accelerator's press
+    on through `meta_display_accelerator_activate` (`handle_external_grab`,
+    `src/core/keybindings.c`), whose signal GNOME Shell sends as `AcceleratorActivated`
+    [inferred]: nothing there passes over a virtual device's key. That libei's and uinput's keys
+    reach that code is [inferred] from mutter 46's `src/core/events.c`, which passes over only
+    Clutter's own synthetic events (the physical activity record, above; point 20 of Findings
+    for other packages).
+  - The sender check is not new. `ShortcutEvents` subscribes to the signals whose sender owns
+    `org.freedesktop.portal.Desktop` and passes over any whose sender is not the unique name of
+    the connection that answered the session's `CreateSession` (`eileen-shell-linux`'s
+    `src/shortcuts.rs`, the module doc's rules and `event_of`). The bus writes each message's
+    sender, so no other program can send that signal [inferred from the D-Bus specification].
+    So `ShortcutEvents` relies on its own check of the unique name, not on the bus's match rule
+    alone. The check stops a program that calls Eileen; it cannot stop one that drives the
+    keyboard.
+  - The restore token. xdg-desktop-portal 1.21.2 takes `restore_token` and `persist_mode` in
+    `SelectDevices`, swaps a token for the grant it stored before it asks the backend, which never
+    sees the token, gives a granted session a new token in `Start`'s results, and serves
+    `ConnectToEIS` only on a started session (`src/remote-desktop.c`). That GNOME's backend then
+    starts the session with no dialog, and that `persist_mode` 2 keeps the grant until the user
+    revokes it, is [inferred] from the portal's documentation, since the backend's
+    `remotedesktop.c` was not read. So "the portal shows a consent dialog" holds the first time
+    only.
+  - uinput. `/dev/uinput` is root's on Ubuntu, unless a package's udev rule gives it to the
+    seat's user, as Steam's controller rules do [inferred]; its device is an evdev device that
+    libinput reads as it reads a keyboard [inferred]. LINUX.md section 4's `Input` row already
+    counts it among the virtual devices whose input mutter takes for the user's.
+  - XTest. Under GNOME on Wayland an X11 program's XTest reaches the X11 programs inside
+    Xwayland; Xwayland 23.1 and later can pass it on through libei and the `RemoteDesktop`
+    portal, which makes it the libei rows' [inferred, to verify on 26.04: whether mutter 50
+    starts Xwayland so was not read].
+  - The HUD. A Wayland client gets pointer events only from the compositor, for the seat, with no
+    device named [inferred], so a `wl_pointer` click is of the portal press's class: whatever
+    drives the seat makes one, and no other program can.
+- Options, each with what it means on Ubuntu 24.04. GNOME 46 serves no `GlobalShortcuts`
+  backend (LINUX.md section 3), so no portal press comes there whatever the answer, and the GNOME
+  custom shortcuts LINUX.md offers there run `eileen ctl mute`, a command any program can run,
+  which stays mute-only under every option [inferred: `eileen ctl` is not built]:
+  1. Status quo. Nothing on Linux unmutes, approves or denies by hotkey or tray, and approvals go
+     by voice in the voice window. Until WP2's store persists the snapshot a restart unmutes;
+     after that nothing does (point 35). A question asked while voice approval is off (another
+     app on the microphone, audio still playing after the pause, a fleet or nightly run; section
+     2.5) has no answer on Linux and is declined at its deadline, 30 minutes on. S1-L's hotkey
+     and tray checks run with a restart between them (LINUX.md section 7, since
+     `wp10/shell-component-mute`). BUILD.md gains a sentence in sections 2.5 and 2.9 that Linux
+     has none of their physical sources, and WP2's store needs a Linux answer to point 35. On
+     24.04 the same.
+  2. A portal press counts as the user's for unmute only. A press of the mute hotkey that comes as
+     the portal's `Activated` from the session's portal connection, as `ShortcutEvents` checks
+     today, and that counts as a press under `wp10/shell-mute-inputs`'s rule (#625,
+     `PRESS_GAP`), asks `ToggleMute`, with Windows' 1 s doubt after a mute nothing vouched for.
+     Approve and deny stay voice-only, the tray's mute item only mutes, and a Linux HUD sends
+     `physical: false`. On 26.04 the hotkey unmutes with no restart, so S1-L's checks need
+     none and point 35 blocks nothing. Besides the user's keyboard, the makers in the table's
+     second to fifth rows can unmute: a program the user let drive the desktop through the
+     portal, once or with a restore token, a remote session, a uinput device, and XTest where it
+     goes through libei. GNOME Shell's microphone indicator then shows the capture [inferred,
+     LINUX.md section 7]. Eileen's own desktop server must refuse to press the mute trigger once
+     it sends input on Linux (section 2.6's blocked combos), and on GNOME that trigger is the
+     user's choice, read back only as GNOME's translated text ("Press %s",
+     `shortcuts_to_response_variant`). On 24.04 nothing changes: no portal press comes, so
+     option 1 holds there.
+  3. As 2, and the approve and deny hotkeys count too, each chord with at least two modifiers.
+     Every maker of option 2 can then approve a tier-2 call, which section 2.5 keeps for the user
+     alone and Windows refuses to `SendInput`. The two modifiers cannot be held to: the user
+     picks each trigger in GNOME Settings' dialog, where Eileen's `preferred_trigger` is a
+     suggestion [inferred], and the bound trigger comes back only as translated text, so section
+     2.9's settings validator has nothing to check but that text, and the desktop server's block
+     of the approve chord rests on reading it right. On 24.04 nothing changes.
+- Decision (recommended, for the owner's yes or no): option 2. On Linux a press of the mute
+  hotkey that comes as the `GlobalShortcuts` portal's `Activated`, from the connection that
+  answered the session's `CreateSession`, counts as the user's for unmute; approve and deny stay
+  voice-only on Linux; the tray stays mute-only; and a Linux HUD sends `physical: false` until a
+  record of its own decides otherwise; through amendments of BUILD.md sections 2.5, 2.6, 2.9,
+  3.3.3, 3.3.4 and 3.3.6 and section 7's risk that say so.
+- Why: Mute is the user's control of the microphone, and a Linux that cannot unmute without a
+  restart, and not at all once the snapshot persists, fails S1-L's "mute and the tray". The
+  makers of a portal press are the user's keyboard, a program or remote session the user let
+  drive the desktop, and a virtual device that takes root or an installed rule: each of them can
+  already type and click anywhere on the desktop [inferred], so an unmute gives them little they
+  lack, while the tray's `Event` takes any program of the user's with no grant at all. An
+  approval is another matter: it lets a worker act for the user (a push, a delete), section 2.5
+  builds it from the user's own input alone, and Windows refuses a program's input for it, so on
+  Linux its one source of that kind stays speech in the voice window. Approve and deny by hotkey
+  would also rest on GNOME's translated text for the two modifiers and for the desktop server's
+  block. Option 1 is safe but leaves Linux with no unmute once the snapshot persists. The sender
+  check option 2 rests on is in the code already, so the change is a mapping and its tests, not
+  a new mechanism.
+- Consequences: Until the owner answers, option 1 holds, as LINUX.md section 3 says. On yes, the
+  amendments come first, from WP10 for the owner's review: section 2.5 (:541), where the approve
+  and deny hotkeys count on Windows alone; section 2.9 (:757 and :759), for a Linux HUD's
+  `physical` and the Linux mute hotkey's rule; section 3.3.3's comment on `UserInput` (:1793 and
+  :1794) and section 3.3.4's `ApprovalSource` (`HudClick` and `Hotkey`, :1904 and :1905),
+  which say "Raw Input"; section 3.3.6 (:2015), for `physical` on Linux; section 2.6 (:575),
+  whose stop on physical input has no device source on Linux (point 20); and section 7's risk
+  (:4760); with a line in the revision log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
+  `wp10/device-rule-linux`'s Suggested guidance changes give them. Then in `eileen-shell-linux`
+  `mute_input` (`src/host/mute.rs`, #625) turns the mute hotkey's counted press into
+  `ToggleMute` with the 1 s doubt, the tray's choice stays `SetMute(true)`, each with a test,
+  and the crate docs (`host.rs`'s Traps, `host/mute.rs`, `component.rs`) and LINUX.md sections 3
+  and 7 follow. On no, the amendment says instead
+  in sections 2.5 and 2.9 that Linux has none of their physical sources, and point 35's ask of
+  WP2 stands. Either way 24.04 is unchanged, and a Linux HUD sends `physical: false`; one drawn
+  by a GNOME Shell extension (LINUX.md section 3's first option) would send its clicks over
+  D-Bus, where a sender check like the portal's could apply [inferred].
+- Source: `wp10/device-rule-linux`; BUILD.md:541, :575, :757, :759, :1793, :1904, :1905,
+  :2015 and :4760, and the revision log's entries for #587 and #591; `eileen-shell-win`'s
+  `click.rs`, `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
+  `src/tray.rs` and `src/host/mute.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections
+  3, 4 and 7; points 20 and 35 of Findings for other packages; mutter 50.7's
+  `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
+  xdg-desktop-portal 1.21.2's `src/remote-desktop.c`, each read on 2026-12-21; mutter 46's
+  `src/core/events.c`, as the physical activity record read it.
 
 ## Owner direction to record
 
