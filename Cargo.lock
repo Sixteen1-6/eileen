@@ -895,6 +895,7 @@ dependencies = [
  "eileen-learn",
  "eileen-record",
  "eileen-replay",
+ "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
  "eileen-shell-win",

@@ -243,6 +243,7 @@ impl From<RunError> for CliError {
 }
 
 pub(crate) mod servers;
+pub(crate) mod speech;
 
 #[cfg(test)]
 mod tests;

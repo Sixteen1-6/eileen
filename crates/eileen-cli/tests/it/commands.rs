@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
+use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::ids::SessionId;
@@ -154,9 +155,9 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let wired = wiring::core(wiring::core_config(), eileen_harness::unwired());
+    let wired = wiring::core(wiring::core_config(), eileen_harness::unwired(), Speech::default());
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> = wiring::components(eileen_harness::unwired())
+    let alone: Vec<&str> = wiring::components(eileen_harness::unwired(), Speech::default())
         .iter()
         .map(|component| component.name())
         .collect();
@@ -179,7 +180,7 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = wiring::components(eileen_harness::unwired())
+    let names = wiring::components(eileen_harness::unwired(), Speech::default())
         .iter()
         .map(|component| component.name())
         .collect::<Vec<_>>();
