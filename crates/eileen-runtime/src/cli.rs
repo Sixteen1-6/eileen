@@ -1,16 +1,19 @@
 //! The commands of BUILD.md section 3.5 that `eileen-runtime` implements, which `eileen-cli`
 //! dispatches here: `run`, `say`, `status`, `jobs`, `about`, `setup`, `doctor` (every check but
 //! `claude`), `voice` (forwarded to `eileen-speech.exe`), `trace`, `logs`, `incident`, `debug`,
-//! `mcp-probe` and `bench`. Only `incident show` and `doctor machine` run so far.
+//! `mcp-probe` and `bench`. `run` (its start and stop; [`run()`]), `incident show` and
+//! `doctor machine` run so far.
 
 pub(crate) mod incident;
 mod machine;
+mod run;
+
+pub use run::{Root, Wired, run};
 
 use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use eileen_contracts::ports::Component;
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -55,6 +58,22 @@ pub enum CliError {
     /// A doctor's report could not be written to standard output.
     #[error("Could not print the report ({0}).")]
     DoctorOutput(std::io::ErrorKind),
+    /// A part `eileen run` needs before the core runs could not be made.
+    #[error("Eileen could not start: {0} ({1}).")]
+    Start(&'static str, std::io::ErrorKind),
+    /// Tracing could not start: which part, never the error's words, which can quote the log
+    /// folder.
+    #[error("Eileen could not start its logs: {0}.")]
+    Tracing(&'static str),
+    /// The OS's random generator failed, so no session id was minted.
+    #[error("Eileen could not start: the OS's random generator failed.")]
+    Random,
+    /// The components cannot run together, found before any started: two claim one family.
+    #[error("Eileen could not start: {0}.")]
+    Wiring(String),
+    /// A component or the core ended the run. Names the component, never what it said.
+    #[error("Eileen stopped: {0}.")]
+    Stopped(String),
 }
 
 /// `eileen run`: start everything.
@@ -186,11 +205,6 @@ pub enum DebugCommand {
 
 const fn not_built(command: &'static str) -> Result<(), CliError> {
     Err(CliError::NotBuilt { command })
-}
-
-/// Runs `eileen run` with the components the composition root wired.
-pub fn run(_args: RunArgs, _components: Vec<Box<dyn Component>>) -> Result<(), CliError> {
-    not_built("eileen run")
 }
 
 /// Runs `eileen say`.

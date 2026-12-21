@@ -1,11 +1,38 @@
-//! The components `eileen run` starts (section 3.3.15): each crate's `component(cfg)`, with the
-//! recording's responder in place of the harness under `--replay-models`. WP0's stubs return
-//! components that accept their effects and do nothing.
+//! What `eileen run` runs (section 3.3.15): the core's configuration and ports, and each crate's
+//! `component(cfg)`, with the recording's responder in place of the harness under
+//! `--replay-models`. WP0's stubs return components that accept their effects and do nothing.
+//!
+//! - **Ports.** The intent resolver is slice S1's `SliceResolver` until WP7 builds
+//!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
+//!   their crates' own.
+//! - **Local time.** On Windows the PC's offsets from UTC for this year and the next come from
+//!   `eileen-shell-win`'s zone reader; when it cannot read them, and off Windows until WP10, the
+//!   core speaks UTC, and on Windows a `local_time.unread` warning says so.
 
 use eileen_audio::AudioConfig;
+use eileen_core::{CoreConfig, CorePorts, LocalTime};
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
-use eileen_runtime::cli::RunArgs;
+use eileen_runtime::bootstrap::SliceResolver;
+use eileen_runtime::cli::{Root, RunArgs, Wired};
+
+/// Everything a run with these arguments runs.
+#[must_use]
+pub fn wire(args: &RunArgs, _root: &Root<'_>) -> Wired {
+    let config = CoreConfig { local_time: local_time(), ..CoreConfig::default() };
+    Wired { config, ports: ports(), components: components(args) }
+}
+
+/// The core's pure parts.
+#[must_use]
+pub fn ports() -> CorePorts {
+    CorePorts {
+        resolver: Box::new(SliceResolver),
+        cleaner: Box::new(eileen_dictation::Cleaner),
+        settings: Box::new(eileen_config::Validator),
+        skills: Box::new(eileen_skills::Engine),
+    }
+}
 
 /// The components for a run with these arguments.
 #[must_use]
@@ -34,4 +61,34 @@ fn platform_components() -> Vec<Box<dyn Component>> {
 #[cfg(not(windows))]
 const fn platform_components() -> Vec<Box<dyn Component>> {
     Vec::new()
+}
+
+/// The PC's offsets from UTC from the start of this year to the end of the next, read from the
+/// system's time zone.
+#[cfg(windows)]
+fn local_time() -> LocalTime {
+    use eileen_core::LocalOffset;
+    use eileen_stdx::clock::Clock as _;
+
+    let year = eileen_stdx::clock::system().wall().date().y;
+    match eileen_shell_win::zone::local_offsets(year) {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(error) => {
+            tracing::warn!(name: eileen_trace::names::LOCAL_TIME_UNREAD, error = %error);
+            LocalTime::default()
+        }
+    }
+}
+
+/// UTC: `eileen-shell-linux` has no zone reader yet (WP10).
+#[cfg(not(windows))]
+fn local_time() -> LocalTime {
+    LocalTime::default()
 }
