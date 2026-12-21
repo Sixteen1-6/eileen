@@ -26,7 +26,7 @@ use eileen_contracts::speech::{
 use crate::listen::{Heard, MintTurn, Recognizer, VoiceActivity, level_below_full_scale};
 use crate::pipe::{AudioIn, Replies, Stages};
 use crate::stages::{Engines, Listening};
-use crate::turn::{TurnDetector, Vote};
+use crate::turn::{Ballot, TurnDetector, Vote};
 
 /// A window this near full scale, in dB, is speech: quieter than a person at a desk, louder than
 /// the room.
@@ -194,8 +194,8 @@ impl Engines for Script {
 pub(crate) struct OnlySilence;
 
 impl TurnDetector for OnlySilence {
-    fn vote(&mut self, _audio: &[i16], _partial: &str) -> Vote {
-        Vote { complete: false, smart_turn_pct: 0 }
+    fn vote(&mut self, _audio: &[i16], _partial: &str) -> Ballot {
+        Ballot::Cast(Vote::NONE)
     }
 
     fn languages(&self) -> LanguageSupport {

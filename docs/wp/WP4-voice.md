@@ -530,6 +530,33 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
   `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
 
+- `wp4/s1-speech-smart-turn` (the end-of-turn engine): Smart Turn v3.2 behind
+  `turn::TurnDetector`, crate-private in `eileen-speech` until the run has every engine.
+  `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
+  runs the model; `TurnDetector::vote` now returns a `turn::Ballot`, a vote or the place it will
+  come to, and `turn::Turn` looks there at each quiet window. The rules around the vote are as
+  they were. `smart_turn::session` is the model on `ort`, Windows only. What the two ONNX engines
+  share (the environment with telemetry off, sleeping threads, the check of input and output
+  names, the read of an output) moved from `silero::session` to `onnx`; Silero does what it did.
+  `models.toml` has the entry of section 4.2, with a download address that names a commit.
+  - **Evidence.** `smart_turn::tests`, three new tests in `turn::tests`, and
+    `models::tests::the_list_pins_the_end_of_turn_model_of_the_plan`, on every OS.
+  - **Not run.** No model file was on the Mac this was built on, so the real model has never run
+    here. The Windows code was only type-checked and linted there, with `ort` moved out of the
+    Windows table for that check alone. To check the model: put it in the data folder's `models`
+    folder; run `tools/smart_turn_reference.py` once, which writes the expected scores of eight
+    synthetic turns; then
+    `cargo xtask test --owner --exclusive --success-output final -p eileen-speech
+    smart_turn::tests::owner_pc::`. It allows 0.05 and prints what a vote takes.
+  - **Cost.** The log-mel takes 1.3 ms at p50 and 1.6 ms at p95 on the Mac (release build, 200
+    runs), the same for a turn of 1 s and of 8 s, and the copy of 8 s of audio 3 microseconds,
+    which is all that is left on the connection's task. The model itself is unmeasured here:
+    section 4.3's 70 to 100 ms, up to about 250 ms on a busy PC, stand until the test above runs.
+  - **Still to come.** The run that loads it, `eileen-speech setup`, the `turn.detect` span, votes
+    that keep up with a replay (decision below), and acceptance 4, on the synthetic set and on real
+    sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
+    committed with the first run of the model; until then that test fails by saying so.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
@@ -1131,6 +1158,64 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
 
+- Smart Turn's vote (`wp4/s1-speech-smart-turn`): complete from 90 percent, on a thread of its own,
+  and "not complete" whenever there is no answer.
+  - **Read.** Smart Turn's
+    [inference.py](https://github.com/pipecat-ai/smart-turn/blob/4e12f2bbef04e47c348836f57100885f6973a5ae/inference.py)
+    and `train.py` (BSD-2-Clause), with its issues 41, 47 and 48; Pipecat's
+    [base_smart_turn.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/audio/turn/smart_turn/base_smart_turn.py)
+    and `local_smart_turn_v3.py` (BSD-2-Clause); LiveKit's
+    [inference/eot](https://github.com/livekit/agents/tree/8be63d8b8f2c15ce26892e99e5728f823ac4836f/livekit-agents/livekit/agents/inference/eot)
+    and `voice/audio_recognition.py` (Apache-2.0); Deepgram's and AssemblyAI's published
+    end-of-turn settings. Ideas only; no code was copied.
+  - **The same.** One question per pause, 200 ms into it; at most 8 s of sound with zeros before
+    it; an answer to a pause the speaker has left is dropped; the model runs off the thread that
+    moves audio (Pipecat moved it there after it had held up its own loop).
+  - **How 90 was chosen.** 50 is inherited from Smart Turn's own scripts, not chosen.
+    LiveKit publishes this model's score at every pause of its
+    [eot-bench](https://github.com/livekit/eot-bench/tree/d9b56757027dc0bc95d1cb31d70d030792872e0a/output/livekit__eot-bench-data__validation__min_silence_100ms/en/smart_turn_audio_adapter__cb4f57229a),
+    real English turns: 2,158 hesitations of 0.2 to 5 s and 1,744 ends. Worked out from that file for
+    one vote at 0.2 s and a cap of 1.2 s, without the words:
+
+    | Complete from | Hesitations cut off | Mean wait after a real end | Ends the vote catches |
+    |---|---|---|---|
+    | 50 | 32.7% | 437 ms | 76% |
+    | 70 | 28.3% | 500 ms | 70% |
+    | 80 | 25.6% | 548 ms | 65% |
+    | **90** | **21.7%** | **624 ms** | **58%** |
+    | 95 | 17.4% | 724 ms | 48% |
+    | never (cap only) | 8.6% | 1,200 ms | 0% |
+
+    The table leaves out the model's own time. With a vote of 100 ms, which ends a turn at 352 ms, a
+    bar of 90 cuts off 19.0% at a mean wait of 711 ms.
+    From below: between 50 and 90 the model is guessing on this set, where 45% of the pauses are
+    ends (326 ends, 287 hesitations), and a cut sentence costs more than a second of waiting; from
+    90 it is right three times in four. In real calls, where more pauses are ends (84% in issue 41),
+    most such scores would be ends, which then wait for the cap. From above: the voice-stack
+    report's ten complete utterances scored 95 to 99, and a score moves by a few hundredths between
+    builds of ONNX Runtime (issue 47), so a higher bar would make plain commands wait. No bar is
+    enough alone: seven of that report's nine cut sentences scored 96 to 98, so only the words can
+    hold those. 90 is provisional until acceptance 4. A second source agrees: of the 160 pauses inside spoken English numbers that
+    [numhold](https://github.com/Rehansanjay/numhold/blob/ac82d615bd375b2521313197b45819de3edbe659/eval/results/smart_turn.csv)
+    (MIT) scored with this very file, 50 calls 44% complete and 90 calls 17%.
+  - **Better here.** Failures: Pipecat takes a timeout for "complete" and LiveKit any failure,
+    which cuts the speaker off when the PC is busy. Here every failure is "not complete", since the
+    1.2 s cap ends the turn anyway. Questions nobody waits for any more are skipped, the queue holds
+    one for each source, and the words can still veto the vote. A model that cannot run is known
+    before the connection opens.
+  - **Different, and not measured.** Pipecat also gives the model a little of the sound before the
+    speech. Here the turn's sound starts at the first window scored as speech, though the recognizer
+    hears up to 320 ms before it. If the real model scores better with them, `listen` can hand them
+    to `Turn` too.
+  - **The price.** The vote counts from the first window after it arrives, up to 32 ms late. In a
+    replay after a restart the audio comes faster than the model answers, so a pause of 224 ms to
+    1.2 s that would have ended a turn live does not, and two commands arrive as one turn. The
+    recognizer will fall behind in the same way, so one rule in the pipe should serve both: while a
+    question asked on a replayed frame is open, read no further, up to a deadline.
+  - **What these numbers do not say.** LiveKit ran the model's full-precision build, not the 8-bit
+    one Eileen ships, on conversations and not on commands to a PC. The owner's recordings
+    (acceptance 4) still decide.
+
 Open questions the speech series has raised, each proposed in its pull request:
 
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
@@ -1151,6 +1236,17 @@ Open questions the speech series has raised, each proposed in its pull request:
   First numbers (`wp4/s1-speech-vad`, clean synthetic voices): every "no", "stop" and "yes" from
   a warm memory gave a run of at least 8 windows, but some only just, so a quick or quiet word
   can fall short. That speaks for a run of 5 or 6 once real recordings can confirm it.
+- What a middling end-of-turn score does (`wp4/s1-speech-smart-turn`). Section 2.8 knows only
+  "complete" and "not complete". On the same eot-bench file, ending at once from 95 and after 600 ms
+  of silence from 50 cuts off about as many hesitations as one bar at 90 (21.6% and 21.7%) with
+  70 ms less waiting (552 and 624 ms); from 97, 19.6% at 587 ms. It needs no second run of the model.
+  Proposed as an amendment of section 2.8's end-of-turn row, once the owner's recordings can
+  check it.
+- A number broken off ("my number is five five"). It ends on no continuation cue, and the model
+  often calls it complete (numhold's 17% above, even at 90). numhold's rule on the transcript took
+  the spoken numbers cut off at least once, at a bar of 50, from 28% to 5% in English (30% to 8%
+  with Hindi) and held back 6% of real ends; its audio is read speech at 8 kHz. Proposed as a part of its
+  own in `turn`.
 - Voice activity that keeps failing. Each window then counts as silence, so Eileen is deaf with a
   live heartbeat. `Stages` has no way to end the connection, which would make the core start the
   process again; the run that loads the models should add one.
