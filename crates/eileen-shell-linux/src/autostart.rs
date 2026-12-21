@@ -369,5 +369,33 @@ mod tests {
                 prop_assert_eq!(written.map(|text| read_back(&text)), Ok(Ok(quoted)));
             }
         }
+
+        /// `exec_value` alone, past the Traps, so that every quoting and string escape it has
+        /// is read back, whichever the Traps let through. No `%`, which `exec_args` refuses in
+        /// quotes, nor NUL, which no desktop entry can hold.
+        #[test]
+        fn the_exec_value_reads_back_to_its_words_past_the_traps(
+            program in quotable(),
+            arguments in prop::collection::vec(quotable(), 0..4),
+        ) {
+            let program = format!("/{program}");
+            let words: Vec<&str> =
+                std::iter::once(program.as_str()).chain(arguments.iter().map(String::as_str)).collect();
+            let text = format!("[Desktop Entry]\nExec={}\n", exec_value(&words));
+            let quoted: Vec<ExecArg> =
+                words.iter().map(|&text| ExecArg { text: text.to_owned(), quoted: true }).collect();
+            prop_assert_eq!(read_back(&text), Ok(quoted));
+        }
+    }
+
+    /// A word for `exec_value` alone: most often one with what its quoting escapes (`"`, `` ` ``,
+    /// `$`, a backslash) and the control characters the string escapes name, sometimes any text,
+    /// with `%` and NUL taken out.
+    fn quotable() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => "[a \"`$\\\\\\t\\n\\r\\x7f\\x{85}]{0,6}",
+            1 => any::<String>(),
+        ]
+        .prop_map(|word| word.replace(['%', '\0'], ""))
     }
 }
