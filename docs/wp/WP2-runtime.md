@@ -1130,19 +1130,28 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **The transcript stub's flag.** BUILD.md sections 3.5 and 4.7 (amended by #730) name it, what
     its file holds and what each stub needs before a run accepts it.
   - **Never by accident.** Only the command line opens a route. A stub needs a data folder named
-    for the run, and `eileen run` refuses the one a run without `--data-dir` would use, by
-    whatever path, before it writes there, so no scripted conversation lands among the user's;
-    scripted words need a recording, since beside a live microphone any noise would speak the
-    next line; and the stub of `claude` stands only in a build folder. The speech stub is part of
-    `eileen-speech`, so an installed Eileen takes `--stub-speech` too, beside the real `claude` as
-    well, as section 4.7 allows. Each route in use is one `test.route` warning.
-  - **Checked at the start.** A recording must have a rate the audio component converts (16, 44.1
-    or 48 kHz): at any other the run would stay up and hear nothing. A stub's file is read once
-    and held to what the stub itself takes, and each start of the stub plays a copy of what was
-    read, in the run's own data folder. A capture goes only where nothing is yet, and is made once
-    the ports, the pipes and the speech parts are, so it never replaces an earlier capture, a file
-    of the run's own or anything else, and a refused run leaves none. The cost: the same command
-    run twice needs another name for its capture, or the old file gone.
+    for the run, and `eileen run` refuses one a run without `--data-dir` would use, by whatever
+    path, before it writes there, so no scripted conversation lands among the user's. With
+    `EILEEN_DATA_DIR` set for tests in one terminal, Eileen's default folder is refused as well:
+    the folder each of the variables gives counts, not only the one in use. A folder that only
+    another terminal's variable names cannot be known. Scripted words need a recording, since
+    beside a live microphone any noise would speak the next line; and the stub of `claude` stands
+    only in a build folder. The speech stub is part of `eileen-speech`, so an installed Eileen
+    takes `--stub-speech` too, beside the real `claude` as well, as section 4.7 allows. Each route
+    in use is one `test.route` warning.
+  - **Checked at the start.** A recording must hold sound, at a rate the audio component converts
+    (16, 44.1 or 48 kHz): with any other the run would stay up and hear nothing. A stub's file is
+    read once and held to what the stub itself takes. A capture goes only into a folder that is
+    there, where nothing is yet, so it never replaces an earlier capture, a file of the run's own
+    or anything else. The cost: the same command run twice needs another name for its capture, or
+    the old file gone.
+  - **Made last.** Reading the flags writes nothing. The capture, and the copies of the stubs'
+    files that each start of a stub plays, are made once the port, the pipes and the speech parts
+    are. The run then holds the owner's pipe, so a second one that is refused, for a flag or
+    because the first holds that pipe, changes nothing the first plays and leaves only its log. The
+    copies keep one name for every run, since the model probe finds its own in a folder the harness
+    fixes. Two runs that no pipe keeps apart (on macOS until #733, or on Linux with two runtime
+    folders) need a data folder each, as section 4.7 asks of every run with a stub.
   - **Nothing weaker.** The speech stub is the same `eileen-speech` behind the same pipe, token
     and caller checks. `eileen-harness` does not know the stub exists: it gets another executable,
     and the endpoints given to it put the script in each session's scratch folder, where the stub
@@ -1165,14 +1174,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     speech process. Home Assistant's recording queue has no bound, and its writer ends itself
     after 5 s without audio, whatever comes later: here the capture has a maximum and goes on in
     silence until the run ends. A write that fails, as on a full disk, is not reported yet (below).
-  - **Tests.** `wiring::routes::tests` (eight), `wiring::routes::stub::tests` (four),
+  - **Tests.** `wiring::routes::tests` (nine), `wiring::routes::stub::tests` (four),
     `wiring::speech::tests::a_recording_reaches_the_speech_process_and_its_voice_the_capture`,
     `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
     `it::process::a_flag_with_a_missing_file_ends_the_run_at_its_start`,
     `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`,
     `it::run::a_run_started_muted_first_tells_the_microphone_to_stop` and
-    `it::run::e2e::a_run_refused_for_a_pipe_leaves_no_capture` in `eileen-cli`;
-    `cli::run::view::tests` (three), `cli::run::tests` and
+    `it::run::e2e::a_run_refused_for_a_pipe_makes_no_capture_and_no_copy` in `eileen-cli`;
+    `cli::run::view::tests` (three), `cli::run::tests`,
+    `cli::incident::tests::the_data_override_takes_precedence_over_the_default_state_directory` and
     `cli::run::speech::tests::the_speech_process_is_given_a_stub_only_when_the_run_names_one` in
     `eileen-runtime`.
   - **The conversation** (`it::run::e2e` in `eileen-cli`, which every pull request runs on Windows

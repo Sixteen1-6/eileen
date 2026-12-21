@@ -35,6 +35,7 @@ fn probe_copy(folder: &Folder) -> PathBuf {
 fn the_model_probe_finds_its_script_before_the_run_starts() {
     let folder = Folder::new("probe");
     let stub = stub(&folder);
+    stub.place(PROBE_FOLDER).unwrap();
     assert_eq!(fs::read_to_string(probe_copy(&folder)).unwrap(), SCRIPT);
     let shown = format!("{stub:?}");
     assert!(!shown.contains("eileen-routes-"), "no path in its debug form: {shown}");
@@ -76,7 +77,8 @@ fn a_session_whose_script_cannot_be_written_still_opens_and_the_log_says_so() {
     let endpoints = Endpoints::new(sessions, data, RunWide::default());
     let scripted = Scripted { endpoints, stub: stub(&folder) };
     let session = WorkerSessionId::from_parts(1_790_000_000_000, 1);
-    fs::write(folder.data().join("run").join(session.to_string()), "in the way").unwrap();
+    fs::create_dir_all(folder.data()).unwrap();
+    fs::write(folder.data().join("run"), "in the way").unwrap();
     let grounds = SessionGrounds::default();
     let (opened, log) = capture(|| scripted.open(session, ShimRole::Brain, &grounds));
     assert!(opened.is_ok(), "the stub itself says it has no script");

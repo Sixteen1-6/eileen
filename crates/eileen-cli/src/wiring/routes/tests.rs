@@ -9,7 +9,7 @@ use eileen_runtime::cli::{CliError, RunArgs};
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
-use super::{HARNESS, Routes, SINK, SOURCE, SPEECH, read, runs, sink};
+use super::{HARNESS, Routes, SINK, SOURCE, SPEECH, read, runs};
 
 pub(super) const SCRIPT: &str =
     include_str!("../../../../../tests/harness-scripts/brain-two-turns.ndjson");
@@ -81,12 +81,13 @@ impl Drop for Folder {
 #[test]
 fn a_run_without_the_flags_opens_no_route_and_logs_none() {
     let folder = Folder::new("none");
-    let (routes, log) = capture(|| {
+    let (mut routes, log) = capture(|| {
         let nobody = || -> io::Result<PathBuf> { panic!("a normal run looks for no stub") };
         read(&RunArgs::default(), &folder.data(), nobody).unwrap()
     });
-    let Routes { sound, captured, transcripts, stub } = routes;
-    assert!(sound.capture.is_none() && captured.is_none(), "no recording and no capture");
+    routes.make().unwrap();
+    let Routes { sound, transcripts, stub, .. } = routes;
+    assert!(sound.capture.is_none() && sound.playback.is_none(), "no recording and no capture");
     assert!(transcripts.is_none() && stub.is_none(), "no stub");
     assert_eq!(log.events_named(names::TEST_ROUTE).len(), 0, "and the log names none");
     assert!(!folder.data().exists(), "nothing was written");
@@ -95,10 +96,14 @@ fn a_run_without_the_flags_opens_no_route_and_logs_none() {
 #[test]
 fn each_flag_opens_its_route_and_is_named_in_the_log() {
     let folder = Folder::new("all");
-    let (routes, log) = capture(|| folder.read(&folder.args()).unwrap());
-    assert!(routes.sound.capture.is_some() && routes.transcripts.is_some());
-    assert_eq!(routes.captured, Some(folder.file("says.wav")));
-    assert!(!folder.file("says.wav").exists(), "made once nothing else can refuse the run");
+    let (mut routes, log) = capture(|| folder.read(&folder.args()).unwrap());
+    let made = || [folder.data(), folder.file("says.wav")].map(|file| file.exists());
+    assert_eq!(made(), [false; 2], "no file until nothing else can refuse the run");
+    routes.make().unwrap();
+    assert_eq!(made(), [true; 2]);
+    assert!(routes.sound.capture.is_some() && routes.sound.playback.is_some());
+    let shown = format!("{routes:?}");
+    assert!(!shown.contains("what time") && !shown.contains("said"), "no words: {shown}");
     assert_eq!(routes.stub.expect("a stub").exe(), folder.stub(), "beside eileen");
     let logged = log.events_named(names::TEST_ROUTE);
     let flags: Vec<_> = logged.iter().filter_map(|event| event.fields["flag"].as_str()).collect();
@@ -109,6 +114,8 @@ fn each_flag_opens_its_route_and_is_named_in_the_log() {
 fn a_flag_with_a_missing_or_wrong_file_says_which_and_why() {
     let folder = Folder::new("wrong");
     fs::create_dir_all(folder.file("folder")).unwrap();
+    let format = StreamFormat { sample_rate_hz: 16_000, channels: 1 };
+    WavClip::new(format, Vec::new()).unwrap().write(&folder.file("empty.wav")).unwrap();
     fs::write(folder.file("blank.txt"), "\n  \n").unwrap();
     fs::write(folder.file("mark.txt"), "\u{feff}\n").unwrap();
     fs::write(folder.file("long.txt"), format!("one\n{}\n", "a".repeat(4_097))).unwrap();
@@ -132,7 +139,12 @@ fn a_flag_with_a_missing_or_wrong_file_says_which_and_why() {
         (source(folder.flag("wav:", "none.wav")), "--audio-source: its file cannot be read"),
         (source(folder.flag("wav:", "folder")), "--audio-source: it names no file"),
         (source(folder.flag("wav:", "said.txt")), "--audio-source: the audio stream failed"),
+        (source(folder.flag("wav:", "empty.wav")), "--audio-source: its file holds no sound"),
         (capture(folder.flag("wav:", "says.wav")), "--audio-sink: it takes `capture:<file>`"),
+        (
+            capture(folder.flag("capture:", "none/says.wav")),
+            "--audio-sink: its folder is not there",
+        ),
         (speech("none.txt"), "--stub-speech: its file cannot be read"),
         (speech("folder"), "--stub-speech: it names no file"),
         (speech("said.wav"), "--stub-speech: its file cannot be read"),
@@ -165,11 +177,19 @@ fn a_capture_goes_only_where_nothing_is_yet() {
         let expected = "--audio-sink: something is already at its path";
         assert!(said.contains(expected), "{name}: {said}");
     };
-    // The first is the copy this very run makes of the transcripts.
-    for name in ["data/run/stub-speech.txt", "said.wav", "again.wav", "folder"] {
+    for name in ["said.wav", "again.wav", "folder"] {
         refused(name);
     }
     assert_eq!(fs::read(folder.file("said.wav")).unwrap(), recording, "and it is as it was");
+    // The copies this very run makes: nothing is there until it does.
+    for name in ["data/run/stub-speech.txt", "data/run/model-probe/cwd/stub.ndjson"] {
+        let audio_sink = Some(folder.flag("capture:", name));
+        fs::create_dir_all(folder.file(name).parent().unwrap()).unwrap();
+        let mut routes = folder.read(&RunArgs { audio_sink, ..folder.args() }).unwrap();
+        let said = routes.make().unwrap_err().to_string();
+        assert!(said.contains("--audio-sink: something is already"), "{name}: {said}");
+        fs::remove_dir_all(folder.data()).unwrap();
+    }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("nothing", folder.file("link.wav")).unwrap();
@@ -208,10 +228,33 @@ fn the_speech_process_hears_what_the_file_held_at_the_start() {
     let folder = Folder::new("words");
     let said = "\u{feff}Eileen, what time is it?\n\n";
     fs::write(folder.file("said.txt"), said).unwrap();
-    let copy = folder.read(&folder.args()).unwrap().transcripts.expect("the words");
+    let mut routes = folder.read(&folder.args()).unwrap();
     fs::write(folder.file("said.txt"), "changed since").unwrap();
+    routes.make().unwrap();
+    let copy = routes.transcripts.expect("the words").copy;
     assert_eq!(fs::read_to_string(&copy).unwrap(), said);
     assert_eq!(copy, folder.data().join("run").join("stub-speech.txt"), "in this run's folder");
+}
+
+/// The servers refuse a second run after its flags are read, since the first holds the owner's
+/// pipe.
+#[test]
+fn a_second_run_refused_changes_nothing_the_first_one_plays() {
+    let folder = Folder::new("second");
+    folder.read(&folder.args()).unwrap().make().unwrap();
+    let run = folder.data().join("run");
+    let copies = [run.join("stub-speech.txt"), run.join("model-probe/cwd/stub.ndjson")];
+    let played = || copies.clone().map(|copy| fs::read_to_string(copy).unwrap());
+    let first = played();
+
+    fs::write(folder.file("said.txt"), "Eileen, something else.").unwrap();
+    fs::write(folder.file("script.ndjson"), "{\"kind\":\"await_user\"}").unwrap();
+    let audio_sink = Some(folder.flag("capture:", "second.wav"));
+    let second = folder.read(&RunArgs { audio_sink, ..folder.args() });
+    assert!(second.is_ok(), "its flags are fine");
+    assert_eq!(played(), first);
+    folder.refusal(&folder.args());
+    assert_eq!(played(), first, "nor one refused for its flags");
 }
 
 #[test]
@@ -223,18 +266,23 @@ fn a_stub_finds_its_copy_from_any_folder_when_the_data_folder_is_relative() {
 #[test]
 fn a_file_that_cannot_be_made_names_its_flag_and_why() {
     let folder = Folder::new("unmade");
-    let Err(no_folder) = sink(&folder.file("none").join("says.wav")) else {
-        panic!("a capture in a folder that is not there");
-    };
-    let said = no_folder.to_string();
-    assert!(said.contains("--audio-sink: the audio stream failed ("), "{said}");
-    assert!(!said.contains("eileen-routes-"), "the path stays out of the message: {said}");
+    let too_long = Some(folder.flag("capture:", &"a".repeat(300)));
     fs::write(folder.data(), "in the way").unwrap();
-    for (flag, args) in [
-        (SPEECH, RunArgs { stub_harness: None, ..folder.args() }),
-        (HARNESS, RunArgs { stub_speech: None, ..folder.args() }),
+    let only = RunArgs { stub_speech: None, stub_harness: None, ..folder.args() };
+    for (expected, args) in [
+        ("--audio-sink: the audio stream failed (", RunArgs { audio_sink: too_long, ..only }),
+        (
+            "--stub-speech: its copy cannot be written",
+            RunArgs { stub_harness: None, ..folder.args() },
+        ),
+        (
+            "--stub-harness: its copy cannot be written",
+            RunArgs { stub_speech: None, ..folder.args() },
+        ),
     ] {
-        let said = folder.refusal(&args);
-        assert!(said.contains(&format!("{flag}: its copy cannot be written")), "{said}");
+        let said = folder.read(&args).unwrap().make().unwrap_err().to_string();
+        assert!(said.contains(expected), "{said}");
+        assert!(!said.contains("eileen-routes-"), "the path stays out of the message: {said}");
+        assert!(!folder.file("says.wav").exists(), "no capture either");
     }
 }

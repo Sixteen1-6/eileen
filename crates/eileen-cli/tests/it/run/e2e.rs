@@ -275,7 +275,7 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
 /// In this process, which starts nothing: it holds one of the run's own pipes, so the run is
 /// refused once its flags are read. Where the OS has no pipes the scripted words refuse it.
 #[test]
-fn a_run_refused_for_a_pipe_leaves_no_capture() {
+fn a_run_refused_for_a_pipe_makes_no_capture_and_no_copy() {
     let folder = Folder::new("held");
     let file = |form: &str, name| Some(format!("{form}{}", folder.file(name).display()));
     let args = RunArgs {
@@ -291,6 +291,8 @@ fn a_run_refused_for_a_pipe_leaves_no_capture() {
             let _held = PipeServer::bind(&pipe);
             let refused = wiring::wire(args, root).unwrap_err();
             assert!(!folder.file("says.wav").exists(), "{refused}");
+            // The Eileen that holds the pipe may be playing copies of its own there.
+            assert!(!folder.file("data").join("run").exists(), "{refused}");
         }
         Err(checked.clone())
     });

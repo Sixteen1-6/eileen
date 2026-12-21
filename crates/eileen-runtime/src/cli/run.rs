@@ -6,7 +6,7 @@
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
 //!   runtime, the OS's random generator, the wiring with its servers' port and pipes) is
 //!   checked first and reported as a [`CliError`], so a run that cannot start says why and
-//!   starts no component. A run with a stub is refused in the folder a run without `--data-dir`
+//!   starts no component. A run with a stub is refused in a folder a run without `--data-dir`
 //!   would use before anything is written there.
 //! - **Stopping.** The first Ctrl+C triggers the run's [`Shutdown`]: the driver stops stepping
 //!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
@@ -218,15 +218,16 @@ fn not_built_flag(args: &RunArgs) -> Result<(), CliError> {
     }
 }
 
-/// Refuses a run with a stub in the folder a run without `--data-dir` would use, by whatever
-/// path it is named: its scripted conversation would land among the user's own.
+/// Refuses a run with a stub in a folder a run without `--data-dir` would use, by whatever path
+/// it is named: its scripted conversation would land among the user's own. A variable can be this
+/// terminal's alone, so the folder each one gives counts, not only the one in use.
 fn stub_apart(args: &RunArgs, data_dir: &Path) -> Result<(), CliError> {
     // As written where the OS gives no real path: for a folder that is not there, or on a volume
     // that cannot say one.
     let real = |dir: &Path| dir.canonicalize().or_else(|_| std::path::absolute(dir)).ok();
-    let usual = || incident::data_dir(std::env::var_os);
+    let mut usual = incident::data_dirs(std::env::var_os);
     let stubbed = args.stub_speech.is_some() || args.stub_harness.is_some();
-    if stubbed && usual().is_ok_and(|usual| real(&usual) == real(data_dir)) {
+    if stubbed && usual.any(|usual| real(&usual) == real(data_dir)) {
         let reason = "--data-dir: a stub needs a folder of its own, not Eileen's usual one";
         return Err(CliError::Wiring(reason.to_owned()));
     }

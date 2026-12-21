@@ -9,7 +9,8 @@
 //!   allowlist without it. It is written under Eileen's data folder only, never in a repository.
 //! - **Read once.** Every line is checked at start to be one the stub plays, and every process of
 //!   the run plays what was read then, each from its first line: the variable names the probe's
-//!   copy, not the file the user gave.
+//!   copy, not the file the user gave. That copy's path is the same for every run over the data
+//!   folder, so `Routes::make` writes it only once the run holds the owner's pipe.
 //! - **Leaves nothing behind for a real run.** The stub has no version, so the harness keeps no
 //!   model id it answers with past this run.
 
@@ -57,12 +58,12 @@ impl fmt::Debug for Stub {
 
 impl Stub {
     /// The stub beside the executable `eileen` names, playing `script` for a run over the data
-    /// folder `data_dir`, with the model probe's copy of the script in place.
+    /// folder `data_dir`. [`Stub::place`] puts each copy in place.
     ///
     /// # Errors
     ///
-    /// [`CliError::Wiring`] naming the flag, when the script cannot be read or is none, its copy
-    /// cannot be written, or the stub is not there.
+    /// [`CliError::Wiring`] naming the flag, when the script cannot be read or is none, or the
+    /// stub is not there.
     pub(super) fn prepare(
         script: &Path,
         data_dir: &Path,
@@ -77,12 +78,16 @@ impl Stub {
             return Err(refused(HARNESS, format_args!("{PROGRAM} is not beside eileen")));
         }
         let runs = runs(data_dir).map_err(uncopied(HARNESS))?;
-        let copy = place(&runs, PROBE_FOLDER, &lines)
-            .map_err(uncopied(HARNESS))?
+        let copy = scratch(&runs, PROBE_FOLDER)
             .into_os_string()
             .into_string()
             .map_err(|_| refused(HARNESS, "the data folder's path is not Unicode"))?;
         Ok(Self { exe, copy, lines: lines.into(), runs })
+    }
+
+    /// Puts a copy of the script in the scratch folder of the session `folder` names.
+    pub(super) fn place(&self, folder: &str) -> io::Result<()> {
+        put(&scratch(&self.runs, folder), &self.lines)
     }
 
     /// The executable started in place of `claude`.
@@ -98,10 +103,10 @@ impl Stub {
     }
 }
 
-/// Puts the script `lines` in the scratch folder of the session `folder` names, in Eileen's
-/// `run` folder `runs`, and returns its path.
-fn place(runs: &Path, folder: &str, lines: &str) -> io::Result<PathBuf> {
-    put(&runs.join(folder).join("cwd"), SCRATCH_SCRIPT, lines)
+/// Where the stub looks for its script in the scratch folder of the session `folder` names, in
+/// Eileen's `run` folder `runs`.
+fn scratch(runs: &Path, folder: &str) -> PathBuf {
+    runs.join(folder).join("cwd").join(SCRATCH_SCRIPT)
 }
 
 /// Refuses a script with a line the stub does not play, by its number, or with none at all.
@@ -153,8 +158,7 @@ impl<E: SessionEndpoints> SessionEndpoints for Scripted<E> {
     ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
         let opened = self.endpoints.open(session, role, grounds)?;
         // Without its script the stub says so and exits, which the core sees as any other exit.
-        let Stub { runs, lines, .. } = &self.stub;
-        if let Err(error) = place(runs, &session.to_string(), lines) {
+        if let Err(error) = self.stub.place(&session.to_string()) {
             tracing::warn!(name: names::TEST_ROUTE, flag = HARNESS, error = %error.kind());
         }
         Ok(opened)

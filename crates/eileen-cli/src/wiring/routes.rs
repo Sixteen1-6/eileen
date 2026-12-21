@@ -6,19 +6,25 @@
 //!   setting, environment variable or file in the data folder does. A stub needs `--data-dir`
 //!   too, so a scripted conversation never lands among the user's own, and the transcript stub
 //!   needs a recording, since beside a live microphone any noise would speak its next line. The
-//!   command line (`RunArgs`) refuses the rest, and `eileen_runtime::cli::run` a stub in the
-//!   folder a run without `--data-dir` would use.
+//!   command line (`RunArgs`) refuses the rest, and `eileen_runtime::cli::run` a stub in a
+//!   folder a run without `--data-dir` would use, with this terminal's variables or without.
 //! - **Nothing weaker.** Each route swaps one end and keeps everything between: the same audio
 //!   component, speech process, pipe, tokens, caller checks, session registry and harness.
 //! - **Checked first.** A missing or wrong file ends the run at its start with the flag and the
-//!   reason, never the path, before a port or a pipe is made. That includes a file the part would
-//!   refuse later: a recording at a rate the audio component does not convert, or a line a stub
-//!   does not take. A stub's file is read once, and each start of the stub plays a copy of it.
-//! - **A capture replaces nothing.** Its path must be free, so it is never an earlier capture, a
-//!   file the run reads or writes, or a named pipe, whose open would wait; the same command run
-//!   again needs another name, or the old file gone. [`sink`] makes the file once the servers and
-//!   the speech parts are made, so a run refused for a port or a pipe leaves none
-//!   (`it::run::e2e::a_run_refused_for_a_pipe_leaves_no_capture`).
+//!   reason, never the path, before a port or a pipe is made. That includes a recording the run
+//!   would hear nothing of (an empty one, or one at a rate the audio component does not convert),
+//!   a line a stub does not take, and a capture whose folder is not there.
+//! - **Made last.** [`read`] writes nothing. [`Routes::make`] makes the run's files once the
+//!   servers and the speech parts are made: a copy of what was read, which each start of a stub
+//!   plays, and the capture. Where the OS has pipes for Eileen the run holds the owner's by then,
+//!   so one refused because another Eileen holds it changes nothing that one plays, and leaves
+//!   only its log (`tests::a_second_run_refused_changes_nothing_the_first_one_plays`,
+//!   `it::run::e2e::a_run_refused_for_a_pipe_makes_no_capture_and_no_copy`). What only making a
+//!   file shows, as a full disk does, ends the run there, before any component starts.
+//! - **A capture replaces nothing.** Its path must be free when the flags are read and again when
+//!   it is made, so it is never an earlier capture, a file the run reads, one of its copies, or a
+//!   named pipe, whose open would wait; the same command run again needs another name, or the old
+//!   file gone.
 //! - **In the log.** One `test.route` warning names each flag in use.
 //!
 //! Prior art read, ideas only: Pipecat's evaluations (`src/pipecat/evals/suite.py` and
@@ -35,9 +41,9 @@ use std::sync::{Arc, Mutex};
 use std::{error::Error as _, fmt};
 
 use eileen_audio::{
-    AudioError, AudioSource as _, CaptureSink, Pace, SharedSink, SharedSource, StreamFormat,
-    WavSource,
+    AudioError, CaptureSink, Pace, SharedSink, SharedSource, StreamFormat, WavClip, WavSource,
 };
+use eileen_harness::models::PROBE_FOLDER;
 use eileen_runtime::cli::{CliError, RunArgs};
 use eileen_trace::names;
 
@@ -70,14 +76,47 @@ const TRANSCRIPTS: &str = "stub-speech.txt";
 /// What a run uses in place of real parts. A normal run's is empty.
 #[derive(Debug, Default)]
 pub struct Routes {
-    /// The audio component's two ends, without the capture, which is not made yet.
+    /// The audio component's two ends. [`Routes::make`] adds the capture.
     pub sound: Sound,
-    /// Where the capture goes, for [`sink`]: nothing was there.
-    pub captured: Option<PathBuf>,
-    /// The copy whose lines the speech process hears, a full path.
-    pub transcripts: Option<PathBuf>,
+    /// What the speech process hears.
+    pub transcripts: Option<Transcripts>,
     /// What plays the claude CLI.
     pub stub: Option<Stub>,
+    /// Where the capture goes.
+    captured: Option<PathBuf>,
+}
+
+impl Routes {
+    /// Makes the run's files: the stubs' copies, then the capture.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Wiring`] naming the flag, when its file cannot be made, or the capture would
+    /// now replace something, one of the copies included.
+    pub fn make(&mut self) -> Result<(), CliError> {
+        if let Some(Transcripts { copy, said }) = &self.transcripts {
+            put(copy, said).map_err(uncopied(SPEECH))?;
+        }
+        if let Some(stub) = &self.stub {
+            stub.place(PROBE_FOLDER).map_err(uncopied(HARNESS))?;
+        }
+        self.sound.playback = self.captured.as_deref().map(sink).transpose()?;
+        Ok(())
+    }
+}
+
+/// The words the speech process hears, a turn a line, as they were read.
+pub struct Transcripts {
+    /// Where the process reads them, a full path.
+    pub copy: PathBuf,
+    said: String,
+}
+
+/// Shows neither the words nor a path, which can name the user.
+impl fmt::Debug for Transcripts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transcripts").field("bytes", &self.said.len()).finish_non_exhaustive()
+    }
 }
 
 /// Where the audio component captures and plays; neither without a flag, until WP4 builds the
@@ -99,13 +138,14 @@ impl fmt::Debug for Sound {
     }
 }
 
-/// Reads the routes `args` ask for, for a run over the data folder `data_dir`. `eileen` names
-/// this process's executable, beside which the stub harness is looked for.
+/// Reads the routes `args` ask for, for a run over the data folder `data_dir`, and writes
+/// nothing. `eileen` names this process's executable, beside which the stub harness is looked for.
 ///
 /// # Errors
 ///
 /// [`CliError::Wiring`] naming the flag whose value has another form, whose file is missing,
-/// cannot be read or copied, or holds something else, or whose capture would replace something.
+/// cannot be read or holds something else, or whose capture has no folder or would replace
+/// something.
 pub fn read(
     args: &RunArgs,
     data_dir: &Path,
@@ -114,6 +154,7 @@ pub fn read(
     let recording = args.audio_source.as_deref().map(|v| named(SOURCE, v, "wav:")).transpose()?;
     let captured = args.audio_sink.as_deref().map(|v| named(SINK, v, "capture:")).transpose()?;
     let capture = recording.map(source).transpose()?;
+    captured.map(free).transpose()?;
     let transcripts =
         args.stub_speech.as_deref().map(|file| transcripts(file, data_dir)).transpose()?;
     let stub = args
@@ -121,11 +162,6 @@ pub fn read(
         .as_deref()
         .map(|script| Stub::prepare(script, data_dir, eileen))
         .transpose()?;
-    // After the stubs' copies, so it is neither of them. A link counts whether or not it leads
-    // anywhere: the capture would follow it.
-    if captured.is_some_and(|path| fs::symlink_metadata(path).is_ok()) {
-        return Err(refused(SINK, "something is already at its path"));
-    }
     for (flag, used) in [
         (SOURCE, capture.is_some()),
         (SINK, captured.is_some()),
@@ -141,7 +177,7 @@ pub fn read(
         }
     }
     let sound = Sound { capture, playback: None };
-    Ok(Routes { sound, captured: captured.map(Path::to_path_buf), transcripts, stub })
+    Ok(Routes { sound, transcripts, stub, captured: captured.map(Path::to_path_buf) })
 }
 
 /// The refusal of `flag` for `reason`, which never holds a path.
@@ -160,29 +196,43 @@ fn named<'v>(flag: &str, value: &'v str, form: &str) -> Result<&'v Path, CliErro
 /// The recording at `path`, played at the speed it was made.
 fn source(path: &Path) -> Result<SharedSource, CliError> {
     regular(SOURCE, path)?;
-    let source = WavSource::open(path, Pace::RealTime)
-        .map_err(|error| refused(SOURCE, audio_reason(&error)))?;
-    if !HEARD_HZ.contains(&source.format().sample_rate_hz) {
+    let unheard = |error| refused(SOURCE, audio_reason(&error));
+    let clip = WavClip::read(path).map_err(unheard)?;
+    if clip.samples().is_empty() {
+        return Err(refused(SOURCE, "its file holds no sound"));
+    }
+    if !HEARD_HZ.contains(&clip.format().sample_rate_hz) {
         return Err(refused(SOURCE, "its rate is none of 16, 44.1 and 48 kHz"));
     }
+    let source = WavSource::new(clip, Pace::RealTime).map_err(unheard)?;
     Ok(Arc::new(Mutex::new(source)))
 }
 
-/// Makes the capture at [`Routes::captured`], once the servers and the speech parts are made.
-///
-/// # Errors
-///
-/// [`CliError::Wiring`] naming the flag, when the file cannot be made.
-pub fn sink(path: &Path) -> Result<SharedSink, CliError> {
+/// Refuses a capture at `path` when something is there, or its folder is not.
+fn free(path: &Path) -> Result<(), CliError> {
+    // A link counts whether or not it leads anywhere: the capture would follow it.
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(refused(SINK, "something is already at its path"));
+    }
+    let full = std::path::absolute(path).unwrap_or_default();
+    if !full.parent().is_some_and(Path::is_dir) {
+        return Err(refused(SINK, "its folder is not there"));
+    }
+    Ok(())
+}
+
+/// The capture at `path`, made here.
+fn sink(path: &Path) -> Result<SharedSink, CliError> {
+    free(path)?;
     let sink = CaptureSink::create(path, CAPTURED, Pace::RealTime)
         .map_err(|error| refused(SINK, audio_reason(&error)))?;
     Ok(Arc::new(Mutex::new(sink)))
 }
 
-/// A copy of the transcripts at `path`, which must hold a line to hear and none the speech
-/// process refuses, for a run over the data folder `data_dir`. The process reads it at each of
-/// its starts, so it is a copy of what was checked.
-fn transcripts(path: &Path, data_dir: &Path) -> Result<PathBuf, CliError> {
+/// The transcripts at `path`, which must hold a line to hear and none the speech process
+/// refuses, for a run over the data folder `data_dir`. The process reads them at each of its
+/// starts, so it is given a copy of what was checked.
+fn transcripts(path: &Path, data_dir: &Path) -> Result<Transcripts, CliError> {
     let said = text(SPEECH, path)?;
     // As `eileen-speech` reads it: Windows' Notepad can put a byte order mark first.
     let mut lines = said.strip_prefix('\u{feff}').unwrap_or(&said).lines().map(str::trim);
@@ -194,7 +244,8 @@ fn transcripts(path: &Path, data_dir: &Path) -> Result<PathBuf, CliError> {
     if lines.all(str::is_empty) {
         return Err(refused(SPEECH, "its file holds no line to hear"));
     }
-    runs(data_dir).and_then(|runs| put(&runs, TRANSCRIPTS, &said)).map_err(uncopied(SPEECH))
+    let copy = runs(data_dir).map_err(uncopied(SPEECH))?.join(TRANSCRIPTS);
+    Ok(Transcripts { copy, said })
 }
 
 /// Eileen's `run` folder in the data folder `data_dir`: a full path, since a stub may run in
@@ -203,12 +254,10 @@ fn runs(data_dir: &Path) -> io::Result<PathBuf> {
     Ok(std::path::absolute(data_dir)?.join("run"))
 }
 
-/// Writes `text` to the file `name` in `folder`, made when it is not there, and returns its path.
-fn put(folder: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
-    fs::create_dir_all(folder)?;
-    let copy = folder.join(name);
-    fs::write(&copy, text)?;
-    Ok(copy)
+/// Writes `text` to the file `copy`, whose folder is made when it is not there.
+fn put(copy: &Path, text: &str) -> io::Result<()> {
+    copy.parent().map_or(Ok(()), fs::create_dir_all)?;
+    fs::write(copy, text)
 }
 
 /// The refusal of `flag` because the copy of its file could not be written.

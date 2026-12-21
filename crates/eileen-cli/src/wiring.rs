@@ -11,7 +11,7 @@
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
-//!   CLI. The capture's file is made last, by [`routes::sink`].
+//!   CLI. Their files are made last, by [`Routes::make`].
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
@@ -38,8 +38,8 @@ pub mod routes;
 mod servers;
 pub mod speech;
 
-use routes::Sound;
 use routes::stub::Stub;
+use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
 use speech::Speech;
 
@@ -52,13 +52,14 @@ use speech::Speech;
 /// A part that could not be made, named: a test route, a server's port or pipe, the speech
 /// pipe, Eileen's own executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
-    let routes::Routes { mut sound, captured, transcripts, stub } =
-        routes::read(args, root.data_dir, std::env::current_exe)?;
+    let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let (parts, doing) = server_parts(root);
     let made = servers(root, parts)?;
-    let speech = speech::parts(root, transcripts.as_deref())?;
-    // Last of all that can fail here, so a run refused for a port or a pipe leaves no file.
-    sound.playback = captured.as_deref().map(routes::sink).transpose()?;
+    let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
+    // Last of all that can fail here: a run refused for a port or a pipe makes no file, and
+    // changes none that the Eileen holding the owner's pipe reads.
+    routes.make()?;
+    let Routes { sound, stub, .. } = routes;
     let config = core_config();
     let models = models(args, root, made.sessions, &config.config.routing, &doing, stub);
     let mut wired = core(config, models, speech, sound);

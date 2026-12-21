@@ -20,11 +20,15 @@ async fn eileen(args: &[&str]) -> (bool, String, String) {
 }
 
 async fn run_in(args: &[&str], root: &Path) -> (bool, String, String) {
+    run_with(args, &[("EILEEN_DATA_DIR", root)]).await
+}
+
+async fn run_with(args: &[&str], vars: &[(&str, &Path)]) -> (bool, String, String) {
     let spec = ChildSpec {
         raw_stderr: true,
         ..ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
             .args(args.iter().copied())
-            .envs([("EILEEN_DATA_DIR", root)])
+            .envs(vars.iter().copied())
     };
     let mut child = spawn(&spec).unwrap();
     let mut stdout_pipe = child.take_stdout().unwrap();
@@ -87,12 +91,14 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
     let _left_by_an_earlier_run = fs::remove_dir_all(&root);
     let usual = root.join("usual");
     fs::create_dir_all(&usual).unwrap();
-    // The same folder by another of its names, and one that is another.
-    let (same, other) = (usual.join("..").join("usual"), root.join("other"));
-    let cases = [
-        (&same, "Eileen could not start: --data-dir: a stub needs a folder of its own"),
-        (&other, "its file cannot be read"),
-    ];
+    // The same folder by another of its names, the one a terminal without the variable has, and
+    // one that is another.
+    let (same, unset) = (usual.join("..").join("usual"), root.join("eileen"));
+    let other = root.join("other");
+    let needs_its_own = "Eileen could not start: --data-dir: a stub needs a folder of its own";
+    let cases =
+        [(&same, needs_its_own), (&unset, needs_its_own), (&other, "its file cannot be read")];
+    let vars = [("EILEEN_DATA_DIR", &*usual), ("LOCALAPPDATA", &*root)];
     let stubs: [&[&str]; 2] = [
         &["--stub-harness", "not-there.ndjson"],
         &["--stub-speech", "not-there.txt", "--audio-source", "wav:not-there.wav"],
@@ -100,10 +106,12 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
     for stub in stubs {
         for (folder, refused) in cases {
             let run = [&["run", "--data-dir", folder.to_str().unwrap()][..], stub].concat();
-            let (success, _, stderr) = run_in(&run, &usual).await;
-            assert!(!success && stderr.contains(refused), "{stub:?}: {stderr}");
+            let (success, _, stderr) = run_with(&run, &vars).await;
+            assert!(!success && stderr.contains(refused), "{folder:?} {stub:?}: {stderr}");
         }
-        assert!(fs::read_dir(&usual).unwrap().next().is_none(), "nothing was written there");
+        for folder in [&usual, &unset] {
+            assert!(fs::read_dir(folder).unwrap().next().is_none(), "nothing was written there");
+        }
     }
 }
 
