@@ -25,7 +25,8 @@
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
 //!   id each model alias names under that version, from the CLI's own model list or a one-turn
-//!   probe, kept in `run/models.json` ([`models`]) and resolved when a session first needs it.
+//!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
+//!   CLI version, or for the run only when the version is unknown ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
@@ -62,12 +63,14 @@
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
 //! - `--model` carries only a full id: `session_files` refuses any other model text; the
 //!   component resolves a session's model name in that session's task, before its spawn, one
-//!   resolution at a time, and a model it cannot resolve ends the session with an exit and no
-//!   endpoints; the model list keeps only rows whose alias and full id pass their checks, and
-//!   reads nothing else of the `initialize` reply; the one-turn probe takes the id from its
+//!   resolution at a time and only for that session's alias, while a name already resolved
+//!   never waits; a stop or a cancel ends the wait, and a model it cannot resolve ends the
+//!   session with an exit and no endpoints; the model list keeps only pairs one row names,
+//!   whose alias and full id pass their checks, and reads nothing else of the `initialize`
+//!   reply; the one-turn probe takes the id from its
 //!   first `system/init` and kills the process there; and `run/models.json` counts only for the
 //!   CLI version it was written under (`models::tests`, `component::model_ids::tests`,
-//!   `eileen-stub-harness::it::models`, `it::component`).
+//!   `eileen-stub-harness::it::models`, `it::component`, `it::component_brain`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every

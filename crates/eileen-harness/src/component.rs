@@ -110,8 +110,14 @@ impl HarnessComponent {
         let ComponentCtx { inputs, mut effects, shutdown, session, .. } = ctx;
         let inputs: Arc<dyn InputSink> = Arc::from(inputs);
         let mut tasks = Tasks {
-            brains: Brains::new(&self.cfg, &self.endpoints, &self.redactor, &inputs, session)
-                .map(|brains| brains.with_ids(Arc::clone(&self.ids))),
+            brains: Brains::new(
+                &self.cfg,
+                &self.endpoints,
+                &self.redactor,
+                &inputs,
+                session,
+                &self.ids,
+            ),
             ..Tasks::default()
         };
         // Started before the first effect, so the brain is warm by the first turn.
@@ -322,7 +328,6 @@ async fn drive(
         process_ready.store(false, Ordering::Release);
         end
     };
-    let mut cancel = cancel;
     // Both futures are dropped when this ends, so a cancelled start's process and endpoints
     // are gone before its exit is sent.
     let ended = tokio::select! {

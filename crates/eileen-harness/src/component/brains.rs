@@ -111,13 +111,15 @@ enum Command {
 }
 
 impl Brains {
-    /// The slots for `cfg.brain`, none started; `None` when the config names no brain.
+    /// The slots for `cfg.brain`, none started, resolving their models through `ids`, which
+    /// the workers share; `None` when the config names no brain.
     pub(super) fn new(
         cfg: &HarnessConfig,
         endpoints: &Arc<dyn SessionEndpoints>,
         redactor: &Arc<Redactor>,
         inputs: &Arc<dyn InputSink>,
         session: SessionId,
+        ids: &Arc<ModelIds>,
     ) -> Option<Self> {
         cfg.brain.as_ref()?;
         let shared = Shared {
@@ -126,15 +128,9 @@ impl Brains {
             redactor: Arc::clone(redactor),
             out: Out { inputs: Arc::clone(inputs) },
             session,
-            ids: Arc::new(ModelIds::new(cfg)),
+            ids: Arc::clone(ids),
         };
         Some(Self { shared, slots: BTreeMap::new(), ending: Vec::new(), last: 0 })
-    }
-
-    /// These slots resolving their models through `ids`, which the workers share.
-    pub(super) fn with_ids(mut self, ids: Arc<ModelIds>) -> Self {
-        self.shared.ids = ids;
-        self
     }
 
     /// Carries out one of the core's commands, without waiting on anything.
@@ -290,33 +286,33 @@ struct Process {
 /// after every turn still queued for it has ended.
 async fn run(shared: Shared, process: Process) {
     let Process { instance, mut spec, model, mut commands, stop, which } = process;
-    // The model first, since only a full id reaches a command line; a stop ends the wait.
-    let mut stopping = stop.clone();
-    let resolved = tokio::select! {
-        biased;
-        _stopped = stopping.wait_for(|stopped| *stopped) => None,
-        id = shared.ids.full_id(&model.model) => Some(id),
-    };
-    let code = match resolved {
-        Some(Ok(id)) => {
-            spec.model = id;
-            match crate::brain_for(model.route, &shared.cfg) {
-                Ok(brain) => {
+    let code = match crate::brain_for(model.route, &shared.cfg) {
+        Ok(brain) => {
+            // The model next, since only a full id reaches a command line; a stop ends the wait.
+            let mut stopping = stop.clone();
+            let resolved = tokio::select! {
+                biased;
+                _stopped = stopping.wait_for(|stopped| *stopped) => None,
+                id = shared.ids.full_id(&model.model) => Some(id),
+            };
+            match resolved {
+                Some(Ok(id)) => {
+                    spec.model = id;
                     let held =
                         Held { commands: &mut commands, stop: &stop, which: &which, instance };
                     spawned(&shared, brain, &spec, held).await
                 }
-                Err(error) => {
-                    fault_with(spec.session, &error);
+                Some(Err(error)) => {
+                    super::unresolved(spec.session, error);
                     None
                 }
+                None => None,
             }
         }
-        Some(Err(error)) => {
-            super::unresolved(spec.session, error);
+        Err(error) => {
+            fault_with(spec.session, &error);
             None
         }
-        None => None,
     };
     // Closed first, so a command sent once the core has the `Exited` finds the slot empty.
     commands.close();

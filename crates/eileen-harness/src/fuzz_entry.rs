@@ -275,7 +275,8 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
 /// a success exactly when the parser finds no error, except for a subtype the parser refuses,
 /// which the driver takes as an error, and a line over the cap, which the driver never reads
 /// whole. Eileen's status is read from any success's response, and the model list from the
-/// same keeps only aliases and full ids that pass their checks (`models::listed`).
+/// same keeps only pairs one row names, whose alias and full id pass their checks
+/// (`models::listed`).
 fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'static str> {
     let reply = reply_to(data, READY_ID);
     if let Some(Ok(response)) = &reply
@@ -285,11 +286,9 @@ fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'stati
         return Err("eileen read as connected from a response naming no connected server");
     }
     if let Some(Ok(response)) = &reply
-        && models::listed(response)
-            .iter()
-            .any(|(alias, id)| !models::is_alias(alias) || !models::is_full_id(id))
+        && !models::listed(response).iter().all(|(alias, id)| listed_as(response, alias, id))
     {
-        return Err("the model list kept an alias or a full id that fails its checks");
+        return Err("the model list kept a pair no row names, or one that fails its checks");
     }
     let success = match parsed {
         Some(Message::Response { request_id, error }) if request_id == READY_ID => {
@@ -303,6 +302,18 @@ fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'stati
         (Some(Ok(_)), None) if data.len() > MAX_LINE_BYTES => Ok(()),
         _ => Err("the readiness reader and the control parser disagree on a reply"),
     }
+}
+
+/// Whether `alias` and `id` pass their checks and one row of the reply's `models` names them
+/// as its `value` and `resolvedModel`.
+fn listed_as(response: &Value, alias: &str, id: &str) -> bool {
+    let row = |row: &Value| {
+        row.get("value") == Some(&Value::from(alias))
+            && row.get("resolvedModel") == Some(&Value::from(id))
+    };
+    models::is_alias(alias)
+        && models::is_full_id(id)
+        && response.get("models").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(row))
 }
 
 /// With one interrupt open, `message` settles it exactly when it is a response to its id.

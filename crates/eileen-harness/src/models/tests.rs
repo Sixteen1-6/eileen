@@ -219,7 +219,7 @@ async fn a_cached_version_needs_no_probe_and_drops_aliases_the_config_no_longer_
     store(&data, &cached).await.unwrap();
     // No executable: a probe would fail with `NoExecutable`.
     let cfg = cfg(data.clone());
-    let got = resolve(&cfg, &routing(), Some(CLI)).await;
+    let got = resolve(&cfg, &routing(), Some(CLI), &none(), None).await;
     let mut expected = cached.clone();
     expected.models.remove("retired");
     assert_eq!(
@@ -229,7 +229,7 @@ async fn a_cached_version_needs_no_probe_and_drops_aliases_the_config_no_longer_
     );
     assert_eq!(load(&data, CLI).await, expected, "the file follows the config");
     assert_eq!(
-        resolve(&cfg, &routing(), Some(NEXT_CLI)).await,
+        resolve(&cfg, &routing(), Some(NEXT_CLI), &none(), None).await,
         Resolution { models: resolved(NEXT_CLI, &[]), error: Some(ModelError::NoExecutable) },
         "a new CLI version needs a probe"
     );
@@ -245,7 +245,7 @@ async fn a_failed_write_keeps_every_alias_resolved() {
     // A folder where the file's partial copy goes makes the write fail on every OS.
     std::fs::create_dir_all(models_path(&data).with_extension("json.partial")).unwrap();
     let routing = BTreeMap::from([("fast".to_owned(), "haiku".to_owned())]);
-    let got = resolve(&cfg(data.clone()), &routing, Some(CLI)).await;
+    let got = resolve(&cfg(data.clone()), &routing, Some(CLI), &none(), None).await;
     assert_eq!(got.models, resolved(CLI, &[("haiku", "claude-haiku-5-5")]), "still usable");
     assert!(matches!(got.error, Some(ModelError::Files { .. })), "the write: {:?}", got.error);
 }
@@ -270,10 +270,39 @@ async fn with_no_cli_version_nothing_is_read_or_written() {
     let scratch = Scratch::new();
     let data = scratch.path().join("data");
     store(&data, &resolved(CLI, &[("haiku", "claude-haiku-5-5")])).await.unwrap();
-    let got = resolve(&cfg(data.clone()), &routing(), None).await;
+    let got = resolve(&cfg(data.clone()), &routing(), None, &none(), None).await;
     assert_eq!(got.models, ResolvedModels::default(), "the file is not read");
     assert_eq!(got.error, Some(ModelError::NoExecutable), "so a probe was needed");
     assert_eq!(load(&data, CLI).await, resolved(CLI, &[("haiku", "claude-haiku-5-5")]), "kept");
+}
+
+/// Nothing resolved in memory yet.
+fn none() -> ResolvedModels {
+    ResolvedModels::default()
+}
+
+#[tokio::test]
+async fn what_the_run_knows_counts_and_only_the_alias_asked_for_is_probed() {
+    let scratch = Scratch::new();
+    let data = scratch.path().join("data");
+    let cfg = cfg(data.clone());
+    let known = resolved(CLI, &[("haiku", "claude-haiku-5-5"), ("retired", "claude-old-1")]);
+    // No executable: a probe or the list would fail with `NoExecutable`.
+    let got = resolve(&cfg, &routing(), None, &known, Some("haiku")).await;
+    let haiku = BTreeMap::from([("haiku".to_owned(), "claude-haiku-5-5".to_owned())]);
+    assert_eq!(got.models.models, haiku, "known, and nothing asked of the CLI");
+    assert_eq!(got.error, None, "the other aliases were not asked for");
+    let got = resolve(&cfg, &routing(), None, &known, Some("sonnet")).await;
+    assert_eq!(got.models.models, haiku, "kept when another alias fails");
+    assert_eq!(got.error, Some(ModelError::NoExecutable), "sonnet was asked for");
+    assert!(!models_path(&data).exists(), "no version, no file");
+
+    store(&data, &resolved(CLI, &[("sonnet", "claude-sonnet-5-5")])).await.unwrap();
+    let got = resolve(&cfg, &routing(), Some(CLI), &known, Some("sonnet")).await;
+    assert_eq!(got.error, None, "from the file");
+    let expected = resolved(CLI, &[("haiku", "claude-haiku-5-5"), ("sonnet", "claude-sonnet-5-5")]);
+    assert_eq!(got.models, expected, "the file and what the run knew");
+    assert_eq!(load(&data, CLI).await, expected, "written back with what the run knew");
 }
 
 #[test]

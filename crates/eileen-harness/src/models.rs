@@ -2,15 +2,17 @@
 //!
 //! `routing.models` maps Eileen's names (`fast`) to a vendor alias (`haiku`) or a full id
 //! (`claude-haiku-5-5`). Aliases have moved between CLI builds, so the harness resolves each alias
-//! the config names, keeps the answers per CLI version in `run/models.json` ([`ResolvedModels`]),
-//! resolves every alias again once the installed CLI's version differs, and passes only full ids
-//! on command lines: [`crate::session::session_files`] refuses a model that is not one.
+//! the config names when a session first needs it, keeps the answers per CLI version in
+//! `run/models.json` ([`ResolvedModels`]), resolves an alias again once the installed CLI's
+//! version differs, and passes only full ids on command lines:
+//! [`crate::session::session_files`] refuses a model that is not one.
 //!
 //! - **The model list first.** One CLI start answers the stream-json `initialize` request with
 //!   every model it knows, each alias row with the full id it resolves to (`resolvedModel`):
 //!   [`probe_list`] asks for it and reads only the alias and full id of each row, so no turn
-//!   runs and no model is called. The reply also names the signed-in account, which is never
-//!   read into anything, logged or kept. Prior art: Zed's Claude Code adapter
+//!   runs and no model is called. The reply also names the signed-in account: it is parsed
+//!   with the rest of the reply into a value dropped once the rows are read, and never kept,
+//!   logged or traced. Prior art: Zed's Claude Code adapter
 //!   (`zed-industries/claude-code-acp`, `src/known-models.ts`, commit 37be4f3713) reads the
 //!   same rows through the Agent SDK's `initializationResult()`.
 //! - **One alias at a time after that.** A CLI that lists no full id for an alias (before
@@ -255,53 +257,75 @@ pub async fn store(data_dir: &Path, resolved: &ResolvedModels) -> Result<(), Mod
 /// What [`resolve`] found: every alias it could resolve, and what stopped it, if anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
-    /// The aliases resolved, from the file or a probe, usable whatever `error` says.
+    /// The aliases resolved, from `known`, the file, the list or a probe, usable whatever
+    /// `error` says.
     pub models: ResolvedModels,
-    /// The first probe that failed, after which no other alias was probed, or else the write of
-    /// [`MODELS_FILE`] that failed.
+    /// What left an alias asked for unresolved: the list's failure when a probe would only
+    /// fail the same way, else the first probe that failed, else the write of [`MODELS_FILE`]
+    /// that failed.
     pub error: Option<ModelError>,
 }
 
-/// Resolves every alias `routing` names under `cli`: those [`MODELS_FILE`] holds for that
-/// version as they are, the rest from one [`probe_list`], and any it does not list by
-/// [`probe`], one at a time, writing the file again when anything changed, a failed probe
-/// included, so the next start does not probe again what this one resolved. Aliases the config
-/// no longer names are dropped from it. With no `cli`, no file is read or written.
+/// Resolves under `cli` the aliases `routing` names: `only` when given, else all of them. It
+/// starts from `known` and, under a known version, what [`MODELS_FILE`] holds for it. An alias
+/// still missing comes from one [`probe_list`], which fills every missing alias it lists, and
+/// one asked for and still missing after that from its own [`probe`]. The probes are skipped
+/// when the list failed in a way they would repeat (the executable, the data folder, the start
+/// or the deadline), and a probe that fails does not stop the next. The file is written again
+/// when anything changed, so the next start does not ask again what this one resolved. Aliases
+/// the config no longer names are dropped. With no `cli`, no file is read or written.
 pub async fn resolve(
     cfg: &HarnessConfig,
     routing: &BTreeMap<String, String>,
     cli: Option<ClaudeVersion>,
+    known: &ResolvedModels,
+    only: Option<&str>,
 ) -> Resolution {
     let mut resolved = match cli {
         Some(cli) => load(&cfg.data_dir, cli).await,
         None => ResolvedModels::default(),
     };
     let named: BTreeSet<&str> = routing.values().map(String::as_str).collect();
-    let cached = resolved.models.len();
-    resolved.models.retain(|alias, _| named.contains(alias.as_str()));
-    let mut changed = resolved.models.len() != cached;
-    let mut failed = None;
-    let missing = to_probe(routing, &resolved);
-    if !missing.is_empty() {
-        // A failed list leaves every alias to its own probe, which names the failure if it
-        // fails too.
-        let listed = probe_list(cfg).await.unwrap_or_default();
-        for alias in missing {
-            if let Some(id) = listed.get(alias) {
-                resolved.models.insert(alias.to_owned(), id.clone());
-                changed = true;
-            }
+    let cached = resolved.models.clone();
+    for (alias, id) in &known.models {
+        if is_full_id(id) {
+            resolved.models.entry(alias.clone()).or_insert_with(|| id.clone());
         }
     }
-    for alias in to_probe(routing, &resolved) {
-        match probe(cfg, alias).await {
-            Ok(id) => {
-                resolved.models.insert(alias.to_owned(), id);
-                changed = true;
+    resolved.models.retain(|alias, _| named.contains(alias.as_str()));
+    let mut changed = resolved.models != cached;
+    let asked = |resolved: &ResolvedModels| -> BTreeSet<String> {
+        let missing = to_probe(routing, resolved);
+        missing
+            .into_iter()
+            .filter(|alias| only.is_none_or(|one| one == *alias))
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut failed = None;
+    if !asked(&resolved).is_empty() {
+        match probe_list(cfg).await {
+            Ok(listed) => {
+                for alias in to_probe(routing, &resolved) {
+                    if let Some(id) = listed.get(alias) {
+                        resolved.models.insert(alias.to_owned(), id.clone());
+                        changed = true;
+                    }
+                }
             }
-            Err(error) => {
-                failed = Some(error);
-                break;
+            Err(error) if probes_repeat(&error) => failed = Some(error),
+            // A CLI from before the list, or one that refused it: each alias gets its probe.
+            Err(_) => {}
+        }
+    }
+    if failed.is_none() {
+        for alias in asked(&resolved) {
+            match probe(cfg, &alias).await {
+                Ok(id) => {
+                    resolved.models.insert(alias, id);
+                    changed = true;
+                }
+                Err(error) => failed = failed.or(Some(error)),
             }
         }
     }
@@ -312,6 +336,18 @@ pub async fn resolve(
         failed = failed.or(Some(error));
     }
     Resolution { models: resolved, error: failed }
+}
+
+/// Whether a probe would fail as the list did: both start the same executable in the same
+/// folder with the same deadline.
+const fn probes_repeat(error: &ModelError) -> bool {
+    matches!(
+        error,
+        ModelError::NoExecutable
+            | ModelError::DataDir
+            | ModelError::Spawn { .. }
+            | ModelError::Deadline { .. }
+    )
 }
 
 /// Every alias the installed CLI lists with its full id: one CLI start whose `initialize`

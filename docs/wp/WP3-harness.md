@@ -697,25 +697,36 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `routing.models`, through its alias, or a full id) in that session's own task before its
   spawn, so Eileen's start never waits on the CLI and a stop or cancel still ends the wait.
   `HarnessConfig` gains `models` (`routing.models`, the default config's by default) and
-  `claude_version`; `BrainSetup` now carries names. One lock in `component::model_ids` makes
-  sessions starting together resolve once. `models::resolve` asks the CLI for its own model
-  list first (`probe_list`: one `initialize` control request, whose reply lists each alias
-  with its `resolvedModel`, so no turn runs and no model is called), then falls back to the
-  one-turn probe for an alias the list does not resolve (a CLI from before `resolvedModel`, or
-  the stub). Only the alias and full id of each row are read; the account the same reply
-  names is never read into anything. With no CLI version known, nothing is read from or
-  written to `run/models.json`. Prior art read: Zed's Claude Code adapter
-  (`zed-industries/claude-code-acp`, `src/known-models.ts`, commit 37be4f3713), which reads the
-  same rows through the Agent SDK's `initializationResult()`, and Codex's models manager
-  (`openai/codex`, `codex-rs/models-manager/src/manager.rs`), which initializes its catalog
-  when a session needs it, behind one refresh lock. Eileen keeps its per-version cache and
-  full-id checks, and the one-turn probe as the fallback. Tests: `models::tests::*` (the list's
-  rows, the reply read alone, the list's command line, no version), `component::model_ids::
-  tests::*`, `eileen-stub-harness::it::component::a_model_no_name_or_alias_resolves_gives_only_
-  an_exit_and_opens_nothing`, and the `hand-ready-models` seed of the `control_message` fuzz
-  target, whose entry checks every listed row. Not here: the stub answering `initialize` with a
-  model list (its script format is a contract type), and a pause before asking the CLI again
-  after a failed resolution.
+  `claude_version`; `BrainSetup` now carries names. `component::model_ids` keeps what the run
+  resolved behind a short lock of its own, so a name already resolved never waits, and runs
+  one resolution at a time behind another, so sessions starting together ask the CLI once; a
+  session asks only for its own alias, so one that fails never blocks another, and what a
+  resolution finds is added to what the run knows. `models::resolve` asks the CLI for its own
+  model list first (`probe_list`: one `initialize` control request, whose reply lists each
+  alias with its `resolvedModel`, so no turn runs and no model is called), then falls back to
+  the one-turn probe for the alias the list does not resolve (a CLI from before
+  `resolvedModel`, or the stub). The probe is skipped when the list failed the way it would
+  (no executable, the data folder, the start, the deadline). Only the alias and full id of
+  each row are read; the account the same reply names is parsed with the rest into a value
+  dropped once the rows are read, never kept, logged or traced. With no CLI version known,
+  nothing is read from or written to `run/models.json`. A brain checks its route before it
+  resolves. Prior art read: Zed's Claude Code adapter (`zed-industries/claude-code-acp`,
+  `src/known-models.ts`, commit 37be4f3713), which reads the same rows through the Agent SDK's
+  `initializationResult()`, and Codex's models manager (`openai/codex`,
+  `codex-rs/models-manager/src/manager.rs`), which initializes its catalog when a session
+  needs it, behind one refresh lock. Eileen keeps its per-version cache and full-id checks,
+  resolves per alias rather than the whole catalog, and keeps the one-turn probe as the
+  fallback. Tests: `models::tests::*` (the list's rows, the reply read alone, the list's
+  command line, no version, what the run knows and the alias asked for),
+  `component::model_ids::tests::*`, in `eileen-stub-harness`:
+  `it::component::a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing`,
+  `it::component::a_cancel_while_the_model_resolves_ends_the_session_with_no_endpoints` and
+  `it::component_brain::a_stop_while_the_brains_model_resolves_ends_it_with_no_endpoints`,
+  and the `hand-ready-models` seed of the `control_message` fuzz target, whose entry checks that every pair kept is one row's. Not
+  here: the stub answering `initialize` with a model list (its script format is a contract
+  type), a trace event for a list that failed when the probe then succeeded, fuzzing
+  `read_list` itself, and a pause before asking the CLI again after a failed resolution.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
