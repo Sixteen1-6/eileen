@@ -240,7 +240,7 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     let session = spec().session;
     let key = JobKey::Session(session);
     assert_eq!(harness.jobs.count(key), 1, "in the run's jobs under the id it opened with");
-    assert_eq!(harness.doing.origin(session), None, "no job yet");
+    assert_eq!(harness.doing.origin(session, None), None, "no job yet");
     harness.send(WorkerCmd::Bind(binding())).await;
     let events = harness.until(|event| matches!(event, WorkerEvent::TurnDone { .. })).await;
     assert_eq!(
@@ -257,10 +257,10 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
     );
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open while it runs");
     let origin = CallOrigin::Worker { job: binding().job, session, route: Route::Claude };
-    assert_eq!(harness.doing.origin(session), Some(origin), "its calls are its job's");
+    assert_eq!(harness.doing.origin(session, None), Some(origin), "its calls are its job's");
     harness.send(WorkerCmd::Cancel).await;
     let exit = harness.until(|event| matches!(event, WorkerEvent::Exited { .. })).await;
-    assert_eq!(harness.doing.origin(session), None, "no job once it is cancelled");
+    assert_eq!(harness.doing.origin(session, None), None, "no job once it is cancelled");
     assert!(exit.len() == 1 && exit[0].starts_with("exited "), "{exit:?}");
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");

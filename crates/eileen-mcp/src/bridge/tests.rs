@@ -242,16 +242,33 @@ fn an_image_and_a_failure_reach_the_client_as_mcp_has_them() {
 }
 
 #[test]
-fn a_call_passes_on_its_traceparent_and_empty_arguments() {
+fn a_call_passes_on_its_traceparent_its_id_and_empty_arguments() {
     let mut rig = Rig::up(&["jobs_status"]);
     rig.client(
         at(0),
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "jobs_status", "_meta": {"traceparent": "00-a-b-01", "progressToken": 3}}}),
+            "name": "jobs_status", "_meta": {"traceparent": "00-a-b-01", "progressToken": 3,
+                "claudecode/toolUseId": "toolu_01A"}}}),
     );
     let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
     assert_eq!(call.meta.traceparent.as_deref(), Some("00-a-b-01"));
+    assert_eq!(call.meta.tool_use_id.as_deref(), Some("toolu_01A"), "the CLI's own id for it");
     assert_eq!(call.args, Untrusted::new(json!({})));
+}
+
+#[test]
+fn an_overlong_tool_use_id_is_not_passed_on() {
+    let passed_on = |bytes: usize| {
+        let mut rig = Rig::up(&["jobs_status"]);
+        rig.client(
+            at(0),
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "jobs_status", "_meta": {"claudecode/toolUseId": "t".repeat(bytes)}}}),
+        );
+        let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
+        call.meta.tool_use_id.as_ref().map(String::len)
+    };
+    assert_eq!((passed_on(128), passed_on(129)), (Some(128), None));
 }
 
 #[test]

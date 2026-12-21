@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use eileen_contracts::machine::ModelRole;
 use eileen_contracts::speech::LanguageSupport;
 
-use super::{Checked, Model, ModelError, Residency, SILERO_VAD, listed};
+use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, listed};
 
 /// An entry for a file that holds `abc`, whose hash is the first example of FIPS 180-4.
 fn abc() -> Model {
@@ -46,6 +46,20 @@ fn the_list_pins_the_voice_activity_model_of_the_plan() {
     assert!(
         matches!(listed("no-such-model"), Err(ModelError::Unlisted(name)) if name == "no-such-model")
     );
+}
+
+#[test]
+fn the_list_pins_the_end_of_turn_model_of_the_plan() {
+    let model = listed(SMART_TURN).unwrap();
+    assert_eq!((model.role, model.size), (ModelRole::Turn, 8_679_182));
+    assert_eq!(model.sha256, "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f");
+    assert_eq!((model.license.as_str(), model.residency), ("BSD-2-Clause", Residency::Always));
+    assert!(model.file.ends_with("/smart-turn-v3.2-cpu.onnx"), "{}", model.file);
+    // A commit, which cannot be moved to another file as a branch or a tag can.
+    assert!(model.url.contains("/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/"), "{}", model.url);
+    let LanguageSupport::Listed(languages) = model.languages else { panic!("any language") };
+    assert_eq!(languages.len(), 23);
+    assert!(languages.is_sorted() && languages.contains(&"en".to_owned()), "{languages:?}");
 }
 
 #[test]

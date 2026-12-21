@@ -111,14 +111,17 @@ impl Default for Limits {
 ///
 /// The answer gives a call its authority, and the core can only check that the turn it names is
 /// the live one. So a turn's answer must not be given while a call of an earlier turn can still
-/// arrive: a brain that is interrupted may have a call on its way when the next turn is sent.
+/// arrive: a brain that is interrupted may have a call on its way when the next turn is sent,
+/// and even when its end has been read.
 pub trait Origins: Send + Sync + 'static {
     /// The turn a brain's call belongs to, or the job a worker's or the librarian's does.
     ///
     /// `None`, and the call is refused, when the session is doing nothing, and from the moment
     /// a turn is interrupted until the session has reported that turn's end, even when the next
-    /// one has been sent.
-    fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin>;
+    /// one has been sent. After that the call's own id tells whose it is: `call` is what the CLI
+    /// calls it (`CallMeta::tool_use_id`), and a call known to be an earlier turn's has no
+    /// origin either.
+    fn origin(&self, session: WorkerSessionId, call: Option<&str>) -> Option<CallOrigin>;
 }
 
 /// What the server checks callers against and serves them.
@@ -534,7 +537,10 @@ impl Shared {
             return Err(NOT_SERVED);
         }
         let origin = match claim {
-            Claim::Session { session, .. } => self.setup.origins.origin(session).ok_or(IDLE)?,
+            Claim::Session { session, .. } => {
+                let call = meta.tool_use_id.as_deref();
+                self.setup.origins.origin(session, call).ok_or(IDLE)?
+            }
             Claim::Owner => CallOrigin::Session,
         };
         let ambient = matches!(origin, CallOrigin::Brain { authority: TurnAuthority::Ambient, .. });
