@@ -9,7 +9,8 @@ mod machine;
 mod run;
 
 pub use run::servers::{
-    NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, servers, sessions_pipe,
+    NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
+    shim_path,
 };
 pub use run::{Root, Wired, run};
 

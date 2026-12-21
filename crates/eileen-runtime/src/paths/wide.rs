@@ -311,6 +311,22 @@ impl RunWide {
         }
     }
 
+    /// Eileen's data folder `path`, a full path, as the scope holds it: its final path through
+    /// `probe`, or as written when the probe cannot read one, which counts in
+    /// [`RunWide::unresolved`].
+    #[must_use]
+    pub fn data_folder(
+        &mut self,
+        path: String,
+        probe: &dyn PathProbe,
+        deadline: Deadline,
+    ) -> String {
+        final_of(&path, probe, deadline).unwrap_or_else(|| {
+            self.unresolved += 1;
+            path
+        })
+    }
+
     /// `scope` with these lists in it.
     #[must_use]
     pub fn into_scope(self, scope: PathScope) -> PathScope {
@@ -350,6 +366,9 @@ fn final_of(path: &str, probe: &dyn PathProbe, deadline: Deadline) -> Option<Str
     let joined = at.missing.iter().fold(at.existing, |path, part| join(&path, part));
     full(&joined).then_some(joined)
 }
+
+/// How long one folder's final path may take to read when a run starts.
+pub const AT_START: Deadline = Deadline::after(std::time::Duration::from_millis(500));
 
 /// A full drive or share path with no `.` or `..` component.
 fn full(path: &str) -> bool {
