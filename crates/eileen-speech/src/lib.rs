@@ -2,17 +2,16 @@
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
-//! `pipe`), listening (`stages`, `listen`), the end-of-turn rules (`turn`), Smart Turn's log-mel
-//! (`mel`), the model list (`models`), voice activity (`silero`) and a stand-in (`stub`).
+//! `pipe`), listening (`stages`, `listen`), end-of-turn rules (`turn`), Smart Turn's log-mel
+//! (`mel`), the models' list and download (`models`, `setup`), voice activity (`silero`), a `stub`.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
 //!   them, through `sherpa-onnx` and `ort` under the Windows target table.
-//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript-injection
-//!   stub mode ([`cli`]).
-//! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
+//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
+//!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -42,8 +41,9 @@
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel` makes Smart Turn's features as the model's own preparation does, within 1e-5 of
 //!   `transformers`' Whisper extractor (`mel::tests`, reference from `tools/mel_reference.py`).
-//! - An engine gets a model only as bytes whose size and SHA-256 `models.toml` lists.
+//! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
 //! - `silero` clears its memory every 5 s, only in quiet; a window that fails is silence.
+//! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
 //!
 //! # Boundaries
 //!
@@ -60,7 +60,7 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
 //! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, voice activity on a
-//!   fake network), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
+//!   fake network, setup against a local server), two fuzz targets, model tests (`owner_pc::`).
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -92,6 +92,7 @@ mod mel;
 mod models;
 mod pipe;
 mod run;
+mod setup;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
 mod stages;

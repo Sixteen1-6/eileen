@@ -3,11 +3,15 @@
 # loaded only from a file that matches its entry (`models`), and no model file is committed.
 #
 # `file` is the path under the data folder's `models` folder (BUILD.md section 2.15).
+# `eileen-speech setup` puts it there. It asks the URL's own host and, when that sends it on, only
+# the hosts `redirects` names. A license that asks for the user's acceptance has `terms`, the
+# address of its text: setup fetches such a model only once the user has accepted it.
 
 [silero-vad]
 role = "vad"
 file = "vad/silero_vad.onnx"
 url = "https://github.com/snakers4/silero-vad/raw/v6.2/src/silero_vad/data/silero_vad.onnx"
+redirects = ["raw.githubusercontent.com"]
 size = 2327524
 sha256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
 license = "MIT"

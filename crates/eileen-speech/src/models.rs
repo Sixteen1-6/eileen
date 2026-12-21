@@ -28,11 +28,17 @@ pub(crate) struct Model {
     /// Its path under the `models` folder, with forward slashes.
     pub(crate) file: String,
     pub(crate) url: String,
+    /// The hosts, besides the URL's own, that the URL may send a download on to.
+    #[serde(default)]
+    pub(crate) redirects: Vec<String>,
     /// Bytes.
     pub(crate) size: u64,
     /// Lower-case hex.
     pub(crate) sha256: String,
     pub(crate) license: String,
+    /// Where the license can be read, when it asks for the user's acceptance.
+    #[serde(default)]
+    pub(crate) terms: Option<String>,
     pub(crate) languages: LanguageSupport,
     pub(crate) residency: Residency,
 }
@@ -71,10 +77,14 @@ pub(crate) enum ModelError {
     WrongHash { path: PathBuf },
 }
 
-/// The model `name` of the list built into this binary.
+/// The list built into this binary, by name.
+pub(crate) fn list() -> Result<BTreeMap<String, Model>, ModelError> {
+    Ok(toml::from_str(LIST)?)
+}
+
+/// The model `name` of the list.
 pub(crate) fn listed(name: &str) -> Result<Model, ModelError> {
-    let mut models: BTreeMap<String, Model> = toml::from_str(LIST)?;
-    models.remove(name).ok_or_else(|| ModelError::Unlisted(name.to_owned()))
+    list()?.remove(name).ok_or_else(|| ModelError::Unlisted(name.to_owned()))
 }
 
 impl Model {
@@ -99,7 +109,7 @@ impl Model {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let digits = bytes.iter().flat_map(|byte| [byte >> 4, byte & 0xf]);
     digits.filter_map(|digit| char::from_digit(digit.into(), 16)).collect()
 }
