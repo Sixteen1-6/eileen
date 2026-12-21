@@ -12,7 +12,7 @@
 //!   shim's hello names, and only once the spec is checked to be for that kind of process: a
 //!   brain spec never opens as a worker, nor a worker's spec as a brain instance. It also gets
 //!   the session's [`SessionGrounds`], which the caller builds with
-//!   [`session_grounds`](super::session_grounds) from the same rules as the session's files,
+//!   `session::session_grounds` from the same rules as the session's files,
 //!   so the registry places a path against the folder and environment the process starts with.
 //! - A refused `open` spawns nothing and closes nothing, since the `ws_` id may belong to a live
 //!   process whose endpoints the registry holds ([`EndpointError::AlreadyOpen`]).
