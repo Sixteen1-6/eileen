@@ -308,8 +308,8 @@ pub struct LinuxShellSettings {
     /// entry is written.
     pub program: PathBuf,
     /// The arguments the entry gives `program`, each quoted on its own and checked when the entry
-    /// is written: [`crate::SIGN_IN_ARGUMENTS`] for Eileen's own executable, which a bare
-    /// `eileen` would not start.
+    /// is written: [`crate::SIGN_IN_ARGUMENTS`] for Eileen's own executable, since a bare
+    /// `eileen` is a usage error.
     pub arguments: Vec<String>,
     /// How long each D-Bus call may take: `eileen_dbus_linux::DEFAULT_DEADLINE`, as for any trait
     /// method that takes none, unless a caller, such as a test, sets a shorter one.

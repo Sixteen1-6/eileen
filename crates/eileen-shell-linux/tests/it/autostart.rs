@@ -202,7 +202,7 @@ fn programs_arguments_and_ids_autostart_cannot_carry_are_refused() {
     assert_eq!(
         refused("eileen", Path::new("/usr/bin/eileen"), &["~/data"]).to_string(),
         "invalid program argument: starts with ~, which systemd's autostart expands",
-        "and names no argument's value"
+        "the argument named as a bare noun, without its value"
     );
     assert!(!dir.exists(), "nothing was written");
 }
