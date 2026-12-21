@@ -8,8 +8,10 @@
 //!
 //! - [`Cli`] and [`Command`]: every subcommand of section 3.5, passed to the owning crate's
 //!   `cli` module by [`run`].
-//! - [`wiring`]: the core's configuration and ports and the components `eileen run` starts,
-//!   with `--replay-models` swapping the harness for `eileen_replay::responder`.
+//! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts, what
+//!   the runtime's servers need from the platform, and the harness's `SessionEndpoints` over
+//!   the runtime's session registry with the run-wide folders, with `--replay-models` swapping
+//!   the harness for `eileen_replay::responder`.
 //! - `--console`, `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
 //!
 //! # Does not own
@@ -55,7 +57,9 @@
 //! # Logs and tracing
 //!
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
-//!   [`wiring::wire`], so the wiring's own lines (`local_time.unread`) are written.
+//!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
+//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start) and
+//!   `paths.partial` (run-wide folders it could not read, by variable name and count).
 //!
 //! # Do not change without a decision record
 //!

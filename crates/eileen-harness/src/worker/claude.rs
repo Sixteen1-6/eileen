@@ -7,7 +7,8 @@
 //!   `session_files`, and the working folder when it is the session's scratch folder there; a
 //!   repository named as the working folder must already exist), and spawns the located
 //!   executable through `eileen_supervisor` in the Claude class (a kill-on-close Job Object at
-//!   below-normal priority) with exactly the session's environment. The CLI writes nothing on
+//!   below-normal priority) with exactly the session's environment, in the run's registry of
+//!   jobs under the session's key while it lives (`SessionFiles::job`). The CLI writes nothing on
 //!   stdout, `system/init` included, until its first user line (CLI 2.1.316), so readiness
 //!   comes from the stdio control protocol, which it answers before any user line:
 //!   `initialize`, then `mcp_status` until `eileen` is `connected`, all within
@@ -452,6 +453,8 @@ impl Process {
         let spec = ChildSpec {
             env_clear: true,
             cwd: Some(files.cwd.clone()),
+            jobs: files.job.as_ref().map(|(jobs, _)| jobs.clone()),
+            job_key: files.job.as_ref().map(|(_, key)| *key),
             ..ChildSpec::new(name, exe)
                 .args(&files.argv)
                 .envs(files.env.vars())
