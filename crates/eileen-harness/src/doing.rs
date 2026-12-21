@@ -7,10 +7,16 @@
 //!   for it has been read.
 //! - From the moment an interrupt is about to be written, no turn sent before it has an origin.
 //!   A turn sent after it gets one only once every turn before it has ended, so a call left over
-//!   from an interrupted turn is refused until then. One limit is left: a call that turn made
-//!   just before its `result` may be read from the shim's pipe after the `result` was read
-//!   here, and is then taken for the next turn's. Only the call's own tool use id can tell
-//!   them apart, and the dispatcher does not carry it yet.
+//!   from an interrupted turn is refused until then.
+//! - After that its own id refuses it: a call whose id was read in another turn than the one the
+//!   brain is in has no origin. The CLI writes a call's `tool_use` block before the `result` of
+//!   its turn, so an ended turn's ids are known here when the next turn's calls are first
+//!   accepted, and nothing waits. That order is recorded for completed turns, not yet for an
+//!   interrupted one (WP3 acceptance 3 records it). A block read between turns is no later
+//!   turn's either; one read once the next turn was sent ends the brain, which starts afresh.
+//! - A call with an id not read here, or with none, is the current turn's. The first is mostly a
+//!   call that came sooner through the shim than its block did through the CLI's output. So an
+//!   id can take an origin from a call, never give one.
 //! - A worker has its job from its `Bind` until it is cancelled or its process ends. An interrupt
 //!   changes nothing: what it was doing and what it does next are the same job.
 //! - A session that is not running is doing nothing: its entry goes with the task that drives
@@ -25,6 +31,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use eileen_contracts::ids::{JobId, TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, Route, TurnAuthority};
 
+/// The most tool use ids kept for one brain, the newest ones. A call left over from a turn is
+/// among the last few it made: the CLI runs only some at once.
+const CALLS: usize = 256;
+
+/// The longest id kept. The vendor's are about 30 bytes; the bound is for its untrusted output.
+const ID_BYTES: usize = 128;
+
 /// What every running session is doing. A clone is the same record: the composition root gives
 /// one to the harness ([`crate::HarnessConfig::doing`]) and answers the dispatcher from another.
 #[derive(Clone, Default)]
@@ -36,10 +49,19 @@ enum Work {
     /// Nothing yet, or nothing any more.
     #[default]
     Idle,
-    /// A brain's turns written and not ended, in the order the CLI answers them.
-    Turns(VecDeque<Turn>),
+    /// A brain's turns.
+    Turns(Turns),
     /// A worker's job.
     Job(JobId, Route),
+}
+
+#[derive(Default)]
+struct Turns {
+    /// Those written and not ended, in the order the CLI answers them.
+    sent: VecDeque<Turn>,
+    /// The tool use ids read so far, oldest first, each with the turn it was read in; `None` is
+    /// between turns, so no turn's that still runs.
+    calls: VecDeque<(String, Option<TurnId>)>,
 }
 
 struct Turn {
@@ -49,17 +71,39 @@ struct Turn {
 }
 
 impl Doing {
-    /// The origin of a call `session` makes now; `None` when it is doing nothing, and from a
-    /// turn's interrupt until that turn has ended.
+    /// The origin of a call `session` makes now, whose tool use id is `call`; `None` when it is
+    /// doing nothing, from a turn's interrupt until that turn has ended, and for a call of an
+    /// earlier turn.
     #[must_use]
-    pub fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin> {
+    pub fn origin(&self, session: WorkerSessionId, call: Option<&str>) -> Option<CallOrigin> {
         match self.lock().get(&session)? {
             Work::Idle => None,
-            Work::Turns(turns) => turns
-                .front()
-                .filter(|turn| !turn.interrupted)
-                .map(|turn| CallOrigin::Brain { turn: turn.id, authority: turn.authority }),
+            Work::Turns(turns) => {
+                let made_in = |id| turns.calls.iter().find(|(known, _)| known == id);
+                let made_in = call.and_then(made_in).map(|(_, turn)| *turn);
+                turns
+                    .sent
+                    .front()
+                    .filter(|turn| {
+                        !turn.interrupted && made_in.is_none_or(|made| made == Some(turn.id))
+                    })
+                    .map(|turn| CallOrigin::Brain { turn: turn.id, authority: turn.authority })
+            }
             Work::Job(job, route) => Some(CallOrigin::Worker { job: *job, session, route: *route }),
+        }
+    }
+
+    /// The `tool_use` block of the brain `session`'s call `id` was read in `turn`, or between
+    /// turns. The driver says so as it reads, before it can report the turn's end.
+    pub(crate) fn called(&self, session: WorkerSessionId, turn: Option<TurnId>, id: &str) {
+        if !(1..=ID_BYTES).contains(&id.len()) {
+            return;
+        }
+        if let Some(Work::Turns(turns)) = self.lock().get_mut(&session) {
+            if turns.calls.len() >= CALLS {
+                turns.calls.pop_front();
+            }
+            turns.calls.push_back((id.to_owned(), turn));
         }
     }
 
@@ -102,8 +146,10 @@ impl Entry {
     pub(crate) fn turn(&self, id: TurnId, authority: TurnAuthority) {
         let turn = Turn { id, authority, interrupted: false };
         self.change(|work| match work {
-            Work::Turns(turns) => turns.push_back(turn),
-            Work::Idle | Work::Job(..) => *work = Work::Turns(VecDeque::from([turn])),
+            Work::Turns(turns) => turns.sent.push_back(turn),
+            Work::Idle | Work::Job(..) => {
+                *work = Work::Turns(Turns { sent: VecDeque::from([turn]), ..Turns::default() });
+            }
         });
     }
 
@@ -111,7 +157,7 @@ impl Entry {
     pub(crate) fn interrupted(&self) {
         self.change(|work| {
             if let Work::Turns(turns) = work {
-                for turn in turns {
+                for turn in &mut turns.sent {
                     turn.interrupted = true;
                 }
             }
@@ -122,7 +168,7 @@ impl Entry {
     pub(crate) fn ended(&self, turn: TurnId) {
         self.change(|work| {
             if let Work::Turns(turns) = work {
-                turns.retain(|sent| sent.id != turn);
+                turns.sent.retain(|sent| sent.id != turn);
             }
         });
     }
@@ -158,7 +204,7 @@ mod tests {
     use eileen_contracts::ids::{JobId, TurnId, WorkerSessionId};
     use eileen_contracts::jobs::{CallOrigin, Route, TurnAuthority};
 
-    use super::Doing;
+    use super::{CALLS, Doing, ID_BYTES};
 
     const AT: u64 = 1_790_000_000_000;
 
@@ -177,18 +223,18 @@ mod tests {
     #[test]
     fn a_brains_calls_belong_to_its_turn_until_the_turn_has_ended() {
         let doing = Doing::default();
-        assert_eq!(doing.origin(session(1)), None, "not running");
+        assert_eq!(doing.origin(session(1), None), None, "not running");
         let entry = doing.enter(session(1));
-        assert_eq!(doing.origin(session(1)), None, "running and idle");
+        assert_eq!(doing.origin(session(1), None), None, "running and idle");
         entry.turn(turn(1), TurnAuthority::Addressed);
-        assert_eq!(doing.origin(session(1)), Some(brain(1, TurnAuthority::Addressed)));
-        assert_eq!(doing.origin(session(2)), None, "no other session's");
+        assert_eq!(doing.origin(session(1), None), Some(brain(1, TurnAuthority::Addressed)));
+        assert_eq!(doing.origin(session(2), None), None, "no other session's");
         entry.ended(turn(1));
-        assert_eq!(doing.origin(session(1)), None, "between turns");
+        assert_eq!(doing.origin(session(1), None), None, "between turns");
         entry.turn(turn(2), TurnAuthority::Ambient);
-        assert_eq!(doing.origin(session(1)), Some(brain(2, TurnAuthority::Ambient)));
+        assert_eq!(doing.origin(session(1), None), Some(brain(2, TurnAuthority::Ambient)));
         drop(entry);
-        assert_eq!(doing.origin(session(1)), None, "gone with its task");
+        assert_eq!(doing.origin(session(1), None), None, "gone with its task");
     }
 
     #[test]
@@ -197,11 +243,54 @@ mod tests {
         let entry = doing.enter(session(1));
         entry.turn(turn(1), TurnAuthority::Ambient);
         entry.interrupted();
-        assert_eq!(doing.origin(session(1)), None, "from the interrupt on");
+        assert_eq!(doing.origin(session(1), None), None, "from the interrupt on");
         entry.turn(turn(2), TurnAuthority::Addressed);
-        assert_eq!(doing.origin(session(1)), None, "even with the next turn sent");
+        assert_eq!(doing.origin(session(1), None), None, "even with the next turn sent");
         entry.ended(turn(1));
-        assert_eq!(doing.origin(session(1)), Some(brain(2, TurnAuthority::Addressed)));
+        assert_eq!(doing.origin(session(1), None), Some(brain(2, TurnAuthority::Addressed)));
+    }
+
+    #[test]
+    fn a_call_of_an_ended_turn_is_refused_by_its_id_and_one_not_read_yet_is_the_current_turns() {
+        let doing = Doing::default();
+        doing.called(session(1), Some(turn(1)), "toolu_0");
+        let entry = doing.enter(session(1));
+        entry.turn(turn(1), TurnAuthority::Ambient);
+        doing.called(session(1), Some(turn(1)), "toolu_1");
+        assert_eq!(
+            doing.origin(session(1), Some("toolu_1")),
+            Some(brain(1, TurnAuthority::Ambient)),
+            "while its turn runs"
+        );
+        entry.interrupted();
+        entry.turn(turn(2), TurnAuthority::Addressed);
+        entry.ended(turn(1));
+        assert_eq!(doing.origin(session(1), Some("toolu_1")), None, "read after its turn's end");
+        let second = Some(brain(2, TurnAuthority::Addressed));
+        assert_eq!(doing.origin(session(1), Some("toolu_2")), second, "sooner than its block");
+        doing.called(session(1), Some(turn(2)), "toolu_2");
+        assert_eq!(doing.origin(session(1), Some("toolu_2")), second, "and after it");
+        assert_eq!(doing.origin(session(1), Some("toolu_1")), None, "still");
+        let unknown = doing.origin(session(1), Some("toolu_0"));
+        assert_eq!(unknown, second, "nothing is kept for a session that is not running");
+    }
+
+    #[test]
+    fn the_newest_ids_are_kept_and_no_overlong_one() {
+        let doing = Doing::default();
+        let entry = doing.enter(session(1));
+        entry.turn(turn(1), TurnAuthority::Ambient);
+        for n in 0..=CALLS {
+            doing.called(session(1), Some(turn(1)), &format!("toolu_{n}"));
+        }
+        doing.called(session(1), Some(turn(1)), &"x".repeat(ID_BYTES + 1));
+        doing.called(session(1), Some(turn(1)), "");
+        entry.ended(turn(1));
+        entry.turn(turn(2), TurnAuthority::Addressed);
+        let of_turn_two = |id: &str| doing.origin(session(1), Some(id)).is_some();
+        assert!(!of_turn_two(&format!("toolu_{CALLS}")), "the newest");
+        assert!(!of_turn_two("toolu_1"), "the oldest kept");
+        assert!(of_turn_two("toolu_0"), "one more than fits pushes out the oldest");
     }
 
     #[test]
@@ -211,7 +300,7 @@ mod tests {
         entry.interrupted();
         entry.turn(turn(1), TurnAuthority::Addressed);
         assert_eq!(
-            doing.origin(session(1)),
+            doing.origin(session(1), None),
             Some(brain(1, TurnAuthority::Addressed)),
             "sent after"
         );
@@ -219,10 +308,10 @@ mod tests {
         entry.turn(turn(2), TurnAuthority::Addressed);
         entry.interrupted();
         entry.ended(turn(1));
-        assert_eq!(doing.origin(session(1)), None, "the replacement was interrupted too");
+        assert_eq!(doing.origin(session(1), None), None, "the replacement was interrupted too");
         entry.ended(turn(2));
         entry.turn(turn(3), TurnAuthority::Addressed);
-        assert_eq!(doing.origin(session(1)), Some(brain(3, TurnAuthority::Addressed)));
+        assert_eq!(doing.origin(session(1), None), Some(brain(3, TurnAuthority::Addressed)));
     }
 
     #[test]
@@ -232,7 +321,7 @@ mod tests {
         entry.turn(turn(1), TurnAuthority::Addressed);
         entry.turn(turn(2), TurnAuthority::Ambient);
         entry.ended(turn(2));
-        assert_eq!(doing.origin(session(1)), Some(brain(1, TurnAuthority::Addressed)));
+        assert_eq!(doing.origin(session(1), None), Some(brain(1, TurnAuthority::Addressed)));
     }
 
     #[test]
@@ -242,13 +331,15 @@ mod tests {
         let job = JobId::from_parts(AT, 7);
         entry.job(job, Route::Claude);
         let origin = Some(CallOrigin::Worker { job, session: session(1), route: Route::Claude });
-        assert_eq!(doing.origin(session(1)), origin);
+        assert_eq!(doing.origin(session(1), None), origin);
+        doing.called(session(1), None, "toolu_1");
+        assert_eq!(doing.origin(session(1), Some("toolu_1")), origin, "whatever the call's id");
         entry.job(JobId::from_parts(AT, 8), Route::Claude);
-        assert_eq!(doing.origin(session(1)), origin, "a second bind is refused");
+        assert_eq!(doing.origin(session(1), None), origin, "a second bind is refused");
         entry.interrupted();
-        assert_eq!(doing.origin(session(1)), origin, "the same job goes on");
+        assert_eq!(doing.origin(session(1), None), origin, "the same job goes on");
         entry.idle();
-        assert_eq!(doing.origin(session(1)), None);
+        assert_eq!(doing.origin(session(1), None), None);
     }
 
     #[test]
