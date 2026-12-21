@@ -292,7 +292,14 @@ fn call(message: &Value) -> Option<Call> {
     let args = params.get("arguments").cloned().unwrap_or_else(|| Value::Object(Map::new()));
     let traceparent =
         params.pointer("/_meta/traceparent").and_then(Value::as_str).map(str::to_owned);
-    Some(Call { tool, args, meta: CallMeta { traceparent, ..CallMeta::default() } })
+    // The claude CLI's own id for the call, which the dispatcher compares with those the harness
+    // read. An overlong one, which no vendor sends, is as good as none.
+    let tool_use_id = params
+        .pointer("/_meta/claudecode~1toolUseId")
+        .and_then(Value::as_str)
+        .filter(|id| id.len() <= MAX_TOOL_USE_ID)
+        .map(str::to_owned);
+    Some(Call { tool, args, meta: CallMeta { traceparent, tool_use_id } })
 }
 
 /// A tool as MCP shows it.
@@ -325,6 +332,9 @@ fn called(id: &Value, content: &[Content], is_error: bool) -> String {
 fn failed(id: &Value, why: &str) -> String {
     called(id, &[Content::Text(Untrusted::new(why.to_owned()))], true)
 }
+
+/// The longest tool use id passed on. The vendor's are about 30 bytes.
+const MAX_TOOL_USE_ID: usize = 128;
 
 const NOT_MADE: &str = "Eileen is not running, or is busy with other calls, so this call was not \
                         made.";

@@ -16,7 +16,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::time::{sleep, timeout};
 
 use super::super::{AMBIENT, BUSY, IDLE, Limits, NOT_SERVED, TOO_LARGE, is_traceparent};
-use super::{Options, PATIENCE, SETTLE, call, facts, job, nz, refused, rig, text, turn, ws};
+use super::{LATE, Options, PATIENCE, SETTLE, call, facts, job, nz, refused, rig, text, turn, ws};
 use crate::sessions::{RandomFailed, TOKEN_BYTES, TokenSource};
 
 #[tokio::test(start_paused = true)]
@@ -105,6 +105,11 @@ async fn a_call_it_does_not_serve_never_reaches_the_core() {
     let mut idle = rig.shim(2, &token, ShimRole::Worker(ws(2))).await;
     idle.call(20, "report").await;
     assert_eq!(idle.result().await, refused(20, IDLE));
+
+    let ShimLine::Call(mut late) = call(21, "jobs_status") else { panic!("not a call") };
+    late.meta.tool_use_id = Some(LATE.to_owned());
+    brain.write(&ShimLine::Call(late)).await;
+    assert_eq!(brain.result().await, refused(21, IDLE), "its id says its turn has ended");
     assert!(rig.core_is_idle().await, "the core heard of none of them");
 
     brain.call(30, "jobs_status").await;
