@@ -12,6 +12,7 @@ pub use run::servers::{
     NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
     shim_path,
 };
+pub use run::speech::speech;
 pub use run::{Root, Wired, run};
 
 use std::fmt;

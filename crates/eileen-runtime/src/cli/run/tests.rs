@@ -1,19 +1,37 @@
 //! How `eileen run` stops, which flags it refuses, and the session id it mints.
 
 use std::future::{Future, pending, ready};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::{MonoTime, SessionId, WallTime};
 use eileen_contracts::ports::ShutdownSignal;
-use eileen_stdx::clock::Clock;
+use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::ipc::Jobs;
+use eileen_trace::Redactor;
 use tokio::time::timeout;
 
-use super::{RunArgs, mint_session, not_built_flag, until_stopped};
+use super::{Root, RunArgs, mint_session, not_built_flag, until_stopped};
 use crate::cli::CliError;
 use crate::driver::{RunError, Shutdown};
+
+/// Gives `use_root` the root of a run whose session is `session`.
+pub(super) fn with_root<T>(session: SessionId, use_root: impl FnOnce(&Root<'_>) -> T) -> T {
+    let redactor = Arc::new(Redactor::new());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let jobs = Jobs::new();
+    let root = Root {
+        data_dir: Path::new("data"),
+        session,
+        redactor: &redactor,
+        clock: &clock,
+        jobs: &jobs,
+    };
+    use_root(&root)
+}
 
 /// Ctrl+C pressed `times` times, the last press counted in `presses`.
 fn pressed(times: u32, presses: &AtomicU32) -> impl FnMut() -> BoxFuture + '_ {
