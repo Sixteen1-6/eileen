@@ -32,7 +32,8 @@
 //!   for a setting or a variable, and each one in use is in the log
 //!   (`wiring::routes::tests::a_run_without_the_flags_opens_no_route_and_logs_none`,
 //!   `wiring::routes::tests::each_flag_opens_its_route_and_is_named_in_the_log`,
-//!   `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`).
+//!   `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
+//!   `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`).
 //! - The shipped `eileen` binary links no ONNX Runtime and no app automation (section 3.1's
 //!   table keeps `eileen-speech` and `eileen-apps` out of this crate's row; check 15 keeps `ort`
 //!   in their Windows target tables).

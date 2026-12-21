@@ -7,10 +7,11 @@
 //! so nothing here waits for a length of time.
 //!
 //! - **Its own folder.** Each run has an emptied environment and a folder of its own for its
-//!   data, its home and its sockets, so it finds nothing of the user's: no `claude`, no
-//!   settings, no conversations.
+//!   data, its home and, on Linux, its sockets, so it finds nothing of the user's: no `claude`,
+//!   no settings, no conversations.
 //! - **One at a time.** This is an `e2e` module, whose tests nextest runs one by one
-//!   (`.config/nextest.toml`): on Windows a machine has one pipe for the running Eileen.
+//!   (`.config/nextest.toml`): off Linux the owner's pipe is one for the running Eileen, wherever
+//!   its folders are. A run refused because another Eileen holds it says so.
 //! - **The other programs** stand beside `eileen` once their crates' tests are built, as `cargo
 //!   nextest run --workspace` does. When they are missing CI fails; elsewhere the test says so.
 //! - **Where Eileen has no pipes** a run with scripted words must refuse to start. The day an OS
@@ -23,7 +24,10 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use eileen_audio::{StreamFormat, WavClip};
-use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer};
+use eileen_cli::wiring;
+use eileen_runtime::cli::{CliError, OWNER_PIPE, RunArgs, run, sessions_pipe};
+use eileen_runtime::speech::pipe_name;
+use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PipeServer};
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader, Lines};
@@ -98,26 +102,17 @@ impl Folder {
         Run { child, lines, stderr }
     }
 
-    /// Waits until the run is at work, well after it began to listen for Ctrl+C: it has asked
-    /// its `claude` for its models and opened a session with it, and its capture is growing.
+    /// Whether the run is at work, well after it began to listen for Ctrl+C: it has asked its
+    /// `claude` for its models and opened a session with it, and its capture is growing.
     #[cfg(unix)]
-    async fn is_at_work(&self) {
+    fn is_at_work(&self) -> bool {
         // The capture reaches its file 8 KiB at a time, so this is 40 ms of sound or more.
         const GROWING: u64 = 8 * 1024;
-        let (runs, says) = (self.file("data").join("run"), self.file("says.wav"));
         let session = |entry: std::io::Result<fs::DirEntry>| {
             entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("ws_"))
         };
-        let at_work = || {
-            fs::read_dir(&runs).is_ok_and(|mut entries| entries.any(session))
-                && fs::metadata(&says).is_ok_and(|capture| capture.len() >= GROWING)
-        };
-        let waited = async {
-            while !at_work() {
-                tokio::task::yield_now().await;
-            }
-        };
-        timeout(HANG, waited).await.expect("the run is not at work");
+        fs::read_dir(self.file("data").join("run")).is_ok_and(|mut found| found.any(session))
+            && fs::metadata(self.file("says.wav")).is_ok_and(|says| says.len() >= GROWING)
     }
 
     /// The run's log, one JSON object a line. A run that was killed can leave its last one cut.
@@ -132,6 +127,14 @@ impl Folder {
     fn routes(&self) -> Vec<String> {
         let log = self.log();
         log.iter().filter_map(|line| line["fields"]["flag"].as_str().map(str::to_owned)).collect()
+    }
+
+    /// How many times the run started its child `name`. The log's lines do not name their event:
+    /// a child's class is in the one of its start alone.
+    fn starts_of(&self, name: &str) -> usize {
+        let log = self.log();
+        let fields = log.iter().map(|line| &line["fields"]);
+        fields.filter(|fields| fields["child"] == name && fields["class"].is_string()).count()
     }
 }
 
@@ -149,12 +152,18 @@ struct Run {
 }
 
 impl Run {
-    /// The next line the console view prints.
-    async fn line(&mut self) -> String {
-        match timeout(HANG, self.lines.next_line()).await.expect("no line in time").unwrap() {
-            Some(line) => line,
-            None => panic!("eileen ended: {}", self.complaint().await),
+    /// The next line the console view prints, or why there is none.
+    async fn line(&mut self) -> Result<String, String> {
+        let Ok(line) = timeout(HANG, self.lines.next_line()).await else {
+            return Err("no line in time".to_owned());
+        };
+        if let Some(line) = line.unwrap() {
+            return Ok(line);
         }
+        let said = self.complaint().await;
+        let held = said.contains(OWNER_PIPE);
+        let why = if held { "another Eileen holds the owner's pipe" } else { "eileen ended" };
+        Err(format!("{why}: {said}"))
     }
 
     /// Everything it writes to stderr until it ends.
@@ -225,17 +234,32 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
             let complaint = run.complaint().await;
             assert!(!run.ended().await.success(), "no words can reach this run");
             assert!(complaint.contains("--stub-speech: this OS has no pipes"), "{complaint}");
+            assert!(!folder.file("says.wav").exists(), "a refused run leaves no capture");
         }
         return;
     }
 
     let mut run = folder.starts(&stubs);
-    assert_eq!(run.line().await, format!("heard  {}", HEARD[0]));
-    let time = run.line().await;
-    assert!(time.starts_with("says   It's ") && time.ends_with("m."), "the time: {time}");
-    assert_eq!(run.line().await, format!("heard  {}", HEARD[1]));
-    // The script's first answer, so the time took no turn of the brain's.
-    assert_eq!(run.line().await, format!("says   {BRAIN_SAYS}"));
+    let expected: [fn(&str) -> bool; 4] = [
+        |line| line == format!("heard  {}", HEARD[0]),
+        |line| line.starts_with("says   It's ") && line.ends_with("m."),
+        |line| line == format!("heard  {}", HEARD[1]),
+        // The script's first answer, so the time took no turn of the brain's.
+        |line| line == format!("says   {BRAIN_SAYS}"),
+    ];
+    let mut lines = Vec::new();
+    for is_expected in expected {
+        let line = run.line().await;
+        let right = line.as_deref().is_ok_and(is_expected);
+        lines.push(line);
+        // A process started again hears the script from its first line, so on a machine that stood
+        // still for seconds a turn can get the wrong words: more than one start tells that apart.
+        assert!(
+            right,
+            "{lines:#?}\neileen-speech was started {} times",
+            folder.starts_of("eileen-speech")
+        );
+    }
     run.stops().await;
 
     assert_eq!(folder.routes(), [SOURCE, SINK, SPEECH, HARNESS]);
@@ -248,6 +272,31 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
     }
 }
 
+/// In this process, which starts nothing: it holds one of the run's own pipes, so the run is
+/// refused once its flags are read. Where the OS has no pipes the scripted words refuse it.
+#[test]
+fn a_run_refused_for_a_pipe_leaves_no_capture() {
+    let folder = Folder::new("held");
+    let file = |form: &str, name| Some(format!("{form}{}", folder.file(name).display()));
+    let args = RunArgs {
+        data_dir: Some(folder.file("data")),
+        audio_source: file("wav:", "said.wav"),
+        audio_sink: file("capture:", "says.wav"),
+        stub_speech: Some(folder.file("said.txt")),
+        ..RunArgs::default()
+    };
+    let checked = CliError::NotBuilt { command: "what this test does not start" };
+    let ended = run(&args, |args, root| {
+        for pipe in [sessions_pipe(root.session), pipe_name(root.session)] {
+            let _held = PipeServer::bind(&pipe);
+            let refused = wiring::wire(args, root).unwrap_err();
+            assert!(!folder.file("says.wav").exists(), "{refused}");
+        }
+        Err(checked.clone())
+    });
+    assert_eq!(ended.unwrap_err(), checked);
+}
+
 /// Every part that needs no pipe, so this runs on every Unix.
 #[cfg(unix)]
 #[tokio::test]
@@ -257,8 +306,16 @@ async fn a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_s
     if !has(&["eileen-stub-harness"]) {
         return;
     }
-    let run = folder.starts(&["--muted", HARNESS, script.to_str().unwrap()]);
-    folder.is_at_work().await;
+    let mut run = folder.starts(&["--muted", HARNESS, script.to_str().unwrap()]);
+    let at_work = async {
+        while !folder.is_at_work() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        () = at_work => {}
+        line = run.line() => panic!("the run is not at work: {line:?}"),
+    }
     run.stops().await;
     assert_eq!(folder.routes(), [SOURCE, SINK, HARNESS]);
     let log = folder.log();

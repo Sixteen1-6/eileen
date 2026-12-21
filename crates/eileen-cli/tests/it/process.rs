@@ -81,6 +81,32 @@ async fn a_flag_with_a_missing_file_ends_the_run_at_its_start() {
     assert!(!stderr.contains("not-there"), "the path stays out of the message: {stderr}");
 }
 
+#[tokio::test]
+async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-among-the-users");
+    let _left_by_an_earlier_run = fs::remove_dir_all(&root);
+    let usual = root.join("usual");
+    fs::create_dir_all(&usual).unwrap();
+    // The same folder by another of its names, and one that is another.
+    let (same, other) = (usual.join("..").join("usual"), root.join("other"));
+    let cases = [
+        (&same, "Eileen could not start: --data-dir: a stub needs a folder of its own"),
+        (&other, "its file cannot be read"),
+    ];
+    let stubs: [&[&str]; 2] = [
+        &["--stub-harness", "not-there.ndjson"],
+        &["--stub-speech", "not-there.txt", "--audio-source", "wav:not-there.wav"],
+    ];
+    for stub in stubs {
+        for (folder, refused) in cases {
+            let run = [&["run", "--data-dir", folder.to_str().unwrap()][..], stub].concat();
+            let (success, _, stderr) = run_in(&run, &usual).await;
+            assert!(!success && stderr.contains(refused), "{stub:?}: {stderr}");
+        }
+        assert!(fs::read_dir(&usual).unwrap().next().is_none(), "nothing was written there");
+    }
+}
+
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
 const OLDER: &str = "inc_01K82Q9V7T0J4X3M2N8A5B6C7D";
 

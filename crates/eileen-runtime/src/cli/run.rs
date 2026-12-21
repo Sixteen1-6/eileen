@@ -6,7 +6,8 @@
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
 //!   runtime, the OS's random generator, the wiring with its servers' port and pipes) is
 //!   checked first and reported as a [`CliError`], so a run that cannot start says why and
-//!   starts no component.
+//!   starts no component. A run with a stub is refused in the folder a run without `--data-dir`
+//!   would use before anything is written there.
 //! - **Stopping.** The first Ctrl+C triggers the run's [`Shutdown`]: the driver stops stepping
 //!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
 //!   Ctrl+C drops the run at once, which aborts every component's task. A component that fails
@@ -114,6 +115,7 @@ pub fn run(
         None => incident::data_dir(std::env::var_os)?,
     };
     std::fs::create_dir_all(&data_dir).map_err(|e| CliError::Start("the data folder", e.kind()))?;
+    stub_apart(args, &data_dir)?;
     let trace = eileen_trace::init(ProcessKind::Core, &TraceConfig::new(Some(logs(&data_dir))))
         .map_err(|error| CliError::Tracing(tracing_part(&error)))?;
     let runtime = eileen_rt::runtime::build(
@@ -214,6 +216,21 @@ fn not_built_flag(args: &RunArgs) -> Result<(), CliError> {
         Some((_, command)) => Err(CliError::NotBuilt { command }),
         None => Ok(()),
     }
+}
+
+/// Refuses a run with a stub in the folder a run without `--data-dir` would use, by whatever
+/// path it is named: its scripted conversation would land among the user's own.
+fn stub_apart(args: &RunArgs, data_dir: &Path) -> Result<(), CliError> {
+    // As written where the OS gives no real path: for a folder that is not there, or on a volume
+    // that cannot say one.
+    let real = |dir: &Path| dir.canonicalize().or_else(|_| std::path::absolute(dir)).ok();
+    let usual = || incident::data_dir(std::env::var_os);
+    let stubbed = args.stub_speech.is_some() || args.stub_harness.is_some();
+    if stubbed && usual().is_ok_and(|usual| real(&usual) == real(data_dir)) {
+        let reason = "--data-dir: a stub needs a folder of its own, not Eileen's usual one";
+        return Err(CliError::Wiring(reason.to_owned()));
+    }
+    Ok(())
 }
 
 /// What the core resumes from: nothing yet but the mute `--muted` asks for, until the store keeps

@@ -7,16 +7,16 @@
 //!   `EILEEN_STUB_SCRIPT` variable, which a worker's environment keeps, and `stub.ndjson` in the
 //!   session's own scratch folder, for the brain and the model probe, whose environment is an
 //!   allowlist without it. It is written under Eileen's data folder only, never in a repository.
-//! - **Read once.** Every line is checked to be one of a script's at start, and every process of
+//! - **Read once.** Every line is checked at start to be one the stub plays, and every process of
 //!   the run plays what was read then, each from its first line: the variable names the probe's
 //!   copy, not the file the user gave.
 //! - **Leaves nothing behind for a real run.** The stub has no version, so the harness keeps no
 //!   model id it answers with past this run.
 
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{fmt, fs};
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{HookEndpoint, ShimEndpoint};
@@ -27,7 +27,7 @@ use eileen_harness::{EndpointError, SessionEndpoints, SessionGrounds};
 use eileen_runtime::cli::CliError;
 use eileen_trace::names;
 
-use super::{HARNESS, refused, text};
+use super::{HARNESS, put, refused, runs, text, uncopied};
 
 /// The stub's executable, without the OS's suffix.
 const PROGRAM: &str = "eileen-stub-harness";
@@ -76,10 +76,9 @@ impl Stub {
         if !exe.is_file() {
             return Err(refused(HARNESS, format_args!("{PROGRAM} is not beside eileen")));
         }
-        let uncopied = |e: io::Error| refused(HARNESS, format_args!("its copy ({})", e.kind()));
-        let runs = std::path::absolute(data_dir).map_err(uncopied)?.join("run");
+        let runs = runs(data_dir).map_err(uncopied(HARNESS))?;
         let copy = place(&runs, PROBE_FOLDER, &lines)
-            .map_err(uncopied)?
+            .map_err(uncopied(HARNESS))?
             .into_os_string()
             .into_string()
             .map_err(|_| refused(HARNESS, "the data folder's path is not Unicode"))?;
@@ -102,25 +101,39 @@ impl Stub {
 /// Puts the script `lines` in the scratch folder of the session `folder` names, in Eileen's
 /// `run` folder `runs`, and returns its path.
 fn place(runs: &Path, folder: &str, lines: &str) -> io::Result<PathBuf> {
-    let cwd = runs.join(folder).join("cwd");
-    fs::create_dir_all(&cwd)?;
-    let copy = cwd.join(SCRATCH_SCRIPT);
-    fs::write(&copy, lines)?;
-    Ok(copy)
+    put(&runs.join(folder).join("cwd"), SCRATCH_SCRIPT, lines)
 }
 
-/// Refuses a script with a line that is none of a script's, by its number, or with none at all.
+/// Refuses a script with a line the stub does not play, by its number, or with none at all.
 fn check(lines: &str) -> Result<(), CliError> {
     let mut played = lines.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
     if played.clone().next().is_none() {
         return Err(refused(HARNESS, "its file holds no line to play"));
     }
-    match played.find(|(_, line)| serde_json::from_str::<StubScriptLine>(line).is_err()) {
+    match played.find(|(_, line)| !plays(line)) {
         None => Ok(()),
         Some((index, _)) => {
             let line = index.saturating_add(1);
             Err(refused(HARNESS, format_args!("line {line} is no line of a stub's script")))
         }
+    }
+}
+
+/// Whether the stub plays `line`, by the rules `eileen-stub-harness` loads a script with: an exit
+/// code every OS carries, and no line break inside a line it writes, which JSON allows between
+/// two of its tokens as a carriage return.
+fn plays(line: &str) -> bool {
+    match serde_json::from_str(line) {
+        Ok(StubScriptLine::Crash { code }) => u8::try_from(code).is_ok(),
+        Ok(StubScriptLine::Malformed { bytes }) => !bytes.contains(['\n', '\r']),
+        Ok(StubScriptLine::Event { .. }) => !line.trim().contains('\r'),
+        Ok(
+            StubScriptLine::Delay { .. }
+            | StubScriptLine::PermissionRequest { .. }
+            | StubScriptLine::Narration { .. }
+            | StubScriptLine::AwaitUser,
+        ) => true,
+        Err(_) => false,
     }
 }
 
