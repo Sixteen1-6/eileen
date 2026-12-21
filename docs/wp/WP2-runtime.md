@@ -1032,6 +1032,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   session's shim, which is in no job of the run), the registry `PATH` and the toolchain folders
   of `HostEnv`, the origins the harness reports, and one time limit over all the start's
   final-path reads (each has its own).
+- `wp2/run-brain` (feature, a part of W1 order item 13, after `wp2/run-endpoints` and
+  `wp3/model-list`): `eileen run` gives the harness its brain and model names from the same
+  `routing` the core runs with, so the two never disagree: `wiring::core_config` makes the
+  core's configuration first, `wiring::models` and `harness::component` take its `routing`,
+  and `wiring::core` takes the configuration. `harness::brain` builds the `BrainSetup`
+  (`routing.brain` for the primary and its spare, `routing.fallback_brain` for the fallback
+  only when it differs, as section 2.3 keeps one), `HarnessConfig.models` is
+  `routing.models`, and `claude_version` is the located CLI's, so resolved ids are kept per
+  version in `run/models.json`. The harness resolves a name when the first session naming it
+  starts, so `eileen run` never waits on the CLI; until the harness enters its sessions in the
+  run's `Jobs`, the dispatcher refuses the brain's shim, so the brain exits at its readiness
+  check (before any turn, so no model is called) and the core restarts it after its backoff.
+  Tests: `it::commands::the_harness_is_configured_from_the_run_and_the_environment` and
+  `it::commands::the_brain_is_the_routings_and_a_fallback_only_when_it_differs`. Not here:
+  the harness entering its sessions in the run's `Jobs`, settings loaded from the config file
+  (the defaults until then), the origins the harness reports.
 
 ## Surprises
 
