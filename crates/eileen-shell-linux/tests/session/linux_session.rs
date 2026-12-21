@@ -25,7 +25,8 @@ use std::path::PathBuf;
 
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, system_bus};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellSettings, NotifierSettings, ShortcutNames, TraySettings,
+    LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS, ShortcutNames,
+    TraySettings,
 };
 use zbus::{OwnedVariant, Variant};
 
@@ -159,6 +160,7 @@ fn settings() -> LinuxShellSettings {
         autostart_dir: None,
         autostart_id: "eileen".to_owned(),
         program: PathBuf::from("/usr/bin/eileen"),
+        arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
         tray: TraySettings::default(),

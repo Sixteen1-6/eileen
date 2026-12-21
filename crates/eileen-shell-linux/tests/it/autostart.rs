@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use eileen_shell_linux::{AutostartError, set_run_at_sign_in};
+use eileen_shell_linux::{AutostartError, SIGN_IN_ARGUMENTS, set_run_at_sign_in};
 
 /// A folder of one test's own under Cargo's temporary folder, removed with everything in it when
 /// the guard drops, a failing test included.
@@ -63,9 +63,9 @@ impl Drop for ReadOnly {
     }
 }
 
-/// Reads an `Exec` value back as the Desktop Entry Specification says: the string escapes
-/// first, then the quoting.
-fn unquote(value: &str) -> String {
+/// Reads an `Exec` value back as the Desktop Entry Specification says, the string escapes first,
+/// then the quoting, into the program and its arguments, each of which Eileen's entry quotes.
+fn command_line(value: &str) -> Vec<String> {
     let mut unescaped = String::new();
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -82,21 +82,38 @@ fn unquote(value: &str) -> String {
             unescaped.push(c);
         }
     }
-    let inner = unescaped.strip_prefix('"').unwrap().strip_suffix('"').unwrap();
-    let mut argument = String::new();
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                let escaped = chars.next().unwrap();
-                assert!(matches!(escaped, '"' | '`' | '$' | '\\'), "only these are escaped");
-                argument.push(escaped);
+    let mut words = Vec::new();
+    let mut chars = unescaped.chars();
+    loop {
+        assert_eq!(chars.next(), Some('"'), "each word is quoted in whole");
+        let mut word = String::new();
+        loop {
+            match chars.next().unwrap() {
+                '\\' => {
+                    let escaped = chars.next().unwrap();
+                    assert!(matches!(escaped, '"' | '`' | '$' | '\\'), "only these are escaped");
+                    word.push(escaped);
+                }
+                '"' => break,
+                c @ ('`' | '$') => panic!("{c} unescaped inside the quotes"),
+                c => word.push(c),
             }
-            '"' | '`' | '$' => panic!("{c} unescaped inside the quotes"),
-            _ => argument.push(c),
+        }
+        words.push(word);
+        match chars.next() {
+            None => return words,
+            Some(' ') => {}
+            Some(other) => panic!("{other:?} after a word's closing quote"),
         }
     }
-    argument
+}
+
+/// The `Exec` line of an entry that starts `program` with `arguments`, each word in double quotes,
+/// as the entry writes a word that needs no escape.
+pub(super) fn exec_line(program: &Path, arguments: &[String]) -> String {
+    let words = std::iter::once(program.display().to_string()).chain(arguments.iter().cloned());
+    let quoted: Vec<String> = words.map(|word| format!("\"{word}\"")).collect();
+    format!("Exec={}", quoted.join(" "))
 }
 
 #[test]
@@ -104,63 +121,88 @@ fn the_autostart_entry_is_written_and_removed() {
     let scratch = Scratch::new("written_and_removed");
     let dir = scratch.autostart();
     let program = Path::new("/opt/Eileen Apps/eileen");
-    set_run_at_sign_in(&dir, "eileen", program, true).unwrap();
+    set_run_at_sign_in(&dir, "eileen", program, SIGN_IN_ARGUMENTS, true).unwrap();
     let path = dir.join("eileen.desktop");
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "[Desktop Entry]\nType=Application\nName=Eileen\nExec=\"/opt/Eileen Apps/eileen\"\n\
+        "[Desktop Entry]\nType=Application\nName=Eileen\nExec=\"/opt/Eileen Apps/eileen\" \"run\"\n\
          X-GNOME-Autostart-enabled=true\n",
-        "the entry, in a folder made for it"
+        "the entry, in a folder made for it, starts `eileen run`"
     );
-    set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), true).unwrap();
+    let console = ["run", "--console"];
+    set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), &console, true).unwrap();
     assert!(
-        fs::read_to_string(&path).unwrap().contains("\nExec=\"/usr/bin/eileen\"\n"),
-        "rewritten in place"
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("\nExec=\"/usr/bin/eileen\" \"run\" \"--console\"\n"),
+        "rewritten in place, with the new program and arguments"
     );
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no partial file left beside it");
-    set_run_at_sign_in(&dir, "eileen", program, false).unwrap();
+    set_run_at_sign_in(&dir, "eileen", program, SIGN_IN_ARGUMENTS, false).unwrap();
     assert!(!path.exists(), "removed");
-    set_run_at_sign_in(&dir, "eileen", Path::new("relative"), false).unwrap();
-    assert!(!path.exists(), "already off, and the program is not checked to turn it off");
+    set_run_at_sign_in(&dir, "eileen", Path::new("relative"), &["~"], false).unwrap();
+    assert!(
+        !path.exists(),
+        "already off, and the program and arguments are not checked to turn it off"
+    );
 }
 
 #[test]
-fn the_program_is_quoted_by_the_desktop_entry_rules() {
+fn the_program_and_its_arguments_are_quoted_by_the_desktop_entry_rules() {
     let scratch = Scratch::new("quoting");
     let dir = scratch.autostart();
     let program = "/opt/a $b \"c\" `d` 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen";
-    set_run_at_sign_in(&dir, "eileen", Path::new(program), true).unwrap();
+    let arguments = ["run", "--data-dir", "/home/a b/$c \"d\" `e` 'f' g~"];
+    set_run_at_sign_in(&dir, "eileen", Path::new(program), &arguments, true).unwrap();
     let text = fs::read_to_string(dir.join("eileen.desktop")).unwrap();
     let exec = text.lines().find_map(|line| line.strip_prefix("Exec=")).unwrap();
     assert_eq!(
-        exec, r#""/opt/a \\$b \\"c\\" \\`d\\` 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen""#,
-        "in double quotes; the escaping backslashes written twice"
+        exec,
+        r#""/opt/a \\$b \\"c\\" \\`d\\` 'e' ~f;g&h|i<j>k*l?m#n(o)/eileen" "run" "--data-dir" "/home/a b/\\$c \\"d\\" \\`e\\` 'f' g~""#,
+        "each word in double quotes, a space between them; the escaping backslashes written twice"
     );
-    assert_eq!(unquote(exec), program, "it reads back as the path");
+    assert_eq!(command_line(exec), [program, "run", "--data-dir", arguments[2]], "it reads back");
 }
 
 #[test]
-fn programs_and_ids_autostart_cannot_carry_are_refused() {
+fn programs_arguments_and_ids_autostart_cannot_carry_are_refused() {
     let scratch = Scratch::new("refused");
     let dir = scratch.autostart();
-    let refused =
-        |id: &str, program: &Path| set_run_at_sign_in(&dir, id, program, true).unwrap_err();
+    let refused = |id: &str, program: &Path, arguments: &[&str]| {
+        set_run_at_sign_in(&dir, id, program, arguments, true).unwrap_err()
+    };
     let program_refused = |program: &Path| {
-        matches!(refused("eileen", program), AutostartError::Invalid { what: "program path", .. })
+        let error = refused("eileen", program, SIGN_IN_ARGUMENTS);
+        matches!(error, AutostartError::Invalid { what: "program path", .. })
     };
     assert!(program_refused(Path::new("eileen")), "a relative path");
     assert!(program_refused(Path::new("/opt/50%/eileen")), "a percent sign");
     assert!(program_refused(Path::new("/opt/a\\b/eileen")), "a backslash");
     assert!(program_refused(Path::new("/opt/a\nb/eileen")), "a newline");
     assert!(program_refused(Path::new(OsStr::from_bytes(b"/opt/\xff/eileen"))), "not UTF-8");
+    let argument_refused = |argument: &str| {
+        let error = refused("eileen", Path::new("/usr/bin/eileen"), &["run", argument]);
+        matches!(error, AutostartError::Invalid { what: "program argument", .. })
+    };
+    assert!(argument_refused("50%"), "a percent sign");
+    assert!(argument_refused("%f"), "a field code");
+    assert!(argument_refused("a\\b"), "a backslash");
+    assert!(argument_refused("a\nb"), "a newline");
+    assert!(argument_refused("~"), "the home folder, which systemd's autostart expands");
+    assert!(argument_refused("~/eileen"), "a path under it");
     for id in ["", ".eileen", "../eileen", "a/b", "ei leen"] {
-        let error = refused(id, Path::new("/usr/bin/eileen"));
+        let error = refused(id, Path::new("/usr/bin/eileen"), SIGN_IN_ARGUMENTS);
         assert!(matches!(error, AutostartError::Invalid { what: "autostart ID", .. }), "{id:?}");
     }
     assert_eq!(
-        refused("eileen", Path::new("eileen")).to_string(),
+        refused("eileen", Path::new("eileen"), SIGN_IN_ARGUMENTS).to_string(),
         "invalid program path: not absolute",
         "the message names the argument as a bare noun"
+    );
+    assert_eq!(
+        refused("eileen", Path::new("/usr/bin/eileen"), &["~/data"]).to_string(),
+        "invalid program argument: starts with ~, which systemd's autostart expands",
+        "and names no argument's value"
     );
     assert!(!dir.exists(), "nothing was written");
 }
@@ -170,7 +212,9 @@ fn an_io_failure_names_the_entry_and_not_its_path() {
     let scratch = Scratch::new("io_failure");
     let dir = scratch.autostart();
     fs::write(&dir, "a file where the folder belongs").unwrap();
-    let error = set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), true).unwrap_err();
+    let error =
+        set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), SIGN_IN_ARGUMENTS, true)
+            .unwrap_err();
     assert!(matches!(error, AutostartError::Io { what: "autostart entry", .. }), "{error}");
     assert!(!error.to_string().contains("io_failure"), "no path in the error: {error}");
 }
@@ -191,23 +235,27 @@ fn a_folder_that_may_not_be_changed_refuses_the_entry() {
 
     let config = ReadOnly::new(&scratch.0);
     assert_eq!(
-        set_run_at_sign_in(&dir, "eileen", program, true),
+        set_run_at_sign_in(&dir, "eileen", program, SIGN_IN_ARGUMENTS, true),
         refused,
         "the autostart folder cannot be made"
     );
     drop(config);
     assert!(!dir.exists(), "nothing was made");
 
-    set_run_at_sign_in(&dir, "eileen", program, true).unwrap();
+    set_run_at_sign_in(&dir, "eileen", program, SIGN_IN_ARGUMENTS, true).unwrap();
     let path = dir.join("eileen.desktop");
     let entry = fs::read_to_string(&path).unwrap();
     let autostart = ReadOnly::new(&dir);
     assert_eq!(
-        set_run_at_sign_in(&dir, "eileen", Path::new("/opt/eileen"), true),
+        set_run_at_sign_in(&dir, "eileen", Path::new("/opt/eileen"), SIGN_IN_ARGUMENTS, true),
         refused,
         "the entry cannot be replaced"
     );
-    assert_eq!(set_run_at_sign_in(&dir, "eileen", program, false), refused, "or removed");
+    assert_eq!(
+        set_run_at_sign_in(&dir, "eileen", program, SIGN_IN_ARGUMENTS, false),
+        refused,
+        "or removed"
+    );
     drop(autostart);
     assert_eq!(fs::read_to_string(&path).unwrap(), entry, "the entry is as it was");
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no partial file beside it");
@@ -217,7 +265,8 @@ fn a_folder_that_may_not_be_changed_refuses_the_entry() {
 fn the_scratch_folder_goes_with_its_guard() {
     let scratch = Scratch::new("guard");
     let dir = scratch.autostart();
-    set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), true).unwrap();
+    set_run_at_sign_in(&dir, "eileen", Path::new("/usr/bin/eileen"), SIGN_IN_ARGUMENTS, true)
+        .unwrap();
     let root = scratch.0.clone();
     drop(scratch);
     assert!(!root.exists(), "the folder and the entry in it are removed");
