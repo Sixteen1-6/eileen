@@ -319,6 +319,7 @@ castaldo K AA0 S T AA1 L D OW0
 castronovo K AE0 S T R OW0 N OW1 V OW0
 catcher K AE1 CH ER2
 catlike K AE1 T L AY2 K
+cats K AE1 T S
 causes K AA1 Z AH0 Z
 causes(2) K AO1 Z IH0 Z
 cavness K AE1 V N IH0 S
@@ -734,6 +735,7 @@ gantner G AE1 N T N ER0
 gardenia G AA0 R D IY1 N Y AH0
 garnell G AA0 R N EH1 L
 garroz G AE1 R AH0 Z
+gas G AE1 S
 gasolines G AE2 S AH0 L IY1 N Z
 gathright G AE1 TH R AY2 T
 gault G AO1 L T
@@ -760,6 +762,7 @@ gino JH IY1 N OW0
 girolamo JH IH0 R OW0 L AA1 M OW0
 git G IH1 T
 giver G IH1 V ER0
+glad G L AE1 D
 glander G L AE1 N D ER0
 glazebrook G L EY1 Z B R UH2 K
 glider G L AY1 D ER0
@@ -854,6 +857,7 @@ henshaw HH EH1 N SH AO2
 her HH ER1
 her(2) HH ER0
 herbs ER1 B Z
+here HH IY1 R
 hermie HH ER1 M IY0
 herron HH EH1 R AH0 N
 hesketh HH EH1 S K IH0 TH
@@ -1103,6 +1107,8 @@ lithe L AY1 DH
 litzenberger L IH1 T Z AH0 N B ER0 G ER0
 live L AY1 V
 live(2) L IH1 V
+lives L IH1 V Z
+lives(2) L AY1 V Z
 llano L AA1 N OW0
 lobos L OW1 B OW0 S
 lockman L AA1 K M AH0 N
@@ -1130,6 +1136,7 @@ lyttle L IH1 T AH0 L
 maccormack M AH0 K AO1 R M AH0 K
 machold M AH0 HH OW1 L D
 macnaughton M AH0 K N AO1 T AH0 N
+made M EY1 D
 madel M AE1 D AH0 L
 maertz M EH1 R T S
 magisterial M AE2 JH IH0 S T IY1 R IY0 AH0 L

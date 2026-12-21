@@ -59,6 +59,7 @@ fn it_agrees_with_the_published_examples() {
 #[test]
 fn clauses_an_assistant_says() {
     check(&[
+        ("The \"apple\"", "ði \u{201c}ˈæpᵊl\u{201d}"),
         ("Hello, world.", "həlˈO, wˈɜɹld."),
         (
             "Your build is done: 3 tests failed in main.rs.",
@@ -126,6 +127,8 @@ fn a_word_said_in_two_ways_is_read_by_its_neighbours() {
         ("A resume lets me resume.", "ɐ ɹˈɛzəmˌA lˈɛts mˌi ɹəzˈum."),
         ("I'm content with the content.", "ˌIm kəntˈɛnt wɪð ðə kˈɑntˌɛnt."),
         ("Tears fell where I tear it.", "tˈɪɹz fˈɛl wˌɛɹ ˌI tˈɛɹ ɪt."),
+        ("He lives here, and cats have nine lives.", "hi lˈɪvz hˈɪɹ, ænd kˈæts hæv nˈIn lˈIvz."),
+        ("Tear gas made me tear.", "tˈɪɹ ɡˈæs mˌAd mˌi tˈɛɹ."),
     ]);
 }
 
@@ -133,10 +136,30 @@ fn a_word_said_in_two_ways_is_read_by_its_neighbours() {
 fn a_known_word_with_an_ending_keeps_its_sound() {
     check(&[
         ("chats lunches brick's", "ʧˈæts lˈʌnʧᵻz bɹˈɪks"),
+        ("bedded bricks", "bˈɛdᵻd bɹˈɪks"),
+        ("regexes and emojis", "ɹˈɛʤˌɛksᵻz ænd ɪmˈOʤiz"),
         ("pixels jumped", "pˈɪksᵊlz ʤˈʌmpt"),
         ("chatted lunged refactored", "ʧˈæTᵻd lˈʌnʤd ɹifˈæktəɹd"),
         ("chatting refactoring", "ʧˈæTɪŋ ɹifˈæktəɹɪŋ"),
     ]);
+}
+
+/// The excerpt teaches less than the whole dictionary, so these are easy ones.
+#[test]
+fn an_unknown_word_is_said_as_it_is_spelled() {
+    check(&[
+        ("the trank's blicks", "ðə tɹˈæŋks blˈɪks"),
+        ("Gort and shubs spinned", "ɡˈɔɹt ænd ʃˈʊbz spˈɪnd"),
+        ("pre-trank", "pɹˌitɹˈæŋk"),
+        ("the blitch's", "ðə blˈɪʧᵻz"),
+        ("bzzt, hmph", "bˌizˌizˌitˈi, ˌAʧˌɛmpˌiˈAʧ"),
+    ]);
+}
+
+#[test]
+fn small_words_and_names_need_no_dictionary() {
+    let front = FrontEnd::new("cat K AE1 T").unwrap();
+    assert_eq!(front.phonemes("The cat has Kokoro."), "ðə kˈæt hæz kˈOkəɹO.");
 }
 
 #[test]
@@ -159,7 +182,7 @@ fn no_run_is_longer_than_the_model_takes() {
     for text in ["Hello, world. ".repeat(300), "9 ".repeat(2_000), "jump ".repeat(900)] {
         let runs = front.runs(&text);
         assert!(runs.len() > 1);
-        assert!(runs.iter().all(|run| (1..=tokens::MAX_IDS).contains(&run.len())));
+        assert!(runs.iter().all(|run| (1..=MAX_IDS).contains(&run.len())));
     }
 }
 

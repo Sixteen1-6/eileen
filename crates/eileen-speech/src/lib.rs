@@ -13,7 +13,7 @@
 //!   them, through `sherpa-onnx` and `ort` under the Windows target table.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript-injection
 //!   stub mode ([`cli`]).
-//! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
+//! - The `speech_frame` and `speech_text` fuzz targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -61,8 +61,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
-//! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, the engines on fake
-//!   networks), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
+//! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, Kokoro's front end,
+//!   the engines on fake networks), the `speech_frame` and `speech_text` fuzz targets, and model
+//!   tests (`owner_pc::`).
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -93,7 +94,6 @@ mod mel;
 mod models;
 #[cfg(windows)]
 mod onnx;
-#[cfg_attr(not(test), expect(dead_code, reason = "Kokoro's engine reads it once it lands"))]
 mod phonemes;
 mod pipe;
 mod run;

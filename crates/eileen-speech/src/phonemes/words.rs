@@ -118,13 +118,14 @@ const SMALL: [(&str, &str); 83] = [
 const ALWAYS_SMALL: &str = "am an and are as for he his is it it's of or she was we were with you";
 
 /// Names and words the dictionary lacks, or has with a sound the voice was not trained on.
-const HOUSE: [(&str, &str); 106] = [
+const HOUSE: [(&str, &str); 121] = [
     ("already", "ˌɔlɹˈɛdi"),
     ("anthropic", "ænθɹˈɑpɪk"),
     ("async", "ˈAsˌɪŋk"),
     ("backend", "bˈækˌɛnd"),
     ("because", "bəkˈʌz"),
     ("cannot", "kænˈɑt"),
+    ("changelog", "ʧˈAnʤlˌɔɡ"),
     ("chatbot", "ʧˈætbˌɑt"),
     ("chatgpt", "ʧˈæt ʤˌipˌitˈi"),
     ("checkbox", "ʧˈɛkbˌɑks"),
@@ -133,15 +134,19 @@ const HOUSE: [(&str, &str); 106] = [
     ("codec", "kˈOdˌɛk"),
     ("codex", "kˈOdˌɛks"),
     ("config", "kˈɑnfˌɪɡ"),
+    ("const", "kˈɑnst"),
     ("cors", "kˈɔɹz"),
     ("covid", "kˈOvɪd"),
+    ("debounce", "dibˈWns"),
     ("docx", "dˈɑk ˈɛks"),
     ("dropdown", "dɹˈɑpdˌWn"),
     ("eighteen", "ˌAtˈin"),
     ("eileen", "Ilˈin"),
     ("email", "ˈimˌAl"),
     ("emoji", "ɪmˈOʤi"),
+    ("enum", "ˈinˌʌm"),
     ("everything", "ˈɛvɹiθˌɪŋ"),
+    ("ffmpeg", "ˌɛfˌɛf ˈɛmpˌɛɡ"),
     ("fifteen", "fˌɪftˈin"),
     ("figma", "fˈɪɡmə"),
     ("fourteen", "fˌɔɹtˈin"),
@@ -164,6 +169,7 @@ const HOUSE: [(&str, &str); 106] = [
     ("kilobit", "kˈɪləbˌɪt"),
     ("kilohertz", "kˈɪləhˌɜɹts"),
     ("kokoro", "kˈOkəɹO"),
+    ("kubectl", "kjˈub kəntɹˈOl"),
     ("kubernetes", "kˌubəɹnˈɛTiz"),
     ("localhost", "lˈOkᵊlhˌOst"),
     ("megabit", "mˈɛɡəbˌɪt"),
@@ -172,10 +178,13 @@ const HOUSE: [(&str, &str); 106] = [
     ("milliamp", "mˈɪliˌæmp"),
     ("missus", "mˈɪsɪz"),
     ("mongodb", "mˈɑŋɡO dˌibˈi"),
+    ("monorepo", "mˈɑnOɹˌipO"),
     ("myself", "mIsˈɛlf"),
     ("mysql", "mˌI ˌɛskjˌuˈɛl"),
     ("nginx", "ˈɛnʤən ˈɛks"),
     ("nineteen", "nˌIntˈin"),
+    ("numpy", "nˈʌmpˌI"),
+    ("nvim", "ˈɛn vˈɪm"),
     ("often", "ˈɔfᵊn"),
     ("ollama", "Olˈɑmə"),
     ("openai", "ˈOpᵊn ˌAˈI"),
@@ -194,6 +203,7 @@ const HOUSE: [(&str, &str); 106] = [
     ("refactor", "ɹifˈæktəɹ"),
     ("regex", "ɹˈɛʤˌɛks"),
     ("runtime", "ɹˈʌntˌIm"),
+    ("rustfmt", "ɹˈʌst fˈɔɹmˌæt"),
     ("seventeen", "sˌɛvəntˈin"),
     ("several", "sˈɛvəɹəl"),
     ("sixteen", "sˌɪkstˈin"),
@@ -203,7 +213,9 @@ const HOUSE: [(&str, &str); 106] = [
     ("stderr", "stˈændəɹd ˈɛɹəɹ"),
     ("stdin", "stˈændəɹd ˈɪn"),
     ("stdout", "stˈændəɹd ˈWt"),
+    ("subagent", "sˈʌbˌAʤᵊnt"),
     ("sudo", "sˈudu"),
+    ("systemd", "sˈɪstəm dˈi"),
     ("terraform", "tˈɛɹəfˌɔɹm"),
     ("themselves", "ðəmsˈɛlvz"),
     ("thirteen", "θˌɜɹtˈin"),
@@ -219,10 +231,13 @@ const HOUSE: [(&str, &str); 106] = [
     ("towards", "tˈɔɹdz"),
     ("typescript", "tˈIpskɹˌɪpt"),
     ("ubuntu", "ʊbˈʊntu"),
+    ("vite", "vˈit"),
     ("wasm", "wˈɑzəm"),
     ("webhook", "wˈɛbhˌʊk"),
+    ("websocket", "wˈɛbsˌɑkət"),
     ("within", "wɪðˈɪn"),
     ("without", "wɪðˈWt"),
+    ("worktree", "wˈɜɹktɹˌi"),
     ("yaml", "jˈæmᵊl"),
     ("zig", "zˈɪɡ"),
 ];
@@ -384,7 +399,10 @@ pub(super) fn heteronym(word: &str, around: Around<'_>) -> Option<&'static str> 
             let going = among("go goes going went is are now", before);
             choose(act || (!going && among("in with near on at", after)), "lˈɪv", "lˈIv")
         }
-        "lives" => choose(name || before == "people's", "lˈIvz", "lˈɪvz"),
+        "lives" => {
+            let counted = among("two three four five six seven eight nine many people's", before);
+            choose(name || counted, "lˈIvz", "lˈɪvz")
+        }
         "lead" => choose(among("pipe pipes paint poisoning acid", after), "lˈɛd", "lˈid"),
         "wind" => choose(!name && (up || act), "wˈInd", "wˈɪnd"),
         "tear" => choose(among("gas drop drops", after), "tˈɪɹ", "tˈɛɹ"),

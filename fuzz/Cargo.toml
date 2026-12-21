@@ -8,13 +8,14 @@
 # table lists none of them yet), `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
 # Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
 # section 4.7's table lists neither yet), `key_chord`, which WP5 adds for the chord text of
-# `desktop_press_keys` (section 4.7's table does not list it yet), and `linux_proc_stat` and
+# `desktop_press_keys` (section 4.7's table does not list it yet), `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
-# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet). Each target
-# calls `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's
-# table names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that
-# crate's corpus replay test runs the same function on every OS (on Linux only for the Linux
-# targets).
+# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet), and
+# `speech_text`, which WP4 adds for the text Kokoro's front end reads (section 4.7's table does
+# not list it yet). Each target calls `fuzz_entry::<target>` in a crate that builds on Linux, owned
+# by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`, its parser in
+# `eileen-contracts`); that crate's corpus replay test runs the same function on every OS (on Linux
+# only for the Linux targets).
 
 [package]
 name = "eileen-fuzz"
@@ -290,6 +291,13 @@ bench = false
 [[bin]]
 name = "speech_frame"
 path = "fuzz_targets/speech_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "speech_text"
+path = "fuzz_targets/speech_text.rs"
 test = false
 doc = false
 bench = false

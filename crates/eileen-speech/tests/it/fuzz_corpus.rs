@@ -1,4 +1,5 @@
-//! Replay the `speech_frame` seeds and any minimised crashes on every OS (BUILD.md section 4.7).
+//! Replay the `speech_frame` and `speech_text` seeds and any minimised crashes on every OS
+//! (BUILD.md section 4.7).
 
 use std::path::{Path, PathBuf};
 
@@ -20,20 +21,29 @@ fn files(folder: &Path) -> Vec<PathBuf> {
     paths
 }
 
-#[test]
-fn speech_frame_corpus_replays() {
-    let corpus = files(&fuzz_dir().join("corpus/speech_frame"));
-    assert!(!corpus.is_empty(), "fuzz/corpus/speech_frame/ has no seeds");
+fn replay(target: &str, entry: fn(&[u8]) -> Result<(), &'static str>) {
+    let corpus = files(&fuzz_dir().join("corpus").join(target));
+    assert!(!corpus.is_empty(), "fuzz/corpus/{target}/ has no seeds");
     for seed in &corpus {
         let size = std::fs::metadata(seed).unwrap().len();
         assert!(size <= MAX_SEED_BYTES, "{} is {size} bytes, over the cap", seed.display());
     }
-    let regressions = files(&fuzz_dir().join("regressions/speech_frame"));
+    let regressions = files(&fuzz_dir().join("regressions").join(target));
     for input in corpus.iter().chain(&regressions) {
-        if let Err(broken) = fuzz_entry::speech_frame(&std::fs::read(input).unwrap()) {
+        if let Err(broken) = entry(&std::fs::read(input).unwrap()) {
             panic!("{}: {broken}", input.display());
         }
     }
+}
+
+#[test]
+fn speech_frame_corpus_replays() {
+    replay("speech_frame", fuzz_entry::speech_frame);
+}
+
+#[test]
+fn speech_text_corpus_replays() {
+    replay("speech_text", fuzz_entry::speech_text);
 }
 
 // A rejected input is an ordinary fuzz case. Check the named valid seeds separately so

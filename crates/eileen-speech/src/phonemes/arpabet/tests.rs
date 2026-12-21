@@ -77,6 +77,7 @@ fn a_weak_vowel_is_i_or_schwa_by_what_follows() {
         ("stomach", "S T AH1 M AH0 K", "stˈʌmək"),
         ("finish", "F IH1 N IH0 SH", "fˈɪnɪʃ"),
         ("running", "R AH1 N IH0 NG", "ɹˈʌnɪŋ"),
+        ("washington", "W AA1 SH IH0 NG T AH0 N", "wˈɑʃɪŋtᵊn"),
         ("message", "M EH1 S AH0 JH", "mˈɛsɪʤ"),
         ("active", "AE1 K T IH0 V", "ˈæktɪv"),
         ("artist", "AA1 R T IH0 S T", "ˈɑɹTɪst"),

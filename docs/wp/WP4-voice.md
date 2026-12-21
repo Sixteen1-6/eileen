@@ -513,6 +513,22 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   connection, and tells a server that is not the core nothing. Not in it: barge-in windows, which
   the listening part sends in a part of their own, and a run with the real core, which is
   `wp2/s1-live`'s.
+- `wp4/s1-speech-phonemes`: Kokoro's front end without espeak-ng (`eileen_speech::phonemes`),
+  English text to the phoneme ids the model reads. `normalize` turns a clause into words, letters
+  to spell and pauses: numbers, times, dates, money, units, versions, file names, links kept to
+  their host and paths to their last part, abbreviations, names in capitals and mixed case,
+  Markdown, emoji and other scripts. `words` has what a dictionary cannot say: 83 small words as
+  they sound inside a sentence, words said in two ways ("read", "live", "record", "close"), chosen
+  from their neighbours, and 121 names and words that `CMUdict` lacks or has with another sound.
+  `lexicon` reads `CMUdict`, `arpabet` turns its phones into the notation the voice was trained on,
+  `guess` says words the dictionary lacks from what the dictionary teaches about spelling, and
+  `tokens` gives the ids, cut at a pause into runs of at most 510. A clause is read up to 4,096
+  bytes and becomes at most 1,024 parts; no text fails or makes the voice silent, except one with
+  no letter or digit, one in another script, and a Markdown link that shows nothing. Evidence: the
+  unit tests in `eileen_speech::phonemes` (each table row and rule by an example), the
+  `speech_text` fuzz entry with its corpus (`it::fuzz_corpus::speech_text_corpus_replays`), and the
+  numbers under Decisions. Not in it: Kokoro itself, the dictionary's entry in `models.toml`
+  (proposed under Decisions), and any caller, which all come with the engine.
 
 - `wp4/s1-speech-vad` (the voice activity engine): Silero VAD v6.2 behind `listen::VoiceActivity`,
   crate-private in `eileen-speech` until the run has every engine. `silero::Silero` holds one
@@ -1115,6 +1131,66 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - A file of plain lines needs no parser of its own, so it needs no fuzz target. Scripting times,
     confidence or synthesis would need a format; a scenario that needs one can add it then.
 
+- Kokoro's front end (`wp4/s1-speech-phonemes`): `CMUdict`, Eileen's own rules, and unknown words
+  guessed by a model learned from the dictionary at each start, in place of the plan's small ONNX
+  grapheme-to-phoneme model.
+  - **Read.**
+    [misaki](https://github.com/hexgrad/misaki/tree/fba1236595f2d2bf21d414ba6e57d25256afada3)
+    (`en.py`, `EN_PHONES.md`; Apache-2.0), the front end Kokoro was trained with.
+    [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/bf08db5e635a17e2b16fb44fddc115a0c7b87dff)
+    (`generate_lexicon_en.py`; Apache-2.0).
+    [Kokoros](https://github.com/lucasjinreal/Kokoros/tree/dda39518d210ba48a63782e524eaee435eab17a7)
+    (Apache-2.0) and
+    [misaki-rs](https://github.com/MicheleYin/misaki-rs/tree/d3424a90921b72fd16a3d04703ec4ae64e87e82c)
+    (MIT), in Rust.
+    [leokani-g2p](https://github.com/Milliwatt-Labs/leokani-g2p/tree/df8bc119c0b45bc8bf885b1f5f8a6c19f3dee82c)
+    (MIT code, CC BY 4.0 weights).
+    [piper-plus](https://github.com/ayutaz/piper-plus/tree/aa5c0d12f6d2526d53df2abe69600f13f536d69e)
+    (MIT). [flite](https://github.com/festvox/flite/tree/6c9f20dc915b17f5619340069889db0aa007fcdc)
+    (its letter-to-sound trees). For
+    [Phonetisaurus](https://github.com/AdolfVonKleist/Phonetisaurus/tree/f08d3dfb10b8d619e665a9581d2a327bcc2504f7)
+    (BSD-3-Clause), whose joint n-gram idea `guess` uses, only the description. No code was copied.
+  - **Rejected for their data.** misaki's word lists are what the voice was trained on, but its
+    larger list is espeak-ng's output and the origin of the smaller one is not stated (its issues 51, 107
+    and 113), and its model for unknown words was trained on them. sherpa-onnx, misaki-rs, and
+    through its reference set leokani-g2p, take their data from there or from espeak-ng. Kokoros
+    calls espeak-ng. `CMUdict` is BSD-2-Clause, by hand, and names its makers.
+  - **The same as misaki.** The notation (stress right before the vowel, one letter per diphthong,
+    `T` for the tap in "city", `ᵊ` and `ᵻ`), how small words lose their stress, letters spelled
+    with the last one strongest, and the lighter half of a compound.
+  - **Better here.** Nothing GPL or of unknown origin. No second model to license, pin, download
+    and keep loaded: the dictionary teaches the guesses, and only additions, multiplications and
+    divisions are used, so every OS says the same. misaki leaves out what it does not know when
+    espeak-ng is missing ("O'Brien", "café"); here everything with a letter or digit is said.
+    Versions, file names, paths, commands, units, clock times and random IDs are read as people say
+    them, where misaki says "zero twelve one" for 0.12.1.
+  - **How close.** misaki 0.9.4's own output for 1,600 sentences of prose (37,410 words, frozen in
+    misaki-rs' tests) was compared with this front end's on the whole dictionary: 92.5% of words
+    are the same to the letter, and 96.1% when the kind of weak vowel, secondary stress and taps
+    are ignored. The rules were tuned on this text, so expect a little less on other text. Much of
+    the rest is a small word that misaki half stresses. In a prototype on the same text, leaving
+    one rule of `arpabet` out cost 4.0 points of words for the tap, 3.4 for the choice between `ɪ`
+    and `ə`, 2.4 for `ᵊl`, 2.1 for the endings -ed and -es, 1.0 for `ᵊn` and under 1 for each other
+    rule.
+  - **Unknown words.** With 1,210 plain words held out of the dictionary, the guess has the right
+    sounds for 69.1% and also the right stress for 62.0%. A wrong one is mostly one vowel or the
+    stress off, and names fare worst. Rules that split unknown compounds, and suffix rules other
+    than -s, -ed and -ing, made it worse and are not in it. Names people hear often belong in
+    `words::HOUSE`.
+  - **Speed.** Optimised, on an M-series Mac: 0.2 s to read the dictionary and learn, about 3 MB
+    for what was learned, 0.06 ms a sentence of 23 words, and 0.06 ms more for each unknown word.
+  - **Limits.** American English only. A word said in two ways is told by its nearest words, not by
+    grammar: "He did not desert" is said as the noun. "5m" is minutes. Greek letters are named, and
+    every other script is left out. Nothing here has been heard through Kokoro yet.
+  - **The dictionary's entry for `models.toml`**, to add with the engine:
+    `https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict`,
+    3,618,488 bytes, SHA256 `81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22`,
+    BSD-2-Clause, always resident. The tests use an excerpt of it with its license at its head
+    (`tests/fixtures/cmudict-excerpt.dict`, 54 KB).
+  - **For an amendment.** Section 2.8 ("No GPL in the speech build") and section 4.2's "Kokoro
+    front end" row name a small ONNX grapheme-to-phoneme model, which is not needed: the row
+    becomes CMUdict alone, 3.6 MB, BSD-2-Clause. Section 7's risk of that model's quality becomes
+    the quality of the guesses above, and section 4.7's table gains `speech_text` (WP4).
 - Silero's memory (`wp4/s1-speech-vad`): a source starts warm, and its memory is cleared every
   5 s, only in clear quiet.
   - **Read.** Silero's

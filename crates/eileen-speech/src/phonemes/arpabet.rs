@@ -99,7 +99,12 @@ const SOUNDS: [(&str, Sound, &str); 39] = [
 ];
 
 impl Sound {
-    const fn is_vowel(self) -> bool {
+    /// Every sound.
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        SOUNDS.iter().map(|(_, sound, _)| *sound)
+    }
+
+    pub(super) const fn is_vowel(self) -> bool {
         (self as u8) < Self::B as u8
     }
 

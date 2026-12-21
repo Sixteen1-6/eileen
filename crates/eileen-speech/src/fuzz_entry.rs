@@ -1,10 +1,13 @@
-//! The `speech_frame` fuzz target and its corpus replay (`it::fuzz_corpus`) share this entry.
-//! A partial or refused frame is ordinary input. Only a broken invariant returns `Err`.
+//! The entries that the `speech_frame` and `speech_text` fuzz targets and their corpus replay
+//! (`it::fuzz_corpus`) share. A partial or refused frame is ordinary input, and so is any text.
+//! Only a broken invariant returns `Err`.
 
 use eileen_contracts::speech::{
     AUDIO_FRAME_BYTES, Frame, FrameHeader, FrameKind, FrameReader, HELLO_BODY_MAX, JSON_BODY_MAX,
     PCM_BODY_MAX,
 };
+
+use crate::phonemes::{FrontEnd, MAX_IDS};
 
 /// Read the stream at both ends of the pipe, including the core after the transport has
 /// taken the opening `Hello`. Each reader must stay bounded and every complete frame must
@@ -90,13 +93,57 @@ fn check_encoding(frame: &Frame, bytes: &[u8]) -> Result<(), &'static str> {
     if &again == frame { Ok(()) } else { Err("a speech frame changed through a round trip") }
 }
 
+/// A dictionary for `speech_text`, enough for the front end to guess other words from.
+const WORDS: &str = "a AH0\nand AE1 N D\nbuild B IH1 L D\nfile F AY1 L\nhundred HH AH1 N D R AH0 D\n\
+    in IH0 N\nline L AY1 N\nnaming N EY1 M IH0 NG\none W AH1 N\npassed P AE1 S T\n\
+    phone F OW1 N\nread R EH1 D\nread(2) R IY1 D\nsix S IH1 K S\ntests T EH1 S T S\n\
+    the DH AH0\nthree TH R IY1\ntwo T UW1\nzero Z IY1 R OW0\n";
+
+/// The most ids one clause may give. It is far more than a reply's longest clause needs.
+const MAX_CLAUSE_IDS: usize = 1 << 16;
+
+/// Read untrusted text, such as a model's reply, for Kokoro, and as the dictionary itself.
+pub fn speech_text(data: &[u8]) -> Result<(), &'static str> {
+    let text = String::from_utf8_lossy(data);
+    if let Ok(front) = FrontEnd::new(&text) {
+        check_runs(&front.runs(&text))?;
+    }
+    let front = FrontEnd::new(WORDS).map_err(|_| "the fuzz target's own words were refused")?;
+    let runs = front.runs(&text);
+    // Of a Markdown link only what it shows is said, which may be nothing.
+    let speaks = text.contains(|c: char| c.is_ascii_alphanumeric()) && !text.contains("](");
+    if runs.is_empty() && speaks && text.len() <= 1024 {
+        return Err("a clause with letters or digits is silent");
+    }
+    check_runs(&runs)
+}
+
+/// Every run must fit the model and hold only ids of its table, none of them the pad's 0.
+fn check_runs(runs: &[Vec<i64>]) -> Result<(), &'static str> {
+    if runs.iter().map(Vec::len).sum::<usize>() > MAX_CLAUSE_IDS {
+        return Err("one clause gave far too many phonemes");
+    }
+    for run in runs {
+        if run.is_empty() || run.len() > MAX_IDS {
+            return Err("a run is empty or longer than the model takes");
+        }
+        if run.iter().any(|id| !(1..=177).contains(id)) {
+            return Err("a run holds an id that is no phoneme");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use eileen_contracts::speech::{
         AUDIO_FRAME_BYTES, Frame, FrameBody, FrameHeader, FrameKind, FrameReader, PCM_BODY_MAX,
     };
 
-    use super::{check_accepted_header, check_encoding, check_stream, speech_frame};
+    use super::{
+        MAX_CLAUSE_IDS, check_accepted_header, check_encoding, check_runs, check_stream,
+        speech_frame,
+    };
 
     fn header(kind: FrameKind, len: u32) -> [u8; FrameHeader::SIZE] {
         FrameHeader { kind: kind.code(), flags: 0, source: 0, len, seq: 0, turn: [0; 16] }.encode()
@@ -116,6 +163,16 @@ mod tests {
             check_accepted_header(&header(FrameKind::Audio, AUDIO_FRAME_BYTES - 1)).is_err(),
             "audio must fill the entire window"
         );
+    }
+
+    #[test]
+    fn a_run_the_model_cannot_take_is_reported() {
+        assert_eq!(check_runs(&[]), Ok(()));
+        assert_eq!(check_runs(&[vec![1; 510], vec![177]]), Ok(()));
+        for bad in [vec![], vec![1; 511], vec![0], vec![178]] {
+            assert!(check_runs(&[vec![1], bad.clone()]).is_err(), "{bad:?}");
+        }
+        assert!(check_runs(&vec![vec![1; 2]; MAX_CLAUSE_IDS]).is_err());
     }
 
     #[test]

@@ -3,14 +3,16 @@
 //! [`FrontEnd::runs`] takes one clause and gives the ids of each run of the model:
 //! 1. `normalize` turns text into words, letters to spell, and marks.
 //! 2. `words` says the small words, the two-way words and the names a dictionary gets wrong.
-//! 3. `lexicon` looks the rest up in `CMUdict`, and `arpabet` turns its phones into the
-//!    notation Kokoro was trained on, misaki's.
+//! 3. `lexicon` looks the rest up in `CMUdict`, `guess` says what is not in it from what it
+//!    teaches about spelling, and `arpabet` turns the phones of both into the notation Kokoro
+//!    was trained on, misaki's.
 //! 4. `tokens` maps phonemes to ids and cuts them where the model's length ends.
 //!
 //! It is the same on every OS, does no I/O and keeps no state between clauses. The caller reads
 //! the dictionary file, which `models.toml` pins.
 
 mod arpabet;
+mod guess;
 mod lexicon;
 mod normalize;
 #[cfg(test)]
@@ -18,25 +20,30 @@ mod tests;
 mod tokens;
 mod words;
 
+use guess::Guesser;
 use lexicon::Lexicon;
 pub(crate) use lexicon::LexiconError;
 use normalize::{Spoken, normalize};
+pub(crate) use tokens::MAX_IDS;
 use words::{Around, Next};
 
 /// Reads English clauses for Kokoro.
 #[derive(Debug)]
 pub(crate) struct FrontEnd {
     lexicon: Lexicon,
+    guesser: Guesser,
 }
 
 impl FrontEnd {
     /// Reads `dictionary`, a pronouncing dictionary in `CMUdict`'s format.
     pub(crate) fn new(dictionary: &str) -> Result<Self, LexiconError> {
-        Ok(Self { lexicon: Lexicon::read(dictionary)? })
+        let lexicon = Lexicon::read(dictionary)?;
+        let guesser = Guesser::learn(&lexicon);
+        Ok(Self { lexicon, guesser })
     }
 
     /// The model's input for one clause: the ids of each run, none longer than
-    /// [`tokens::MAX_IDS`] and without the pads the model wants around them. A clause with
+    /// [`MAX_IDS`] and without the pads the model wants around them. A clause with
     /// nothing to say has no run.
     pub(crate) fn runs(&self, clause: &str) -> Vec<Vec<i64>> {
         tokens::runs(&self.phonemes(clause))
@@ -112,7 +119,21 @@ impl FrontEnd {
         }
         let phones = self.lexicon.phones(word, words::role(word, around));
         let sound = phones.map(|phones| arpabet::phonemes(phones, word));
-        sound.or_else(|| self.inflected(word, around)).unwrap_or_else(|| words::spelled(word))
+        sound.or_else(|| self.inflected(word, around)).unwrap_or_else(|| self.unknown(word, around))
+    }
+
+    /// A word that is not known: said as it is spelled, or in letters if it has no vowel.
+    fn unknown(&self, word: &str, around: Around<'_>) -> String {
+        if let Some(owner) = word.strip_suffix("'s") {
+            return with_s(&self.single(owner, around));
+        }
+        let letters: String = word.chars().filter(char::is_ascii_lowercase).collect();
+        let guess = if letters.bytes().any(guess::is_vowel_letter) {
+            self.guesser.guess(&letters)
+        } else {
+            None
+        };
+        guess.map_or_else(|| words::spelled(word), |phones| arpabet::phonemes(&phones, &letters))
     }
 
     /// A known word with an ending: "webhooks", "GitHub's", "refactored", "regexes".
