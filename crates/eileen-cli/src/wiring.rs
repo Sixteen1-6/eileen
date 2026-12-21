@@ -103,6 +103,7 @@ fn platform_components() -> Vec<Box<dyn Component>> {
         bridge: None,
         // `wp2/s1-live` passes the loaded configuration's `hotkeys.mute`; until settings load,
         // the mute chord is the default configuration's, as the core's `config` is.
+        mute_chord: eileen_contracts::config::HotkeysConfig::default().mute,
         ..eileen_shell_linux::ShellConfig::default()
     };
     vec![eileen_shell_linux::component(&config)]
@@ -145,7 +146,13 @@ fn local_time() -> LocalTime {
     use eileen_stdx::clock::Clock as _;
 
     let year = eileen_stdx::clock::system().wall().date().y;
-    local_time_of(eileen_shell_linux::zone::local_offsets(year))
+    local_time_under(&eileen_shell_linux::SysRoot::system(), year)
+}
+
+/// [`local_time`] for `year`, with `etc/localtime` read under `root`.
+#[cfg(target_os = "linux")]
+fn local_time_under(root: &eileen_shell_linux::SysRoot, year: u16) -> LocalTime {
+    local_time_of(eileen_shell_linux::zone::local_offsets_under(root, year))
 }
 
 /// What Linux's zone reader read, as the core takes it and as the Windows form converts

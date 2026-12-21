@@ -221,7 +221,9 @@ fn eileen_run_claims_each_effect_family_once() {
 }
 
 /// On Linux the core's local time is what `eileen-shell-linux`'s zone reader reads from
-/// `/etc/localtime` for this year and the next, as `wire` gives it through `core`.
+/// `/etc/localtime` for this year and the next, as `wire` gives it through `core`. On a UTC host,
+/// such as CI's, the reader's answer is UTC's too, so this tells them apart only on another
+/// zone; `wiring`'s unit test `local_time_reads_the_roots_localtime` checks the reader is called.
 #[cfg(target_os = "linux")]
 #[test]
 fn eileen_run_gives_the_core_the_linux_zones_offsets() {
