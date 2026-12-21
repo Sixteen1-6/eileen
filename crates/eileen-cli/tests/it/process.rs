@@ -78,30 +78,63 @@ async fn eileen_run_says_why_it_cannot_start() {
 
 /// A log out, `systemctl --user stop` and `kill` send SIGTERM: `eileen run` stops at it as at
 /// Ctrl+C, so the components get the driver's stop, the process exits 0 and the log's last
-/// lines are written, the signal's own among them. The run has its own runtime folder, whose
-/// owner's socket says the run is wired, and so listening, and a `PATH` and home with no
-/// `claude` in them, so it starts no Claude session. Linux only: elsewhere the run makes no
-/// sockets.
+/// lines are written, the signal's own among them.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn eileen_run_stops_at_sigterm_and_writes_its_last_lines() {
+    use rustix::process::Signal;
+
+    let (child, root) = wired_run("sigterm", None).await;
+    let lines = signalled(child, &root, &[Signal::TERM]).await;
+    assert!(lines.lines().any(received("sigterm")), "the log says what stopped the run: {lines}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `nohup` starts the run with SIGHUP ignored, so its terminal can close under it: the run
+/// leaves SIGHUP ignored and still stops at SIGTERM. The kernel drops an ignored signal as it is
+/// sent, so a SIGHUP the run listened for would have stopped it first and been logged.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn eileen_run_under_nohup_leaves_sighup_ignored() {
+    use rustix::process::Signal;
+
+    let (child, root) = wired_run("nohup", Some("/usr/bin/nohup")).await;
+    let lines = signalled(child, &root, &[Signal::HUP, Signal::TERM]).await;
+    assert!(!lines.lines().any(received("sighup")), "SIGHUP stays ignored: {lines}");
+    assert!(lines.lines().any(received("sigterm")), "SIGTERM still stops the run: {lines}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Starts `eileen run`, through `wrapper` when one is given, in a fresh folder of its own named
+/// by `name` and this process, and waits until the run is wired, and so listening: its owner's
+/// socket in the run's own runtime folder says so. The run gets a `PATH` and home with no
+/// `claude` in them, so it starts no Claude session. Linux only: elsewhere the run makes no
+/// sockets.
+#[cfg(target_os = "linux")]
+async fn wired_run(name: &str, wrapper: Option<&str>) -> (Child, std::path::PathBuf) {
     use std::ffi::OsStr;
 
-    use rustix::process::{Pid, Signal, kill_process};
-
     let root =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sigterm-{}", std::process::id()));
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    // A folder an earlier failed run left behind could hold another run's log.
+    if let Err(error) = fs::remove_dir_all(&root) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
     let (runtime_dir, data_dir, empty) =
         (root.join("runtime"), root.join("data"), root.join("bin"));
     for dir in [&runtime_dir, &empty] {
         fs::create_dir_all(dir).unwrap();
     }
+    let eileen = OsStr::new(env!("CARGO_BIN_EXE_eileen"));
+    let run = [OsStr::new("run"), OsStr::new("--data-dir"), data_dir.as_os_str()];
+    let base = match wrapper {
+        Some(wrapper) => ChildSpec::new("eileen", wrapper).args([eileen].into_iter().chain(run)),
+        None => ChildSpec::new("eileen", eileen).args(run),
+    };
     let spec = ChildSpec {
         raw_stderr: true,
         env_clear: true,
-        ..ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
-            .args([OsStr::new("run"), OsStr::new("--data-dir"), data_dir.as_os_str()])
-            .envs([("XDG_RUNTIME_DIR", &runtime_dir), ("HOME", &root), ("PATH", &empty)])
+        ..base.envs([("XDG_RUNTIME_DIR", &runtime_dir), ("HOME", &root), ("PATH", &empty)])
     };
     let mut child = spawn(&spec).unwrap();
     let socket = runtime_dir.join("eileen").join("eileen-dispatch-owner");
@@ -112,21 +145,33 @@ async fn eileen_run_stops_at_sigterm_and_writes_its_last_lines() {
         }
     };
     timeout(HANG, wired).await.expect("the run made no owner's socket");
-    let pid = Pid::from_raw(child.id().unwrap().try_into().unwrap()).unwrap();
-    kill_process(pid, Signal::TERM).unwrap();
+    (child, root)
+}
 
+/// Sends `child` each of `signals` in turn, expects it to exit 0, and returns its log's lines.
+#[cfg(target_os = "linux")]
+async fn signalled(child: Child, root: &Path, signals: &[rustix::process::Signal]) -> String {
+    use rustix::process::{Pid, kill_process};
+
+    let pid = Pid::from_raw(child.id().unwrap().try_into().unwrap()).unwrap();
+    for &signal in signals {
+        kill_process(pid, signal).unwrap();
+    }
     let (status, _, stderr) = ended(child).await;
-    assert!(status.success(), "SIGTERM stops the run, not the process: {status:?} {stderr}");
+    assert!(status.success(), "a stop signal stops the run, not the process: {status:?} {stderr}");
     let mut lines = String::new();
-    for file in fs::read_dir(data_dir.join("logs")).unwrap() {
+    for file in fs::read_dir(root.join("data").join("logs")).unwrap() {
         lines.push_str(&fs::read_to_string(file.unwrap().path()).unwrap());
     }
-    // `signal.received`: the files keep an event's fields and level, not its name.
-    let received = |line: &str| {
-        line.contains(r#""fields":{"signal":"sigterm"}"#) && line.contains(r#""level":"INFO""#)
-    };
-    assert!(lines.lines().any(received), "the log says what stopped the run: {lines}");
-    fs::remove_dir_all(root).unwrap();
+    lines
+}
+
+/// Whether a log line is the `signal.received` that names `signal`: the files keep an event's
+/// fields and level, not its name.
+#[cfg(target_os = "linux")]
+fn received(signal: &str) -> impl Fn(&str) -> bool {
+    let fields = format!(r#""fields":{{"signal":"{signal}"}}"#);
+    move |line| line.contains(&fields) && line.contains(r#""level":"INFO""#)
 }
 
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
