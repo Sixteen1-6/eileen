@@ -3062,7 +3062,7 @@ For WP2 and the owner, from the Linux sign-in entry's command line (`wp10/autost
     not its command: section 2.1's rule 8 (an `HKCU\...\Run` entry that `eileen setup` creates
     on request), section 3.4's `set_run_at_sign_in` ("The `HKCU` Run entry; Linux: the XDG
     autostart entry under the home folder") and section 4.2's setup step 4. Eileen's executable
-    takes a required subcommand (`crates/eileen-cli/src/lib.rs:91-92`), so an entry that runs it
+    takes a required subcommand (`crates/eileen-cli/src/lib.rs:92-93`), so an entry that runs it
     bare is a usage error at every sign-in, and section 3.5's `eileen run` is what starts
     everything. Since `wp10/autostart-run-args` the Linux entry runs `<program> run`
     (`Exec="<program>" "run"`, with `eileen_shell_linux::SIGN_IN_ARGUMENTS`), where before it
