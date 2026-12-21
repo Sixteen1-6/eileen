@@ -9,6 +9,8 @@
 //!   the process's environment, from which each session's is built. A part that cannot be
 //!   found is left empty, which the harness refuses at a session's start, and a
 //!   `harness.unset` warning names it: the rest of Eileen still runs.
+//! - **The stub.** With `--stub-harness` the executable is [`Stub`]'s, no `claude` is looked for,
+//!   and the registry's endpoints hand each session the script.
 //! - **Jobs.** The run's registry of jobs, which the servers check callers against: each
 //!   session's process enters it under the session's key, so its hooks and its shim are taken
 //!   as that session's.
@@ -28,9 +30,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
-use eileen_harness::locate::{LocateEnv, locate_claude};
+use eileen_harness::locate::{ClaudeVersion, LocateEnv, locate_claude};
 use eileen_harness::session::HostEnv;
-use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig};
+use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig, SessionEndpoints};
 use eileen_runtime::Component;
 use eileen_runtime::cli::{Root, shim_path};
 use eileen_runtime::paths::wide::RunWide;
@@ -39,25 +41,33 @@ use eileen_supervisor::ipc::Jobs;
 use eileen_trace::names;
 
 use super::endpoints::Endpoints;
+use super::routes::stub::{Scripted, Stub};
 
 /// The harness over `sessions`, for the run `root` describes, with the core's `routing`,
-/// recording in `doing` what each session is on.
+/// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
+/// one.
 #[must_use]
 pub fn component(
     root: &Root<'_>,
     sessions: Sessions,
     routing: &RoutingConfig,
     doing: &Doing,
+    stub: Option<Stub>,
 ) -> Box<dyn Component> {
     let (data_dir, wide) = run_wide(root);
-    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os(), routing, root.jobs, doing);
-    let endpoints = Arc::new(Endpoints::new(sessions, data_dir, wide));
+    let folder = PathBuf::from(&data_dir);
+    let cfg = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
+    let endpoints = Endpoints::new(sessions, data_dir, wide);
+    let endpoints: Arc<dyn SessionEndpoints> = match stub {
+        Some(stub) => Arc::new(Scripted { endpoints, stub }),
+        None => Arc::new(endpoints),
+    };
     eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
 }
 
 /// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
-/// holds it, in the environment `vars`, with the core's `routing`, the run's `jobs` and the
-/// record `doing` the dispatcher reads.
+/// holds it, in the environment `vars`, with the core's `routing`, the run's `jobs`, the record
+/// `doing` the dispatcher reads, and `stub` in place of `claude` when there is one.
 #[must_use]
 pub fn config(
     data_dir: PathBuf,
@@ -65,8 +75,9 @@ pub fn config(
     routing: &RoutingConfig,
     jobs: &Jobs,
     doing: &Doing,
+    stub: Option<&Stub>,
 ) -> HarnessConfig {
-    let vars: Vec<(String, String)> = vars
+    let mut vars: Vec<(String, String)> = vars
         .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect();
@@ -74,12 +85,11 @@ pub fn config(
         tracing::warn!(name: names::HARNESS_UNSET, part = "shim", error = %error);
         PathBuf::new()
     });
-    let (claude_exe, claude_version) = match locate_claude(&locate_env(&vars)) {
-        Ok(install) => (install.exe, install.version),
-        Err(error) => {
-            tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
-            (PathBuf::new(), None)
-        }
+    let (claude_exe, claude_version) = if let Some(stub) = stub {
+        vars.push(stub.var());
+        (stub.exe().to_path_buf(), None)
+    } else {
+        claude(&vars)
     };
     let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
     HarnessConfig {
@@ -93,6 +103,17 @@ pub fn config(
         models: routing.models.clone(),
         claude_version,
         ..HarnessConfig::default()
+    }
+}
+
+/// The located `claude` and its version; an empty path, with a warning, when there is none.
+fn claude(vars: &[(String, String)]) -> (PathBuf, Option<ClaudeVersion>) {
+    match locate_claude(&locate_env(vars)) {
+        Ok(install) => (install.exe, install.version),
+        Err(error) => {
+            tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
+            (PathBuf::new(), None)
+        }
     }
 }
 
