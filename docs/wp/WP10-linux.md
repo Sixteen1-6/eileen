@@ -1162,7 +1162,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and in the desktop lane's logind session with no `XDG_RUNTIME_DIR`, so that the sockets are in
   `/run/user/<uid>`
   (`eileen-shell-linux::session::linux_session::run::eileen_run_serves_from_run_user_with_the_linux_shell_and_stops_at_sigint`):
-  the run serves both dispatcher pipes, the shell's thread connects to the session bus, and at
+  the run serves both dispatcher pipes (each closes a connection that sends no hello, once the
+  run listens for SIGINT), the shell's thread connects to the session bus, and at
   SIGINT the run exits 0 within the driver's 5 s for its components and the runtime's 2 s for
   its blocking tasks, plus 5 s, with both sockets and their lock files gone and its log in the
   data folder. The test sends SIGINT only once the helper's `SigCgt` holds it: the run's
@@ -1171,7 +1172,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the helper's came on the bus, the session case too (run in a user namespace with a
   `/run/user/0` of its own, as for `wp10/session-runtime-dir-fallback`); with `ctrl_c` taking
   the signal and then pending the run did not end in 12 s; with `ctrl_c` pending without
-  listening the helper never caught SIGINT. Here the session case skips, saying why, and in the
+  listening the helper never caught SIGINT; with the servers dropped unstarted their files were
+  gone, and with them kept bound but never started neither pipe answered in 15 s, the start's
+  one deadline. Here the session case skips, saying why, and in the
   lane (`EILEEN_SESSION_STEP`) a skip fails it. The wiring is the test's own copy, since this
   crate cannot depend on `eileen-cli`, so it can drift from #457: real-binary evidence, a
   `linux_session` test that starts `CARGO_BIN_EXE_eileen` in the same session (the lane builds
@@ -1180,8 +1183,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   SIGTERM case here: that branch tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
   dependency: `eileen-runtime`, `eileen-core` and `eileen-supervisor`, already Linux
   dev-dependencies, now serve these tests too, and rustix's `process` feature gives
-  `kill_process` and `getppid`. It advances BUILD.md 6.12 acceptance 3 with the start and stop
-  that S1-L's checks rest on.
+  `kill_process` and `getppid`. The desktop lane's `pull_request` paths name only
+  `crates/*-linux/tests/session/**`, so a later change to `tests/common/eileen_run.rs` or
+  `core_ports.rs` alone would not run the session case: adding `crates/*-linux/tests/common/**`
+  is a WP0 `.github` amendment (#83). It advances BUILD.md 6.12 acceptance 3 with the start and
+  stop that S1-L's checks rest on.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
