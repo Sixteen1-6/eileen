@@ -19,14 +19,14 @@ use eileen_stdx::clock::Clock;
 use super::feed::{Feed, Home, Reason, Run, Trouble, lock, now};
 use crate::stream::AudioError;
 
-/// The wait after the second failure in a row. The first retry comes at once, since most losses
-/// are a new default device that is already there.
+/// The wait after a refused open, or after the second loss in a row. A first loss is made up at
+/// once, since most are a new default device that is already there.
 const FIRST_WAIT: Duration = Duration::from_millis(250);
 
 /// The longest wait between two tries: with no device at all, one short call each 4 s.
 const LONGEST_WAIT: Duration = Duration::from_secs(4);
 
-/// A stream that has run this long was a success: the next failure is again a first one.
+/// A stream that has run this long was a success: the next loss is again a first one.
 const STEADY: Duration = Duration::from_secs(10);
 
 /// How often a running stream's buffers are looked at.
@@ -146,8 +146,11 @@ struct Job<H: Host> {
     run: Arc<Run>,
     home: Home<H::Callback>,
     open: Option<Open<H::Stream>>,
-    /// Failures since a stream last ran steadily.
+    /// Failures in a row, which set the wait: refused opens and losses, without those from before
+    /// a device that worked.
     failures: u32,
+    /// Losses of devices that had given or taken a buffer, since one last ran steadily.
+    losses: u32,
     retry_at: Duration,
     /// The trouble logged last, until a device gives or takes a buffer, so that one which stays
     /// away, or opens each time and does nothing, is logged once.
@@ -243,10 +246,15 @@ impl<H: Host> Keeper<H> {
         }
         let Some(reason) = open.trouble(buffers, now) else {
             if now.saturating_sub(open.at) >= STEADY {
-                job.failures = 0;
+                job.losses = 0;
             }
             return Next::In(LOOK);
         };
+        if open.first.is_none() {
+            // It worked, so the opens before it that gave nothing say nothing of the next.
+            job.failures = job.losses;
+            job.losses = job.losses.saturating_add(1);
+        }
         let reason = format!("{reason:?}");
         if job.is_news(&reason) {
             tracing::warn!(device = H::DEVICE, reason, "the audio device was lost");
@@ -263,7 +271,15 @@ impl<H: Host> Keeper<H> {
         };
         drop(orders);
         let home = Arc::new(Mutex::new(Some(callback)));
-        self.job = Some(Job { run, home, open: None, failures: 0, retry_at: now, logged: None });
+        self.job = Some(Job {
+            run,
+            home,
+            open: None,
+            failures: 0,
+            losses: 0,
+            retry_at: now,
+            logged: None,
+        });
         Next::Again
     }
 

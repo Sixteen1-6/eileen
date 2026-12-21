@@ -254,8 +254,9 @@ fn a_microphone_gives_16_khz_mono_on_its_own_clock_whatever_the_endpoint_runs_at
         let _next = mic.settle();
         let buffer = vec![0.25; usize::try_from(rate / 100).unwrap() * usize::from(channels)];
         for _ in 0..100 {
-            mic.push(&buffer);
+            // A buffer comes once its last sample is captured.
             mic.mic.clock.advance(ms(10));
+            mic.push(&buffer);
         }
         let heard = samples(&mic.heard);
         assert!((15_999..=16_001).contains(&heard.len()), "{rate} Hz: {} samples", heard.len());
@@ -265,7 +266,7 @@ fn a_microphone_gives_16_khz_mono_on_its_own_clock_whatever_the_endpoint_runs_at
             "{rate} Hz: the level of both channels' mean"
         );
         let times = times(&mic.heard);
-        assert_eq!((times[0], times[99]), (Duration::ZERO, ms(990)), "{rate} Hz");
+        assert_eq!((times[0], times[99]), (ms(0), ms(990)), "{rate} Hz: each first sample's time");
     }
 }
 
@@ -300,7 +301,7 @@ fn a_changed_default_is_opened_at_once_and_the_same_callback_carries_on() {
     let _next = mic.settle();
     mic.mic.clock.advance(ms(80));
     mic.push(&[0.5; 441]);
-    assert_eq!(times(&mic.heard), [ms(0), ms(80)], "the source's clock goes on too");
+    assert_eq!(times(&mic.heard), [ms(0), ms(70)], "the source's clock goes on too");
     assert_eq!(mic.opens(), [ms(0), ms(0)], "with no wait");
     assert_eq!((mic.run.devices(), mic.mic.state().closed), (2, 1), "the old stream is closed");
     old.report(Reason::Failed);
@@ -337,6 +338,28 @@ fn a_device_lost_right_after_each_open_waits_longer_and_one_that_lasts_starts_ov
     mic.mic.report(Reason::Failed);
     let _next = mic.settle();
     assert_eq!(mic.opens().last(), Some(&lost), "at once again");
+}
+
+#[test]
+fn opens_that_gave_nothing_do_not_delay_the_one_after_a_device_that_worked() {
+    let mut refused = stepped();
+    refused.mic.answer((0..4).map(|_| Answer::Fails(AudioError::NoDevice)));
+    refused.run_for(ms(3_800), true);
+    let mut silent = stepped();
+    for _ in 0..4 {
+        let _next = silent.settle();
+        silent.mic.report(Reason::Failed);
+        // Longer than the waits due, up to 1 s.
+        silent.run_for(ms(1_100), false);
+    }
+    for (mut mic, before) in [(refused, "refused"), (silent, "lost before a buffer")] {
+        mic.run_for(ms(5_000), true);
+        assert_eq!((mic.opens().len(), mic.run.devices()), (5, 1), "{before}: the fifth works");
+        let changed = now(&*mic.mic.clock);
+        mic.mic.report(Reason::Changed);
+        let _next = mic.settle();
+        assert_eq!(mic.opens().last(), Some(&changed), "{before}: the new default, at once");
+    }
 }
 
 #[test]
@@ -479,7 +502,7 @@ fn a_muted_microphone_is_closed_and_unmuting_opens_it_again_on_the_same_clock() 
     let stream = source.start(callback).unwrap();
     fake.wait(|state| state.live.is_some()).live.as_mut().unwrap().feed.push(&[0.5; 960]);
     assert_eq!(times(&heard), [ms(0)]);
-    assert_eq!(times(&later), [ms(5_000)], "the time muted counts");
+    assert_eq!(times(&later), [ms(4_990)], "the time muted counts");
     drop(stream);
     assert_eq!(fake.state().closed, 2, "a drop stops it as a stop does");
 }

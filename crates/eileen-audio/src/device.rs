@@ -30,9 +30,10 @@
 //!   run on. It is worked out on the asking side from a count, so a device call that never returns
 //!   shows as a stall like any other. A device counts from its first buffer, not from its open,
 //!   since cpal's `play` only queues the start, whose failure comes later as an error.
-//! - A buffer is stamped as it comes, on the source's or sink's own clock. That is a period after a
-//!   captured buffer's first sample, or up to its queue's 100 ms after it when the audio thread was
-//!   held up, and a frame's age is out by no more, well inside the 250 ms its replayed flag allows.
+//! - A buffer is stamped as it comes, on the source's or sink's own clock, a captured one less its
+//!   own length, so with its first sample's time. When the audio thread was held up that is late by
+//!   as long, at most its queue's 100 ms, and a frame's age is out by no more, well inside the
+//!   250 ms its replayed flag allows.
 //!
 //! # Prior art
 //!
@@ -51,8 +52,8 @@
 //!   threads apart, MMCSS joined on the capture thread, at once after a default change and every
 //!   3 s after a failure. Taken: the two waits and MMCSS. Better: the wait grows from 0.25 s to 4 s
 //!   instead of a fixed 3 s, and a device that goes quiet without an error is opened again; OBS
-//!   waits for its buffers without a limit. It stamps a microphone's buffers on its own clock
-//!   unless told otherwise, as every source does here.
+//!   waits for its buffers without a limit. It stamps a microphone's buffers on its own clock,
+//!   less their length, unless told otherwise. Taken for every source.
 //! - Chromium `e0a32e5a3929`, `media/audio/win/audio_low_latency_input_win.cc`: a capture queue of
 //!   100 ms, since the shortest one had glitches, and its own clock for a stream whose first stamp
 //!   from the driver is over 500 ms out. Taken: the queue. Better: no driver's stamp is used, so

@@ -355,10 +355,13 @@ The audio series after the amendment:
    Left: the wiring in `eileen-cli`; the `owner_pc::` test that decision D82 asks for, on the real
    callbacks, which also changes the default device twice while each of the three streams is being
    opened, and says of each whether it moves to a new default by itself (findings above the
-   decisions); the loopback's consumer, which comes with echo cancellation; the Communications
-   category and ducking opt-out, which cpal does not offer; a break flag for the gap a change of
-   device leaves in capture; a HUD notice for a microphone that is gone, which no contract
-   carries; and resting the render stream (decisions below).
+   decisions); the loopback's consumer, which comes with echo cancellation, and the measure of the
+   loopback's lag on which it depends: `plays_at` is when the device asked, sooner than the sound by
+   what waits in its queue, and `captured_at` is late by as long as the audio thread was held up, so
+   both use up part of the 40 ms `aec` allows; the Communications category and ducking opt-out,
+   which cpal does not offer; a break flag for the gap a change of device leaves in capture; a HUD
+   notice for a microphone that is gone, which no contract carries; and resting the render stream
+   (decisions below).
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -684,7 +687,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - cpal 0.18.2 passes on a capture driver's timestamps without a look at the flag that marks them
   bad, and Chromium guards against a first stamp over 500 ms out (crbug 1439283). Stamps that stand
   still would send speech from before a restart of the speech process out as live, so the devices'
-  buffers are stamped on Eileen's own clock as they come.
+  buffers are stamped on Eileen's own clock as they come, a captured one less its own length.
 - cpal 0.18.2 reports an `Xrun` at every start of a loopback, though nothing was lost (issue 1433),
   so a count of them would mislead; none is kept.
 - A shared, event-driven stream that asks for no queue length gets the shortest there is, and one
@@ -803,7 +806,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   other. For the microphone the same count only logs, since no contract carries its loss.
 - Retries (part 10): at once after a first loss, since most losses are a new default that is
   already there, then 0.25 s, doubling to 4 s, for as long as the stream is wanted; ten seconds of
-  running count as a success. OBS waits a fixed 3 s.
+  running count as a success. OBS waits a fixed 3 s. Opens that gave nothing stop counting once a
+  device gives or takes a buffer: after a wake or an undocking there may be no device for a few
+  seconds, and a headset that connects soon after the speakers are back must be opened at once.
 - A stop holds the component's task for at most 50 ms while the device closes (part 10), half of
   what the core waits for a `Stopped`; the gate has shut by then either way. A stream opens and
   starts in two steps with a look at the stop between them, so a mute while the microphone is still

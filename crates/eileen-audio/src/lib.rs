@@ -35,6 +35,7 @@
 //!   (`device::tests`).
 //! - A device that is lost, changed, failed, or quiet for a second is opened again with the same
 //!   callback: at once, then after 0.25 s, doubling to 4 s, for as long as the stream is wanted.
+//!   Opens that gave nothing no longer count once a device works.
 //!   Every call into cpal is made on the device thread, a panic there is a failed open, and a
 //!   start never waits for a device (`device::tests`).
 //! - The core hears `Stalled` once when the speakers' device is lost and at the first PCM of each

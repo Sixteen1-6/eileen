@@ -71,6 +71,11 @@ impl ToSpeech {
         })
     }
 
+    /// How long one buffer of interleaved samples took to capture.
+    pub(crate) fn length(&self, buffer: &[f32]) -> Duration {
+        offset(buffer.len(), self.rate_hz.saturating_mul(u32::from(self.channels)))
+    }
+
     /// Converts one buffer of interleaved samples captured at `at`, and gives `take` each chunk
     /// with its own capture time. A buffer that ends part way through a device frame loses that
     /// partial frame and nothing else.

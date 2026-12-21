@@ -35,7 +35,8 @@ pub struct StreamFormat {
 pub struct CaptureInfo {
     /// When its first sample reached the source, on the source's clock, which a later stream of
     /// the same source continues, so a mute and unmute do not reset it. A device's buffer has the
-    /// time it came whole, a period later.
+    /// time it came whole less its own length, which is late by as long as its audio thread was
+    /// held up.
     pub captured_at: Duration,
 }
 

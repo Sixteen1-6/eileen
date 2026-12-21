@@ -206,7 +206,8 @@ pub(super) struct CaptureFeed {
 impl CaptureFeed {
     /// Takes a device's buffer.
     pub(super) fn push(&mut self, buffer: &[f32]) {
-        let captured_at = now(&*self.feed.clock);
+        // It comes once its last sample is captured, and is stamped with its first one's time.
+        let captured_at = now(&*self.feed.clock).saturating_sub(self.speech.length(buffer));
         let Some(on_buffer) = self.feed.buffer() else { return };
         self.speech.convert(buffer, captured_at, |samples, captured_at| {
             on_buffer(samples, CaptureInfo { captured_at });
