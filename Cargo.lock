@@ -1197,6 +1197,7 @@ dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "eileen-trace",
  "proptest",
  "rustix",
