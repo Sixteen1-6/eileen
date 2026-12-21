@@ -6,6 +6,7 @@
 mod bus;
 mod fixtures;
 mod real_core;
+mod starting;
 mod stopping;
 mod timers;
 
@@ -39,6 +40,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
+use super::start::RUN_STARTED;
 use super::{
     Backpressure, DRIVER, Driver, HUD_EVERY, InputLane, Limits, Machine, RunError, Setup, Shutdown,
 };
@@ -224,6 +226,12 @@ impl Machine for Scripted {
     }
 }
 
+/// A reply that gives `effects` for each input a test sends as the user, and nothing for the
+/// run's first step.
+fn on_user(effects: impl Fn() -> Vec<Effect>) -> impl FnMut(&Input) -> Vec<Effect> {
+    move |input| if matches!(input, Input::User(_)) { effects() } else { Vec::new() }
+}
+
 /// A driver around the stand-in, and the steps it will be given.
 fn scripted(
     limits: Limits,
@@ -236,6 +244,11 @@ fn scripted(
 
 fn envelope(body: Input) -> Envelope<Input> {
     Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body }
+}
+
+/// The input of the core's first step, which the driver gives every run before any other.
+const fn started() -> Input {
+    Input::Timer(RUN_STARTED)
 }
 
 const fn toggle() -> Input {
@@ -410,13 +423,8 @@ async fn each_family_reaches_the_component_that_accepts_it() {
         probes.boxed("models", MODELS, Act::Serve),
         probes.boxed("rest", REST, Act::Serve),
     ];
-    let (driver, _steps) = scripted(Limits::default(), |input| {
-        if matches!(input, Input::User(_)) {
-            ALL.into_iter().map(sample).collect()
-        } else {
-            Vec::new()
-        }
-    });
+    let (driver, _steps) =
+        scripted(Limits::default(), on_user(|| ALL.into_iter().map(sample).collect()));
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
     sink.await.unwrap().send(envelope(toggle())).unwrap();
@@ -489,7 +497,7 @@ async fn a_full_input_queue_answers_backpressure() {
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let limits = Limits { inputs: nz(4), ..Limits::default() };
     let (mut driver, steps) = scripted(limits, |_| Vec::new());
-    let lane = driver.record_inputs(nz(5));
+    let lane = driver.record_inputs(nz(6));
     let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
@@ -510,13 +518,13 @@ async fn a_full_input_queue_answers_backpressure() {
     assert_eq!(sink.send(envelope(physical())), Ok(()), "room again once drained");
     sleep(Duration::from_millis(1)).await;
     let seqs: Vec<u64> = steps_of(&steps).iter().map(|step| step.input.seq).collect();
-    assert_eq!(seqs, [1, 2, 3, 4, 5], "the four taken and the one after, in order");
+    assert_eq!(seqs, [1, 2, 3, 4, 5, 6], "the first step, the four taken and the one after");
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
-    assert_eq!(recorded(&lane), steps_of(&steps), "all five steps, no refused input");
-    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(1)), "only the observer lost a step");
-    assert_observed(tap, lane.snapshot().records.into_iter().skip(1));
+    assert_eq!(recorded(&lane), steps_of(&steps), "all six steps, no refused input");
+    assert_eq!(tap.try_recv(), Err(TryRecvError::Lagged(2)), "only the observer lost steps");
+    assert_observed(tap, lane.snapshot().records.into_iter().skip(2));
 }
 
 #[tokio::test(start_paused = true)]
@@ -537,10 +545,10 @@ async fn the_lane_counts_evictions_after_the_last_observer_leaves() {
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
 
     let window = lane.snapshot();
-    assert_eq!(steps_of(&steps).len(), 5, "a full lane never stops the core");
-    assert_eq!(window.evicted, 2, "the missing prefix is explicit");
+    assert_eq!(steps_of(&steps).len(), 6, "a full lane never stops the core");
+    assert_eq!(window.evicted, 3, "the missing prefix is explicit");
     let seqs: Vec<_> = window.records.iter().map(|record| record.seq).collect();
-    assert_eq!(seqs, [3, 4, 5], "the newest three steps in order");
+    assert_eq!(seqs, [4, 5, 6], "the newest three steps in order");
 }
 
 #[tokio::test(start_paused = true)]
@@ -548,7 +556,7 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let (mut driver, steps) = scripted(Limits::default(), |_| Vec::new());
-    let lane = driver.record_inputs(nz(9));
+    let lane = driver.record_inputs(nz(10));
     let tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
@@ -592,9 +600,11 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
 
     let mut expected = steps_of(&steps);
-    assert!(expected.iter().map(|s| &s.input.body).eq(&live), "the core gets every word");
-    expected[3].input.body = partial(2, "");
-    expected[5].input.body = end(2, "");
+    // After the run's first step.
+    let taken = expected.iter().skip(1).map(|s| &s.input.body);
+    assert!(taken.eq(&live), "the core gets every word");
+    expected[4].input.body = partial(2, "");
+    expected[6].input.body = end(2, "");
     assert_eq!(recorded(&lane), expected, "only the two in-call text fields are empty");
     assert_observed(tap, lane.snapshot().records);
 }
@@ -613,7 +623,7 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
         set = true;
         vec![Effect::SetTimer { id: TimerId(1), at: secs(1) }]
     });
-    let lane = driver.record_inputs(nz(6));
+    let lane = driver.record_inputs(nz(7));
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run =
@@ -641,12 +651,13 @@ async fn inputs_take_seq_and_time_in_the_order_the_core_sees() {
     assert_eq!(
         seen,
         [
-            (1, secs(0), secs(0), toggle()),
-            (2, secs(0), secs(0), physical()),
-            (3, secs(0), secs(0), toggle()),
-            (4, secs(1), secs(1), Input::Timer(TimerId(1))),
-            (5, half, half, physical()),
-            (6, half, half, toggle()),
+            (1, secs(0), secs(0), started()),
+            (2, secs(0), secs(0), toggle()),
+            (3, secs(0), secs(0), physical()),
+            (4, secs(0), secs(0), toggle()),
+            (5, secs(1), secs(1), Input::Timer(TimerId(1))),
+            (6, half, half, physical()),
+            (7, half, half, toggle()),
         ],
         "seq counts up in the order the core sees, the timer's included, and time never goes back"
     );
@@ -669,8 +680,8 @@ async fn an_input_sent_with_a_seq_trips_the_soft_assertion() {
     assert_eq!(sent, Ok(()), "a running Eileen still takes the input");
     assert_eq!(failures(), before + 1, "and the soft assertion failed once");
     sleep(Duration::from_millis(1)).await;
-    let first = steps_of(&steps).first().map(|step| (step.input.seq, step.input.mono));
-    assert_eq!(first, Some((1, secs(3))), "the queue's own stamp replaced what was sent");
+    let sent = steps_of(&steps).pop().map(|step| (step.input.seq, step.input.mono));
+    assert_eq!(sent, Some((2, secs(3))), "the queue's own stamp replaced what was sent");
 
     shutdown.trigger();
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
@@ -680,7 +691,8 @@ async fn an_input_sent_with_a_seq_trips_the_soft_assertion() {
 async fn hud_snapshots_go_at_most_ten_a_second_ending_with_the_last() {
     let (probes, mut seen) = Probes::new();
     let (hud_probe, sink) = probes.feeder("hud", &[EffectFamily::Hud]);
-    let (driver, _steps) = scripted(Limits::default(), |_| vec![Effect::Hud(Box::new(hud()))]);
+    let (driver, _steps) =
+        scripted(Limits::default(), on_user(|| vec![Effect::Hud(Box::new(hud()))]));
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![hud_probe], shutdown.clone()));
@@ -720,7 +732,7 @@ fn an_unserved_family_is_logged_once_and_dropped() {
     let ((outcome, audio, steps), captured) = on_paused_time(async {
         let (probes, mut seen) = Probes::new();
         let (voice, sink) = probes.feeder("voice", VOICE);
-        let (driver, steps) = scripted(Limits::default(), |_| {
+        let effects = on_user(|| {
             vec![
                 Effect::Notify(Toast {
                     title: "Done".to_owned(),
@@ -731,6 +743,7 @@ fn an_unserved_family_is_logged_once_and_dropped() {
                 Effect::Incident(IncidentTrigger::UserReport),
             ]
         });
+        let (driver, steps) = scripted(Limits::default(), effects);
         let shutdown = Shutdown::new();
         let run = eileen_rt::task::spawn("test.driver", driver.run(vec![voice], shutdown.clone()));
         let sink = sink.await.unwrap();
@@ -745,13 +758,13 @@ fn an_unserved_family_is_logged_once_and_dropped() {
         (run.await.unwrap(), audio, steps_of(&steps).len())
     });
     assert_eq!(outcome, Ok(()), "the run ends well");
-    assert_eq!((audio, steps), (3, 3), "three steps, each served its audio");
+    assert_eq!((audio, steps), (3, 4), "three steps after the first, each served its audio");
     assert_eq!(
         lines(&captured, names::EFFECT_UNSERVED, "family", "component"),
         [("Notify", "none"), ("Incident", "none")],
         "one line per unserved family, however often it comes"
     );
-    assert_eq!(captured.spans_named(names::CORE_STEP).len(), 3, "one span per step");
+    assert_eq!(captured.spans_named(names::CORE_STEP).len(), 4, "one span per step");
     captured.assert_schema_ok();
 }
 
@@ -776,12 +789,12 @@ fn a_machine_input_reaches_the_core_unchanged_under_its_own_kind() {
     });
     assert_eq!(outcome, Ok(()), "the run ends well");
     let bodies: Vec<Input> = steps.into_iter().map(|step| step.input.body).collect();
-    assert_eq!(bodies, [load], "the core is stepped once, with the input as sent");
+    assert_eq!(bodies, [started(), load], "after the first step, one with the input as sent");
     let kinds: Vec<&str> = captured
         .spans_named(names::CORE_STEP)
         .into_iter()
         .map(|span| span.fields["input"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["machine"], "the step's span names the input's kind");
+    assert_eq!(kinds, ["timer", "machine"], "the step's span names the input's kind");
     captured.assert_schema_ok();
 }

@@ -8,8 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use eileen_cli::wiring;
-use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, EffectFamily, Input};
-use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
+use eileen_contracts::core_io::{AudioCmd, Effect, EffectFamily};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
 use eileen_runtime::cli::{RunArgs, Wired, run};
 use tokio::time::timeout;
@@ -17,8 +16,8 @@ use tokio::time::timeout;
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
-/// Stands in for the audio component: wakes the core, keeps the first thing it is told, and
-/// ends the run.
+/// Stands in for the audio component: sends nothing, keeps the first thing it is told, and ends
+/// the run.
 struct FirstAudio(Arc<OnceLock<Effect>>);
 
 impl Component for FirstAudio {
@@ -35,10 +34,6 @@ impl Component for FirstAudio {
         mut ctx: ComponentCtx,
     ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
         Box::pin(async move {
-            let body = Input::Activity(ActivityEvent::MicInUseElsewhere(false));
-            let (at, mono) = (WallTime(0), MonoTime(0));
-            let wakes = Envelope { seq: 0, at, mono, ctx: TraceCtx::default(), body };
-            ctx.inputs.send(wakes).unwrap();
             let told = timeout(HANG, ctx.effects.recv()).await.expect("told nothing").unwrap();
             self.0.set(told.body).unwrap();
             Err(ComponentError { component: "first_audio", message: "told".to_owned() })
