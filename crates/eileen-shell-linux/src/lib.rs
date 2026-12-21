@@ -119,7 +119,7 @@ pub use eileen_dbus_linux::DbusError;
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
-    RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames,
+    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames, mute_input,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use machine_changes::MachineChanges;
