@@ -1012,11 +1012,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   acceptance 3 by the first code of the client its real microphone and speakers need, and
   acceptance 4 by a ninth target, not yet fuzzed.
 - `wp10/audioserver-defaults` (feature, stacked on `wp10/audioserver-client`): after the
-  handshake, `AudioServer`'s thread serves requests from any thread. Each comes on a queue of 16
-  with a channel of one place for its reply, which the caller waits on within its deadline; the
-  thread tags it and hands the caller the reply with that tag, a `REPLY`'s body or the error an
-  `ERROR`'s code means, and drops a reply whose caller has stopped waiting or whose tag no
-  request has. At most 16 wait for their replies, so a seventeenth is busy at once, and when the
+  handshake, `AudioServer`'s thread serves requests from any thread. Each comes on a queue of 16,
+  busy at once when it is full, with a channel of one place for its reply, which the caller
+  waits on within its deadline; the thread tags it and hands the caller the reply with that tag,
+  a `REPLY`'s body or the error an `ERROR`'s code means, and drops a reply whose caller has
+  stopped waiting or whose tag no request has. At most 16 wait for their replies, so a seventeenth is busy at once, and when the
   connection ends every waiting caller hears so at once. On it, `server_info` reads
   `GET_SERVER_INFO`'s default sink and source and sample spec, a default being `None` for the
   null string, an empty name or the `@DEFAULT_SINK@` that `pipewire-pulse` names when it has no
@@ -1027,7 +1027,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   before anything is sent. The codec's reader gains a reader for each type those fields have,
   and `audioserver_packet`'s entry runs the three decoders over each packet, checking each field
   they keep against its place, with four seeds more (25). Against the fake server,
-  `eileen-audioserver-linux::it::info` (ten tests); against WSLg's PulseAudio 17.0, the same
+  `eileen-audioserver-linux::it::info` (eleven tests); against WSLg's PulseAudio 17.0, the same
   answers (Measured). It advances BUILD.md 6.12 acceptance 3 by the requests every stream command
   needs and the monitor's name, and acceptance 4 by the decoders under the ninth target, not yet
   fuzzed. `LinuxAudioEndpoints`' `default_capture` and `default_render_loopback` come next.
@@ -2010,7 +2010,7 @@ below).
     `wp10/audioserver-client` (the client's codec and handshake against a fake server,
     `eileen-audioserver-linux::it::handshake`), `wp10/audioserver-defaults` (requests after the
     handshake: the default sink and source, and the default sink's monitor by name, against a
-    fake server, `eileen-audioserver-linux::it::info`, ten tests),
+    fake server, `eileen-audioserver-linux::it::info`, eleven tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), `wp10/ipc-runtime-dir-fallback` (the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind

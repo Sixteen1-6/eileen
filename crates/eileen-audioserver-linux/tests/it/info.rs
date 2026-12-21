@@ -350,3 +350,39 @@ fn a_server_that_hangs_up_fails_waiting_and_later_requests_at_once() {
     drop(audio);
     server.finish();
 }
+
+#[test]
+fn a_full_request_queue_is_busy_at_once() {
+    let (finished, done) = sync_channel(1);
+    let server = FakeServer::start(move |client| {
+        shake_hands(client);
+        // Reads nothing more, so the client's thread blocks writing its first long request.
+        // Bounded, so a caller blocked behind it fails the test rather than hanging it.
+        let _done = done.recv_timeout(Duration::from_secs(10));
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    // Each request is longer than a Unix socket's send buffer (`net.core.wmem_default`, 208 KiB),
+    // so the thread blocks in its first write, before it has sixteen unanswered, and the queue
+    // behind it fills.
+    let name = "a".repeat(256 * 1024);
+    let mut queued = 0;
+    let busy = loop {
+        match audio.sink_by_name(&name, Deadline::after(Duration::ZERO)) {
+            Err(AudioServerError::DeadlineExceeded { call: SINK_INFO }) if queued < 40 => {
+                queued += 1;
+            }
+            other => break other,
+        }
+    };
+    let busy_error = AudioServerError::Refused { what: SINK_INFO, reason: "busy" };
+    assert_eq!(busy, Err(busy_error.clone()), "busy once the queue is full, after {queued}");
+    assert!(queued >= 16, "not before the queue's sixteen places: {queued}");
+    let started = now();
+    let busy = audio.sink_by_name("RDPSink", DEADLINE);
+    let waited = Duration::from_nanos(now() - started);
+    assert_eq!(busy, Err(busy_error), "still busy while the thread is blocked");
+    assert!(waited < DEADLINE.budget() / 2, "at once, not at the deadline: {waited:?}");
+    drop(audio);
+    finished.send(()).unwrap();
+    server.finish();
+}
