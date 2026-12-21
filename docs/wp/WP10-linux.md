@@ -1032,10 +1032,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `ShellConfig`'s defaults written out: no bridge, so the component starts one of its own until
   `wp10/shell-linux-platform` gives the process one, and the default configuration's mute chord
   until `wp2/s1-live` loads the settings. `core` fills `CoreConfig.local_time` from
-  `zone::local_offsets(year)`, converted as the Windows arm converts #584's reader, and UTC with
-  a `local_time.unread` warning when `/etc/localtime` cannot be read
-  (`eileen-cli::wiring::tests::the_zones_offsets_become_the_cores_local_time`,
+  `zone::local_offsets_under(root, year)` on the system root, converted as the Windows arm
+  converts #584's reader, and UTC with a `local_time.unread` warning when `/etc/localtime`
+  cannot be read (`eileen-cli::wiring::tests::the_zones_offsets_become_the_cores_local_time`,
   `eileen-cli::wiring::tests::an_unread_zone_gives_utc_and_says_why`,
+  `eileen-cli::wiring::tests::local_time_reads_the_roots_localtime`, which links a temporary
+  root's `etc/localtime` to India's zone so a UTC host such as CI's checks the call too,
   `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`,
   `eileen-cli::it::commands::eileen_run_wires_every_component` and
   `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once`). Since #634's `run`
@@ -1552,10 +1554,7 @@ Planned, not yet opened:
     database and of the `mimeapps.list` files have property tests and no fuzz target until
     BUILD.md 4.7's table is amended (Findings for other packages). Until a probe is wired a path
     that needs one is `Unknown` on Linux (D86), and the runtime's `place` reads Windows' grammar
-    (#443, above);
-  - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, whose shape Windows' reader
-    took in #584 (`wp2/shell-local-time`, item 6, above), and `wp10/cli-wire-shell-linux`
-    (above) calls it from `eileen-cli`'s `core`, in #634's `wire`.
+    (#443, above).
 - After the owner's answer on #113: `PrivateBus` starting its `dbus-daemon` through
   `eileen_supervisor::spawn`, with tests that the daemon dies on drop and on panic.
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
