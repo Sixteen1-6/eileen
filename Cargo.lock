@@ -1368,6 +1368,7 @@ dependencies = [
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
+ "libc",
  "process-wrap",
  "proptest",
  "rustix",
