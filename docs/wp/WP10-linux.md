@@ -5602,13 +5602,16 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
          that had exited was the subreaper's zombie, and `waitid(P_PIDFD, WEXITED)` on a
          `pidfd_open` of it reaped it with its exit status.
        - Cost: each link reads a few `/proc` files (the parent's folder opened, its `stat`, and
-         the child's `stat` again). A worker's command is at most two links below its leader (the
-         command, the Bash tool's shell, the CLI; point 44), a hook's caller is the leader itself
-         (point 44: the CLI posts every hook from its own process), a shim is one link below it,
-         and an outside caller stops at its first ancestor older than the core. The code pull
-         request measures the walk at those depths and at the bound. The loopback check already
-         runs on a blocking task within `read_within` (loopback/server.rs:470-475), which bounds
-         it.
+         the child's `stat` again). A worker's command itself is two links below its leader (the
+         command, the Bash tool's shell, the CLI; point 44), and what the command starts sits
+         deeper (a build or a test run, `npm run` to `sh` to `node`), each process a possible
+         caller, down to the 256-link bound, which is what bounds the walk. A hook's caller is
+         the leader itself (point 44: the CLI posts every hook from its own process), a shim is
+         one link below it, and an outside caller stops at its first ancestor older than the
+         core. The code pull request measures the walk at those depths and at the bound. The
+         loopback check already runs on a blocking task within `read_within`
+         (loopback/server.rs:470-475), which bounds the caller's wait, not the task, which runs
+         on to its end.
      - (ii) The cgroup scope's membership. Cost: a process of the user can write itself into a
        scope and out of one (LINUX.md:190), so membership proves neither in nor out, and the scope
        keeps only the kill, the memory limit and the CPU weight, which it keeps under (i) too.
@@ -5648,11 +5651,35 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        a parent id equal to the core's. For each it opens a pidfd (`pidfd_open`, rustix's
        `src/process/pidfd.rs:29`) and waits for it with `waitid(P_PIDFD, WEXITED | WNOHANG)`
        (`src/process/wait.rs:398-399` and :488), by pidfd and never by PID or group, as the
-       supervisor waits (LINUX.md:154), unless the registry holds a pidfd of it or it is in the
-       core's own session.
-       - Every child the core spawns enters the registry (BUILD.md:1376), and `spawn` holds a
-         lock from before the fork until the child's entry is in, which the reaper takes around
-         each check and wait, so it never takes a child of the supervisor's or tokio's.
+       supervisor waits (LINUX.md:154), unless the supervisor spawned it (the set below) or it is
+       in the core's own session.
+       - The skip set is every child the supervisor spawned, not the registry's entries, since
+         two kinds of supervised child are the core's and in no registry. One is spawned with no
+         registry: `ChildSpec::new` defaults to `jobs: None`
+         (`crates/eileen-supervisor/src/child.rs:141`), and the harness's git calls run that way
+         in the core (`crates/eileen-harness/src/git.rs:401-404`). The other is a registered
+         child whose `Child` dropped: its entry leaves at once (`ipc/jobs.rs:178-189`,
+         child.rs:371-374), and tokio puts the child in its orphan queue and reaps it later by
+         its id (tokio 1.53.3's `src/process/unix/pidfd_reaper.rs:203-209`). Both lead a session
+         of their own (linux.rs:3-5), so the session test skips neither. Reaping one would take
+         its exit status from the harness's wait, which would get `ECHILD`, or from tokio's
+         later `waitpid`, which would get `ECHILD` or, once the id is reused, reap another child
+         of the core: the reused-id hazard LINUX.md:154 rules out.
+       - So `eileen-supervisor`'s Linux code keeps one set for the process, `Supervised`: each
+         child it forks, by its pid and a pidfd of it. The fork thread (linux.rs:3-4 and :61-88)
+         takes the set's lock before `wrap.spawn()` and lets it go only once the child is in, and
+         the reaper takes that lock around each check and wait, so it never meets a supervised
+         child that the set does not hold. An entry leaves only once its child is reaped, by the
+         supervisor or by tokio, its wait or its orphan queue: under the lock the reaper drops
+         each entry whose pidfd answers `ECHILD` to `waitid(P_PIDFD, WEXITED | WNOHANG |
+         WNOWAIT)`, which happens only after that reap. Dropping a `Child` leaves its entry in,
+         so the window from the drop to tokio's reap is closed, and no caller has to pass a
+         registry: the harness's git calls need no change.
+       - For each listed pid the reaper opens its pidfd first and reads the set after, and it
+         reaps only when no entry with that pid is unreaped. An unreaped entry's pid names its
+         child and no other process, so the pidfd opened is that child, and the reaper skips it.
+         An entry that answers `ECHILD` is stale, and the listed process is not the supervisor's,
+         since a supervised child holding that pid would have an unreaped entry of its own.
        - A child that some library in the core forks for itself, outside the supervisor, stays
          in the core's session unless it calls `setsid`, and so does the guard, which leads only a
          process group (`process_group(0)`, detached.rs:88), so the reaper skips both. Eileen's
@@ -5718,17 +5745,21 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      1. The owner answers choices 1 to 4.
      2. WP10, a feature under D86, under about 500 lines of logic: the walk in `ipc/linux/` (a
         `lineage` module beside `callers.rs`, field 4 in `stat.rs` with the `linux_proc_stat`
-        target's invariants), `facts` by the walk, the subreaper call and the reaper. Its tests
-        mirror #734's (`tests/jobs/macos.rs:91-207` there) against real processes, this test
-        binary run again: a child in its own job alone (:91-119); a descendant that leaves its
-        session still in its job, and one whose parent exited unknown (:132-169); what a reaped
-        leader left behind unknown (:171-193); and a child that exits at once still leading its
-        job until it is reaped (:195-207). Linux adds an adopted orphan reaped with no child of
-        the supervisor's taken. `a_grandchild_is_in_its_job_until_it_leaves_the_session`
-        (tests/jobs/linux.rs:60-88) becomes the second of these.
-     3. WP10, an amendment to WP0's `eileen-supervisor` as #106 was: choice 4's kill in
-        `linux.rs`, with a test that a cancel ends a command running below the leader in a
-        session of its own, and its child.
+        target's invariants), `facts` by the walk, the subreaper call and the reaper, which
+        merges only once 3's `Supervised` set is on `main`. Its tests mirror #734's
+        (`tests/jobs/macos.rs:91-207` there) against real processes, this test binary run again:
+        a child in its own job alone (:91-119); a descendant that leaves its session still in
+        its job, and one whose parent exited unknown (:132-169); what a reaped leader left
+        behind unknown (:171-193); and a child that exits at once still leading its job until it
+        is reaped (:195-207). Linux adds an adopted orphan reaped with no child of the
+        supervisor's taken, and a supervised child whose `Child` dropped and one spawned with
+        `jobs: None`, each reaped by tokio or the supervisor, never by the orphan reaper.
+        `a_grandchild_is_in_its_job_until_it_leaves_the_session` (tests/jobs/linux.rs:60-88)
+        becomes the second of these.
+     3. WP10, an amendment to WP0's `eileen-supervisor` as #106 was, in `linux.rs`: choice 3's
+        `Supervised` set, joined on the fork thread, with a test that every child forked is in
+        it until it is reaped, a dropped one included; and choice 4's kill, with a test that a
+        cancel ends a command running below the leader in a session of its own, and its child.
      4. WP2: the call at the run's start (choice 2), in its own pull request or by amendment.
      5. `wp10/run-callers-table`'s rows flip with 2: (c) from closed, welcome and 403 to closed,
         closed and 403, as MACOS.md:286 has an unknown caller; and (d) from closed, welcome and
@@ -5740,12 +5771,13 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 - Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
   first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
   is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
-  that ask (2 (a)). A task reaps what the core adopts by pidfd, never a child of the supervisor's,
-  of tokio's or in the core's own session (3 (a)). A cancel stops and kills the tree below the
-  leader, and the run's stop ends what the core adopted (4 (a)). The pieces come in the order of
-  5. The kill stays the leader's process group with that walk, and the cgroup scope stays
-  planned for what a crash leaves, the memory limit and the CPU weight. S1-L's Claude job does
-  not wait for the scope.
+  that ask (2 (a)). A task reaps what the core adopts by pidfd, never a child the supervisor
+  spawned, which a set holds from before its fork until tokio or the supervisor reaps it, a
+  dropped child and one in no registry included, nor one in the core's own session (3 (a)). A
+  cancel stops and kills the tree below the leader, and the run's stop ends what the core adopted
+  (4 (a)). The pieces come in the order of 5. The kill stays the leader's process group with that
+  walk, and the cgroup scope stays planned for what a crash leaves, the memory limit and the CPU
+  weight. S1-L's Claude job does not wait for the scope.
 - Why: Point 44 makes the session rule wrong for every Bash command, not only for a process that
   leaves on purpose, and the scope cannot hold a process that moves itself (LINUX.md:190). A
   process cannot change its parent but by that parent's exit, and with the core as subreaper
