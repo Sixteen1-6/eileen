@@ -1489,6 +1489,29 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and the Rust coreutils' on 26.04 (`coreutils-from-uutils`). No code outside tests changes.
   It advances BUILD.md 6.12 acceptance 3's fast-path command, the time, which Linux speaks in UTC
   until #457 reads the zone.
+- `wp10/s1-brain-and-doors` (feature): the brain's process and an outside caller in slice S1's stub
+  conversation with the real `eileen`, in both of its tests
+  (`eileen-shell-linux::it::run_stop::e2e` and
+  `eileen-shell-linux::session::linux_session::conversation`, through
+  `tests/common/conversation.rs`), which followed the speech process alone. Each finds the run's
+  `eileen-stub-harness` child (`eileen-stub-har` in `/proc`, where a name has 15 bytes) once the
+  run has answered, and expects it to lead a session of its own, which is its job on Linux. The
+  test's process, in none of the run's jobs, then opens the sessions' pipe and the owner's and ends
+  each connection without a hello, which the dispatcher must close saying nothing, and posts the
+  brain's `Stop` hook, its URL from the brain's `claude-settings.json` and its session and token
+  from the brain's environment: 403 with the brain's own token and 401 for the same bytes with
+  another. After SIGINT the run still exits 0 with nothing on stderr, and the brain must have
+  ended. It need not be reaped, as the speech process must: the harness kills it and does not wait
+  for its exit, and on one contended CPU 2 of 13 repeats left it a zombie (Findings for other
+  packages, point 49). Each check failed when its part broke: the brain started in the run's own
+  session; each pipe bound and not served; every caller taken as the session's own (200 for 403);
+  any token taken (403 for 401); and a brain with no kill, no parent-death signal and no end at a
+  closed stdin, which ran on after its run. With the kill alone skipped the tests still pass, since
+  the kernel's parent-death signal ends the brain with the run. The pipes' check shows them served
+  and no more, since the dispatcher checks a caller only after its hello: what it answers an
+  outsider that says one is `wp10/run-callers-table`'s, on servers a test makes. It advances
+  BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
+  the real run and in the desktop lane's logind session.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2888,6 +2911,10 @@ below).
     folder of the test's own and, in the desktop lane's logind session, from `/run/user/<euid>`,
     `eileen-shell-linux::it::run_stop::e2e` and
     `eileen-shell-linux::session::linux_session::conversation`, one test each),
+    `wp10/s1-brain-and-doors` (in those two tests, the brain's process leads a session of its own
+    and ends with the run, and the test's process, outside every job of the run, has its silent
+    connections to the dispatcher's two pipes closed and the brain's `Stop` hook refused, 403 with
+    the brain's token and 401 with another),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
@@ -4082,6 +4109,23 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     the moments the amendment chooses. Asked of the owner and WP2: the input and its section 3.3.3
     text, with each OS's signal; WP10 then builds Linux's watch in `eileen-shell-linux`, tested
     against a fake timedated on the private bus.
+
+For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brain-and-doors`):
+
+49. **`eileen run` can exit before its brain has** (WP3; every OS [inferred], seen on Linux). At
+    shutdown the harness aborts each session's task, which drops its driver and so kills its
+    process, and then waits for the tasks alone (`crates/eileen-harness/src/component.rs`:141-163),
+    not for the process's exit, as `Ending::finish` does when a session ends while the run goes on
+    (`crates/eileen-harness/src/worker/claude.rs`). On Linux the dropped child goes to tokio's
+    orphan queue, which reaps it only while the runtime still runs. In slice S1's stub conversation
+    the brain was reaped in 25 of 25 repeats on an idle 12-core machine, and left a zombie (state Z)
+    in 2 of 13 on one CPU shared with three busy loops (WSL2, 2026-12-22). Init reaps it, so nothing
+    stays, but a run started at once after another could meet a brain that is still ending
+    [inferred]. The fix proposed: at shutdown, await each killed process's exit within
+    `STOP_DEADLINE`, as the speech process's owner does
+    (`crates/eileen-runtime/src/speech/process.rs`, `own`). Then `tests/common/conversation.rs`
+    can hold the brain to the speech process's check, gone and reaped, where its `FIXME` names this
+    point.
 
 ## Surprises
 
