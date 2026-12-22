@@ -208,6 +208,13 @@ names! {
     /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
     /// can connect.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
+    /// speaks nothing.
+    SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
+    /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
+    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];

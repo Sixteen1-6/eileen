@@ -12,6 +12,7 @@ pub use run::servers::{
     NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
     shim_path,
 };
+pub use run::speech::speech;
 pub use run::{Root, Wired, run};
 
 use std::fmt;
@@ -91,11 +92,17 @@ pub struct RunArgs {
     /// Read the microphone from a WAV file instead, as `wav:<file>`.
     #[arg(long, value_name = "wav:F")]
     pub audio_source: Option<String>,
-    /// Write what Eileen says to a WAV file instead of the speakers, as `capture:<file>`.
+    /// Write what Eileen says to a new WAV file instead of the speakers, as `capture:<file>`.
     #[arg(long, value_name = "capture:F")]
     pub audio_sink: Option<String>,
-    /// Use the stub harness playing this script instead of the claude CLI.
-    #[arg(long, value_name = "SCRIPT")]
+    /// For tests: hear a line of this file for each turn of the recording, with a tone for a
+    /// voice, instead of the speech models. Needs `--audio-source` and a `--data-dir` other than
+    /// the default.
+    #[arg(long, value_name = "LINES", requires_all = ["audio_source", "data_dir"])]
+    pub stub_speech: Option<PathBuf>,
+    /// For tests: use the stub harness playing this script instead of the claude CLI. Needs a
+    /// `--data-dir` other than the default.
+    #[arg(long, value_name = "SCRIPT", requires = "data_dir", conflicts_with = "replay_models")]
     pub stub_harness: Option<PathBuf>,
     /// Answer brain and worker commands from the recordings in this folder.
     #[arg(long, value_name = "DIR")]
