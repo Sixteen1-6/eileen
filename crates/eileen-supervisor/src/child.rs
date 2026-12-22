@@ -36,8 +36,10 @@
 //! holds the calling thread, often a runtime's: about a millisecond for a few processes, 50 ms
 //! when one of them does not stop, and about 100 ms at the very most. What is no longer below the
 //! child is not reached: what it leaves outside its group when it exits by itself or in a crash
-//! of Eileen, and a process whose own parent has exited (a double fork). Those are for the cgroup
-//! scope of LINUX.md section 5, which this crate does not have yet.
+//! of Eileen, and a process whose own parent has exited (a double fork). Nor is what is outside
+//! its group past the first 256 processes, the child among them, or past what the free
+//! descriptors can hold, which `deadline.passed` tells. Those are for the cgroup scope of LINUX.md
+//! section 5, which this crate does not have yet.
 //!
 //! Stdout carries the protocol; stderr carries logs, which [`spawn`] forwards into
 //! `child.stderr` events from the start, on every OS, so no caller can leave the pipe
@@ -451,9 +453,9 @@ impl Child {
     /// its group was killed before the reap. On other Unix systems, once a wait has seen the
     /// exit it does nothing either, and what is left of the group runs on.
     ///
-    /// On Linux, while the child runs, everything below it in any group is stopped and killed
-    /// first, on the calling thread: about a millisecond for a few processes, about 100 ms at the
-    /// very most (see the module doc). Once the child has exited, only its group is left to kill.
+    /// On Linux, while the child runs, everything below it in any group, up to 256 processes with
+    /// the child, is stopped and killed first, on the calling thread: about a millisecond for a
+    /// few processes, about 100 ms at the very most (see the module doc). Once the child has exited, only its group is left to kill.
     pub fn start_kill(&mut self) -> io::Result<()> {
         #[cfg(all(unix, not(target_os = "linux")))]
         if self.exited {

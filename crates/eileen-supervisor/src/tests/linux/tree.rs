@@ -7,12 +7,13 @@
 //! those whose ids the test was told.
 
 use std::io::{BufRead as _, BufReader};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::ChildStdout;
 use std::sync::mpsc::sync_channel;
 
 use eileen_trace::{names, test_support};
-use rustix::process::getpgid;
+use rustix::process::{Resource, Rlimit, getpgid, getrlimit, setrlimit};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
@@ -167,6 +168,28 @@ impl Deep {
     }
 }
 
+/// Leaves this process `free` descriptors to open until the guard drops. The limit is on their
+/// numbers, and the lowest free ones are taken first, so it goes just above the last of `free`
+/// opened now and closed again. nextest runs each test in a process of its own.
+struct FewDescriptors(Rlimit);
+
+impl FewDescriptors {
+    fn leave(free: usize) -> Self {
+        let before = getrlimit(Resource::Nofile);
+        // One more than are to be free: its number is the first that is refused.
+        let taken: Vec<_> = (0..=free).map(|_| std::fs::File::open("/dev/null").unwrap()).collect();
+        let first_refused = u64::try_from(taken[free].as_raw_fd()).unwrap();
+        setrlimit(Resource::Nofile, Rlimit { current: Some(first_refused), ..before }).unwrap();
+        Self(before)
+    }
+}
+
+impl Drop for FewDescriptors {
+    fn drop(&mut self) {
+        let _ignored = setrlimit(Resource::Nofile, self.0);
+    }
+}
+
 #[test]
 fn dropping_the_child_ends_what_runs_below_it_in_other_sessions() {
     let dir = TempDir::new("drop-tree");
@@ -254,6 +277,16 @@ fn an_exited_process_counts_as_stopped() {
     drop(block);
 }
 
+/// Waits until each process `tree` holds has stopped.
+async fn settled(tree: &mut Tree, bound: &Bound) {
+    let stops = async {
+        while !tree.settle(bound) {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(KILL_LANDS, stops).await.expect("what the walk holds stops");
+}
+
 #[test]
 fn a_passed_bound_leaves_nothing_stopped() {
     let dir = TempDir::new("kill-cut");
@@ -274,12 +307,7 @@ fn a_passed_bound_leaves_nothing_stopped() {
         let mut tree = Tree::default();
         tree.stop(cut.leader, cut.pidfd);
         let bound = Bound::new(KILL_LANDS, KILL_LANDS);
-        let stops = async {
-            while !tree.settle(&bound) {
-                tokio::task::yield_now().await;
-            }
-        };
-        timeout(KILL_LANDS, stops).await.expect("the child stops");
+        settled(&mut tree, &bound).await;
         tree.look_below(false, &bound);
         drop(tree);
         timeout(KILL_LANDS, cut.child.wait()).await.expect("the child is killed").unwrap();
@@ -356,6 +384,62 @@ fn a_process_started_while_the_walk_runs_does_not_escape() {
             let ended = timeout(KILL_LANDS, held.read_to_end(&mut said)).await;
             assert!(ended.is_ok(), "round {round}: a process outlived the kill");
         }
+    });
+    drop(block);
+}
+
+/// The walk holds one descriptor for each process and reads with one more, so with four left it
+/// ends the child and the two below it, and with fewer it says and logs that it did not see all
+/// of them. It never waits for its bound here, the longest the test waits: what it holds stops.
+#[test]
+fn a_walk_short_of_descriptors_says_that_it_missed_some() {
+    let dir = TempDir::new("kill-few-fds");
+    let block = hold_block(&dir.0);
+    for (free, sees_all) in [(0, false), (2, false), (3, false), (4, true)] {
+        let ((), captured) = test_support::capture(|| {
+            current_thread().block_on(async {
+                let Deep { child, leader, pidfd, below, .. } = Deep::start(&dir).await;
+                let few = FewDescriptors::leave(free);
+                let whole = tree::kill(leader, pidfd.as_fd(), KILL_LANDS);
+                drop(few);
+                assert_eq!(whole, sees_all, "with {free} descriptors left");
+                let (last, watched) = &below[1];
+                if sees_all {
+                    assert!(watched.ends().await, "with {free} left the last one is killed");
+                } else {
+                    assert_ne!(stat_of(*last).state, b'Z', "with {free} left the last runs on");
+                }
+                drop(child);
+            });
+        });
+        // The drop of the child walks too, with a wait of its own.
+        let within = u64::try_from(KILL_LANDS.as_millis()).unwrap();
+        let passed = captured.events_named(names::DEADLINE_PASSED);
+        let logged = passed.iter().filter(|event| event.fields["deadline_ms"] == within).count();
+        assert_eq!(logged, usize::from(!sees_all), "logged with {free} descriptors left");
+    }
+    drop(block);
+}
+
+/// A look that could read no list does not take the child for one with nothing below it, so the
+/// next one, with descriptors to spare, finds all.
+#[test]
+fn what_a_look_could_not_read_is_found_by_the_next() {
+    let dir = TempDir::new("kill-unread");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let Deep { child, leader, pidfd, below, .. } = Deep::start(&dir).await;
+        let mut tree = Tree::default();
+        tree.stop(leader, pidfd);
+        let bound = Bound::new(KILL_LANDS, KILL_LANDS);
+        settled(&mut tree, &bound).await;
+        let few = FewDescriptors::leave(0);
+        tree.look_below(false, &bound);
+        drop(few);
+        assert!(tree.end(KILL_LANDS, KILL_LANDS), "the next looks missed nothing");
+        assert!(below[0].1.ends().await, "the grandchild is killed");
+        assert!(below[1].1.ends().await, "and its child");
+        drop(child);
     });
     drop(block);
 }

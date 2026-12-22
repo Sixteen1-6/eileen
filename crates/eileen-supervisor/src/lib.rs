@@ -56,7 +56,7 @@
 //! # Traps
 //!
 //! - A [`Child`] kills its tree when dropped (its Job Object, on Unix its process group, on Linux
-//!   all that runs below it, on the caller's thread, about 100 ms at most): keep it while needed.
+//!   up to 256 processes below it, holding the thread 100 ms at most): keep it while needed.
 //! - On Linux [`Child::wait`] kills what is left of the group once the child exits; descendants in
 //!   others outlive that, or a crash. A set-user-ID program loses its parent-death signal.
 //! - [`spawn`] needs a tokio runtime with I/O (process driver, stderr task, Linux pidfd): with

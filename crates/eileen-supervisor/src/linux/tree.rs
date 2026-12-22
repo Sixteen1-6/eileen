@@ -19,18 +19,21 @@
 //! What it cannot find: a process whose parent has exited, since that one is no longer below the
 //! child (a double fork, or what a finished command left in the background); one this user may
 //! not signal, which is skipped with all it started; and any on a kernel without
-//! `CONFIG_PROC_CHILDREN`, which keeps no lists. And should Eileen itself be killed in the middle
-//! of a walk, what it had stopped below the child stays stopped, since the parent-death signal
-//! ends the child alone. Those are for the cgroup scope.
+//! `CONFIG_PROC_CHILDREN`, which keeps no lists. Nor does it take more than [`MOST`] processes,
+//! the child among them, or one it has no descriptor left to hold or read: those run on, unless
+//! they are in the child's group, and [`kill`] says so. And should Eileen itself be killed in the
+//! middle of a walk, what it had stopped below the child stays stopped, since the parent-death
+//! signal ends the child alone. Those are for the cgroup scope.
 
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::Duration;
 
 use eileen_stdx::clock::{self, Clock as _};
 use eileen_trace::names;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use rustix::process::{PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 use crate::ipc::linux::stat::{self, Stat};
@@ -60,13 +63,23 @@ const FILE_MOST: u64 = 64 * 1024;
 
 /// Kills `leader`, which must be unreaped and which `pidfd` holds, and every process below it,
 /// waiting at most `within` for them to stop. Answers whether it saw all of them stopped, so
-/// that none can run on, and logs `deadline.passed` when it did not, too little time or more than
-/// [`MOST`] of them; the kill goes ahead then.
+/// that none it can find (the module doc) runs on, and logs `deadline.passed` when it did not:
+/// too little time, more than [`MOST`] of them, or too few descriptors to hold and read them. The
+/// kill goes ahead then.
 pub(crate) fn kill(leader: u32, pidfd: BorrowedFd<'_>, within: Duration) -> bool {
-    let Ok(pidfd) = pidfd.try_clone_to_owned() else { return false };
+    let Ok(pidfd) = pidfd.try_clone_to_owned() else {
+        log_not_whole(within);
+        return false;
+    };
     let mut tree = Tree::default();
     tree.stop(leader, pidfd);
     tree.end(within, LAST_LOOKS)
+}
+
+/// Logs that a walk with `within` to wait did not see everything below its child stopped.
+fn log_not_whole(within: Duration) {
+    let deadline_ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
+    tracing::warn!(name: names::DEADLINE_PASSED, call = "child.tree", deadline_ms);
 }
 
 /// The moments that bound a walk, on the system's monotonic clock in nanoseconds.
@@ -116,6 +129,8 @@ struct Process {
 #[derive(Default)]
 pub(crate) struct Tree {
     found: Vec<Process>,
+    /// Whether the last look left out a process, or a list, that it could not open or read.
+    missed: bool,
 }
 
 impl Drop for Tree {
@@ -134,14 +149,13 @@ impl Tree {
         let whole = self.stop_all(&Bound::new(within, looks));
         drop(self);
         if !whole {
-            let deadline_ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
-            tracing::warn!(name: names::DEADLINE_PASSED, call = "child.tree", deadline_ms);
+            log_not_whole(within);
         }
         whole
     }
 
     /// Stops and adds everything below the processes it holds, and answers whether a look that
-    /// began with all of them stopped found no more.
+    /// began with all of them stopped found no more and missed none.
     fn stop_all(&mut self, bound: &Bound) -> bool {
         let mut pause = FIRST_PAUSE;
         loop {
@@ -156,7 +170,7 @@ impl Tree {
             if grew {
                 pause = FIRST_PAUSE;
             } else if still || !waiting {
-                return still;
+                return still && !self.missed;
             } else {
                 self.wait(pause);
                 pause = pause.saturating_mul(2).min(LONGEST_PAUSE);
@@ -183,17 +197,20 @@ impl Tree {
     /// `vfork`, where it stops only once its child has started its program, which a child
     /// stopped before that never does.
     pub(crate) fn look_below(&mut self, moving: bool, bound: &Bound) {
+        self.missed = false;
         let mut at = 0;
         while let Some(process) = self.found.get(at)
             && !bound.passed()
         {
             let (parent, seen) = (process.pid, process.seen);
             if seen == Seen::Still || (seen == Seen::Moving && moving) {
-                let children = children(parent, bound);
+                let (children, all) = children(parent, bound);
+                self.missed |= !all;
                 for &child in &children {
                     self.stop_child(at, child);
                 }
                 if seen == Seen::Still
+                    && all
                     && children.is_empty()
                     && let Some(process) = self.found.get_mut(at)
                 {
@@ -205,21 +222,22 @@ impl Tree {
     }
 
     /// Stops and adds process `pid`, read from the list of the one at `parent`, unless it is
-    /// here already or is no child of that one's any more.
+    /// here already or is no child of that one's any more. One that is there and cannot be held
+    /// or read, for want of a descriptor say, is `missed`.
     pub(crate) fn stop_child(&mut self, parent: usize, pid: u32) {
         if self.found.len() >= MOST || self.found.iter().any(|process| process.pid == pid) {
             return;
         }
         let Some(parent) = self.found.get(parent) else { return };
-        let Some(pidfd) =
-            super::pid(pid).ok().and_then(|pid| pidfd_open(pid, PidfdFlags::empty()).ok())
-        else {
-            return;
-        };
-        let its_parent = read_stat(&format!("/proc/{pid}/stat")).map(|stat| stat.parent);
-        // A parent that has exited may have been reaped, and its number may be another's.
-        if its_parent == Some(parent.pid) && !has_exited(&parent.pidfd) {
-            self.stop(pid, pidfd);
+        let held = super::pid(pid).and_then(|pid| Ok(pidfd_open(pid, PidfdFlags::empty())?));
+        let read = held.and_then(|pidfd| Ok((pidfd, read_stat(&format!("/proc/{pid}/stat"))?)));
+        match read {
+            // A parent that has exited may have been reaped, and its number may be another's.
+            Ok((pidfd, stat)) if stat.parent == parent.pid && !has_exited(&parent.pidfd) => {
+                self.stop(pid, pidfd);
+            }
+            Ok(_no_child_of_its) => {}
+            Err(error) => self.missed |= !is_gone(&error),
         }
     }
 
@@ -251,13 +269,14 @@ impl Process {
     /// (`Z`, `X`), and the same ones are there when they are listed again, so none was missed
     /// that a last running one started. A process that is reaped counts as well.
     fn is_still(&self, bound: &Bound) -> bool {
-        let Some(listed) = threads(self.pid) else { return has_exited(&self.pidfd) };
+        let Ok(listed) = threads(self.pid) else { return has_exited(&self.pidfd) };
         let still = |tid: &u32| {
             !bound.passed()
                 && read_stat(&format!("/proc/{}/task/{tid}/stat", self.pid))
-                    .is_some_and(|stat| matches!(stat.state, b'T' | b't' | b'Z' | b'X'))
+                    .is_ok_and(|stat| matches!(stat.state, b'T' | b't' | b'Z' | b'X'))
         };
-        listed.iter().all(still) && threads(self.pid).is_none_or(|again| again == listed)
+        listed.iter().all(still)
+            && threads(self.pid).map_or_else(|_| has_exited(&self.pidfd), |again| again == listed)
     }
 }
 
@@ -273,33 +292,52 @@ fn polled(pidfd: &OwnedFd, nanos: i64) -> bool {
     poll(&mut [PollFd::new(pidfd, PollFlags::IN)], Some(&wait)).is_ok_and(|ready| ready > 0)
 }
 
-/// The thread ids of process `pid`, or `None` when they cannot be listed: it is reaped, or this
-/// process has no descriptor left.
-fn threads(pid: u32) -> Option<Vec<u32>> {
-    let entries = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?;
-    Some(entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect())
+/// Whether `error`, from opening or reading a process, a thread or one of its files, says that
+/// it is gone, and not that this process could not look.
+fn is_gone(error: &io::Error) -> bool {
+    matches!(Errno::from_io_error(error), Some(Errno::NOENT | Errno::SRCH))
 }
 
-/// The process ids the lists of children of `pid`'s threads hold.
-fn children(pid: u32, bound: &Bound) -> Vec<u32> {
-    let mut children = Vec::new();
-    for tid in threads(pid).unwrap_or_default() {
-        if bound.passed() {
-            break;
-        }
-        let list = read(&format!("/proc/{pid}/task/{tid}/children")).unwrap_or_default();
-        let ids = list.split(u8::is_ascii_whitespace).filter_map(|id| std::str::from_utf8(id).ok());
-        children.extend(ids.filter_map(|id| id.parse::<u32>().ok()));
+/// The thread ids of process `pid`.
+fn threads(pid: u32) -> io::Result<Vec<u32>> {
+    let mut threads = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/{pid}/task"))? {
+        threads.extend(entry?.file_name().to_str().and_then(|tid| tid.parse::<u32>().ok()));
     }
-    children
+    Ok(threads)
 }
 
-fn read_stat(path: &str) -> Option<Stat> {
-    stat::parse(&read(path)?)
+/// The process ids the lists of children of `pid`'s threads hold, and whether it read them all,
+/// apart from those of a process or a thread that is gone.
+fn children(pid: u32, bound: &Bound) -> (Vec<u32>, bool) {
+    let mut children = Vec::new();
+    let threads = match threads(pid) {
+        Ok(threads) => threads,
+        Err(error) => return (children, is_gone(&error)),
+    };
+    let mut all = true;
+    for tid in threads {
+        if bound.passed() {
+            return (children, false);
+        }
+        match read(&format!("/proc/{pid}/task/{tid}/children")) {
+            Ok(list) => {
+                let ids = list.split(u8::is_ascii_whitespace);
+                let ids = ids.filter_map(|id| std::str::from_utf8(id).ok());
+                children.extend(ids.filter_map(|id| id.parse::<u32>().ok()));
+            }
+            Err(error) => all &= is_gone(&error),
+        }
+    }
+    (children, all)
 }
 
-fn read(path: &str) -> Option<Vec<u8>> {
+fn read_stat(path: &str) -> io::Result<Stat> {
+    stat::parse(&read(path)?).ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+fn read(path: &str) -> io::Result<Vec<u8>> {
     let mut text = Vec::new();
-    File::open(path).ok()?.take(FILE_MOST).read_to_end(&mut text).ok()?;
-    Some(text)
+    File::open(path)?.take(FILE_MOST).read_to_end(&mut text)?;
+    Ok(text)
 }
