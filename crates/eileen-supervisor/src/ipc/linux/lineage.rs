@@ -298,6 +298,21 @@ mod tests {
         assert_eq!(table.place(431, &[leader]), Place::Outside, "started from outside a container");
         table.exits(410);
         assert_eq!(table.place(411, &[leader]), Place::Outside, "an orphan of the terminal's");
+        // Where `/proc` hides other users' processes, PID 1 is named and cannot be opened.
+        table.processes.remove(&INIT);
+        assert_eq!(table.place(420, &[leader]), Place::Outside, "started by PID 1, not shown");
+    }
+
+    #[test]
+    fn a_process_of_the_cores_own_tick_is_not_older_than_the_core() {
+        let mut table = Table::new();
+        table.forks(CORE, 600);
+        table.forks(600, 601);
+        let start = table.processes[&CORE].start;
+        for pid in [600, 601] {
+            table.processes.get_mut(&pid).unwrap().start = start;
+        }
+        assert_eq!(table.place(601, &[]), Place::Unknown, "it is below a child of the core's");
     }
 
     #[test]
