@@ -89,7 +89,7 @@ impl PrivateBus {
     pub fn start_activating(service: &str, command: &str) -> Self {
         let dir = TempDir::new();
         let services = dir.path().join("services");
-        std::fs::create_dir(&services).expect("the services' folder is made");
+        std::fs::create_dir_all(&services).expect("the services' folder is made");
         let file = format!("[D-BUS Service]\nName={service}\nExec={command}\n");
         std::fs::write(services.join(format!("{service}.service")), file)
             .expect("the service file is written");
