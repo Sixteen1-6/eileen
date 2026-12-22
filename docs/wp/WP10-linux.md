@@ -1473,17 +1473,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   default sink comes out of that sink's monitor on a `RecordStream`, and one played into the
   microphone feed comes in on a `RecordStream` that names no source, the microphone's path, each for
   half a second with no gap at its level on each channel (one Goertzel bin, whose phase from one
-  window to the next shows lost audio; `tone::a_gap_ends_a_steady_tone` holds that on made samples in
-  every lane); a record stream that dropped is no longer among the server's source outputs once the
-  drop returns, within its 50 ms (that the delete is sent,
-  `it::record::a_dropped_stream_is_deleted_before_its_connection_closes` shows); and when `pactl` makes a third null sink the default, the speakers' stream and
-  the echo reference, a record stream on the old default's monitor by name, both hear `Moved` and go
-  on with the new sink (Surprises). Guards set the default back and unload the sink. A test looks at
-  the server's defaults before it plays or records anything: where they are not the lane's null
-  sinks it skips, saying why, and in the lane it fails. Each writes what it measured to the run's
-  step summary. No product code changes. It advances BUILD.md 6.12 acceptance 3 by the first proof
-  that audio moves both ways through Eileen's own client on Ubuntu 26.04's server, and narrows the
-  Not yet verified bullets on `pipewire-pulse` and the playback stream.
+  window to the next shows lost audio; `tone::a_gap_ends_a_steady_tone` holds that on made samples
+  in every lane); a record stream that dropped is no longer among the server's source outputs once
+  the drop returns, within its 50 ms (that the delete is sent,
+  `it::record::a_dropped_stream_is_deleted_before_its_connection_closes` shows); and when `pactl`
+  makes a third null sink the default, the speakers' stream and the echo reference, a record stream
+  on the old default's monitor by name, both hear `Moved` and go on with the new sink (Surprises).
+  Guards set the default back and unload the sink. A test looks at the server's defaults before it
+  plays or records anything: where they are not the lane's null sinks it skips, saying why, and in
+  the lane it fails. Each writes what it measured to the run's step summary. No product code
+  changes. It advances BUILD.md 6.12 acceptance 3 by the first proof that audio moves both ways
+  through Eileen's own client on Ubuntu 26.04's server, and narrows the Not yet verified bullets on
+  `pipewire-pulse` and the playback stream.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -5946,28 +5947,28 @@ Measured so far, each where it is recorded:
   of the servers: Ubuntu 26.04.1's packages (`pipewire` and `pipewire-pulse` 1.6.2-1ubuntu1.3,
   WirePlumber 0.5.13-1ubuntu1.1, `pactl` 17.0) unpacked under the worktree's `target/scratch/`, run
   in a user namespace on a `dbus-run-session` bus with `session.sh`'s two null sinks and the feed's
-  monitor as the default source, no real-time scheduling, and no real device. The desktop
-  lane's run is still to come. The five session tests passed there: 28 runs of each while they
-  checked the tone's level alone, then 18 more since they follow its phase, each time 8 of them with
-  the servers and the tests held to two CPUs beside two busy loops. `AUTH` with the cookie of zeros was let in: 1.6.2's `do_command_auth` reads the
-  cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms on the busy CPUs) at version 35.
-  The tone's first sound reached the default sink's monitor 10.7 ms after the first fill (8.9 to
-  16.2 ms) and the default source, at 16 kHz mono, after 7.1 ms (10.5 to 20.2 ms), then stood at its
-  level, 0.2500 and 0.1250 on the two channels and their mean, 0.1875, in mono. A record stream's
-  drop returned in 0.5 to 0.9 ms (0.6 to 1.6 ms), and the stream was gone. That does not show the
-  server took the delete: the end of the connection has it drop the stream as well, by the time
-  `pactl` asks, and the drop returns as soon on a refusal; the fake server's test shows the delete
-  sent. A new default sink moved both streams within 9 to 12 ms of the call to
-  `pactl` (10 to 134 ms), each hearing `Suspended`, then `Moved`, in every run, whatever else was
-  open; a record stream on a third sink's monitor heard nothing and stayed. In scratch tests that
-  were not kept: a playback stream's first request was 736 frames (15.3 ms), then 256 frames about
-  every 5.3 ms; a fill held for 300 ms brought `Underflow`, then `Started`; and 200 record buffers
-  of 10 ms came 5.3 or 10.7 ms apart, never two at once. PulseAudio 17.0, from the same packages and
-  with the same null sinks, passed the other four tests as they were before they followed the phase, but on it the
-  echo reference heard nothing of the new default sink and then recorded silence, while the
-  speakers' stream moved. Ubuntu 24.04's `pipewire-pulse` 1.0.5 and WirePlumber 0.4.17, run on the
-  same machine and null sinks, passed all five in 4 runs, each stream hearing `Moved` with no
-  `Suspended` before it.
+  monitor as the default source, no real-time scheduling, and no real device. The desktop lane's run
+  is still to come. The five session tests passed there: 28 runs of each while they checked the
+  tone's level alone, then 18 more since they follow its phase, each time 8 of them with the servers
+  and the tests held to two CPUs beside two busy loops. `AUTH` with the cookie of zeros was let in:
+  1.6.2's `do_command_auth` reads the cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms
+  on the busy CPUs) at version 35. The tone's first sound reached the default sink's monitor 10.7 ms
+  after the first fill (8.9 to 16.2 ms) and the default source, at 16 kHz mono, after 7.1 ms (10.5
+  to 20.2 ms), then stood at its level, 0.2500 and 0.1250 on the two channels and their mean,
+  0.1875, in mono. A record stream's drop returned in 0.5 to 0.9 ms (0.6 to 1.6 ms), and the stream
+  was gone. That does not show the server took the delete: the end of the connection has it drop the
+  stream as well, by the time `pactl` asks, and the drop returns as soon on a refusal; the fake
+  server's test shows the delete sent. A new default sink moved both streams within 9 to 12 ms of
+  the call to `pactl` (10 to 134 ms), each hearing `Suspended`, then `Moved`, in every run, whatever
+  else was open; a record stream on a third sink's monitor heard nothing and stayed. In scratch
+  tests that were not kept: a playback stream's first request was 736 frames (15.3 ms), then 256
+  frames about every 5.3 ms; a fill held for 300 ms brought `Underflow`, then `Started`; and 200
+  record buffers of 10 ms came 5.3 or 10.7 ms apart, never two at once. PulseAudio 17.0, from the
+  same packages and with the same null sinks, passed the other four tests as they were before they
+  followed the phase, but on it the echo reference heard nothing of the new default sink and then
+  recorded silence, while the speakers' stream moved. Ubuntu 24.04's `pipewire-pulse` 1.0.5 and
+  WirePlumber 0.4.17, run on the same machine and null sinks, passed all five in 4 runs, each stream
+  hearing `Moved` with no `Suspended` before it.
 
 Not yet verified:
 
