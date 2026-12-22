@@ -1384,6 +1384,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   answers (Measured). It advances BUILD.md 6.12 acceptance 3 by the requests every stream command
   needs and the monitor's name, and acceptance 4 by the decoders under the tenth target, not yet
   fuzzed. `LinuxAudioEndpoints`' `default_capture` and `default_render_loopback` come next.
+- `wp10/audioserver-record` (feature, stacked on `wp10/audioserver-defaults`): `RecordStream`, a
+  record stream on a connection and a named thread of its own, `eileen-record`, as the
+  audio-server proposal has each stream (Decisions to record). It starts its thread and shakes
+  hands with the code `AudioServer` now calls too, one thread starter and one handshake, then
+  sends `CREATE_RECORD_STREAM` as libpulse writes it for the version the server speaks: float32le
+  at 16 or 48 kHz, mono or stereo, from the default source or a named one (a sink's monitor), a
+  fragment of 10 ms, and corked, so `start` uncorks it, as `eileen-audio`'s device thread opens a
+  stream before it plays it; a reply with another sample spec is refused. The thread reads the
+  stream's frames into buffers allocated at the open, as large as the fragment the server answered,
+  and hands each to the callback; another stream's frames are dropped, and a frame over the
+  fragment or of a partial sample ends the stream. A trouble callback hears `Moved`, `Suspended`,
+  `Killed` and `Ended`, which `eileen-audio`'s reasons can map, and `thread_id` gives the
+  thread's kernel id, as `RealtimeKit` names it. The drop sends `DELETE_RECORD_STREAM` and waits
+  at most 50 ms for its reply before the connection closes, so a mute ends the capture on the
+  server. The codec gains the six record stream commands, and `audioserver_packet`'s entry the
+  creation's and the events' decoders and an audio frame's samples, with five seeds more (30).
+  Against the fake server, `eileen-audioserver-linux::it::record` (nine tests); against WSLg's
+  PulseAudio 17.0, on the default sink's monitor, 10 ms buffers and a delete answered at once
+  (Measured). It advances BUILD.md 6.12 acceptance 3 by the stream its real microphone,
+  barge-in's monitor reference and mute need, and acceptance 4 by the decoders under the tenth
+  target, not yet fuzzed. The playback stream comes next.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -4896,9 +4917,12 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
   the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
-  choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
-  the D-Bus clients are with their specifications. The volume reads as a percent of the server's
-  normal volume, capped at 100. The client sends a cookie of zeros and reads none
+  choice between cpal and the client, which records since `wp10/audioserver-record`: each stream
+  on a connection and a thread of its own, created corked and started apart, its frames handed to
+  a callback, and deleted on its drop within 50 ms (`RecordStream`); playback comes next. The
+  codec is Eileen's to keep current with the protocol, as the D-Bus clients are with their
+  specifications. The volume reads as a percent of the server's normal volume, capped at 100.
+  The client sends a cookie of zeros and reads none
   (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
   `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused
   21 of 900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
@@ -5762,6 +5786,15 @@ Measured so far, each where it is recorded:
   1, and of `RDPSource` index 2, mono, monitoring none; a sink of no such name `NotFound` (error
   5); `@DEFAULT_SINK@` the sink `RDPSink`; and a name with spaces and `!` `Invalid` (error 3).
   The decoders left unread what PulseAudio 17.0 sends at version 35 after the fields they keep.
+- For `wp10/audioserver-record`, on this WSL2 machine (WSLg 1.0.73.2) on 2026-12-22, with the
+  crate's own client in a scratch test that was not kept, no cookie file read, and the default
+  sink's monitor, `RDPSink.monitor`, as the only source (no microphone was opened): a
+  `RecordStream` at 16 kHz mono opened in 517 ms, the first open of the run, and one at 48 kHz
+  stereo in 5 ms; neither gave a buffer in the 300 ms before `start`, which took 42 ms and then
+  0.25 ms; fifty buffers then came in 496 ms and 492 ms, each 160 samples (640 bytes, the 10 ms
+  fragment asked for) or 960 (480 stereo frames) but the first, 150 and 942; no trouble was
+  reported; and each drop returned in under a millisecond, so the server answered
+  `DELETE_RECORD_STREAM` well within the 50 ms bound.
 
 Not yet verified:
 
