@@ -1675,7 +1675,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   registers each session with the grounds the harness built and the run's own, Eileen's data
   folder and the run-wide lists, and `wiring::harness` builds the harness's configuration from
   the data folder, `eileen-shim` beside `eileen`, the `claude` that `locate_claude` finds (on
-  Linux from `PATH` and `HOME`, `crates/eileen-cli/src/wiring/harness.rs:109-153`) and the
+  Linux from `PATH` and `HOME`, `locate_env` in
+  `crates/eileen-cli/src/wiring/harness.rs:132-153`) and the
   process's environment
   (`eileen-cli::wiring::endpoints::tests::a_session_registers_with_its_own_grounds_and_the_runs_folders`,
   `eileen-cli::it::commands::the_harness_is_configured_from_the_run_and_the_environment`). On
@@ -1794,7 +1795,7 @@ leads, and what would close each, the last three since the owner's merges in the
 - Unmute from the tray and the mute hotkey. `WinShell::start(on_input)` unmutes when Raw Input
   saw a device click, or a device hold the hotkey's modifiers (#586, #590); on Linux each press
   and choice mutes, and nothing unmutes until the owner's device rule has a Linux form (Findings
-  for other packages, points 34 and 35), which #644 proposes (Decisions to record).
+  for other packages, point 35), which #644 proposes (Decisions to record).
 - Path classes. The runtime's `place` and `classify` read Windows' grammar, so every Linux path
   is `Unknown`, whatever `LinuxPathProbe` answers (#443, above): #516 (open), then WP2's Linux
   classes.
@@ -2169,7 +2170,7 @@ the user's later changes, on 2026-12-13. Still open:
   `wp10/shell-mute-inputs` `LinuxShell::with_inputs` turns the mute hotkey and the tray's mute
   item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does, and since
   `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
-  on Linux unmutes (Findings for other packages, points 34 and 35).
+  on Linux unmutes (Findings for other packages, point 35).
   The rule's Linux form is proposed under Decisions to record ("The device rule on Linux",
   `wp10/device-rule-linux`), and the owner's yes or no to it closes this point but for
   `ShellHost`.
