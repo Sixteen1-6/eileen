@@ -1353,7 +1353,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `main`'s run 50933918287 at 9fad1925), with no shell, sound devices or speech models, and no test
   of `eileen run` holds a barge-in or a Claude job on any OS. Findings for other packages gains
   points 45 (`eileen-speech setup` finds no data folder off Windows, with a fix and a unit test for
-  WP4, for #649's refresh, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
+  WP4, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
   from a neutral crate, answering WP13's record, by an amendment of section 3.1), 47 (what of
   Linux's path form carries to macOS, for WP13's own form) and 48 (reading the zone again while
   Eileen runs, with Linux's signal, timedated's `Timezone` property, for the section 3.3.3 input
@@ -1882,8 +1882,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   `eileen-runtime::cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`).
   On Linux `tokio::signal::ctrl_c` hears `SIGINT` alone, so the `SIGTERM` a service manager
   stops a process with ends the run with no stop of its components, which WP10's amendment
-  `wp10/run-stops-on-sigterm` takes up; off Windows the data folder falls back to
-  `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`), which #649 gives
+  `wp10/run-stops-on-sigterm` takes up; off Windows the data folder fell back to
+  `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`) until #649 gave it
   LINUX.md's form. The wiring calls Windows' zone reader, and since #756 macOS's
   (`crates/eileen-cli/src/wiring.rs:144-170`), and gives Linux UTC, under a doc line that said
   `eileen-shell-linux` had no zone reader, untrue since #202, and since #756 says WP10 wires it
@@ -4090,8 +4090,8 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     nothing yet, since no Linux build of the speech process runs a model (point 28), but the day the
     speech process reads its models from the folder it needs the run's rule. The rule is written
     twice, since BUILD.md 3.1 gives `eileen-speech` no dependency on `eileen-runtime`
-    (`docs/BUILD.md:1347`). Asked of WP4, so that the two rules agree again: `data_folder` finds the
-    folder as the run does,
+    (its `eileen-speech` row). Asked of WP4, so that the two rules agree again: `data_folder` finds
+    the folder as the run does,
 
     ```rust
     /// Eileen's data folder (BUILD.md section 2.15), as `eileen run` finds it: `EILEEN_DATA_DIR`,
