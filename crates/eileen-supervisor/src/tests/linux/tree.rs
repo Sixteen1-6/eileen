@@ -8,6 +8,7 @@
 
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::process::ExitStatusExt as _;
+use std::process::ChildStdout;
 use std::sync::mpsc::sync_channel;
 
 use eileen_trace::{names, test_support};
@@ -37,14 +38,14 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
         }
         // A child whose own child has exited and is not reaped.
         "tree-unreaped" => {
-            let exited = plain(&helper("session", dir), Stdio::null());
+            let (exited, _) = plain(&helper("session", dir), Stdio::null());
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-            waitid(WaitId::Pid(pid(exited.id())), options).unwrap();
-            say_ready(&exited.id().to_string());
+            waitid(WaitId::Pid(pid(exited)), options).unwrap();
+            say_ready(&exited.to_string());
         }
         // A child with a process below it, in a session of its own, that keeps starting others.
         "tree-forks" => {
-            let _below = plain(&helper("tree-forks-below", dir), Stdio::inherit());
+            let (_below, _) = plain(&helper("tree-forks-below", dir), Stdio::inherit());
         }
         "tree-forks-below" => {
             rustix::process::setsid().unwrap();
@@ -55,14 +56,14 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
     lock_file(dir).lock().unwrap();
 }
 
-/// Starts `spec` with a plain spawn: its stdout is `out`, and its stderr this process's.
-fn plain(spec: &ChildSpec, out: Stdio) -> std::process::Child {
-    crate::child::base_command(spec)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap()
+/// Starts `spec` with a plain spawn, its stdout `out` and its stderr this process's, and answers
+/// its process id and its end of the pipe when `out` is one.
+#[expect(clippy::zombie_processes, reason = "the helper that starts it lives as long as it does")]
+fn plain(spec: &ChildSpec, out: Stdio) -> (u32, Option<ChildStdout>) {
+    let mut command = crate::child::base_command(spec);
+    command.stdin(Stdio::null()).stdout(out).stderr(Stdio::inherit());
+    let mut started = command.spawn().unwrap();
+    (started.id(), started.stdout.take())
 }
 
 /// A `mode` helper with `depth` processes below it, one under the other.
@@ -75,9 +76,8 @@ fn deep(mode: &str, depth: usize, dir: &Path) -> ChildSpec {
 fn chain(dir: &Path) -> String {
     let depth: usize = std::env::var(DEPTH_ENV).unwrap().parse().unwrap();
     let Some(rest) = depth.checked_sub(1) else { return String::new() };
-    let mut below = plain(&deep("tree-below", rest, dir), Stdio::piped());
-    let id = below.id();
-    let mut lines = BufReader::new(below.stdout.as_mut().unwrap()).lines();
+    let (id, out) = plain(&deep("tree-below", rest, dir), Stdio::piped());
+    let mut lines = BufReader::new(out.unwrap()).lines();
     loop {
         let line = lines.next().expect("the process below ended without ready").unwrap();
         if let Some(further) = line.trim_end().strip_prefix("ready") {
@@ -86,8 +86,8 @@ fn chain(dir: &Path) -> String {
     }
 }
 
-/// Starts processes that block from [`FORKERS`] threads at once, and says ready once each
-/// thread has started one.
+/// Starts processes that block from [`FORKERS`] threads at once, and says ready once the first
+/// few run.
 fn keep_forking(dir: &Path) {
     let (started, first) = sync_channel(FORKERS);
     let forkers: Vec<_> = (0..FORKERS)
@@ -95,7 +95,7 @@ fn keep_forking(dir: &Path) {
             let (dir, started) = (dir.to_path_buf(), started.clone());
             let forks = move || {
                 for _ in 0..FORKS_EACH {
-                    let _blocked = plain(&helper("block", &dir), Stdio::null());
+                    let (_blocked, _) = plain(&helper("block", &dir), Stdio::null());
                     let _full = started.try_send(());
                 }
             };
@@ -238,9 +238,12 @@ fn a_passed_bound_leaves_nothing_stopped() {
         let mut tree = Tree::default();
         tree.stop(cut.leader, cut.pidfd);
         let bound = Bound::new(KILL_LANDS);
-        while !tree.settle(&bound) {
-            tokio::task::yield_now().await;
-        }
+        let stops = async {
+            while !tree.settle(&bound) {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(KILL_LANDS, stops).await.expect("the child stops");
         tree.look_below(false, &bound);
         drop(tree);
         timeout(KILL_LANDS, cut.child.wait()).await.expect("the child is killed").unwrap();
@@ -268,8 +271,9 @@ fn what_runs_below_a_process_that_does_not_stop_is_ended() {
         });
     });
     let passed = captured.events_named(names::DEADLINE_PASSED);
-    assert_eq!(passed.len(), 1, "logged once: {passed:?}");
-    assert_eq!(passed[0].fields["call"], "child.tree", "as the walk's bound");
+    let logged =
+        passed.iter().find(|event| event.fields["deadline_ms"] == 100).expect("the bound passed");
+    assert_eq!(logged.fields["call"], "child.tree", "and the log says of what");
     drop(block);
 }
 

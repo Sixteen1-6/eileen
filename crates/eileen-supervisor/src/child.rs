@@ -18,9 +18,8 @@
 //! [`Child::start_kill`], and when [`Child::wait`] or [`Child::try_wait`] sees it exit, each
 //! time before it is reaped, so no reused pid is ever signalled. It is forked on the
 //! supervisor's own thread, which lives as long as the process, with `SIGKILL` as its
-//! parent-death signal, so a crash of Eileen kills every child. Their descendants are not
-//! reached: one that outlives its child in a crash, or leaves the group (`setsid`, `setpgid`),
-//! is for the cgroup scope of LINUX.md section 5, which this crate does not have yet. A Claude
+//! parent-death signal, so a crash of Eileen kills every child. Its descendants can leave the
+//! group: the next paragraph says which of them a kill reaches all the same. A Claude
 //! session runs ten nice steps below the thread that forks it, which its builds inherit. A nice
 //! value orders tasks only within one CPU cgroup, or, where the kernel's autogroup applies (it
 //! is on by default on Ubuntu, and only for tasks in the root CPU cgroup), within one session's
@@ -30,6 +29,15 @@
 //! [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
 //! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
 //! free for reuse once the group is empty, and what is left of the group runs on.
+//!
+//! On Linux a descendant leaves the group with `setsid` or `setpgid`, as each Bash command of
+//! the claude CLI does. So the drop and [`Child::start_kill`] of a child that still runs first
+//! stop and then kill everything below it, in whatever group (the `linux::tree` module). That
+//! holds the calling thread, often a runtime's: under a millisecond for a few processes, 50 ms
+//! when one of them does not stop, and about 100 ms at the very most. What is no longer below the
+//! child is not reached: what it leaves outside its group when it exits by itself or in a crash
+//! of Eileen, and a process whose own parent has exited (a double fork). Those are for the cgroup
+//! scope of LINUX.md section 5, which this crate does not have yet.
 //!
 //! Stdout carries the protocol; stderr carries logs, which [`spawn`] forwards into
 //! `child.stderr` events from the start, on every OS, so no caller can leave the pipe
@@ -220,7 +228,7 @@ pub(crate) fn base_command(spec: &ChildSpec) -> std::process::Command {
 ///
 /// Unless its spec asked for [`ChildSpec::raw_stderr`], its stderr is forwarded into tracing
 /// until the pipe closes: once the child and the rest of its job or process group have exited,
-/// or when the [`Child`] is dropped and kills them. On Linux a descendant that left the group
+/// or when the [`Child`] is dropped and kills them. On Linux a descendant the kill does not reach
 /// keeps the pipe, and so the forwarding, open until it exits. On Unix an async task reads the
 /// pipe; on Windows, where tokio would hold a blocking-pool thread on it, a named thread of its
 /// own does, so a quiet child holds no runtime thread on any OS.
@@ -364,8 +372,9 @@ fn wrap_platform(wrap: &mut CommandWrap, _class: ChildClass) {
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
 }
 
-/// Kills the whole group while the child is unreaped (tokio then kills and reaps the leader);
-/// after a reap there is nothing left to signal.
+/// Kills what runs below the child and the whole group while the child is unreaped (tokio then
+/// kills and reaps the leader), holding the thread as [`Child::start_kill`] does; after a reap
+/// there is nothing left to signal.
 #[cfg(target_os = "linux")]
 impl Drop for Child {
     fn drop(&mut self) {
@@ -441,6 +450,10 @@ impl Child {
     /// group); [`Self::wait`] reaps it. On Linux, once the child is reaped it does nothing:
     /// its group was killed before the reap. On other Unix systems, once a wait has seen the
     /// exit it does nothing either, and what is left of the group runs on.
+    ///
+    /// On Linux, while the child runs, everything below it in any group is stopped and killed
+    /// first, on the calling thread: under a millisecond for a few processes, about 100 ms at the
+    /// very most (see the module doc). Once the child has exited, only its group is left to kill.
     pub fn start_kill(&mut self) -> io::Result<()> {
         #[cfg(all(unix, not(target_os = "linux")))]
         if self.exited {
@@ -469,8 +482,9 @@ impl Child {
 
     /// Waits for the child (and, on Windows, every process in its job) to exit. On Linux it
     /// kills what is left of the child's process group once the child has exited, then reaps
-    /// it. The stderr task can still be logging the last lines: await the task
-    /// [`Self::forward_stderr`] hands over to know they are in.
+    /// it. What the child started outside the group and left behind runs on. The stderr task can
+    /// still be logging the last lines: await the task [`Self::forward_stderr`] hands over to
+    /// know they are in.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.inner.wait().await?;
         #[cfg(windows)]

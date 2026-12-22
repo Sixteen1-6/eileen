@@ -11,6 +11,11 @@
 //! nothing here signals anything: tokio's `id()` is `None` from then on, and `start_kill` does
 //! nothing.
 //!
+//! The group misses a descendant that left it, so `start_kill`, which a [`Child`](crate::Child)'s
+//! drop calls too, first ends everything below the leader through pidfds ([`tree`]). `wait` and
+//! `try_wait` cannot: they act once the leader has exited, and by then the kernel has given its
+//! children to another process, so nothing says any more that they were its own.
+//!
 //! A child spawned with a registry enters it with its session ([`enter`]): its own pid, and a
 //! second pidfd of it, through which a caller check tells an unreaped leader from a reaped one.
 

@@ -1,12 +1,12 @@
 //! Entry points for the fuzz targets of the Linux caller checks (BUILD.md section 4.7; decision
 //! D86 gives WP10 the Linux forms of [`crate::ipc`]): `linux_proc_stat` (`/proc/<pid>/stat`,
-//! whose second field the process names itself, into the parser [`crate::ipc::Peer`] reads
-//! the session and the start with, and the kill of a child's tree the state and the parent) and `linux_sock_diag` (the kernel's `sock_diag` answer into
-//! the parser behind [`crate::ipc::tcp_client_pid`]). The seed corpora under
-//! `fuzz/corpus/<target>/` replay through these functions as ordinary tests (`it::fuzz_corpus`).
-//! Each returns `Ok` for every input that keeps the invariants it guards and `Err` naming the
-//! broken one; it never panics. The test and the cargo-fuzz targets turn an `Err` into a
-//! failure.
+//! whose second field the process names itself, into the parser [`crate::ipc::Peer`] reads the
+//! session and the start with, and the kill of a child's tree the state and the parent) and
+//! `linux_sock_diag` (the kernel's `sock_diag` answer into the parser behind
+//! [`crate::ipc::tcp_client_pid`]). The seed corpora under `fuzz/corpus/<target>/` replay through
+//! these functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
+//! keeps the invariants it guards and `Err` naming the broken one; it never panics. The test and
+//! the cargo-fuzz targets turn an `Err` into a failure.
 //!
 //! The layout of a netlink answer is written here from `netlink(7)` and `sock_diag(7)`, apart
 //! from the parser's own constants, so a wrong offset there shows as a broken invariant. The
@@ -82,7 +82,7 @@ fn proc_stat_holds(parse: impl Fn(&[u8]) -> Option<Stat>, data: &[u8]) -> Result
     if parse(&kernel_line(data, &told)) == Some(told) {
         Ok(())
     } else {
-        Err("a process's name changed the fields its stat line gives")
+        Err("a stat line's fields are not those the kernel wrote, or its name changed them")
     }
 }
 
@@ -313,8 +313,23 @@ mod tests {
         );
         assert_eq!(
             proc_stat_holds(after_the_first_parenthesis, b"x) 1 2 3 4 5 6 7 8 9 (y"),
-            Err("a process's name changed the fields its stat line gives"),
+            Err("a stat line's fields are not those the kernel wrote, or its name changed them"),
             "and a name that holds `)` and numbers forges them"
+        );
+    }
+
+    #[test]
+    fn a_parser_that_takes_the_process_group_for_the_parent_breaks_linux_proc_stat() {
+        let group = |text: &[u8]| {
+            let read = super::stat::parse(text)?;
+            let close = text.iter().rposition(|&byte| byte == b')')?;
+            let rest = std::str::from_utf8(text.get(close + 1..)?).ok()?;
+            Some(Stat { parent: rest.split_ascii_whitespace().nth(2)?.parse().ok()?, ..read })
+        };
+        assert_eq!(
+            proc_stat_holds(group, STAT),
+            Err("a stat line's fields are not those the kernel wrote, or its name changed them"),
+            "the fields after the name are not where it counts them"
         );
     }
 

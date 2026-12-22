@@ -7,9 +7,9 @@
 //! children from `/proc/<pid>/task/<tid>/children` and stops those. A list can miss a child
 //! while others of it exit (`proc_tid_children(5)`), so the walk ends only once a look that
 //! began with every process stopped finds none that is new: by then nothing below the child can
-//! run or start. Then each is killed, the last found first, so every process below one is
-//! already dying when that one is killed: no parent sees its child die and acts on it, and no
-//! process group left without a parent is woken by the kernel.
+//! run or start. Then each is killed, the last found first. So no parent runs to see its child
+//! die and start another, and the kernel, which wakes a stopped process group that a parent's
+//! death orphans, wakes none that is not dying itself.
 //!
 //! A number read from a list can be another process's by the time it is used. So each process is
 //! held by a pidfd, opened before its `stat` is read, and is taken for a child only when that
@@ -169,7 +169,9 @@ impl Tree {
     }
 
     /// Stops and adds the children of each process that has stopped, and with `moving` those of
-    /// the others too, down to the last.
+    /// the others too, down to the last. The others wait their turn because one of them can be in
+    /// `vfork`, where it stops only once its child has started its program, which a child
+    /// stopped before that never does.
     pub(crate) fn look_below(&mut self, moving: bool, bound: &Bound) {
         let mut at = 0;
         while let Some(process) = self.found.get(at)
