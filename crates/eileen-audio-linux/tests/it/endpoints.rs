@@ -14,7 +14,7 @@ use eileen_audio_linux::{
 };
 use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
-use eileen_platform::{AudioEndpoints, Deadline, PlatformError, StreamCategory, ThreadTicket};
+use eileen_platform::{AudioEndpoints, Deadline, PlatformError, StreamCategory};
 use eileen_stdx::thread::spawn_named;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
@@ -132,7 +132,10 @@ impl Drop for OtherThread {
 }
 
 /// Registers the thread of kernel id `id`, as whoever was told an id does.
-fn register(endpoints: &LinuxAudioEndpoints, id: u64) -> Result<ThreadTicket, PlatformError> {
+fn register(
+    endpoints: &LinuxAudioEndpoints,
+    id: u64,
+) -> Result<eileen_platform::ThreadTicket, PlatformError> {
     endpoints.register_thread(ThreadId::of_this_process(id)?)
 }
 
