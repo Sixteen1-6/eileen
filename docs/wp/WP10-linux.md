@@ -1387,21 +1387,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/audio-endpoints-defaults` (feature, stacked on `wp10/audioserver-defaults`):
   `LinuxAudioEndpoints` serves `default_capture`, the audio server's default source, and
   `default_render_loopback`, the default sink's monitor, through `eileen-audioserver-linux`,
-  which it now takes, as its row in BUILD.md section 3.1 allows, with `eileen-contracts` for
-  `Personal`. Each answers the source's name as the id, its description, else its name, as the
-  friendly name, and its sample spec's rate and channels; a server with no such default answers
-  `NotFound`, no server `Unavailable`, and the category is not read. The endpoints keep one
-  connection, made on a call's first use at the socket `with_audio_server` names, else the
-  environment's, and again once a request hears it has ended, when the call asks once more; a
-  call's connect and requests share the settings' deadline. The client's sink and source
-  decoders keep the description, `None` for the null string or an empty one, whose place the
-  fuzz entry checks. Against a fake audio server on a Unix socket, written with the client's
-  codec, `eileen-audio-linux::it::endpoints` (seven tests), and the `AudioEndpoints` suite's two
+  which it now takes, as its row in BUILD.md section 3.1 allows, with `eileen-contracts`
+  for `Personal` and `eileen-stdx`, until now its tests' alone, for a call's clock. Each answers
+  the source's name as the id, its description, else its name, as the friendly name, and its
+  sample spec's rate and channels; a server with no such default, or a default sink with no
+  monitor, answers `NotFound`, no server `Unavailable`, and the category is not read. The
+  endpoints keep one connection, made on a call's first use at the socket `with_audio_server`
+  names, else the environment's, and again once a request finds it has ended (the client's new
+  `AudioServer::is_closed`), when the call asks once more; an `Io` the server answers with a
+  code, on a live connection, is the call's answer and keeps it. A call's connect and requests
+  share the settings' deadline, measured in real time. The client's sink and source decoders
+  keep the description, `None` for the null string or an empty one, whose place the fuzz
+  entry checks. Against a fake audio server on a Unix socket, written with the client's codec,
+  eleven new tests in `eileen-audio-linux::it::endpoints`, and the `AudioEndpoints` suite's two
   default-endpoint cases, kept on `LinuxAudioEndpoints` now, whose list cases stay unchecked;
-  `eileen-audioserver-linux::it::info`, one test more. It advances BUILD.md 6.12 acceptance 3
-  by the microphone and the far-end reference that the slice's capture and barge-in need, not yet
-  read from a real PipeWire, and acceptance 4 by one more field under the tenth target, not yet
-  fuzzed. The endpoint list and its watch come next.
+  `eileen-audioserver-linux::it::info`, two tests more. It advances BUILD.md 6.12 acceptance
+  3 by the microphone and the far-end reference that the slice's capture and barge-in need,
+  not yet read from a real PipeWire, and acceptance 4 by one more field under the tenth target,
+  not yet fuzzed. The endpoint list and its watch come next.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2763,7 +2766,7 @@ below).
     fake server, `eileen-audioserver-linux::it::info`, eleven tests),
     `wp10/audio-endpoints-defaults` (`LinuxAudioEndpoints`' default capture endpoint and its
     loopback, the default sink's monitor, against a fake server,
-    `eileen-audio-linux::it::endpoints`, seven tests, and two cases of the `AudioEndpoints`
+    eleven new tests in `eileen-audio-linux::it::endpoints`, and two cases of the `AudioEndpoints`
     suite),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
