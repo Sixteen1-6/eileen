@@ -14,9 +14,9 @@
 //!   lane (`EILEEN_SESSION_STEP`). The run takes the machine's owner's pipe,
 //!   `eileen-dispatch-owner`, as an installed Eileen does, so where another Eileen holds it the
 //!   run is refused at its start: the test says so, and skips, except in the lane, where it fails.
-//! - **The shell.** On `main` the run has no Linux shell. Once #457 composes it, the run has it
-//!   on the session bus whose address the test gives, and a follow-up checks the shell's
-//!   connection there, as `run`'s `on_bus` does.
+//! - **The shell.** The run has the Linux shell (`eileen-cli`'s `wiring`, #457), on the session
+//!   bus whose address the test gives. The test does not check the shell's connection there: a
+//!   follow-up does, as `run`'s `on_bus` does.
 
 use std::env::var_os;
 

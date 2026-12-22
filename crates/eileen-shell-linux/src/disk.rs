@@ -226,9 +226,14 @@ fn locate(root: &SysRoot, volume: &Volume) -> Result<Block, String> {
         return Ok(block);
     }
     let not_found = || "the data folder's block device was not found".to_owned();
-    let text = root.read("proc/self/mountinfo").map_err(|_| not_found())?;
+    let text = root.read_lossy("proc/self/mountinfo").map_err(|_| not_found())?;
     let mounts = parse_mountinfo(&text);
-    let mount = mount_of(&mounts, volume.at.get()).ok_or_else(not_found)?;
+    // The path is replaced as the table is, so its own mount point always matches and the mount
+    // above never answers in its place. A match that holds U+FFFD may be another folder's.
+    let at = volume.at.get().to_string_lossy();
+    let mount = mount_of(&mounts, Path::new(&*at))
+        .filter(|mount| !mount.point.contains(char::REPLACEMENT_CHARACTER))
+        .ok_or_else(not_found)?;
     if mount.source.starts_with("/dev/") {
         find_by_source(root, &mount.source).ok_or_else(not_found)
     } else {

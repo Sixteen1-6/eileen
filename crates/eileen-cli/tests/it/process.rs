@@ -104,7 +104,9 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
     let needs_its_own = "Eileen could not start: --data-dir: a stub needs a folder of its own";
     let cases =
         [(&same, needs_its_own), (&unset, needs_its_own), (&other, "its file cannot be read")];
-    let vars = [("EILEEN_DATA_DIR", &*usual), ("LOCALAPPDATA", &*root)];
+    // The variable that gives the data folder without `EILEEN_DATA_DIR` (BUILD.md 2.15).
+    let base = if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_DATA_HOME" };
+    let vars = [("EILEEN_DATA_DIR", &*usual), (base, &*root)];
     let stubs: [&[&str]; 2] = [
         &["--stub-harness", "not-there.ndjson"],
         &["--stub-speech", "not-there.txt", "--audio-source", "wav:not-there.wav"],
