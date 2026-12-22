@@ -120,17 +120,13 @@ pub(super) fn leader_of(peer: &Peer, leaders: &[Arc<Leader>]) -> Result<Option<u
     match place(&Linux, std::process::id(), peer.pid(), peer, leaders) {
         Place::In(leader) => Ok(Some(leader)),
         Place::Outside => Ok(None),
-        Place::Unknown => {
-            // A process that is gone is that, whatever the walk made of it.
-            peer.stat()?;
-            Err(IpcError::Os {
-                call: "/proc/<pid>/stat",
-                source: io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "whether the process is in one of Eileen's jobs cannot be shown",
-                ),
-            })
-        }
+        Place::Unknown => Err(IpcError::Os {
+            call: "/proc/<pid>/stat",
+            source: io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "whether the process is in one of Eileen's jobs cannot be shown",
+            ),
+        }),
     }
 }
 
