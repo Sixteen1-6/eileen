@@ -15,6 +15,7 @@ use std::process::id;
 
 use eileen_dbus_linux::session_bus;
 
+use super::on_bus;
 use super::runtime_dir::{Leftovers, run_user};
 
 #[path = "../../common/core_ports.rs"]
