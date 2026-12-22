@@ -1338,6 +1338,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
   `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
   acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
+- `wp10/record-cites-w27` (docs): the cites into BUILD.md that later amendments moved by 35 to
+  62 lines point at what their sentences say again, in points 29, 30 and 44 of Findings for
+  other packages and in the device rule's and the path classes' proposed records, and beside
+  each changed number stand its section and, in the sentences, a few of its words, so a reader
+  finds the line after the next amendment moves it too. `locate_env` is cited at its own lines in
+  `harness.rs`; the comparison with Windows and Still open name point 35 alone for unmute; the
+  four places that spell #624's fallback say `/run/user/<euid>`, as the `ipc` module's doc does;
+  and `wp10/recent-xbel-fuzz`'s line says it supersedes the owner's `wp10/fuzz-recent-xbel`,
+  two of whose seeds are a follow-up for the corpus. Acceptance 3's Passes names #729's three
+  `eileen-cli::it::run::e2e` tests, which hold the slice's fast path and one brain answer on
+  stand-ins in `logic-linux`. It advances none of BUILD.md 6.12's acceptance items; acceptance 3's
+  record gains what passes of the slice on stand-ins.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
