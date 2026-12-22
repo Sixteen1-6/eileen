@@ -139,8 +139,8 @@ pub enum Trouble {
     /// reported: the audio moving again says so. A device with no stream started may be
     /// suspended for idleness.
     Suspended,
-    /// A playback stream's audio began to play, its prebuffer full: after its play, and again
-    /// after each `Underflow`.
+    /// A playback stream's audio began to play, its prebuffer full: when it first plays, and
+    /// again when it plays after an `Underflow`.
     Started,
     /// A playback stream's sink played all it had: the callback filled too late, or the server
     /// asked too late. It plays again once the prebuffer refills, with `Started`.

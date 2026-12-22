@@ -23,7 +23,7 @@
 //! large as the target length the server answered (at most a second), and writes it after an
 //! audio frame's descriptor, so a request for more takes several frames. The server's packets are
 //! read into a buffer of 4 KiB, and a larger one is read past through it, as are audio frames,
-//! which no server sends a playback stream, so nothing the thread reads or fills allocates.
+//! which no server sends a playback stream, so neither a read of the socket nor a fill allocates.
 //!
 //! `STARTED` and `UNDERFLOW` go to the trouble callback ([`Trouble`]), and so do the playback
 //! twins of a record stream's events and the connection's end. Dropping the stream sends
