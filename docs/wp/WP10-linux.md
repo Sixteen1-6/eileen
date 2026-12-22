@@ -1350,6 +1350,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-cli::it::run::e2e` tests, which hold the slice's fast path and one brain answer on
   stand-ins in `logic-linux`. It advances none of BUILD.md 6.12's acceptance items; acceptance 3's
   record gains what passes of the slice on stand-ins.
+- `wp10/record-after-s1-ci` (docs): what the owner's #726 and #729 and WP13's start on macOS (#737,
+  #756 and the open #733) change for Linux. LINUX.md section 7's outline of S1-L says what of the
+  slice runs on Linux: #729's conversation over a recording, a capture file, scripted words and
+  `eileen-stub-harness` passes in `logic-linux` (`eileen-cli::it::run::e2e`, three tests, in
+  `main`'s run 50933918287 at 9fad1925), with no shell, sound devices or speech models, and no test
+  of `eileen run` holds a barge-in or a Claude job on any OS. Findings for other packages gains
+  points 45 (`eileen-speech setup` finds no data folder off Windows, with a fix and a unit test for
+  WP4, for #649's refresh, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
+  from a neutral crate, answering WP13's record, by an amendment of section 3.1), 47 (what of
+  Linux's path form carries to macOS, for WP13's own form) and 48 (reading the zone again while
+  Eileen runs, with Linux's signal, timedated's `Timezone` property, for the section 3.3.3 input
+  every OS needs). It builds nothing and advances none of BUILD.md 6.12's acceptance items; it
+  records how far acceptance 3's slice runs on Linux.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3777,6 +3790,131 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
     its session would change this point. Until then a cancel of a Linux worker leaves its commands
     running, and its commands pass the endpoints' check.
+
+For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's start on macOS
+(`wp10/record-after-s1-ci`):
+
+45. **`eileen-speech setup` finds no data folder off Windows** (WP4). `data_folder` reads
+    `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` (`crates/eileen-speech/src/setup.rs:98-102`),
+    and with neither, setup fails with `NoDataFolder` before it fetches anything (:51-52, :81),
+    asking for `EILEEN_DATA_DIR` set "to the one Eileen starts with". Linux sets neither, and
+    `eileen run` there takes `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen` (`data_dirs`,
+    `crates/eileen-runtime/src/cli/incident.rs:58-72`), which #649 (open) changes to
+    `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with `LOCALAPPDATA` read on Windows
+    alone. So a Linux user must find the run's folder and name it. That costs nothing yet, since no
+    Linux build of the speech process runs a model (point 28), but the day the speech process reads
+    its models from the folder it needs the run's rule. The rule is written twice, since BUILD.md
+    3.1 gives `eileen-speech` no dependency on `eileen-runtime` (`docs/BUILD.md:1347`). Asked of
+    WP4, in #649's refresh so that the two change together: `data_folder` finds the folder as the
+    run does,
+
+    ```rust
+    /// Eileen's data folder (BUILD.md section 2.15), as `eileen run` finds it: `EILEEN_DATA_DIR`,
+    /// else `%LOCALAPPDATA%\eileen` on Windows, else `$XDG_DATA_HOME/eileen` when that variable is an
+    /// absolute path, else `$HOME/.local/share/eileen` when `HOME` is one.
+    fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+        let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        if let Some(dir) = set("EILEEN_DATA_DIR") {
+            return Some(dir);
+        }
+        if cfg!(windows) {
+            return Some(set("LOCALAPPDATA")?.join("eileen"));
+        }
+        let absolute = |name| set(name).filter(|base| base.is_absolute());
+        let data = absolute("XDG_DATA_HOME").map(|data| data.join("eileen"));
+        data.or_else(|| Some(absolute("HOME")?.join(".local/share/eileen")))
+    }
+    ```
+
+    with a unit test beside the one at `setup/tests.rs:200-211`, whose second `assert_eq!` then
+    holds on Windows alone (`#[cfg(windows)]` above it):
+
+    ```rust
+    /// Off Windows, the folder `eileen run` takes (`cli::incident::data_dir` in `eileen-runtime`).
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_the_data_folder_is_the_runs() {
+        let with = |set: &'static [(&str, &str)]| {
+            data_folder(|name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| value.into()))
+        };
+        let share = Some(PathBuf::from("/home/sam/.local/share/eileen"));
+        assert_eq!(
+            with(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/sam")]),
+            Some("/data/eileen".into())
+        );
+        assert_eq!(with(&[("XDG_DATA_HOME", "data"), ("HOME", "/home/sam")]), share);
+        assert_eq!(with(&[("LOCALAPPDATA", "/local"), ("HOME", "/home/sam")]), share);
+        assert_eq!(with(&[("HOME", "home")]), None);
+    }
+    ```
+
+    Applied to `main` at 9fad1925 and then taken out again, the test failed on Linux without the
+    fix (`left: None`, `right: Some("/data/eileen")`) and passed with it, the existing test passing
+    too, and clippy passed on `eileen-speech`. Should the fix land before #649, it takes `main`'s
+    rule instead: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS, Linux included,
+    else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable taken when set
+    and not empty, with no absolute-path filter (`incident.rs:58-72`).
+46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
+    `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
+    Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
+    (`docs/wp/WP13-macos.md:99-103`). WP10 agrees, and the two files are ready to move: `tzif.rs`
+    imports only `super::rule::Rule` (`crates/eileen-shell-linux/src/zone/tzif.rs:17`), `rule.rs`
+    imports nothing, and neither names a Linux call or path. The byte API is `offsets_of`
+    (`crates/eileen-shell-linux/src/zone.rs:115`), which takes a file's bytes and a year and which
+    the `linux_tzif` fuzz target drives (`crates/eileen-shell-linux/src/fuzz_entry.rs:22`,
+    :133-135); only the open (`read_localtime`, under a `SysRoot`) is Linux's. Neither shell can use the other's module,
+    since each `-linux` and `-mac` crate builds empty off its OS, and both may depend on
+    `eileen-platform` and `eileen-stdx` (`docs/BUILD.md:1361-1362`). A home in either, both WP0's,
+    or in a crate of its own, takes an amendment of section 3.1. Asked of WP0 and WP13: which home;
+    WP10 then moves the two files with their unit tests, the fixtures of `tests/fixtures/zoneinfo/`
+    (Ubuntu 24.04's tzdata 2026c, fat and slim files) and the fuzz target with its corpus, in that
+    amendment's pull request. Until then WP10 keeps the byte API and its fixtures as they are.
+47. **What of Linux's path form carries to macOS** (WP13). #516 (open) gives `eileen-platform`
+    Linux's two rules of form as `PathForm::Linux` and leaves macOS on Windows' form
+    (`PathForm::NATIVE`, "macOS's is WP13's to propose"), and the proposed record "The runtime's
+    path classes on Linux" (Decisions to record) carries that form from placement to the class.
+    For WP13's proposal:
+    - It carries: the Unix root (`Root::Unix`, the record's choice 1), with `/` the only separator
+      and `\` a character of a name; the environment's names kept as spelled (choice 3), since
+      macOS's are case-sensitive too; and the walk's rules (choice 5; LINUX.md section 5), one
+      component at a time, each link's target read and checked before it is followed, and a mount
+      a user made refused. Its calls do not carry: `openat2` and `/proc/self/mountinfo` are
+      Linux's, and a Mac would walk with `openat`'s `O_NOFOLLOW` and read its mounts with `statfs`
+      [inferred].
+    - It does not carry:
+      - case: APFS ignores case by default, so choice 2's exact match in the strict classes would
+        ask about every path spelled in another case than the job folder, while ignoring case
+        would pass a second folder on a case-sensitive volume; choice 2 (d), a probe that asks
+        each volume (`pathconf`'s `_PC_CASE_SENSITIVE` [inferred]), fits macOS better;
+      - the refused spellings: in place of `/proc`, `/sys` and `/dev`, the names that reach a file
+        by something other than its path, `/.vol/<device>/<inode>`, by which #733 (open)
+        addresses its sockets, and `/dev/fd`, and the automounts that reach other hosts, `/net`
+        and `/Network` [inferred];
+      - second names: the system volume's firmlinks give each file under `/Users` a second name
+        under `/System/Volumes/Data` [inferred], as WSLg's `/mnt/wslg/distro` does on Linux
+        (LINUX.md section 5);
+      - the folders: `~/Library` holds much of what Linux keeps under the XDG folders, the
+        keychains and the browsers' profiles among them, so point 42's run-wide lists need a
+        layout of their own.
+    - So #516's `PathForm::Linux` keeps its name: macOS takes a form of its own rather than a
+      shared Unix one.
+48. **Reading the zone again while Eileen runs** (the owner, WP2, WP13; every OS). WP13's record
+    notes that every OS reads the zone once at start, so a laptop that lands in another zone speaks
+    the old one until Eileen restarts, and that the fix is one for every OS: the shell hears that
+    the zone changed, reads it again and sends the core a new `LocalTime`, a new input that needs
+    an amendment to BUILD.md section 3.3.3 (`docs/wp/WP13-macos.md:113-117`). Linux's half, for
+    that amendment: the signal is the `Timezone` property of timedated
+    (`org.freedesktop.timedate1`). timedated sends `PropertiesChanged` for it after each change of
+    zone it makes, whether `SetTimezone`, the call behind `timedatectl set-timezone`, came over
+    D-Bus or varlink (systemd's `src/timedate/timedated.c` at a6154956, :840-842, :878 and :918,
+    the property marked `EMITS_CHANGE` at :1493). timedated starts on demand and leaves when idle
+    (:1705-1710), so the shell listens without starting it, as the power facts' stream does
+    (`PowerChanges`, LINUX.md section 7), and reads `/etc/localtime` again when the signal comes.
+    A zone changed around timedated, the link rewritten by hand or the file behind it by a tzdata
+    upgrade, sends no signal [inferred], so the link itself is the second source, read again at
+    the moments the amendment chooses. Asked of the owner and WP2: the input and its section 3.3.3
+    text, with each OS's signal; WP10 then builds Linux's watch in `eileen-shell-linux`, tested
+    against a fake timedated on the private bus.
 
 ## Surprises
 
