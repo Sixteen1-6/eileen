@@ -56,6 +56,14 @@ const NULL: &str = "/org/a11y/atspi/null";
 /// The most characters of a name kept.
 const NAME_CHARS: usize = 1_000;
 
+/// The characters GTK 4 displays for each one a hidden field holds: the first of the first four
+/// that its font has, else `*`.
+const MASKS: [char; 5] = ['\u{25CF}', '\u{2022}', '\u{2731}', '\u{273A}', '*'];
+/// `ATSPI_TEXT_GRANULARITY_CHAR`: `GetStringAtOffset` gives one character.
+const CHARACTER: u32 = 0;
+/// `ATSPI_TEXT_GRANULARITY_LINE`: it gives the line, as it is displayed.
+const LINE: u32 = 3;
+
 /// What errors of the registry's listing name.
 const REGISTRY_CALL: &str = "accessibility registry";
 /// What errors of an object's reads name.
@@ -181,24 +189,98 @@ impl Atspi {
         self.list(parent, at_most, None).await.map(|listing| listing.refs)
     }
 
-    /// The text of `object`, at most `max_chars` characters of it, sanitized. It reads the
-    /// object's role first and refuses a password field before any `Text` call, as Windows
-    /// refuses an element whose `IsPassword` is set (BUILD.md section 2.6). An object without
+    /// The text of `object`, at most `max_chars` characters of it, sanitized. An object without
     /// `Text`, or whose app has gone, is [`DbusError::NotFound`].
+    ///
+    /// It refuses a password field, as Windows refuses an element whose `IsPassword` is set
+    /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
+    /// displays a mask, or nothing, for its text before `GetText`. An app that does not say what it
+    /// displays, or that displays a mask character GTK does not use, is known by its role alone.
+    ///
+    /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
+    /// answer a range that ends past their text with nothing. An app whose count is negative or
+    /// fails is asked for `max_chars`.
     pub async fn text(
         &self,
         object: &ObjectRef,
         max_chars: usize,
     ) -> Result<Untrusted<String>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let refused = DbusError::Refused { what: TEXT, reason: "a password field" };
         let accessible: AccessibleProxy<'_> =
             proxies::of(&self.conn, object).await.map_err(failed)?;
         if Role(accessible.get_role().await.map_err(failed)?) == Role::PASSWORD_TEXT {
-            return Err(DbusError::Refused { what: TEXT, reason: "a password field" });
+            return Err(refused);
         }
         let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
-        let end = i32::try_from(max_chars).unwrap_or(i32::MAX);
-        Ok(sanitize(&text.get_text(0, end).await.map_err(failed)?, max_chars))
+        let mut read = String::new();
+        // A text that shrinks after its count is read can answer with nothing: it is read once
+        // more, count and check included, as what it displays may have changed too.
+        for _ in 0..2 {
+            let count = text.character_count().await.ok();
+            let count = count.and_then(|count| usize::try_from(count).ok());
+            if count == Some(0) {
+                break;
+            }
+            if self.hides_text(object, count).await? {
+                return Err(refused);
+            }
+            let end = count.map_or(max_chars, |count| count.min(max_chars));
+            let end = i32::try_from(end).unwrap_or(i32::MAX);
+            read = text.get_text(0, end).await.map_err(failed)?;
+            if !read.is_empty() {
+                break;
+            }
+        }
+        Ok(sanitize(&read, max_chars))
+    }
+
+    /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
+    /// hides them.
+    ///
+    /// The role does not tell of every hidden field: GTK 4.14 gives `password text` to
+    /// `GtkPasswordEntry` alone, and `text` to libadwaita's password row and to an entry made
+    /// invisible. Its `GetText` and `GetCharacterAtOffset` answer from what such a field holds, and
+    /// its `GetStringAtOffset` from what it displays, so this compares the two at the first
+    /// character. The text is hidden when the field displays:
+    ///
+    /// - one of [`MASKS`] where it holds another character;
+    /// - one of them where it holds the same, and nothing else on that line, as a password can
+    ///   start with its mask. A visible text made only of one mask character counts as hidden too;
+    /// - nothing.
+    ///
+    /// An app that does not serve `GetStringAtOffset`, as Qt before 6.5, does not tell, and its
+    /// text does not count as hidden. Any other failure is the answer's.
+    ///
+    /// Three hidden fields are not seen here: one that displays a character of its app's own
+    /// choice, one that displays spaces, as GTK does for an `invisible-char` of 0, and one whose
+    /// first character GTK still displays because it was just typed, which GTK does only when
+    /// `gtk-entry-password-hint-timeout` is set (0 by default).
+    pub(crate) async fn hides_text(
+        &self,
+        object: &ObjectRef,
+        count: Option<usize>,
+    ) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let displayed = match text.get_string_at_offset(0, CHARACTER).await {
+            Ok((displayed, _, _)) => displayed,
+            // Whether the object has gone, or has no Text, is for the text's own read to say.
+            Err(error) if not_served(&error) => return Ok(false),
+            Err(error) => return Err(failed(error)),
+        };
+        let Some(first) = displayed.chars().next() else { return Ok(true) };
+        if !MASKS.contains(&first) {
+            return Ok(false);
+        }
+        let held = text.get_character_at_offset(0).await.map_err(failed)?;
+        if u32::try_from(held) != Ok(u32::from(first)) {
+            return Ok(true);
+        }
+        let (line, _, _) = text.get_string_at_offset(0, LINE).await.map_err(failed)?;
+        // A line of mask characters shorter than the text is the first of a visible one.
+        let shorter = count.is_some_and(|count| line.chars().count() < count);
+        Ok(line.chars().all(|displayed| displayed == first) && !shorter)
     }
 
     /// [`Self::children`], with `cut` set when `parent` has more children than were read, or an
@@ -257,6 +339,17 @@ fn references(children: &[Reference]) -> Vec<ObjectRef> {
 /// defines, as this one, as `Error::FDO`.
 fn unknown_method(error: &zbus::Error) -> bool {
     matches!(error, zbus::Error::FDO(fdo) if matches!(**fdo, zbus::fdo::Error::UnknownMethod(_)))
+}
+
+/// Whether `error` says that the app does not serve the method: its object lacks it, or the app
+/// cannot tell the method from the object or the interface. A Qt app answers `UnknownObject`, since
+/// its adaptor serves its objects as virtual ones.
+fn not_served(error: &zbus::Error) -> bool {
+    use zbus::fdo::Error::{NotSupported, UnknownInterface, UnknownMethod, UnknownObject};
+    matches!(error, zbus::Error::FDO(fdo) if matches!(
+        **fdo,
+        UnknownMethod(_) | UnknownObject(_) | UnknownInterface(_) | NotSupported(_)
+    ))
 }
 
 /// What a failed call at an app's object means, as [`DbusError::from_app`] says, which keeps no

@@ -668,7 +668,7 @@ async fn password_text_is_refused_without_asking_for_it() {
 }
 
 #[tokio::test]
-async fn hidden_text_is_refused_without_asking_for_it() {
+async fn hidden_text_is_refused() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
     let atspi = Atspi::new(&a11y.connect().await);
@@ -683,6 +683,14 @@ async fn hidden_text_is_refused_without_asking_for_it() {
         );
         assert_eq!(*hidden.text_reads.lock().unwrap(), [], "its text is never asked for");
     }
+    // GTK can display the character just typed for a moment.
+    let typing = app.add("/typing", field_showing("hunter2", "******2")).await;
+    assert_eq!(
+        atspi.text(&app.object("/typing"), 100).await,
+        Err(refused()),
+        "a field that displays a mask and its last character"
+    );
+    assert_eq!(*typing.text_reads.lock().unwrap(), [], "its text is never asked for");
 }
 
 #[tokio::test]
