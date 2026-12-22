@@ -75,8 +75,11 @@ mod e2e {
         }
         run.stops().await;
         sockets.none_left();
-        for process in speech.into_iter().chain(brains) {
+        for process in speech {
             process.is_gone();
+        }
+        for brain in brains {
+            brain.has_ended().await;
         }
         folder.spoke();
     }

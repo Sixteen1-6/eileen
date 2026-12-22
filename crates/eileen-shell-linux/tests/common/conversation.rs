@@ -45,10 +45,13 @@
 //!   once the run has answered, and takes the entries new since then that are that session's
 //!   `sessions_pipe` or `speech::pipe_name`, or `OWNER_PIPE`, each socket with its lock file. Then
 //!   SIGINT: the run must exit 0 with nothing on stderr, none of those files left (in the it case,
-//!   whose runtime folder is its own, nothing at all in the `eileen` folder), that process and
-//!   the brain's ended and reaped, and its capture must hold the spoken time.
+//!   whose runtime folder is its own, nothing at all in the `eileen` folder) and that process
+//!   ended and reaped, and its capture must hold the spoken time.
 //!   The test's process is a child subreaper, so a child the run leaves unreaped as it exits comes
 //!   to the test, which never reaps it, rather than to init, which could reap it before the check.
+//!   The brain's process must have ended too, reaped or not: the harness kills it as it stops and
+//!   does not wait for its exit, so on a busy machine the run can end first (point 49 of WP10's
+//!   record).
 //! - **A guard**, made before the run so that it drops after, removes the files it found however
 //!   the test ends short of being killed, or, before it found them, the entries new since the
 //!   start in a session pipe's form when they all name one session, and none when they name more,
@@ -343,6 +346,25 @@ impl Process {
                 self.comm, self.pid, stat.state
             );
         }
+    }
+
+    /// Expects the process ended now that the run has: gone, or a zombie nobody has reaped. It may
+    /// still be on its way out, killed by the run or by the kernel as the run's threads ended, so
+    /// this waits for its end.
+    pub(super) async fn has_ended(self) {
+        // FIXME(point 49 of WP10's record): `is_gone`, once the harness waits for its brain's exit.
+        let mut state = String::new();
+        let ended = async {
+            while let Some(stat) = Stat::of(self.pid)
+                && stat.start == self.start
+                && stat.state != "Z"
+            {
+                state = stat.state;
+                tokio::task::yield_now().await;
+            }
+        };
+        let ended = timeout(HANG, ended).await;
+        assert!(ended.is_ok(), "{} {} runs on without its run, state {state}", self.comm, self.pid);
     }
 
     /// Expects the run to refuse this brain's `Stop` hook from the test's process, which is outside

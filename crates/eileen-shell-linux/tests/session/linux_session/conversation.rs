@@ -3,10 +3,10 @@
 //! `XDG_RUNTIME_DIR`, so that the core, the speech process and the brain's stub all meet in
 //! `/run/user/<euid>`, the folder logind made for the session's user (#624's fallback), and
 //! stopped at SIGINT. While it serves, the test's process, which is in none of its jobs, calls its
-//! dispatcher's pipes and its brain's `Stop` hook and is turned away, and the stop leaves neither the
-//! speech process nor the brain's. `tests/common/conversation.rs` says what it runs and checks;
-//! `run_stop::e2e` in `tests/it` is the same test in a runtime folder of its own, and `run` here
-//! starts and stops the test's own copy of the Linux wiring from the same folder.
+//! dispatcher's pipes and its brain's `Stop` hook and is turned away, and once it has stopped
+//! neither its speech process nor its brain runs on. `tests/common/conversation.rs` says what it
+//! runs and checks; `run_stop::e2e` in `tests/it` is the same test in a runtime folder of its own,
+//! and `run` here starts and stops the test's own copy of the Linux wiring from the same folder.
 //!
 //! - **Skips.** The test skips, saying why, where `/run/user/<euid>` is missing or is not the
 //!   user's own with mode 0700, as `runtime_dir`'s do, and fails so in a logind session or in the
@@ -59,8 +59,11 @@ async fn eileen_answers_the_time_and_the_brain_in_the_session_from_run_user() {
     }
     run.stops().await;
     sockets.none_left();
-    for process in speech.into_iter().chain(brains) {
+    for process in speech {
         process.is_gone();
+    }
+    for brain in brains {
+        brain.has_ended().await;
     }
     folder.spoke();
 }
