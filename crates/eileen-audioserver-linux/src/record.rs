@@ -4,23 +4,28 @@
 //!
 //! [`RecordStream::open`] starts the thread, `eileen-record`, and shakes hands as
 //! [`AudioServer`](crate::AudioServer) does, with the same [`Worker`] and [`handshake`]. It then
-//! sends `CREATE_RECORD_STREAM` as libpulse's `create_stream` writes it for the version the
-//! server speaks (`pulse/stream.c`, 17.0) and `command_create_record_stream` reads it
+//! sends `CREATE_RECORD_STREAM` as libpulse's `create_stream` writes it for the version the server
+//! speaks (`pulse/stream.c`, 17.0) and `command_create_record_stream` reads it
 //! (`pulsecore/protocol-native.c`; `do_create_record_stream` in `pipewire-pulse` 1.4.0): float32le
 //! at the spec's rate and channels, no format list, the server's own maximum buffer, a fragment of
-//! 10 ms, no flags, and corked. The source starts for it only when [`RecordStream::start`]
-//! uncorks it, as `eileen-audio`'s device thread opens a stream before it plays it, so a mute in
-//! between leaves the microphone unstarted. A reply with another sample spec is refused, since
-//! the frames are read as the one asked for.
+//! 10 ms, and corked. Its one flag, early requests (from version 14), has `PulseAudio` ask the
+//! source for a latency of the fragment (`fix_record_buffer_attr_pre`) and keep the fragment when
+//! the stream moves, so audio comes every 10 ms rather than a source's buffer at a time;
+//! `pipewire-pulse` sets that latency from the fragment anyway (`fix_record_buffer_attr`). The
+//! source starts for it only when [`RecordStream::start`] uncorks it, as `eileen-audio`'s device
+//! thread opens a stream before it plays it, so a mute in between leaves the microphone unstarted.
+//! A reply with another sample spec is refused, since the frames are read as the one asked for.
 //!
 //! The open stream's thread reads the socket as the stream's own. A frame on its channel is read
 //! into a buffer allocated at the open, as large as the fragment the server answered (at most a
-//! second), decoded into a second one, and handed to the callback, so nothing on the way
-//! allocates. Neither server sends a larger frame: `PulseAudio` cuts each chunk at the fragment
+//! second), decoded into a second one, and handed to the callback. Any other packet is read into a
+//! third, of 4 KiB, and another channel's frame, or a packet larger than that (no reply or event
+//! the stream takes is), is read past through it undecoded, so nothing the thread reads allocates.
+//! Neither server sends a larger audio frame than the fragment: `PulseAudio` cuts each chunk at it
 //! (`native_connection_send_memblock`), and so does `pipewire-pulse` (`do_process_done`), each in
 //! whole sample frames. A frame over that cap, or one of a partial sample frame, ends the stream,
-//! as one over the codec's cap ends a connection. Another channel's frames are dropped. The
-//! server's events for the stream go to the trouble callback ([`Trouble`]), and so does the end.
+//! as one over the codec's cap ends a connection. The server's events for the stream go to the
+//! trouble callback ([`Trouble`]), and so does the end.
 //!
 //! Dropping the stream sends `DELETE_RECORD_STREAM` and waits for its reply for at most
 //! [`STOP_WITHIN`], then stops the thread, which closes the connection. So a mute ends the capture
@@ -70,6 +75,9 @@ const STEREO: [u8; 2] = [1, 2];
 const NORMAL: u32 = 0x1_0000;
 /// A flag the stream does not set.
 const NO: Value = Value::Bool(false);
+/// The most of a packet the thread reads, and the piece it reads past the rest in: well over
+/// the largest reply or event it takes, a move's, whose source name `PulseAudio` caps at 128.
+const PACKET: usize = 4096;
 
 /// A record stream's rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,10 +296,12 @@ fn request(spec: &RecordSpec, version: u32) -> Vec<Value> {
     ];
     // Version 12's seven flags: no remapping or remixing, nothing fixed, free to move, one rate.
     values.extend([NO; 7]);
-    // Version 13's: no peaks, no latency adjusting, the properties, no sink input to follow.
+    // Version 13's: no peaks, no latency set from the source's (a move would change the
+    // fragment), the properties, and no sink input to follow.
     values.extend([NO, NO, Value::Proplist(properties), Value::U32(NO_INDEX)]);
     if version >= 14 {
-        values.push(NO);
+        // Early requests: the source's latency is the fragment (the module's doc).
+        values.push(Value::Bool(true));
     }
     if version >= 15 {
         values.extend([NO; 2]);
@@ -328,22 +338,32 @@ pub(crate) fn created(reply: &mut Reader<'_>) -> Result<Created, TagError> {
     Ok(Created { channel, fragsize, sample_spec })
 }
 
-/// The channel and trouble of a record stream's event, the command `command` with `body`, as
+/// The channel and troubles of a record stream's event, the command `command` with `body`, as
 /// both servers write them (`PulseAudio`'s `record_stream_send_killed`, `source_output_moving_cb`
-/// and `source_output_suspend_cb`): `None` for any other command, and for a resume.
+/// and `source_output_suspend_cb`): `None` for any other command, and for a resume. A move to a
+/// suspended source is a move and a suspension, since no suspension is sent for it.
 pub(crate) fn event(
     command: u32,
     body: &mut Reader<'_>,
-) -> Result<Option<(u32, Trouble)>, TagError> {
-    let trouble = match command {
-        packet::RECORD_STREAM_KILLED => Trouble::Killed,
-        packet::RECORD_STREAM_MOVED => Trouble::Moved,
-        packet::RECORD_STREAM_SUSPENDED => Trouble::Suspended,
-        _ => return Ok(None),
-    };
+) -> Result<Option<(u32, &'static [Trouble])>, TagError> {
+    if ![packet::RECORD_STREAM_KILLED, packet::RECORD_STREAM_MOVED, packet::RECORD_STREAM_SUSPENDED]
+        .contains(&command)
+    {
+        return Ok(None);
+    }
     let channel = body.u32()?;
-    let resumed = command == packet::RECORD_STREAM_SUSPENDED && !body.boolean()?;
-    Ok((!resumed).then_some((channel, trouble)))
+    let troubles: &[Trouble] = match command {
+        packet::RECORD_STREAM_KILLED => &[Trouble::Killed],
+        packet::RECORD_STREAM_SUSPENDED if body.boolean()? => &[Trouble::Suspended],
+        packet::RECORD_STREAM_SUSPENDED => return Ok(None),
+        _ => {
+            // The new source's index and name, then whether it is suspended.
+            body.u32()?;
+            body.string()?;
+            if body.boolean()? { &[Trouble::Moved, Trouble::Suspended] } else { &[Trouble::Moved] }
+        }
+    };
+    Ok(Some((channel, troubles)))
 }
 
 /// Decodes float32le `bytes` into the front of `samples`, one for each four bytes, as far as
@@ -357,11 +377,13 @@ pub(crate) fn decode<'s>(bytes: &[u8], samples: &'s mut [f32]) -> &'s [f32] {
     samples.get(..count).unwrap_or_default()
 }
 
-/// A running stream's two buffers, allocated at the open: a frame's bytes and their samples.
+/// A running stream's buffers, allocated at the open: an audio frame's bytes and their samples,
+/// and any other frame's or packet's bytes.
 struct Buffers {
     frame: usize,
     bytes: Vec<u8>,
     samples: Vec<f32>,
+    packet: Vec<u8>,
 }
 
 impl Buffers {
@@ -371,7 +393,7 @@ impl Buffers {
         let second = frame * usize::try_from(spec.rate).unwrap_or(usize::MAX).max(1);
         let fragment = usize::try_from(fragsize).unwrap_or(usize::MAX).clamp(frame, second);
         let cap = fragment - fragment % frame;
-        Self { frame, bytes: vec![0; cap], samples: vec![0.0; cap / 4] }
+        Self { frame, bytes: vec![0; cap], samples: vec![0.0; cap / 4], packet: vec![0; PACKET] }
     }
 
     /// Where a frame of `length` bytes is read: `None` for one over the cap or of a partial
@@ -464,24 +486,34 @@ async fn receive<A: FnMut(&[f32]), T: FnMut(Trouble)>(
                 }
                 (callbacks.on_audio)(buffers.samples(length));
             }
-            Frame::Audio { length, .. } => {
-                let mut rest = (&mut *reading).take(u64::from(length));
-                let skipped = tokio::io::copy(&mut rest, &mut tokio::io::sink()).await;
-                if !skipped.is_ok_and(|skipped| skipped == u64::from(length)) {
+            Frame::Packet { .. } if length <= PACKET => {
+                let Some(payload) = buffers.packet.get_mut(..length) else { return ended };
+                if reading.read_exact(payload).await.is_err() {
                     return ended;
+                }
+                if let Some(end) = answer(payload, channel, unanswered, callbacks) {
+                    return end;
                 }
             }
-            Frame::Packet { .. } => {
-                let mut payload = vec![0; length];
-                if reading.read_exact(&mut payload).await.is_err() {
+            Frame::Audio { .. } | Frame::Packet { .. } => {
+                if !skip(reading, length, &mut buffers.packet).await {
                     return ended;
-                }
-                if let Some(end) = answer(&payload, channel, unanswered, callbacks) {
-                    return end;
                 }
             }
         }
     }
+}
+
+/// Reads `length` bytes past, through `piece` a piece at a time; whether they all came.
+async fn skip(reading: &mut (impl AsyncRead + Unpin), mut length: usize, piece: &mut [u8]) -> bool {
+    while length > 0 {
+        let Some(place) = piece.get_mut(..length.min(PACKET)) else { return false };
+        if reading.read_exact(place).await.is_err() {
+            return false;
+        }
+        length -= place.len();
+    }
+    true
 }
 
 /// What the packet `payload` means for the stream on `channel`: the reply a start or the delete
@@ -502,9 +534,11 @@ fn answer<A, T: FnMut(Trouble)>(
         return None;
     }
     match event(message.command, &mut message.body) {
-        Ok(Some((of, Trouble::Killed))) if of == channel => Some(End::Trouble(Trouble::Killed)),
-        Ok(Some((of, trouble))) if of == channel => {
-            (callbacks.on_trouble)(trouble);
+        Ok(Some((of, &[Trouble::Killed]))) if of == channel => Some(End::Trouble(Trouble::Killed)),
+        Ok(Some((of, troubles))) if of == channel => {
+            for trouble in troubles {
+                (callbacks.on_trouble)(*trouble);
+            }
             None
         }
         Ok(Some(_) | None) | Err(_) => None,

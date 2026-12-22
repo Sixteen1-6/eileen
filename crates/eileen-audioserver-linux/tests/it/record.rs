@@ -4,12 +4,12 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
-use eileen_audioserver_linux::packet::{CORK_RECORD_STREAM, CREATE_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{self, CORK_RECORD_STREAM, CREATE_RECORD_STREAM, NO_TAG};
 use eileen_audioserver_linux::packet::{DELETE_RECORD_STREAM, RECORD_STREAM_KILLED};
 use eileen_audioserver_linux::packet::{RECORD_STREAM_MOVED, RECORD_STREAM_SUSPENDED};
-use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
+use eileen_audioserver_linux::tagstruct::{SampleSpec, Value, Writer};
 use eileen_audioserver_linux::{
-    AudioServerError, Channels, Rate, RecordSpec, RecordStream, Trouble,
+    AudioServerError, Channels, Rate, RecordSpec, RecordStream, STOP_WITHIN, Trouble,
 };
 use eileen_platform::Deadline;
 use eileen_stdx::clock::{self, Clock};
@@ -107,6 +107,17 @@ fn bits(samples: &[f32]) -> Vec<u32> {
     samples.iter().map(|sample| sample.to_bits()).collect()
 }
 
+/// `RECORD_STREAM_MOVED`'s values for the stream on `channel`, moved to a source that is
+/// `suspended` or not, as `PulseAudio` 17.0 writes them at version 35.
+fn moved(channel: u32, suspended: bool) -> Vec<Value> {
+    let source = Value::String(Some("alsa_input.usb-mic".to_owned()));
+    let after = [Value::U32(4 * 1024 * 1024), Value::U32(FRAGMENT), Value::Usec(10_000)];
+    [Value::U32(channel), Value::U32(9), source, Value::Bool(suspended)]
+        .into_iter()
+        .chain(after)
+        .collect()
+}
+
 /// The kernel id of the calling thread, from `/proc/thread-self`, which links to its task.
 fn kernel_thread_id() -> u64 {
     let task = std::fs::read_link("/proc/thread-self").unwrap();
@@ -148,14 +159,14 @@ fn frames_of_another_stream_are_dropped() {
         open_and_start(client, FRAGMENT);
         client.audio(OTHER, &bytes(&[9.0; 3]));
         client.audio(CHANNEL, &bytes(&ours));
-        client.audio(OTHER, &bytes(&[9.0; 200]));
+        client.audio(OTHER, &bytes(&[9.0; 2000]));
         client.audio(CHANNEL, &bytes(&again));
         deleted_then_hung_up(client)
     });
     let (stream, heard) = open(&server, MICROPHONE);
     stream.start(DEADLINE).unwrap();
     assert_eq!(heard.buffer(), bits(&ours), "the stream's own frame");
-    assert_eq!(heard.buffer(), bits(&again), "and the next of its own, past one over its cap");
+    assert_eq!(heard.buffer(), bits(&again), "and the next, past one over its cap and 4 KiB");
     drop(stream);
     assert!(server.finish(), "deleted, then closed");
     assert_eq!(heard.audio.try_iter().count(), 0, "nothing of the other stream's");
@@ -187,6 +198,8 @@ fn an_opened_stream_sends_nothing_until_started() {
         ],
         "float32le mono, the default source, the server's own maximum, corked, 10 ms"
     );
+    assert_eq!(create[15], Value::Bool(false), "the latency not set from the source's");
+    assert_eq!(create[18], Value::Bool(true), "but early requests: the source's is the fragment");
     let Value::Proplist(properties) = &create[16] else { panic!("the properties: {create:?}") };
     assert_eq!(properties.text("media.name"), Some("Recording"), "the stream's name");
     assert_eq!(properties.text("media.role"), None, "and no role to duck for");
@@ -220,20 +233,14 @@ fn a_dropped_stream_is_deleted_before_its_connection_closes() {
 fn a_killed_moved_or_suspended_stream_says_so() {
     let server = FakeServer::start(|client| {
         open_and_start(client, FRAGMENT);
-        let source = |name: &str| Value::String(Some(name.to_owned()));
-        let moved = [Value::U32(9), source("alsa_input.usb-mic"), Value::Bool(false)];
-        let after = [Value::U32(4 * 1024 * 1024), Value::U32(FRAGMENT), Value::Usec(10_000)];
-        for channel in [OTHER, CHANNEL] {
-            let event: Vec<Value> = [Value::U32(channel)]
-                .into_iter()
-                .chain(moved.clone())
-                .chain(after.clone())
-                .collect();
-            client.event(RECORD_STREAM_MOVED, &event);
-        }
+        client.event(RECORD_STREAM_MOVED, &moved(OTHER, false));
+        client.event(RECORD_STREAM_MOVED, &moved(CHANNEL, false));
         client.event(RECORD_STREAM_SUSPENDED, &[Value::U32(OTHER), Value::Bool(true)]);
         client.event(RECORD_STREAM_SUSPENDED, &[Value::U32(CHANNEL), Value::Bool(true)]);
         client.event(RECORD_STREAM_SUSPENDED, &[Value::U32(CHANNEL), Value::Bool(false)]);
+        // Moved to a source suspended already, for which no suspension comes.
+        client.event(RECORD_STREAM_MOVED, &moved(OTHER, true));
+        client.event(RECORD_STREAM_MOVED, &moved(CHANNEL, true));
         client.event(RECORD_STREAM_KILLED, &[Value::U32(OTHER)]);
         client.event(RECORD_STREAM_KILLED, &[Value::U32(CHANNEL)]);
         // Killed, the stream is gone on the server: nothing is deleted.
@@ -244,11 +251,57 @@ fn a_killed_moved_or_suspended_stream_says_so() {
     let troubles = heard.troubles_to_the_end();
     assert_eq!(
         troubles,
-        [Trouble::Moved, Trouble::Suspended, Trouble::Killed],
-        "its own events alone, a resume not reported, and nothing after the kill"
+        [Trouble::Moved, Trouble::Suspended, Trouble::Moved, Trouble::Suspended, Trouble::Killed],
+        "its own events alone, a resume not reported, a move to a suspended source a suspension \
+         too, and nothing after the kill"
     );
     drop(stream);
     assert!(server.finish().is_none(), "the connection closed with nothing more sent");
+}
+
+#[test]
+fn a_packet_over_4_kib_is_read_past_undecoded() {
+    let server = FakeServer::start(|client| {
+        open_and_start(client, FRAGMENT);
+        // A move of the stream's own, padded past what the thread reads of a packet.
+        let mut padded = Writer::new();
+        padded.put(&Value::U32(RECORD_STREAM_MOVED)).put(&Value::U32(NO_TAG));
+        for value in moved(CHANNEL, false) {
+            padded.put(&value);
+        }
+        let mut payload = padded.into_bytes();
+        payload.resize(4097, 0);
+        client.send(&packet::frame(&payload).unwrap());
+        client.audio(CHANNEL, &bytes(&[0.5]));
+        client.event(RECORD_STREAM_KILLED, &[Value::U32(CHANNEL)]);
+        client.read_or_end()
+    });
+    let (stream, heard) = open(&server, MICROPHONE);
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.buffer(), bits(&[0.5]), "the frame after it");
+    assert_eq!(heard.troubles_to_the_end(), [Trouble::Killed], "and no move read from it");
+    drop(stream);
+    assert!(server.finish().is_none(), "the connection closed with nothing more sent");
+}
+
+#[test]
+fn a_drop_waits_at_most_stop_within_for_an_unanswered_delete() {
+    let server = FakeServer::start(|client| {
+        open_and_start(client, FRAGMENT);
+        // The delete is read and never answered.
+        let (command, _, _) = client.read();
+        (command, client.hung_up())
+    });
+    let (stream, _heard) = open(&server, MICROPHONE);
+    stream.start(DEADLINE).unwrap();
+    let started = clock::system().mono().0;
+    drop(stream);
+    let waited = Duration::from_nanos(clock::system().mono().0 - started);
+    assert!(
+        waited >= STOP_WITHIN && waited < STOP_WITHIN * 20,
+        "the drop waited for the reply, but no longer than its bound: {waited:?}"
+    );
+    assert_eq!(server.finish(), (DELETE_RECORD_STREAM, true), "deleted, then closed unanswered");
 }
 
 #[test]

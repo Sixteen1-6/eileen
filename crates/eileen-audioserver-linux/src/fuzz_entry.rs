@@ -144,9 +144,11 @@ fn record_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
     {
         return Err("a record stream's creation takes a field from another place");
     }
-    if let Ok(Some((channel, _trouble))) = record::event(command, &mut body.clone())
+    if let Ok(Some((channel, troubles))) = record::event(command, &mut body.clone())
         && (at(0) != Some(Value::U32(channel))
-            || (command == packet::RECORD_STREAM_SUSPENDED && at(1) != Some(Value::Bool(true))))
+            || (command == packet::RECORD_STREAM_SUSPENDED && at(1) != Some(Value::Bool(true)))
+            || (command == packet::RECORD_STREAM_MOVED
+                && at(3) != Some(Value::Bool(troubles.contains(&record::Trouble::Suspended)))))
     {
         return Err("a record stream's event takes a field from another place");
     }
