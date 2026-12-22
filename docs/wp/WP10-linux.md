@@ -5958,9 +5958,9 @@ Not yet verified:
 - The default devices' streams on a real desktop (`wp10/audio-linux-streams`): what an open
   loopback hears once the default sink changes, and once its sink goes, on `pipewire-pulse` and on
   PulseAudio (Surprises has what PulseAudio's sources say; on this machine it would take a change
-  of the user's own default, or a recording of their microphone); and what `pipewire-pulse` answers a microphone's open with no
-  source there, since it replies to a creation only once the stream is linked
-  (`reply_create_stream` in `module-protocol-pulse/pulse-server.c`, 1.4.0), so perhaps the
+  of the user's own default, or a recording of their microphone); and what `pipewire-pulse` answers
+  a microphone's open with no source there, since it replies to a creation only once the stream is
+  linked (`reply_create_stream` in `module-protocol-pulse/pulse-server.c`, 1.4.0), so perhaps the
   deadline, where PulseAudio answers that there is none.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
