@@ -231,6 +231,66 @@ fn a_list_whose_folders_are_not_made_yet_is_watched_from_the_nearest_folder_abov
     assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "the first list GTK writes");
 }
 
+/// Writes a list that is not a bookmark file, one cut inside an element, in `home`, and shows
+/// that it cannot be read.
+fn break_the_list(home: &Home) {
+    let whole = xbel(&[("/home/sam/Documents/old.txt", "2026-12-01T10:00:00Z")]);
+    let cut = whole.split("</info>").next().unwrap();
+    fs::write(home.share().join("recently-used.xbel"), cut).unwrap();
+    assert!(home.recent().recent(1).is_err(), "a list cut short is not a bookmark file");
+}
+
+#[test]
+fn a_list_that_cannot_be_read_as_the_watch_starts_is_known_once_it_can_be() {
+    let home = Home::new();
+    let share = home.share();
+    break_the_list(&home);
+    let (_watch, reports) = home.watch();
+    let old = [
+        ("/home/sam/Documents/old.txt", "2026-12-01T10:00:00Z"),
+        ("/home/sam/Documents/older.txt", "2026-11-30T10:00:00Z"),
+    ];
+    replace(&share, &old);
+    // Until that list is read, the next one would be the first the watch can read.
+    until_the_watch_waits_for_events();
+    replace(&share, &[old[0], old[1], ("/home/sam/Documents/new.txt", "2026-12-02T10:00:00Z")]);
+    assert_eq!(
+        next(&reports),
+        "/home/sam/Documents/new.txt",
+        "the file added since, not the two the first list that could be read held"
+    );
+}
+
+#[test]
+fn an_empty_list_after_one_that_cannot_be_read_reports_the_first_file_added_to_it() {
+    let home = Home::new();
+    let share = home.share();
+    break_the_list(&home);
+    let (_watch, reports) = home.watch();
+    replace(&share, &[]);
+    until_the_watch_waits_for_events();
+    replace(&share, &[("/home/sam/Documents/first.txt", "2026-12-01T10:00:00Z")]);
+    assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "the list was known to be empty");
+}
+
+#[test]
+fn a_list_missing_as_the_watch_starts_reports_its_first_file() {
+    let home = Home::new();
+    let (_watch, reports) = home.watch();
+    replace(&home.share(), &[("/home/sam/Documents/first.txt", "2026-12-01T10:00:00Z")]);
+    assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "a missing list holds nothing");
+}
+
+#[test]
+fn a_list_empty_as_the_watch_starts_reports_its_first_file() {
+    let home = Home::new();
+    let share = home.share();
+    replace(&share, &[]);
+    let (_watch, reports) = home.watch();
+    replace(&share, &[("/home/sam/Documents/first.txt", "2026-12-01T10:00:00Z")]);
+    assert_eq!(next(&reports), "/home/sam/Documents/first.txt", "an empty list holds nothing");
+}
+
 /// Waits until the watch's thread sleeps, which outside its sink it does only in its read of the
 /// inotify descriptor, and fails past [`WAIT`], as a thread that has ended or never reaches its
 /// read would leave it. Each test runs in a process of its own, so the thread is the only one of

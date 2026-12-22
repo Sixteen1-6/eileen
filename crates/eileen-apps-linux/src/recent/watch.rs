@@ -24,14 +24,19 @@
 //!
 //! Each read takes the list's items under the roots, each path once at its newest time
 //! ([`RecentlyUsed::recent`], with its 16 MiB limit), and reports, oldest first, each path the
-//! last read did not hold or held at an older time. The list as the watch starts is not
-//! reported. A list that cannot be read or holds nothing changes nothing, so a folder that
-//! vanishes and comes back reports only what changed meanwhile. A root holds a path whose
-//! components start with its own (`Path::starts_with`): `/home/sam/Doc` does not hold
-//! `/home/sam/Documents/a.txt`. The components are compared as written, so only plain paths
-//! count: absolute, with no `..` (which the text alone cannot resolve past a symbolic link). A
-//! root that is not plain, the empty one included, holds nothing, and an item that is not plain
-//! is never reported, as a list that another process of the user writes may name
+//! last read did not hold or held at an older time. The list as the watch starts is known, not
+//! reported; a missing or empty one holds nothing, so its first file is reported. When the list
+//! cannot be read then, what it holds is unknown, so the first list that can be read is known in
+//! its place and not reported, nor is a file added before that read: GTK, for one, replaces a
+//! broken list with one that holds only the file it adds. From then on, a list that cannot be
+//! read or holds nothing changes nothing, so a folder that vanishes and comes back reports only
+//! what changed meanwhile.
+//!
+//! A root holds a path whose components start with its own (`Path::starts_with`): `/home/sam/Doc`
+//! does not hold `/home/sam/Documents/a.txt`. The components are compared as written, so only
+//! plain paths count: absolute, with no `..` (which the text alone cannot resolve past a symbolic
+//! link). A root that is not plain, the empty one included, holds nothing, and an item that is not
+//! plain is never reported, as a list that another process of the user writes may name
 //! `/home/sam/Documents/../.ssh/id_ed25519`, which leaves its root. With no plain root nothing
 //! is reported. Nothing is resolved on disk, so a symbolic link under a root is followed as
 //! written: `/home/sam/Documents/link/id_ed25519`, with `link` pointing at `/home/sam/.ssh`, is
@@ -134,8 +139,9 @@ struct Watcher {
     fd: Arc<OwnedFd>,
     held: Held,
     watches: Vec<(i32, Role)>,
-    /// Each path under the roots the last read held, at its newest time.
-    known: HashMap<String, WallTime>,
+    /// Each path under the roots the last read held, at its newest time; `None` until the list
+    /// has been read once.
+    known: Option<HashMap<String, WallTime>>,
 }
 
 impl RecentlyUsed {
@@ -159,10 +165,11 @@ impl RecentlyUsed {
             fd: Arc::clone(&fd),
             held: Arc::clone(&held),
             watches: Vec::new(),
-            known: HashMap::new(),
+            known: None,
         };
         watcher.arm().map_err(error)?;
-        // What the list holds as the watch starts is known, not reported.
+        // What the list holds as the watch starts is known, not reported. When it cannot be read
+        // now, the thread's first read that can is known instead.
         drop(watcher.fresh());
         drop(
             eileen_stdx::thread::spawn_named(THREAD, move || watcher.run(&sink))
@@ -242,11 +249,12 @@ impl Watcher {
     }
 
     /// The items under the roots the list now holds and the last read did not, or held at an
-    /// older time, oldest first. What the list now holds under the roots becomes what is known,
-    /// unless it cannot be read or holds nothing.
+    /// older time, oldest first; none at the first read, which has nothing to compare with. What
+    /// the list now holds under the roots becomes what is known, unless it cannot be read, or
+    /// holds nothing after the first read.
     fn fresh(&mut self) -> Vec<RecentItem> {
         let items = match self.list.recent(usize::MAX) {
-            Ok(items) if !items.is_empty() => items,
+            Ok(items) if !items.is_empty() || self.known.is_none() => items,
             _ => return Vec::new(),
         };
         let mut known = HashMap::new();
@@ -257,12 +265,14 @@ impl Watcher {
                 continue;
             }
             let path = item.path.get().clone();
-            if self.known.get(&path).is_none_or(|before| *before < item.opened_at) {
+            if let Some(before) = &self.known
+                && before.get(&path).is_none_or(|before| *before < item.opened_at)
+            {
                 fresh.push(item.clone());
             }
             known.insert(path, item.opened_at);
         }
-        self.known = known;
+        self.known = Some(known);
         fresh
     }
 }
