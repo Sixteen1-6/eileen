@@ -2836,7 +2836,9 @@ below).
     (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
     `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`).
     A tenth since `wp10/audioserver-client`: `audioserver_packet` (21 seeds, 25 since
-    `wp10/audioserver-defaults`, whose entry runs the three info replies' decoders too,
+    `wp10/audioserver-defaults`, whose entry runs the three info replies' decoders too, 31 since
+    `wp10/audioserver-record`, whose entry runs the record stream's creation and event decoders,
+    35 since `wp10/audioserver-playback`, with the playback stream's creation, requests and events,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`, and on any
     bytes and its seeds mutated,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_any_bytes` and
