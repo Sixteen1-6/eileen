@@ -1353,7 +1353,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `main`'s run 50933918287 at 9fad1925), with no shell, sound devices or speech models, and no test
   of `eileen run` holds a barge-in or a Claude job on any OS. Findings for other packages gains
   points 45 (`eileen-speech setup` finds no data folder off Windows, with a fix and a unit test for
-  WP4, for #649's refresh, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
+  WP4, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
   from a neutral crate, answering WP13's record, by an amendment of section 3.1), 47 (what of
   Linux's path form carries to macOS, for WP13's own form) and 48 (reading the zone again while
   Eileen runs, with Linux's signal, timedated's `Timezone` property, for the section 3.3.3 input
@@ -1642,6 +1642,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   of 2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open
   to the owner's word. It closes that part of zbus 6.5.0's bullet under Still open and advances
   none of BUILD.md 6.12's acceptance items.
+- `wp10/data-dir-linux`, #649 (amendment of BUILD.md section 2.15 and WP2's `eileen-runtime`): on
+  Linux Eileen's data folder, which `eileen run` and `eileen incident show` take from
+  `eileen-runtime`'s `cli::incident::data_dir`, is `$XDG_DATA_HOME/eileen` when that variable is
+  absolute, else `~/.local/share/eileen` when `HOME` is, after `EILEEN_DATA_DIR`, where it read
+  `LOCALAPPDATA` on every OS, fell back to the XDG state folder and took relative values. Section
+  2.15 gains that Linux form, and LINUX.md section 5's table keeps logs and incidents in the one
+  data folder for v0.1, with the machine-wide files at the build guard's root
+  (`eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`; Findings
+  for other packages, point 40). The folders a run with a stub must avoid (`data_dirs`, #729) follow
+  the same rule, and WP2's test of them sets `XDG_DATA_HOME` off Windows
+  (`eileen-cli::it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`). It advances
+  BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps `eileen.db`, logs, learning and `run/` in
+  the folder that WP10's `default_data_dir` names. The choices are WP10's: the XDG data folder over
+  the state folder, `LOCALAPPDATA` ignored off Windows, a relative `HOME` giving no folder, and one
+  folder in v0.1. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
+  checks pass; not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1953,8 +1969,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   `eileen-runtime::cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`).
   On Linux `tokio::signal::ctrl_c` hears `SIGINT` alone, so the `SIGTERM` a service manager
   stops a process with ends the run with no stop of its components, which WP10's amendment
-  `wp10/run-stops-on-sigterm` takes up; off Windows the data folder falls back to
-  `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`), which #649 (open) gives
+  `wp10/run-stops-on-sigterm` takes up; off Windows the data folder fell back to
+  `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`) until #649 gave it
   LINUX.md's form. The wiring calls Windows' zone reader, and since #756 macOS's
   (`crates/eileen-cli/src/wiring.rs:144-170`), and gives Linux UTC, under a doc line that said
   `eileen-shell-linux` had no zone reader, untrue since #202, and since #756 says WP10 wires it
@@ -3065,10 +3081,13 @@ below).
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
     `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
-    differ from macOS's, point 44) and `wp10/zone-oracle` (for the fast path's "what time is it",
+    differ from macOS's, point 44), `wp10/zone-oracle` (for the fast path's "what time is it",
     the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
-    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), none of which
-    makes the slice pass.
+    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more) and #649
+    (merged: a Linux `eileen run` keeps its data in `$XDG_DATA_HOME/eileen`, else
+    `~/.local/share/eileen`, the folder `default_data_dir` names,
+    `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -4027,6 +4046,24 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
     shown only there does not count as answered. Asked of WP2: `wire` reads `--no-hud` and
     gives `Hud` to the HUD, or with none to the shell component.
 
+For WP2 and the owner, from giving the data folder its Linux form (`wp10/data-dir-linux`):
+
+40. **The data folder on Linux** (WP2, the owner). Resolved by `wp10/data-dir-linux`, the amendment
+    #649 (merged; its choices are WP10's and open to the owner's word, Progress). On `main` at
+    14af8c6e, `eileen-runtime`'s one resolver of the data folder, `cli::incident::data_dir`
+    (`crates/eileen-runtime/src/cli/incident.rs:48-70`), which `eileen run` takes since #634
+    (`cli/run.rs:96`) and hands every component as `Root.data_dir`, read `EILEEN_DATA_DIR`, then
+    `LOCALAPPDATA` on every OS, then `$XDG_STATE_HOME/eileen` or `~/.local/state/eileen`, and took
+    relative values. LINUX.md section 5 and `eileen-shell-linux`'s `default_data_dir`
+    (`probe.rs:367-383`) said `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, and BUILD.md
+    2.15 gave only `%LOCALAPPDATA%\eileen`. So the first Linux runs would have put `eileen.db`, the
+    learning store and the notes in the state folder, or under any `LOCALAPPDATA` the session
+    happened to have. The amendment gives section 2.15 its Linux form, and the resolver follows it.
+    Left as it is, and not amended here: WP0's build guard reads a set `LOCALAPPDATA` first on Linux
+    too for the machine-wide root (`crates/eileen-buildguard/src/samples.rs:291`), which its tests
+    set on every OS; without it the root is `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen`,
+    as LINUX.md section 5 has it.
+
 For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-12-21
 (`wp10/record-owner-merges-1221`):
 
@@ -4144,15 +4181,15 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` (`crates/eileen-speech/src/setup.rs:98-102`),
     and with neither, setup fails with `NoDataFolder` before it fetches anything (:51-52, :81),
     asking for `EILEEN_DATA_DIR` set "to the one Eileen starts with". Linux sets neither, and
-    `eileen run` there takes `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen` (`data_dirs`,
-    `crates/eileen-runtime/src/cli/incident.rs:58-72`), which #649 (open) changes to
-    `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with `LOCALAPPDATA` read on Windows
-    alone. So a Linux user must find the run's folder and name it. That costs nothing yet, since no
-    Linux build of the speech process runs a model (point 28), but the day the speech process reads
-    its models from the folder it needs the run's rule. The rule is written twice, since BUILD.md
-    3.1 gives `eileen-speech` no dependency on `eileen-runtime` (`docs/BUILD.md:1347`). Asked of
-    WP4, in #649's refresh so that the two change together: `data_folder` finds the folder as the
-    run does,
+    `eileen run` there takes `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with
+    `LOCALAPPDATA` read on Windows alone (`data_dirs`,
+    `crates/eileen-runtime/src/cli/incident.rs:60-77`), since #649 (point 40), which leaves
+    `eileen-speech` as it is. So a Linux user must find the run's folder and name it. That costs
+    nothing yet, since no Linux build of the speech process runs a model (point 28), but the day the
+    speech process reads its models from the folder it needs the run's rule. The rule is written
+    twice, since BUILD.md 3.1 gives `eileen-speech` no dependency on `eileen-runtime`
+    (its `eileen-speech` row). Asked of WP4, so that the two rules agree again: `data_folder` finds
+    the folder as the run does,
 
     ```rust
     /// Eileen's data folder (BUILD.md section 2.15), as `eileen run` finds it: `EILEEN_DATA_DIR`,
@@ -4196,10 +4233,10 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
 
     Applied to `main` at 9fad1925 and then taken out again, the test failed on Linux without the
     fix (`left: None`, `right: Some("/data/eileen")`) and passed with it, the existing test passing
-    too, and clippy passed on `eileen-speech`. Should the fix land before #649, it takes `main`'s
-    rule instead: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS, Linux included,
-    else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable taken when set
-    and not empty, with no absolute-path filter (`incident.rs:58-72`).
+    too, and clippy passed on `eileen-speech`. The fix takes #649's rule, not the one `main` had
+    until #649 merged: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS, Linux
+    included, else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable taken
+    when set and not empty, with no absolute-path filter (`incident.rs:58-72` at 9fad1925).
 46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
     `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
     Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
@@ -5577,7 +5614,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
     :400-403), and Linux gets none (`wiring/harness.rs:116-120`).
 
   #516 (open) gives `eileen-platform` Linux's two rules of form as `PathForm::Linux` and changes
-  no runtime code; #649 (open) gives the data folder its Linux form. Nothing open changes the
+  no runtime code; #649 gives the data folder its Linux form. Nothing open changes the
   classifier, the placement or the environment's case.
 - Choices, each with what it costs:
   1. **How the classifier knows the grammar** (the Unix root in `Parsed` and `Root`).
