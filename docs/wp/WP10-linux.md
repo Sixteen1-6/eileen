@@ -2383,6 +2383,12 @@ the user's later changes, on 2026-12-13. Still open:
   takes as `Unknown`; and each call reads the whole `globs2` again, about 45 ms a call on this
   machine's 1243 lines with the walks, where a cache keyed by the files' change times would
   read it once.
+- From `wp10/path-classes-linux`: the classes over a second mount and over a FUSE mount are tested
+  on real files with recorded `mountinfo` lines, and a mount that folds case on data alone, since
+  no test can make one without privilege; on an ext4 folder with casefolding, which compares names
+  by their Unicode normal form too [inferred], a tier 3 folder spelled in another normal form is
+  `Elsewhere`, asked, and not tier 3; and Linux's invariants in the `windows_path` fuzz target have
+  run over its corpus and the tables' names, not in a fuzz run.
 - The run's path probe (`wp10/record-owner-merges-1221`): since #641 `eileen run` gives its
   servers `NoProbe` off Windows (`crates/eileen-cli/src/wiring/servers.rs:41-49`), so a Linux run
   places every path a worker's tool names as `Unknown`, tier 2 and HUD only, before the
