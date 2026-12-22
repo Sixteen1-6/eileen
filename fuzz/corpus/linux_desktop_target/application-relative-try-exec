@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Relative
+TryExec=bin/x
+Exec=/usr/bin/x %F
