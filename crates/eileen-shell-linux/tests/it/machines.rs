@@ -1,7 +1,9 @@
 //! The probe over each fixture machine: every fact, and which facts it names as degraded.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use eileen_contracts::connectors::Platform;
@@ -18,14 +20,11 @@ use crate::tree;
 /// The data folder every fixture measures: under a home folder, as on a real install.
 const DATA: &str = "/home/sam/.local/share/eileen";
 
-fn volume(at: &str, major: u32, minor: u32) -> Volume {
-    Volume {
-        at: Personal::new(PathBuf::from(at)),
-        major,
-        minor,
-        free_mb: 200_000,
-        total_mb: 950_000,
-    }
+/// The degraded entry of a data folder whose mount or disk is not found.
+const DISK_NOT_FOUND: &str = "disk media: the data folder's block device was not found";
+
+fn volume(at: impl Into<PathBuf>, major: u32, minor: u32) -> Volume {
+    Volume { at: Personal::new(at.into()), major, minor, free_mb: 200_000, total_mb: 950_000 }
 }
 
 fn facts(fixture: &str, test: &str, volume: Volume) -> MachineFacts {
@@ -205,6 +204,57 @@ fn a_data_folder_on_the_hard_disk_or_on_tmpfs_is_told_apart() {
         ["disk media: the data folder is on tmpfs, which has no disk of its own"],
         "named"
     );
+}
+
+/// The facts of `amd-desktop-btrfs` for a btrfs data folder at `at`, with a second hard disk
+/// mounted at a folder a Latin-1 system named: `/srv/m\xe9dia`, which is not UTF-8.
+fn facts_beside_a_latin1_mount(test: &str, at: impl Into<PathBuf>) -> MachineFacts {
+    let root = tree::build("amd-desktop-btrfs", test);
+    for (file, text) in [("sdb1/dev", "8:17\n"), ("queue/rotational", "1\n")] {
+        let file = root.join("sys/block/sdb").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let mountinfo = root.join("proc/self/mountinfo");
+    let mut table = std::fs::read(&mountinfo).unwrap();
+    table.extend(b"99 61 0:52 / /srv/m\xe9dia rw,relatime shared:55 - btrfs /dev/sdb1 rw\n");
+    std::fs::write(mountinfo, table).unwrap();
+    LinuxMachineProbe::new(SysRoot::at(root), "/unused").facts_on(Ok(volume(at, 0, 41))).unwrap()
+}
+
+#[test]
+fn a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known() {
+    let facts = facts_beside_a_latin1_mount("amd_latin1_mount", DATA);
+    assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, as without it");
+    assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown");
+}
+
+#[test]
+fn a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk() {
+    let at = OsStr::from_bytes(b"/srv/m\xe9dia/eileen");
+    let facts = facts_beside_a_latin1_mount("amd_latin1_data", at);
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the root's NVMe disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
+}
+
+#[test]
+fn a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk() {
+    // The home folder has a Latin-1 name, but the mount above it, /home, is UTF-8.
+    let at = || OsStr::from_bytes(b"/home/j\xf6rg/.local/share/eileen");
+    let alone = facts("amd-desktop-btrfs", "amd_latin1_home", volume(at(), 0, 41));
+    let beside = facts_beside_a_latin1_mount("amd_latin1_home_and_mount", at());
+    for (facts, table) in [(alone, "a UTF-8 mount table"), (beside, "one that is not UTF-8")] {
+        assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, in {table}");
+        assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown in {table}");
+    }
+}
+
+#[test]
+fn a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it() {
+    // A folder on the root's disk whose name does hold U+FFFD, which replaces the mount's byte.
+    let facts = facts_beside_a_latin1_mount("amd_u_fffd_data", "/srv/m\u{fffd}dia/eileen");
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the second hard disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
 }
 
 #[test]
