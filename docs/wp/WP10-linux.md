@@ -1127,6 +1127,173 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   device-rule finding for the owner point to it, as do LINUX.md sections 3 and 7. It builds nothing, and
   advances BUILD.md 6.12 acceptance 3, mute and the tray, only to a question the owner can answer
   yes or no: unmute on Linux waits for the answer.
+- `wp10/fix-shell-activity-barrier` (fix): four checks of `shell_activity` that fired an idle
+  watch and pressed the dictation key at once take the firing's `PhysicalActivity` first, and the
+  key's next edge, with no activity before it, shows that the firing sent one (Surprises). The
+  key's edge had reached the sink first in push run 50694903805 on `main`, failing `logic-linux`.
+  With the follower made to wait 50 ms before it sends the activity, the old checks failed as
+  that run did
+  (`eileen-shell-linux::it::shell_activity::a_restarted_idle_monitor_gets_a_new_watch` and two
+  more) and the new ones pass; with a second activity sent for a firing, each new check fails.
+  Test code alone. It advances BUILD.md 6.12 acceptance 1, the pull request lane's Linux checks
+  passing.
+- `wp10/shell-mute-through-core` (feature, built on `wp10/shell-follows-mute`, above): the mute
+  hotkey and the tray's mute item tested against the real core. The integration tests run
+  `eileen-runtime`'s driver around `eileen-core`'s core, with stand-in ports that panic when
+  called (`tests/common/core_ports.rs`, included by `#[path]` so that other test binaries can
+  share them), the shell component with `follow_hud` on the private bus, a stand-in for the audio
+  component, and a component whose marks give the test a barrier on the driver's steps. A press
+  of the hotkey
+  (`eileen-shell-linux::it::core_mute::the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it`)
+  or a choice of the tray's mute item
+  (`eileen-shell-linux::it::core_mute::the_trays_mute_item_mutes_the_real_core_once`) reaches the
+  core as one `SetMute(true)`; the core sends audio its earcon and `SetCapture(false)`, and the
+  tray shows the muted icon and "Microphone off" from the core's own snapshot, through the
+  driver's hold on snapshots; a second press or choice reaches the core and asks audio for
+  nothing more. A shutdown ends the run with `Ok` and takes the shell's connection off the bus
+  (`eileen-shell-linux::it::core_mute::a_shutdown_ends_the_run_and_takes_the_shells_connection_off_the_bus`).
+  Each failed when its part broke: with `follow_hud` off the tray was never redrawn, with the
+  shell's send of the mute dropped the core never stepped one, with a core that mutes again
+  when muted audio heard a second `SetCapture(false)`, and with the shell's thread kept past
+  shutdown the run ended only after the component's 2 s wait. `eileen-core` and `eileen-runtime`
+  join the crate's Linux dev-dependencies, beyond its BUILD.md 3.1 row, as `eileen-supervisor`
+  did in `wp10/session-runtime-dir-fallback`. It advances BUILD.md 6.12 acceptance 3, mute and
+  the tray, with the real core as evidence for point 34's `follow_hud` route; `eileen run`
+  shows the mute on the tray only once #457 sets `follow_hud`.
+- `wp10/run-hook-admission` (feature, built on `wp10/shell-mute-through-core`, above): the
+  hooks' loopback endpoint of `eileen run` tested on Linux with its real caller check. The
+  integration tests make `eileen-runtime`'s `Loopback` as the run's servers make it since #641
+  (`OsCallers` over the run's `Jobs`, tokens from `OsRandom`, `NoProbe`), run it as a component
+  under a context of the test's own, and start this test binary again through
+  `eileen_supervisor::spawn`, from an empty environment, as the client that posts a worker's
+  `Stop` hook. From inside its session's job the hook is acknowledged and reaches the core as one
+  `Input::Hook` naming the session
+  (`eileen-shell-linux::it::run_admission::a_hook_from_inside_its_sessions_job_reaches_the_core`);
+  from no job
+  (`eileen-shell-linux::it::run_admission::the_same_hook_from_outside_every_job_is_refused`) and
+  from another session's job with this session's token
+  (`eileen-shell-linux::it::run_admission::the_hook_from_another_sessions_job_with_this_sessions_token_is_refused`)
+  it is refused with 403, with its head alone and whole, and nothing reaches the core. Each
+  failed when its part broke: with `hook_caller` admitting any process both refusals failed, the
+  head alone waiting for a body and the whole hook taken; with it admitting any process in any
+  job the other session's client was taken; and with the client entered in the registry under no
+  key the session's own hook was refused. The hook is a `Stop`, since a `PostToolUse` reaches no
+  core. No dependency is added: `eileen-runtime` and `eileen-supervisor` joined the crate's
+  Linux dev-dependencies in `wp10/shell-mute-through-core` and
+  `wp10/session-runtime-dir-fallback`, and their comments name the new test. It advances BUILD.md
+  6.12 acceptance 3, one Claude job: every worker hook on Linux must pass this check, and where
+  the claude CLI's own hook connections come from was still to be measured, which
+  `wp10/measure-cli-bash-session` (below) does (Measured, and not yet verified).
+- `wp10/session-run-start-stop` (feature, built on `wp10/shell-mute-through-core`, above):
+  `eileen run` started with the Linux shell and the runtime's servers, and stopped at SIGINT. A
+  helper, the test binary run again through `eileen-supervisor`'s `spawn` from an environment of
+  the test's own, calls `eileen_runtime::cli::run` with the Linux arm of `eileen-cli`'s wiring
+  as the amendment #457 composes it at 8edb4530 (`LinuxPlatform::start` first, the servers on
+  its path probe, the shell component on its bridge with `follow_hud`), the core on the stand-in
+  ports of `tests/common/core_ports.rs` (`tests/common/eileen_run.rs`, which both test binaries
+  include). On the private bus with a runtime folder of the test's own
+  (`eileen-shell-linux::it::run_stop::eileen_run_with_the_linux_shell_stops_at_sigint_and_leaves_nothing`),
+  and in the desktop lane's logind session with no `XDG_RUNTIME_DIR`, so that the sockets are in
+  `/run/user/<uid>`
+  (`eileen-shell-linux::session::linux_session::run::eileen_run_serves_from_run_user_with_the_linux_shell_and_stops_at_sigint`):
+  the run serves both dispatcher pipes (each closes a connection that sends no hello, once the
+  run listens for SIGINT), the shell's thread connects to the session bus, and at
+  SIGINT the run exits 0 within the driver's 5 s for its components and the runtime's 2 s for
+  its blocking tasks, plus 5 s, with both sockets and their lock files gone and its log in the
+  data folder. The test sends SIGINT only once the helper's `SigCgt` holds it: the run's
+  `ctrl_c` listens from the first poll of its stop, and a SIGINT before that ends the process at
+  once. Each failed when its part broke: with the shell left out of the wiring no connection of
+  the helper's came on the bus, the session case too (run in a user namespace with a
+  `/run/user/0` of its own, as for `wp10/session-runtime-dir-fallback`); with `ctrl_c` taking
+  the signal and then pending the run did not end in 12 s; with `ctrl_c` pending without
+  listening the helper never caught SIGINT; with the servers dropped unstarted their files were
+  gone, and with them kept bound but never started neither pipe answered in 15 s, the start's
+  one deadline. Here the session case skips, saying why, and in the
+  lane (`EILEEN_SESSION_STEP`) a skip fails it. The wiring is the test's own copy, since this
+  crate cannot depend on `eileen-cli`, so it can drift from #457: real-binary evidence, a
+  `linux_session` test that starts `CARGO_BIN_EXE_eileen` in the same session (the lane builds
+  every test target, and the profile's filter takes `linux_session::` tests in any crate), is an
+  amendment of `eileen-cli`, best folded into `wp10/run-stops-on-sigterm` once #457 merges. No
+  SIGTERM case here: that branch tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
+  dependency: `eileen-runtime`, `eileen-core` and `eileen-supervisor`, already Linux
+  dev-dependencies, now serve these tests too, and rustix's `process` feature gives
+  `kill_process` and `getppid`. The desktop lane's `pull_request` paths name only
+  `crates/*-linux/tests/session/**`, so a later change to `tests/common/eileen_run.rs` or
+  `core_ports.rs` alone would not run the session case: adding `crates/*-linux/tests/common/**`
+  is a WP0 `.github` amendment (#83). It advances BUILD.md 6.12 acceptance 3 with the start and
+  stop that S1-L's checks rest on.
+- `wp10/machine-probe-primed` (fix): `LinuxMachineProbe::new` reads `/proc/stat`'s `cpu` line
+  once, on its caller's thread, and keeps it as the load's baseline, as `MacMachineProbe::new`
+  primes its ticks, so the first `load` gives the CPU's busy share since the probe was made, where
+  it gave the boot's average, which the `MachineProbe` suite's interim rule for CS19 discards. The
+  read is the one `load` makes, its errors named the same (`ReadError`'s `/proc/stat`); a read that
+  fails primes nothing, the first share then covering the time since boot, and `new` still cannot
+  fail. A call before another clock tick repeats the previous share, 0 before the first. No
+  deadline changes: `/proc/stat` is a kernel file no other process serves, read on the caller's
+  thread as `load` reads it, and nothing reaches the bridge. Each new or changed test failed with
+  the priming removed
+  (`eileen-shell-linux::it::machines::the_first_load_is_the_busy_share_since_the_probe_was_made`,
+  59 where 55,
+  `eileen-shell-linux::it::machines::the_load_is_the_busy_share_since_the_previous_call_with_the_power_state`
+  and
+  `eileen-shell-linux::it::machine_probe::a_power_file_that_never_answers_holds_the_load_only_to_its_deadline`),
+  and the unprimed probe's case
+  (`eileen-shell-linux::it::machines::a_probe_made_without_proc_stat_gives_the_share_since_boot_first`)
+  with a failed priming taking the first read as the baseline; the held-load test also failed with
+  `load_within` storing its `/proc/stat` sample before the power read (19 where 25). CS19's Linux
+  side is done, its ask of `MachineProbe::load`'s doc stays WP0's, and the suite keeps its interim
+  rule for every stage. It advances none of BUILD.md 6.12's acceptance items directly: it fixes the
+  load's first figure within L0's tests over fixture trees.
+- `wp10/autostart-exec-roundtrip` (feature): a property test writes the sign-in entry for any
+  program path and arguments and reads its `Exec` line back as a desktop does, with
+  `eileen-dbus-linux`'s `keyfile::parse`, `unescape` and `exec_args`, the reader
+  `eileen-apps-linux`'s launcher starts an app from. What the entry takes comes back as the same
+  words, each in double quotes and with only the string escapes the specification defines; every
+  path or argument the module's Traps name (a relative or non-UTF-8 path, `%`, a backslash, `$`,
+  `` ` ``, a control character, a leading `~`) is refused, naming the program or the argument
+  (`eileen-shell-linux::autostart::tests::the_exec_line_reads_back_to_its_words_and_every_trap_is_refused`).
+  It fails when the quoting stops escaping `"` or stops doubling the backslash before it, or when
+  `$` or a leading `~` is no longer refused. A second property reads `exec_value` back on its own,
+  past the Traps, so its `$`, `` ` `` and backslash escapes and its `\n`, `\t` and `\r` string
+  escapes are checked too
+  (`eileen-shell-linux::autostart::tests::the_exec_value_reads_back_to_its_words_past_the_traps`);
+  only its `%%` rule stays with the hand-written cases, since `exec_args` refuses a `%` in
+  quotes. It advances BUILD.md 6.12 acceptance 2 for
+  `ShellHost`'s sign-in entry only in what CI checks: the launcher's reader agrees with the entry
+  for any input the generator makes, where the tests checked a few by hand.
+- `wp10/recent-xbel-fuzz` (feature): the `recent_xbel` fuzz target, WP10's ninth, over the
+  reader of `recently-used.xbel`, which any app of the user's writes: `fuzz_entry::recent_xbel`
+  in `eileen-apps-linux` reads the bytes whole and a byte at a time, and holds that both give the
+  same answer, that there are no more items than `<bookmark` start tags, each an absolute path
+  without a NUL and an app name that is not empty, within the input's bytes, and that a file that
+  does not read is `Invalid` with one of the reader's fixed problems, never its text. Ten of its
+  13 seeds come from `tests/fixtures/recent/` (GLib's and KIO's layouts, the odd entries split in
+  two under the replay's 4096-byte cap, and the rest), and three are new: an entity XML does not
+  define, a DTD whose entities are never expanded, and a second root
+  (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`). It runs under the property
+  tests the other entries have
+  (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes`,
+  `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`), which at 50,000
+  cases found a raw NUL in an `href` reaching the path (Surprises): `local_path` refuses it now,
+  as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
+  `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
+  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
+  4.7's table lists it once #205 carries its row.
+- `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
+  folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
+  no sign-in or network, starts each Bash command's shell as its own child in a session and process
+  group of its own, with a worker's `argv` (less `--effort` and `--plugin-dir`) and a subset under
+  two environments, twenty-six runs. So a Linux worker's commands are outside its job: #106's kill
+  of the group and a kill of the whole session each left a running command, and a background `sleep`
+  a command started, running, the CLI's own exit left that `sleep` too, and a `SIGTERM` to the CLI
+  ended a running command with it but not that `sleep`. The CLI sent every `http` hook of a run from
+  its own process, in its session, over one connection only it held, so the hook check can admit the
+  real CLI (Measured, and not yet verified). Findings for other packages gains point 44 for WP3 and
+  the owner; the cgroup scope's Planned and Still open entries say a routine cancel needs it; point
+  31 gains the npm package's layout on Linux; and LINUX.md section 5 gives both results, in place of
+  the hooks' [inferred] sentence. It advances BUILD.md 6.12 acceptance 3, the Claude job, by
+  evidence that the hooks' caller check holds on Linux and that a cancel does not reach the job's
+  commands until the cgroup scope.
 - `wp10/propose-unix-classifier` (docs): a proposed record for the owner and WP2, "The runtime's
   path classes on Linux: the classifier and placement in Unix form" (Decisions to record), on
   what stops S1's Claude job on Linux beside the probe: `eileen-runtime`'s placement and
@@ -1300,7 +1467,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `eileen-supervisor`'s `Child` is for process-wrap's `try_wait` on Unix other than Linux.
 - #350, #370, #389, #405 and #291 (WP0's, as 1f6726a, a81d7d3, 9f1d27f, a148757 and dc0cbd1):
   `lint-repo`'s check 17, which holds each fuzz target to its manifest entry, its crate's
-  `fuzz_entry`, its seeds and a corpus replay, and which WP10's eight targets pass; check 20,
+  `fuzz_entry`, its seeds and a corpus replay, and which WP10's nine targets pass; check 20,
   every workflow's actions pinned by hash and its token read-only, with zizmor's audit of every
   workflow in CI's `hygiene` job beside it, both over the desktop lane's `linux-desktop.yml`,
   whose changes are amendments (#83); check 21, under which a span or named event in a `-linux`
@@ -1665,7 +1832,10 @@ Planned, not yet opened:
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
-  crash or leaves its group, and sets a Claude session's CPU weight. It also gives each `Jobs`
+  crash or leaves its group, and sets a Claude session's CPU weight. A routine cancel needs it
+  too, not only one after a crash or against a process that leaves: the claude CLI starts each
+  Bash command in a session of its own (point 44, `wp10/measure-cli-bash-session`), so until
+  the scope a cancel leaves a worker's commands running. It also gives each `Jobs`
   entry its scope: the job memory limit and `memory_limit_hit`, and `in_any_job` for a daemon
   that left its session by accident and a member that outlived its leader. It does not hold a
   process that leaves on purpose: a same-user process moves itself out of a user scope with one
@@ -1867,7 +2037,9 @@ the user's later changes, on 2026-12-13. Still open:
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
-- The supervisor (#106, #115, #118): the cgroup scope (Planned above), and idle I/O priority for
+- The supervisor (#106, #115, #118): the cgroup scope (Planned above), without which a cancel
+  of a Claude session leaves its Bash commands running, since the CLI starts each in a session
+  of its own (point 44), and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
@@ -1879,16 +2051,18 @@ the user's later changes, on 2026-12-13. Still open:
   an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
   for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
   the inotify watch on the folder that LINUX.md section 5 proposes.
-- The eight Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
-  #471's `linux_uevent`, and #486's `linux_proc_stat` and `linux_sock_diag`) have never been
-  built or run in CI: no workflow runs `cargo fuzz build` yet, and `long.yml` does not exist.
-  They were built and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s
-  with no crash (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md
-  section 11 lists but for the cargo-fuzz install. Until WP0 phase B's fuzz job, the owner or
-  CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock` there. BUILD.md
-  section 4.7's table lists the five newer ones once their amendment, #205, merges.
-  All eight entries also run under property tests on stable (`wp10/fuzz-entry-proptests`
-  and #486). Those tests do not run the fuzz targets.
+- The nine Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+  #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`, and
+  `wp10/recent-xbel-fuzz`'s `recent_xbel`) have never been built or run in CI: no workflow runs
+  `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built and fuzzed
+  once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
+  (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
+  but for the cargo-fuzz install; `recent_xbel` has not been built at all. Until WP0 phase B's
+  fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
+  there. BUILD.md section 4.7's table lists the five newer ones once their amendment, #205,
+  merges, and `recent_xbel` once #205 carries its row too, a sixth.
+  All nine entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486
+  and `wp10/recent-xbel-fuzz`). Those tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
   Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
@@ -2272,7 +2446,8 @@ below).
     `tests::callers::linux`, `tests::jobs::linux` and the `ipc::linux` modules' unit tests); and
     the shell's component for `eileen run`, which shows toasts, tested as the runtime drives it
     against a fake notification server (#455, six of `eileen-shell-linux::it::shell_component`'s
-    ten tests; its four others are its mutes, under Advanced by). The `AudioEndpoints` suite
+    fourteen tests; its eight others are its mutes and the tray's following of them, under
+    Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
     31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
@@ -2281,18 +2456,25 @@ below).
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
     `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`
     and `eileen-shim::it::core::the_shim_connects_its_session_to_the_core`, in `main`'s run
-    50681040075 at 9c12b35). And measured on this WSL2 machine with the claude CLI 2.1.353
+    50681040075 at 9c12b35). Since `wp10/run-hook-admission`, the hooks' loopback endpoint as
+    `eileen run`'s servers make it (#641), with its real caller check, takes a worker's hook
+    only from a process in that session's job, for a client the test starts in that job, in
+    another session's or in none (three tests of `eileen-shell-linux::it::run_admission`, in
+    `logic-linux`). And measured on this WSL2 machine with the claude CLI 2.1.353
     (`wp10/measure-cli-mcp-session`): the CLI starts the shim as its own child, in its process
     group and session, so the dispatcher's session check (`shim_caller` in
-    `crates/eileen-runtime/src/dispatch.rs`) can admit a Linux session's shim (Measured, and
-    not yet verified).
+    `crates/eileen-runtime/src/dispatch.rs`) can admit a Linux session's shim, and
+    (`wp10/measure-cli-bash-session`) it posts every hook from its own process, in its session,
+    over one connection it alone holds, so the hooks' endpoint above can admit the real CLI's
+    hooks (Measured, and not yet verified).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
-    packages), wiring the `-linux` crates into their processes (the shell's is #457, and
-    `eileen run` itself is not built yet), a Linux
+    packages), wiring the `-linux` crates into their processes (the shell's is #457; `eileen run`
+    starts the core since #634, and `wp10/session-run-start-stop` starts and stops #457's
+    composition in a test), a Linux
     form of the runtime's path placement and classes, which read Windows' grammar (#443, above;
     proposed for the owner and WP2 as "The runtime's path classes on Linux" under Decisions to
     record, `wp10/propose-unix-classifier`), the mutes
@@ -2301,7 +2483,10 @@ below).
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
-    26.04), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    26.04), a cancel that reaches a Claude job's Bash commands and endpoints that refuse
+    them, which wait for the cgroup scope, since the CLI starts each command in a session of
+    its own (point 44; the hooks themselves come from the CLI's own process, Measured, and not
+    yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
@@ -2322,15 +2507,22 @@ below).
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
     shell component sends those mutes to the core's input queue,
-    `eileen-shell-linux::it::shell_component`, four tests more) and `wp10/shell-follows-mute`
+    `eileen-shell-linux::it::shell_component`, four tests more), `wp10/shell-follows-mute`
     (with `follow_hud` the tray shows the core's mute where no HUD runs, from its first draw
     when the first snapshot is muted, `eileen-shell-linux::it::shell_component`, four tests more,
-    and one in `component`), none of which makes
-    the slice pass.
+    and one in `component`) and `wp10/shell-mute-through-core` (the hotkey's and the tray's
+    mutes through `eileen-runtime`'s driver and the real core, which sends audio capture off
+    once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
+    tests) and `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
+    #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
+    lane's logind session, from `/run/user/<uid>`, `eileen-shell-linux::it::run_stop` and
+    `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
+    the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
+    which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
-  - Passes: WP10's eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17 (#350), and
-    replay their corpora on Linux in `logic-linux`, all in run 50107321285. The three the item names:
-    `linux_mountinfo` (#32, #109; 11 seeds,
+  - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
+    (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
+    three the item names: `linux_mountinfo` (#32, #109; 11 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`), whose invariants #298
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
@@ -2348,8 +2540,13 @@ below).
     (#471, 18, `eileen-shell-linux::it::fuzz_corpus::linux_uevent_corpus_replays`), and
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
-    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`).
-    All eight entries are exercised on stable by property tests in `logic-linux`, which are not
+    `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
+    (`wp10/recent-xbel-fuzz`, 13 seeds and one regression,
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
+    has built yet; it runs under property tests on any bytes and on its seeds mutated
+    (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`).
+    The other eight are exercised on stable by property tests in `logic-linux`, which are not
     the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
     on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_any_bytes`,
@@ -2382,7 +2579,7 @@ below).
     this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
     says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
   - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
-    newer targets. Nothing open builds or runs them.
+    newer targets, and should add `recent_xbel` as a sixth. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -2655,7 +2852,7 @@ below, since #511 merged first.
 |---|---|---|
 | CS7 | `MemoryPressure::paging_kb_s` is "the hard-fault paging rate over the last 30 s", but the runtime's sampler takes a sample every 5 s and averages its own 30 s windows from them (`eileen-runtime`'s `sampler`), and `LinuxSystemMemory` and `MacSystemMemory` give the rate since the sample before. And `paging_limit_kb_s`, "the effective `memory.max_paging_kb_s`", is the runtime's, which the sampler sets over whatever the implementation gave, though neither the field's doc nor `SystemMemory::sample`'s says so | `paging_kb_s`'s doc says what one sample covers, and `SystemMemory::sample`'s that `paging_limit_kb_s` is left to the runtime. Until then the paging case samples 30 s apart, where both readings agree, and no case checks the limit |
 | CS8 | `MachineFacts::degraded`, "The facts that could not be read: unknown, never reported as zero", sets no form for an entry and no value for the field it names: `LinuxMachineProbe` starts each entry with the fact's name ("commit limit: ...") and leaves the field 0. And `MachineProbe::load` takes no deadline, though its power state can wait on a battery's `status`, which runs the embedded controller's ACPI methods; `LinuxMachineProbe` bounds it at `eileen-dbus-linux`'s `DEFAULT_DEADLINE` itself | `degraded`'s doc says how an entry names its fact and what the field holds meanwhile; `load` takes the caller's `Deadline` as `facts` does, or its doc says the implementation bounds it. Until then the degraded case takes an entry to name a fact when it holds the fact's name, and no case holds `load` |
-| CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open: `LinuxMachineProbe` gives the share since boot, from `/proc/stat`'s counters with nothing before them, and `MacMachineProbe` the share since the probe was made, since `MacMachineProbe::new` primes its ticks | The doc says what the first call covers: the time since the probe was made, as on macOS, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100 |
+| CS19 | `MachineProbe::load` is "CPU busy percent since the last call (`GetSystemTimes` deltas)", which leaves the first call's span open. `MacMachineProbe` gives the share since the probe was made, since `MacMachineProbe::new` primes its ticks, and so does `LinuxMachineProbe` since `wp10/machine-probe-primed`, whose `new` reads `/proc/stat`'s counters once as the first call's baseline, where it gave the share since boot; a Linux probe made where that read failed primes nothing, and its first share still covers the time since boot (`eileen-shell-linux::it::machines::the_first_load_is_the_busy_share_since_the_probe_was_made`, `eileen-shell-linux::it::machines::a_probe_made_without_proc_stat_gives_the_share_since_boot_first`). `FakeMachineProbe` gives the load a test sets | The doc says what the first call covers: the time since the probe was made, as on macOS and Linux, which keeps a probe made long after boot from giving the boot's average as the load, or no reading at all. Until then the busy-share case makes a first call that the next counts from and judges the later ones alone, and the other load case judges the first only as a percent from 0 to 100, on every stage, since the case is the trait's and not Linux's |
 
 On `FakeSystemMemory`, which gives back the samples a test queues, the stage stands in for an OS
 and queues the sample its state gives, and on `FakeMachineProbe` it sets the load, the power state
@@ -3025,10 +3222,14 @@ job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-fi
 more, each with what it asks of whom and what holds until then. A claim marked [inferred] rests
 on how a real desktop behaves and stays so until measured there (Measured, and not yet verified).
 Points 21 to 27, above, are #515's, and point 28, above, is #522's
-(`wp10/audio-server-proposal`). One more thing is no gap yet: `OsCallers`, the loopback
-server's caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), is composed nowhere
-and no test runs it on any OS, so once WP2 composes it a Linux test of it in `eileen-runtime` can
-follow as a WP10 amendment.
+(`wp10/audio-server-proposal`). One more thing was no gap: `OsCallers`, the loopback server's
+caller check (`crates/eileen-runtime/src/loopback/server.rs:147`), which no test ran on any OS.
+`eileen run`'s servers compose it since #641, and since `wp10/run-hook-admission` a Linux test
+runs it as they make it (`eileen-shell-linux::it::run_admission`), in WP10's crate, whose tests
+take both `eileen-runtime` and `eileen-supervisor`, so no amendment of `eileen-runtime` is needed.
+For WP2: `OsCallers`' own doc (`server.rs:143-145`) still says "Off Windows every check is
+`Unsupported`, so no hook is taken there until WP10", which since #463 holds only
+off Windows and Linux; it could read "Off Windows and Linux".
 
 29. **The sessions' folders stay out of the runtime folder** (WP2, WP3). The harness writes what
     it keeps of section 2.15's `run/` under `<data_dir>/run`: each session's folder with its
@@ -3077,21 +3278,29 @@ follow as a WP10 amendment.
     user prefix the `bin/` under it [inferred]. The search adds neither, so a `claude` there that
     is off the `PATH` Eileen started with (point 30) is `NotFound`. And the one Unix npm test,
     `an_npm_link_on_unix_resolves_to_the_package_binary` (`locate/tests.rs:348-367`), links to
-    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name: what npm's link leads to on Linux
-    is not measured, and a target ending in `.js` is refused as `ShimWithoutBinary`
+    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name, which a local npm install on Linux
+    uses too (measured below, with `npm install --prefix`; a global install's `<prefix>/bin/claude`
+    link is not measured), and a target ending in `.js` is refused as `ShimWithoutBinary`
     (`locate.rs:241-243`). Asked of WP3: npm's prefix among the Linux search folders, as
     `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
-    Linux route; and the test's layout taken from a real Linux npm install. Until then the native
-    installer's `~/.local/bin/claude` is the one Linux install found off `PATH`. To measure on a
-    desktop, with each install. WP10's own machine (WSL2 Ubuntu 24.04) has no claude CLI Eileen
-    can use, measured on 2026-12-20: none is on `PATH`, there is no `~/.local/bin/claude`, and
-    the one binary is the desktop app's managed copy under `~/.claude/remote/ccd-cli/`, where the
-    locator does not look and which it would refuse by name (`refuse_by_name`,
-    `locate.rs:300-304`), as the model probe refuses anything under a `.claude` folder
-    (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install in
-    `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
+    Linux route; and the test's layout checked against a global Linux npm install. Until then
+    the native installer's `~/.local/bin/claude` is the one Linux install found off
+    `PATH`. To measure on a desktop, with each install. WP10's own machine (WSL2 Ubuntu
+    24.04) has no claude CLI Eileen can use, measured on 2026-12-20: none is on `PATH`, there
+    is no `~/.local/bin/claude`, and the one binary is the desktop app's managed copy under
+    `~/.claude/remote/ccd-cli/`, where the locator does not look and which it would refuse by name
+    (`refuse_by_name`, `locate.rs:300-304`), as the model probe refuses anything under a `.claude`
+    folder (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install
+    in `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
     `wp10/measure-cli-mcp-session` ran the managed copy by hand, with scratch folders, for its
-    measurement alone (Measured, and not yet verified).
+    measurement alone (Measured, and not yet verified). `wp10/measure-cli-bash-session` ran the
+    npm package 2.1.353 instead, installed in a scratch folder with `npm install --prefix`,
+    not globally, for its measurement alone: there npm's link, `node_modules/.bin/claude`,
+    leads to `@anthropic-ai/claude-code/bin/claude.exe` on Linux too, the test's name,
+    which the package ships as a shell script that prints how to finish the install and
+    exits 126, until its install script, `install.cjs`, hard-links the native executable of
+    `@anthropic-ai/claude-code-linux-x64` over it (the script's own text says npm 12 and later skip
+    install scripts by default).
 32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
     (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
     through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
@@ -3145,11 +3354,15 @@ reach the core's input queue in `eileen run` on Linux:
     `ShellConfig::follow_hud`, `false` by default, the shell component claims `Hud` and the tray
     shows each snapshot's `mic` (its icon and tooltip; the item still has no check mark), and
     #457's refresh turns it on only while nothing else in `wiring::wire` claims `Hud`, as nothing
-    does on Linux today. A Linux HUD (the planned `eileen-hud-linux`) would take the claim back,
-    and the tray would stop following. Asked of WP2, for `wp2/s1-live`, which wires the shell on
-    both OSes: a general way for the shell component to follow the core's mute beside a HUD, such
-    as an `Effect` family for the tray or a bus subscription in `ComponentCtx` (WP0's contracts,
-    by amendment). Until then Windows' tray says nothing of the mute.
+    does on Linux today. With the real core behind `eileen-runtime`'s driver, a press of the mute
+    hotkey or a choice of the tray's mute item draws the tray muted from the core's own snapshot
+    (`eileen-shell-linux::it::core_mute`, since `wp10/shell-mute-through-core`), so where no HUD
+    runs `follow_hud` closes this point once a root sets it. A Linux HUD (the planned
+    `eileen-hud-linux`) would take the claim back, and the tray would stop following. Asked of
+    WP2, for `wp2/s1-live`, which wires the shell on both OSes: a general way for the shell
+    component to follow the core's mute beside a HUD, such as an `Effect` family for the tray or
+    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then Windows'
+    tray says nothing of the mute.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -3240,6 +3453,40 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
     panel's text goes where the user sees it, such as a toast (`Effect::Notify`), or a reply
     shown only there does not count as answered. Asked of WP2: `wire` reads `--no-hud` and
     gives `Hud` to the HUD, or with none to the shell component.
+
+For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
+
+44. **The claude CLI starts each Bash command in a session of its own** (WP3, the owner). Measured
+    with the CLI 2.1.353 from npm on this WSL2 machine, with a worker's `argv` (less `--effort` and
+    `--plugin-dir`) and under a worker's environment among others (Measured, and not yet verified):
+    the Bash tool's shell is the CLI's child but leads a session and process group of its own, and
+    what a command starts stays there, while the CLI's MCP servers and its hook connection stay in
+    the CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
+    registry), so every command a worker runs, and all it starts, is outside the worker's job from
+    its start, where a Windows worker's Job Object, which never allows breakaway
+    (`docs/BUILD.md:1072`), holds them. Until the cgroup scope (Planned) two things follow. A cancel
+    misses them: the supervisor kills the CLI's process group (`start_kill` and `try_wait`,
+    `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the cancel runs on
+    with its children, and what a command left in the background outlives the session, after the
+    CLI's own exit too; a kill of every process in the CLI's session misses them as well. And they
+    pass the "outside every Eileen job" check of the state, control, `say` and `handoff` endpoints
+    and of the session role (`docs/BUILD.md:1062-1063`; `other_caller`,
+    `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own commands meet the
+    endpoints' rule for a process Eileen did not start, routinely and not only when one leaves on
+    purpose (LINUX.md section 5's open risk). A hook or a shim's role that a command claims, with
+    whatever tokens it holds, fails closed (`hook_caller`, `sessions.rs:288-294`). The hooks hold:
+    the CLI posts every hook from its own process, in its session, over one connection it reuses and
+    holds alone. A `SIGTERM` to the CLI ends a command that is running with it, but not a process a
+    finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
+    acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
+    session and not a cgroup; and that section 2.12's Linux bullet (`docs/BUILD.md:1073`) says a
+    worker's commands are outside its job until then. Asked of WP3: a session's stop that asks the
+    CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
+    command ends on Linux before the scope; and the Bash tool's session among what the
+    credential-free CLI drift job checks (section 4.6, which already installs the CLI from npm),
+    against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
+    its session would change this point. Until then a cancel of a Linux worker leaves its commands
+    running, and its commands pass the endpoints' check.
 
 ## Surprises
 
@@ -3580,6 +3827,23 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
   (the kernel's ext4 documentation, read on 2026-12-21). Since `wp10/fix-loaded-runner-flakes`
   each call of the two hung-daemon tests has 3 s, and the overflow test opens its two files for
   writing and closes them, with no truncation or write.
+- A press of the dictation key does not order an idle watch's firing before it. `shell_activity`'s
+  module doc called a key press after a firing the barrier that shows how many activities the
+  firing sent, and four of its checks fired a watch and pressed the key at once. In push run
+  50694903805 on `main` at 8b541a8c on 2026-12-20, the required `logic-linux` job failed
+  `shell_activity::a_restarted_idle_monitor_gets_a_new_watch` at `shell_activity.rs:287`, where
+  the sink took the key's `Down` with no `PhysicalActivity` before it. Both reach the sink through
+  one channel in the order they were sent, but different tasks send them, each from a signal on a
+  connection of its own: the watch's follower sends the activity at `WatchFired`, the shortcuts
+  holder the edge at the portal's `Activated`. The fake monitor also reports a watch added before
+  zbus sends its reply, so the follower can still be waiting for that reply when the test fires,
+  with the firing queued behind it. Since `wp10/fix-shell-activity-barrier` each of those checks
+  waits for the firing's activity before it presses the key.
+- quick-xml 0.42.0 passes a raw NUL in an attribute value on, though XML allows no NUL character:
+  it refuses `&#0;` (its `escape.rs`), not the byte itself. So the bookmark reader read
+  `href="file:///a<NUL>b"` as the path `/a<NUL>b`, where an escaped `%00` was refused, until
+  `wp10/recent-xbel-fuzz`, whose property tests found it at about 33,000 cases of seeds mutated.
+  The 256 cases of a pull request's run would rarely meet it.
 
 ## Decisions to record
 
@@ -5029,10 +5293,104 @@ Measured so far, each where it is recorded:
   where it was missing; names not logged), not a default set: a worker, whose environment
   keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
   `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
-  a brain under #512's list gives its shim none (point 21). Not measured: the hooks'
-  connections, which Eileen's `http` hooks make from the CLI's own process [inferred]. Not yet
-  verified: with the full argv, on Ubuntu 26.04, with a native or npm install, with
-  `eileen-shim` in the script's place, and on later CLI versions.
+  a brain under #512's list gives its shim none (point 21). The hooks' connections come from
+  the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below), which also
+  saw the MCP server in the CLI's session with a worker's argv (without `--effort` and
+  `--plugin-dir`) and from an npm install. Not yet verified: with `--effort` and `--plugin-dir`,
+  on Ubuntu 26.04, with a native install, with `eileen-shim` in the script's place, and on later
+  CLI versions.
+- For `wp10/measure-cli-bash-session`, on this WSL2 machine (Ubuntu 24.04.4, kernel
+  6.18.33.2-microsoft-standard-WSL2) on 2026-12-21: the claude CLI starts each Bash command's
+  shell in a session and process group of its own, so on Linux a worker's commands, and what
+  they start, are outside its job from their start (LINUX.md section 5, the `Jobs` registry;
+  Findings for other packages, point 44), while it posts every hook from its own process,
+  inside its session. The CLI was 2.1.353 (`--version`), installed from npm for this
+  measurement alone, not the desktop app's managed copy: `npm install --prefix <scratch>
+  --ignore-scripts @anthropic-ai/claude-code@2.1.353`, with a scratch npm cache, fetched the
+  package and its platform package `@anthropic-ai/claude-code-linux-x64` 2.1.353, and the
+  package's own install script, `install.cjs`, run by hand, hard-linked that package's native
+  executable over the package's `bin/claude.exe`, a placeholder shell script until then (point
+  31). It ran by its full path, with a scratch `CLAUDE_CONFIG_DIR` and `HOME` under the
+  worktree's `target/scratch/`, a dummy `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` at a fake
+  model endpoint on `127.0.0.1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and
+  `DISABLE_AUTOUPDATER=1`, in a user and network namespace of its own whose one interface was
+  its loopback: `unshare --user --map-current-user --keep-caps --net` (util-linux 2.39.3), `ip
+  link set lo up`, then `setpriv --inh-caps=-all --ambient-caps=-all`, so neither the CLI nor
+  anything it started had a capability (`--keep-caps` alone hands them on as ambient ones, and
+  without it `ip` cannot bring the loopback up: "Operation not permitted"). No credential or
+  settings file was read, and nothing left the namespace. The fake, a scratch Node script (Node
+  26.15.0), answered each `POST /v1/messages` whose `tools` held `Bash` with one `Bash`
+  `tool_use` until a `tool_result` had come, and every other one with an `end_turn` text,
+  streaming when asked; the model requests, two a run and one where the command still ran when
+  the run ended, all streamed and all had `Bash` among their tools. As `eileen-supervisor`
+  starts a `ClaudeSession` child, `setsid -w` ran a `/bin/sh` script that recorded its PID,
+  process group and session, one number in every run, and exec'd the CLI. Two flag sets: the
+  subset `-p probe --output-format stream-json --verbose --setting-sources "" --settings <file>
+  --strict-mcp-config --allowedTools Bash`, and a
+  worker's `argv` as `session.rs` writes it (`argv`, :347), with the user message on stdin,
+  `--model` a full id, `--append-system-prompt`, `--tools Bash`, `--allowedTools Bash`,
+  `--disallowedTools Task,Agent,Workflow`, `--permission-mode dontAsk`,
+  `--permission-prompt-tool mcp__eileen__approve`, `--no-session-persistence`, `--no-chrome` and
+  an `--mcp-config` naming one stdio server, `eileen`, a scratch Node script with one tool,
+  `approve`; it left out `--effort`, `--plugin-dir`, `--resume` and `--fork-session`. The
+  settings file had `settings`'s shape (`session.rs:454`): an `http` hook for `PreToolUse` and
+  `PermissionRequest` (10 s, `onFailure` `block`) and for each of `BUS_HOOKS` (5 s), with
+  Eileen's two headers and `allowedEnvVars`, and one more for `PostToolUse`, which Eileen does
+  not set, all to a second listener of the fake's on `127.0.0.1`, which allowed the
+  `PreToolUse`. Two environments: the probe shell's less what section 2.12's worker denylist
+  removes and two vendor sign-in switches, with the git configuration and the session's own
+  variables from `env.rs` (`add_off_switches` and `add_session_vars`, with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` among them) with dummy tokens; and `env -i` with
+  `PATH` and the two variables the hooks' headers name. The fake's one `Bash` command was
+  `sleep 60 </dev/null >/dev/null 2>&1 & /bin/sh <probe> $$ $! <folder>`: the probe wrote
+  fields 4 to 6 of `/proc/<pid>/stat` (parent, process group, session) for the command's shell
+  (`$$`) and each of its ancestors up to the CLI, and for the sleeper (`$!`). At each
+  connection to the hook listener, and again at each request on it, the fake found the client
+  socket's inode in the namespace's `/proc/net/tcp` and every process with a `/proc/<pid>/fd`
+  link to it, the walk `tcp_client_pid` makes after its sock_diag query
+  (`crates/eileen-supervisor/src/ipc/linux/diag.rs:79`), and recorded each holder's PID,
+  process group and session. Each flag set ran under each environment with three ends, twelve
+  runs in all:
+
+  | End of the run | Runs | The sleeper after it | Hooks, all on one connection |
+  |---|---|---|---|
+  | `kill -KILL -<the CLI's process group>` (#106's cancel) while the CLI waits for the model's answer to the `tool_result` | 4 | alive | `PreToolUse`, `PostToolUse` |
+  | `SIGKILL` to every process in the CLI's session, at the same point | 4 | alive | `PreToolUse`, `PostToolUse` |
+  | The turn ends, the CLI exits 0, then the same group kill, as `try_wait` makes it | 4 | alive | `PreToolUse`, `PostToolUse`, `Stop` |
+
+  In all twelve the command's shell was the CLI's child and led a session and process group of its
+  own (its PID, process group and session one number, not the CLI's), and the sleeper was in that
+  shell's session and group. The CLI's session held the CLI and, with a worker's flags, its MCP
+  server, in the CLI's process group and session as #622 measured, now with a worker's argv less
+  `--effort` and `--plugin-dir`, so the probe told a process in the CLI's session from one outside
+  it within each run; the command's shell and the sleeper were never in it. After each end the
+  CLI's session was empty and the sleeper ran on, reparented to PID 2758, a WSL init process, once
+  its shell had exited. Eight more runs, two with each flag set and environment, ran `<probe> $$
+  $$ <folder>; sleep 60` and, while the `sleep` ran, killed the CLI's group in four and every process
+  in the CLI's session in the other four: in all eight the command's shell and its `sleep` ran on.
+  Four more, with a worker's flags under both environments, sent `SIGTERM` to the CLI's group
+  instead, two during that foreground `sleep` and two once the first command had finished: in the
+  first two the CLI ended on the signal (status 143) and the command's shell and `sleep` were gone
+  with it, and in the other two the sleeper the command left ran on. The hooks: in all twenty-six
+  runs the CLI opened one connection to the listener at its first hook and sent each later hook of
+  the run on it; every walk on the CLI's hook connection, at its opening and at each request, found
+  one holder, the CLI itself, in its own process group and session, so neither a command's shell
+  nor the sleeper held the socket; and the `Authorization` and `X-Eileen-Session` headers came
+  expanded from `$EILEEN_HOOK_TOKEN` and `$EILEEN_SESSION_ID`. Two of the twenty-six, one with each
+  flag set, were controls whose command also connected to the listener from `bash` under `setsid`
+  and from a plain `bash`: the walk named each connection's `bash`, the first in a session of its
+  own and the second in the command shell's, so it tells the CLI's connection from another
+  process's. So a Linux cancel of a Claude session misses every command its worker runs: #106's
+  kill of the group and a kill of the whole session leave a command that runs and anything a
+  command started in the background, and the CLI's own exit leaves the latter, where a Windows
+  worker's Job Object, which never allows breakaway, holds them; the cgroup scope would hold them,
+  since `setsid` leaves a session and not a cgroup (Planned). And the hook check admits the real
+  CLI: its hooks come from its own process, in the session's job, over a connection whose one
+  holder is the CLI [inferred: Eileen's own `tcp_client_pid` and `hook_caller` were not run on
+  these connections]. Not yet verified: on Ubuntu 26.04, with a native install, on later CLI
+  versions, with the Bash tool's `run_in_background`, which
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's sessions, with a subagent's
+  commands, and against Eileen's own hooks endpoint in the fake's place.
 
 Not yet verified:
 
@@ -5068,8 +5426,7 @@ Not yet verified:
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
-  that the claude CLI's hooks' connections come from its own process (its MCP servers are in its
-  session, measured above); whether the CLI's Read, Write and Edit
+  whether the CLI's Read, Write and Edit
   tools read `..` by string; that
   `fusermount3` sets a mount's `user_id` to its caller's; the cost of the `/proc` walk behind
   `tcp_client_pid`; the owner of a user scope's files on Ubuntu 26.04 (on 24.04 they are the
