@@ -434,8 +434,8 @@ fn lineage_holds(
 /// the input's parts, split at each NUL, are a MIME type, an `aliases` file, and then each a
 /// `mimeapps.list`, `defaults.list` or `mimeinfo.cache` (where the probe refuses one that is not
 /// UTF-8, the bytes are decoded lossily, above). A file reads with keys of a MIME type's
-/// characters alone, each of its lines that is not blank or a comment as one group or one key, so
-/// a malformed line refuses the file; it reads as a desktop entry too exactly when each of its
+/// characters alone, each line but the blank ones and the comments as the group or the key and
+/// value it writes, so a malformed line refuses the file; it reads as a desktop entry too exactly when each of its
 /// keys may be one's, with the same groups; and written again from its groups it reads back the
 /// same. Each group `handler` reads gives each key once, with its last line's list. The desktop
 /// file IDs listed for the type, or for the type it is an alias of, are ones a line of that type
@@ -487,11 +487,8 @@ fn lists_read(text: &str) -> Result<Option<KeyFile>, &'static str> {
     if entry.is_some() != keys_of(ENTRY_KEY) || entry.is_some_and(|entry| entry != file) {
         return Err("a file reads as a desktop entry otherwise than as a list of the same keys");
     }
-    let says = |line: &&str| !line.is_empty() && !line.starts_with('#');
-    if text.lines().map(str::trim_ascii_start).filter(says).count()
-        != file.groups.len() + lines().count()
-    {
-        return Err("a file was read with a line that is no group, key, comment or blank");
+    if !line_for_line(text, &file) {
+        return Err("a file was read otherwise than line for line as it is written");
     }
     if parse_keys(&list_text(&file), Keys::MimeTypes).as_ref() != Some(&file) {
         return Err("a list written again from its groups read back different");
@@ -506,14 +503,34 @@ fn list_text(file: &KeyFile) -> String {
     for (name, lines) in &file.groups {
         out.extend(["[", name, "]\r\n"]);
         for line in lines {
-            out.push_str(&line.key);
-            if let Some(locale) = &line.locale {
-                out.extend(["[", locale, "]"]);
-            }
-            out.extend(["=", &line.raw, "\r\n"]);
+            out.extend([&key_text(line), "=", &line.raw, "\r\n"]);
         }
     }
     out
+}
+
+/// `line`'s key as a key file writes it, with its locale.
+fn key_text(line: &keyfile::Line) -> String {
+    let locale = line.locale.as_ref().map(|locale| format!("[{locale}]"));
+    line.key.clone() + &locale.unwrap_or_default()
+}
+
+/// Whether `text`'s lines but the blank ones and the comments are `file`'s, one for one and in
+/// order: a group's header, or a key, `=` and all the value after it but the blanks around each.
+fn line_for_line(text: &str, file: &KeyFile) -> bool {
+    let mut written = text
+        .lines()
+        .map(str::trim_ascii_start)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let key_reads = |written: &str, read: &keyfile::Line| {
+        let before = written.strip_suffix(read.raw.as_str()).map(str::trim_ascii_end);
+        let key = before.and_then(|before| before.strip_suffix('='));
+        key.is_some_and(|key| key.trim_ascii_end() == key_text(read))
+    };
+    file.groups.iter().all(|(name, lines)| {
+        written.next().is_some_and(|line| line.trim_ascii_end() == format!("[{name}]"))
+            && lines.iter().all(|read| written.next().is_some_and(|line| key_reads(line, read)))
+    }) && written.next().is_none()
 }
 
 /// The check of `lines`, what `group` gives for `file`'s groups called `name`: each key of an
