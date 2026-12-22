@@ -923,6 +923,7 @@ dependencies = [
  "eileen-fleet",
  "eileen-harness",
  "eileen-learn",
+ "eileen-platform",
  "eileen-record",
  "eileen-replay",
  "eileen-rt",

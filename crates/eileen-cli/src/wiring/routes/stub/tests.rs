@@ -10,6 +10,7 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_harness::models::PROBE_FOLDER;
 use eileen_harness::{Doing, EndpointError, SessionEndpoints as _, SessionGrounds};
+use eileen_runtime::cli::NoProbe;
 use eileen_runtime::paths::wide::RunWide;
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_supervisor::ipc::Jobs;
@@ -18,7 +19,7 @@ use eileen_trace::test_support::capture;
 
 use super::super::tests::{Folder, SCRIPT};
 use super::{HARNESS, SCRIPT_VAR, Scripted, Stub};
-use crate::wiring::endpoints::Endpoints;
+use crate::wiring::endpoints::{Endpoints, Registry};
 use crate::wiring::harness;
 
 fn stub(folder: &Folder) -> Stub {
@@ -46,7 +47,8 @@ fn a_session_opened_gets_the_script_of_the_start_in_its_own_scratch_folder_only(
     let folder = Folder::new("session");
     let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
     let data = folder.data().to_string_lossy().into_owned();
-    let endpoints = Endpoints::new(sessions.clone(), data, RunWide::default());
+    let registry = Registry { sessions: sessions.clone(), probe: Arc::new(NoProbe) };
+    let endpoints = Endpoints::new(registry, data, RunWide::default());
     let scripted = Scripted { endpoints, stub: stub(&folder) };
     fs::write(folder.file("script.ndjson"), "changed since").unwrap();
 
@@ -74,7 +76,8 @@ fn a_session_whose_script_cannot_be_written_still_opens_and_the_log_says_so() {
     let folder = Folder::new("unwritten");
     let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
     let data = folder.data().to_string_lossy().into_owned();
-    let endpoints = Endpoints::new(sessions, data, RunWide::default());
+    let registry = Registry { sessions, probe: Arc::new(NoProbe) };
+    let endpoints = Endpoints::new(registry, data, RunWide::default());
     let scripted = Scripted { endpoints, stub: stub(&folder) };
     let session = WorkerSessionId::from_parts(1_790_000_000_000, 1);
     fs::create_dir_all(folder.data()).unwrap();

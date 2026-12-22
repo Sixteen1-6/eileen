@@ -23,6 +23,8 @@
 //!   the core speaks UTC and a `local_time.unread` warning says so. On Linux it speaks UTC until
 //!   WP10 wires `eileen-shell-linux`'s reader.
 
+use std::sync::Arc;
+
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
 use eileen_core::{CoreConfig, CorePorts, LocalTime};
@@ -31,7 +33,6 @@ use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
 use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
-use eileen_runtime::sessions::Sessions;
 
 pub mod endpoints;
 pub mod harness;
@@ -39,6 +40,7 @@ pub mod routes;
 mod servers;
 pub mod speech;
 
+use endpoints::Registry;
 use routes::stub::Stub;
 use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
@@ -55,6 +57,7 @@ use speech::Speech;
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let (parts, doing) = server_parts(root);
+    let probe = Arc::clone(&parts.probe);
     let made = servers(root, parts)?;
     let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
     // Last of all that can fail here: a run refused for a port or a pipe makes no file, and
@@ -62,28 +65,29 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
     let config = core_config();
-    let models = models(args, root, made.sessions, &config.config.routing, &doing, stub);
+    let registry = Registry { sessions: made.sessions, probe };
+    let models = models(args, root, registry, &config.config.routing, &doing, stub);
     let mut wired = core(config, models, speech, sound);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
-/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// `--replay-models`, otherwise the harness over `registry` with the core's `routing`, which
 /// records in `doing` what each session is on and starts `stub` in place of `claude` when there
 /// is one.
 #[must_use]
 pub fn models(
     args: &RunArgs,
     root: &Root<'_>,
-    sessions: Sessions,
+    registry: Registry,
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions, routing, doing, stub),
+        None => harness::component(root, registry, routing, doing, stub),
     }
 }
 
