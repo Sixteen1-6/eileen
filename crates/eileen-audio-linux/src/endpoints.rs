@@ -4,8 +4,8 @@
 //!
 //! - `register_audio_thread`: [`RealtimeKit::promote`] for the calling thread, on the system bus.
 //! - `set_communications_ducking`: nothing to do to opt out, and nothing to opt back into.
-//! - `default_capture`: the audio server's default source; `default_render_loopback`: the default
-//!   sink's monitor, a source too. The next section says how.
+//! - `default_capture`: the audio server's default source, where it is a microphone;
+//!   `default_render_loopback`: the default sink's monitor, a source too. The next section says how.
 //! - `endpoints` and `watch_endpoints`: the trait's `Unavailable`. They wait for the client's
 //!   requests for the server's sink and source lists, and for its events (`SUBSCRIBE`).
 //!
@@ -14,9 +14,10 @@
 //! Each reads the server's defaults, then the device by name: the default source, or the default
 //! sink and then its monitor source. It answers the source's name as the endpoint's id, its
 //! description, else its name, as the friendly name, and its sample spec's rate and channels as
-//! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`,
-//! as a machine with no microphone does. The category is not read: `PipeWire` and `PulseAudio`
-//! have one default source and no communications endpoint of their own, as Windows has.
+//! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`.
+//! So does a default source that is a sink's monitor, the one a server falls back to on a machine
+//! with no microphone, since it hears what the speakers play. The category is not read: `PipeWire`
+//! and `PulseAudio` have one default source and no communications endpoint, as Windows has.
 //!
 //! The endpoints keep one [`AudioServer`], since each connection is a thread and a handshake. It
 //! is made on a call's first use, at the socket [`LinuxAudioEndpoints::with_audio_server`] names,
@@ -201,13 +202,11 @@ impl LinuxAudioEndpoints {
 }
 
 impl AudioEndpoints for LinuxAudioEndpoints {
-    /// The audio server's default source, whatever `category` is: the server has one default
-    /// source, and no communications endpoint of its own (the module's doc).
+    /// The audio server's default source, where it is a microphone, whatever `category` is: the
+    /// server has one default source, and no communications endpoint of its own (the module's doc).
     fn default_capture(&self, _category: StreamCategory) -> Result<EndpointInfo, PlatformError> {
         self.audio.ask(self.settings.deadline, |server, budget| {
-            let source = server.server_info(budget.left())?.default_source;
-            let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
-            Ok(endpoint(server.source_by_name(&source, budget.left())?))
+            Ok(endpoint(default_microphone(server, budget)?))
         })
     }
 
@@ -253,6 +252,21 @@ impl AudioEndpoints for LinuxAudioEndpoints {
         let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
         Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
     }
+}
+
+/// `server`'s default source, within `budget`: `NotFound` when there is none, or it is a sink's
+/// monitor (the module's doc). The microphone's stream asks it too (`streams.rs`).
+pub(crate) fn default_microphone(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<SourceInfo, AudioServerError> {
+    let source = server.server_info(budget.left())?.default_source;
+    let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
+    let source = server.source_by_name(&source, budget.left())?;
+    if source.monitor_of_sink.is_some() {
+        return Err(AudioServerError::NotFound { what: CAPTURE });
+    }
+    Ok(source)
 }
 
 /// The name of the source that records what `server`'s default sink plays, its monitor, within

@@ -562,6 +562,24 @@ fn a_server_with_no_defaults_answers_not_found() {
 }
 
 #[test]
+fn a_default_source_that_is_a_monitor_is_no_microphone() {
+    // What PulseAudio and WirePlumber fall back to on a machine with no microphone.
+    let audio = FakeAudioServer::answering(Machine { source: Some(MONITOR), ..HEADSET });
+    let bus = PrivateBus::start();
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).with_audio_server(audio.socket());
+    assert_eq!(
+        endpoints.default_capture(StreamCategory::Speech),
+        Err(PlatformError::NotFound { what: "default capture endpoint" }),
+        "it hears what the speakers play"
+    );
+    assert_eq!(
+        endpoints.default_render_loopback(),
+        Ok(endpoint(MONITOR, "Monitor of USB Headset", 2)),
+        "which the loopback is there for"
+    );
+}
+
+#[test]
 fn a_default_sink_with_no_monitor_has_no_loopback() {
     let audio = FakeAudioServer::answering(Machine { monitored: false, ..HEADSET });
     let bus = PrivateBus::start();

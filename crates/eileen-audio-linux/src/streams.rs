@@ -14,20 +14,31 @@
 //! - [`Lost`] says why a host is to open its stream again. A suspended device, a stream's first
 //!   sound and an underflow say nothing: a host watches for a device that has gone quiet.
 //!
-//! # The loopback
+//! # The microphone and the loopback
 //!
-//! It is the default sink's monitor, by the name the sink gives it ([`default_monitor`]). A stream
-//! of the default speakers or microphone moves to a new default, and hears so. This one does not:
-//! `PulseAudio` leaves a stream on the source it named, and tells it nothing
-//! (`pa_source_move_streams_to_default_source`, 17.0). So with a headset plugged in, the speakers'
-//! stream reports [`Lost::Changed`] while an open loopback goes on recording the old sink, in
-//! silence, whose buffers a host's watch takes for a device at work. The server tells only a client
-//! that asks for its events (`SUBSCRIBE`), which `eileen-audioserver-linux` does not yet; until it
-//! does, a host can take its speakers' report as its loopback's too.
+//! The microphone is the default source, and the loopback the default sink's monitor, by the name
+//! the sink gives it ([`default_monitor`]). Neither may pass for the other, and a server moves one
+//! onto the other. With no microphone left, the default source is a sink's monitor: `PulseAudio`
+//! 17.0 only ranks one below other sources (`compare_sources`), and `WirePlumber` 0.4.17 and 0.5.8
+//! count sinks among the candidates. A loopback whose sink goes moves to the default source, the
+//! microphone where there is one. So:
 //!
-//! When the sink itself goes, `PulseAudio` moves the loopback to the default source, the
-//! microphone where there is one. So a loopback that has moved hands on no more audio, and reports
-//! the change: the user's own voice never passes for what the speakers play.
+//! - the microphone's open looks the default source up first, and a monitor is `NotFound`
+//!   ([`default_microphone`]);
+//! - a capture stream that has moved hands on no more audio, and reports [`Lost::Changed`]: the
+//!   host's next open looks the device up again. A default that turns into a monitor between the
+//!   lookup and the stream's creation, one after the other, is not seen.
+//!
+//! The speakers and the microphone name no device, and move to a new default. The loopback names
+//! its monitor, and `PulseAudio` moves only the old default's streams to a new one: the sink's
+//! inputs, and the default source's outputs (`pa_source_move_streams_to_default_source`). The
+//! monitor is not the default source while there is a microphone, so with a headset plugged in, the
+//! speakers' stream reports [`Lost::Changed`] while an open loopback goes on recording the old sink,
+//! in silence, whose buffers a host's watch takes for a device at work. The server tells only a
+//! client that asks for its events (`SUBSCRIBE`), which `eileen-audioserver-linux` does not yet;
+//! until it does, a host can take its speakers' report as its loopback's too. With no microphone,
+//! the monitor can be the default source, and then the loopback does move, onto the new sink's
+//! monitor or a microphone just plugged in, and reports it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,7 +50,7 @@ use eileen_audioserver_linux::{
 };
 use eileen_platform::{Deadline, PlatformError};
 
-use crate::endpoints::{Budget, default_monitor};
+use crate::endpoints::{Budget, default_microphone, default_monitor};
 
 /// Why a host is to open its stream again: `eileen-audio`'s reasons, but for the quiet device,
 /// which it tells by itself.
@@ -79,8 +90,9 @@ impl CaptureStream {
     /// Their channels.
     pub const CHANNELS: u16 = 1;
 
-    /// Opens the default microphone, corked, on this session's audio server, within `deadline`. A
-    /// server with none answers [`PlatformError::NotFound`], and no server
+    /// Opens the default microphone, corked, on this session's audio server, within `deadline` for
+    /// its lookup and its open together. A server with none answers [`PlatformError::NotFound`],
+    /// one whose default source is a sink's monitor included, and no server
     /// [`PlatformError::Unavailable`], as for each open here.
     pub fn microphone(
         deadline: Deadline,
@@ -98,7 +110,13 @@ impl CaptureStream {
         on_audio: impl FnMut(&[f32]) + Send + 'static,
         on_lost: impl FnMut(Lost) + Send + 'static,
     ) -> Result<Self, PlatformError> {
-        Self::record(socket, None, deadline, on_audio, on_lost)
+        let budget = Budget::start(deadline);
+        let server = AudioServer::connect_to(socket, budget.left())?;
+        // Looked up for the check alone: a stream that names no source follows the default.
+        let _microphone = default_microphone(&server, &budget)?;
+        // Its one use: the stream has a connection of its own.
+        drop(server);
+        Self::record(socket, None, budget.left(), on_audio, on_lost)
     }
 
     /// Opens what the default speakers play, corked, on this session's audio server, within
@@ -117,14 +135,26 @@ impl CaptureStream {
     pub fn loopback_at(
         socket: &Path,
         deadline: Deadline,
-        mut on_audio: impl FnMut(&[f32]) + Send + 'static,
-        mut on_lost: impl FnMut(Lost) + Send + 'static,
+        on_audio: impl FnMut(&[f32]) + Send + 'static,
+        on_lost: impl FnMut(Lost) + Send + 'static,
     ) -> Result<Self, PlatformError> {
         let budget = Budget::start(deadline);
         let server = AudioServer::connect_to(socket, budget.left())?;
         let monitor = default_monitor(&server, &budget)?;
         // Its one use: the stream has a connection of its own.
         drop(server);
+        Self::record(socket, Some(monitor), budget.left(), on_audio, on_lost)
+    }
+
+    /// Opens a stream on `source`, or on the default source, that hands on no audio once it has
+    /// been lost (the module's doc).
+    fn record(
+        socket: &Path,
+        source: Option<String>,
+        deadline: Deadline,
+        mut on_audio: impl FnMut(&[f32]) + Send + 'static,
+        mut on_lost: impl FnMut(Lost) + Send + 'static,
+    ) -> Result<Self, PlatformError> {
         // Both callbacks run on the stream's thread, so the flag orders nothing.
         let moved = Arc::new(AtomicBool::new(false));
         let moving = Arc::clone(&moved);
@@ -137,17 +167,6 @@ impl CaptureStream {
             moving.store(true, Ordering::Relaxed);
             on_lost(lost);
         };
-        Self::record(socket, Some(monitor), budget.left(), on_audio, on_lost)
-    }
-
-    /// Opens a stream on `source`, or on the default source.
-    fn record(
-        socket: &Path,
-        source: Option<String>,
-        deadline: Deadline,
-        on_audio: impl FnMut(&[f32]) + Send + 'static,
-        on_lost: impl FnMut(Lost) + Send + 'static,
-    ) -> Result<Self, PlatformError> {
         let spec = RecordSpec { source, rate: Rate::Hz48000, channels: Channels::Mono };
         Ok(Self(RecordStream::open_at(socket, spec, deadline, on_audio, telling(on_lost))?))
     }

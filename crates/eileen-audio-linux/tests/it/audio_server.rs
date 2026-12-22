@@ -301,6 +301,9 @@ fn reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>>
         (GET_SINK_INFO, DISPLAY) => {
             device(4, DISPLAY, "Display", STEREO, &[Value::U32(5), text(Some(DISPLAY_MONITOR))])
         }
+        (GET_SOURCE_INFO, DISPLAY_MONITOR) => {
+            device(5, DISPLAY_MONITOR, "Monitor of Display", STEREO, &[Value::U32(4)])
+        }
         _ => None,
     }
 }

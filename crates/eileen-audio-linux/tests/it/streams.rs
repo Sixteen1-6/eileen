@@ -8,10 +8,11 @@ use eileen_audio_linux::{CaptureStream, Lost, RenderStream};
 use eileen_audioserver_linux::packet::{CORK_PLAYBACK_STREAM, CORK_RECORD_STREAM};
 use eileen_audioserver_linux::packet::{CREATE_PLAYBACK_STREAM, CREATE_RECORD_STREAM};
 use eileen_audioserver_linux::packet::{DELETE_PLAYBACK_STREAM, DELETE_RECORD_STREAM};
-use eileen_audioserver_linux::packet::{GET_SERVER_INFO, GET_SINK_INFO, STARTED, UNDERFLOW};
+use eileen_audioserver_linux::packet::{GET_SERVER_INFO, GET_SINK_INFO, GET_SOURCE_INFO};
 use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_KILLED, PLAYBACK_STREAM_MOVED};
 use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_SUSPENDED, RECORD_STREAM_KILLED};
 use eileen_audioserver_linux::packet::{RECORD_STREAM_MOVED, RECORD_STREAM_SUSPENDED};
+use eileen_audioserver_linux::packet::{STARTED, UNDERFLOW};
 use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
 use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::{self, Clock};
@@ -178,8 +179,14 @@ fn the_microphone_records_the_default_source_in_48_khz_mono() {
     assert_eq!((CaptureStream::RATE_HZ, CaptureStream::CHANNELS), (48_000, 1), "as it says");
     assert_eq!(
         commands(&sent),
-        [CREATE_RECORD_STREAM, CORK_RECORD_STREAM, DELETE_RECORD_STREAM],
-        "created, uncorked and deleted, with nothing else asked"
+        [
+            GET_SERVER_INFO,
+            GET_SOURCE_INFO,
+            CREATE_RECORD_STREAM,
+            CORK_RECORD_STREAM,
+            DELETE_RECORD_STREAM
+        ],
+        "the default source looked up, then created, uncorked and deleted, with nothing else asked"
     );
 }
 
@@ -228,10 +235,13 @@ fn the_speakers_play_the_fill_on_the_default_sink_in_48_khz_stereo() {
 #[test]
 fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
     for (of, expected) in [
-        (Capture::Microphone, &[CREATE_RECORD_STREAM, DELETE_RECORD_STREAM][..]),
+        (
+            Capture::Microphone,
+            [GET_SERVER_INFO, GET_SOURCE_INFO, CREATE_RECORD_STREAM, DELETE_RECORD_STREAM],
+        ),
         (
             Capture::Loopback,
-            &[GET_SERVER_INFO, GET_SINK_INFO, CREATE_RECORD_STREAM, DELETE_RECORD_STREAM],
+            [GET_SERVER_INFO, GET_SINK_INFO, CREATE_RECORD_STREAM, DELETE_RECORD_STREAM],
         ),
     ] {
         let (server, sent) = serving(HEADSET, nothing);
@@ -251,10 +261,12 @@ fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
 
 #[test]
 fn a_missing_default_is_not_found() {
-    let microphone = "the audio server's CREATE_RECORD_STREAM";
+    let microphone = "default capture endpoint";
     let loopback = "default render loopback";
     let cases = [
         (Capture::Microphone, Machine { source: None, ..HEADSET }, microphone),
+        // With no microphone, a server's default source is a sink's monitor, not none.
+        (Capture::Microphone, Machine { source: Some(MONITOR), ..HEADSET }, microphone),
         (Capture::Loopback, Machine { sink: None, ..HEADSET }, loopback),
         (Capture::Loopback, Machine { monitored: false, ..HEADSET }, loopback),
     ];
@@ -349,20 +361,46 @@ fn audio_across_a_move(client: &mut Client) {
 }
 
 #[test]
-fn a_moved_loopback_hands_on_no_more_audio_and_a_moved_microphone_does() {
+fn a_moved_capture_stream_hands_on_no_more_audio() {
     // As PulseAudio moves both when the headset is unplugged: to the default source, the next
-    // microphone, which for the loopback is not what the speakers play.
-    for (of, expected) in
-        [(Capture::Loopback, &[vec![0.25]][..]), (Capture::Microphone, &[vec![0.25], vec![0.75]])]
-    {
+    // microphone, which for the loopback is not what the speakers play. The microphone's host opens
+    // it again, since the next source can as well be a monitor.
+    for of in [Capture::Loopback, Capture::Microphone] {
         let (server, _sent) = serving(HEADSET, audio_across_a_move);
         let (stream, heard) = capture(&server, of, DEADLINE);
         let stream = stream.unwrap();
         stream.start(DEADLINE).unwrap();
         assert_eq!(heard.lost_to_the_end(), [Lost::Changed, Lost::Gone], "{of:?}: it moved");
-        assert_eq!(heard.audio.iter().collect::<Vec<_>>(), expected, "{of:?}: its audio");
+        assert_eq!(heard.audio.iter().collect::<Vec<_>>(), [[0.25]], "{of:?}: its audio");
         drop(stream);
     }
+}
+
+#[test]
+fn a_microphone_moved_onto_a_monitor_hears_nothing_of_it_and_is_not_found_again() {
+    // The headset, the only microphone, is unplugged with the display's speakers still there: the
+    // default source is their monitor, which the server moves the open microphone to.
+    let unplugged = Machine { sink: Some(DISPLAY), source: Some(DISPLAY_MONITOR), ..HEADSET };
+    let (seen, _sent) = sync_channel(64);
+    let server = FakeAudioServer::start(move |client, n| {
+        // Two clients to a microphone: its lookup and its stream.
+        let machine = if n < 2 { HEADSET } else { unplugged };
+        client.shake_hands();
+        client.stream(machine, &seen, &|client: &mut Client| {
+            client.event(RECORD_STREAM_MOVED, &moved_to(DISPLAY_MONITOR));
+            client.audio(&[0.75]);
+            client.event(RECORD_STREAM_KILLED, &[]);
+        });
+    });
+    let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.lost_to_the_end(), [Lost::Changed, Lost::Gone], "its host hears of the move");
+    assert_eq!(heard.audio.iter().count(), 0, "and nothing of what the speakers play");
+    drop(stream);
+    let (stream, _heard) = capture(&server, Capture::Microphone, DEADLINE);
+    let what = "default capture endpoint";
+    assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "nor does the next open");
 }
 
 #[test]
@@ -413,26 +451,29 @@ fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
 }
 
 #[test]
-fn one_deadline_bounds_all_the_loopback_asks() {
+fn one_deadline_bounds_all_a_capture_stream_asks() {
     let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
-    let server = FakeAudioServer::start(move |client, n| {
-        if n == 0 {
-            // The lookup's connection, which the server takes most of the deadline to let in.
-            client.shake_hands_after(Some(late));
-            client.serve(HEADSET, usize::MAX);
-        } else {
-            // The stream's, whose creation is never answered.
-            client.shake_hands();
-            while client.read().is_some() {}
-        }
-    });
-    let started = clock::system().mono().0;
-    let (stream, _heard) = capture(&server, Capture::Loopback, Deadline::after(shared));
-    let waited = Duration::from_nanos(clock::system().mono().0 - started);
-    let call = "opening a record stream on the audio server";
-    assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "its creation");
-    assert!(
-        waited >= shared && waited < shared + late * 2 / 3,
-        "with what the lookup left of the one deadline, not a whole one more: {waited:?}"
-    );
+    for of in [Capture::Microphone, Capture::Loopback] {
+        let server = FakeAudioServer::start(move |client, n| {
+            if n == 0 {
+                // The lookup's connection, which the server takes most of the deadline to let in.
+                client.shake_hands_after(Some(late));
+                client.serve(HEADSET, usize::MAX);
+            } else {
+                // The stream's, whose creation is never answered.
+                client.shake_hands();
+                while client.read().is_some() {}
+            }
+        });
+        let started = clock::system().mono().0;
+        let (stream, _heard) = capture(&server, of, Deadline::after(shared));
+        let waited = Duration::from_nanos(clock::system().mono().0 - started);
+        let call = "opening a record stream on the audio server";
+        let late_open = PlatformError::DeadlineExceeded { call };
+        assert_eq!(stream.unwrap_err(), late_open, "{of:?}: its creation");
+        assert!(
+            waited >= shared && waited < shared + late * 2 / 3,
+            "{of:?}: with what the lookup left of the one deadline, not a whole one more: {waited:?}"
+        );
+    }
 }

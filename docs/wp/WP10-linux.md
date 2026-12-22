@@ -1454,17 +1454,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   devices as streams, with none of the client's types in a signature, since BUILD.md section 3.1
   lets `eileen-audio` take this crate and not `eileen-audioserver-linux`. `CaptureStream` opens
   the microphone, a record stream with no source named, or the loopback, a record stream on the
-  default sink's monitor, by the lookup `default_render_loopback` makes, now shared; both in 48 kHz
-  mono, so the conversion to 16 kHz stays `eileen-audio`'s, measured against section 6.6's bar.
+  default sink's monitor, by the lookups `default_capture` and `default_render_loopback` make, now
+  shared; both in 48 kHz mono, so the conversion to 16 kHz stays `eileen-audio`'s, measured against
+  section 6.6's bar. A default source that is a sink's monitor, the one a server falls back to with
+  no microphone, is `NotFound` for the stream, and now for `default_capture` too.
   `RenderStream` opens the speakers as `PlaybackSpec::SPEAKERS` has them. Each open is corked and
   within one deadline for all it asks, `start` uncorks it apart, `thread_id` gives its audio
   thread's kernel id, and errors are `PlatformError`'s. `Lost` has the three reasons
   `eileen-audio`'s host reports: `Changed` for a move, `Gone` for a kill and `Failed` for the
-  connection's end; a suspension, a start and an underflow report nothing. A loopback that has
-  moved hands on no more audio, since PulseAudio moves it to the microphone when its sink goes; one
-  still open is not told of a new default sink (both in Surprises). Against the fake audio server of
-  `wp10/audio-endpoints-defaults`, extended to streams, `eileen-audio-linux::it::streams` (eleven
-  tests); against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence
+  connection's end; a suspension, a start and an underflow report nothing. A capture stream that has
+  moved hands on no more audio, since PulseAudio can move a loopback to the microphone and a
+  microphone to a monitor; an open loopback is mostly not told of a new default sink (both in
+  Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`, extended to
+  streams, `eileen-audio-linux::it::streams` (twelve tests) and one more in `it::endpoints`;
+  against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence
   on the default sink (Measured). It advances BUILD.md 6.12 acceptance 3 by what `eileen-audio`'s
   Linux host is to open, which nothing opens yet. That host, in `eileen-audio`, comes next, as an
   amendment, and `SUBSCRIBE` in the client, for the loopback.
@@ -2834,7 +2837,7 @@ below).
     eleven new tests in `eileen-audio-linux::it::endpoints`, and two cases of the `AudioEndpoints`
     suite), `wp10/audio-linux-streams` (the default microphone, loopback and speakers as streams a
     host opens and starts apart, against the same fake server, `eileen-audio-linux::it::streams`,
-    eleven tests),
+    twelve tests, and `it::endpoints::a_default_source_that_is_a_monitor_is_no_microphone`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4282,21 +4285,41 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   measurement of this branch, which was let in. libpulse sends `SCM_CREDENTIALS` with its
   `AUTH`; the client turns `SO_PASSCRED` on for its own socket before its first write, which
   attaches its uid to every write whatever the server's timing.
-- An open loopback stays on the old sink when the default sink changes, and nothing says so
-  (`wp10/audio-linux-streams`). A sink's monitor is recorded by its name, and PulseAudio 17.0 moves
-  only the sink's own inputs to a new default: it leaves a record stream on the source it named
-  (`pa_sink_move_streams_to_default_sink` in `pulsecore/sink.c`,
-  `pa_source_move_streams_to_default_source` in `source.c`). So once a headset is plugged in, the
+- With no microphone, the default source is what the speakers play (`wp10/audio-linux-streams`).
+  PulseAudio 17.0 takes the best of all its sources and only ranks a sink's monitor below the
+  others, or above one whose port is unplugged (`compare_sources` in `pulsecore/core.c`), so a
+  machine with speakers has a default source, and a record stream that names no source gets it
+  (`pa_namereg_get` in `namereg.c`). WirePlumber counts sinks among the candidates for the default
+  audio source too (0.4.17's `modules/module-default-nodes.c`, 0.5.8's
+  `scripts/default-nodes/rescan.lua`), and `pipewire-pulse` 1.4.0 then names the sink's monitor
+  (`get_default` in `module-protocol-pulse/pulse-server.c`). An open microphone whose headset is
+  unplugged moves there the same way. Taken as it comes, Eileen would hear its own voice as the
+  user's, so `default_capture` and `CaptureStream::microphone` answer `NotFound` for a default
+  source that monitors a sink (`SourceInfo::monitor_of_sink`), and a microphone that has moved
+  hands on no more audio, so its host opens it again and the check runs again. A default that turns
+  into a monitor between that check and the stream's creation is not seen. Read in the sources, not
+  seen on a server (Not yet verified).
+- An open loopback stays on the old sink when the default sink changes, while there is a
+  microphone, and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the
+  streams of the old default to the new one: a new default sink takes the old sink's inputs
+  (`pa_sink_move_streams_to_default_sink` in `pulsecore/sink.c`), and a new default source the old
+  source's outputs (`pa_source_move_streams_to_default_source` in `source.c`), which a monitor is
+  not while there is a microphone. Naming the monitor does not hold the stream there: that function
+  spares only a stream whose `preferred_source` is the old one, which a client's own choice of
+  source never sets (`pa_source_output_new_data_set_source` with `save` false in
+  `protocol-native.c`). So once a headset is plugged in, the
   speakers' stream hears `Moved` while the loopback goes on recording the old sink's silence, whose
   buffers `eileen-audio`'s device thread takes for a device at work, since it counts buffers and not
   sound (`Watch::quiet` in `crates/eileen-audio/src/device/keeper.rs`), and echo cancellation would
   lose its reference. The server's events tell a client that asks for them (`SUBSCRIBE`), which the
   client does not yet; `eileen-audio-linux::it::streams::an_open_loopback_hears_nothing_of_a_new_default_sink`
-  holds how it is until then. When the sink itself goes, PulseAudio does move the loopback, to the
-  default source (`pa_source_unlink`), and its choice of one puts a source that is no monitor first
-  (`compare_sources` in `core.c`): the microphone. So a loopback that has moved hands on no more
-  audio, and the user's own voice never passes for what the speakers play. Read in the sources, not
-  seen on a server (Not yet verified).
+  holds how it is until then. PulseAudio does move the loopback, and says so, in two cases: when
+  the sink itself goes, to the default source (`pa_source_unlink`), the microphone where there is
+  one; and when its monitor is the default source, there being no microphone, and another source
+  takes over, the new default sink's monitor or a microphone just plugged in, with the loopback's
+  own sink still there. So a loopback that has moved hands on no more audio, and the user's own
+  voice never passes for what the speakers play. Read in the sources, not seen on a server (Not yet
+  verified).
 
 ## Decisions to record
 
@@ -5958,10 +5981,10 @@ Not yet verified:
 - The default devices' streams on a real desktop (`wp10/audio-linux-streams`): what an open
   loopback hears once the default sink changes, and once its sink goes, on `pipewire-pulse` and on
   PulseAudio (Surprises has what PulseAudio's sources say; on this machine it would take a change
-  of the user's own default, or a recording of their microphone); and what `pipewire-pulse` answers
-  a microphone's open with no source there, since it replies to a creation only once the stream is
-  linked (`reply_create_stream` in `module-protocol-pulse/pulse-server.c`, 1.4.0), so perhaps the
-  deadline, where PulseAudio answers that there is none.
+  of the user's own default, or a recording of their microphone); and what a machine with no
+  microphone, and one whose only microphone is unplugged while it records, gives as its default
+  source, the speakers' monitor by the sources of both servers (Surprises), which the
+  microphone's open is to answer with `NotFound`.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
