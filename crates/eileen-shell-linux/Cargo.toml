@@ -23,6 +23,7 @@ eileen-stdx.workspace = true
 # rustix's net feature gives the kernel's uevent socket (NETLINK_KOBJECT_UEVENT) that the display
 # changes are heard on, and its event feature the poll its reader waits in.
 rustix = { workspace = true, features = ["event", "net"] }
+secrecy.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 # Why a watch reports no display changes, or none until a count past its deadline returns, and

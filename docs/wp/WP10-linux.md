@@ -1558,6 +1558,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   comments of its `Cargo.toml` name the tests of `wp10/run-callers-table`,
   `wp10/s1-conversation-session` and `wp10/zone-oracle`. It advances BUILD.md 6.12 acceptance 4 by
   those two seeds, and the item stays partial.
+- `wp10/shell-secret-service`, #111 (feature, draft): `LinuxSecretStore` serves `SecretStore`
+  over the Secret Service. Its Linux stage keeps all ten cases against a fake service, including
+  refusal and a hung service (acceptance 2). The owner's decision and a desktop run remain open.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2092,13 +2095,13 @@ merged, merged after it in that order (their lines above).
     starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
     wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
     merges.
-  - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
+  - #111 (`wp10/shell-secret-service`, draft, into `main`, updated through 7d71866d):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
     df204b7, and merged `main` again at 55ed3fa and, on 2026-12-18, at 356225a, after #513, and
     added the `SecretStore` suite's Linux stage
     (`eileen-shell-linux::it::conformance::secret_store::linux`), on `LinuxSecretStore` over the
-    store's fake Secret Service (head fc85d7f, whose CI run 50292809262 passed). Three choices in
+    store's fake Secret Service (all ten cases kept at fc85d7f, whose CI run 50292809262 passed). Three choices in
     it are the owner's: the `plain` session, never prompting, and keyring's attributes for the
     items (the SecretStore record below).
   - #116 (`wp10/platform-deadlines-linux`, ready, into the owner's #77): `LinuxApps`,
@@ -2647,8 +2650,8 @@ Not started yet:
   `wp2/s1-live`, since #584 left its signature as it is (Planned above);
 - `Apps::main_window`, which answers `Unavailable` until L2 (`RecentSources::watch` and
   `thumbnail` are built, `wp10/recent-watch` and `wp10/recent-thumbnail`);
-- the Linux stage of `SecretStore`'s conformance suite, which runs on its fake alone since
-  `wp10/secret-store-suite` and comes with `LinuxSecretStore` (#111, which waits for the owner's
+- the Linux stage of `SecretStore`'s conformance suite on `main`, where it runs on its fake alone
+  since `wp10/secret-store-suite`; #111 has it with `LinuxSecretStore` (and waits for the owner's
   answer), as the suites of `MediaSessions`, `ShellHost`, `SystemMemory`, `MachineProbe`, `Apps`,
   `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
@@ -2813,10 +2816,12 @@ below).
     the thumbnail cache; since `wp10/session-thumbnailer` the thumbnails come from the session's
     thumbnailer once it has one, the list staying the stage's own, so it does not count here
     until a list of the session's reaches it.
-  - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
-    answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
-    on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
-    keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
+  - Missing: `SecretStore` itself, which nothing on `main` serves on Linux and which waits for the
+    owner's answer on #111, and so its suite's Linux stage there: on `main` the suite runs on
+    `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
+    keeps 8 of 10, the refused call (CS18) and the hung service unchecked, while on #111 its Linux
+    stage (`secret_store::linux`) keeps all 10 on `LinuxSecretStore` over the store's fake Secret
+    Service, and no stage runs them against the desktop lane's GNOME Keyring yet; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
     GTK's recent manager, and for a thumbnailer on the lane's session bus, which the stage asks
     for its thumbnails once there is one (`wp10/session-thumbnailer`), and whose thumbnails

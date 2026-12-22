@@ -16,18 +16,19 @@
 //! lane's forms of the two are `linux_session::run` and `linux_session::conversation`); the
 //! `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and `MachineIdentity` suites of
 //! `tests/conformance/` on the fakes and the Linux backends, the last on `eileen-platform`'s
-//! `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
-//! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
+//! `FileMachineIdentity`, the `SecretStore` suite on its fake and on `LinuxSecretStore`, and this
+//! machine's own id, read only (`conformance`, `live`); `MachineProbe` through
 //! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
 //! (`displays`); the local time zone under a root of each test's own, with this machine's zones as
 //! its own `zdump` has them and its local time as its `date` gives it (`zone`); the path probe and
-//! its handlers over real trees and fixture XDG folders in folders a guard removes; and
-//! `eileen run`'s hooks endpoint with the real caller check, for a client this binary starts again
-//! in a session's job or in none (`run_admission`), and with the dispatcher's two pipes, all three
-//! called from each place a caller can stand, as MACOS.md section 6's table lists them
-//! (`run_callers`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it to
-//! the test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
+//! its handlers over real trees and fixture XDG folders in folders a guard removes; `eileen run`'s
+//! hooks endpoint with the real caller check, for a client this binary starts again in a session's
+//! job or in none (`run_admission`), and with the dispatcher's two pipes, all three called from
+//! each place a caller can stand, as MACOS.md section 6's table lists them (`run_callers`); and
+//! `SecretStore` through `LinuxSecretStore` on a bridge to the private bus, against a fake Secret
+//! Service (`secrets`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it
+//! to the test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -70,6 +71,8 @@ mod run_admission;
 mod run_callers;
 #[cfg(test)]
 mod run_stop;
+#[cfg(test)]
+mod secrets;
 #[cfg(test)]
 mod session_lock;
 #[cfg(test)]
