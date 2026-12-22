@@ -61,7 +61,7 @@ fn reached(probe: &LinuxPathProbe, scope: &PathScope, written: &str) -> Vec<Path
 }
 
 /// The probe over a table that gives the tree's mount a device of its own, so no other mount of
-/// this machine (WSLg's second mount of the root) adds a name, and `extra` lines.
+/// this machine (`WSLg`'s second mount of the root) adds a name, and `extra` lines.
 fn probe(tree: &Tree, extra: &str) -> LinuxPathProbe {
     LinuxPathProbe::new(recorded(tree, as_mount("ext4", "/dev/x", "rw"), extra.as_bytes()))
 }
@@ -136,7 +136,7 @@ fn a_mount_that_joins_the_jobs_folder_and_the_keys_never_lowers_them() {
 fn a_job_folder_whose_name_is_not_utf8_never_lends_its_class_to_the_name_it_converts_to() {
     let tree = home("class-latin1");
     let latin1 = tree.0.join(OsStr::from_bytes(b"u/caf\xe9"));
-    fs::create_dir(&latin1).unwrap();
+    fs::create_dir_all(&latin1).unwrap();
     tree.folder("u/caf\u{FFFD}").file("u/caf\u{FFFD}/a.rs");
     let registered = latin1.to_string_lossy().into_owned();
     assert_eq!(registered, tree.at("u/caf\u{FFFD}"), "the two folders' names meet");
