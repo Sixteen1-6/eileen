@@ -47,10 +47,11 @@
 //! Once it exits, the run reaps it, and has no child left but the two sessions' processes.
 //!
 //! Every wait has a deadline: the test's by [`WITHIN`], short of the default profile's
-//! slow-timeout, and each of the run's and the callers' by [`HANG`] or less, so a caller that hangs or
-//! panics shows as its row's reason, with its stderr, and the test's own deadline names the rows
-//! said so far. A guard removes the runtime folder even when the test panics, and every process
-//! dies with its parent (the supervisor's parent-death signal). Once #734 merges, its
+//! slow-timeout, and each of the run's and the callers' by [`HANG`] or less, so a caller that
+//! hangs or panics shows as its row's reason, with its stderr, and the test's own deadline names
+//! the rows said so far. A guard removes the runtime folder even when the test panics, and every
+//! process dies with its parent (the supervisor's parent-death signal) but row (g)'s, which has
+//! lost its parent and ends by its own deadlines. Once #734 merges, its
 //! `callers.rs` in `eileen-runtime`, widened to Linux by an amendment of that crate, replaces
 //! this copy, which can drift from the run's servers.
 
