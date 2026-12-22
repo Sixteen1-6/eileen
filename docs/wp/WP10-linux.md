@@ -1762,10 +1762,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   The daemon now dies with a test process that is killed, where it ran on before, and it leads a
   process group of its own: a program the bus started, which outlived the bus, dies with it while
   it stays in that group, but nextest's kill of a test's group no longer reaches one (in the five
-  tests that had a bus start one, it ends by itself). The five D-Bus crates' 1244 tests start 540
-  daemons and take as long as they did. The tests are `eileen-dbus-linux::testing::daemon::tests`.
-  It closes the check 14 bullet under Still open and advances none of BUILD.md 6.12's acceptance
-  items.
+  tests that had a bus start one, it ends by itself). The five D-Bus crates' 1244 tests before it
+  (`main` at 17307a7c) started 540 daemons, and they take as long as they did; its own seven tests
+  start five more. The tests are `eileen-dbus-linux::testing::daemon::tests`. It closes the check 14
+  bullet under Still open and advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2338,7 +2338,8 @@ merged, merged after it in that order (their lines above).
   - #113 (`wp10/private-bus-spawn-route`, a draft then, merged since, its line above): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`, as it does
-    since `wp10/private-bus-supervised` (above); #94's two check 14 problems take the same route.
+    since `wp10/private-bus-supervised` (above); #94's two check 14 problems are to take the same
+    route.
   - #512 (`wp10/brain-env-unix`, ready then, merged since, its line above): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for

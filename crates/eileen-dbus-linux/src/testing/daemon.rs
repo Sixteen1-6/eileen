@@ -274,8 +274,9 @@ mod tests {
         let folder = TempDir::new();
         let fifo = folder.path().join("started");
         mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
-        // It tells its process ID, which `exec` keeps, and then stays.
-        let command = format!("/bin/sh -c \"echo $$ > '{}'; exec sleep 600\"", fifo.display());
+        // It tells its process ID, which `exec` keeps, and then stays for longer than the test
+        // waits, but not for long should the test be killed.
+        let command = format!("/bin/sh -c \"echo $$ > '{}'; exec sleep 60\"", fifo.display());
         let bus = PrivateBus::start_activating(NAME, &command);
         let client = bus.connect().await;
         let call = zbus::Message::method_call("/", "Start")
