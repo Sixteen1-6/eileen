@@ -13,6 +13,7 @@ use eileen_contracts::harness::SessionToken;
 use eileen_rt::channel;
 use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PipeConn, PipeServer};
 use eileen_supervisor::{ChildSpec, SupervisorError, spawn};
+use eileen_trace::Redactor;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
@@ -82,6 +83,7 @@ fn real(what: &str) -> (Rig, String, Arc<Telling>) {
         image: Image::new(image),
         launch: Arc::<Telling>::clone(&launch),
         random: Arc::new(OsRandom),
+        redactor: Arc::new(Redactor::new()),
         limits: Limits::default(),
     };
     let (door, _unused) = channel::bounded("test.speech", nz(1));

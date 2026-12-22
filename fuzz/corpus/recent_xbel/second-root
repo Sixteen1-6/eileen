@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xbel version="1.0">
+  <bookmark href="file:///home/sam/first-root.txt" modified="2026-10-01T10:00:00Z"/>
+</xbel>
+<xbel version="1.0">
+  <bookmark href="file:///home/sam/second-root.txt" modified="2026-10-01T11:00:00Z"/>
+</xbel>

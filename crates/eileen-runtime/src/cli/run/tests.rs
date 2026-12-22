@@ -1,14 +1,18 @@
-//! How `eileen run` stops, which flags it refuses, and the session id it mints.
+//! How `eileen run` stops, what it resumes, which flags it refuses, and the session id it mints.
 
 use std::future::{Future, pending, ready};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::{MonoTime, SessionId, WallTime};
 use eileen_contracts::ports::ShutdownSignal;
-use eileen_stdx::clock::Clock;
+use eileen_contracts::record::CoreSnapshotV1;
+use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::ipc::Jobs;
+use eileen_trace::Redactor;
 #[cfg(unix)]
 use eileen_trace::names;
 #[cfg(unix)]
@@ -19,11 +23,26 @@ use tokio::time::timeout;
 
 #[cfg(target_os = "linux")]
 use super::ignored_in;
-use super::{RunArgs, mint_session, not_built_flag, until_stopped};
+use super::{Root, RunArgs, mint_session, not_built_flag, resumed, until_stopped};
 #[cfg(unix)]
 use super::{Stop, stop_asked};
 use crate::cli::CliError;
 use crate::driver::{RunError, Shutdown};
+
+/// Gives `use_root` the root of a run whose session is `session`.
+pub(super) fn with_root<T>(session: SessionId, use_root: impl FnOnce(&Root<'_>) -> T) -> T {
+    let redactor = Arc::new(Redactor::new());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let jobs = Jobs::new();
+    let root = Root {
+        data_dir: Path::new("data"),
+        session,
+        redactor: &redactor,
+        clock: &clock,
+        jobs: &jobs,
+    };
+    use_root(&root)
+}
 
 /// Ctrl+C pressed `times` times, the last press counted in `presses`.
 fn pressed(times: u32, presses: &AtomicU32) -> impl FnMut() -> BoxFuture + '_ {
@@ -198,21 +217,20 @@ async fn a_component_that_fails_ends_the_run_with_its_name_and_no_press() {
 #[test]
 fn a_flag_whose_part_is_not_built_is_refused_not_ignored() {
     assert_eq!(not_built_flag(&RunArgs::default()), Ok(()));
-    let ok = RunArgs { data_dir: Some(PathBuf::from("data")), no_hud: true, ..RunArgs::default() };
+    let ok = RunArgs {
+        data_dir: Some(PathBuf::from("data")),
+        audio_source: Some("wav:a.wav".into()),
+        audio_sink: Some("capture:b.wav".into()),
+        stub_speech: Some("said.txt".into()),
+        stub_harness: Some("s.ndjson".into()),
+        muted: true,
+        no_hud: true,
+        console: true,
+        ..RunArgs::default()
+    };
     assert_eq!(not_built_flag(&ok), Ok(()), "flags the run honours");
     let cases = [
-        (
-            RunArgs { audio_source: Some("wav:a.wav".into()), ..RunArgs::default() },
-            "--audio-source",
-        ),
-        (
-            RunArgs { audio_sink: Some("capture:b.wav".into()), ..RunArgs::default() },
-            "--audio-sink",
-        ),
-        (RunArgs { stub_harness: Some("s.ndjson".into()), ..RunArgs::default() }, "--stub-harness"),
-        (RunArgs { muted: true, ..RunArgs::default() }, "--muted"),
         (RunArgs { replay_models: Some("models".into()), ..RunArgs::default() }, "--replay-models"),
-        (RunArgs { console: true, ..RunArgs::default() }, "--console"),
         (RunArgs { test_harness: true, ..RunArgs::default() }, "--test-harness"),
     ];
     for (args, flag) in cases {
@@ -221,6 +239,17 @@ fn a_flag_whose_part_is_not_built_is_refused_not_ignored() {
         };
         assert_eq!(command, format!("eileen run {flag}"));
     }
+}
+
+#[test]
+fn only_a_run_asked_to_start_muted_resumes_a_mute() {
+    let muted = resumed(&RunArgs { muted: true, ..RunArgs::default() });
+    assert_eq!(
+        muted,
+        Some(CoreSnapshotV1 { v: 1, muted: true, ..CoreSnapshotV1::default() }),
+        "the mute and nothing else"
+    );
+    assert_eq!(resumed(&RunArgs::default()), None, "a normal run starts afresh");
 }
 
 struct At(i64);

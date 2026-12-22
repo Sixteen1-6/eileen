@@ -1,6 +1,7 @@
 //! Eileen's shell on macOS (BUILD.md sections 2.5, 3.4 and 6.14, docs/MACOS.md section 4):
-//! `eileen-platform`'s `SystemMemory`, `MachineIdentity` and `MachineProbe` for WP13's phase A1.
-//! The menu-bar item, the mute hotkey, notifications, login start and the Keychain follow.
+//! `eileen-platform`'s `SystemMemory`, `MachineIdentity` and `MachineProbe` for WP13's phase A1,
+//! and the time zone reader. The menu-bar item, the mute hotkey, notifications, login start and
+//! the Keychain follow.
 //!
 //! # Owns
 //!
@@ -10,7 +11,9 @@
 //! - `MacMachineIdentity` (the platform UUID, through `gethostuuid`) and `MacMachineProbe`
 //!   (processor, memory, OS build and data volume from `sysctlbyname` and `statfs`, load from
 //!   Mach's CPU ticks; GPU, power and displays not yet).
-//! - The private `ffi` module: every Darwin call the crate makes.
+//! - `zone::local_offsets`, the offsets from UTC over two years, from `localtime_r`, for the
+//!   core's local time (decision D86); and the private `ffi` module, every Darwin call the crate
+//!   makes.
 //!
 //! # Does not own
 //!
@@ -29,11 +32,14 @@
 //!   `memory::tests::the_rate_counts_swapins_over_the_interval`).
 //! - A failed read leaves the paging counters as they were.
 //! - A fact the probe cannot read is named in `degraded`, never reported as zero.
+//! - The zone reader finds each change to the second, and gives each once
+//!   (`zone::tests::each_zone_reads_as_its_history_was`,
+//!   `zone::tests::each_change_is_found_to_the_second_wherever_it_falls_in_the_day`).
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-cli` (under its macOS target table, once WP2 wires it), the composition
-//!   root.
+//! - Called by `eileen-cli` (under its macOS target table), the composition root: the zone reader
+//!   today, the traits once WP2 wires them.
 //! - May depend on `eileen-platform`, `eileen-contracts` and `eileen-stdx`.
 //! - Must not depend on `eileen-cli` or `eileen-runtime`, another `-mac` crate, `eileen-rt` or
 //!   rmcp, nor know vendor CLI flags (section 3.1).
@@ -43,8 +49,9 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-shell-mac` on a Mac; elsewhere it runs no test.
 //! - Layers: unit tests of the formulas on fixed counters and a `ManualClock`, and tests that
-//!   read this Mac's real memory, UUID and machine facts, which hold on any Mac, CI's runners
-//!   included.
+//!   read this Mac's real memory, UUID, machine facts and time zone, which hold on any Mac, CI's
+//!   runners included. Named zones are read in copies of the test binary with `TZ` set, started
+//!   through the supervisor.
 //! - A bug here starts as admission that lets a job in while macOS swaps, or a machine hash that
 //!   changes between starts.
 //!
@@ -54,6 +61,8 @@
 //! - A `gethostuuid` wait of zero means "for ever" to the kernel; `ffi` raises it to 1 ms.
 //! - The VM counters are revision 1 of `vm_statistics64`, `statfs` fills the 64-bit inode
 //!   layout, the only one on arm64, and libproc's task info is 232 bytes; tests pin each.
+//! - `localtime_r` follows the `TZ` variable and falls back to UTC without an error: `zone`'s
+//!   module doc says what that means for Eileen.
 //!
 //! # Logs and tracing
 //!
@@ -65,12 +74,16 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-#[expect(unsafe_code, reason = "the Darwin calls for memory, processes, volumes and the UUID")]
+#[expect(
+    unsafe_code,
+    reason = "the Darwin calls for memory, processes, volumes, the UUID and the local time"
+)]
 mod ffi;
 mod identity;
 mod memory;
 mod probe;
 mod processes;
+pub mod zone;
 
 pub use identity::MacMachineIdentity;
 pub use memory::{MIN_RATE_INTERVAL_MS, MacSystemMemory};
