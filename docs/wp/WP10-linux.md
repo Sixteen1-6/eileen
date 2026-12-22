@@ -1334,6 +1334,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
   `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
   acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
+- `wp10/onnxruntime-linux-row` (amendment): decision D100, proposed for the owner, and BUILD.md
+  section 4.1's row for Linux x64: Microsoft's `onnxruntime-linux-x64-1.28.2.tgz` from ONNX
+  Runtime's v1.28.2 release, 9,128,991 bytes with SHA256
+  `d7209b8751b27b862b0c76332c2e20e203396edb5dab700ecf4bb485cf147415`, measured from one download on
+  2026-12-22 and matching the release API's digest, of which `libonnxruntime.so.1.28.2` alone
+  ships, opened by its full path and checked by commit `33ca962` as on Windows and macOS. `ort`'s
+  target table names Linux x64 (`all(target_os = "linux", target_arch = "x86_64")`), section 4.1
+  says why the path is full on Linux too, and sections 2.8, 3.1 and 6.6, ARCHITECTURE.md, AGENTS.md
+  rule 11, PLAYBOOK.md, LINUX.md section 2 and MACOS.md section 2 name Linux x64 where they named
+  Windows and macOS alone; D98's Status names D100. Findings for other packages point 28 says what
+  this settles and what is left, none of it an amendment: `eileen-speech`'s target table and engine
+  gates for WP4, and `fetch-native`'s Linux arm and check 15 for WP0. It builds nothing, and
+  advances BUILD.md 6.12 acceptance 3, slice S1 with real recognition and Kokoro's voice on Ubuntu
+  26.04, by settling the one library its speech process needs, which no code loads on Linux yet.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2654,8 +2668,9 @@ below).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
     owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
     and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
-    and the speech process's model runtime there, which S1-L's real recognition and voice need
-    and the first live run's stand-in does not (point 28, both in Findings for other
+    and the speech process's model runtime there, whose archive section 4.1 pins for Linux x64
+    since D100 and which S1-L's real recognition and voice need and the first live run's
+    stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's is #457; `eileen run`
     starts the core since #634 and runs its servers and the harness since #641 and #657, on Linux
     with `NoProbe` and no run-wide lists, Still open, and `wp10/session-run-start-stop` starts and
@@ -3376,31 +3391,33 @@ crate and puts cpal under the Windows target table alone, against section 3.1's 
 (Linux target)`, so what holds back Linux streams is section 4.1's rule that allows cpal under
 Windows target tables only, or else a stream path through the audio-server client.
 
-28. **No model runtime in the speech process on Linux** (WP4, WP0). `eileen-speech` takes `ort`
-    and `sherpa-onnx` under its Windows target table alone (`crates/eileen-speech/Cargo.toml`),
-    as section 4.1's native table allows them only there (check 15); section 4.1's speech build
-    pins only Windows' archive for `cargo xtask fetch-native`
-    (`sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib.tar.bz2`), whose `lib/` folder gives
-    `ort` its ONNX Runtime through `ORT_LIB_LOCATION`, and `fetch-native` on any other OS says
-    there is nothing to fetch (`xtask/src/machine.rs`); and section 3.1's row calls the crate
-    "neutral logic, Windows models". So on Linux the speech process builds with no recognizer,
-    VAD, turn detector or voice. Since #603 it runs on a stand-in for them (`eileen-speech
-    --stub`), on Linux as on Windows, where it too runs only with `--stub` so far
-    (`crates/eileen-speech/src/cli.rs`), and slice S1's first live run uses that stand-in on
-    both OSes. What the missing models block on Linux is real recognition and Kokoro's voice,
-    which S1-L's acceptance (acceptance 3) needs: section 6.4's S1 live answers the fast path
-    through `SpeechCmd::Speak`, its latency including Kokoro's first clause (BUILD.md:4421), on
-    the real microphone and speakers. A Linux build would pin, in `fetch-native`'s table with
-    each size and SHA256: sherpa-onnx 1.13.8's Linux x64 shared build without espeak-ng, which
-    WP4's `native.yml` would build beside the Windows one, since section 2.8's reason ("No GPL
-    in the speech build": upstream's prebuilt bundles espeak-ng) holds for upstream's Linux
-    archives too [inferred]; and ONNX Runtime's Linux shared library at the 1.28.2 that section
-    4.1 checks on Windows, from that archive's `lib/` as on Windows or from ONNX Runtime's own
-    release, beside a Linux target table for both crates in the native table and check 15, and
-    a Linux form of the start-up check of the loaded library's place and version. Asked of WP4
-    (the speech crate's manifest, `native.yml`) and WP0 (`fetch-native`, check 15), through an
-    amendment of section 4.1. Until then the speech process has no models on Linux, only #603's
-    stand-in; nothing was fetched or timed for this point.
+28. **The speech process's model runtime on Linux** (WP4, WP0). Since `wp10/onnxruntime-linux-row`
+    (decision D100, proposed), section 4.1 pins Linux x64's ONNX Runtime: Microsoft's
+    `onnxruntime-linux-x64-1.28.2.tgz` from the v1.28.2 release, whose macOS archive it pins too
+    (9,128,991 bytes, SHA256 `d7209b8751b27b862b0c76332c2e20e203396edb5dab700ecf4bb485cf147415`),
+    of which only `libonnxruntime.so.1.28.2` ships, opened by its full path and checked by commit
+    `33ca962` as on Windows and macOS; and `ort` stands under
+    `cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))`. No
+    sherpa-onnx is built for Linux and no `native.yml` is written (D98). Measured from one download
+    on 2026-12-22, deleted after: the size and hash match the release API's digest; the library is
+    24,277,040 bytes, its soname `libonnxruntime.so.1`, and its highest symbol versions
+    `GLIBC_2.27`, `GLIBCXX_3.4.21` and `CXXABI_1.3.11`, which Ubuntu 24.04 (glibc 2.39) and 26.04
+    (2.43) meet; and `strings` finds `git-commit-id=33ca962823` in its build text. What is left is
+    no amendment. For WP4, `eileen-speech` takes `ort` under that table, where its
+    `Cargo.toml:48-50` has it under `cfg(windows)` with `sherpa-onnx`, and its engine gates widen
+    with it (`src/lib.rs:99`, `src/silero.rs:24-25`, `src/smart_turn.rs:39-40`), in
+    `wp4/s1-speech-native` once it makes `ort` `load-dynamic`, since `main`'s `ort` still takes
+    `copy-dylibs` (the root `Cargo.toml:185`). For WP0, `cargo xtask fetch-native` gains its Linux
+    arm, where off Windows it says there is nothing to fetch (`xtask/src/machine.rs:487-495`), and
+    check 15 reads the new table once it is built. Until then the speech process has no models on
+    Linux, only #603's stand-in, and S1-L's acceptance (acceptance 3) waits for real recognition
+    and Kokoro's voice: section 6.4's S1 live answers the fast path through `SpeechCmd::Speak`, its
+    latency including Kokoro's first clause (BUILD.md:4499), on the real microphone and speakers.
+    Then WP10 measures on Ubuntu that `ort::init_from` opens the file, that `ort::info()` gives
+    that build text, and the engines' bars. Linux aarch64 is not pinned: the same release's
+    `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
+    `f020b3d31106cc7db03889b4a5c21e7c38ce4a09ad26119c11d1ad6d3fa0ec04` by the release API, not
+    downloaded) is a later row.
 
 From reading the harness and the runtime along the paths that slice S1's brain answer and Claude
 job take on Ubuntu (acceptance 3), on `main` at 242712c (`wp10/record-harness-findings`): five
