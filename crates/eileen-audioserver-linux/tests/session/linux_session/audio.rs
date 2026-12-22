@@ -12,20 +12,11 @@ use eileen_audioserver_linux::{
 };
 
 use super::{DEADLINE, DefaultBack, MIC_FEED, NullSink, SPEAKERS, Session, WAIT, measured, now};
+use crate::tone::{Heard, PEAKS, Tone, steady};
 
-/// The tone: 1 kHz, which is 48 frames a cycle at 48 kHz.
-const TONE: f64 = 1000.0;
-const CYCLE: u16 = 48;
-/// Its peak on the left and on the right, one twice the other, so that a swap would show.
-const PEAKS: [f32; 2] = [0.25, 0.125];
-
-/// A window of audio is a tenth of a second, a hundred cycles of the tone, so the tone falls in
-/// the middle of its Goertzel bin, which is 10 Hz wide.
-const WINDOWS_PER_SECOND: u32 = 10;
-/// How many windows in a row have to hold the tone at its level: half a second with no gap.
+/// How many windows in a row have to hold the tone at its level, each going on where the one before
+/// ended: half a second with no gap. A gap starts the count again.
 const STEADY: usize = 5;
-/// How far from the tone's peak a window's may be, as a part of it.
-const NEAR: f64 = 0.05;
 /// The least a sample is that counts as sound, a hundredth of the quieter peak.
 const AUDIBLE: f32 = 0.001_25;
 
@@ -52,12 +43,16 @@ fn troubles() -> (impl FnMut(Trouble) + Send + 'static, Troubles) {
     (on_trouble, troubles)
 }
 
-/// Waits for the stream to hear that it moved: when it did, and all it heard up to then.
-fn moved(troubles: &Troubles) -> (Duration, Vec<Trouble>) {
+/// Waits for the stream to hear that it moved after `asked`: when it did, and all it heard from
+/// `asked` up to then.
+fn moved(troubles: &Troubles, asked: Duration) -> (Duration, Vec<Trouble>) {
     let mut heard = Vec::new();
     loop {
         let next = troubles.recv_timeout(WAIT);
         let (at, trouble) = next.unwrap_or_else(|why| panic!("no move, but {heard:?}: {why}"));
+        if at < asked {
+            continue;
+        }
         heard.push(trouble);
         if trouble == Trouble::Moved {
             return (at, heard);
@@ -93,41 +88,35 @@ impl Ear {
         Self { stream, audio, troubles, channels, rate, held: Vec::new(), sound_at: None }
     }
 
-    /// The tone's peak on each channel in the next window.
-    fn window(&mut self) -> Vec<f64> {
-        let frames = usize::try_from(self.rate / WINDOWS_PER_SECOND).unwrap();
-        while self.held.len() < frames * self.channels {
-            let (at, samples) = self.audio.recv_timeout(WAIT).expect("the stream's audio");
-            if samples.iter().any(|sample| sample.abs() > AUDIBLE) {
+    /// The tone on each channel in the next window.
+    fn window(&mut self) -> Vec<Heard> {
+        let samples = Heard::frames(self.rate) * self.channels;
+        while self.held.len() < samples {
+            let (at, came) = self.audio.recv_timeout(WAIT).expect("the stream's audio");
+            if came.iter().any(|sample| sample.abs() > AUDIBLE) {
                 self.sound_at.get_or_insert(at);
             }
-            self.held.extend(samples);
+            self.held.extend(came);
         }
-        let rest = self.held.split_off(frames * self.channels);
+        let rest = self.held.split_off(samples);
         let window = std::mem::replace(&mut self.held, rest);
-        let channel = |first| window.iter().skip(first).step_by(self.channels);
-        (0..self.channels).map(|first| peak(channel(first), f64::from(self.rate))).collect()
+        Heard::each(&window, self.channels, self.rate)
     }
 
     /// Listens for a window and expects no sound in it, nor before it.
     fn hears_nothing(&mut self) {
         let window = self.window();
-        assert_eq!(self.sound_at, None, "nothing plays yet, but the tone's peaks are {window:?}");
+        assert_eq!(self.sound_at, None, "nothing plays yet, but the tone is {window:?}");
     }
 
-    /// Listens until [`STEADY`] windows in a row hold the tone at `peaks`, one for each channel.
-    /// Panics with every window's peaks when they do not come in time.
+    /// Listens until [`STEADY`] windows in a row hold the tone at `peaks`, one for each channel, with
+    /// no gap. Panics with what every window held when they do not come in time.
     fn hears_the_tone(&mut self, peaks: &[f64]) {
         let until = now() + WAIT;
-        let mut steady = 0;
         let mut heard = Vec::new();
-        while steady < STEADY {
+        while steady(&heard, peaks) < STEADY {
             assert!(now() < until, "no steady tone at {peaks:?} but {heard:.4?}");
-            let window = self.window();
-            assert_eq!(window.len(), peaks.len(), "a peak for each channel");
-            let near = window.iter().zip(peaks).all(|(is, peak)| (is - peak).abs() < NEAR * peak);
-            steady = if near { steady + 1 } else { 0 };
-            heard.push(window);
+            heard.push(self.window());
         }
         println!("steady after {} windows: {heard:.4?}", heard.len());
     }
@@ -138,17 +127,6 @@ impl Ear {
         self.sound_at = None;
         while self.audio.try_recv().is_ok() {}
     }
-}
-
-/// The peak of the [`TONE`] in `samples`, one channel at `rate`, from the tone's Goertzel bin.
-fn peak<'s>(samples: impl Iterator<Item = &'s f32>, rate: f64) -> f64 {
-    let turn = 2.0 * (std::f64::consts::TAU * TONE / rate).cos();
-    let (mut last, mut before, mut count) = (0.0, 0.0, 0.0);
-    for sample in samples {
-        (last, before) = (f64::from(*sample) + turn * last - before, last);
-        count += 1.0;
-    }
-    2.0 * (last * last + before * before - turn * last * before).sqrt() / count
 }
 
 /// A playback stream that plays the tone.
@@ -163,16 +141,11 @@ impl Voice {
     /// Plays the tone on `sink`, or on the default one, as Eileen speaks.
     fn play(sink: Option<&str>) -> Self {
         let (fills, first_fill) = sync_channel(1);
-        let mut frame = 0;
+        let mut tone = Tone::default();
         let fill = move |samples: &mut [f32]| {
             // The channel has one place, so it keeps the first fill alone.
             let _ignored = fills.try_send((now(), samples.len()));
-            for pair in samples.as_chunks_mut::<2>().0 {
-                let turn = f32::from(frame) / f32::from(CYCLE);
-                let wave = (std::f32::consts::TAU * turn).sin();
-                *pair = PEAKS.map(|peak| peak * wave);
-                frame = (frame + 1) % CYCLE;
-            }
+            tone.fill(samples);
         };
         let (on_trouble, troubles) = troubles();
         let spec = PlaybackSpec { sink: sink.map(str::to_owned), ..PlaybackSpec::SPEAKERS };
@@ -257,13 +230,15 @@ fn a_dropped_record_stream_is_gone_from_the_server() {
         let left = session.source_outputs();
         assert!(!left.contains(&ours[0]), "{ours:?} records on after its drop: {left:?}");
     }
-    // The end of its connection ends a stream too, but only after the drop has waited this long
-    // for an answer to the delete. A busy runner can make one answer late, not all five.
+    // This does not show that the server took the delete: a refused one, or a thread that ended
+    // without it, lets the drop return as soon, and the end of its connection ends a stream too.
+    // That the delete is sent, `it::record::a_dropped_stream_is_deleted_before_its_connection_closes`
+    // shows. A busy runner can make one drop late, not all five.
     let quickest_us = quickest.as_micros();
-    assert!(quickest < STOP_WITHIN, "no delete answered: the quickest drop took {quickest_us} us");
+    assert!(quickest < STOP_WITHIN, "each drop waited its whole 50 ms: {quickest_us} us at best");
     measured(&format!(
-        "The server answered a dropped record stream's delete in {quickest_us} us, the quickest of \
-         five."
+        "A record stream was gone from the server once its drop returned, in {quickest_us} us, the \
+         quickest of five."
     ));
 }
 
@@ -283,8 +258,8 @@ fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
     let _back = DefaultBack(&session);
     let asked = now();
     session.set_default_sink(second.name).unwrap();
-    let (voice_at, voice_heard) = moved(&voice.troubles);
-    let (reference_at, reference_heard) = moved(&reference.troubles);
+    let (voice_at, voice_heard) = moved(&voice.troubles, asked);
+    let (reference_at, reference_heard) = moved(&reference.troubles, asked);
     measured(&format!(
         "A new default sink moved the speakers' stream in {} ms, which heard {voice_heard:?}, and \
          the echo reference, on the old one's monitor by name, in {} ms, which heard \

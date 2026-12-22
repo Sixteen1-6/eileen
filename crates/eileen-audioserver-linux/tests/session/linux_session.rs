@@ -82,16 +82,21 @@ impl Session {
             .args([self.option.as_str()].iter().chain(arguments).copied())
             .envs([("LC_ALL", "C")]);
         spec.class = ChildClass::Tool;
+        // Its reason for a failure, which this puts in the error: no test here logs.
+        spec.raw_stderr = true;
         let run = async {
             let mut child = spawn(&spec).map_err(|error| error.to_string())?;
             let mut stdout = child.take_stdout().ok_or("pactl has no stdout")?;
-            let mut said = String::new();
-            stdout.read_to_string(&mut said).await.map_err(|error| error.to_string())?;
+            let mut stderr = child.take_stderr().ok_or("pactl has no stderr")?;
+            let (mut said, mut why) = (String::new(), String::new());
+            // Both at once, so that neither pipe fills while the other is read.
+            tokio::try_join!(stdout.read_to_string(&mut said), stderr.read_to_string(&mut why))
+                .map_err(|error| error.to_string())?;
             let status = child.wait().await.map_err(|error| error.to_string())?;
             if status.success() {
                 Ok(said)
             } else {
-                Err(format!("pactl {arguments:?} ended with {status}"))
+                Err(format!("pactl {arguments:?} ended with {status}: {}", why.trim()))
             }
         };
         self.runtime
