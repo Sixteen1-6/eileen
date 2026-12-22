@@ -6705,9 +6705,10 @@ Measured so far, each where it is recorded:
   tone played to the null sink was heard 7.2 and 9.1 ms after its first fill, in buffers of 240
   samples, a hundred in 495 ms; and the tone, 0.25 on the left channel alone, came at 0.125, the
   average of the two. `RenderStream::speakers` played silence on `RDPSink`, twice: opened in 18 and
-  2.3 ms, nothing filled in the 300 ms before `start`, half a millisecond for `start`, then a first
-  fill of 1440 samples at once and 102 and 101 fills in the second after it. No loss was reported,
-  and each drop returned in under a millisecond.
+  2.3 ms, before its open looked the default sink up (one connection and one request more), nothing
+  filled in the 300 ms before `start`, half a millisecond for `start`, then a first fill of 1440
+  samples at once and 102 and 101 fills in the second after it. No loss was reported, and each drop
+  returned in under a millisecond.
 - For the placeholder sink of `wp10/audio-linux-streams`, on the same machine and day, in a scratch
   test that was not kept, on two servers of its own with no device at all: PulseAudio 16.1 and
   `pipewire-pulse` 1.0.5 with WirePlumber 0.4.17, from Ubuntu 24.04's packages, unpacked in a
