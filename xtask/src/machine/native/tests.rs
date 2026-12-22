@@ -225,7 +225,8 @@ fn a_library_cut_short_or_replaced_by_a_link_is_unpacked_again_without_a_downloa
         fs::remove_file(&path).unwrap();
         symlink(&elsewhere, &path).unwrap();
     };
-    for damage in [&cut as &dyn Fn(), &link] {
+    let damages: [&dyn Fn(); 2] = [&cut, &link];
+    for damage in damages {
         damage();
         assert_eq!(machine.library.env(&machine.root()), None);
         let (ended, said) = machine.fetch(None, false);
