@@ -45,10 +45,10 @@
 //! The speakers are the default sink. A server with no output device still has one, a placeholder
 //! that takes audio as a device does and plays it into nothing (`auto_null`), so a reply would pass
 //! for played there. So the speakers' open looks the default sink up first, and the placeholder is
-//! `NotFound` ([`default_speakers`]), as it is for the loopback. A stream whose device goes, with no
-//! other left, moves there and reports [`Lost::Changed`]: the host's next open answers `NotFound`.
-//! A default that becomes the placeholder between the lookup and the stream's creation, one after
-//! the other, is not seen.
+//! `NotFound` ([`default_speakers`]), as it is for the loopback. A stream whose device goes, with
+//! no other left, moves there and reports [`Lost::Changed`]: the host's next open answers
+//! `NotFound`. A default that becomes the placeholder between the lookup and the stream's creation,
+//! one after the other, is not seen.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

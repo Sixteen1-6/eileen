@@ -6712,15 +6712,15 @@ Measured so far, each where it is recorded:
   test that was not kept, on two servers of its own with no device at all: PulseAudio 16.1 and
   `pipewire-pulse` 1.0.5 with WirePlumber 0.4.17, from Ubuntu 24.04's packages, unpacked in a
   scratch folder, not installed, each with a socket and a home folder of its own and its hardware
-  modules off. WSLg's server was not used, no cookie file of the user's was read, and only silence was played. On
-  each: the default sink was `auto_null` and the default source `auto_null.monitor`. Before the
-  lookup, the speakers opened there, in 0.9 and 16 ms, and filled buffers, 95 of them in half a
-  second on `pipewire-pulse`, and the loopback opened too. With it, each answered `NotFound`, in 0.6
-  to 1.6 ms. With a null sink loaded as the device, which took the default over with its monitor as
-  the default source, the speakers opened in 1.6 ms on PulseAudio and 7.8 ms on `pipewire-pulse`,
-  lookup and all, and filled 203 and 563 buffers in three seconds, the loopback recorded, and the
-  microphone was `NotFound` still. With that sink unloaded, the open speakers heard `Changed`,
-  `auto_null` was back, and the next open was `NotFound`.
+  modules off. WSLg's server was not used, no cookie file of the user's was read, and only silence
+  was played. On each: the default sink was `auto_null` and the default source `auto_null.monitor`.
+  Before the lookup, the speakers opened there, in 0.9 and 16 ms, and filled buffers, 95 of them in
+  half a second on `pipewire-pulse`, and the loopback opened too. With it, each answered `NotFound`,
+  in 0.6 to 1.6 ms. With a null sink loaded as the device, which took the default over with its
+  monitor as the default source, the speakers opened in 1.6 ms on PulseAudio and 7.8 ms on
+  `pipewire-pulse`, lookup and all, and filled 203 and 563 buffers in three seconds, the loopback
+  recorded, and the microphone was `NotFound` still. With that sink unloaded, the open speakers
+  heard `Changed`, `auto_null` was back, and the next open was `NotFound`.
 
 Not yet verified:
 
