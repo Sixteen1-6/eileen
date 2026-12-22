@@ -6,8 +6,9 @@
 //! - **Where they come from.** [`RunWide::read`] takes the process's environment as a function,
 //!   so the lists are pure and tested on every OS: the user's profile (`USERPROFILE`), roaming
 //!   and local application data (`APPDATA`, `LOCALAPPDATA`), and the variables a tool reads to
-//!   move its own folder (`CARGO_HOME`, `GH_CONFIG_DIR` and the others below). The layout is
-//!   Windows's; Linux's names wait for WP10.
+//!   move its own folder (`CARGO_HOME`, `GH_CONFIG_DIR` and the others below). That is Windows'
+//!   layout; Linux's, from `HOME` and the XDG folders, is `linux`'s, and the [`PathForm`] a run
+//!   reads its paths in picks one.
 //! - **Errs toward more.** A credential or browser folder a variable moves is listed both where
 //!   the variable points and where the tool keeps it by default, since a file can be left in
 //!   either, and a profile `HOME` names apart from `USERPROFILE` gets the profile's list too. A
@@ -23,7 +24,8 @@
 //!   folder's final path through the platform's `PathProbe`: beside the written one for the
 //!   tier 3 lists, in its place for the toolchains. A folder the probe cannot read keeps its
 //!   written form and is counted in [`RunWide::unresolved`], since a junction it hides would
-//!   read as `Elsewhere`.
+//!   read as `Elsewhere`. In Linux's form a session's own job folders are read the same way
+//!   when it registers ([`RunWide::place_job`]).
 //!
 //! Prior art read: nono's built-in policy (`crates/nono-cli/data/policy.json` at commit
 //! 2568fb93bb, groups `deny_credentials`, `deny_browser_data_linux` and `_macos`,
@@ -40,11 +42,15 @@ use std::ffi::OsString;
 
 use eileen_platform::{Deadline, PathProbe};
 
-use super::{Match, Parsed, PathForm, PathScope};
+use super::{Match, Parsed, PathForm, PathScope, separator};
+
+mod linux;
 
 /// The run-wide lists of one run, with what could not be used.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RunWide {
+    /// The form of the run's paths, and of its variables' names.
+    pub form: PathForm,
     /// Toolchain folders: the cargo registry and git checkouts, rustup's toolchains, npm's
     /// global modules, uv's cache.
     pub toolchains: Vec<String>,
@@ -60,6 +66,21 @@ pub struct RunWide {
     pub unresolved: usize,
     /// The profile folders the toolchains may not hold.
     bases: Vec<String>,
+}
+
+/// No list, in the form of the OS this build targets.
+impl Default for RunWide {
+    fn default() -> Self {
+        Self {
+            form: PathForm::NATIVE,
+            toolchains: Vec::new(),
+            credentials: Vec::new(),
+            browser_profiles: Vec::new(),
+            unread: Vec::new(),
+            unresolved: 0,
+            bases: Vec::new(),
+        }
+    }
 }
 
 /// Shows how much it holds and which variables it could not use, and no path.
@@ -137,7 +158,8 @@ const MOVED_CREDENTIALS: &[(&str, &[&str])] = &[
     ("XDG_CONFIG_HOME", &["gh", "git\\credentials", "gcloud"]),
 ];
 
-/// Variables that hold a list of credential files, split at `;` as Windows lists paths.
+/// Variables that hold a list of credential files, split as the form's OS lists paths: at `;`
+/// on Windows and at `:` on Linux.
 const LISTED_CREDENTIALS: &[&str] = &["KUBECONFIG"];
 
 /// Browser profile folders under local application data.
@@ -164,7 +186,7 @@ const ROAMING_BROWSERS: &[&str] = &["Mozilla\\Firefox", "Opera Software"];
 enum Var {
     /// Not set.
     Unset,
-    /// Set, but not a full drive or share path, or not Unicode.
+    /// Set, but not a full path, or not Unicode.
     Unusable,
     /// A full path.
     Path(String),
@@ -172,8 +194,28 @@ enum Var {
 
 /// The environment as the lists read it, with the variables it could not use.
 struct Env<F> {
+    form: PathForm,
     var: F,
     unread: Vec<&'static str>,
+}
+
+/// One form's folders, before what the two share is read.
+struct Layout {
+    credentials: Vec<String>,
+    browser_profiles: Vec<String>,
+    /// The folders a toolchain may not hold.
+    bases: Vec<String>,
+    tools: [Tool; 4],
+}
+
+/// Where a tool keeps its packages.
+struct Tool {
+    /// The variable that moves its folder.
+    var: &'static str,
+    /// Its folder when that variable is unset.
+    default: Option<String>,
+    /// What holds packages under its folder; nothing when the whole folder does.
+    parts: &'static [&'static str],
 }
 
 impl<F: Fn(&str) -> Option<OsString>> Env<F> {
@@ -186,7 +228,9 @@ impl<F: Fn(&str) -> Option<OsString>> Env<F> {
     fn read(&mut self, name: &'static str) -> Var {
         match (self.var)(name).map(OsString::into_string) {
             None => Var::Unset,
-            Some(Ok(value)) if full(&value) => Var::Path(value),
+            // An empty variable is an unset one to the XDG folders and to these tools.
+            Some(Ok(value)) if value.is_empty() && self.form == PathForm::Linux => Var::Unset,
+            Some(Ok(value)) if full(&value, self.form) => Var::Path(value),
             Some(Ok(_) | Err(_)) => {
                 self.unread(name);
                 Var::Unusable
@@ -201,15 +245,21 @@ impl<F: Fn(&str) -> Option<OsString>> Env<F> {
         }
     }
 
-    /// The full paths of the `;` list `name` holds.
+    /// The full paths of the list `name` holds.
     fn list(&mut self, name: &'static str) -> Vec<String> {
         let Some(value) = (self.var)(name) else { return Vec::new() };
         let Ok(value) = value.into_string() else {
             self.unread(name);
             return Vec::new();
         };
-        let (paths, rest): (Vec<&str>, Vec<&str>) =
-            value.split(';').filter(|path| !path.is_empty()).partition(|path| full(path));
+        let between = match self.form {
+            PathForm::Windows => ';',
+            PathForm::Linux => ':',
+        };
+        let (paths, rest): (Vec<&str>, Vec<&str>) = value
+            .split(between)
+            .filter(|path| !path.is_empty())
+            .partition(|path| full(path, self.form));
         if !rest.is_empty() {
             self.unread(name);
         }
@@ -217,66 +267,87 @@ impl<F: Fn(&str) -> Option<OsString>> Env<F> {
     }
 }
 
-impl RunWide {
-    /// The lists for the environment `var` reads, as Windows lays the folders out.
-    #[must_use]
-    pub fn read(var: impl Fn(&str) -> Option<OsString>) -> Self {
-        let mut env = Env { var, unread: Vec::new() };
-        let profile = env.path("USERPROFILE");
-        let roaming = env.path("APPDATA");
-        let local = env.path("LOCALAPPDATA");
-        for (name, value) in
-            [("USERPROFILE", &profile), ("APPDATA", &roaming), ("LOCALAPPDATA", &local)]
-        {
-            if value.is_none() {
-                env.unread(name);
-            }
+/// Windows' folders: the profile's, and roaming and local application data.
+fn windows<F: Fn(&str) -> Option<OsString>>(env: &mut Env<F>) -> Layout {
+    let form = PathForm::Windows;
+    let under = |base: &Option<String>, names: &[&str]| under(base.as_deref(), names, form);
+    let profile = env.path("USERPROFILE");
+    let roaming = env.path("APPDATA");
+    let local = env.path("LOCALAPPDATA");
+    for (name, value) in
+        [("USERPROFILE", &profile), ("APPDATA", &roaming), ("LOCALAPPDATA", &local)]
+    {
+        if value.is_none() {
+            env.unread(name);
         }
-        let home =
-            env.path("HOME").filter(|home| profile.as_deref().is_none_or(|p| !same(home, p)));
-        let mut credentials = under(profile.as_deref(), PROFILE_CREDENTIALS);
-        credentials.extend(under(home.as_deref(), PROFILE_CREDENTIALS));
-        credentials.extend(under(roaming.as_deref(), ROAMING_CREDENTIALS));
-        credentials.extend(under(local.as_deref(), LOCAL_CREDENTIALS));
+    }
+    let home =
+        env.path("HOME").filter(|home| profile.as_deref().is_none_or(|p| !same(home, p, form)));
+    let mut credentials = under(&profile, PROFILE_CREDENTIALS);
+    credentials.extend(under(&home, PROFILE_CREDENTIALS));
+    credentials.extend(under(&roaming, ROAMING_CREDENTIALS));
+    credentials.extend(under(&local, LOCAL_CREDENTIALS));
+    let mut browser_profiles = under(&local, LOCAL_BROWSERS);
+    browser_profiles.extend(under(&roaming, ROAMING_BROWSERS));
+    let default = |base: &Option<String>, name| base.as_deref().map(|base| join(base, name, form));
+    let tools = [
+        Tool {
+            var: "CARGO_HOME",
+            default: default(&profile, ".cargo"),
+            parts: &["registry", "git"],
+        },
+        Tool { var: "RUSTUP_HOME", default: default(&profile, ".rustup"), parts: &["toolchains"] },
+        Tool {
+            var: "NPM_CONFIG_PREFIX",
+            default: default(&roaming, "npm"),
+            parts: &["node_modules"],
+        },
+        Tool { var: "UV_CACHE_DIR", default: default(&local, "uv\\cache"), parts: &[] },
+    ];
+    let bases = [profile, home, roaming, local].into_iter().flatten().collect();
+    Layout { credentials, browser_profiles, bases, tools }
+}
+
+impl RunWide {
+    /// The lists for the environment `var` reads, as `form`'s OS lays the folders out.
+    #[must_use]
+    pub fn read(form: PathForm, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        let mut env = Env { form, var, unread: Vec::new() };
+        let Layout { mut credentials, browser_profiles, bases, tools } = match form {
+            PathForm::Windows => windows(&mut env),
+            PathForm::Linux => linux::layout(&mut env),
+        };
         for &(name, files) in MOVED_CREDENTIALS {
             if let Some(folder) = env.path(name) {
                 if files.is_empty() {
                     credentials.push(folder);
                 } else {
-                    credentials.extend(under(Some(&folder), files));
+                    credentials.extend(under(Some(&folder), files, form));
                 }
             }
         }
         for &name in LISTED_CREDENTIALS {
             credentials.extend(env.list(name));
         }
-        let mut browser_profiles = under(local.as_deref(), LOCAL_BROWSERS);
-        browser_profiles.extend(under(roaming.as_deref(), ROAMING_BROWSERS));
-        let bases: Vec<String> =
-            [&profile, &home, &roaming, &local].into_iter().flatten().cloned().collect();
-        let tools: [(&'static str, Option<&str>, &str, &[&str]); 4] = [
-            ("CARGO_HOME", profile.as_deref(), ".cargo", &["registry", "git"]),
-            ("RUSTUP_HOME", profile.as_deref(), ".rustup", &["toolchains"]),
-            ("NPM_CONFIG_PREFIX", roaming.as_deref(), "npm", &["node_modules"]),
-            ("UV_CACHE_DIR", local.as_deref(), "uv\\cache", &[]),
-        ];
         let mut toolchains = Vec::new();
-        for (name, default_base, default, parts) in tools {
-            let folder = match env.read(name) {
-                Var::Unset => default_base.map(|base| join(base, default)),
+        for Tool { var, default, parts } in tools {
+            let folder = match env.read(var) {
+                Var::Unset => default,
                 Var::Unusable => None,
                 Var::Path(path) => Some(path),
             };
             let Some(folder) = folder else { continue };
-            let folders = if parts.is_empty() { vec![folder] } else { under(Some(&folder), parts) };
-            let wide = |folder: &String| too_wide(folder, &bases, &credentials, &browser_profiles);
-            if folders.iter().any(wide) {
-                env.unread(name);
+            let folders =
+                if parts.is_empty() { vec![folder] } else { under(Some(&folder), parts, form) };
+            let guarded = [&bases, &credentials, &browser_profiles];
+            if folders.iter().any(|folder| too_wide(folder, guarded, form)) {
+                env.unread(var);
             } else {
                 toolchains.extend(folders);
             }
         }
-        Self { toolchains, credentials, browser_profiles, unread: env.unread, unresolved: 0, bases }
+        let unread = env.unread;
+        Self { form, toolchains, credentials, browser_profiles, unread, unresolved: 0, bases }
     }
 
     /// The lists with each folder's final path through `probe`: added beside the written path
@@ -285,15 +356,15 @@ impl RunWide {
     /// toolchain whose final path is too wide to lower, which is dropped.
     #[must_use]
     pub fn finals(self, probe: &dyn PathProbe, deadline: Deadline) -> Self {
-        let mut unresolved = self.unresolved;
-        let credentials = beside(self.credentials, probe, deadline, &mut unresolved);
-        let browser_profiles = beside(self.browser_profiles, probe, deadline, &mut unresolved);
+        let (form, mut unresolved) = (self.form, self.unresolved);
+        let ask = Ask { form, probe, deadline };
+        let credentials = beside(self.credentials, ask, &mut unresolved);
+        let browser_profiles = beside(self.browser_profiles, ask, &mut unresolved);
+        let guarded = [&self.bases, &credentials, &browser_profiles];
         let mut toolchains = Vec::with_capacity(self.toolchains.len());
         for path in self.toolchains {
-            match final_of(&path, probe, deadline) {
-                Some(found) if too_wide(&found, &self.bases, &credentials, &browser_profiles) => {
-                    unresolved += 1;
-                }
+            match ask.final_of(&path) {
+                Some(found) if too_wide(&found, guarded, form) => unresolved += 1,
                 Some(found) => toolchains.push(found),
                 None => {
                     unresolved += 1;
@@ -301,14 +372,7 @@ impl RunWide {
                 }
             }
         }
-        Self {
-            toolchains,
-            credentials,
-            browser_profiles,
-            unread: self.unread,
-            unresolved,
-            bases: self.bases,
-        }
+        Self { toolchains, credentials, browser_profiles, unresolved, ..self }
     }
 
     /// Eileen's data folder `path`, a full path, as the scope holds it: its final path through
@@ -321,10 +385,53 @@ impl RunWide {
         probe: &dyn PathProbe,
         deadline: Deadline,
     ) -> String {
-        final_of(&path, probe, deadline).unwrap_or_else(|| {
+        Ask { form: self.form, probe, deadline }.final_of(&path).unwrap_or_else(|| {
             self.unresolved += 1;
             path
         })
+    }
+
+    /// `scope` with one session's own folders (its job's, its temporary ones, its git
+    /// directories and its snapshot) as their final paths, which is what the classifier compares
+    /// with, so a job in a folder reached through a link is still the job's.
+    ///
+    /// Only in Linux's form: Windows' are taken as written, as they always were. A folder stays
+    /// as written, which matches no more than itself, when:
+    ///
+    /// - the probe cannot read it;
+    /// - it lies in one of `scope`'s data folders: those are final paths already, and Eileen
+    ///   makes the folders in them itself, so a link there was put in the place of one;
+    /// - its final path is the root, or holds the user's home or one of its XDG folders, all of
+    ///   which would turn into the job's.
+    #[must_use]
+    pub fn place_job(
+        &self,
+        scope: PathScope,
+        probe: &dyn PathProbe,
+        deadline: Deadline,
+    ) -> PathScope {
+        if self.form == PathForm::Windows {
+            return scope;
+        }
+        let ask = Ask { form: self.form, probe, deadline };
+        let data: Vec<Parsed> =
+            scope.data_dirs.iter().map(|folder| Parsed::new(folder, self.form)).collect();
+        let place = |path: String| {
+            let written = Parsed::new(&path, self.form);
+            if data.iter().any(|data| written.within(data, Match::Broad)) {
+                return path;
+            }
+            let found = ask.final_of(&path);
+            found.filter(|found| !too_wide(found, [&self.bases], self.form)).unwrap_or(path)
+        };
+        let all = |paths: Vec<String>| paths.into_iter().map(place).collect();
+        PathScope {
+            job_folders: all(scope.job_folders),
+            job_temp: all(scope.job_temp),
+            git_dirs: all(scope.git_dirs),
+            snapshot: scope.snapshot.map(place),
+            ..scope
+        }
     }
 
     /// `scope` with these lists in it.
@@ -341,70 +448,77 @@ impl RunWide {
 
 /// Each of `paths` with its final path beside it where that differs; `unresolved` counts the
 /// ones the probe could not read.
-fn beside(
-    paths: Vec<String>,
-    probe: &dyn PathProbe,
-    deadline: Deadline,
-    unresolved: &mut usize,
-) -> Vec<String> {
+fn beside(paths: Vec<String>, ask: Ask<'_>, unresolved: &mut usize) -> Vec<String> {
     let mut out = Vec::with_capacity(paths.len() * 2);
     for path in paths {
-        let found = final_of(&path, probe, deadline);
+        let found = ask.final_of(&path);
         if found.is_none() {
             *unresolved += 1;
         }
-        let found = found.filter(|found| !same(found, &path));
+        let found = found.filter(|found| !same(found, &path, ask.form));
         out.push(path);
         out.extend(found);
     }
     out
 }
 
-/// The final path of `path`, when the probe reads one that is a full path.
-fn final_of(path: &str, probe: &dyn PathProbe, deadline: Deadline) -> Option<String> {
-    let at = probe.final_path(path, deadline).ok()?;
-    let joined = at.missing.iter().fold(at.existing, |path, part| join(&path, part));
-    full(&joined).then_some(joined)
+/// What reads a folder's final path.
+#[derive(Clone, Copy)]
+struct Ask<'a> {
+    form: PathForm,
+    probe: &'a dyn PathProbe,
+    deadline: Deadline,
 }
 
-/// How long one folder's final path may take to read when a run starts.
+impl Ask<'_> {
+    /// The final path of `path`, when the probe reads one that is a full path.
+    fn final_of(self, path: &str) -> Option<String> {
+        let at = self.probe.final_path(path, self.deadline).ok()?;
+        let joined = at.missing.iter().fold(at.existing, |path, part| join(&path, part, self.form));
+        full(&joined, self.form).then_some(joined)
+    }
+}
+
+/// How long one folder's final path may take to read, when a run starts and when a session
+/// registers.
 pub const AT_START: Deadline = Deadline::after(std::time::Duration::from_millis(500));
 
-/// `path` in Windows' form, the only one this layout is written in.
-fn windows(path: &str) -> Parsed {
-    Parsed::new(path, PathForm::Windows)
-}
-
-/// A full drive or share path with no `.` or `..` component.
-fn full(path: &str) -> bool {
-    !windows(path).malformed()
+/// A full path of `form` (on Windows a drive's or a share's) with no `.` or `..` component.
+fn full(path: &str, form: PathForm) -> bool {
+    !Parsed::new(path, form).malformed()
 }
 
 /// `a` and `b` name the same folder, by the broad rule tier 3 matches with.
-fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (windows(a), windows(b));
+fn same(a: &str, b: &str, form: PathForm) -> bool {
+    let (a, b) = (Parsed::new(a, form), Parsed::new(b, form));
     a.within(&b, Match::Broad) && b.within(&a, Match::Broad)
 }
 
-/// A toolchain `folder` that is a root, or holds one of `bases` or a tier 3 entry.
-fn too_wide(folder: &str, bases: &[String], credentials: &[String], browsers: &[String]) -> bool {
-    let parsed = windows(folder);
-    parsed.parts.is_empty()
-        || bases
-            .iter()
-            .chain(credentials)
-            .chain(browsers)
-            .any(|guarded| windows(guarded).within(&parsed, Match::Broad))
+/// A `folder` that is a root, or holds an entry of one of the `guarded` lists.
+fn too_wide<const N: usize>(folder: &str, guarded: [&Vec<String>; N], form: PathForm) -> bool {
+    let folder = Parsed::new(folder, form);
+    folder.parts.is_empty()
+        || guarded
+            .into_iter()
+            .flatten()
+            .any(|entry| Parsed::new(entry, form).within(&folder, Match::Broad))
 }
 
-/// Each of `names` under `base`, or none when there is no base.
-fn under(base: Option<&str>, names: &[&str]) -> Vec<String> {
-    base.map(|base| names.iter().map(|name| join(base, name)).collect()).unwrap_or_default()
+/// Each of `names`, a list written with `\` for both forms, under `base`, or none when there is
+/// no base.
+fn under(base: Option<&str>, names: &[&str], form: PathForm) -> Vec<String> {
+    let name = |name: &&str| name.replace('\\', separator(form).to_string().as_str());
+    base.map(|base| names.iter().map(|part| join(base, &name(part), form)).collect())
+        .unwrap_or_default()
 }
 
 /// `name` under `base`, with one separator between.
-fn join(base: &str, name: &str) -> String {
-    format!("{}\\{name}", base.trim_end_matches(['\\', '/']))
+fn join(base: &str, name: &str, form: PathForm) -> String {
+    let base = match form {
+        PathForm::Windows => base.trim_end_matches(['\\', '/']),
+        PathForm::Linux => base.trim_end_matches('/'),
+    };
+    format!("{base}{}{name}", separator(form))
 }
 
 #[cfg(test)]
