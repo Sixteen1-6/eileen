@@ -349,7 +349,8 @@ impl Text {
         found.map_or(0, |found| i32::try_from(u32::from(found)).unwrap())
     }
 
-    /// Asked at the start of the text alone, for its first character or line.
+    /// Asked for the character at an offset within its text, or for the first line. The end of a
+    /// paragraph displays nothing, as in GTK's text view.
     fn get_string_at_offset(
         &self,
         offset: i32,
@@ -361,12 +362,18 @@ impl Text {
             return Err(Failure(name));
         }
         let found: String = match (offset, granularity) {
-            (0, CHAR) => shown.chars().take(1).collect(),
+            (0.., CHAR) if usize::try_from(offset).unwrap() < text.chars().count() => {
+                let found = shown.chars().nth(usize::try_from(offset).unwrap());
+                found
+                    .filter(|found| !['\n', '\r', '\u{2029}'].contains(found))
+                    .into_iter()
+                    .collect()
+            }
             (0, LINE) => shown.split('\n').take(1).collect(),
             _ => return Err(Failure(INVALID_ARGS)),
         };
         let end = i32::try_from(found.chars().count()).unwrap();
-        Ok((found, 0, end))
+        Ok((found, offset, offset + end))
     }
 }
 

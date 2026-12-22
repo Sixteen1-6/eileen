@@ -67,12 +67,14 @@ async fn hidden_text_that_starts_with_its_mask_is_refused() {
         ),
         // A character typed since the count was read.
         ("/longer", "****", "*****"),
+        // GTK can display the character just typed for a moment.
+        ("/typing", "*unter2", "******2"),
     ] {
         let hidden = app.add(path, field_showing(text, shown)).await;
         assert_eq!(
             atspi.text(&app.object(path), 100).await,
             Err(refused()),
-            "{path}: the first character is the mask's own, and so is the whole line"
+            "{path}: its first character is the mask's own"
         );
         assert_eq!(*hidden.text_reads.lock().unwrap(), [], "{path}: its text is never asked for");
     }
@@ -83,6 +85,28 @@ async fn hidden_text_that_starts_with_its_mask_is_refused() {
         Err(refused()),
         "no count tells a whole text of mask characters from a first line of them"
     );
+}
+
+#[tokio::test]
+async fn hidden_text_after_a_character_that_is_displayed_is_refused() {
+    let a11y = PrivateBus::start();
+    let app = App::start(&a11y).await;
+    let atspi = Atspi::new(&a11y.connect().await);
+    for (path, text, shown) in [
+        // GTK can display the character just typed for a moment.
+        ("/typed", "hunter2", "h******"),
+        // An input method composes an accent before the text.
+        ("/composed", "hunter2", "\u{B4}*******"),
+        ("/blank_line", "\nhunter2", "\n*******"),
+    ] {
+        let hidden = app.add(path, field_showing(text, shown)).await;
+        assert_eq!(
+            atspi.text(&app.object(path), 100).await,
+            Err(refused()),
+            "{path}: the second character it displays is a mask"
+        );
+        assert_eq!(*hidden.text_reads.lock().unwrap(), [], "{path}: its text is never asked for");
+    }
 }
 
 #[tokio::test]
@@ -97,6 +121,26 @@ async fn a_field_that_displays_nothing_of_its_text_is_refused() {
         "a field that displays nothing of the seven characters it holds hides them"
     );
     assert_eq!(*blank.text_reads.lock().unwrap(), [], "its text is never asked for");
+}
+
+#[tokio::test]
+async fn a_text_whose_first_line_is_blank_is_read() {
+    let a11y = PrivateBus::start();
+    let app = App::start(&a11y).await;
+    let atspi = Atspi::new(&a11y.connect().await);
+    // GTK's text view displays nothing for the end of a paragraph, as the fake does.
+    for (index, end) in ["\n", "\r\n", "\u{2029}"].into_iter().enumerate() {
+        let path = format!("/letter{index}");
+        let text = format!("{end}Dear Ada");
+        let letter = app.add(&path, field(&text)).await;
+        let read = atspi.text(&app.object(&path), 100).await;
+        assert!(read.is_ok(), "a letter that starts with {end:?}: {read:?}");
+        let whole = i32::try_from(text.chars().count()).unwrap();
+        assert_eq!(*letter.text_reads.lock().unwrap(), [(0, whole)], "{end:?}: it is asked for");
+    }
+    app.add("/shows_nothing", field_showing("\nDear Ada", "")).await;
+    let read = atspi.text(&app.object("/shows_nothing"), 100).await.unwrap();
+    assert_eq!(read.get(), "\nDear Ada", "the first line is blank, not hidden");
 }
 
 #[tokio::test]
@@ -122,6 +166,8 @@ async fn visible_text_that_starts_with_a_mask_character_is_read() {
         ("/bullets", "\u{2022} milk\n\u{2022} eggs"),
         ("/stars", "*** Terms ***"),
         ("/ruled", "***\nTerms"),
+        ("/marked", "a* to e*"),
+        ("/one", "a"),
     ] {
         app.add(path, field(text)).await;
         let read = atspi.text(&app.object(path), 100).await.unwrap();
@@ -176,7 +222,7 @@ async fn a_text_that_shrinks_as_it_is_read_is_read_again() {
     let read = Atspi::new(&client).text(&app.object("/shrinks"), 100).await.unwrap();
     assert_eq!(read.get(), "hello", "nine characters, then five by the time they are asked for");
     round_trip(&client, Some(&app.name())).await;
-    let once = ["Get", "GetStringAtOffset", "GetText"];
+    let once = ["Get", "GetStringAtOffset", "GetStringAtOffset", "GetText"];
     let expected = [&["GetRole"][..], &once, &once, &["Ping"]].concat();
     assert_eq!(members(&mut calls), expected, "each read follows a count and a check of its own");
 }

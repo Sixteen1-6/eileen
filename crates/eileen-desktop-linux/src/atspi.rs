@@ -59,6 +59,8 @@ const NAME_CHARS: usize = 1_000;
 /// The characters GTK 4 displays for each one a hidden field holds: the first of the first four
 /// that its font has, else `*`.
 const MASKS: [char; 5] = ['\u{25CF}', '\u{2022}', '\u{2731}', '\u{273A}', '*'];
+/// The characters that end a paragraph, which GTK 4's text view leaves out of what it displays.
+const PARAGRAPH_ENDS: [char; 3] = ['\n', '\r', '\u{2029}'];
 /// `ATSPI_TEXT_GRANULARITY_CHAR`: `GetStringAtOffset` gives one character.
 const CHARACTER: u32 = 0;
 /// `ATSPI_TEXT_GRANULARITY_LINE`: it gives the line, as it is displayed.
@@ -241,21 +243,27 @@ impl Atspi {
     /// The role does not tell of every hidden field: GTK 4.14 gives `password text` to
     /// `GtkPasswordEntry` alone, and `text` to libadwaita's password row and to an entry made
     /// invisible. Its `GetText` and `GetCharacterAtOffset` answer from what such a field holds, and
-    /// its `GetStringAtOffset` from what it displays, so this compares the two at the first
-    /// character. The text is hidden when the field displays:
+    /// its `GetStringAtOffset` from what it displays, so this compares the two at the first two
+    /// characters. The text is hidden when the field displays:
     ///
-    /// - one of [`MASKS`] where it holds another character;
-    /// - one of them where it holds the same, and nothing else on that line, as a password can
+    /// - one of [`MASKS`] where it holds another character. The second character tells when the
+    ///   first does not: GTK can display it, or an input method's own before it;
+    /// - one of them first where it holds the same, and nothing else on that line, as a password can
     ///   start with its mask. A visible text made only of one mask character counts as hidden too;
-    /// - nothing.
+    /// - nothing for the first character, unless that ends a paragraph: GTK's text view displays
+    ///   nothing for a blank first line.
     ///
     /// An app that does not serve `GetStringAtOffset`, as Qt before 6.5, does not tell, and its
     /// text does not count as hidden. Any other failure is the answer's.
     ///
-    /// Three hidden fields are not seen here: one that displays a character of its app's own
-    /// choice, one that displays spaces, as GTK does for an `invisible-char` of 0, and one whose
-    /// first character GTK still displays because it was just typed, which GTK does only when
-    /// `gtk-entry-password-hint-timeout` is set (0 by default).
+    /// A field whose user shows its text, as a password row's button does, displays what it holds,
+    /// so with the role `text` it reads as any other text field. Nor does this see a hidden field:
+    ///
+    /// - that displays a character of its app's own choice, or spaces, as GTK does for an
+    ///   `invisible-char` of 0;
+    /// - that displays a character just typed (GTK does only when `gtk-entry-password-hint-timeout`
+    ///   is set, 0 by default) or some that an input method composes, and whose first two do not
+    ///   tell: it holds one character, or its mask among its first two, or two or more are composed.
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,
@@ -269,18 +277,36 @@ impl Atspi {
             Err(error) if not_served(&error) => return Ok(false),
             Err(error) => return Err(failed(error)),
         };
-        let Some(first) = displayed.chars().next() else { return Ok(true) };
-        if !MASKS.contains(&first) {
+        match displayed.chars().next() {
+            Some(first) if MASKS.contains(&first) => {
+                let held = text.get_character_at_offset(0).await.map_err(failed)?;
+                if character(held) != Some(first) {
+                    return Ok(true);
+                }
+                let (line, _, _) = text.get_string_at_offset(0, LINE).await.map_err(failed)?;
+                // A line of mask characters shorter than the text is the first of a visible one.
+                let shorter = count.is_some_and(|count| line.chars().count() < count);
+                if line.chars().all(|displayed| displayed == first) && !shorter {
+                    return Ok(true);
+                }
+            }
+            Some(_) => {}
+            None => {
+                let held = text.get_character_at_offset(0).await.map_err(failed)?;
+                if !character(held).is_some_and(|held| PARAGRAPH_ENDS.contains(&held)) {
+                    return Ok(true);
+                }
+            }
+        }
+        if count == Some(1) {
             return Ok(false);
         }
-        let held = text.get_character_at_offset(0).await.map_err(failed)?;
-        if u32::try_from(held) != Ok(u32::from(first)) {
-            return Ok(true);
-        }
-        let (line, _, _) = text.get_string_at_offset(0, LINE).await.map_err(failed)?;
-        // A line of mask characters shorter than the text is the first of a visible one.
-        let shorter = count.is_some_and(|count| line.chars().count() < count);
-        Ok(line.chars().all(|displayed| displayed == first) && !shorter)
+        let (displayed, _, _) = text.get_string_at_offset(1, CHARACTER).await.map_err(failed)?;
+        let Some(second) = displayed.chars().next().filter(|second| MASKS.contains(second)) else {
+            return Ok(false);
+        };
+        let held = text.get_character_at_offset(1).await.map_err(failed)?;
+        Ok(character(held) != Some(second))
     }
 
     /// [`Self::children`], with `cut` set when `parent` has more children than were read, or an
@@ -339,6 +365,11 @@ fn references(children: &[Reference]) -> Vec<ObjectRef> {
 /// defines, as this one, as `Error::FDO`.
 fn unknown_method(error: &zbus::Error) -> bool {
     matches!(error, zbus::Error::FDO(fdo) if matches!(**fdo, zbus::fdo::Error::UnknownMethod(_)))
+}
+
+/// The character of a code point as `GetCharacterAtOffset` gives it, or `None` when it is none.
+fn character(held: i32) -> Option<char> {
+    u32::try_from(held).ok().and_then(char::from_u32)
 }
 
 /// Whether `error` says that the app does not serve the method: its object lacks it, or the app
