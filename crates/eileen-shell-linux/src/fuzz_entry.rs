@@ -6,9 +6,10 @@
 //! (a message from the kernel's uevent socket, which a privileged process can also send to,
 //! and whose fields carry names a device or its driver chose), `linux_mime_database`
 //! (shared-mime-info's `globs2`, `aliases` and `subclasses` files, which packages and the user
-//! write, and an extension, into the path probe's `handler`) and `linux_desktop_target` (a
-//! desktop entry, which apps and users write, into the path probe's `shortcut_target` and
-//! `handler`). The seed corpora
+//! write, and an extension, into the path probe's `handler`), `linux_mimeapps` (the
+//! `mimeapps.list`, `defaults.list` and `mimeinfo.cache` files, which apps, packages and the user
+//! write, and a MIME type, into `handler` too) and `linux_desktop_target` (a desktop entry, which
+//! apps and users write, into the path probe's `shortcut_target` and `handler`). The seed corpora
 //! under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics. The test and the cargo-fuzz targets turn an `Err`
@@ -18,14 +19,15 @@
 //! The cargo-fuzz targets themselves are `fuzz/fuzz_targets/<target>.rs`. This crate builds only
 //! on Linux, so its corpora replay only there, which is where fuzzing runs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::ids::WallTime;
-use eileen_dbus_linux::keyfile::{self, KeyFile};
+use eileen_dbus_linux::keyfile::{self, KeyFile, Keys, list, parse_keys};
 use eileen_platform::PlatformError;
 
 use crate::disk::{Mount, parse_mountinfo, unescape};
 use crate::paths::entry;
+use crate::paths::handler::{ADDED, CACHE, DEFAULTS, REMOVED, group, ids};
 use crate::paths::mime::{Database, Line, is_mime_type, line};
 use crate::pressure::{Status, parse_status};
 use crate::uevent::{MAX_MESSAGE, Uevent, write_uevent};
@@ -51,8 +53,8 @@ const MANGLE_ESCAPES: &[(char, &str)] =
 /// The device the `linux_uevent` input names a field of: a USB device, as the kernel names one.
 const USB_DEVICE: &[u8] = b"/devices/pci0000:00/0000:00:14.0/usb1/1-1";
 
-/// What separates the parts of a `linux_mime_database` input: NUL, which no extension `handler`
-/// takes and no line of the database's files needs.
+/// What separates the parts of a `linux_mime_database` or `linux_mimeapps` input: NUL, which no
+/// extension `handler` takes, no MIME type holds and no line of the files needs.
 const MIME_PART: char = '\0';
 
 /// The files of one data folder in a `linux_mime_database` input: `globs2`, `aliases` and
@@ -61,6 +63,18 @@ const MIME_FILES: usize = 3;
 
 /// The pattern by which a `globs2` line deletes its type's globs, which is no glob.
 const NO_GLOBS: &str = "__NOGLOBS__";
+
+/// The groups `handler` reads from a `mimeapps.list`, a `defaults.list` and a `mimeinfo.cache`.
+const LIST_GROUPS: [&str; 4] = [DEFAULTS, ADDED, REMOVED, CACHE];
+
+/// What a key of a desktop entry may hold beside ASCII letters and digits.
+const ENTRY_KEY: &str = "-";
+
+/// What a MIME type may hold beside ASCII letters and digits: RFC 6838's characters and the `/`.
+const MIME_KEY: &str = "!#$&-^_.+/";
+
+/// The IDs of the default that `linux_mimeapps` writes for its type.
+const WRITTEN_IDS: [&str; 2] = ["written-first.desktop", "written-second.desktop"];
 
 /// The group whose keys a desktop entry's target is read from.
 const ENTRY_GROUP: &str = "Desktop Entry";
@@ -412,6 +426,184 @@ fn lineage_holds(
     }
     if lineage.iter().skip(1).any(|parent| !parents.contains(parent.as_str())) {
         return Err("a lineage names a type that no subclasses line makes a parent");
+    }
+    Ok(())
+}
+
+/// The files that say which application opens a type, as the path probe's `handler` reads them:
+/// the input's parts, split at each NUL, are a MIME type, an `aliases` file, and then each a
+/// `mimeapps.list`, `defaults.list` or `mimeinfo.cache` (where the probe refuses one that is not
+/// UTF-8, the bytes are decoded lossily, above). A file reads with keys of a MIME type's
+/// characters alone, each line but the blank ones and the comments as the group, or the key and
+/// value, it writes, so a malformed line refuses the file. It reads as a desktop entry too, with
+/// the same groups, exactly when each of its keys may be one's; and written again from its groups
+/// it reads back the same. Each group `handler` reads gives each key once, with its last line's
+/// list. The desktop file IDs listed for the type, or for the type it is an alias of, are those
+/// of each line of that type or of an alias of it, in the lines' order. And a default for the
+/// type, written after all that a file says, among a comment, blanks and a localized key, leaves
+/// the file readable, is what the key then lists, and is listed for the type in its order.
+pub fn linux_mimeapps(data: &[u8]) -> Result<(), &'static str> {
+    let text = String::from_utf8_lossy(data);
+    let mut parts = text.split(MIME_PART);
+    let mime = parts.next().unwrap_or_default();
+    let aliases = parts.next().unwrap_or_default();
+    let mut database = Database::default();
+    database.add(None, Some(aliases), None);
+    let mut canonical: BTreeMap<&str, &str> = BTreeMap::new();
+    let pairs = aliases.lines().filter_map(|line| line.split_once(' '));
+    for (alias, of) in pairs.filter(|(alias, of)| is_mime_type(alias) && is_mime_type(of)) {
+        canonical.entry(alias).or_insert(of);
+    }
+    written_default_holds("", mime, &database)?;
+    for text in parts {
+        let Some(file) = lists_read(text)? else { continue };
+        for name in LIST_GROUPS {
+            let lines = group(&file, name);
+            group_holds(&file, name, &lines)?;
+            for wanted in [mime, database.canonical(mime)] {
+                ids_hold(&lines, &database, wanted, &canonical)?;
+            }
+        }
+        written_default_holds(text, mime, &database)?;
+    }
+    Ok(())
+}
+
+/// `text` as `handler` parses it, `None` when it is refused, with the checks of that parse.
+fn lists_read(text: &str) -> Result<Option<KeyFile>, &'static str> {
+    let entry = keyfile::parse(text);
+    let Some(file) = parse_keys(text, Keys::MimeTypes) else {
+        return match entry {
+            Some(_) => Err("a file that reads as a desktop entry does not read as a list"),
+            None => Ok(None),
+        };
+    };
+    let lines = || file.groups.iter().flat_map(|(_, lines)| lines);
+    let keys_of = |others: &str| {
+        lines().all(|line| {
+            let allowed = |c: char| c.is_ascii_alphanumeric() || others.contains(c);
+            !line.key.is_empty() && line.key.chars().all(allowed)
+        })
+    };
+    if !keys_of(MIME_KEY) {
+        return Err("a key is empty or holds a character no MIME type has");
+    }
+    if entry.is_some() != keys_of(ENTRY_KEY) || entry.is_some_and(|entry| entry != file) {
+        return Err("a file reads as a desktop entry otherwise than as a list of the same keys");
+    }
+    if !line_for_line(text, &file) {
+        return Err("a file was read otherwise than line for line as it is written");
+    }
+    if parse_keys(&list_text(&file), Keys::MimeTypes).as_ref() != Some(&file) {
+        return Err("a list written again from its groups read back different");
+    }
+    Ok(Some(file))
+}
+
+/// `file` as a key file's text. Each line ends in a carriage return and a newline, which the
+/// parser takes off together, so a value that ends in a carriage return keeps it.
+fn list_text(file: &KeyFile) -> String {
+    let mut out = String::new();
+    for (name, lines) in &file.groups {
+        out.extend(["[", name, "]\r\n"]);
+        for line in lines {
+            out.extend([&key_text(line), "=", &line.raw, "\r\n"]);
+        }
+    }
+    out
+}
+
+/// `line`'s key as a key file writes it, with its locale.
+fn key_text(line: &keyfile::Line) -> String {
+    let locale = line.locale.as_ref().map(|locale| format!("[{locale}]"));
+    line.key.clone() + &locale.unwrap_or_default()
+}
+
+/// Whether `text`'s lines but the blank ones and the comments are `file`'s, one for one and in
+/// order: a group's header, or a key, `=` and all the value after it but the blanks around each.
+fn line_for_line(text: &str, file: &KeyFile) -> bool {
+    let mut written = text
+        .lines()
+        .map(str::trim_ascii_start)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let key_reads = |written: &str, read: &keyfile::Line| {
+        let before = written.strip_suffix(read.raw.as_str()).map(str::trim_ascii_end);
+        let key = before.and_then(|before| before.strip_suffix('='));
+        key.is_some_and(|key| key.trim_ascii_end() == key_text(read))
+    };
+    file.groups.iter().all(|(name, lines)| {
+        written.next().is_some_and(|line| line.trim_ascii_end() == format!("[{name}]"))
+            && lines.iter().all(|read| written.next().is_some_and(|line| key_reads(line, read)))
+    }) && written.next().is_none()
+}
+
+/// The check of `lines`, what `group` gives for `file`'s groups called `name`: each key of an
+/// unlocalized line once, with the list of its last such line.
+fn group_holds(
+    file: &KeyFile,
+    name: &str,
+    lines: &[(String, Vec<String>)],
+) -> Result<(), &'static str> {
+    let mut last: BTreeMap<&str, &str> = BTreeMap::new();
+    for (_, written) in file.groups.iter().filter(|(group, _)| group == name) {
+        for line in written.iter().filter(|line| line.locale.is_none()) {
+            last.insert(&line.key, &line.raw);
+        }
+    }
+    let mut keys = BTreeSet::new();
+    let each_once = lines.iter().all(|(key, _)| keys.insert(key.as_str()));
+    if !each_once || !keys.iter().eq(last.keys()) {
+        return Err("a group gives a key twice, or other keys than its lines have");
+    }
+    if lines.iter().any(|(key, ids)| last.get(key.as_str()).is_none_or(|raw| list(raw) != *ids)) {
+        return Err("a group gives a key another list than its last line's");
+    }
+    Ok(())
+}
+
+/// The check of the desktop file IDs `lines` list for the type `mime`: those of every line whose
+/// key is the type, or an alias whose first `aliases` line makes it the type, in the lines'
+/// order. `canonical` holds that type of each alias.
+fn ids_hold(
+    lines: &[(String, Vec<String>)],
+    database: &Database,
+    mime: &str,
+    canonical: &BTreeMap<&str, &str>,
+) -> Result<(), &'static str> {
+    let of_type = |key: &str| canonical.get(key).copied().unwrap_or(key) == mime;
+    let listed = lines.iter().filter(|(key, _)| of_type(key)).flat_map(|(_, ids)| ids);
+    if !ids(lines, database, mime).iter().eq(listed) {
+        return Err("a type is given other IDs than its lines and its aliases' list, in order");
+    }
+    Ok(())
+}
+
+/// The checks of a default for `mime` written after all that `text`, a file that reads, says, as
+/// a desktop's settings write one: the file still reads, the key lists what this last line of it
+/// lists, and those IDs are listed in their order for the type, or for the one it is an alias of.
+/// It is written in the forms the format allows, among a comment, a blank line, blanks around the
+/// header, the key and the value, and a localized key, so a parser that refuses one of those in
+/// every mode, which `lists_read` takes for a malformed file, is found out. A type that starts
+/// with `#` has no line, since its line is a comment.
+fn written_default_holds(text: &str, mime: &str, database: &Database) -> Result<(), &'static str> {
+    if !is_mime_type(mime) || mime.starts_with('#') {
+        return Ok(());
+    }
+    let [first, second] = WRITTEN_IDS;
+    let text = format!(
+        "{text}\n# a comment\n \t\n[{DEFAULTS}] \t\n {mime} \t= {first};{second};\n\
+         {mime}[de]=localized.desktop;\n"
+    );
+    let Some(file) = parse_keys(&text, Keys::MimeTypes) else {
+        return Err("a default written for a MIME type makes its file malformed");
+    };
+    let lines = group(&file, DEFAULTS);
+    if !lines.iter().any(|(key, ids)| key == mime && *ids == WRITTEN_IDS) {
+        return Err("a default written last is not what its key lists");
+    }
+    let given = ids(&lines, database, database.canonical(mime));
+    if !given.windows(WRITTEN_IDS.len()).any(|pair| *pair == WRITTEN_IDS) {
+        return Err("a default written for a type is not listed for it in its order");
     }
     Ok(())
 }
