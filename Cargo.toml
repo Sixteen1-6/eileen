@@ -89,7 +89,7 @@ toml = "1.1.8"
 # old on 2026-10-31 and past the cooling-off period, and its toml_datetime, toml_parser,
 # toml_writer, serde_spanned and winnow requirements accept the versions toml 1.1.8 locks, so the
 # tree still holds one copy of each. Exact, so a lock never takes a release newer than this one.
-toml_edit = "=0.25.17"
+toml_edit = "=0.25.18"
 
 # Errors, tracing, secrets
 thiserror = "2.0.21"
@@ -172,7 +172,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"]
 # for at releases past the cooling-off period, zbus_macros 6.5.0, zbus_utils 6.1.0, zcheapstr 1.4.0
 # and zruntime 0.2.1, where a fresh resolve would take zbus_macros 6.6.0, zbus_utils 6.2.0 and
 # zruntime 0.2.5.
-zbus = { version = "=6.5.0", default-features = false, features = ["tokio"] }
+zbus = { version = "=6.6.0", default-features = false, features = ["tokio"] }
 # quick-xml 0.42.0 (2026-08-22, MIT) reads GTK's recently-used.xbel; it has no default features.
 quick-xml = "0.42.0"
 # Not pinned: zbus-secret-service-keyring-store 1.0.1, the Secret Service store for SecretStore.
