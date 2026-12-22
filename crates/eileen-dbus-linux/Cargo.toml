@@ -15,15 +15,18 @@ unsafe = "forbid"
 
 [features]
 # The private bus and the fake-service helpers for tests (module `testing`). Only
-# dev-dependencies turn it on: it starts a dbus-daemon, which product code never does. Its fake
-# services need zbus's object server, its `service` feature.
-private-bus = ["zbus/service"]
+# dev-dependencies turn it on: it starts a dbus-daemon, which product code never does, through the
+# supervisor, as every child starts (BUILD.md section 3.1). Its fake services need zbus's object
+# server, its `service` feature.
+private-bus = ["dep:eileen-supervisor", "zbus/service"]
 
 # Linux only, as the -win crates are Windows only: off Linux the crate is empty and has no
 # dependencies (docs/LINUX.md section 4).
 [target.'cfg(target_os = "linux")'.dependencies]
 eileen-platform.workspace = true
 eileen-stdx.workspace = true
+# Only for the private bus's dbus-daemon: no product build has it.
+eileen-supervisor = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 # zbus logs through tracing, as 5.x always did; 6.0 made that its `tracing` feature.
@@ -33,8 +36,9 @@ zbus = { workspace = true, features = ["tracing"] }
 eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 proptest.workspace = true
 # rustix's process feature gives kill, which stops a private bus's daemon for the bridge test
-# that needs a send cut off midway, and starts it again.
-rustix = { workspace = true, features = ["process"] }
+# that needs a send cut off midway, and starts it again, and the pidfds and session ids that the
+# daemon's own tests watch it by; its event feature gives the poll they wait in.
+rustix = { workspace = true, features = ["event", "process"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
