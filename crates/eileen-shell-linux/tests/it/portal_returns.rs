@@ -107,10 +107,11 @@ impl Rig {
 
     /// Why the sink hears next that the shortcuts are off.
     fn refusal(&mut self) -> DbusError {
-        match answer_of(&mut self.events) {
-            LinuxShellEvent::ShortcutsRefused(error) => error,
-            other => panic!("not a refusal: {other:?}"),
-        }
+        let answer = answer_of(&mut self.events);
+        let LinuxShellEvent::ShortcutsRefused(error) = answer else {
+            panic!("not a refusal: {answer:?}")
+        };
+        error
     }
 
     /// The owner changes of `name` from now on.

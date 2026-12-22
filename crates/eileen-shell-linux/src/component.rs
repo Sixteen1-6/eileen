@@ -594,7 +594,7 @@ mod tests {
         let waits = [2, 10].map(Duration::from_secs);
         let hour = Duration::from_secs(3_600);
         let (queue, mut jobs) = mpsc::channel(QUEUE);
-        let (missed, mut misses) = mpsc::channel(1);
+        let (missed, mut unbound) = mpsc::channel(1);
         let script = async {
             let none = tokio::time::timeout(hour, jobs.recv()).await;
             assert!(none.is_err(), "a try before any was missed");
@@ -612,7 +612,7 @@ mod tests {
         };
         tokio::select! {
             () = script => {}
-            () = retry_hotkey(&queue, &waits, &mut misses) => panic!("it ended the run"),
+            () = retry_hotkey(&queue, &waits, &mut unbound) => panic!("it ended the run"),
         }
     }
 
