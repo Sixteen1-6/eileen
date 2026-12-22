@@ -18,8 +18,8 @@ use eileen_dbus_linux::testing::{PrivateBus, SilentBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, name_owner, owner_changes};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayState};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS,
-    ShortcutNames, TraySettings,
+    LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, PORTAL_RETRY_AFTER,
+    SIGN_IN_ARGUMENTS, ShortcutNames, TraySettings,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
@@ -241,6 +241,7 @@ pub(super) fn settings(deadline: Deadline, autostart_dir: Option<PathBuf>) -> Li
         arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline,
         shortcut_names: ShortcutNames::default(),
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray: TraySettings::default(),
     }
 }

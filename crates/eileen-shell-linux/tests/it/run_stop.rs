@@ -137,8 +137,8 @@ mod e2e {
         rig.menu_event(&tray.item, menu.children[0].id, "clicked")
             .expect("the item takes the click");
         tray.shows_the_mute(&rig);
-        // The core has stepped the mute, so the run's loop has gone round, and with it its wait for
-        // SIGINT.
+        // The core has stepped the mute, so the run is past its wiring, and it listens for SIGINT
+        // from before that (#679).
         let (speech, brains) =
             rig.runtime.block_on(async { (run.speech().await, run.brains().await) });
         sockets.found(true, &speech);

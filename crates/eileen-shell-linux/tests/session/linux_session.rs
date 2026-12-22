@@ -30,8 +30,8 @@ use std::path::PathBuf;
 
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, system_bus};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS, ShortcutNames,
-    TraySettings,
+    LinuxShell, LinuxShellSettings, NotifierSettings, PORTAL_RETRY_AFTER, SIGN_IN_ARGUMENTS,
+    ShortcutNames, TraySettings,
 };
 use zbus::{OwnedVariant, Variant};
 
@@ -173,6 +173,7 @@ fn settings() -> LinuxShellSettings {
         arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray: TraySettings::default(),
     }
 }
