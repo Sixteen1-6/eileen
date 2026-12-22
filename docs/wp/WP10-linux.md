@@ -1350,6 +1350,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-cli::it::run::e2e` tests, which hold the slice's fast path and one brain answer on
   stand-ins in `logic-linux`. It advances none of BUILD.md 6.12's acceptance items; acceptance 3's
   record gains what passes of the slice on stand-ins.
+- `wp10/jobs-by-parents-proposal` (docs): a proposed record for the owner, "On Linux, a caller's
+  job is the one its proven parents reach, with the core as subreaper" (Decisions to record),
+  which answers point 44's question, whether S1-L's Claude job waits for the cgroup scope. A
+  Linux job is a session (`ipc/linux/callers.rs:112-127`), so each Bash command, which the claude
+  CLI starts in a session of its own (#687), passes the "outside every Eileen job" check, and a
+  cancel misses it. With costs and file and line cites on `main` at dd08ab9a, on #734
+  (`origin/wp13/supervisor-jobs`) and in rustix 1.1.6, it recommends one option for each of five
+  choices: a caller's job by its chain of proven parents, as #734 places it on macOS, over the
+  scope's membership and the session; the core as subreaper, set once at `eileen run`'s start
+  and in the tests that ask, never in `Jobs::new`; a reaper that finds the core's children in
+  `/proc` and waits for each by pidfd, never a `P_ALL` peek; a cancel that stops and kills the
+  tree below the leader, with what the core adopted ended at the run's stop; and the order of
+  WP10's feature and amendment, WP2's one line and the owner's amendment, with tests mirrored
+  from #734 and `wp10/run-callers-table`'s rows (c) and (d) flipping. A scratch measurement on
+  this machine shows a subreaper adopting a `setsid` grandchild whose parent exits, and reaping
+  it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
+  it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
+  question the owner can answer.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2019,7 +2037,10 @@ Planned, not yet opened:
   process that leaves on purpose: a same-user process moves itself out of a user scope with one
   write to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on
   Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
-  sandbox, with or without the scope.
+  sandbox, with or without the scope. The proposed record "On Linux, a caller's job is the one
+  its proven parents reach, with the core as subreaper" (Decisions to record) would take
+  `in_any_job` off the scope and end at a cancel what runs below a worker before it, leaving the
+  scope what a crash leaves, the memory limit and the CPU weight.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
