@@ -8,6 +8,7 @@
 
 use crate::info::{self, NO_INDEX};
 use crate::packet::{self, DESCRIPTOR, Frame, MAX_FRAME};
+use crate::record;
 use crate::tagstruct::{Reader, Value, Writer};
 
 /// Bytes as the client reads them from the socket: frames, each a descriptor and its bytes, until
@@ -17,7 +18,9 @@ use crate::tagstruct::{Reader, Value, Writer};
 /// the bytes they were read from, so the reader takes no byte twice, skips none and stops at the
 /// end; a packet's command and tag are its first two values; and the decoders of the server's
 /// information and a device's, run over the body after them, take each field they keep from
-/// its place, as the values read one by one have it.
+/// its place, as the values read one by one have it, and so do the decoders of a record stream's
+/// creation and events; and an audio frame decodes to one sample for each four of its bytes, each
+/// the little-endian float of them, bit for bit.
 pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
     values_write_back(data)?;
     let mut rest = data;
@@ -29,6 +32,9 @@ pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
         let length =
             usize::try_from(frame.length()).map_err(|_| "a frame's length fits no usize")?;
         let Some((payload, next)) = after.split_at_checked(length) else { return Ok(()) };
+        if let Frame::Audio { .. } = frame {
+            samples_are_bytes(payload)?;
+        }
         if let Frame::Packet { .. } = frame {
             let again = packet::frame(payload).map_err(|_| "a packet read could not be framed")?;
             let reread = again.first_chunk::<DESCRIPTOR>().map(|head| packet::descriptor(*head));
@@ -44,6 +50,7 @@ pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
                     return Err("a packet's command and tag are not its first two values");
                 }
                 decoders_agree(&message.body)?;
+                record_agrees(message.command, &message.body)?;
             }
         }
         rest = next;
@@ -105,6 +112,43 @@ fn decoders_agree(body: &Reader<'_>) -> Result<(), &'static str> {
             && at(8) == Some(Value::U32(source.monitor_of_sink.unwrap_or(NO_INDEX))))
     {
         return Err("a source's information takes a field from another place");
+    }
+    Ok(())
+}
+
+/// Decodes an audio frame's `payload` as a record stream does, and checks each sample against
+/// the four bytes it came from.
+fn samples_are_bytes(payload: &[u8]) -> Result<(), &'static str> {
+    let mut samples = vec![0.0; payload.len() / 4];
+    let decoded = record::decode(payload, &mut samples);
+    let (words, _partial) = payload.as_chunks::<4>();
+    if decoded.len() == words.len()
+        && decoded.iter().zip(words).all(|(sample, word)| sample.to_le_bytes() == *word)
+    {
+        Ok(())
+    } else {
+        Err("an audio frame's samples are not its bytes, four by four")
+    }
+}
+
+/// Runs a record stream's decoders over a packet of command `command` and body `body`, and checks
+/// each field they keep against its place among `body`'s values read one by one.
+fn record_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
+    let mut reader = body.clone();
+    let values: Vec<Value> = std::iter::from_fn(|| reader.value().ok()).take(5).collect();
+    let at = |place: usize| values.get(place).cloned();
+    if let Ok(created) = record::created(&mut body.clone())
+        && (at(0) != Some(Value::U32(created.channel))
+            || at(3) != Some(Value::U32(created.fragsize))
+            || at(4) != Some(Value::SampleSpec(created.sample_spec)))
+    {
+        return Err("a record stream's creation takes a field from another place");
+    }
+    if let Ok(Some((channel, _trouble))) = record::event(command, &mut body.clone())
+        && (at(0) != Some(Value::U32(channel))
+            || (command == packet::RECORD_STREAM_SUSPENDED && at(1) != Some(Value::Bool(true))))
+    {
+        return Err("a record stream's event takes a field from another place");
     }
     Ok(())
 }
