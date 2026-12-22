@@ -1474,29 +1474,33 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
 - `wp10/supervisor-tree-kill` (amendment): on Linux a drop or a `start_kill` of a child that still
-  runs ends what runs below it in any session or process group, not its own group alone, so a
-  cancel of a Claude session ends the Bash command its worker runs. It is choice 4 (a) of
+  runs ends what runs below it in any session or process group, not its own group alone, so a cancel
+  of a Claude session ends the Bash command its worker runs. It is choice 4 (a) of
   `wp10/jobs-by-parents-proposal`'s record, the kill alone, brought forward from choice 5's item 3
   for the owner's yes or no. `eileen-supervisor`'s `linux::tree` stops the child and each process
   below it with `SIGSTOP` through a pidfd, from the top down, reads a process's children only once
   all its threads have stopped, takes a number from that list only when its `stat`, read once its
   pidfd is open, names the process above it, and kills them all, the last found first, once a look
-  at stopped processes finds no more. It waits in `poll`, from 0.1 ms to 1 ms at a time and 50 ms
-  in all, on the thread that kills; when a process has not stopped by then it looks below that one
-  as it stands, logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes
-  count as stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
-  parent, with `linux_proc_stat`'s invariants, and rustix's `event` feature joins the crate's
-  Linux dependencies. Its nine tests start their processes with a plain spawn, as
-  `peer-own-session` is started, never through `spawn`, whose parent-death signal would hide a
-  miss (`eileen-supervisor::tests::linux::tree`,
+  at stopped processes finds no more. It waits in `poll`, from 0.1 ms to 1 ms at a time and 50 ms in
+  all, on the thread that kills; when a process has not stopped by then it looks below that one as
+  it stands, logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes count
+  as stopped. It takes at most 256 processes, the child among them; past those, or with no
+  descriptor left to hold or read one, the rest run on unless they are in the child's group, and it
+  logs the same event. The parser of `/proc/<pid>/stat` gains the state and the parent, with
+  `linux_proc_stat`'s invariants, and rustix's `event` feature joins the crate's Linux dependencies.
+  Its eleven tests start what runs below the child with a plain spawn, as `peer-own-session` is
+  started, not the crate's `spawn`, whose parent-death signal would hide a miss
+  (`eileen-supervisor::tests::linux::tree`,
   `dropping_the_child_ends_what_runs_below_it_in_other_sessions` and
-  `a_kill_ends_what_runs_below_the_child_in_other_sessions` among them, which fail on `main`), and
+  `a_kill_ends_what_runs_below_the_child_in_other_sessions` among them, which fail when `start_kill`
+  kills the group alone, as on `main`), and
   `tests::linux::a_child_dies_with_the_process_that_spawned_it` kills its stand-in core through a
-  pidfd now, since `start_kill` would end the core's child itself. It narrows the Still open
-  bullet on the supervisor and the cgroup scope's Planned one, corrects point 44, adds the walk's
-  cost to Measured, and changes LINUX.md section 5's Supervision and `Jobs` bullets. It advances
-  BUILD.md 6.12 acceptance 3, one Claude job, whose cancel now ends the command it runs. A process
-  whose parent has exited is still missed, as is all of it when the CLI exits by itself.
+  pidfd now, since `start_kill` would end the core's child itself. It narrows the Still open bullet
+  on the supervisor and the cgroup scope's Planned one, corrects point 44, adds the walk's cost to
+  Measured, and changes LINUX.md section 5's Supervision and `Jobs` bullets. It advances BUILD.md
+  6.12 acceptance 3, one Claude job, whose cancel now ends the command it runs, against stand-ins
+  and not the real CLI yet. A process whose parent has exited is still missed, as is all of it when
+  the CLI exits by itself.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -4750,9 +4754,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   24.04, 2026-11-10), so the scope catches daemons and processes that leave by accident, not
   one that leaves on purpose.
 - Consequences: `child.rs`'s module doc names the gap. BUILD.md section 4.7's invariant 8 holds on
-  Linux for descendants that stay in the group, and since `wp10/supervisor-tree-kill` for all that
-  is below a child when it is killed, until the scope lands. The same scope sets a
-  Claude session's CPU weight, which a nice value cannot under autogroup (LINUX.md section 5).
+  Linux for descendants that stay in the group, and since `wp10/supervisor-tree-kill` for what
+  is below a child when it is killed, up to the 256 processes, the child among them, that the walk
+  takes, until the scope lands. The same scope sets a Claude session's CPU weight, which a nice
+  value cannot under autogroup (LINUX.md section 5).
 - Source: #106, on `main` as 7bded52; #115; `crates/eileen-supervisor/src/child.rs`; LINUX.md
   section 5.
 
@@ -5691,7 +5696,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   which also still says that every call of the module answers `Unsupported` (point 41); section
   3.1's `ipc` paragraph, which names the cgroup scope among the module's Linux forms (:1370);
   LINUX.md section 5's `Jobs` bullet (LINUX.md:187-190), and for a cancel its Supervision
-  bullet's "are not reached" (:155) and the record above "What outlives a supervised child in a
+  bullet's "is not reached" (:155) and the record above "What outlives a supervised child in a
   crash is the cgroup scope's"; and the job half of the record above "On Linux, the ipc sockets
   and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope". The
   code is WP10's: the walk, the subreaper and the reaper in `eileen-supervisor`'s `ipc/linux/`
@@ -5709,7 +5714,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
     its own. So every command a worker runs passes the "outside every Eileen job" check of the
     session role and of the state, control, `say` and `handoff` endpoints (BUILD.md:1097-1098)
     from its start, and a cancel, which kills the CLI's process group
-    (`crates/eileen-supervisor/src/linux.rs:156-180`), leaves it running.
+    (`crates/eileen-supervisor/src/linux.rs:156-180` at 4f858ed0), leaves it running.
   - The cgroup scope does not hold a process that moves itself: under systemd the cgroups a move
     needs belong to the user (LINUX.md:190).
   - macOS has the same process model and no Job Objects. The owner's #734
@@ -5727,7 +5732,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        - The walk starts at the peer, pinned as its `/proc/<pid>` folder by `Peer::open`
          (callers.rs:44-64). At each process it reads the parent's id, field 4 of `stat`, one
          field more for the parser that reads fields 6 and 22 after the last `)`
-         (`ipc/linux/stat.rs:18-32`), opens the parent's folder and steps up. It stops at a
+         (`ipc/linux/stat.rs:30-50`), opens the parent's folder and steps up. It stops at a
          registered leader whose entry's pidfd shows it unreaped (`waitid` with `WNOWAIT`,
          jobs.rs:66-72): in that leader's job. At the core itself, it has found a child of the run
          that no registry holds, or not yet: unknown, and refused, as macOS answers it
@@ -5814,17 +5819,17 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        - The skip set is every child the supervisor spawned, not the registry's entries, since
          two kinds of supervised child are the core's and in no registry. One is spawned with no
          registry: `ChildSpec::new` defaults to `jobs: None`
-         (`crates/eileen-supervisor/src/child.rs:141`), and the harness's git calls run that way
+         (`crates/eileen-supervisor/src/child.rs:151`), and the harness's git calls run that way
          in the core (`crates/eileen-harness/src/git.rs:401-404`). The other is a registered
          child whose `Child` dropped: its entry leaves at once (`ipc/jobs.rs:178-189`,
-         child.rs:371-374), and tokio puts the child in its orphan queue and reaps it later by
+         child.rs:382-385), and tokio puts the child in its orphan queue and reaps it later by
          its id (tokio 1.53.3's `src/process/unix/pidfd_reaper.rs:203-209`). Both lead a session
          of their own (linux.rs:3-5), so the session test skips neither. Reaping one would take
          its exit status from the harness's wait, which would get `ECHILD`, or from tokio's
          later `waitpid`, which would get `ECHILD` or, once the id is reused, reap another child
          of the core: the reused-id hazard LINUX.md:154 rules out.
        - So `eileen-supervisor`'s Linux code keeps one set for the process, `Supervised`: each
-         child it forks, by its pid and a pidfd of it. The fork thread (linux.rs:3-4 and :61-88)
+         child it forks, by its pid and a pidfd of it. The fork thread (linux.rs:3-4 and :68-95)
          takes the set's lock before `wrap.spawn()` and lets it go only once the child is in, and
          the reaper takes that lock around each check and wait, so it never meets a supervised
          child that the set does not hold. An entry leaves only once its child is reaped, by the
@@ -5857,9 +5862,9 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        and counting toward the user's process limits [inferred], until the run ends.
      - Recommended: (a).
   4. **Ending what a job leaves when its leader is killed.** Point 44's first consequence: the
-     supervisor kills the CLI's process group (linux.rs:156-180), so a command that runs at a
-     cancel runs on with its children, and what a command left in the background outlives the
-     session.
+     supervisor kills the CLI's process group (linux.rs:156-180 at 4f858ed0), so a command that
+     runs at a cancel runs on with its children, and what a command left in the background
+     outlives the session.
      - (a) Stop, then kill, the tree below the leader before the group's kill. The supervisor
        walks down from the leader: it takes a pidfd of each process, stops it with
        `pidfd_send_signal(SIGSTOP)` (rustix's `src/process/pidfd.rs:41`), which no process can
