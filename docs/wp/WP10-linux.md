@@ -1392,7 +1392,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   adds `eileen-audio` to the crate's Linux dev-dependencies, for `WavClip`. It advances BUILD.md
   6.12 acceptance 3: the real binaries' stub conversation in a logind session over the
   `/run/user` fallback, with a clean stop. Since #457 the run has the shell on the session
-  bus, which a follow-up checks as `linux_session::run`'s `on_bus` does.
+  bus, which `wp10/run-shell-mutes` checks as `linux_session::run`'s `on_bus` does.
 - `wp10/run-callers-table` (feature): the run's three servers on Linux, each called with its right
   token by a real process from every place a caller can stand, as MACOS.md section 6's table lists
   them. A helper, this test binary run again, makes the dispatcher's two pipes and the hooks'
@@ -1754,6 +1754,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   in the tests. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word. Whether Windows needs the same
   is WP2's call.
+- `wp10/run-shell-mutes`, #797 (feature, tests alone): the real `eileen run` muted from the
+  Linux tray and the mute hotkey. No test had muted a running `eileen` on Linux: `eileen-cli`'s own
+  starts muted, with `--muted`, and a mute from the hotkey or the tray had reached the core only in
+  the test's own process (`wp10/shell-mute-through-core`). The run's shell was checked on the bus
+  only in the test's copy of the wiring. Two cases join `eileen-shell-linux::it::run_stop::e2e`,
+  with the tray watcher and the `GlobalShortcuts` portal of this crate's other tests on the private
+  bus, and each call the test makes to the run's tray fails after 40 s. In
+  `eileen-shell-linux::it::run_stop::e2e::the_mute_hotkey_mutes_eileen_after_its_answers_and_the_tray_shows_it`
+  the run binds the default mute chord alone, gives its four answers, and hears one press. In
+  `eileen-shell-linux::it::run_stop::e2e::the_trays_mute_item_mutes_eileen_as_soon_as_it_registers`
+  the test chooses the mute item as soon as the tray registers it and waits for no answer, so that
+  case takes 1 s and not 13. Each waits for the tray item's `NewIcon` and `NewToolTip`, reads the
+  muted icon and "Microphone off", which the run draws only from the core's snapshot, and stops the
+  run at SIGINT with the stop checks of `wp10/s1-conversation-session` and
+  `wp10/s1-brain-and-doors`. The harness and the core start the brain and the speech process with
+  the run, so the early stop has both to end: the test waits for each to have its command line
+  first. `tests/common/on_bus.rs` is `eileen_run.rs`'s wait for a process's connection to a bus,
+  now shared: both of the conversation's tests expect one of the real run's process, the session's
+  on the lane's session bus. The session has no tray host and no `GlobalShortcuts`, so no test
+  mutes the run there. With `eileen-cli` as it was before #457, with no Linux shell, each of the four
+  failed: no connection of the run on the bus, no bind and no tray item. With #457's `follow_hud`
+  off both mute cases failed at the tray, and with its `mute_chord` unset the hotkey's failed at
+  the bind. It advances BUILD.md 6.12 acceptance 3's mute and tray piece in the real binary,
+  against fakes: no GNOME 50 desktop has shown it, and no real microphone is there to stop.
 - `wp10/private-bus-supervised` (fix of the test support, on #113): the private bus starts its
   `dbus-daemon` through `eileen_supervisor::spawn`, a dependency of `eileen-dbus-linux`'s
   `private-bus` feature alone, so no crate's product build gains one. A named thread with a tokio
@@ -3121,7 +3145,8 @@ below).
     record, `wp10/propose-unix-classifier`), the mutes
     the tray and the mute hotkey give sent to the core in a running `eileen run` on a desktop,
     which the shell component does since `wp10/shell-component-mute` and `eileen run` starts on
-    Linux since `wp10/cli-wire-shell-linux`,
+    Linux since `wp10/cli-wire-shell-linux`, and which `wp10/run-shell-mutes` shows of the real
+    `eileen` against the private bus's fakes alone,
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
@@ -3163,7 +3188,7 @@ below).
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
     lane's logind session, from `/run/user/<euid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
-    the wiring until a `linux_session` test of `eileen-cli` starts the real binary),
+    the wiring; `wp10/s1-conversation-session` and `wp10/run-shell-mutes` run the real binary),
     `wp10/s1-conversation-session` (slice S1's stub conversation with the real `eileen`, its
     speech process and the scripted `claude`, the time answered by the core and the brain's first
     line, stopped at SIGINT with no pipe file left and its speech process reaped, from a runtime
@@ -3173,7 +3198,10 @@ below).
     `wp10/s1-brain-and-doors` (in those two tests, the brain's process leads a session of its own
     and ends with the run, and the test's process, outside every job of the run, has its silent
     connections to the dispatcher's two pipes closed and the brain's `Stop` hook refused, 403 with
-    the brain's token and 401 with another),
+    the brain's token and 401 with another), `wp10/run-shell-mutes` (the real `eileen` muted by the
+    hotkey and by the tray's mute item on the private bus, its tray showing the core's mute, and
+    its shell found on the session's bus in the desktop lane,
+    `eileen-shell-linux::it::run_stop::e2e`, two tests more),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;

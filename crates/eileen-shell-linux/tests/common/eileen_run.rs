@@ -1,6 +1,7 @@
 //! `eileen run` with the Linux shell and the runtime's servers, started and stopped in a helper
 //! process: what `run_stop` in `tests/it` and the desktop lane's `linux_session::run` share. Each
-//! test binary that runs it includes this file by `#[path]`, with `core_ports.rs` beside it.
+//! test binary that runs it includes this file by `#[path]`, with `core_ports.rs` and `on_bus.rs`
+//! beside it.
 //!
 //! - **The helper** is the test binary run again through `eileen_supervisor::spawn`, from an empty
 //!   environment (`ChildSpec::env_clear`) holding only a home of the test's own, [`ROLE`] and
@@ -15,8 +16,8 @@
 //!   the owner's pipe differs, a name of the test's own ([`owner_pipe`]). The core takes
 //!   `CoreConfig::default()` and the stand-in ports of `core_ports.rs`, without the models',
 //!   audio's and learning's components, which are other crates': this crate cannot depend on
-//!   `eileen-cli`. So the copy can drift from #457; a `linux_session` test of `eileen-cli`'s
-//!   own binary would not, and waits for an amendment of that crate (WP10's record).
+//!   `eileen-cli`. So the copy can drift from #457; `conversation.rs` beside this file runs
+//!   `eileen-cli`'s own binary, which cannot.
 //! - **The test** reads the pipe's name and finds both pipes' sockets in the runtime folder,
 //!   then waits until a connection of the helper's is on the session bus, which only the shell's
 //!   thread makes in this run, and until the helper catches SIGINT (`SigCgt` in
@@ -42,7 +43,6 @@ use std::time::Duration;
 
 use eileen_contracts::config::HotkeysConfig;
 use eileen_core::{CoreConfig, CorePorts};
-use eileen_dbus_linux::{OwnerChange, subscribe};
 use eileen_runtime::cli::{
     CliError, NoOrigins, OWNER_PIPE, Root, RunArgs, ServerParts, Wired, run, servers, sessions_pipe,
 };
@@ -54,9 +54,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::UnixStream;
 use tokio::process::ChildStdout;
 use tokio::time::{Instant, timeout, timeout_at};
-use zbus::MatchRule;
-use zbus::fdo::DBusProxy;
-use zbus::names::BusName;
+
+use super::on_bus::on_bus;
 
 /// Names the helper's role; a helper is started with it set to `run`.
 pub(super) const ROLE: &str = "EILEEN_RUN_TEST_ROLE";
@@ -80,9 +79,6 @@ const MARGIN: Duration = Duration::from_secs(5);
 /// How long the run may take from SIGINT to the helper's exit.
 const STOP_WITHIN: Duration =
     Limits::DEFAULT.stop_within.saturating_add(RUNTIME_STOP_WITHIN).saturating_add(MARGIN);
-/// The bus's own name, interface and object.
-const BUS: &str = "org.freedesktop.DBus";
-const BUS_PATH: &str = "/org/freedesktop/DBus";
 
 /// The owner's pipe of a run the test with process `test` starts: a name of its own, so that it
 /// meets neither the machine's `eileen-dispatch-owner` nor another test's.
@@ -225,38 +221,10 @@ impl Running {
         pipes
     }
 
-    /// Waits until a connection of the helper's process is on `bus`, subscribing to the bus's
-    /// owner changes before it lists the connections there, so none that comes between the two
-    /// goes unseen. In this run only the shell's thread connects to the session bus.
+    /// Waits until a connection of the helper's process is on `bus`. In this run only the shell's
+    /// thread connects to the session bus.
     pub(super) async fn on_bus(&self, bus: &zbus::Connection) {
-        let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(BUS)
-            .path(BUS_PATH)
-            .interface(BUS)
-            .member("NameOwnerChanged")
-            .build();
-        let found = async {
-            let mut joins = subscribe(bus, rule, "owner changes").await.unwrap();
-            let proxy = DBusProxy::new(bus).await.unwrap();
-            for name in proxy.list_names().await.unwrap() {
-                if helpers(&proxy, name.inner(), self.pid).await {
-                    return;
-                }
-            }
-            while let Some(message) = joins.next().await {
-                let Some(OwnerChange { name, new: Some(_), .. }) = OwnerChange::of(&message) else {
-                    continue;
-                };
-                if helpers(&proxy, name.inner(), self.pid).await {
-                    return;
-                }
-            }
-            panic!("the test's connection to the bus ended");
-        };
-        let failed =
-            || format!("no connection of the helper's {} on the bus in {START_WITHIN:?}", self.pid);
-        timeout_at(self.started_by, found).await.unwrap_or_else(|_| panic!("{}", failed()));
+        on_bus(bus, self.pid, self.started_by).await;
     }
 
     /// Waits until the helper catches SIGINT and serves `pipes` in `runtime_dir`, sends it
@@ -346,13 +314,6 @@ impl Running {
         }
         (self.child.wait().await.unwrap(), said)
     }
-}
-
-/// Whether the connection `name` is a process's own, `pid`'s. A connection that has left, or a
-/// well-known name, is not.
-async fn helpers(proxy: &DBusProxy<'_>, name: &BusName<'_>, pid: u32) -> bool {
-    matches!(name, BusName::Unique(_))
-        && proxy.get_connection_unix_process_id(name.clone()).await.is_ok_and(|of| of == pid)
 }
 
 /// The mask on `status`'s `SigCgt` line, or none when it has none.

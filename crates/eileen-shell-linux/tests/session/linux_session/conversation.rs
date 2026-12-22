@@ -15,13 +15,16 @@
 //!   `eileen-dispatch-owner`, as an installed Eileen does, so where another Eileen holds it the
 //!   run is refused at its start: the test says so, and skips, except in the lane, where it fails.
 //! - **The shell.** The run has the Linux shell (`eileen-cli`'s `wiring`, #457), on the session
-//!   bus whose address the test gives. The test does not check the shell's connection there: a
-//!   follow-up does, as `run`'s `on_bus` does.
+//!   bus whose address the test gives, and the test expects a connection of the run's process
+//!   there, as `run` does of its helper's. It does not mute the run: the session has neither a tray
+//!   watcher nor a `GlobalShortcuts` portal, which `run_stop::e2e` plays on its own bus.
 
 use std::env::var_os;
 
+use eileen_dbus_linux::session_bus;
 use eileen_runtime::cli::OWNER_PIPE;
 
+use super::on_bus;
 use super::runtime_dir::run_user;
 
 #[path = "../../common/conversation.rs"]
@@ -49,7 +52,8 @@ async fn eileen_answers_the_time_and_the_brain_in_the_session_from_run_user() {
         );
         return;
     }
-    let (speech, brains) = (run.speech(), run.brains());
+    run.on_bus(&session_bus().await.unwrap()).await;
+    let (speech, brains) = (run.speech().await, run.brains().await);
     // The owner's pipe is this run's when it is new in the folder, and checked then; the folder
     // is shared, so only the files of this run's pipes are checked.
     sockets.found(false, &speech);
