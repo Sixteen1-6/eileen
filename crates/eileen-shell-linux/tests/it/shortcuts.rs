@@ -284,12 +284,11 @@ impl FakeSession {
 
 /// Serves `fake` as the portal, with its host registry beside it.
 pub(super) async fn serve_portal(bus: &PrivateBus, fake: FakeShortcuts) -> zbus::Connection {
-    let portal = serve(bus, PORTAL, PORTAL_PATH, fake.clone()).await;
-    portal.object_server().at(PORTAL_PATH, FakeRegistry(fake)).await.unwrap();
-    portal
+    serve_portal_with(bus, fake, RequestNameFlags::empty()).await
 }
 
-/// Serves `fake` as [`serve_portal`] does, and then asks the bus for the portal's name with
+/// Serves `fake` and its registry, and only then, since a holder waiting for a portal calls both
+/// as soon as the name has an owner, asks the bus for the portal's name with
 /// `flag`: `ALLOW_REPLACEMENT`, as xdg-desktop-portal asks, lets a portal that asks with
 /// `REPLACE_EXISTING`, as `xdg-desktop-portal --replace` does, take the name straight from it.
 pub(super) async fn serve_portal_with(
