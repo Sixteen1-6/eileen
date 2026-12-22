@@ -5913,7 +5913,8 @@ Not yet verified:
   and that a fill held past its request brings `Underflow`, then `Started` again.
 - A watch on the default devices (`wp10/audioserver-subscribe`) on Ubuntu 26.04's `pipewire-pulse`,
   and on a desktop where a headset is plugged in and WirePlumber moves the default itself, not
-  `pactl`: left to `wp10/audio-session-tests`' run in the desktop lane.
+  `pactl`: left to the desktop lane's audio session tests, which `wp10/audio-session-tests` (#793)
+  adds.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
