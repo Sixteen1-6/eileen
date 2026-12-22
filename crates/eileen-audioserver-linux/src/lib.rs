@@ -25,8 +25,8 @@
 //!   which ends at its next await or when the connect's path lookup returns.
 //! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped.
 //!   16 requests may wait for the thread and 16 for replies; one past either is busy at once.
-//! - A record stream starts corked, hands its callback its own channel's audio alone, through
-//!   buffers allocated at its open, and its drop deletes it within 50 ms before closing.
+//! - A record stream starts corked, takes its own channel's audio alone, into buffers allocated
+//!   at its open, and its drop sends its delete and waits at most 50 ms for the reply.
 //! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
 //!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
 //!   [`tagstruct::MAX_PROPERTY`], each length checked against the bytes left first. The fuzz
