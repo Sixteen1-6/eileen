@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Link
+Name=Example
+URL=https://example.com/a?b=1#c
+URL[de]=https://example.de/
