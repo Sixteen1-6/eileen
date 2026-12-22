@@ -7,8 +7,8 @@ Reads, without changing anything:
   - every pull request of the repository, through `gh api`,
   - status.json beside this script: the judged state of each acceptance item.
 
-Writes six JSON files, each {"rows": [...], "meta": [...]}, to the output folder:
-  wps.json, items.json, s1.json, prs.json, weekly.json, summary.json.
+Writes seven JSON files, each {"rows": [...], "meta": [...]}, to the output folder:
+  wps.json, items.json, s1.json, s1_linux.json, prs.json, weekly.json, summary.json.
 In the clone it only runs `git fetch origin main`; it writes nothing else there.
 
 Usage: python3 -I build_data.py --repo /home/claude/eileen --out /tmp/eileen-progress
@@ -64,6 +64,101 @@ S1_FIXED = [
     ("Claude (WP3)", "wp3/worker-ready", "Worker readiness"),
     ("Claude (WP3)", "wp3/worker-brain", "One worker job and one brain turn"),
 ]
+
+# The same steps on Linux (WP10), by the step's branch: SHARED when the branch is neutral code or a
+# plan that Linux uses as it is, else every branch Linux needs for what the step gives Windows, in
+# merge order. Wiring into `eileen run` is asked of Linux where main has it for Windows. A name no
+# pull request has is a planned one. The note says why, for the page.
+SHARED = ()
+S1_LINUX = {
+    "wp1/minimal-core": (SHARED, "The core is neutral code."),
+    "wp1/speech-life": (SHARED, "The core's rules for the speech process are neutral code."),
+    "amend/wp2-ipc-home": (SHARED, "A plan, which Linux's sockets, caller checks and path probe follow."),
+    "amend/wp2-session-wiring": (SHARED, "A plan, the same on every OS."),
+    "wp2/supervisor-pipes": (
+        ("wp2/supervisor-pipes", "wp10/ipc-linux-pipes"),
+        "On Linux the pipes are Unix sockets that only the user can open."),
+    "wp2/supervisor-callers": (
+        ("wp2/supervisor-callers", "wp10/ipc-linux-callers", "wp10/supervisor-tree-kill",
+         "wp10/jobs-by-parents-walk", "wp10/run-adopts-orphans"),
+        "Linux checks its callers and has the registry. Until the rest merges, the commands a worker "
+        "runs fall outside its job and outlive a cancel; a Windows job holds them."),
+    "wp2/path-probe-trait": (SHARED, "The trait and its fake are neutral. The run's use of a probe "
+                                     "counts under path classes."),
+    "wp2/shell-local-time": (
+        ("wp10/linux-local-time", "wp10/cli-wire-shell-linux"),
+        "Eileen tells the time in UTC on Linux until eileen run is given Linux's zone reader."),
+    "wp2/speech-transport": (SHARED, "Neutral code, over Linux's own sockets and caller checks."),
+    "wp2/driver": (SHARED, "The driver loop is neutral code."),
+    "wp2/driver-loop": (SHARED, "The event bus and the console view are neutral code."),
+    "wp2/hook-endpoint": (SHARED, "Neutral code, over Linux's own caller checks."),
+    "wp2/dispatcher": (SHARED, "Neutral code, so it moves with Windows' step."),
+    "wp2/path-classes": (
+        ("wp2/path-classes", "wp10/path-probe-linux", "wp10/path-rules-linux",
+         "wp10/path-classes-linux", "wp10/path-places-linux", "wp10/cli-wire-shell-linux"),
+        "The classes read Windows' paths alone, so on Linux no path a worker names is allowed. Linux "
+        "needs its own grammar, its lists of credential, browser and toolchain folders (planned in "
+        "wp10/path-places-linux) and its probe in the run."),
+    "wp2/shell-tray": (
+        ("wp10/shell-tray", "wp10/shell-shortcuts-holder", "wp10/shell-mute-inputs",
+         "wp10/shell-component-mute", "wp10/portal-press-unmutes"),
+        "Linux's tray and hotkey mute, and nothing unmutes but a restart. The proposed rule lets the "
+        "hotkey unmute on Ubuntu 26.04; the tray would stay mute-only, and 24.04 gains nothing."),
+    "wp2/s1-live": (
+        ("wp2/s1-live", "wp10/cli-wire-shell-linux"),
+        "On Linux this also needs every Linux branch of the steps it is built from. If it wires the "
+        "microphone and speakers for Windows alone, Linux needs a branch for that too."),
+    "wp3/worker-ready": (SHARED, "The worker's ready and refused states are neutral code."),
+    "wp3/worker-brain": (
+        ("wp3/worker-brain", "wp10/brain-env-unix"),
+        "A Linux brain starts without HOME, under which claude keeps its sign-in, until its "
+        "environment has a Unix list."),
+    "wp4/s1-audio-transport": (SHARED, "Neutral traits and a transport for tests."),
+    "wp4/s1-audio-ring": (SHARED, "The speech ring is neutral code."),
+    "wp4/s1-audio-resample": (SHARED, "The resamplers are neutral code."),
+    "wp4/s1-audio-sources": (SHARED, "The file sources and sinks are neutral code."),
+    "wp4/s1-audio-playback": (SHARED, "Playback is neutral code."),
+    "wp4/s1-audio-aec": (SHARED, "Echo cancellation is neutral code."),
+    "wp4/s1-audio-link": (SHARED, "The audio side of the speech pipe is neutral code."),
+    "wp4/s1-audio-commands": (SHARED, "Serving the speech commands is neutral code."),
+    "wp4/s1-audio-barge-windows": (SHARED, "The barge-in count is neutral code."),
+    "wp4/s1-audio-devices": (
+        ("wp4/s1-audio-devices", "wp10/audioserver-crate-row", "wp10/audioserver-client",
+         "wp10/audioserver-defaults", "wp10/audioserver-record", "wp10/audioserver-playback",
+         "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host"),
+        "The device thread is neutral, but the microphone, loopback and speakers open on Windows "
+        "alone until Linux's audio-server client and streams merge."),
+    "wp4/s1-audio": (("wp4/s1-audio",), "Complete on Linux only with its real devices too."),
+    "wp4/s1-speech-turn": (SHARED, "The turn rules are neutral code."),
+    "wp4/s1-speech-vad": (
+        ("wp4/s1-speech-vad", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
+        "The model runs on Windows alone until Linux has its ONNX Runtime library and the engine "
+        "code builds there."),
+    "wp4/s1-speech-smart-turn": (
+        ("wp4/s1-speech-smart-turn", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
+        "As for the Silero engine: the model runs on Windows alone."),
+    "wp4/s1-speech-setup": (
+        ("wp4/s1-speech-setup", "wp10/speech-setup-data-dir"),
+        "Setup builds on Linux but finds no data folder there unless the user sets EILEEN_DATA_DIR."),
+    "wp4/s1-speech-phonemes": (SHARED, "Neutral code."),
+    "wp4/s1-speech-nemo-mel": (SHARED, "The recognizer's sound features are neutral code."),
+    "wp4/s1-speech-transducer": (SHARED, "The recognizer's search is neutral code."),
+    "wp4/s1-speech-seams": (SHARED, "How engines plug into the speech process is neutral code."),
+    "wp4/s1-speech": (
+        ("wp4/s1-speech", "wp4/s1-speech-native"),
+        "Complete on Linux only with its engines and setup too."),
+}
+# The steps that close others. On Windows their merge means those before them have merged; Linux's
+# branches merge on their own, so on Linux each also needs what the steps named here need.
+S1_LINUX_AFTER = {
+    "wp4/s1-audio": ("wp4/s1-audio-devices",),
+    "wp4/s1-speech": ("wp4/s1-speech-vad", "wp4/s1-speech-smart-turn", "wp4/s1-speech-setup"),
+    "wp2/s1-live": ("wp2/supervisor-pipes", "wp2/supervisor-callers", "wp2/shell-local-time",
+                    "wp2/path-classes", "wp2/shell-tray", "wp3/worker-brain", "wp4/s1-audio",
+                    "wp4/s1-speech"),
+}
+# From the least advanced to the most.
+STATES = ["not opened", "draft", "open", "merged"]
 
 
 def sh(args, cwd=None):
@@ -150,6 +245,14 @@ def label(text):
     if len(t) > room:
         t = t[:room - 3].rsplit(" ", 1)[0].rstrip(" ,") + "..."
     return prefix + t
+
+
+def linux_needs(branch):
+    """The branches Linux needs for the step `branch`, each once, in merge order."""
+    needs = list(S1_LINUX[branch][0] or (branch,))
+    for before in S1_LINUX_AFTER.get(branch, ()):
+        needs += linux_needs(before)
+    return list(dict.fromkeys(needs))
 
 
 def iso(ts):
@@ -264,6 +367,46 @@ def main():
     for n, r in enumerate(s1, 1):
         r["order"] = n
 
+    # The same steps on Linux: merged only when every branch the step needs there has merged.
+    steps = [r["branch"] for r in s1[:-1]]
+    unjudged = [b for b in steps if b not in S1_LINUX]
+    if unjudged:
+        print("S1_LINUX does not judge these steps, so they do not count on Linux:",
+              ", ".join(unjudged), file=sys.stderr)
+    gone = [b for b in S1_LINUX if b not in steps]
+    if gone:
+        print("S1_LINUX names steps slice S1 no longer has:", ", ".join(gone), file=sys.stderr)
+
+    def linux_step(r):
+        row = {"group": r["group"], "branch": r["branch"], "step": r["step"], "state": "not judged",
+               "pr": None, "date": "", "url": "", "order": r["order"], "needs": [],
+               "note": "Nobody has judged yet what Linux needs for this step."}
+        if r["branch"] in unjudged:
+            return row
+        needs = [step("", b, "") for b in linux_needs(r["branch"])]
+        # The branch that holds the step back or, once all have merged, the last to merge.
+        held = min(needs, key=lambda p: STATES.index(p["state"]))
+        if held["state"] == "merged":
+            held = max(needs, key=lambda p: (p["date"], p["pr"]))
+        row.update({k: held[k] for k in ("state", "pr", "date", "url")})
+        row["needs"] = [{k: p[k] for k in ("branch", "state", "pr")} for p in needs]
+        row["note"] = S1_LINUX[r["branch"]][1]
+        # A step that closes others does not count over a part of theirs nobody has judged.
+        parts = [b for b in unjudged if r["branch"] == "wp2/s1-live" or b.startswith(r["branch"] + "-")]
+        if row["state"] == "merged" and parts:
+            row.update(state="not judged", note="Waits for a judgment of: " + ", ".join(parts) + ".")
+        return row
+
+    s1_linux = [linux_step(r) for r in s1[:-1]]
+    # Linux's gate is WP10 acceptance 3: the slice passing live on Ubuntu 26.04.
+    gate = next((r for r in item_rows if r["key"] == "WP10.3"), None)
+    s1_linux.append({"group": "The gate", "branch": "WP10 acceptance 3",
+                     "step": "Slice S1 passes live on Ubuntu 26.04",
+                     "state": "passed" if gate and gate["status"] == "done" else "not yet",
+                     "pr": None, "date": "", "url": "", "order": len(s1), "needs": [],
+                     "note": gate["note"] if gate else ""})
+    s1m, s1lm = (sum(r["state"] in ("merged", "passed") for r in rows) for rows in (s1, s1_linux))
+
     # Pull requests: every open one, and those merged in the last 30 days (at most 60).
     def pr_row(p):
         st = "merged" if p.get("merged_at") else ("draft" if p.get("draft") else "open")
@@ -292,6 +435,8 @@ def main():
         "merged_total": len(merged), "open_total": len(opened),
         "merged_7d": sum(iso(p["merged_at"]) >= now - dt.timedelta(days=7) for p in merged),
         "how": status.get("how", ""),
+        "s1_merged": s1m, "s1_total": len(s1),
+        "s1_linux_merged": s1lm, "s1_linux_total": len(s1_linux),
     }]
 
     code = open(os.path.abspath(__file__)).read()
@@ -302,15 +447,16 @@ def main():
                                     f"on {status.get('assessed_at', '?')}"},
     ]
     os.makedirs(a.out, exist_ok=True)
-    for name, rows in [("wps", wp_rows), ("items", item_rows), ("s1", s1), ("prs", pr_rows),
-                       ("weekly", weekly), ("summary", summary)]:
+    for name, rows in [("wps", wp_rows), ("items", item_rows), ("s1", s1),
+                       ("s1_linux", s1_linux), ("prs", pr_rows), ("weekly", weekly),
+                       ("summary", summary)]:
         with open(os.path.join(a.out, f"{name}.json"), "w") as f:
             json.dump({"rows": rows, "meta": meta}, f, ensure_ascii=False, indent=1)
     tot = sum(r["items"] for r in wp_rows)
     sc = sum(r["score"] for r in wp_rows)
-    s1m = sum(r["state"] in ("merged", "passed") for r in s1)
     print(f"main {head}; {len(merged)} merged, {len(opened)} open; acceptance {sc}/{tot} "
-          f"({100 * sc / tot:.1f}%); slice S1 {s1m}/{len(s1)} steps merged")
+          f"({100 * sc / tot:.1f}%); slice S1 {s1m}/{len(s1)} steps merged, "
+          f"on Linux {s1lm}/{len(s1_linux)}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 {
  "assessed_at": "2026-12-12T21:25:00Z",
  "assessed_sha": "85b12f6",
+ "assessed_wp10": {"at": "2026-12-22T18:05:00Z", "sha": "45fc4614"},
  "how": "Each acceptance item of docs/BUILD.md section 6 is done when its work package file (docs/wp/) records it as passing, partial when the file records part of it as passing, and open otherwise. A done item counts 1 and a partial one 0.5.",
  "items": {
   "WP0.1": {
@@ -220,23 +221,23 @@
   },
   "WP10.1": {
    "s": "partial",
-   "note": "The Linux lanes run on Ubuntu 24.04 and 26.04 and SystemMemory matches its fixtures. Machine facts wait for the machine contracts.",
-   "ev": "#26, #64"
+   "note": "The pull request lane's Linux checks pass on Ubuntu 26.04, and passed on 24.04 at an older head. SystemMemory matches its fixtures and a recorded /proc tree, and MachineProbe reads the machine facts. Left: both images at one head (#264), and the facts timed under 200 ms on a real Ubuntu desktop.",
+   "ev": "#26, #64, #307, #542"
   },
   "WP10.2": {
-   "s": "open",
-   "note": "The D-Bus backends are built, but no conformance suite exists yet.",
-   "ev": "#38 to #57"
+   "s": "partial",
+   "note": "Every L1 backend but SecretStore runs its trait's conformance suite in CI against fake services, and most run against the real ones in the desktop lane. Left: SecretStore (#111), RecentSources on a real list, PathProbe's hard link case, and the tray, hotkeys and input watch on a real desktop.",
+   "ev": "#299, #452, #458, #479, #490"
   },
   "WP10.3": {
    "s": "open",
-   "note": "Slice S1 on Ubuntu waits for the slice itself.",
-   "ev": ""
+   "note": "Slice S1 has not passed on Ubuntu. On stand-ins for the microphone, speakers, models and claude, the real eileen answers the time and one brain question there. Left: the shell in the run, sound devices, speech models, barge-in, the Claude job and the live run.",
+   "ev": "#729, #777, #789"
   },
   "WP10.4": {
    "s": "partial",
-   "note": "The three fuzz targets and corpora exist. No workflow builds or runs them yet.",
-   "ev": "#32, #109"
+   "note": "The three targets' corpora replay on Linux in CI, and a local run under WSL2 fuzzed each for 10 minutes with no crash. Left: the 10-minute runs in long.yml, which does not exist yet; no workflow builds the targets.",
+   "ev": "#32, #109, #551"
   },
   "WP12.1": {
    "s": "open",
