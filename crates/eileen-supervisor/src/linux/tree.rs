@@ -46,9 +46,11 @@ const LAST_LOOKS: Duration = Duration::from_millis(50);
 /// The most processes the walk stops, each held by a descriptor until it is killed.
 const MOST: usize = 256;
 
-/// The longest the walk waits, in `poll`, before it looks again at a process that has not
-/// stopped yet.
-const BETWEEN_LOOKS: Timespec = Timespec { tv_sec: 0, tv_nsec: 1_000_000 };
+/// How long the walk waits, in `poll`, before it looks again at a process that has not stopped
+/// yet, in nanoseconds: at first about what a process on a busy machine needs to stop, then
+/// twice as long each time, up to 1 ms, so one that takes long costs few looks.
+const FIRST_PAUSE: i64 = 100_000;
+const LONGEST_PAUSE: i64 = 1_000_000;
 
 /// The most of one `/proc` file it reads: a `stat` is a few hundred bytes, and a list of
 /// children this long names far more than [`MOST`].
@@ -136,6 +138,7 @@ impl Tree {
     /// Stops and adds everything below the processes it holds, and answers whether a look that
     /// began with all of them stopped found no more.
     fn stop_all(&mut self, bound: &Bound) -> bool {
+        let mut pause = FIRST_PAUSE;
         loop {
             let waiting = now() < bound.wait;
             let still = self.settle(bound);
@@ -145,11 +148,13 @@ impl Tree {
             if bound.passed() || self.found.len() >= MOST {
                 return false;
             }
-            if !grew && (still || !waiting) {
+            if grew {
+                pause = FIRST_PAUSE;
+            } else if still || !waiting {
                 return still;
-            }
-            if !grew {
-                self.wait();
+            } else {
+                self.wait(pause);
+                pause = pause.saturating_mul(2).min(LONGEST_PAUSE);
             }
         }
     }
@@ -227,12 +232,11 @@ impl Tree {
     }
 
     /// Waits for a process that has not stopped, in `poll`, so it holds no processor: until it
-    /// exits, or for [`BETWEEN_LOOKS`], since nothing tells when a process stops that is not
+    /// exits, or for `pause` nanoseconds, since nothing tells when a process stops that is not
     /// this one's child.
-    fn wait(&self) {
+    fn wait(&self, pause: i64) {
         if let Some(process) = self.found.iter().find(|process| process.seen == Seen::Moving) {
-            let _looked_again =
-                poll(&mut [PollFd::new(&process.pidfd, PollFlags::IN)], Some(&BETWEEN_LOOKS));
+            let _looked_again = polled(&process.pidfd, pause);
         }
     }
 }
@@ -252,10 +256,16 @@ impl Process {
     }
 }
 
-/// Whether the process `pidfd` holds has exited, reaped or not: its pidfd is readable from then.
+/// Whether the process `pidfd` holds has exited, reaped or not.
 fn has_exited(pidfd: &OwnedFd) -> bool {
-    let at_once = Timespec { tv_sec: 0, tv_nsec: 0 };
-    poll(&mut [PollFd::new(pidfd, PollFlags::IN)], Some(&at_once)).is_ok_and(|ready| ready > 0)
+    polled(pidfd, 0)
+}
+
+/// Waits up to `nanos` nanoseconds for `pidfd` to turn readable, which it is once its process
+/// has exited, and answers whether it is.
+fn polled(pidfd: &OwnedFd, nanos: i64) -> bool {
+    let wait = Timespec { tv_sec: 0, tv_nsec: nanos };
+    poll(&mut [PollFd::new(pidfd, PollFlags::IN)], Some(&wait)).is_ok_and(|ready| ready > 0)
 }
 
 /// The thread ids of process `pid`, or `None` when they cannot be listed: it is reaped, or this

@@ -1481,7 +1481,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   below it with `SIGSTOP` through a pidfd, from the top down, reads a process's children only once
   all its threads have stopped, takes a number from that list only when its `stat`, read once its
   pidfd is open, names the process above it, and kills them all, the last found first, once a look
-  at stopped processes finds no more. It waits in `poll`, 1 ms at a time and 50 ms in all, on the
+  at stopped processes finds no more. It waits in `poll`, from 0.1 ms to 1 ms at a time and 50 ms in all, on the
   thread that kills; when a process has not stopped by then it looks below that one as it stands,
   logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes count as
   stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
@@ -6297,6 +6297,27 @@ Measured so far, each where it is recorded:
   versions, with the Bash tool's `run_in_background`, which
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` turns off in Eileen's sessions, with a subagent's
   commands, and against Eileen's own hooks endpoint in the fake's place.
+- For `wp10/supervisor-tree-kill`, on this WSL2 machine (Ubuntu 24.04.4, kernel
+  6.18.33.2-microsoft-standard-WSL2, 12 cores) on 2026-12-22, load average 2.2: how long the kill
+  of what runs below a child holds its thread, from the `SIGSTOP` to the child to the last
+  `SIGKILL`, in a test build (no optimisation). The child and what is below it are
+  `eileen-supervisor`'s test binary run again, of two threads each, one under the other, each in a
+  session of its own; 100 kills at each depth, 20 in the last row:
+
+  | Below the child | Least | Median | Most |
+  |---|---|---|---|
+  | nothing | 0.14 ms | 0.15 ms | 0.36 ms |
+  | 1 process | 0.32 ms | 0.33 ms | 0.78 ms |
+  | 3 processes | 0.74 ms | 0.77 ms | 1.5 ms |
+  | 16 processes | 5.2 ms | 6.0 ms | 8.9 ms |
+  | 2, below a child that never stops | 50.7 ms | 50.9 ms | 51.0 ms |
+
+  The kill of the group alone, as before, took a median of 4 us. The walk saw everything stopped in
+  each of the first four rows. The wait between looks starts at 0.1 ms and doubles up to 1 ms: with
+  1 ms from the start the most at each depth was 1.3, 1.6, 3.2 and 17.5 ms at a load average of
+  2.3, and with other builds running (a load average of 8.5) the medians were 1.3, 2.9, 4.1 and
+  8.1 ms and the most was 38 ms. Not yet verified: the shorter wait at that load, a release build,
+  the real claude CLI with a command below it, and a build tree of many processes with many threads.
 
 Not yet verified:
 

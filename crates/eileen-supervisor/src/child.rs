@@ -33,7 +33,7 @@
 //! On Linux a descendant leaves the group with `setsid` or `setpgid`, as each Bash command of
 //! the claude CLI does. So the drop and [`Child::start_kill`] of a child that still runs first
 //! stop and then kill everything below it, in whatever group (the `linux::tree` module). That
-//! holds the calling thread, often a runtime's: under a millisecond for a few processes, 50 ms
+//! holds the calling thread, often a runtime's: about a millisecond for a few processes, 50 ms
 //! when one of them does not stop, and about 100 ms at the very most. What is no longer below the
 //! child is not reached: what it leaves outside its group when it exits by itself or in a crash
 //! of Eileen, and a process whose own parent has exited (a double fork). Those are for the cgroup
@@ -452,7 +452,7 @@ impl Child {
     /// exit it does nothing either, and what is left of the group runs on.
     ///
     /// On Linux, while the child runs, everything below it in any group is stopped and killed
-    /// first, on the calling thread: under a millisecond for a few processes, about 100 ms at the
+    /// first, on the calling thread: about a millisecond for a few processes, about 100 ms at the
     /// very most (see the module doc). Once the child has exited, only its group is left to kill.
     pub fn start_kill(&mut self) -> io::Result<()> {
         #[cfg(all(unix, not(target_os = "linux")))]

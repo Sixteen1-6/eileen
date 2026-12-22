@@ -162,7 +162,7 @@ impl ChildWrapper for GroupChild {
 
     /// Kills what runs below the leader in any session ([`tree::kill`]), then the whole group,
     /// while the leader is unreaped; once it is reaped, the group was killed before the reap and
-    /// there is nothing left to signal. The walk holds the calling thread, under a millisecond
+    /// there is nothing left to signal. The walk holds the calling thread, about a millisecond
     /// for a few processes and [`tree::WITHIN`] when one of them does not stop.
     fn start_kill(&mut self) -> io::Result<()> {
         let Some(id) = self.inner.id() else { return Ok(()) };
