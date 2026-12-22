@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Service
+Name=Service
+Exec=/usr/bin/x
