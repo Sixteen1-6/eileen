@@ -65,9 +65,10 @@ mod e2e {
         ];
         let mut run = folder.starts(&envs);
         run.answers().await.unwrap();
-        // The runtime folder is the test's own, so the owner's pipe there is this run's.
-        sockets.found(true);
         let speech = run.speech();
+        // The runtime folder is the test's own, so the owner's pipe there is this run's, and
+        // whatever the stop leaves there is the run's too.
+        sockets.found(true, &speech);
         run.stops().await;
         sockets.none_left();
         for process in speech {

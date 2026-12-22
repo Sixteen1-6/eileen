@@ -10,9 +10,12 @@
 //!   eileen-cli -p eileen-speech -p eileen-stub-harness -p eileen-shell-linux`, or a workspace
 //!   run as CI's. A run of this crate's tests alone builds none of them. A program that is missing
 //!   fails the test under `CI` or in the desktop lane (`EILEEN_SESSION_STEP`) and skips it
-//!   elsewhere, saying what to build. One older than this test binary is named on stdout, which
-//!   nextest shows when the test fails, as a copy that can predate its crates' sources; in one
-//!   workspace build cargo can link this binary after the programs, so that alone fails nothing.
+//!   elsewhere, saying what to build. So outside those, a run of this crate alone, as `pre-push`
+//!   makes for a change to it, tests whatever programs were built last, maybe from another branch:
+//!   to test a change to their crates (`eileen-runtime`, `eileen-supervisor` and the rest), build
+//!   them with the command above. One older than this test binary is named on stdout, which
+//!   nextest shows when the test fails; in one workspace build cargo can link this binary after
+//!   the programs, so that alone fails nothing.
 //! - **Its own folder.** Each program is hard-linked, or copied where a link fails, into a folder
 //!   of the test's own under the OS's temporary folder, beside the run's home, data, recording and
 //!   script: `eileen` finds the other two beside its own image, and `eileen-harness`'s model probe
@@ -24,25 +27,28 @@
 //!   `eileen_supervisor::spawn` from an empty environment holding only a home of its own and what
 //!   the case gives. Its answers are e2e.rs's four console lines, in order, each within [`HANG`].
 //! - **The stop.** A run mints its session id, so the test cannot name its pipes in advance: it
-//!   lists the runtime folder's `eileen` folder before the start, and again once the run has
-//!   answered, and takes the entries new since then that `sessions_pipe`, `speech::pipe_name` or
-//!   `OWNER_PIPE` name, each socket with its lock file. It finds the run's `eileen-speech` child in
-//!   `/proc`, with its start time. Then SIGINT: the run must exit 0 with nothing on stderr, none of
-//!   those files left and that process ended and reaped, and its capture must hold the spoken time.
+//!   finds the run's `eileen-speech` child in `/proc`, with its start time and the session its
+//!   `--pipe` names. It lists the runtime folder's `eileen` folder before the start, and again
+//!   once the run has answered, and takes the entries new since then that are that session's
+//!   `sessions_pipe` or `speech::pipe_name`, or `OWNER_PIPE`, each socket with its lock file. Then
+//!   SIGINT: the run must exit 0 with nothing on stderr, none of those files left (in the it case,
+//!   whose runtime folder is its own, nothing at all in the `eileen` folder) and that process
+//!   ended and reaped, and its capture must hold the spoken time.
 //!   The test's process is a child subreaper, so a child the run leaves unreaped as it exits comes
 //!   to the test, which never reaps it, rather than to init, which could reap it before the check.
 //! - **A guard**, made before the run so that it drops after, removes the files it found however
 //!   the test ends short of being killed, or, before it found them, the entries new since the
-//!   start in a session pipe's form, whose names hold the run's random session id. It never
-//!   removes an owner's pipe it did not find this run making, and removes the `eileen` folder only
-//!   when the test made it and it is empty.
+//!   start in a session pipe's form when they all name one session, and none when they name more,
+//!   since another Eileen's run may have started then. It never removes an owner's pipe it did not
+//!   find this run making, and removes the `eileen` folder only when the test made it and it is
+//!   empty.
 
 use std::collections::BTreeMap;
 use std::env::{current_exe, temp_dir, var_os};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{DirEntryExt as _, PermissionsExt as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::id;
 use std::time::Duration;
 
@@ -119,7 +125,10 @@ impl Folder {
     pub(super) fn new(name: &str, programs: &Path) -> Self {
         // Short, since a Linux socket's path under it holds 108 bytes.
         let dir = temp_dir().join(format!("e-talk-{}-{name}", id()));
-        let claude = dir.components().any(|part| part == Component::Normal(OsStr::new(".claude")));
+        // In any case, as `eileen-harness`'s `under_claude_folder` reads it.
+        let claude = dir.components().any(|part| {
+            part.as_os_str().to_str().is_some_and(|name| name.eq_ignore_ascii_case(".claude"))
+        });
         assert!(
             !claude,
             "{} is under a .claude folder, which the model probe refuses",
@@ -242,8 +251,8 @@ impl Run {
         said
     }
 
-    /// The run's `eileen-speech` children, each with its start time: the processes whose parent
-    /// is the run and whose `comm` is the program's name.
+    /// The run's `eileen-speech` children, each with its start time and the session its `--pipe`
+    /// names: the processes whose parent is the run and whose `comm` is the program's name.
     pub(super) fn speech(&self) -> Vec<Process> {
         let mut found = Vec::new();
         for entry in fs::read_dir("/proc").unwrap() {
@@ -254,7 +263,8 @@ impl Run {
                 && stat.comm == SPEECH
                 && stat.parent == self.pid
             {
-                found.push(Process { pid, start: stat.start });
+                let session = piped(pid).as_deref().and_then(session_of);
+                found.push(Process { pid, start: stat.start, session });
             }
         }
         assert!(!found.is_empty(), "the run {} has no {SPEECH} child", self.pid);
@@ -278,6 +288,8 @@ impl Run {
 pub(super) struct Process {
     pid: u32,
     start: u64,
+    /// The session of the pipe it was given, or `None` where its command line names none.
+    session: Option<SessionId>,
 }
 
 impl Process {
@@ -292,6 +304,15 @@ impl Process {
             );
         }
     }
+}
+
+/// The argument after `--pipe` on the process `pid`'s command line, which the run gives its
+/// speech process (`eileen-runtime`'s `speech::process`), or `None`.
+fn piped(pid: u32) -> Option<String> {
+    let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut args = line.split(|byte| *byte == 0).skip_while(|arg| *arg != b"--pipe");
+    let pipe = args.nth(1)?;
+    String::from_utf8(pipe.to_vec()).ok()
 }
 
 /// What `/proc/<pid>/stat` says of a process.
@@ -333,6 +354,8 @@ pub(super) struct Sockets {
     made: bool,
     /// The files of the run's pipes, once found.
     found: Vec<String>,
+    /// Whether the runtime folder is the test's own, so that all in it is the run's.
+    own: bool,
 }
 
 impl Sockets {
@@ -340,22 +363,28 @@ impl Sockets {
     pub(super) fn before(runtime_dir: &Path) -> Self {
         let eileen = runtime_dir.join("eileen");
         let made = fs::symlink_metadata(&eileen).is_err();
-        Self { before: entries(&eileen), eileen, made, found: Vec::new() }
+        Self { before: entries(&eileen), eileen, made, found: Vec::new(), own: false }
     }
 
     /// Lists the folder again while the run serves and keeps the files of its pipes: the entries
-    /// new since [`Sockets::before`], or replaced, in a form one of the run's pipes takes.
-    /// Expects its speech pipe and its sessions' pipe among them, of one session, each with its
-    /// lock file, and the owner's pipe too when `owner`.
-    pub(super) fn found(&mut self, owner: bool) {
-        let now = entries(&self.eileen);
-        let new = now.into_iter().filter(|(name, ino)| self.before.get(name) != Some(ino));
-        self.found = new.map(|(name, _)| name).filter(|name| pipe_of(name).is_some()).collect();
+    /// new since [`Sockets::before`], or replaced, that are the pipes of the session that `speech`,
+    /// the run's speech process, was given, or the owner's pipe. Expects its speech pipe and its
+    /// sessions' pipe among them, each with its lock file. When `own`, the runtime folder is the
+    /// test's own: the owner's pipe is expected too, and [`Sockets::none_left`] expects nothing at
+    /// all left in the folder.
+    pub(super) fn found(&mut self, own: bool, speech: &[Process]) {
+        self.own = own;
+        let session = speech.iter().find_map(|process| process.session);
+        let session = session.unwrap_or_else(|| panic!("no {SPEECH} names a pipe: {speech:?}"));
+        let ours = |name: &String| match pipe_of(name) {
+            Some(Pipe::Session(of)) => of == session,
+            Some(Pipe::Owner) => true,
+            None => false,
+        };
+        self.found = self.added().into_iter().filter(ours).collect();
         let found = &self.found;
-        let session = found.iter().find_map(|name| session_of(name));
-        let session = session.unwrap_or_else(|| panic!("no session pipe in {found:?}"));
         let mut pipes = vec![pipe_name(session), sessions_pipe(session)];
-        if owner {
+        if own {
             pipes.push(OWNER_PIPE.to_owned());
         }
         for pipe in pipes {
@@ -369,20 +398,31 @@ impl Sockets {
         }
     }
 
-    /// Expects none of the files found left in the folder.
+    /// Expects none of the files found left in the folder, and nothing at all, or no folder, when
+    /// the runtime folder is the test's own.
     pub(super) fn none_left(&self) {
         let left: Vec<&String> =
             self.found.iter().filter(|name| self.eileen.join(name).exists()).collect();
         assert!(left.is_empty(), "the run left {left:?} in {}", self.eileen.display());
+        let all = entries(&self.eileen);
+        assert!(!self.own || all.is_empty(), "the run left {all:?} in {}", self.eileen.display());
+    }
+
+    /// The names of the entries new since [`Sockets::before`], or replaced.
+    fn added(&self) -> Vec<String> {
+        let now = entries(&self.eileen).into_iter();
+        now.filter(|(name, ino)| self.before.get(name) != Some(ino)).map(|(name, _)| name).collect()
     }
 }
 
 impl Drop for Sockets {
     fn drop(&mut self) {
         let names = if self.found.is_empty() {
-            let now = entries(&self.eileen).into_iter();
-            let new = now.filter(|(name, ino)| self.before.get(name) != Some(ino));
-            new.map(|(name, _)| name).filter(|name| session_of(name).is_some()).collect()
+            // Only when they all name one session, which is then the run's.
+            let new: Vec<String> =
+                self.added().into_iter().filter(|name| session_of(name).is_some()).collect();
+            let first = new.first().and_then(|name| session_of(name));
+            if new.iter().all(|name| session_of(name) == first) { new } else { Vec::new() }
         } else {
             std::mem::take(&mut self.found)
         };

@@ -46,9 +46,10 @@ async fn eileen_answers_the_time_and_the_brain_in_the_session_from_run_user() {
         );
         return;
     }
-    // The owner's pipe is this run's when it is new in the folder, and checked then.
-    sockets.found(false);
     let speech = run.speech();
+    // The owner's pipe is this run's when it is new in the folder, and checked then; the folder
+    // is shared, so only the files of this run's pipes are checked.
+    sockets.found(false, &speech);
     run.stops().await;
     sockets.none_left();
     for process in speech {
