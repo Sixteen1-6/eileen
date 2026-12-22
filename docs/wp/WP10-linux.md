@@ -1658,7 +1658,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the state folder, `LOCALAPPDATA` ignored off Windows, a relative `HOME` giving no folder, and one
   folder in v0.1. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word.
-- `wp10/speech-setup-data-dir` (amendment of WP4's `eileen-speech`, on `wp10/data-dir-linux`): on
+- `wp10/speech-setup-data-dir` (amendment of WP4's `eileen-speech`, after #649): on
   Linux `eileen-speech setup` finds the data folder `eileen run` takes, `$XDG_DATA_HOME/eileen`,
   else `~/.local/share/eileen`, after `EILEEN_DATA_DIR`, where it read `LOCALAPPDATA`, which Linux
   does not set, and stopped. So the models it fetches are in the `models` folder of the run's own
