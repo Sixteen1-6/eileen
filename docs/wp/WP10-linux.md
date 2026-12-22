@@ -1533,6 +1533,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   takes `unsafe` and a thread that still lives. Neither checks the id first, or reads the thread
   again before it puts it back. It advances BUILD.md 6.12 acceptance 3's hearing and speaking by
   that one piece: nothing calls it yet, and which process lowers its `RLIMIT_RTTIME` first is WP4's.
+- `wp10/fuzz-mimeapps` (feature): the fuzz target `linux_mimeapps`, WP10's twelfth, in
+  `eileen-shell-linux`, over the key file parser's MIME-type mode and the groups and IDs
+  `handler` reads from `mimeapps.list`, `defaults.list` and `mimeinfo.cache`, which apps,
+  packages and the user write. It splits its input at NULs into a MIME type, an `aliases` file
+  and the lists, and holds that a list reads line for line as written or is refused; that its
+  keys hold only a MIME type's characters; that it reads as a desktop entry too, with the same
+  groups, exactly when its keys are all a desktop entry's; that written again from its groups it
+  reads back the same; that a group gives each key once, with its last line's list; that the
+  type gets the IDs of each line of it or of an alias of it, in the lines' order; and that a
+  default written last for the type, among a comment, blanks and a localized key, is read and is
+  what its key then lists, in its order. It found no bug. Its 12 seeds replay
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), and it runs under the
+  property tests the other entries have
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). It advances
+  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it, and BUILD.md
+  4.7's table lists it once #205 carries its row.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1690,7 +1707,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `eileen-supervisor`'s `Child` is for process-wrap's `try_wait` on Unix other than Linux.
 - #350, #370, #389, #405 and #291 (WP0's, as 1f6726a, a81d7d3, 9f1d27f, a148757 and dc0cbd1):
   `lint-repo`'s check 17, which holds each fuzz target to its manifest entry, its crate's
-  `fuzz_entry`, its seeds and a corpus replay, and which WP10's eleven targets pass; check 20,
+  `fuzz_entry`, its seeds and a corpus replay, and which WP10's twelve targets pass; check 20,
   every workflow's actions pinned by hash and its token read-only, with zizmor's audit of every
   workflow in CI's `hygiene` job beside it, both over the desktop lane's `linux-desktop.yml`,
   whose changes are amendments (#83); check 21, under which a span or named event in a `-linux`
@@ -2180,7 +2197,7 @@ Planned, not yet opened:
     `shortcut_target`, with the desktop-entry parser moved into `eileen-dbus-linux`, and
     `wp10/path-probe-handler` (#460, above) `handler`, whose reader of shared-mime-info's
     database has `linux_mime_database` (`wp10/fuzz-mime-desktop-target`), and whose reader of
-    `mimeapps.list` has property tests and no fuzz target yet (Findings for other packages).
+    `mimeapps.list` has `linux_mimeapps` (`wp10/fuzz-mimeapps`).
     Until a probe is wired a path that needs one is `Unknown` on Linux (D86), and the runtime's
     `place` reads Windows' grammar (#443, above);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, whose shape Windows' reader
@@ -2289,11 +2306,11 @@ the user's later changes, on 2026-12-13. Still open:
 - `PathProbe` (#298, #449, `wp10/path-probe-handler`): the MIME database's reading (the
   `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs) and `shortcut_target`'s reading
   of an entry have the fuzz targets `linux_mime_database` and `linux_desktop_target`
-  (`wp10/fuzz-mime-desktop-target`), whose BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus
-  lines follow by amendment (Findings for other packages); the MIME-type keys of
-  `mimeapps.list` have property tests only, since `desktop_entry` fuzzes `keyfile::parse`, the
-  parser's desktop-entry mode, and not the `parse_keys(.., Keys::MimeTypes)` mode `handler`
-  reads `mimeapps.list` and `mimeinfo.cache` with; the cap on the threads hung walks keep
+  (`wp10/fuzz-mime-desktop-target`), and the `mimeapps.list` files' `linux_mimeapps`
+  (`wp10/fuzz-mimeapps`), whose BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines follow
+  by amendment (Findings for other packages); the order `handler` takes those files in, and its
+  two readings of their associations, are tested over fixture folders, not fuzzed;
+  the cap on the threads hung walks keep
   (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and
   a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a link's read
   in its mount's turn from the lookup before it, which waits on the same mount; a hang in crossing
@@ -2442,20 +2459,21 @@ the user's later changes, on 2026-12-13. Still open:
   and counts the second in its job: rows (c) and (d) of `wp10/run-callers-table`'s table
   (`eileen-shell-linux::it::run_callers`), point 44's gap, which jobs by proven parents would
   close (the proposed record of that name, Decisions to record).
-- The eleven Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+- The twelve Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
-  `wp10/recent-xbel-fuzz`'s `recent_xbel`, and `wp10/fuzz-mime-desktop-target`'s
-  `linux_mime_database` and `linux_desktop_target`) have never been built or run in CI: no
+  `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
+  `linux_mime_database` and `linux_desktop_target`, and `wp10/fuzz-mimeapps`'s
+  `linux_mimeapps`) have never been built or run in CI: no
   workflow runs `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built
   and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
-  but for the cargo-fuzz install; the last three have not been built at all. Until WP0 phase B's
+  but for the cargo-fuzz install; the last four have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
   there. BUILD.md section 4.7's table lists the six newer ones, `recent_xbel` among them, once
-  their amendment, #205, merges, and the last two once #205 carries their rows too.
-  All eleven entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
-  `wp10/recent-xbel-fuzz` and `wp10/fuzz-mime-desktop-target`). Those tests do not run the fuzz
-  targets.
+  their amendment, #205, merges, and the last three once #205 carries their rows too.
+  All twelve entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
+  `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target` and `wp10/fuzz-mimeapps`). Those
+  tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
   Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
@@ -2987,7 +3005,12 @@ below).
     (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_any_bytes`,
     `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
     `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes` and
-    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`).
+    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). And
+    `linux_mimeapps` (`wp10/fuzz-mimeapps`, 12 seeds,
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), not built by a
+    `cargo fuzz` run either, with the same two property tests
+    (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes` and
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`).
     The other eight are exercised on stable by property tests in `logic-linux`, which are not
     the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
     on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
@@ -3021,8 +3044,8 @@ below).
     this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
     says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
   - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the six
-    newer targets, `recent_xbel` among them, and should add `linux_mime_database` and
-    `linux_desktop_target` too. Nothing open builds or runs them.
+    newer targets, `recent_xbel` among them, and should add `linux_mime_database`,
+    `linux_desktop_target` and `linux_mimeapps` too. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -3416,10 +3439,11 @@ reads them, the MIME database's reading have theirs in `eileen-shell-linux` sinc
 The 4.7 rows and the CODEOWNERS corpus lines follow by amendment: `linux_desktop_target`, a
 desktop entry file into `shortcut_target`'s reading and `handler`'s reading of an application,
 and `linux_mime_database`, an extension and `globs2`, `aliases` and `subclasses` files into the
-MIME database's reading, `fnmatch`'s globs among it, both WP10 (`eileen-shell-linux`). Still
-without a target: the parser's MIME-type mode, which `desktop_entry` does not reach, for the
-`desktop_entry` target extended to it (or a row `linux_mimeapps`, a `mimeapps.list` file into
-`keyfile::parse_keys` and the groups `handler` reads), WP10's. `keyfile::exec_args`, which
+MIME database's reading, `fnmatch`'s globs among it, both WP10 (`eileen-shell-linux`). So do
+those of `linux_mimeapps` (`wp10/fuzz-mimeapps`), a MIME type, an `aliases` file and
+`mimeapps.list`, `defaults.list` and `mimeinfo.cache` files into the parser's MIME-type mode,
+which `desktop_entry` does not reach, and the groups and IDs `handler` reads, WP10
+(`eileen-shell-linux`) too. `keyfile::exec_args`, which
 `LinuxApps::launch` reads an `Exec` line with (`wp10/apps-launch-systemd`), runs inside
 `desktop_entry`, so it needs no row. And BUILD.md 3.1's note
 says `eileen-dbus-linux` holds the D-Bus helpers; since #298 it also holds `bounded`, and since
