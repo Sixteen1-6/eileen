@@ -49,8 +49,8 @@ thumbnail=none
 queued=
 # The microphone feed's monitor, as the PulseAudio server names it, and the session's microphone,
 # the server's default source, which the services step remaps from that monitor. The monitor itself
-# would not do: Eileen's microphone refuses a source that is a sink's monitor, which is what the
-# default source is on a machine with no microphone.
+# would not do: Eileen's microphone (#790) refuses a source that is a sink's monitor, which is what
+# the default source is on a machine with no microphone.
 feed=eileen-mic-feed.monitor
 microphone=eileen-microphone
 

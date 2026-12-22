@@ -1576,25 +1576,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   freedesktop thumbnail cache, and narrows the Still open bullet on the `Apps` and `RecentSources`
   suites.
 - `wp10/lane-pulse-server` (amendment, stacked on #549): BUILD.md section 4.6, the Linux desktop
-  lane installs `pipewire-pulse` and `pulseaudio-utils` (for `pactl`), starts `pipewire-pulse`
-  after WirePlumber, and gives the session a second null sink, `eileen-mic-feed`, below the
-  speakers' `priority.session`, whose monitor `pactl` makes the default source; where the server
-  refuses it (after 5 s, PipeWire's default metadata holds the feed as the configured default
-  source and another node as the default), the default source is one that `module-remap-source`
-  makes from it, and the log and the summary say which way it went and why. The step fails when
-  the socket, the feed's monitor or that default source does not come within 20 s (25 s for the
-  default source), and the run's summary records the socket, `pactl info`'s server and defaults,
-  and both packages. A harness that ran `session.sh`'s audio lines on a `dbus-run-session` bus
-  here, with Ubuntu 24.04's PipeWire 1.0.5, WirePlumber 0.4.17 and pactl 16.1, came up in about
-  1 s with `eileen-mic-feed.monitor` the default source, and without `pipewire-pulse` or the feed
-  it failed at the check for each. With stubs for `pactl` and `pw-metadata`, a refusing server got
-  the remapped source, or failed at the default source's check without the remap module, and a
-  slow one got the monitor (Measured). On Ubuntu 26.04 the lane's run on #689 (50740037123)
-  installed the session's 184 packages in 26 s with no cache, and `pipewire-pulse` 1.6.2 took
-  `eileen-mic-feed.monitor` as the default source within the 5 s try, so the remap went unused.
-  It advances no acceptance item by itself: it gives the lane the server that the audio-server
-  client's session tests need, toward BUILD.md 6.12 acceptance 3's fast-path command and
-  barge-in, and narrows the Not yet verified bullet on `pipewire-pulse`.
+  lane installs `pipewire-pulse` and `pulseaudio-utils` (for `pactl`), starts `pipewire-pulse` after
+  WirePlumber, and gives the session a second null sink, `eileen-mic-feed`, below the speakers'
+  `priority.session`. The session's microphone, `eileen-microphone`, is a source that
+  `module-remap-source` makes from the feed's monitor, and `pactl` makes it the default source: the
+  microphone of #790 and #802 refuses a source that is a sink's monitor, by design, so a lane whose
+  default source is one could never test it. The step fails when the socket, the feed's monitor, a
+  microphone that is no sink's monitor, or that microphone as the default source does not come
+  within 20 s, and the run's summary records the socket, `pactl info`'s server and defaults, and
+  both packages. A harness that ran `session.sh`'s audio lines on a `dbus-run-session` bus here,
+  with Ubuntu 24.04's PipeWire 1.0.5, WirePlumber 0.4.17 and pactl 16.1, came up in under 1 s; a
+  tone into the feed came in on the default source at its level, one on the speakers did not, and
+  without `pipewire-pulse`, the feed, the remap or the `set-default-source` the step ended at the
+  check for it (Measured). On Ubuntu 26.04 the lane's run on #689 (50740037123) installed the
+  session's 184 packages in 26 s with no cache and served `pipewire-pulse` 1.6.2. It predates the
+  remap, which the lane's run at #689's head checks there. It advances no acceptance item by itself:
+  it gives the lane the server and the microphone that the audio-server client's session tests need,
+  toward BUILD.md 6.12 acceptance 3's fast-path command and barge-in, and narrows the Not yet
+  verified bullet on `pipewire-pulse`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -4591,9 +4590,12 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   the nodes a default source may be (0.4.17, measured; `default-nodes/rescan.lua` at tag 0.5.13),
   and with no source it takes the sink of highest priority, whose monitor `pipewire-pulse` names
   `<sink>.monitor` (`wp10/lane-pulse-server`, Measured). So a client that records the default
-  source on a machine without a microphone records Eileen's own speech. Whether the audio-server
-  client takes a monitor as a microphone is its own to decide; the desktop lane names its default
-  source itself, so its tests do not depend on that choice.
+  source on a machine without a microphone records Eileen's own speech. #790's microphone therefore
+  refuses a default source that is a sink's monitor (`NotFound`), and the desktop lane's default
+  source is one that `module-remap-source` makes, the monitor of no sink. The speakers' monitor
+  can win over a real source too: with 1000 as the speakers' `priority.session` and none on that
+  remapped source, WirePlumber 0.4.17 left their monitor the default until `pactl` named the source
+  (Measured).
 
 ## Decisions to record
 
@@ -6457,12 +6459,17 @@ Measured so far, each where it is recorded:
   the configured node's priority (`default-nodes/rescan.lua` and `find-selected-default-node.lua`
   at tag 0.5.13, read on 2026-12-21), so 26.04 should take the monitor too. It did: #689's lane
   run, 50740037123, gave `Server Name: PulseAudio (on PipeWire 1.6.2); Default Source:
-  eileen-mic-feed.monitor` and wrote no line for the 5 s try. With `session.sh`'s functions
-  sourced and `pactl` and `pw-metadata` replaced by shell stubs, its choice after the 5 s try went
-  as meant: a server that wrote the feed into `default.configured.audio.source` while
-  `default.audio.source` stayed on the speakers' sink got `eileen-microphone`; one that wrote
-  nothing in those 5 s and took the monitor later kept the monitor, where the script before the
-  review took the remap for it, saying nothing.
+  eileen-mic-feed.monitor`. Eileen's microphone would refuse that source, so since 2026-12-22
+  `session.sh` always makes `eileen-microphone` the default source. Measured that day with the
+  versions unpacked here: `pactl set-default-source eileen-microphone` was taken
+  (`default.configured.audio.source` and `default.audio.source` both named it). With no
+  `set-default-source`, the default source stayed `eileen-null-sink.monitor`, and was
+  `eileen-microphone` once the two sinks had no `priority.session`. A 440 Hz tone played into
+  `eileen-mic-feed` at peaks of 0.25 left and 0.125 right came in on the default source at 0.250
+  and 0.125, and the same tone on `eileen-null-sink` left the default source at 0. #793's five
+  session tests of the audio-server client, built before this change, passed on that session.
+  Without the remap, the `set-default-source`, the feed or `pipewire-pulse`, the step ended at the
+  check for each.
 
 Not yet verified:
 
@@ -6497,8 +6504,8 @@ Not yet verified:
   gives real devices, that its source outputs include native PipeWire clients' capture, and
   whether it gives a stream that declares no `media.role` one.
   The desktop lane runs it since `wp10/lane-pulse-server` (#689), whose run's summary gives
-  its version (1.6.2), socket and default sink and source (the feed's monitor); the rest waits
-  for the client's session tests.
+  its version (1.6.2), socket and default sink and source; the rest waits for the client's
+  session tests.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
