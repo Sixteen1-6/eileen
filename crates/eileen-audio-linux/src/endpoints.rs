@@ -215,10 +215,7 @@ impl AudioEndpoints for LinuxAudioEndpoints {
     /// reference echo cancellation needs, as WASAPI's loopback is on Windows.
     fn default_render_loopback(&self) -> Result<EndpointInfo, PlatformError> {
         self.audio.ask(self.settings.deadline, |server, budget| {
-            let sink = server.server_info(budget.left())?.default_sink;
-            let sink = sink.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
-            let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
-            let monitor = monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
+            let monitor = default_monitor(server, budget)?;
             Ok(endpoint(server.source_by_name(&monitor, budget.left())?))
         })
     }
@@ -256,6 +253,19 @@ impl AudioEndpoints for LinuxAudioEndpoints {
         let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
         Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
     }
+}
+
+/// The name of the source that records what `server`'s default sink plays, its monitor, within
+/// `budget`: `NotFound` when there is no such sink, or the sink has no monitor. The loopback's
+/// stream opens on it too (`streams.rs`).
+pub(crate) fn default_monitor(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    let sink = server.server_info(budget.left())?.default_sink;
+    let sink = sink.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
+    let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
+    monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })
 }
 
 /// The endpoint `source` is: its name as the id, its description, else its name, as the friendly
@@ -348,19 +358,19 @@ impl KeptServer {
 
 /// What is left of a call's deadline, which its connect and its requests share. In real time,
 /// as the client waits, whatever clock a tokio runtime around the call keeps.
-struct Budget {
+pub(crate) struct Budget {
     started: MonoTime,
     deadline: Deadline,
 }
 
 impl Budget {
     /// A budget of `deadline` from now.
-    fn start(deadline: Deadline) -> Self {
+    pub(crate) fn start(deadline: Deadline) -> Self {
         Self { started: clock::system().mono(), deadline }
     }
 
     /// The deadline of the next step: what is left, at least nothing.
-    fn left(&self) -> Deadline {
+    pub(crate) fn left(&self) -> Deadline {
         let spent = Duration::from_nanos(clock::system().mono().0.saturating_sub(self.started.0));
         Deadline::after(self.deadline.budget().saturating_sub(spent))
     }

@@ -16,14 +16,15 @@ unsafe = "forbid"
 # Linux only, as the -win crates are Windows only: off Linux the crate is empty and has no
 # dependencies (docs/LINUX.md section 4).
 [target.'cfg(target_os = "linux")'.dependencies]
-# The default endpoints, from the audio server's defaults (src/endpoints.rs).
+# The default endpoints, from the audio server's defaults (src/endpoints.rs), and the default
+# devices' streams (src/streams.rs).
 eileen-audioserver-linux.workspace = true
 # Personal, which marks an endpoint's friendly name.
 eileen-contracts.workspace = true
 eileen-dbus-linux.workspace = true
 eileen-platform.workspace = true
-# The clock a default endpoint's call measures its deadline by, in real time; the live test's
-# thread, which reads the scheduling of a thread that has ended.
+# The clock a default endpoint's call and a loopback's open measure their deadline by, in real
+# time; the live test's thread, which reads the scheduling of a thread that has ended.
 eileen-stdx.workspace = true
 # The thread's kernel id (gettid, the thread feature), its nice level and the process's
 # RLIMIT_RTTIME (getpriority, getrlimit and setrlimit, the process feature), which RealtimeKit

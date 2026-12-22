@@ -1,18 +1,24 @@
-//! A fake audio server for `LinuxAudioEndpoints`, written with the client's own codec
-//! (`eileen_audioserver_linux::packet` and `tagstruct`): a Unix socket in a folder of the test's
-//! own, removed when the fake drops, and a named thread that runs the test's script on each
-//! client in the order they connect. It holds a USB headset's speakers, their monitor and its
-//! microphone, as `PulseAudio` 17.0 and `pipewire-pulse` describe them.
+//! A fake audio server for `LinuxAudioEndpoints` and the streams, written with the client's own
+//! codec (`eileen_audioserver_linux::packet` and `tagstruct`): a Unix socket in a folder of the
+//! test's own, removed when the fake drops, and a named thread that runs the test's script on
+//! each client in the order they connect. It holds a USB headset's speakers, their monitor and its
+//! microphone, and a display's speakers with theirs, as `PulseAudio` 17.0 and `pipewire-pulse`
+//! describe them. Its scripts can answer requests and serve a stream.
 
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use eileen_audioserver_linux::packet::{self, DESCRIPTOR, ERROR, REPLY};
+use eileen_audioserver_linux::packet::{self, DESCRIPTOR, ERROR, Frame, NO_TAG, REPLY};
+use eileen_audioserver_linux::packet::{CORK_PLAYBACK_STREAM, CORK_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{CREATE_PLAYBACK_STREAM, CREATE_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{DELETE_PLAYBACK_STREAM, DELETE_RECORD_STREAM};
 use eileen_audioserver_linux::packet::{GET_SERVER_INFO, GET_SINK_INFO, GET_SOURCE_INFO};
 use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
 
@@ -20,6 +26,14 @@ use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
 pub(super) const SINK: &str = "alsa_output.usb-Headset-00.analog-stereo";
 pub(super) const MONITOR: &str = "alsa_output.usb-Headset-00.analog-stereo.monitor";
 pub(super) const SOURCE: &str = "alsa_input.usb-Headset-00.mono-fallback";
+
+/// The display's speakers and their monitor, by name.
+pub(super) const DISPLAY: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo";
+pub(super) const DISPLAY_MONITOR: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo.monitor";
+
+/// The channel the fake gives each stream: not 0, so a client that took one for granted would
+/// miss its stream's audio and events.
+const CHANNEL: u32 = 3;
 
 /// Signed 16-bit little-endian at 48 kHz: the speakers and their monitor in stereo, the
 /// microphone in mono.
@@ -43,6 +57,15 @@ pub(super) struct Machine {
 /// The headset's speakers, with their monitor, and microphone as the defaults, each described.
 pub(super) const HEADSET: Machine =
     Machine { sink: Some(SINK), source: Some(SOURCE), described: true, monitored: true };
+
+/// What a client sent.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Sent {
+    /// A packet: its command, tag and values.
+    Packet(u32, u32, Vec<Value>),
+    /// The samples of its playback stream.
+    Audio(Vec<f32>),
+}
 
 /// The fake server. A script's panic fails the test when the fake drops.
 pub(super) struct FakeAudioServer {
@@ -113,16 +136,66 @@ pub(super) struct Client(UnixStream);
 impl Client {
     /// The client's next packet, its command, tag and values, or `None` once it has closed.
     pub(super) fn read(&mut self) -> Option<(u32, u32, Vec<Value>)> {
+        match self.next()? {
+            Sent::Packet(command, tag, values) => Some((command, tag, values)),
+            Sent::Audio(samples) => panic!("{} samples where a packet was due", samples.len()),
+        }
+    }
+
+    /// The client's next frame, or `None` once it has closed.
+    fn next(&mut self) -> Option<Sent> {
         let mut head = [0; DESCRIPTOR];
         self.0.read_exact(&mut head).ok()?;
-        let length = packet::descriptor(head).unwrap().length();
-        let mut payload = vec![0; usize::try_from(length).unwrap()];
+        let frame = packet::descriptor(head).unwrap();
+        let mut payload = vec![0; usize::try_from(frame.length()).unwrap()];
         self.0.read_exact(&mut payload).unwrap();
+        if let Frame::Audio { channel, .. } = frame {
+            assert_eq!(channel, CHANNEL, "audio of the client's stream");
+            let (samples, partial) = payload.as_chunks::<4>();
+            assert_eq!(partial, [0; 0], "in whole samples");
+            return Some(Sent::Audio(samples.iter().map(|one| f32::from_le_bytes(*one)).collect()));
+        }
         let mut message = packet::message(&payload).unwrap();
         let values = std::iter::from_fn(|| {
             (!message.body.rest().is_empty()).then(|| message.body.value().unwrap())
         });
-        Some((message.command, message.tag, values.collect()))
+        Some(Sent::Packet(message.command, message.tag, values.collect()))
+    }
+
+    /// Sends the client's stream the event `command`, whose values after the channel are `after`.
+    pub(super) fn event(&mut self, command: u32, after: &[Value]) {
+        self.send(command, NO_TAG, &[&[Value::U32(CHANNEL)], after].concat());
+    }
+
+    /// Sends `samples` as the audio of the client's stream, in one frame.
+    pub(super) fn audio(&mut self, samples: &[f32]) {
+        let bytes: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        let head = packet::audio_descriptor(CHANNEL, u32::try_from(bytes.len()).unwrap());
+        let _ignored = self.0.write_all(&[&head[..], &bytes].concat());
+    }
+
+    /// Ends the connection, as a server that dies does.
+    pub(super) fn hang_up(&mut self) {
+        let _ignored = self.0.shutdown(Shutdown::Both);
+    }
+
+    /// Serves `machine` to a client that may open a stream, until the client closes: hands each
+    /// frame it sends to `seen`, then answers it, and runs `started` once its stream starts.
+    pub(super) fn stream(
+        &mut self,
+        machine: Machine,
+        seen: &SyncSender<Sent>,
+        started: &impl Fn(&mut Self),
+    ) {
+        while let Some(sent) = self.next() {
+            // Seen before it is answered, so a test whose call has its answer finds it.
+            let _ignored = seen.try_send(sent.clone());
+            let Sent::Packet(command, tag, values) = sent else { continue };
+            self.answer_one(machine, command, tag, &values);
+            if matches!(command, CORK_RECORD_STREAM | CORK_PLAYBACK_STREAM) {
+                started(self);
+            }
+        }
     }
 
     /// Answers `tag` with `command` and `values`, unread by a client that has closed.
@@ -173,10 +246,15 @@ impl Client {
     pub(super) fn serve(&mut self, machine: Machine, requests: usize) {
         for _ in 0..requests {
             let Some((command, tag, values)) = self.read() else { return };
-            match reply(machine, command, &values) {
-                Some(reply) => self.send(REPLY, tag, &reply),
-                None => self.send(ERROR, tag, &[Value::U32(5)]),
-            }
+            self.answer_one(machine, command, tag, &values);
+        }
+    }
+
+    /// Answers the request `command` with `values`, tagged `tag`, as `machine` has it.
+    fn answer_one(&mut self, machine: Machine, command: u32, tag: u32, values: &[Value]) {
+        match reply(machine, command, values).or_else(|| stream_reply(machine, command, values)) {
+            Some(reply) => self.send(REPLY, tag, &reply),
+            None => self.send(ERROR, tag, &[Value::U32(5)]),
         }
     }
 }
@@ -219,6 +297,43 @@ fn reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>>
         }
         (GET_SOURCE_INFO, SOURCE) => {
             device(3, SOURCE, "USB Headset Microphone", MONO, &[Value::U32(u32::MAX)])
+        }
+        (GET_SINK_INFO, DISPLAY) => {
+            device(4, DISPLAY, "Display", STEREO, &[Value::U32(5), text(Some(DISPLAY_MONITOR))])
+        }
+        _ => None,
+    }
+}
+
+/// The reply to a stream's `command` with `values` as `machine` has it, as far as the decoders
+/// read, or `None` for a device it lacks. A stream gets the spec it asks for, in 10 ms fragments,
+/// and a playback stream's creation asks for its first 10 ms.
+fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>> {
+    if matches!(command, CORK_RECORD_STREAM | CORK_PLAYBACK_STREAM)
+        || matches!(command, DELETE_RECORD_STREAM | DELETE_PLAYBACK_STREAM)
+    {
+        return Some(Vec::new());
+    }
+    let [Value::SampleSpec(spec), Value::ChannelMap(_), Value::U32(_), Value::String(name), ..] =
+        values
+    else {
+        return None;
+    };
+    let bytes = Value::U32(spec.rate / 100 * 4 * u32::from(spec.channels));
+    let most = Value::U32(4 * 1024 * 1024);
+    let (channel, spec) = (Value::U32(CHANNEL), Value::SampleSpec(*spec));
+    match command {
+        CREATE_RECORD_STREAM => {
+            let sources = [SOURCE, MONITOR, DISPLAY_MONITOR];
+            let source = name.as_deref().or(machine.source)?;
+            sources.contains(&source).then(|| vec![channel, Value::U32(41), most, bytes, spec])
+        }
+        CREATE_PLAYBACK_STREAM => {
+            assert_eq!(*name, None, "the default sink, which no name asks for");
+            machine.sink?;
+            let least = Value::U32(960);
+            let buffer = [bytes.clone(), most, bytes, least.clone(), least];
+            Some([&[channel, Value::U32(52)], &buffer[..], &[spec]].concat())
         }
         _ => None,
     }

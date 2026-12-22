@@ -1,0 +1,439 @@
+//! The default devices' streams against the fake audio server (`audio_server`): what each open
+//! asks the server for, what its callbacks hear and when, and what a drop leaves.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
+use std::time::Duration;
+
+use eileen_audio_linux::{CaptureStream, Lost, RenderStream};
+use eileen_audioserver_linux::packet::{CORK_PLAYBACK_STREAM, CORK_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{CREATE_PLAYBACK_STREAM, CREATE_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{DELETE_PLAYBACK_STREAM, DELETE_RECORD_STREAM};
+use eileen_audioserver_linux::packet::{GET_SERVER_INFO, GET_SINK_INFO, STARTED, UNDERFLOW};
+use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_KILLED, PLAYBACK_STREAM_MOVED};
+use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_SUSPENDED, RECORD_STREAM_KILLED};
+use eileen_audioserver_linux::packet::{RECORD_STREAM_MOVED, RECORD_STREAM_SUSPENDED};
+use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
+use eileen_platform::{Deadline, PlatformError};
+use eileen_stdx::clock::{self, Clock};
+
+use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, FakeAudioServer, HEADSET};
+use crate::audio_server::{MONITOR, Machine, SINK, Sent};
+
+/// A deadline no call to the fake server comes near.
+const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
+
+/// How long a test waits for what a stream's thread hands it.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The 10 ms the fake asks a new playback stream for: 480 stereo frames.
+const FIRST: usize = 960;
+
+/// The two capture streams.
+#[derive(Debug, Clone, Copy)]
+enum From {
+    Microphone,
+    Loopback,
+}
+
+/// What a stream's callbacks hand the test: each buffer recorded or filled, each loss, and the
+/// thread the first buffer came on.
+struct Heard {
+    audio: Receiver<Vec<f32>>,
+    lost: Receiver<Lost>,
+    thread: Receiver<u64>,
+}
+
+impl Heard {
+    /// Every loss until the stream's thread ends and drops its callbacks.
+    fn lost_to_the_end(&self) -> Vec<Lost> {
+        let mut heard = Vec::new();
+        loop {
+            match self.lost.recv_timeout(WAIT) {
+                Ok(lost) => heard.push(lost),
+                Err(RecvTimeoutError::Disconnected) => return heard,
+                Err(RecvTimeoutError::Timeout) => panic!("the thread did not end: {heard:?}"),
+            }
+        }
+    }
+}
+
+/// The kernel id of the calling thread, from `/proc/thread-self`, which links to its task.
+fn kernel_thread_id() -> u64 {
+    let task = std::fs::read_link("/proc/thread-self").unwrap();
+    task.file_name().unwrap().to_str().unwrap().parse().unwrap()
+}
+
+/// Opens the capture stream `from` on `server` within `deadline`.
+fn capture(
+    server: &FakeAudioServer,
+    from: From,
+    deadline: Deadline,
+) -> (Result<CaptureStream, PlatformError>, Heard) {
+    let (buffers, audio) = sync_channel(64);
+    let (losses, lost) = sync_channel(64);
+    let (threads, thread) = sync_channel(1);
+    let on_audio = move |samples: &[f32]| {
+        let _first = threads.try_send(kernel_thread_id());
+        buffers.send(samples.to_vec()).unwrap();
+    };
+    let on_lost = move |heard| losses.send(heard).unwrap();
+    let socket = server.socket();
+    let stream = match from {
+        From::Microphone => CaptureStream::microphone_at(socket, deadline, on_audio, on_lost),
+        From::Loopback => CaptureStream::loopback_at(socket, deadline, on_audio, on_lost),
+    };
+    (stream, Heard { audio, lost, thread })
+}
+
+/// Opens the speakers on `server`, filling each buffer with a ramp that goes on from the last.
+fn speakers(server: &FakeAudioServer) -> (Result<RenderStream, PlatformError>, Heard) {
+    let (buffers, audio) = sync_channel(64);
+    let (losses, lost) = sync_channel(64);
+    let (threads, thread) = sync_channel(1);
+    let mut next = 0_u16;
+    let fill = move |samples: &mut [f32]| {
+        let _first = threads.try_send(kernel_thread_id());
+        for sample in samples.iter_mut() {
+            *sample = f32::from(next) / 65536.0;
+            next = next.wrapping_add(1);
+        }
+        buffers.send(samples.to_vec()).unwrap();
+    };
+    let on_lost = move |heard| losses.send(heard).unwrap();
+    let stream = RenderStream::speakers_at(server.socket(), DEADLINE, fill, on_lost);
+    (stream, Heard { audio, lost, thread })
+}
+
+/// A server that has `machine`, runs `started` once a client's stream starts, and gives each
+/// frame its clients send after their handshakes.
+fn serving(
+    machine: Machine,
+    started: impl Fn(&mut Client) + Send + 'static,
+) -> (FakeAudioServer, Receiver<Sent>) {
+    let (seen, sent) = sync_channel(64);
+    let server = FakeAudioServer::start(move |client, _| {
+        client.shake_hands();
+        client.stream(machine, &seen, &started);
+    });
+    (server, sent)
+}
+
+/// Nothing more from the server once a stream starts.
+fn nothing(_client: &mut Client) {}
+
+/// Every frame `server`'s clients sent, once the last of them has closed.
+fn sent_in_all(server: FakeAudioServer, sent: &Receiver<Sent>) -> Vec<Sent> {
+    drop(server);
+    sent.iter().collect()
+}
+
+/// The commands among `sent`, in order.
+fn commands(sent: &[Sent]) -> Vec<u32> {
+    let command = |one: &Sent| match one {
+        Sent::Packet(command, ..) => Some(*command),
+        Sent::Audio(_) => None,
+    };
+    sent.iter().filter_map(command).collect()
+}
+
+/// The first values `command` was sent with: the spec, the channel map, the device's index and
+/// name, the largest buffer and the cork, for a stream's creation.
+fn values(sent: &[Sent], command: u32) -> &[Value] {
+    let found = sent.iter().find_map(|one| match one {
+        Sent::Packet(of, _, values) if *of == command => Some(values),
+        _ => None,
+    });
+    &found.expect("the command was sent")[..6]
+}
+
+/// What a corked stream's creation starts with: float32le at 48 kHz over the channels `map`
+/// places, on the device `name`, or the default one.
+fn corked(map: &[u8], name: Option<&str>) -> [Value; 6] {
+    let channels = u8::try_from(map.len()).unwrap();
+    [
+        Value::SampleSpec(SampleSpec { format: 5, channels, rate: 48_000 }),
+        Value::ChannelMap(map.to_vec()),
+        Value::U32(u32::MAX),
+        Value::String(name.map(str::to_owned)),
+        Value::U32(u32::MAX),
+        Value::Bool(true),
+    ]
+}
+
+#[test]
+fn the_microphone_records_the_default_source_in_48_khz_mono() {
+    let (server, sent) = serving(HEADSET, |client| client.audio(&[0.5, -0.25]));
+    let (stream, heard) = capture(&server, From::Microphone, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5, -0.25]), "its audio");
+    assert_eq!(heard.thread.recv_timeout(WAIT), Ok(stream.thread_id()), "on the thread it names");
+    drop(stream);
+    let sent = sent_in_all(server, &sent);
+    assert_eq!(
+        values(&sent, CREATE_RECORD_STREAM),
+        corked(&[0], None),
+        "float32le mono, whatever source is the default, corked"
+    );
+    assert_eq!((CaptureStream::RATE_HZ, CaptureStream::CHANNELS), (48_000, 1), "as it says");
+    assert_eq!(
+        commands(&sent),
+        [CREATE_RECORD_STREAM, CORK_RECORD_STREAM, DELETE_RECORD_STREAM],
+        "created, uncorked and deleted, with nothing else asked"
+    );
+}
+
+#[test]
+fn the_loopback_records_the_default_sinks_monitor_by_name() {
+    let (server, sent) = serving(HEADSET, |client| client.audio(&[0.125]));
+    let (stream, heard) = capture(&server, From::Loopback, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.125]), "its audio");
+    assert_eq!(heard.thread.recv_timeout(WAIT), Ok(stream.thread_id()), "on the thread it names");
+    drop(stream);
+    let sent = sent_in_all(server, &sent);
+    assert_eq!(
+        values(&sent, CREATE_RECORD_STREAM),
+        corked(&[0], Some(MONITOR)),
+        "what the default sink plays, not the default source, which is the microphone"
+    );
+}
+
+#[test]
+fn the_speakers_play_the_fill_on_the_default_sink_in_48_khz_stereo() {
+    let (server, sent) = serving(HEADSET, nothing);
+    let (stream, heard) = speakers(&server);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    let filled = heard.audio.recv_timeout(WAIT).unwrap();
+    assert_eq!(filled.len(), FIRST, "the 10 ms the server asked for at the creation");
+    assert_eq!(heard.thread.recv_timeout(WAIT), Ok(stream.thread_id()), "on the thread it names");
+    drop(stream);
+    let sent = sent_in_all(server, &sent);
+    assert_eq!(
+        values(&sent, CREATE_PLAYBACK_STREAM),
+        corked(&[1, 2], None),
+        "float32le stereo, whatever sink is the default, corked"
+    );
+    assert_eq!((RenderStream::RATE_HZ, RenderStream::CHANNELS), (48_000, 2), "as it says");
+    assert_eq!(sent.get(1), Some(&Sent::Audio(filled)), "the fill's samples, before the uncork");
+    assert_eq!(
+        commands(&sent),
+        [CREATE_PLAYBACK_STREAM, CORK_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM],
+        "then uncorked, and deleted"
+    );
+}
+
+#[test]
+fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
+    for (from, expected) in [
+        (From::Microphone, &[CREATE_RECORD_STREAM, DELETE_RECORD_STREAM][..]),
+        (
+            From::Loopback,
+            &[GET_SERVER_INFO, GET_SINK_INFO, CREATE_RECORD_STREAM, DELETE_RECORD_STREAM],
+        ),
+    ] {
+        let (server, sent) = serving(HEADSET, nothing);
+        let (stream, heard) = capture(&server, from, DEADLINE);
+        drop(stream.unwrap());
+        assert_eq!(commands(&sent_in_all(server, &sent)), expected, "{from:?}: never uncorked");
+        assert_eq!(heard.audio.iter().count(), 0, "{from:?}: and nothing heard");
+    }
+    let (server, sent) = serving(HEADSET, nothing);
+    let (stream, heard) = speakers(&server);
+    drop(stream.unwrap());
+    let sent = sent_in_all(server, &sent);
+    assert_eq!(sent.len(), 2, "the speakers: no audio, though the server asked for some: {sent:?}");
+    assert_eq!(commands(&sent), [CREATE_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM], "or uncork");
+    assert_eq!(heard.audio.iter().count(), 0, "and nothing filled");
+}
+
+#[test]
+fn a_missing_default_is_not_found() {
+    let created = |stream: &'static str| PlatformError::NotFound { what: stream };
+    let loopback = PlatformError::NotFound { what: "default render loopback" };
+    let cases = [
+        (From::Microphone, Machine { source: None, ..HEADSET }, {
+            created("the audio server's CREATE_RECORD_STREAM")
+        }),
+        (From::Loopback, Machine { sink: None, ..HEADSET }, loopback.clone()),
+        (From::Loopback, Machine { monitored: false, ..HEADSET }, loopback),
+    ];
+    for (from, machine, expected) in cases {
+        let (server, _sent) = serving(machine, nothing);
+        let (stream, _heard) = capture(&server, from, DEADLINE);
+        assert_eq!(stream.unwrap_err(), expected, "{from:?} on {machine:?}");
+    }
+    let (server, _sent) = serving(Machine { sink: None, ..HEADSET }, nothing);
+    let (stream, _heard) = speakers(&server);
+    assert_eq!(
+        stream.unwrap_err(),
+        created("the audio server's CREATE_PLAYBACK_STREAM"),
+        "the speakers with no sink"
+    );
+}
+
+#[test]
+fn no_audio_server_is_unavailable() {
+    // In a folder that does not exist, so nothing listens there.
+    let folder = format!("eileen-no-audio-server-{}", std::process::id());
+    let socket = std::env::temp_dir().join(folder).join("native");
+    let unavailable = PlatformError::Unavailable { what: "the audio server" };
+    let (heard, lost) = (|_: &[f32]| {}, |_| {});
+    let microphone = CaptureStream::microphone_at(&socket, DEADLINE, heard, lost);
+    assert_eq!(microphone.unwrap_err(), unavailable, "the microphone");
+    let loopback = CaptureStream::loopback_at(&socket, DEADLINE, heard, lost);
+    assert_eq!(loopback.unwrap_err(), unavailable, "the loopback");
+    let speakers = RenderStream::speakers_at(&socket, DEADLINE, |_: &mut [f32]| {}, lost);
+    assert_eq!(speakers.unwrap_err(), unavailable, "and the speakers");
+}
+
+/// A move's values after its channel: to the device `name`, which is not suspended.
+fn moved_to(name: &str) -> [Value; 3] {
+    [Value::U32(9), Value::String(Some(name.to_owned())), Value::Bool(false)]
+}
+
+#[test]
+fn each_trouble_is_the_reason_a_host_reports_or_none() {
+    for from in [From::Microphone, From::Loopback] {
+        let (server, _sent) = serving(HEADSET, |client| {
+            client.event(RECORD_STREAM_SUSPENDED, &[Value::Bool(true)]);
+            client.event(RECORD_STREAM_SUSPENDED, &[Value::Bool(false)]);
+            client.event(RECORD_STREAM_MOVED, &moved_to("alsa_input.usb-webcam"));
+            client.event(RECORD_STREAM_KILLED, &[]);
+        });
+        let (stream, heard) = capture(&server, from, DEADLINE);
+        let stream = stream.unwrap();
+        stream.start(DEADLINE).unwrap();
+        assert_eq!(
+            heard.lost_to_the_end(),
+            [Lost::Changed, Lost::Gone],
+            "{from:?}: moved, then killed, and nothing of the suspension before them"
+        );
+        drop(stream);
+    }
+    let (server, _sent) = serving(HEADSET, |client| {
+        client.event(STARTED, &[]);
+        client.event(UNDERFLOW, &[Value::U32(0)]);
+        client.event(PLAYBACK_STREAM_SUSPENDED, &[Value::Bool(true)]);
+        client.event(PLAYBACK_STREAM_MOVED, &moved_to(DISPLAY));
+        client.event(PLAYBACK_STREAM_KILLED, &[]);
+    });
+    let (stream, heard) = speakers(&server);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(
+        heard.lost_to_the_end(),
+        [Lost::Changed, Lost::Gone],
+        "the speakers: nothing of the start, the underflow and the suspension either"
+    );
+}
+
+#[test]
+fn a_server_that_hangs_up_fails_the_stream() {
+    let (server, _sent) = serving(HEADSET, Client::hang_up);
+    let (stream, heard) = capture(&server, From::Microphone, DEADLINE);
+    let stream = stream.unwrap();
+    // The hang-up can come before the start's answer is read.
+    let _started = stream.start(DEADLINE);
+    assert_eq!(heard.lost_to_the_end(), [Lost::Failed], "the microphone");
+    drop(stream);
+    let (stream, heard) = speakers(&server);
+    let stream = stream.unwrap();
+    let _started = stream.start(DEADLINE);
+    assert_eq!(heard.lost_to_the_end(), [Lost::Failed], "the speakers");
+}
+
+/// Sends a buffer, moves the stream to another source, sends another, and ends the stream.
+fn audio_across_a_move(client: &mut Client) {
+    client.audio(&[0.25]);
+    client.event(RECORD_STREAM_MOVED, &moved_to("alsa_input.usb-webcam"));
+    client.audio(&[0.75]);
+    client.event(RECORD_STREAM_KILLED, &[]);
+}
+
+#[test]
+fn a_moved_loopback_hands_on_no_more_audio_and_a_moved_microphone_does() {
+    // As PulseAudio moves both when the headset is unplugged: to the default source, the next
+    // microphone, which for the loopback is not what the speakers play.
+    for (from, expected) in
+        [(From::Loopback, &[vec![0.25]][..]), (From::Microphone, &[vec![0.25], vec![0.75]])]
+    {
+        let (server, _sent) = serving(HEADSET, audio_across_a_move);
+        let (stream, heard) = capture(&server, from, DEADLINE);
+        let stream = stream.unwrap();
+        stream.start(DEADLINE).unwrap();
+        assert_eq!(heard.lost_to_the_end(), [Lost::Changed, Lost::Gone], "{from:?}: it moved");
+        assert_eq!(heard.audio.iter().collect::<Vec<_>>(), expected, "{from:?}: its audio");
+        drop(stream);
+    }
+}
+
+#[test]
+fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
+    // The default becomes the display's sink after the first loopback has started. The server
+    // tells the loopback nothing, since it asked for no events, and goes on sending it what the
+    // headset's monitor hears now: silence.
+    let (seen, sent) = sync_channel(64);
+    let server = FakeAudioServer::start(move |client, n| {
+        // Two clients to a loopback: its lookup and its stream.
+        let sink = if n < 2 { SINK } else { DISPLAY };
+        client.shake_hands();
+        client.stream(Machine { sink: Some(sink), ..HEADSET }, &seen, &|client: &mut Client| {
+            client.audio(&[0.0; 480]);
+        });
+    });
+    let (stream, heard) = capture(&server, From::Loopback, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.0; 480]), "silence, as if all is well");
+    drop(stream);
+    assert_eq!(heard.lost_to_the_end(), [], "and no word of the new default");
+    let (stream, _heard) = capture(&server, From::Loopback, DEADLINE);
+    drop(stream.unwrap());
+    let sent = sent_in_all(server, &sent);
+    let (first, second) = sent.split_at(5);
+    assert_eq!(
+        commands(first),
+        [
+            GET_SERVER_INFO,
+            GET_SINK_INFO,
+            CREATE_RECORD_STREAM,
+            CORK_RECORD_STREAM,
+            DELETE_RECORD_STREAM
+        ],
+        "it asked for no events (SUBSCRIBE), which alone would tell it"
+    );
+    assert_eq!(values(first, CREATE_RECORD_STREAM)[3], Value::String(Some(MONITOR.to_owned())));
+    assert_eq!(
+        values(second, CREATE_RECORD_STREAM)[3],
+        Value::String(Some(DISPLAY_MONITOR.to_owned())),
+        "one opened after the change records the new default's monitor"
+    );
+}
+
+#[test]
+fn one_deadline_bounds_all_the_loopback_asks() {
+    let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
+    let server = FakeAudioServer::start(move |client, n| {
+        if n == 0 {
+            // The lookup's connection, which the server takes most of the deadline to let in.
+            client.shake_hands_after(Some(late));
+            client.serve(HEADSET, usize::MAX);
+        } else {
+            // The stream's, whose creation is never answered.
+            client.shake_hands();
+            while client.read().is_some() {}
+        }
+    });
+    let started = clock::system().mono().0;
+    let (stream, _heard) = capture(&server, From::Loopback, Deadline::after(shared));
+    let waited = Duration::from_nanos(clock::system().mono().0 - started);
+    let call = "opening a record stream on the audio server";
+    assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "its creation");
+    assert!(
+        waited >= shared && waited < shared + late * 2 / 3,
+        "with what the lookup left of the one deadline, not a whole one more: {waited:?}"
+    );
+}
