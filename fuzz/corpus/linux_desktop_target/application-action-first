@@ -1,0 +1,7 @@
+[Desktop Action new]
+Name=New
+Exec=/usr/bin/other
+[Desktop Entry]
+Type=Application
+Name=Second
+Exec=/usr/bin/x

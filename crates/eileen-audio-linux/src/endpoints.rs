@@ -3,6 +3,8 @@
 //! [`AudioServer`]. It is thin: the behaviour is [`RealtimeKit`]'s and the audio server's.
 //!
 //! - `register_audio_thread`: [`RealtimeKit::promote`] for the calling thread, on the system bus.
+//!   [`LinuxAudioEndpoints::register_thread`] is the same for any thread of this process, named by
+//!   its kernel id, which the trait has no method for.
 //! - `set_communications_ducking`: nothing to do to opt out, and nothing to opt back into.
 //! - `default_capture`: the audio server's default source, where it is a microphone;
 //!   `default_render_loopback`: the default sink's monitor, a source too. The next section says
@@ -63,6 +65,22 @@
 //! handle, when it is the last, drops on the bridge's own thread, which then ends on its own. A
 //! ticket is not `Send`, and registering a thread that rtkit would be asked about is refused on the
 //! bridge's own thread, so no ticket that reverts is ever dropped there.
+//!
+//! # A thread registered by another
+//!
+//! An audio client's stream runs its callbacks on a thread of the client's own, which has a period
+//! to keep and should not wait for a bus. So the thread that opened the stream registers that
+//! thread, by the id the client tells, before the stream plays, and nothing runs on the audio
+//! thread itself. The ticket stays with the thread that registered, since it is not `Send`, and
+//! drops there: the revert names the audio thread by its id, so it needs nothing of it.
+//!
+//! Drop the ticket before the stream, or right after it. When the thread has ended first, both
+//! reads of it fail, the revert goes out as after any failed read, and rtkit, which looks the
+//! thread up in `/proc/<pid>/task`, answers that it is not there and changes nothing. When the
+//! kernel has given its id to a new thread of this process since, the reads find that thread as it
+//! runs, not as the promotion left the old one, and leave it as it is. They cannot tell apart a new
+//! thread that runs just as the old one was left, as one registered in its turn does; for that, the
+//! kernel, which gives ids in order, has to come round to the same one while the old ticket lives.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -81,8 +99,8 @@ use tokio::sync::oneshot;
 use crate::{DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId};
 
 /// How long dropping a ticket waits for the revert, at most. rtkit answers in milliseconds, and
-/// a drop should not stall the audio thread for a call's whole deadline; past it, the promoter
-/// task reverts on its own, since it keeps the bridge until it has.
+/// a drop should not stall its thread, often the audio thread itself, for a call's whole deadline;
+/// past it, the promoter task reverts on its own, since it keeps the bridge until it has.
 pub const REVERT_WAIT: Duration = Duration::from_secs(1);
 
 /// What the calls' errors name.
@@ -175,6 +193,34 @@ impl LinuxAudioEndpoints {
         self
     }
 
+    /// Registers `thread`, any thread of this process ([`ThreadId::of_this_process`]), as
+    /// `register_audio_thread` registers the calling one: [`RealtimeKit::promote`], reverted when
+    /// the ticket drops unless something else changed the thread since, and nothing at all for a
+    /// thread already real-time. The ticket's task says what the thread got. It blocks the caller,
+    /// never `thread`, and the ticket stays with the caller; the module's doc says when to drop it,
+    /// and what a thread that ends first means. A thread that has ended already is an error, before
+    /// any call to rtkit.
+    pub fn register_thread(&self, thread: ThreadId) -> Result<ThreadTicket, PlatformError> {
+        let nice = (self.reads.nice)(thread)?;
+        let scheduling = (self.reads.scheduling)(thread).ok();
+        if scheduling.is_some_and(Scheduling::is_realtime) {
+            return Ok(ThreadTicket::new(Promotion::Unchanged { nice }.task(), || {}));
+        }
+        let policy = self.settings.policy;
+        let (bridge, reads) = (self.bridge.clone(), self.reads.clone());
+        let job = move |buses| async move {
+            let (answer, answered) = oneshot::channel();
+            let now = (thread, nice, scheduling);
+            drop(tokio::task::spawn_local(promoter(bridge, buses, now, reads, policy, answer)));
+            // Cancelled, the job drops `answered`, which makes the promoter revert what it got.
+            answered.await.unwrap_or_else(|_gone| {
+                Err(PlatformError::Io { what: REGISTER, detail: PROMOTER_GONE.to_owned() })
+            })
+        };
+        let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
+        Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
+    }
+
     /// These endpoints, with each registration, and its revert, reading its thread's policy
     /// through `read` instead of [`ThreadId::scheduling`]. For tests only: without privilege, a
     /// test cannot make its thread real-time for the live read to see.
@@ -233,25 +279,7 @@ impl AudioEndpoints for LinuxAudioEndpoints {
     /// something else changed the thread since, and nothing at all for a thread already
     /// real-time; the module's doc says how. The ticket's task says which the thread got.
     fn register_audio_thread(&self) -> Result<ThreadTicket, PlatformError> {
-        let thread = ThreadId::current();
-        let nice = (self.reads.nice)(thread)?;
-        let scheduling = (self.reads.scheduling)(thread).ok();
-        if scheduling.is_some_and(Scheduling::is_realtime) {
-            return Ok(ThreadTicket::new(Promotion::Unchanged { nice }.task(), || {}));
-        }
-        let policy = self.settings.policy;
-        let (bridge, reads) = (self.bridge.clone(), self.reads.clone());
-        let job = move |buses| async move {
-            let (answer, answered) = oneshot::channel();
-            let now = (thread, nice, scheduling);
-            drop(tokio::task::spawn_local(promoter(bridge, buses, now, reads, policy, answer)));
-            // Cancelled, the job drops `answered`, which makes the promoter revert what it got.
-            answered.await.unwrap_or_else(|_gone| {
-                Err(PlatformError::Io { what: REGISTER, detail: PROMOTER_GONE.to_owned() })
-            })
-        };
-        let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
-        Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
+        self.register_thread(ThreadId::current())
     }
 }
 
