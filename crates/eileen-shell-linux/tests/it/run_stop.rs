@@ -11,9 +11,9 @@
 //! tray watcher of `tray` and the `GlobalShortcuts` portal of `shortcuts`, and mute the run: with
 //! the mute hotkey once it has given its answers, whose second press unmutes it, and with the
 //! tray's mute item as soon as it registers. Each waits for the tray to show the core's mute, or
-//! the microphone on again, which reach it only from the core's snapshot, then stops the run with the same checks of what it leaves. nextest runs the cases of
-//! a module named `e2e` one at a time with a longer slow-timeout (`.config/nextest.toml`), since
-//! the recording alone lasts 11 s, so only the first two cases wait for the answers. `core_mute`
+//! the microphone on again, which reach it only from the core's snapshot, then stops the run with
+//! the same checks of what it leaves. nextest runs the cases of a module named `e2e` one at a time
+//! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so only the first two cases wait for the answers. `core_mute`
 //! does the same with the core in the test's own process.
 
 use std::fs;
@@ -147,8 +147,8 @@ mod e2e {
         rig.menu_event(&tray.item, menu.children[0].id, "clicked")
             .expect("the item takes the click");
         tray.shows_the_mute(&rig);
-        // The core has stepped the mute, so the run's loop has gone round, and with it its wait for
-        // SIGINT.
+        // The core has stepped the mute, so the run is past its wiring, and it listens for SIGINT
+        // from before that (#679).
         let (speech, brains) =
             rig.runtime.block_on(async { (run.speech().await, run.brains().await) });
         sockets.found(true, &speech);

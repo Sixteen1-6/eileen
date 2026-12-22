@@ -21,8 +21,8 @@
 //! - **The test** reads the pipe's name and finds both pipes' sockets in the runtime folder,
 //!   then waits until a connection of the helper's is on the session bus, which only the shell's
 //!   thread makes in this run, and until the helper catches SIGINT (`SigCgt` in
-//!   `/proc/<pid>/status`): the run's `ctrl_c` listens from the first poll of its stop, and a
-//!   SIGINT before that would end the process at once. By then the run is wired and its
+//!   `/proc/<pid>/status`): the run listens for it from before its wiring (#679), and a SIGINT
+//!   before that would end the process at once. By then the run is wired and its
 //!   components started, so the test connects to each pipe and shuts its writing half: the
 //!   dispatcher, finding no hello, closes the connection, which a pipe whose server is not
 //!   running would leave open. Then it sends SIGINT. The run must exit 0 within the driver's
@@ -257,13 +257,12 @@ impl Running {
     }
 
     /// Waits until `SigCgt` in the helper's `/proc/<pid>/status`, the mask of the signals it
-    /// catches, holds SIGINT, as it does from the run's first poll of `ctrl_c`. Not quite from
-    /// the moment it listens: tokio 1.53's `signal_with_handle` installs the handler
-    /// (`signal_enable`) a few instructions before it subscribes the listener
-    /// (`register_listener`), and a SIGINT broadcast between the two is lost, so the run never
-    /// stops. A failure at [`STOP_WITHIN`] can be that, though very rarely; sending SIGINT again
-    /// is no cure, since a second `ctrl_c` ends `until_stopped` at once and would hide a run that
-    /// does not stop.
+    /// catches, holds SIGINT, as it does from before the run's wiring (`eileen_runtime`'s
+    /// `cli::run`), so once the helper has said its pipe the listener is there too: tokio 1.53's
+    /// `signal_with_handle` installs the handler (`signal_enable`) a few instructions before it
+    /// subscribes the listener (`register_listener`), and a SIGINT broadcast between the two
+    /// would be lost. Sending SIGINT twice would hide a run that does not stop, since a second
+    /// one ends `until_stopped` at once.
     async fn catching_sigint(&mut self) {
         let started_by = self.started_by;
         let status = PathBuf::from(format!("/proc/{}/status", self.pid));

@@ -64,7 +64,7 @@ const DESKTOP_ENTRY: &str = "org.eileen.Eileen";
 const ICON: &str = "eileen-tray";
 /// The deadline of a test that holds a toast past it, in real time: a toast that is answered
 /// takes milliseconds on a private bus, so it leaves them room on a loaded machine.
-const BOUND: Deadline = Deadline::after(Duration::from_secs(1));
+pub(super) const BOUND: Deadline = Deadline::after(Duration::from_secs(1));
 /// A deadline no toast reaches within a test: nextest ends the test first.
 const NEVER: Deadline = Deadline::after(Duration::from_secs(600));
 
@@ -73,7 +73,7 @@ type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
 /// One `Notify` as the fake received it.
 #[derive(Debug, Clone)]
-struct Asked {
+pub(super) struct Asked {
     sender: String,
     app_name: String,
     replaces_id: u32,
@@ -257,18 +257,18 @@ fn start_with(config: ShellConfig, inputs: Inputs) -> Started {
 
 /// A component running on a thread of the test's own, inside a runtime of that thread's, so that
 /// the test's thread can play the desktop meanwhile with the rig's blocking calls.
-struct Running {
+pub(super) struct Running {
     run: JoinHandle<Result<(), ComponentError>>,
     effects: mpsc::Sender<Envelope<Effect>>,
     shutdown: watch::Sender<bool>,
     inputs: Inputs,
     /// What the core's queue took.
-    taken: mpsc::Receiver<Input>,
+    pub(super) taken: mpsc::Receiver<Input>,
 }
 
 impl Running {
     /// The component of `config`, running, its queue refusing the first `refusals` inputs.
-    fn start(config: ShellConfig, refusals: usize) -> Self {
+    pub(super) fn start(config: ShellConfig, refusals: usize) -> Self {
         let (inputs, taken) = Inputs::refusing(refusals);
         let Started { run, effects, shutdown, inputs } = start_with(config, inputs);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -278,14 +278,14 @@ impl Running {
 
     /// Shows a toast through the component and waits until `asked` has it, which answers its
     /// title.
-    fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
+    pub(super) fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
         self.effects.blocking_send(notify(SHOWN)).unwrap();
         asked.blocking_recv().unwrap().summary
     }
 
     /// Shuts the component down, and answers how it ended, how many inputs it offered and every
     /// input the queue took.
-    fn end(self) -> (Result<(), ComponentError>, usize, Vec<Input>) {
+    pub(super) fn end(self) -> (Result<(), ComponentError>, usize, Vec<Input>) {
         let Self { run, effects: _effects, shutdown, inputs, mut taken } = self;
         shutdown.send(true).unwrap();
         let outcome = run.join().unwrap();
@@ -294,7 +294,7 @@ impl Running {
 }
 
 /// A config on a bridge to `bus`, with `deadline`.
-fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
+pub(super) fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
     let notifier =
         NotifierSettings { desktop_entry: DESKTOP_ENTRY.to_owned(), app_icon: ICON.to_owned() };
     let bridge = Some(Bridge::on_private_bus(bus).unwrap());
@@ -307,7 +307,7 @@ pub(super) fn muted() -> Input {
 }
 
 /// A notification server on `bus`, served by `fakes`, and what it is asked.
-fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
+pub(super) fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
     let (desktop, asked, _release) = Desktop::new();
     fakes.serve(bus, NAME, PATH, desktop);
     asked

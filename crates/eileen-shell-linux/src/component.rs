@@ -22,11 +22,18 @@
 //!   the bridge, with [`LinuxShell::with_inputs`], and keeps it for the run: it registers the
 //!   config's mute chord as [`MUTE_HOTKEY`], then shows the tray with one item, [`MUTE_ITEM`]
 //!   ("Mute microphone"), unmuted unless a snapshot said muted (below). Each call waits at most
-//!   the config's deadline, and its answer is dropped unlogged, so neither stops the other:
+//!   the config's deadline, and its answer goes unlogged, so neither stops the other:
 //!   without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, the hotkey is
 //!   `Unavailable` and the tray works, and without a tray watcher, as on GNOME without its
 //!   `AppIndicator` extension, the tray is `Unavailable` and the hotkey works. The tray's item
 //!   stays on the bus and registers once a watcher comes.
+//! - **The hotkey's later tries.** At sign-in the autostart entry can start Eileen before the
+//!   portal is ready, and the call then finds no portal, or none that answers within the
+//!   deadline. The thread tells the task, which waits the next of
+//!   [`ShellConfig::hotkey_retry_after`] and hands the thread the hotkey as a job, between the
+//!   toasts. It goes on until the desktop takes the hotkey or refuses it, the chord is one the
+//!   portal cannot name, or the waits run out, which they soon do where the portal has no
+//!   `GlobalShortcuts`.
 //! - **The inputs.** The shell hands each to a sink on the bridge's thread, which never blocks: it
 //!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `ToggleMute` for
 //!   a press that may unmute (`host`'s doc, "Inputs"), and one that finds another waiting makes it
@@ -64,8 +71,9 @@
 //! 2.9). Any program on the session bus can call the tray menu's `Event`, so its item only mutes,
 //! as the owner's Windows shell has it for a click nothing vouches for. A portal shortcut's press
 //! names no device, but only the connection that serves the shell's portal session can send one,
-//! so it counts for unmute and for nothing more: approve and deny stay voice only. Without the portal, as on Ubuntu 24.04, nothing unmutes but
-//! a restart, and once WP2's store persists the core's snapshot (`CoreSnapshotV1::muted`) nothing.
+//! so it counts for unmute and for nothing more: approve and deny stay voice only. Without the
+//! portal, as on Ubuntu 24.04, nothing unmutes but a restart, and once WP2's store persists the
+//! core's snapshot (`CoreSnapshotV1::muted`) nothing does.
 //!
 //! Traps:
 //!
@@ -81,11 +89,17 @@
 //! - The shell holds the process's `GlobalShortcuts` session, so a root that later needs
 //!   `watch_input`'s dictation key takes it from this shell: a second shell opens a second
 //!   session, binds its own set and shows the desktop's dialog again.
-//! - The hotkey is registered once, at start: a session the portal closes ends the shell's
-//!   holder, and the mute hotkey is off until the next run (`LinuxShell`'s Traps).
-//! - Shutdown does not stop the start's two calls or a tray's change under way: each ends within
-//!   the config's deadline, and past [`COMPONENT_STOP_WAIT`] the component ends and leaves the
-//!   thread to end on its own.
+//! - Once the desktop has taken the hotkey, it is not registered again: the shell's holder binds
+//!   it again when the portal restarts or crashes, but a session the portal closes ends the
+//!   holder, and the mute hotkey is off until the next run (`LinuxShell`'s Traps). So it is when
+//!   the portal first answers after the last of the hotkey's tries, or goes soon after each bind
+//!   until the holder opens no more sessions.
+//! - Each later try of the hotkey holds the thread, and the toasts behind it, for up to the
+//!   config's deadline, as the start's does: a portal that is there and does not answer costs
+//!   that much each time.
+//! - Shutdown does not stop the start's two calls, a later try of the hotkey or a tray's change
+//!   under way: each ends within the config's deadline, and past [`COMPONENT_STOP_WAIT`] the
+//!   component ends and leaves the thread to end on its own.
 //! - A session bus that comes up after the start is not used until the next run, and toasts
 //!   past the queue's room while a server holds each to its deadline are lost.
 //! - Dropped as the bridge's last handle, the thread's handle joins the bridge's thread, which
@@ -110,7 +124,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use crate::{
     LinuxShell, LinuxShellSettings, MUTE_HOTKEY, MUTE_ITEM, Notifier, NotifierSettings,
-    ShortcutNames, TraySettings,
+    PORTAL_RETRY_AFTER, ShortcutNames, TraySettings,
 };
 
 /// How long the component's end waits for its thread to end, at most. The call under way
@@ -156,6 +170,10 @@ pub struct ShellConfig {
     /// `ctrl+alt+m` by default (`HotkeysConfig`). `None`, as for a mute left unbound, registers
     /// no hotkey.
     pub mute_chord: Option<String>,
+    /// How long the component waits before each later try of the mute hotkey, while no portal
+    /// answers for it (the module's doc): 2, 10, 30 and 120 seconds by default, and after the
+    /// last try the run goes on without the hotkey.
+    pub hotkey_retry_after: Vec<Duration>,
     /// What the desktop's dialog shows beside the mute hotkey: "Mute microphone" by default.
     pub shortcut_names: ShortcutNames,
     /// The tray's icons, and how often its item is registered again with a watcher that refused
@@ -175,6 +193,7 @@ impl Default for ShellConfig {
             notifier: NotifierSettings::default(),
             deadline: DEFAULT_DEADLINE,
             mute_chord: HotkeysConfig::default().mute,
+            hotkey_retry_after: [2, 10, 30, 120].map(Duration::from_secs).to_vec(),
             shortcut_names: ShortcutNames { hotkeys, ..ShortcutNames::default() },
             tray: TraySettings::default(),
             follow_hud: false,
@@ -219,8 +238,9 @@ impl Component for Shell {
     }
 }
 
-/// Takes effects, handing each toast and each change of the mute to the thread, and sends the
-/// core what the thread's shell asks of it, until shutdown or the source's close.
+/// Takes effects, handing each toast and each change of the mute to the thread, sends the core
+/// what the thread's shell asks of it, and has the thread try the hotkey again when no portal
+/// answered for it, until shutdown or the source's close.
 async fn run(
     config: ShellConfig,
     clock: Arc<dyn Clock>,
@@ -228,13 +248,15 @@ async fn run(
 ) -> Result<(), ComponentError> {
     let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
     let asked = Arc::new(Asked::default());
-    let follow_hud = config.follow_hud;
-    let thread = ShellThread::start(config, clock, Arc::clone(&asked));
+    let (missed, mut unbound) = mpsc::channel(1);
+    let (follow_hud, waits) = (config.follow_hud, config.hotkey_retry_after.clone());
+    let thread = ShellThread::start(config, clock, Arc::clone(&asked), missed);
     tokio::select! {
         biased;
         () = shutdown.wait() => {}
         () = take_effects(&mut *effects, &thread, follow_hud) => {}
         never = send_asked(&*inputs, &asked) => never,
+        () = retry_hotkey(&thread.queue, &waits, &mut unbound) => {}
     }
     thread.end().await;
     Ok(())
@@ -246,6 +268,8 @@ enum Job {
     Toast(Toast),
     /// The mute changed: the thread shows what [`ShellThread::mic`] holds by then.
     Tray,
+    /// The mute hotkey's next try is due.
+    Hotkey,
 }
 
 /// Hands each toast `effects` brings to the thread, and with `follow_hud` each snapshot's mute
@@ -316,6 +340,26 @@ async fn send_asked(inputs: &dyn InputSink, asked: &Asked) -> ! {
     }
 }
 
+/// Hands the thread the mute hotkey to try again, the next of `waits` after each try that no
+/// portal answered (one of `misses`), so at most once for each wait. Then, or once the thread has
+/// no more to miss, it waits for the run's end.
+async fn retry_hotkey(
+    queue: &mpsc::Sender<Job>,
+    waits: &[Duration],
+    misses: &mut mpsc::Receiver<()>,
+) {
+    for wait in waits {
+        if misses.recv().await.is_none() {
+            break;
+        }
+        tokio::time::sleep(*wait).await;
+        // It waits for room, since a try dropped would be the last: nothing would miss again. An
+        // error means that the thread has ended.
+        let _ignored = queue.send(Job::Hotkey).await;
+    }
+    std::future::pending::<()>().await;
+}
+
 /// The component's end of its thread.
 struct ShellThread {
     /// Where jobs go; closed once the thread has ended, or never started.
@@ -331,15 +375,21 @@ struct ShellThread {
 
 impl ShellThread {
     /// Starts the thread on `config`, its shell, timed by `clock`, leaving what it asks of the
-    /// core in `asked`. A thread that does not start drops its ends of the channels, as one that
-    /// has ended does, so the component runs on idle.
-    fn start(config: ShellConfig, clock: Arc<dyn Clock>, asked: Arc<Asked>) -> Self {
+    /// core in `asked`, and the thread each try of the hotkey that no portal answered in
+    /// `missed`. A thread that does not start drops its ends of the channels, as one that has
+    /// ended does, so the component runs on idle.
+    fn start(
+        config: ShellConfig,
+        clock: Arc<dyn Clock>,
+        asked: Arc<Asked>,
+        missed: mpsc::Sender<()>,
+    ) -> Self {
         let (queue, jobs) = mpsc::channel(QUEUE);
         let (mic, shown) = watch::channel(false);
         let (stop, stopped) = watch::channel(());
         let (ending, ended) = oneshot::channel::<()>();
         let _ignored = eileen_stdx::thread::spawn_named(THREAD, move || {
-            serve(config, clock, asked, jobs, shown, &stopped);
+            serve(config, clock, asked, missed, jobs, shown, &stopped);
             drop(ending);
         });
         Self { queue, mic, stop, ended }
@@ -356,6 +406,14 @@ impl ShellThread {
     }
 }
 
+/// The mute hotkey while the desktop has neither taken nor refused it.
+struct Unbound {
+    chord: String,
+    /// Where a try that no portal answered is left, which has the component wait and hand the
+    /// thread the next ([`retry_hotkey`]).
+    missed: mpsc::Sender<()>,
+}
+
 /// The thread's work: connects the session bus, makes the shell and shows the hotkey and the
 /// tray, then takes each job in turn until the queue closes or the component ends, showing the
 /// tray again first when `mic` changed. It returns at once when the bus is not there, which
@@ -364,6 +422,7 @@ fn serve(
     config: ShellConfig,
     clock: Arc<dyn Clock>,
     asked: Arc<Asked>,
+    missed: mpsc::Sender<()>,
     mut jobs: mpsc::Receiver<Job>,
     mut mic: watch::Receiver<bool>,
     stop: &watch::Receiver<()>,
@@ -392,11 +451,18 @@ fn serve(
         arguments: Vec::new(),
         deadline,
         shortcut_names,
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray,
     };
     let shell =
         LinuxShell::new(bridge.clone(), settings).with_clock(clock).with_inputs(input_sink(asked));
-    show(&shell, mute_chord.as_deref(), &mut mic, stop);
+    let mut hotkey = mute_chord.map(|chord| Unbound { chord, missed });
+    if !ended(stop) {
+        register(&shell, &mut hotkey);
+    }
+    if !ended(stop) {
+        redraw(&shell, &mut mic);
+    }
     while let Some(job) = jobs.blocking_recv() {
         if ended(stop) {
             break;
@@ -406,7 +472,14 @@ fn serve(
         if mic.has_changed().unwrap_or(false) {
             redraw(&shell, &mut mic);
         }
-        let Job::Toast(toast) = job else { continue };
+        let toast = match job {
+            Job::Toast(toast) => toast,
+            Job::Tray => continue,
+            Job::Hotkey => {
+                register(&shell, &mut hotkey);
+                continue;
+            }
+        };
         let (stopped, settings) = (stop.clone(), notifier.clone());
         let show = move |buses: Buses| {
             unless_ended(stopped, async move {
@@ -420,22 +493,31 @@ fn serve(
     }
 }
 
-/// Registers `chord`, if any, as the mute hotkey and shows the tray as `mic` has it now, each
-/// unless the component has ended. Their answers are dropped: either may be `Unavailable` while
-/// the other works.
-fn show(
-    shell: &LinuxShell,
-    chord: Option<&str>,
-    mic: &mut watch::Receiver<bool>,
-    stop: &watch::Receiver<()>,
-) {
-    if let Some(chord) = chord
-        && !ended(stop)
-    {
-        let _ignored = shell.register_hotkey(chord, MUTE_HOTKEY);
+/// Registers the mute hotkey, while it is `unbound`: a try that no portal answered is left in its
+/// `missed` for another later, and any other answer is the last, taken or refused, and is dropped.
+fn register(shell: &LinuxShell, unbound: &mut Option<Unbound>) {
+    let Some(Unbound { chord, missed }) = unbound else { return };
+    match shell.register_hotkey(chord, MUTE_HOTKEY) {
+        Err(error) if worth_another_try(&error) => {
+            // Full or closed, no other try is to come.
+            let _ignored = missed.try_send(());
+        }
+        Ok(()) | Err(_) => *unbound = None,
     }
-    if !ended(stop) {
-        redraw(shell, mic);
+}
+
+/// Whether a later try of the hotkey can end otherwise than in `error`: no portal was there, none
+/// answered in time, or the holder that had the call ended with a portal that was going. A chord
+/// the portal cannot name and a refusal stay as they are.
+const fn worth_another_try(error: &PlatformError) -> bool {
+    match error {
+        PlatformError::Unavailable { .. }
+        | PlatformError::DeadlineExceeded { .. }
+        | PlatformError::Io { .. } => true,
+        PlatformError::Os { .. }
+        | PlatformError::Refused { .. }
+        | PlatformError::NotFound { .. }
+        | PlatformError::Invalid { .. } => false,
     }
 }
 
@@ -550,6 +632,54 @@ mod tests {
         assert!(taken.is_ready(), "the source closes after its one snapshot");
         let failed = soft_assert::failures().saturating_sub(before);
         (*shown.borrow(), jobs.try_recv().is_ok(), failed)
+    }
+
+    /// Each miss is followed by its wait, then the next try; with no miss there is none, and after
+    /// the last wait there is none whatever is missed, so a desktop without the portal's
+    /// `GlobalShortcuts` is not asked for ever.
+    #[tokio::test(start_paused = true)]
+    async fn the_hotkey_is_tried_once_after_each_wait_and_only_when_a_try_was_missed() {
+        let waits = [2, 10].map(Duration::from_secs);
+        let hour = Duration::from_secs(3_600);
+        let (queue, mut jobs) = mpsc::channel(QUEUE);
+        let (missed, mut unbound) = mpsc::channel(1);
+        let script = async {
+            let none = tokio::time::timeout(hour, jobs.recv()).await;
+            assert!(none.is_err(), "a try before any was missed");
+            for wait in waits {
+                missed.send(()).await.unwrap();
+                let since = tokio::time::Instant::now();
+                assert!(matches!(jobs.recv().await, Some(Job::Hotkey)), "the next try");
+                assert_eq!(since.elapsed(), wait, "after its wait");
+                let none = tokio::time::timeout(hour, jobs.recv()).await;
+                assert!(none.is_err(), "a second try for one miss");
+            }
+            missed.send(()).await.unwrap();
+            let none = tokio::time::timeout(hour, jobs.recv()).await;
+            assert!(none.is_err(), "a try after the last wait");
+        };
+        tokio::select! {
+            () = script => {}
+            () = retry_hotkey(&queue, &waits, &mut unbound) => panic!("it ended the run"),
+        }
+    }
+
+    #[test]
+    fn only_a_portal_that_did_not_answer_is_worth_another_try() {
+        let what = "global hotkey";
+        for again in [
+            PlatformError::Unavailable { what },
+            PlatformError::DeadlineExceeded { call: what },
+            PlatformError::Io { what, detail: "it ended without answering".to_owned() },
+        ] {
+            assert!(worth_another_try(&again), "{again}");
+        }
+        for last in [
+            PlatformError::Refused { what, reason: "refused or cancelled" },
+            PlatformError::Invalid { what, detail: "no such key".to_owned() },
+        ] {
+            assert!(!worth_another_try(&last), "{last}");
+        }
     }
 
     #[test]
