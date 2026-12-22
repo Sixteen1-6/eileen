@@ -7,7 +7,9 @@ use eileen_contracts::ids::{IncidentId, TurnId};
 use eileen_trace::{Console, ProcessKind, TraceConfig, names};
 use serde_json::json;
 
-use super::{CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, manifest_trigger, summary};
+use super::{
+    CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, data_dirs, manifest_trigger, summary,
+};
 
 const ID: IncidentId = IncidentId::from_parts(1, 1);
 
@@ -44,11 +46,12 @@ fn the_data_override_takes_precedence_over_the_default_state_directory() {
         _ => None,
     };
     assert_eq!(data_dir(vars).unwrap(), PathBuf::from("local/eileen"));
-    assert_eq!(
-        data_dir(|key| if key == "EILEEN_DATA_DIR" { Some("test".into()) } else { vars(key) })
-            .unwrap(),
-        PathBuf::from("test")
-    );
+    let all = |key| if key == "EILEEN_DATA_DIR" { Some("test".into()) } else { vars(key) };
+    assert_eq!(data_dir(all).unwrap(), PathBuf::from("test"));
+    // `eileen run` keeps a stub out of each, since another terminal can lack the variable.
+    let every = ["test", "local/eileen", "state/eileen", "home/.local/state/eileen"];
+    let known = if cfg!(windows) { &every[..2] } else { &every[..] };
+    assert!(data_dirs(all).eq(known.iter().map(PathBuf::from)));
     assert!(data_dir(|_| None).is_err());
     #[cfg(not(windows))]
     {
