@@ -88,7 +88,8 @@
 //! - Once the desktop has taken the hotkey, it is not registered again: the shell's holder binds
 //!   it again when the portal restarts or crashes, but a session the portal closes ends the
 //!   holder, and the mute hotkey is off until the next run (`LinuxShell`'s Traps). So it is when
-//!   the portal first answers after the last of the hotkey's tries.
+//!   the portal first answers after the last of the hotkey's tries, or goes soon after each bind
+//!   until the holder opens no more sessions.
 //! - Each later try of the hotkey holds the thread, and the toasts behind it, for up to the
 //!   config's deadline, as the start's does: a portal that is there and does not answer costs
 //!   that much each time.

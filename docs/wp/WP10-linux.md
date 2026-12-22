@@ -2436,7 +2436,8 @@ the user's later changes, on 2026-12-13. Still open:
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
   does not register the mute hotkey again once the desktop has taken it, so a shortcuts session the
-  portal closes leaves the hotkey off until the next run, each later try of a hotkey no portal
+  portal closes, or a portal that goes soon after each bind until the holder opens no more, leaves
+  the hotkey off until the next run, each later try of a hotkey no portal
   answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), and the
   hotkey's and the tray's answers go unlogged; and its
   tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
