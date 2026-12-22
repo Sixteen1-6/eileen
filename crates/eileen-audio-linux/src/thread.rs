@@ -1,5 +1,6 @@
-//! The calling thread's kernel id, nice level and scheduling policy, and the bound on the
-//! process's `RLIMIT_RTTIME` that `RealtimeKit` asks for before it makes a thread real-time.
+//! A thread's kernel id, the calling one's or another of this process's, its nice level and
+//! scheduling policy, and the bound on the process's `RLIMIT_RTTIME` that `RealtimeKit` asks for
+//! before it makes a thread real-time.
 //!
 //! Neither std nor rustix has `sched_getscheduler` or `sched_getparam`, and the crate has no
 //! unsafe code, so the policy comes from `/proc/self/task/<tid>/stat`, whose fields are stable
@@ -25,6 +26,10 @@ use rustix::thread::Pid;
 /// What a failed read of a thread's scheduling names.
 const STAT: &str = "/proc/self/task/<tid>/stat";
 
+/// What a failed look for a thread's folder names, and what an id with no such folder names.
+const TASK: &str = "/proc/self/task/<tid>";
+const THREAD: &str = "a thread of this process";
+
 /// The fields of a `stat` file that say how a thread is scheduled, counted from 1 as
 /// `proc_pid_stat(5)` counts them: 40, `rt_priority`, then 41, `policy`. Field 2 is the name in
 /// parentheses, so field 3 is the first after it.
@@ -40,6 +45,21 @@ impl ThreadId {
     #[must_use]
     pub fn current() -> Self {
         Self(rustix::thread::gettid())
+    }
+
+    /// The thread of this process whose kernel id, `gettid`, is `id`, as an audio client tells its
+    /// stream's. [`PlatformError::NotFound`] unless `/proc/self/task` lists it, as it does only
+    /// this process's living threads: not another process's thread, not one that has ended, and
+    /// not 0, which rtkit takes for the caller's main thread. The kernel may give the id of a
+    /// thread that has ended to a new one, so ask while whoever told the id keeps its thread.
+    pub fn of_this_process(id: u64) -> Result<Self, PlatformError> {
+        let named = i32::try_from(id).ok().and_then(Pid::from_raw).map(Self);
+        let thread = named.ok_or(PlatformError::NotFound { what: THREAD })?;
+        match std::fs::exists(format!("/proc/self/task/{id}")) {
+            Ok(true) => Ok(thread),
+            Ok(false) => Err(PlatformError::NotFound { what: THREAD }),
+            Err(error) => Err(PlatformError::io(TASK, &error)),
+        }
     }
 
     /// The id as `RealtimeKit`'s methods take it.
