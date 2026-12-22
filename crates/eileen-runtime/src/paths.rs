@@ -1,7 +1,9 @@
 //! The class of a path (BUILD.md section 2.12, worker built-in tools, and the measured
 //! spellings in `docs/research/2026-10-wp2-dotgit-spellings.md`): the pure step that turns a
-//! path as Windows reads it and its final path into a [`PathClass`] and the `git_component`
-//! flag of a `PathFact`, against the folders of one session's job.
+//! path as its OS reads it and its final path into a [`PathClass`] and the `git_component`
+//! flag of a `PathFact`, against the folders of one session's job. A path and its scope are
+//! written in one grammar, the [`PathForm`] [`classify`] takes, so both OSes' tables run on
+//! every OS. What follows holds in both forms where it names neither.
 //!
 //! The classes are tried in one fixed order on the final path, and the first that matches
 //! wins: `Credential` and `BrowserProfile`, then `GitInternals`, then `SkillSnapshot`, then
@@ -19,7 +21,8 @@
 //! How a path matches a folder errs strict both ways. The classes that can give a lower tier
 //! than `Elsewhere` (the job's folders, its temporary folders, its git directories, the
 //! snapshot and the toolchains) match only a drive path whose components equal the folder's
-//! ignoring ASCII case alone, never a share, which section 2.12 makes `Elsewhere`; a path that
+//! ignoring ASCII case alone, never a share, which section 2.12 makes `Elsewhere`, or in
+//! Linux's form a path whose components are the folder's exactly; a path that
 //! matches a git directory or the snapshot only broadly is `Unknown` or `EileenData`, never the
 //! job folder around it. The classes at tier 3 (credentials, browser profiles and Eileen's data)
 //! match broadly: each component cut at its first colon (an alternate data stream names the same
@@ -37,20 +40,42 @@
 //! class. Tier 3 comes first in both cases: a path that reaches a credential, browser-profile or
 //! data folder, with its dot components applied or up to the first of them, keeps that class,
 //! and an entry of one of those three lists that is not a full path gives every path that
-//! list's class. A volume path with no drive letter matches no folder and is `Elsewhere`.
+//! list's class; a scope that names no data folder counts as one with such an entry. A volume
+//! path with no drive letter matches no folder and is `Elsewhere`.
+//!
+//! Linux's form has one root, `/`, and `/` alone separates: a backslash, a colon, a newline and
+//! a trailing dot are part of a name, so `/home/u/job\x` is a folder beside `/home/u/job`, and
+//! `C:\x` is a relative path, `Unknown`. Only the `.git` flag still reads a backslash as a
+//! separator there, as git's `is_ntfs_dotgit` does on every OS, since a flag only makes a path
+//! stricter. On top of the rules above:
+//!
+//! - A path in a process's folder of `/proc` (`/proc/<pid>`, `self`, `thread-self`) is
+//!   `Credential` whatever the scope: its `environ` holds a session's tokens, and its `root`,
+//!   `cwd` and `fd` give other files a second name. Either string counts, since `self` is
+//!   whoever reads it.
+//! - Any other path off Linux's allow-list ([`PathForm::allow_listed`]) is `Unknown`: `/dev`,
+//!   `/sys` and the rest of `/proc`. Either string counts here too.
+//! - A path or a scope entry that holds U+FFFD is refused as one that is not full: it is what a
+//!   lossy conversion leaves for bytes that are not UTF-8, so it can name another file than the
+//!   one it was made from. A file whose name really holds that character is refused with it.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
 //! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. [`wide`] reads the
-//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Not here
-//! yet: the `Notes` class, which waits for WP7's amendment of D77's shapes, `runs_code` and
-//! `opens_web`.
+//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Both
+//! still read Windows' form alone, so a Linux path is `Unknown` before it is classified. Not
+//! here yet: the `Notes` class, which waits for WP7's amendment of D77's shapes, `runs_code`
+//! and `opens_web`.
 
 use eileen_contracts::core_io::PathClass;
+/// The grammar [`classify`] and [`PathScope::problem`] take, named here so the composition root
+/// reaches it through the crate that places its paths.
+pub use eileen_platform::PathForm;
 
 pub mod place;
 pub mod wide;
 
-/// The folders of one session's job that the classes test, each a full Windows path.
+/// The folders of one session's job that the classes test, each a full path of the form the
+/// scope is read in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathScope {
     /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`).
@@ -61,8 +86,10 @@ pub struct PathScope {
     pub git_dirs: Vec<String>,
     /// The session's own learned-skill snapshot (`run\<session>\plugin`).
     pub snapshot: Option<String>,
-    /// Eileen's data folder.
-    pub data_dir: String,
+    /// Eileen's data folders, at least one: Windows keeps all of its data in one folder, and
+    /// Linux its sockets and its machine-wide files in folders of their own (docs/LINUX.md
+    /// section 5).
+    pub data_dirs: Vec<String>,
     /// Toolchain folders: the cargo registry and git, rustup toolchains, npm global modules,
     /// the uv cache.
     pub toolchains: Vec<String>,
@@ -75,8 +102,8 @@ pub struct PathScope {
 /// One path as the classifier sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Located<'a> {
-    /// The path as Windows reads it: `full_path`'s answer, or the path as written for a `\\?\`
-    /// or `\??\` path, which Windows does not normalise.
+    /// The path as its OS reads it: `full_path`'s answer (on Linux with its `..` kept), or the
+    /// path as written for a `\\?\` or `\??\` path, which Windows does not normalise.
     pub written: &'a str,
     /// Its final path: the final path of its deepest existing part, then the parts that do
     /// not exist yet.
@@ -96,38 +123,72 @@ pub struct Classified {
     pub git_component: bool,
 }
 
-/// The class of `path` in `scope`, decided on its final path.
+/// The class of `path` in `scope`, both written in `form`, decided on its final path.
 #[must_use]
-pub fn classify(path: Located<'_>, scope: &PathScope) -> Classified {
+pub fn classify(path: Located<'_>, scope: &PathScope, form: PathForm) -> Classified {
     let git_component =
         path.under_git_dir || has_dotgit(path.written) || has_dotgit(path.final_path);
-    let at = Parsed::new(path.final_path);
-    let unclear = at.dotted || at.root == Root::Other || scope.problem().is_some();
-    let class = match tier_three(&at, scope, unclear) {
-        Some(class) => class,
-        None if unclear => PathClass::Unknown,
-        None => class_in(&at, git_component, scope),
+    let at = Parsed::new(path.final_path, form);
+    let unclear = at.dotted
+        || at.root == Root::Other
+        || linux_refuses(path, form)
+        || scope.problem(form).is_some();
+    let class = if names_a_process(path, form) {
+        PathClass::Credential
+    } else {
+        match tier_three(&at, scope, form, unclear) {
+            Some(class) => class,
+            None if unclear => PathClass::Unknown,
+            None => class_in(&at, git_component, scope, form),
+        }
     };
     Classified { class, git_component }
+}
+
+/// Whether Linux's form refuses `path`: either string is off its allow-list, or lossy.
+fn linux_refuses(path: Located<'_>, form: PathForm) -> bool {
+    form == PathForm::Linux
+        && [path.written, path.final_path]
+            .into_iter()
+            .any(|text| form.allow_listed(text).is_err() || Parsed::new(text, form).lossy)
+}
+
+/// Whether either string of `path`, with its dot components applied or up to the first of
+/// them, lies in a process's folder of `/proc`, the one part of it on Linux's allow-list.
+fn names_a_process(path: Located<'_>, form: PathForm) -> bool {
+    let process = |at: &Parsed| {
+        at.root == Root::Unix
+            && at.parts.first().is_some_and(|first| first == "proc")
+            && form.allow_listed(&format!("/{}", at.parts.join("/"))).is_ok()
+    };
+    [path.written, path.final_path]
+        .into_iter()
+        .flat_map(|text| Parsed::new(text, form).forms())
+        .any(|at| process(&at))
 }
 
 /// The tier 3 class `at` takes in any of its forms, tried before anything that could answer
 /// lower: credentials and browser profiles always, and Eileen's data when the path or the scope
 /// is unclear (otherwise the job's folders, which come before it in the order, are tried first).
-fn tier_three(at: &Parsed, scope: &PathScope, with_data: bool) -> Option<PathClass> {
+fn tier_three(
+    at: &Parsed,
+    scope: &PathScope,
+    form: PathForm,
+    with_data: bool,
+) -> Option<PathClass> {
     let forms = at.forms();
     let lists: [(&[String], PathClass); 3] = [
         (&scope.credentials, PathClass::Credential),
         (&scope.browser_profiles, PathClass::BrowserProfile),
-        (std::slice::from_ref(&scope.data_dir), PathClass::EileenData),
+        (scope.data(), PathClass::EileenData),
     ];
     let take = if with_data { 3 } else { 2 };
     lists
         .into_iter()
         .take(take)
         .find(|(folders, _)| {
-            folders.iter().map(|folder| Parsed::new(folder)).any(|folder| {
-                folder.malformed() || forms.iter().any(|form| form.within(&folder, Match::Broad))
+            folders.iter().map(|folder| Parsed::new(folder, form)).any(|folder| {
+                folder.malformed() || forms.iter().any(|at| at.within(&folder, Match::Broad))
             })
         })
         .map(|(_, class)| class)
@@ -135,9 +196,9 @@ fn tier_three(at: &Parsed, scope: &PathScope, with_data: bool) -> Option<PathCla
 
 /// The rest of the class order, for a clear final path that is no credential or browser
 /// profile.
-fn class_in(at: &Parsed, git_component: bool, scope: &PathScope) -> PathClass {
+fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm) -> PathClass {
     let matched = |folders: &[String], how: Match| {
-        folders.iter().any(|folder| at.within(&Parsed::new(folder), how))
+        folders.iter().any(|folder| at.within(&Parsed::new(folder, form), how))
     };
     let strict = |folders: &[String]| matched(folders, Match::Strict);
     let near = |folders: &[String]| !strict(folders) && matched(folders, Match::Broad);
@@ -152,8 +213,8 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope) -> PathClass {
     } else if near(snapshot) {
         PathClass::EileenData
     } else if job {
-        job_class(at, scope)
-    } else if matched(std::slice::from_ref(&scope.data_dir), Match::Broad) {
+        job_class(at, scope, form)
+    } else if matched(scope.data(), Match::Broad) {
         PathClass::EileenData
     } else if strict(&scope.toolchains) {
         PathClass::Toolchain
@@ -162,13 +223,23 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope) -> PathClass {
     }
 }
 
+/// The data folders of a scope that names none: one entry that is no path.
+const NO_DATA: &[String] = &[String::new()];
+
 impl PathScope {
-    /// The first entry that is not a drive or share path, or that holds a `.` or `..`
-    /// component. While there is one, `classify` answers `Unknown` for every path outside a
-    /// credential, browser-profile or data folder, and the class of the list for every path
-    /// when the entry is in one of those three.
+    /// Eileen's data folders. A scope that names none has an entry that is no path in their
+    /// place, so a forgotten folder is as strict as a broken one.
+    const fn data(&self) -> &[String] {
+        if self.data_dirs.is_empty() { NO_DATA } else { self.data_dirs.as_slice() }
+    }
+
+    /// The first entry that is not a full path of `form` (a drive or share path, or on Linux an
+    /// absolute one with no NUL and no U+FFFD), or that holds a `.` or `..` component; an empty
+    /// one when there is no data folder. While there is one, `classify` answers `Unknown` for
+    /// every path outside a credential, browser-profile or data folder, and the class of the
+    /// list for every path when the entry is in one of those three.
     #[must_use]
-    pub fn problem(&self) -> Option<&str> {
+    pub fn problem(&self, form: PathForm) -> Option<&str> {
         let lists = [
             &self.job_folders,
             &self.job_temp,
@@ -177,22 +248,18 @@ impl PathScope {
             &self.credentials,
             &self.browser_profiles,
         ];
-        let entries = lists
-            .into_iter()
-            .flatten()
-            .chain(&self.snapshot)
-            .chain(std::iter::once(&self.data_dir));
-        entries.map(String::as_str).find(|entry| Parsed::new(entry).malformed())
+        let entries = lists.into_iter().flatten().chain(&self.snapshot).chain(self.data());
+        entries.map(String::as_str).find(|entry| Parsed::new(entry, form).malformed())
     }
 }
 
 /// `JobFolder` or `JobTemp` for a path inside the job's folders: the folder that holds it most
 /// closely decides, so a temporary folder inside the worktree is `JobTemp`.
-fn job_class(at: &Parsed, scope: &PathScope) -> PathClass {
+fn job_class(at: &Parsed, scope: &PathScope, form: PathForm) -> PathClass {
     let depth = |folders: &[String]| {
         folders
             .iter()
-            .map(|folder| Parsed::new(folder))
+            .map(|folder| Parsed::new(folder, form))
             .filter(|folder| at.within(folder, Match::Strict))
             .map(|folder| folder.parts.len())
             .max()
@@ -204,7 +271,8 @@ fn job_class(at: &Parsed, scope: &PathScope) -> PathClass {
     }
 }
 
-/// Whether any component of `path` is `.git` by [`is_dotgit`].
+/// Whether any component of `path` is `.git` by [`is_dotgit`], split at both separators in
+/// either form (see the module doc).
 fn has_dotgit(path: &str) -> bool {
     path.split(['\\', '/']).any(is_dotgit)
 }
@@ -231,9 +299,10 @@ pub fn is_dotgit(component: &str) -> bool {
 /// How a path matches a folder (see the module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Match {
-    /// A drive path, its components equal ignoring ASCII case.
+    /// A drive path, its components equal ignoring ASCII case, or a Unix path, its components
+    /// equal exactly.
     Strict,
-    /// A drive or share path, its components equal by [`broad_key`].
+    /// A drive, share or Unix path, its components equal by [`broad_key`].
     Broad,
 }
 
@@ -246,6 +315,8 @@ enum Root {
     Share { host: String, share: String },
     /// A volume with no drive letter (`\\?\Volume{...}`).
     Volume,
+    /// `/`, the one root of Linux's form.
+    Unix,
     /// Anything else: a device, a pipe, a relative path.
     Other,
 }
@@ -257,10 +328,28 @@ struct Parsed {
     parts: Vec<String>,
     /// A component is `.` or `..`.
     dotted: bool,
+    /// A Linux path that can name another file than the one it was made from: it holds a NUL,
+    /// where the kernel stops reading, or U+FFFD, which a lossy conversion leaves for bytes
+    /// that are not UTF-8.
+    lossy: bool,
 }
 
 impl Parsed {
-    fn new(path: &str) -> Self {
+    fn new(path: &str, form: PathForm) -> Self {
+        match form {
+            PathForm::Windows => Self::windows(path),
+            PathForm::Linux => Self::linux(path),
+        }
+    }
+
+    /// `path` split at `/` alone, with the one root an absolute path has.
+    fn linux(path: &str) -> Self {
+        let root = if path.starts_with('/') { Root::Unix } else { Root::Other };
+        let lossy = path.contains(['\0', char::REPLACEMENT_CHARACTER]);
+        Self { lossy, ..Self::split(root, path, '/') }
+    }
+
+    fn windows(path: &str) -> Self {
         let path = path.replace('/', "\\");
         let bare =
             [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| path.strip_prefix(prefix));
@@ -272,15 +361,22 @@ impl Parsed {
             None if path.starts_with(r"\\") => split_share(path.get(2..).unwrap_or_default()),
             None => split_root(&path, false),
         };
-        let parts: Vec<String> =
-            rest.split('\\').filter(|part| !part.is_empty()).map(str::to_owned).collect();
-        let dotted = parts.iter().any(|part| is_dot(part));
-        Self { root, parts, dotted }
+        Self::split(root, rest, '\\')
     }
 
-    /// Not a full drive or share path, or holding a `.` or `..` component.
+    /// The components of `rest`, below `root`, an empty one left out.
+    fn split(root: Root, rest: &str, separator: char) -> Self {
+        let parts: Vec<String> =
+            rest.split(separator).filter(|part| !part.is_empty()).map(str::to_owned).collect();
+        let dotted = parts.iter().any(|part| is_dot(part));
+        Self { root, parts, dotted, lossy: false }
+    }
+
+    /// Not a full drive, share or Unix path, or holding a `.` or `..` component, or lossy.
     const fn malformed(&self) -> bool {
-        self.dotted || !matches!(self.root, Root::Drive(_) | Root::Share { .. })
+        self.dotted
+            || self.lossy
+            || !matches!(self.root, Root::Drive(_) | Root::Share { .. } | Root::Unix)
     }
 
     /// The path itself, or for a path with dot components the path with them applied and the
@@ -302,7 +398,7 @@ impl Parsed {
         let before = self.parts.iter().take_while(|part| !is_dot(part)).cloned().collect();
         [applied, before]
             .into_iter()
-            .map(|parts| Self { root: self.root.clone(), parts, dotted: false })
+            .map(|parts| Self { root: self.root.clone(), parts, dotted: false, lossy: self.lossy })
             .collect()
     }
 
@@ -310,6 +406,7 @@ impl Parsed {
     fn within(&self, folder: &Self, how: Match) -> bool {
         let roots = match (&self.root, &folder.root, how) {
             (Root::Drive(ours), Root::Drive(theirs), _) => ours == theirs,
+            (Root::Unix, Root::Unix, _) => true,
             (
                 Root::Share { host, share },
                 Root::Share { host: their_host, share: their_share },
@@ -321,6 +418,7 @@ impl Parsed {
             _ => false,
         };
         let same = |ours: &String, theirs: &String| match how {
+            Match::Strict if self.root == Root::Unix => ours == theirs,
             Match::Strict => ours.eq_ignore_ascii_case(theirs),
             Match::Broad => broad_key(ours) == broad_key(theirs),
         };
