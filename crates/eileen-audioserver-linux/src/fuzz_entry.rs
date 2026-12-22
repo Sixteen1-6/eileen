@@ -190,8 +190,9 @@ fn playback_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> 
 /// own facility exactly when it is an event whose first value says so, by its facility, the low
 /// four bits, and its type, the next two.
 fn server_change_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
+    let changed = |event: u32| event % 16 == 7 && event / 16 % 4 == 1;
     let due = command == packet::SUBSCRIBE_EVENT
-        && matches!(body.clone().value(), Ok(Value::U32(event)) if event % 16 == 7 && event / 16 % 4 == 1);
+        && matches!(body.clone().value(), Ok(Value::U32(event)) if changed(event));
     if defaults::server_changed(command, &mut body.clone()) == due {
         Ok(())
     } else {

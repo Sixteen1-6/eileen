@@ -30,8 +30,8 @@
 //!   its delete and waits at most 50 ms for the reply. A record stream takes its own channel's
 //!   audio alone; a playback stream fills nothing before it plays, then each request in whole
 //!   sample frames, a part of one carried to the next.
-//! - A defaults watch keeps the newest pair of names alone, whatever its reader does, and tells it
-//!   only of a name that changed.
+//! - A defaults watch keeps the newest pair of names alone, whatever its reader does, tells it only
+//!   of a name that changed, and ends when an answer it asks for takes 5 s.
 //! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
 //!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
 //!   [`tagstruct::MAX_PROPERTY`], each length checked against the bytes left first. The fuzz
