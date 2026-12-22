@@ -160,8 +160,9 @@ pub enum IpcError {
     /// an OS other than Windows and Linux, every call.
     #[error("this call is not built for this OS yet")]
     Unsupported,
-    /// The call was made outside a tokio runtime, which a pipe joins to be read and written.
-    #[error("a pipe needs a tokio runtime with I/O, and none is entered")]
+    /// The call was made outside a tokio runtime, which a pipe joins to be read and written, and
+    /// which on Linux runs [`adopt_orphans`]' reaper.
+    #[error("this call needs a tokio runtime with I/O, and none is entered")]
     NoRuntime,
     /// The name is empty, longer than [`MAX_PIPE_NAME`], or holds a character other than an
     /// ASCII letter, a digit, `-` or `_`, so it could name something other than one pipe. A
@@ -521,8 +522,9 @@ impl Peer {
 ///
 /// # Errors
 ///
-/// [`IpcError::Os`] on Linux outside a tokio runtime, and when the kernel refuses, which Linux
-/// since 3.4 does not.
+/// On Linux [`IpcError::NoRuntime`] outside a tokio runtime, before it sets anything, and
+/// [`IpcError::Os`] when `SIGCHLD` cannot be listened for or the kernel refuses the setting, which
+/// Linux since 3.4 does not.
 #[cfg_attr(
     not(target_os = "linux"),
     expect(

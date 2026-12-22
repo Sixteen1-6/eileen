@@ -216,10 +216,11 @@ fn every_status_reaches_its_waiter_while_orphans_are_reaped() {
 fn a_sweep_during_a_fork_leaves_its_child() {
     let (done, swept) = sync_channel(1);
     current_thread().block_on(async {
-        let mut command = crate::child::base_command(
-            &ChildSpec::new("test.sh", "/bin/sh").args(["-c", "exit 9"]),
+        // In a session of its own, as every supervised child is, or the sweep would skip it for
+        // that. It leads no group yet, so setsid(1) forks no other process.
+        let command = crate::child::base_command(
+            &ChildSpec::new("test.setsid", "/usr/bin/setsid").args(["/bin/sh", "-c", "exit 9"]),
         );
-        crate::ffi::own_session_killed_with_parent(&mut command, 0);
         let mut wrap = CommandWrap::from(tokio::process::Command::from(command));
         let fork = || {
             let child = wrap.spawn()?;

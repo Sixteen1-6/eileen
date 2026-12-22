@@ -49,9 +49,9 @@ pub(crate) const REST: Duration = Duration::from_millis(20);
 const LISTED_WITHIN: Duration = Duration::from_secs(1);
 
 /// Starts reaping what this process adopts, on a task of the current runtime, which must have
-/// I/O and time, until that runtime ends. An error outside a runtime, where tokio would panic.
+/// I/O and time, until that runtime ends. Outside a runtime tokio panics, so the caller checks.
+/// An error where the OS will not deliver `SIGCHLD`.
 pub(crate) fn start() -> io::Result<()> {
-    let _here = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
     let exits = signal(SignalKind::child())?;
     let _runs_on = eileen_rt::task::spawn("supervisor.orphans", sweep_at(exits, TICK, sweep));
     Ok(())

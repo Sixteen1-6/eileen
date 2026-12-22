@@ -82,6 +82,11 @@ fn os(call: &'static str) -> impl Fn(Errno) -> IpcError {
 /// outside a tokio runtime, where tokio would panic as it joins the socket to the runtime.
 fn ready(name: &str) -> Result<(), IpcError> {
     pipe_path(name)?;
+    in_runtime()
+}
+
+/// [`IpcError::NoRuntime`] outside a tokio runtime.
+fn in_runtime() -> Result<(), IpcError> {
     tokio::runtime::Handle::try_current().map(drop).map_err(|_none| IpcError::NoRuntime)
 }
 

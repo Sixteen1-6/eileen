@@ -54,8 +54,8 @@ use std::sync::Arc;
 use rustix::process::{Pid, child_subreaper, set_child_subreaper};
 
 use super::callers::Peer;
-use super::os;
 use super::stat::Stat;
+use super::{in_runtime, os};
 use crate::ipc::{IpcError, Leader};
 
 /// The most processes a chain is followed through, far above any real one: a longer one is
@@ -125,8 +125,8 @@ enum Place {
 /// Has this process adopt what its descendants orphan, from now on, and reap it on a task of the
 /// current runtime (`crate::linux::orphans`), which listens before the first orphan can come.
 pub(in crate::ipc) fn adopt_orphans() -> Result<(), IpcError> {
-    let listening = crate::linux::orphans::start();
-    listening.map_err(|source| IpcError::Os { call: "sigaction", source })?;
+    in_runtime()?;
+    crate::linux::orphans::start().map_err(|source| IpcError::Os { call: "sigaction", source })?;
     // Any id sets it: the kernel keeps only that it is set.
     set_child_subreaper(Some(Pid::INIT)).map_err(os("prctl"))
 }
