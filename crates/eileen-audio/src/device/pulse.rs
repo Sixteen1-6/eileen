@@ -369,8 +369,8 @@ mod tests {
         assert_eq!(played, [(CORK_RECORD, uncork.clone())], "the loopback starts");
 
         let silence: RenderCallback = Box::new(|out, _| out.fill(0.0));
-        let [opened, played] = asked(|socket| Speakers(Some(socket)), silence, 1);
-        assert_eq!(commands(&opened), [CREATE_PLAYBACK], "the speakers");
+        let [opened, played] = asked(|socket| Speakers(Some(socket)), silence, 2);
+        assert_eq!(commands(&opened), [SERVER_INFO, CREATE_PLAYBACK], "the speakers");
         assert_eq!(from_the_name(&opened, 2)[0], b'N', "no name: whatever sink is the default");
         assert_eq!(played, [(CORK_PLAYBACK, uncork)], "the speakers start");
     }

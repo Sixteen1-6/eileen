@@ -39,6 +39,16 @@
 //! until it does, a host can take its speakers' report as its loopback's too. With no microphone,
 //! the monitor can be the default source, and then the loopback does move, onto the new sink's
 //! monitor or a microphone just plugged in, and reports it.
+//!
+//! # The speakers
+//!
+//! The speakers are the default sink. A server with no output device still has one, a placeholder
+//! that takes audio as a device does and plays it into nothing (`auto_null`), so a reply would pass
+//! for played there. So the speakers' open looks the default sink up first, and the placeholder is
+//! `NotFound` ([`default_speakers`]), as it is for the loopback. A stream whose device goes, with
+//! no other left, moves there and reports [`Lost::Changed`]: the host's next open answers
+//! `NotFound`. A default that becomes the placeholder between the lookup and the stream's creation,
+//! one after the other, is not seen.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,7 +60,7 @@ use eileen_audioserver_linux::{
 };
 use eileen_platform::{Deadline, PlatformError};
 
-use crate::endpoints::{Budget, default_microphone, default_monitor};
+use crate::endpoints::{Budget, default_microphone, default_monitor, default_speakers};
 
 /// Why a host is to open its stream again: `eileen-audio`'s reasons, but for the quiet device,
 /// which it tells by itself.
@@ -195,8 +205,10 @@ impl RenderStream {
     /// Their channels, interleaved: left, then right.
     pub const CHANNELS: u16 = 2;
 
-    /// Opens the default speakers, corked, on this session's audio server, within `deadline`.
-    /// `fill` sets every sample of each buffer it is handed, and is handed none before the start.
+    /// Opens the default speakers, corked, on this session's audio server, within `deadline` for
+    /// their lookup and their open together. A server with no output device answers
+    /// [`PlatformError::NotFound`], though it still has a default sink. `fill` sets every sample of
+    /// each buffer it is handed, and is handed none before the start.
     pub fn speakers(
         deadline: Deadline,
         fill: impl FnMut(&mut [f32]) + Send + 'static,
@@ -213,8 +225,14 @@ impl RenderStream {
         fill: impl FnMut(&mut [f32]) + Send + 'static,
         on_lost: impl FnMut(Lost) + Send + 'static,
     ) -> Result<Self, PlatformError> {
+        let budget = Budget::start(deadline);
+        let server = AudioServer::connect_to(socket, budget.left())?;
+        // Looked up for the check alone: a stream that names no sink follows the default.
+        let _speakers = default_speakers(&server, &budget)?;
+        // Its one use: the stream has a connection of its own.
+        drop(server);
         let spec = PlaybackSpec::SPEAKERS;
-        Ok(Self(PlaybackStream::open_at(socket, spec, deadline, fill, telling(on_lost))?))
+        Ok(Self(PlaybackStream::open_at(socket, spec, budget.left(), fill, telling(on_lost))?))
     }
 
     /// Starts the stream within `deadline`: `fill` is asked for the first buffers, then for each

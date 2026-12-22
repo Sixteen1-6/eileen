@@ -1242,6 +1242,7 @@ dependencies = [
 name = "eileen-shell-linux"
 version = "0.0.0"
 dependencies = [
+ "eileen-audio",
  "eileen-contracts",
  "eileen-core",
  "eileen-dbus-linux",

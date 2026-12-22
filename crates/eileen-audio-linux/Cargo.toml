@@ -23,8 +23,8 @@ eileen-audioserver-linux.workspace = true
 eileen-contracts.workspace = true
 eileen-dbus-linux.workspace = true
 eileen-platform.workspace = true
-# The clock a default endpoint's call and a loopback's open measure their deadline by, in real
-# time; the live test's thread, which reads the scheduling of a thread that has ended.
+# The clock a default endpoint's call and a stream's open measure their deadline by, in real time;
+# the live test's thread, which reads the scheduling of a thread that has ended.
 eileen-stdx.workspace = true
 # The thread's kernel id (gettid, the thread feature), its nice level and the process's
 # RLIMIT_RTTIME (getpriority, getrlimit and setrlimit, the process feature), which RealtimeKit
