@@ -487,6 +487,48 @@ fn a_thread_already_real_time_registers_unchanged_and_its_ticket_reverts_nothing
 }
 
 #[test]
+fn a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    let _fakes = Fakes::serve(&bus, fake);
+    let other = OtherThread::start();
+    let named = ThreadId::of_this_process(other.id).unwrap();
+    // The thread named alone is real-time, not the calling one.
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).reading_scheduling_with(move |thread| {
+        if thread == named { fifo(thread) } else { Ok(Scheduling::Other) }
+    });
+    let ticket = endpoints.register_thread(named).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit unchanged", "the policy of the thread named");
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "no call, a limit's read included");
+    drop(ticket);
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no revert");
+}
+
+#[test]
+fn a_real_time_thread_registers_another_that_is_not() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let other = OtherThread::start();
+    let (this, policy) = (ThreadId::current(), fake.clone());
+    // The calling thread alone is real-time; the fake says how any other runs.
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake)
+        .reading_scheduling_with(move |thread| {
+            if thread == this { fifo(thread) } else { policy.scheduling(thread) }
+        });
+    let ticket = register(&endpoints, other.id).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit real-time", "whatever the calling thread has");
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(other.id, 10)), "the thread named, at 10");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(other.id, other.nice)),
+        "back to the nice level it had"
+    );
+}
+
+#[test]
 fn a_thread_already_real_time_registers_with_no_system_bus() {
     let bus = PrivateBus::start();
     let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).reading_scheduling_with(fifo);
