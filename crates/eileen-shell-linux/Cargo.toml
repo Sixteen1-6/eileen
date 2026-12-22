@@ -33,6 +33,10 @@ tracing.workspace = true
 zbus = { workspace = true, features = ["proxy", "service"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# `WavClip`, which writes the recording the real `eileen run` hears in slice S1's stub
+# conversation and reads the capture of what it says (tests/common/conversation.rs), in
+# `run_stop::e2e` and `linux_session::conversation`.
+eileen-audio.workspace = true
 # The core the shell component's mutes reach in tests/it/core_mute.rs, with the stand-in ports of
 # tests/common/core_ports.rs, and the core of `eileen run` in tests/common/eileen_run.rs.
 eileen-core.workspace = true

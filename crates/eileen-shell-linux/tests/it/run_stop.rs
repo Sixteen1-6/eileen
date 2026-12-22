@@ -3,6 +3,12 @@
 //! the desktop lane's `linux_session::run` without a logind session, its sockets in a runtime
 //! folder of the test's own. `tests/common/eileen_run.rs` says how the helper runs and what the
 //! test checks.
+//!
+//! `e2e` runs the real `eileen` binary with slice S1's stubs the same way, in a runtime folder of
+//! its own and with the private bus's address for the Linux shell #457 adds: the desktop lane's
+//! `linux_session::conversation` without a logind session. `tests/common/conversation.rs` says
+//! what it runs and checks. It is an `e2e` module, which nextest runs one at a time with a longer
+//! slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s.
 
 use std::fs;
 
@@ -10,6 +16,8 @@ use eileen_dbus_linux::testing::PrivateBus;
 
 use crate::core_ports;
 
+#[path = "../common/conversation.rs"]
+mod conversation;
 #[path = "../common/eileen_run.rs"]
 mod eileen_run;
 
@@ -35,4 +43,36 @@ async fn eileen_run_with_the_linux_shell_stops_at_sigint_and_leaves_nothing() {
 #[test]
 fn helper() {
     eileen_run::helper(core_ports::ports);
+}
+
+mod e2e {
+    use std::ffi::OsStr;
+
+    use eileen_dbus_linux::testing::PrivateBus;
+
+    use super::conversation::{Folder, Sockets, programs};
+
+    #[tokio::test]
+    async fn eileen_with_stubs_answers_and_stops_at_sigint_leaving_no_socket_or_speech_process() {
+        let Some(programs) = programs() else { return };
+        let bus = PrivateBus::start();
+        let folder = Folder::new("it", &programs);
+        let runtime_dir = folder.file("run");
+        let mut sockets = Sockets::before(&runtime_dir);
+        let envs = [
+            ("XDG_RUNTIME_DIR", runtime_dir.as_os_str()),
+            ("DBUS_SESSION_BUS_ADDRESS", OsStr::new(bus.address())),
+        ];
+        let mut run = folder.starts(&envs);
+        run.answers().await.unwrap();
+        // The runtime folder is the test's own, so the owner's pipe there is this run's.
+        sockets.found(true);
+        let speech = run.speech();
+        run.stops().await;
+        sockets.none_left();
+        for process in speech {
+            process.is_gone();
+        }
+        folder.spoke();
+    }
 }
