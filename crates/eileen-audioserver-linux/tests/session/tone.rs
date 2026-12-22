@@ -1,7 +1,8 @@
 //! The tone the session tests play and how they know it again: its level and its phase in each
 //! window of a tenth of a second. The level alone would not show lost audio, since what is left
 //! joins up; the phase does, as the tone has no whole number of cycles in a buffer. The test here
-//! runs on made samples, with no server, in every lane.
+//! runs on made samples, with no server, in every lane. `eileen-audio-linux`'s session tests include
+//! this file too.
 
 /// The tone, 1010 Hz: 101 cycles in a window, so it falls in the middle of the window's Goertzel
 /// bin, but 10.1 in a record buffer of 10 ms, so one to nine lost buffers each move its phase by a
@@ -13,6 +14,8 @@ const STEPS: u16 = 4800;
 const STEP: u16 = 101;
 /// The tone's peak on the left and on the right, one twice the other, so that a swap would show.
 pub(crate) const PEAKS: [f32; 2] = [0.25, 0.125];
+/// Its peak in mono, which is the mean of the two channels.
+pub(crate) const MONO_PEAK: f64 = 0.1875;
 
 const WINDOWS_PER_SECOND: u32 = 10;
 /// How far from the tone's peak a window's may be, as a part of it. A window with 1 ms of silence

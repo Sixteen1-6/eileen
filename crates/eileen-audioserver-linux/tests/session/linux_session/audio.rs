@@ -11,14 +11,9 @@ use eileen_audioserver_linux::{
     RecordStream, STOP_WITHIN, Trouble,
 };
 
-use super::{DEADLINE, DefaultBack, MIC_FEED, NullSink, SPEAKERS, Session, WAIT, measured, now};
-use crate::tone::{Heard, PEAKS, Tone, steady};
-
-/// How many windows in a row have to hold the tone at its level, each going on where the one before
-/// ended: half a second with no gap. A gap starts the count again.
-const STEADY: usize = 5;
-/// The least a sample is that counts as sound, a hundredth of the quieter peak.
-const AUDIBLE: f32 = 0.001_25;
+use crate::lane::{DEADLINE, DefaultsBack, Device, Ear, FirstFill, MIC_FEED, NullSink, SPEAKERS};
+use crate::lane::{Session, WAIT, measured, now, voice};
+use crate::tone::{MONO_PEAK, PEAKS};
 
 /// The microphone as the speech pipe takes it: the default source, at 16 kHz mono.
 const MICROPHONE: RecordSpec =
@@ -26,8 +21,7 @@ const MICROPHONE: RecordSpec =
 
 /// The echo reference: the monitor of `sink`, as the server names it, at 48 kHz stereo.
 fn monitor_of(session: &Session, sink: &str) -> RecordSpec {
-    let source = session.server.sink_by_name(sink, DEADLINE).unwrap().monitor_source_name;
-    assert!(source.is_some(), "{sink} has a monitor");
+    let source = Some(session.monitor_of(sink));
     RecordSpec { source, rate: Rate::Hz48000, channels: Channels::Stereo }
 }
 
@@ -60,105 +54,48 @@ fn moved(troubles: &Troubles, asked: Duration) -> (Duration, Vec<Trouble>) {
     }
 }
 
-/// A record stream that has started, and what it records.
-struct Ear {
+/// A record stream that has started, what it records, and what its trouble callback heard.
+struct Recording {
     stream: RecordStream,
-    audio: Receiver<(Duration, Vec<f32>)>,
+    ear: Ear,
     troubles: Troubles,
-    channels: usize,
-    rate: u32,
-    /// What came after the last window's end.
-    held: Vec<f32>,
-    /// When the first buffer with sound in it came.
-    sound_at: Option<Duration>,
 }
 
-impl Ear {
+impl Recording {
     fn open(spec: RecordSpec) -> Self {
         let channels = if spec.channels == Channels::Mono { 1 } else { 2 };
         let rate = if spec.rate == Rate::Hz16000 { 16_000 } else { 48_000 };
-        // Forty seconds of buffers of 10 ms, more than a test leaves waiting.
-        let (heard, audio) = sync_channel(4096);
-        let on_audio = move |samples: &[f32]| {
-            let _ignored = heard.try_send((now(), samples.to_vec()));
-        };
+        let (on_audio, ear) = Ear::listening(channels, rate);
         let (on_trouble, troubles) = troubles();
         let stream = RecordStream::open(spec, DEADLINE, on_audio, on_trouble).unwrap();
         stream.start(DEADLINE).unwrap();
-        Self { stream, audio, troubles, channels, rate, held: Vec::new(), sound_at: None }
-    }
-
-    /// The tone on each channel in the next window.
-    fn window(&mut self) -> Vec<Heard> {
-        let samples = Heard::frames(self.rate) * self.channels;
-        while self.held.len() < samples {
-            let (at, came) = self.audio.recv_timeout(WAIT).expect("the stream's audio");
-            if came.iter().any(|sample| sample.abs() > AUDIBLE) {
-                self.sound_at.get_or_insert(at);
-            }
-            self.held.extend(came);
-        }
-        let rest = self.held.split_off(samples);
-        let window = std::mem::replace(&mut self.held, rest);
-        Heard::each(&window, self.channels, self.rate)
-    }
-
-    /// Listens for a window and expects no sound in it, nor before it.
-    fn hears_nothing(&mut self) {
-        let window = self.window();
-        assert_eq!(self.sound_at, None, "nothing plays yet, but the tone is {window:?}");
-    }
-
-    /// Listens until [`STEADY`] windows in a row hold the tone at `peaks`, one for each channel, with
-    /// no gap. Panics with what every window held when they do not come in time.
-    fn hears_the_tone(&mut self, peaks: &[f64]) {
-        let until = now() + WAIT;
-        let mut heard = Vec::new();
-        while steady(&heard, peaks) < STEADY {
-            assert!(now() < until, "no steady tone at {peaks:?} but {heard:.4?}");
-            heard.push(self.window());
-        }
-        println!("steady after {} windows: {heard:.4?}", heard.len());
+        Self { stream, ear, troubles }
     }
 
     /// Forgets what came so far, so that the next window begins after this call.
     fn starts_afresh(&mut self) {
-        self.held.clear();
-        self.sound_at = None;
-        while self.audio.try_recv().is_ok() {}
+        self.ear.held.clear();
+        self.ear.sound_at = None;
+        while self.ear.audio.try_recv().is_ok() {}
     }
 }
 
 /// A playback stream that plays the tone.
 struct Voice {
     _stream: PlaybackStream,
-    /// When the first fill was asked for, and its samples.
-    first_fill: Receiver<(Duration, usize)>,
+    first_fill: Receiver<FirstFill>,
     troubles: Troubles,
 }
 
 impl Voice {
     /// Plays the tone on `sink`, or on the default one, as Eileen speaks.
     fn play(sink: Option<&str>) -> Self {
-        let (fills, first_fill) = sync_channel(1);
-        let mut tone = Tone::default();
-        let fill = move |samples: &mut [f32]| {
-            // The channel has one place, so it keeps the first fill alone.
-            let _ignored = fills.try_send((now(), samples.len()));
-            tone.fill(samples);
-        };
+        let (fill, first_fill) = voice();
         let (on_trouble, troubles) = troubles();
         let spec = PlaybackSpec { sink: sink.map(str::to_owned), ..PlaybackSpec::SPEAKERS };
         let stream = PlaybackStream::open(spec, DEADLINE, fill, on_trouble).unwrap();
         stream.play(DEADLINE).unwrap();
         Self { _stream: stream, first_fill, troubles }
-    }
-
-    /// How long after the first fill `ear` had its first sound, in ms, and the fill's frames.
-    fn reached(&self, ear: &Ear) -> (f64, usize) {
-        let (filled_at, samples) = self.first_fill.try_recv().unwrap();
-        let took = ear.sound_at.unwrap().saturating_sub(filled_at);
-        (took.as_secs_f64() * 1000.0, samples / 2)
     }
 }
 
@@ -185,49 +122,50 @@ fn the_server_lets_the_client_in_with_a_cookie_of_zeros() {
 #[test]
 fn a_tone_on_the_default_sink_comes_out_of_its_monitor() {
     let Some(session) = Session::find() else { return };
-    let mut ear = Ear::open(monitor_of(&session, SPEAKERS));
-    ear.hears_nothing();
+    let mut monitor = Recording::open(monitor_of(&session, SPEAKERS));
+    monitor.ear.hears_nothing();
     let voice = Voice::play(None);
-    ear.hears_the_tone(&PEAKS.map(f64::from));
-    let (took, frames) = voice.reached(&ear);
+    monitor.ear.hears_the_tone(&PEAKS.map(f64::from));
+    let filled = voice.first_fill.try_recv().unwrap();
     measured(&format!(
-        "A tone on the default sink came out of its monitor {took:.1} ms after the first fill, \
-         of {frames} frames."
+        "A tone on the default sink came out of its monitor {:.1} ms after the first fill, of {} \
+         frames.",
+        monitor.ear.heard_after(&filled),
+        filled.frames,
     ));
 }
 
 #[test]
 fn a_tone_into_the_microphone_feed_comes_in_on_the_default_source() {
     let Some(_session) = Session::find() else { return };
-    let mut ear = Ear::open(MICROPHONE);
-    ear.hears_nothing();
+    let mut microphone = Recording::open(MICROPHONE);
+    microphone.ear.hears_nothing();
     let voice = Voice::play(Some(MIC_FEED));
-    // Mono is the mean of the two channels.
-    let [left, right] = PEAKS.map(f64::from);
-    ear.hears_the_tone(&[f64::midpoint(left, right)]);
-    let (took, _frames) = voice.reached(&ear);
+    microphone.ear.hears_the_tone(&[MONO_PEAK]);
+    let filled = voice.first_fill.try_recv().unwrap();
     measured(&format!(
-        "A tone into the microphone feed came in on the default source, at 16 kHz mono, \
-         {took:.1} ms after the first fill."
+        "A tone into the microphone feed came in on the default source, at 16 kHz mono, {:.1} ms \
+         after the first fill.",
+        microphone.ear.heard_after(&filled),
     ));
 }
 
 #[test]
 fn a_dropped_record_stream_is_gone_from_the_server() {
     let Some(session) = Session::find() else { return };
-    let others = session.source_outputs();
+    let others = session.streams("source-outputs");
     let mut quickest = Duration::MAX;
     for _ in 0..5 {
-        let mut ear = Ear::open(MICROPHONE);
-        ear.hears_nothing();
-        let mut ours = session.source_outputs();
+        let mut microphone = Recording::open(MICROPHONE);
+        microphone.ear.hears_nothing();
+        let mut ours = session.streams("source-outputs");
         ours.retain(|index| !others.contains(index));
         assert_eq!(ours.len(), 1, "the open stream, beside the {others:?} there were: {ours:?}");
         let start = now();
-        drop(ear.stream);
+        drop(microphone.stream);
         quickest = quickest.min(now().saturating_sub(start));
         // Asked once, with no second try: the drop has returned.
-        let left = session.source_outputs();
+        let left = session.streams("source-outputs");
         assert!(!left.contains(&ours[0]), "{ours:?} records on after its drop: {left:?}");
     }
     // This does not show that the server took the delete: a refused one, or a thread that ended
@@ -251,13 +189,13 @@ fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
     let Some(session) = Session::find() else { return };
     let peaks = PEAKS.map(f64::from);
     let second = NullSink::load(&session, "eileen-second-sink");
-    let mut reference = Ear::open(monitor_of(&session, SPEAKERS));
+    let mut reference = Recording::open(monitor_of(&session, SPEAKERS));
     let voice = Voice::play(None);
-    reference.hears_the_tone(&peaks);
+    reference.ear.hears_the_tone(&peaks);
 
-    let _back = DefaultBack(&session);
+    let _back = DefaultsBack(&session);
     let asked = now();
-    session.set_default_sink(second.name).unwrap();
+    session.set_default(Device::Sink, second.name).unwrap();
     let (voice_at, voice_heard) = moved(&voice.troubles, asked);
     let (reference_at, reference_heard) = moved(&reference.troubles, asked);
     measured(&format!(
@@ -269,7 +207,7 @@ fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
     ));
 
     // The tone comes out of the new default sink, and the reference records it there.
-    Ear::open(monitor_of(&session, second.name)).hears_the_tone(&peaks);
+    Recording::open(monitor_of(&session, second.name)).ear.hears_the_tone(&peaks);
     reference.starts_afresh();
-    reference.hears_the_tone(&peaks);
+    reference.ear.hears_the_tone(&peaks);
 }
