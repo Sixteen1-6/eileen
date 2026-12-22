@@ -38,17 +38,17 @@ const NO_GLOBS: &str = "__NOGLOBS__";
 
 /// One glob of a `globs2` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Glob {
+pub(crate) struct Glob {
     weight: u32,
     mime: String,
     pattern: String,
-    case_sensitive: bool,
+    pub(crate) case_sensitive: bool,
 }
 
 impl Glob {
     /// Whether the glob, read as the specification reads it (without ASCII case unless `cs`),
     /// matches every name that ends in `extension`.
-    fn decides(&self, extension: &str) -> bool {
+    pub(crate) fn decides(&self, extension: &str) -> bool {
         if !self.pattern.starts_with('*') {
             return false;
         }
@@ -67,7 +67,7 @@ impl Glob {
     /// The text after the `*` of a glob `xdgmime` reads as simple, a `*` and then text with no
     /// `\`, `[`, `?` or `*`; `None` for any other glob. `*` alone is simple, with no text, and its
     /// suffix tree never finds it.
-    fn suffix(&self) -> Option<&str> {
+    pub(crate) fn suffix(&self) -> Option<&str> {
         let rest = self.pattern.strip_prefix('*')?;
         (!rest.contains(['\\', '[', '?', '*'])).then_some(rest)
     }
@@ -75,7 +75,7 @@ impl Glob {
 
 /// What one `globs2` line says.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Line {
+pub(crate) enum Line {
     Glob(Glob),
     /// `__NOGLOBS__`: the type's globs in less important folders are deleted.
     DeleteAll(String),
@@ -84,7 +84,7 @@ enum Line {
 /// One `globs2` line (`weight:type:pattern[:flags[:...]]`); `None` for a comment, a blank line
 /// or a malformed one. Flags are comma-separated, and `cs` the one known; further fields are
 /// ignored, as the specification asks.
-fn line(text: &str) -> Option<Line> {
+pub(crate) fn line(text: &str) -> Option<Line> {
     if text.starts_with('#') {
         return None;
     }
@@ -101,7 +101,7 @@ fn line(text: &str) -> Option<Line> {
 }
 
 /// Whether `text` has a MIME type's form, `media/subtype`, in the characters RFC 6838 allows.
-fn is_mime_type(text: &str) -> bool {
+pub(crate) fn is_mime_type(text: &str) -> bool {
     let name = |part: &str| {
         !part.is_empty()
             && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
@@ -111,7 +111,7 @@ fn is_mime_type(text: &str) -> bool {
 
 /// The database as the folders' files give it.
 #[derive(Debug, Default)]
-pub(super) struct Database {
+pub(crate) struct Database {
     globs: Vec<Glob>,
     /// Globs a more important folder's `__NOGLOBS__` deleted, which `GLib` still reads.
     deleted: Vec<Glob>,
@@ -128,7 +128,7 @@ pub(super) struct Database {
 impl Database {
     /// Adds one folder's `globs2`, `aliases` and `subclasses` files, any of them missing. The
     /// folders are added most important first.
-    pub(super) fn add(
+    pub(crate) fn add(
         &mut self,
         globs2: Option<&str>,
         aliases: Option<&str>,
@@ -167,7 +167,7 @@ impl Database {
     /// The types a file whose name ends in `extension` may have by its name, sorted: those the
     /// specification's reading leaves and those `GLib`'s leaves, `None` for a reading no glob
     /// matches (the module's Traps).
-    pub(super) fn types_of(&self, extension: &str) -> Vec<Option<String>> {
+    pub(crate) fn types_of(&self, extension: &str) -> Vec<Option<String>> {
         let specification = specification(&self.globs, extension);
         let all: Vec<&Glob> = self.globs.iter().chain(&self.deleted).collect();
         let glib = glib(&all, extension);
@@ -182,14 +182,14 @@ impl Database {
     }
 
     /// The canonical type of `mime`, which may be an alias.
-    pub(super) fn canonical<'d>(&'d self, mime: &'d str) -> &'d str {
+    pub(crate) fn canonical<'d>(&'d self, mime: &'d str) -> &'d str {
         self.aliases.get(mime).map_or(mime, String::as_str)
     }
 
     /// `mime` and every type it is a subclass of, most specific first, each once: its parents,
     /// then theirs, as `GLib` orders them. Only the `subclasses` files' parents count, as for
     /// `GLib`: not the specification's implicit `text/plain` and `application/octet-stream`.
-    pub(super) fn lineage(&self, mime: &str) -> Vec<String> {
+    pub(crate) fn lineage(&self, mime: &str) -> Vec<String> {
         let first = self.canonical(mime);
         let (mut lineage, mut seen) = (vec![first.to_owned()], BTreeSet::from([first]));
         let mut at = 0;
