@@ -1567,15 +1567,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   view displays nothing, is not hidden text. An app that does not serve `GetStringAtOffset` (Qt 6.4,
   Ubuntu 24.04's, answers `UnknownObject`), or that displays a mask character GTK would not choose
   itself, is still known by its role alone. A password row whose user shows its text displays what
-  it holds, so on GTK 4.14 it reads as any other text field. The same method answered
-  an empty text whenever Firefox or a Qt text editor held fewer characters than asked for, since
-  both give nothing for a range that ends past their text: it now asks for no more than
-  `CharacterCount`, and once more when the text shrank in between. Nothing in the product calls it
-  yet. The draft #112 does (`set_value`'s read back); #94's `Atspi::selection` and `is_password`
-  still go by the role alone, and take `Atspi::hides_text` next. The tests are `eileen-desktop-linux::it::text`, on the fake; what
-  the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and Firefox's
-  `accessible/atk`), not from a live desktop. The fake app now waits for its object server to
-  listen, since zbus drops a call that comes before, and its caller then waits for good.
+  it holds, so on GTK 4.14 it reads as any other text field. The same method answered an empty text
+  whenever Firefox or a Qt text editor held fewer characters than asked for, since both give nothing
+  for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
+  more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
+  (`set_value`'s read back); #94's `Atspi::selection` and `is_password` still go by the role
+  alone, and take `Atspi::hides_text` next. The tests are `eileen-desktop-linux::it::text`, on the
+  fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
+  Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
+  to listen, since zbus drops a call that comes before, and its caller then waits for good.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or

@@ -249,8 +249,8 @@ impl Atspi {
     ///
     /// - one of [`MASKS`] where it holds another character. The second character tells when the
     ///   first does not: GTK can display it, or an input method's own before it;
-    /// - one of them first where it holds the same, and nothing else on that line, as a password can
-    ///   start with its mask. A visible text made only of one mask character counts as hidden too;
+    /// - one of them first where it holds the same, and nothing else on that line, as a password
+    ///   can start with its mask. A visible text made only of one mask character counts too;
     /// - nothing for the first character, unless that ends a paragraph: GTK's text view displays
     ///   nothing for a blank first line.
     ///
@@ -263,8 +263,8 @@ impl Atspi {
     /// - that displays a character of its app's own choice, or spaces, as GTK does for an
     ///   `invisible-char` of 0;
     /// - that displays a character just typed (GTK does only when `gtk-entry-password-hint-timeout`
-    ///   is set, 0 by default) or some that an input method composes, and whose first two do not
-    ///   tell: it holds one character, or its mask among its first two, or two or more are composed.
+    ///   is set, 0 by default) or what an input method composes, when its first two characters do
+    ///   not tell: it holds one character, or its mask among the first two, or several are composed.
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,
