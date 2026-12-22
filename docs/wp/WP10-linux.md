@@ -1194,7 +1194,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   include). On the private bus with a runtime folder of the test's own
   (`eileen-shell-linux::it::run_stop::eileen_run_with_the_linux_shell_stops_at_sigint_and_leaves_nothing`),
   and in the desktop lane's logind session with no `XDG_RUNTIME_DIR`, so that the sockets are in
-  `/run/user/<uid>`
+  `/run/user/<euid>`
   (`eileen-shell-linux::session::linux_session::run::eileen_run_serves_from_run_user_with_the_linux_shell_and_stops_at_sigint`):
   the run serves both dispatcher pipes (each closes a connection that sends no hello, once the
   run listens for SIGINT), the shell's thread connects to the session bus, and at
@@ -1334,6 +1334,230 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
   `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
   acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
+- `wp10/record-cites-w27` (docs): the cites into BUILD.md that later amendments moved by 35 to
+  62 lines point at what their sentences say again, in points 29, 30 and 44 of Findings for
+  other packages and in the device rule's and the path classes' proposed records, and beside
+  each changed number stand its section and, in the sentences, a few of its words, so a reader
+  finds the line after the next amendment moves it too. `locate_env` is cited at its own lines in
+  `harness.rs`; the comparison with Windows and Still open name point 35 alone for unmute; the
+  four places that spell #624's fallback say `/run/user/<euid>`, as the `ipc` module's doc does;
+  and `wp10/recent-xbel-fuzz`'s line says it supersedes the owner's `wp10/fuzz-recent-xbel`,
+  two of whose seeds are a follow-up for the corpus. Acceptance 3's Passes names #729's three
+  `eileen-cli::it::run::e2e` tests, which hold the slice's fast path and one brain answer on
+  stand-ins in `logic-linux`. It advances none of BUILD.md 6.12's acceptance items; acceptance 3's
+  record gains what passes of the slice on stand-ins.
+- `wp10/record-after-s1-ci` (docs): what the owner's #726 and #729 and WP13's start on macOS (#737,
+  #756 and the open #733) change for Linux. LINUX.md section 7's outline of S1-L says what of the
+  slice runs on Linux: #729's conversation over a recording, a capture file, scripted words and
+  `eileen-stub-harness` passes in `logic-linux` (`eileen-cli::it::run::e2e`, three tests, in
+  `main`'s run 50933918287 at 9fad1925), with no shell, sound devices or speech models, and no test
+  of `eileen run` holds a barge-in or a Claude job on any OS. Findings for other packages gains
+  points 45 (`eileen-speech setup` finds no data folder off Windows, with a fix and a unit test for
+  WP4, for #649's refresh, both tried on `main` and taken out), 46 (one `TZif` parser for every Unix
+  from a neutral crate, answering WP13's record, by an amendment of section 3.1), 47 (what of
+  Linux's path form carries to macOS, for WP13's own form) and 48 (reading the zone again while
+  Eileen runs, with Linux's signal, timedated's `Timezone` property, for the section 3.3.3 input
+  every OS needs). It builds nothing and advances none of BUILD.md 6.12's acceptance items; it
+  records how far acceptance 3's slice runs on Linux.
+- `wp10/s1-conversation-session` (feature): slice S1's stub conversation with the real `eileen`,
+  `eileen-speech` and `eileen-stub-harness`, on the inputs of the owner's #729 (`eileen-cli`'s
+  `run::e2e`: a 16 kHz recording, two heard lines and
+  `tests/harness-scripts/brain-two-turns.ndjson` for `claude`), from this crate's tests
+  (`tests/common/conversation.rs`, which both test binaries include): in `logic-linux` with a
+  runtime folder of the test's own and the private bus
+  (`eileen-shell-linux::it::run_stop::e2e::eileen_with_stubs_answers_and_stops_at_sigint_leaving_no_socket_or_speech_process`),
+  and in the desktop lane's logind session with the session's bus and no `XDG_RUNTIME_DIR`, so
+  that the core, the speech process and the brain's stub meet in `/run/user/<euid>`, where
+  `wp10/session-run-start-stop`'s `linux_session::run` serves the test's own copy of the wiring
+  (`eileen-shell-linux::session::linux_session::conversation::eileen_answers_the_time_and_the_brain_in_the_session_from_run_user`).
+  The programs come from the test binary's target folder, hard-linked into a folder of the
+  test's own outside any `.claude` folder: put under one, the same run fails as #729's does in a
+  worktree under `.claude/worktrees/`, the brain's answer "Sorry, I could not get an answer to
+  that.", since #295's model probe refuses a `claude` there. Each run prints #729's four console
+  lines in order, the time answered by the core and the script's first line by the brain, and at
+  SIGINT exits 0 with nothing on stderr, leaving none of its pipes' sockets and lock files (the
+  entries new in the runtime folder's `eileen` folder since the start that are the
+  `sessions_pipe` and `speech::pipe_name` of the session its `eileen-speech` child's `--pipe`
+  names, or `OWNER_PIPE`, since a run mints its session id; in the it case nothing at all), its
+  `eileen-speech` child reaped (the test's process is a child subreaper, so a child the run
+  left unreaped would come to it rather than to init) and the time in its capture. Both failed
+  with `eileen-supervisor`'s Linux `ipc` server leaving its socket at drop, each naming the
+  speech, sessions' and owner's sockets, the session case in a user namespace with a
+  `/run/user/0` of its own; the it case also failed with the speech process's handle forgotten,
+  which left it a zombie. #729's own test checks only the exit status and stderr at its stop,
+  and the desktop lane runs only `-linux` crates and `linux_session` tests. A missing program
+  fails under `CI` and in the lane and skips elsewhere; one older than the test binary is named on
+  stdout and fails nothing, since in one build cargo can link the test binary after the programs,
+  as it did on this machine, so a local run of this crate alone tests the programs built last. It
+  adds `eileen-audio` to the crate's Linux dev-dependencies, for `WavClip`. It advances BUILD.md
+  6.12 acceptance 3: the real binaries' stub conversation in a logind session over the
+  `/run/user` fallback, with a clean stop. Once #457 merges, the run has the shell on the session
+  bus, which a follow-up checks as `linux_session::run`'s `on_bus` does.
+- `wp10/run-callers-table` (feature): the run's three servers on Linux, each called with its right
+  token by a real process from every place a caller can stand, as MACOS.md section 6's table lists
+  them. A helper, this test binary run again, makes the dispatcher's two pipes and the hooks'
+  loopback endpoint from `eileen-runtime`'s public parts as `eileen run`'s servers make them (one
+  `Jobs` and one `Sessions` behind all three, `OsPipe`, `OsCallers`, `NoOrigins`, `NoProbe`), keeps
+  a process in `ws(1)`'s and in `ws(2)`'s job for the whole test, and starts its callers through
+  `eileen_supervisor::spawn`. Each says what `ws(1)`'s shim's hello on the sessions' pipe, the
+  owner's hello on the owner's pipe and `ws(1)`'s `Stop` hook were answered
+  (`eileen-shell-linux::it::run_callers::each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do`):
+  in `ws(1)`'s job, as its leader, welcome, closed and 2xx; in `ws(2)`'s job with `ws(1)`'s tokens,
+  and in a job with no key, closed, closed and 403; and a child of the run in no registry, a process
+  started from `ws(1)`'s job through `spawn`, so in a session of its own as the claude CLI starts
+  each Bash command (point 44), and one outside the run, closed, welcome and 403. The child in no
+  registry and the process started through `spawn` are where Linux differs from macOS: #734 asserts
+  that macOS refuses the first as unknown everywhere, as MACOS.md section 6's table has it, and the
+  second is in its job there by its parents (MACOS.md section 1), which #734 does not test; Linux
+  jobs by proven parents (`wp10/jobs-by-parents-proposal`) would flip both. The caller in `ws(1)`'s
+  job leads its session, as the CLI does, which posts the hooks; a shim, one of the CLI's MCP
+  servers, is a member of that session, which no caller here can be, since `spawn` gives each child
+  a session of its own, so this table cannot tell a check of the session from one of the process or
+  its group, and the supervisor's `a_grandchild_is_in_its_job_until_it_leaves_the_session` holds
+  members. It failed when its parts broke: with every peer read as in every job
+  (`ipc/linux/callers.rs`'s `facts`) every row read welcome, closed and 2xx; with none in any job
+  the three rows in a job read closed, welcome and 403; and with a job with no key counted as no
+  job, that row's caller reached the owner's pipe. No dependency is added: the hello and the HTTP
+  are written by hand. Once #734 merges, its `callers.rs`, widened to Linux by an amendment of
+  `eileen-runtime`, replaces this copy. It advances BUILD.md 6.12 acceptance 3, one Claude job: the
+  caller checks behind a worker's hooks and its shim's pipe hold over the run's real servers on
+  Linux, for the job's leader, and point 44's gap is pinned as two rows of a test.
+- `wp10/fuzz-mime-desktop-target` (feature): the fuzz targets `linux_mime_database` and
+  `linux_desktop_target`, WP10's tenth and eleventh, in `eileen-shell-linux`, over the path
+  probe's readings of files that packages, apps and the user write. The first splits its input
+  at NULs into an extension and each data folder's `globs2`, `aliases` and `subclasses` files,
+  and holds that the extension's types are at least one, sorted, each once and each a MIME type
+  a `globs2` line names; that a glob of a `*` and plain text decides exactly the names that end
+  in its text, in the case its `cs` flag says; that a type's canonical type is itself or the one
+  an `aliases` line makes it; and that its lineage starts there and names each type once and
+  only parents' canonical types. `canonical` reads a chain of aliases one step, as GLib's
+  `_xdg_mime_unalias_mime_type` does, so it is idempotent only where no line makes a canonical
+  type an alias. The second reads an entry as `shortcut_target` and `handler` do, and holds that
+  a target holds no NUL and is no longer than the entry: a `Link`'s `URL` as stored, a `file:`
+  URL's path as plain percent-decoding gives it, of no host but `localhost` and with no query,
+  fragment or escaped `/` or NUL, or an `Application`'s first `Exec` argument as the launcher's
+  reader splits it, never relative with a `/`, and none from a value that starts with a space
+  GLib keeps; that an entry with its group, its `Type` or the key its type reads written twice
+  names none, and gives `handler` no application with its group, `Type`, `Exec`, `TryExec` or
+  `Hidden` written twice; that `handler`'s application names the same program and no relative
+  `TryExec`; and that every failure is a refusal. Their 12 and 42 seeds come from this
+  machine's shared-mime-info 2.4 and desktop entries and the unit tests' cases
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_corpus_replays`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_corpus_replays`), and they run
+  under the property tests the other entries have
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_any_bytes`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). It
+  advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them,
+  and BUILD.md 4.7's table lists them once #205 carries their rows.
+- `wp10/jobs-by-parents-proposal` (docs): a proposed record for the owner, "On Linux, a caller's
+  job is the one its proven parents reach, with the core as subreaper" (Decisions to record),
+  which answers point 44's question, whether S1-L's Claude job waits for the cgroup scope. A
+  Linux job is a session (`ipc/linux/callers.rs:112-127`), so each Bash command, which the claude
+  CLI starts in a session of its own (#687), passes the "outside every Eileen job" check, and a
+  cancel misses it. With costs and file and line cites on `main` at dd08ab9a, on #734
+  (`origin/wp13/supervisor-jobs`) and in rustix 1.1.6, it recommends one option for each of five
+  choices: a caller's job by its chain of proven parents, as #734 places it on macOS, over the
+  scope's membership and the session; the core as subreaper, set once at `eileen run`'s start
+  and in the tests that ask, never in `Jobs::new`; a reaper that finds the core's children in
+  `/proc` and waits for each by pidfd, never a `P_ALL` peek; a cancel that stops and kills the
+  tree below the leader, with what the core adopted ended at the run's stop; and the order of
+  WP10's feature and amendment, WP2's one line and the owner's amendment, with tests mirrored
+  from #734 and `wp10/run-callers-table`'s rows (c) and (d) flipping. A scratch measurement on
+  this machine shows a subreaper adopting a `setsid` grandchild whose parent exits, and reaping
+  it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
+  it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
+  question the owner can answer.
+- `wp10/zone-oracle` (feature, tests only): #202's zone reader held against glibc's `zdump` and the
+  machine's `date`.
+  `eileen-shell-linux::it::zone::every_installed_zone_reads_as_zdump_has_it` reads every zone file
+  under `/usr/share/zoneinfo` but `right/`'s over the two years from 2026, 2037 and 2040, and each
+  first offset and change must be what `zdump -i` prints: on Ubuntu 24.04 (tzdata 2026c, glibc
+  2.39) all 447 agree, in 0.8 s. Until now the installed zones were only parsed, and values
+  checked for the eight fixture zones. With the footer's rule ignored it names 125 zones, from
+  2037 and from 2040: every zone that keeps daylight saving time but `Asia/Gaza` and
+  `Asia/Hebron`, whose tables run to 2086, so no window reaches their footer's rule. With a
+  change's negative time dropped it names `America/Nuuk` and `America/Scoresbysund`. It skips,
+  saying so, without `zdump` or tzdata, and fails there in CI.
+  `eileen-shell-linux::it::zone::this_machine_agrees_with_date_now`, as the Mac's reader is
+  tested, holds the offset now against `date +%z`: GNU's, with glibc's reading, on Ubuntu 24.04,
+  and the Rust coreutils' on 26.04 (`coreutils-from-uutils`). No code outside tests changes.
+  It advances BUILD.md 6.12 acceptance 3's fast-path command, the time, which Linux speaks in UTC
+  until #457 reads the zone.
+- `wp10/s1-brain-and-doors` (feature): the brain's process and an outside caller in slice S1's stub
+  conversation with the real `eileen`, in both of its tests
+  (`eileen-shell-linux::it::run_stop::e2e` and
+  `eileen-shell-linux::session::linux_session::conversation`, through
+  `tests/common/conversation.rs`), which followed the speech process alone. Each finds the run's
+  `eileen-stub-harness` child (`eileen-stub-har` in `/proc`, where a name has 15 bytes) once the
+  run has answered, and expects it to lead a session of its own, which is its job on Linux. The
+  test's process, in none of the run's jobs, then opens the sessions' pipe and the owner's and ends
+  each connection without a hello, which the dispatcher must close saying nothing, and posts the
+  brain's `Stop` hook, its URL from the brain's `claude-settings.json` and its session and token
+  from the brain's environment: 403 with the brain's own token and 401 for the same bytes with
+  another. After SIGINT the run still exits 0 with nothing on stderr, and the brain must have
+  ended. It need not be reaped, as the speech process must: the harness kills it and does not wait
+  for its exit, and on one contended CPU 2 of 13 repeats left it a zombie (Findings for other
+  packages, point 49). Each check failed when its part broke: the brain started in the run's own
+  session; each pipe bound and not served; every caller taken as the session's own (200 for 403);
+  any token taken (403 for 401); and a brain with no kill, no parent-death signal and no end at a
+  closed stdin, which ran on after its run. With the kill alone skipped the tests still pass, since
+  the kernel's parent-death signal ends the brain with the run. The pipes' check shows them served
+  and no more, since the dispatcher checks a caller only after its hello: what it answers an
+  outsider that says one is `wp10/run-callers-table`'s, on servers a test makes. It advances
+  BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
+  the real run and in the desktop lane's logind session.
+- `wp10/audio-thread-by-id` (feature): `LinuxAudioEndpoints::register_thread` registers any thread
+  of this process with RealtimeKit by its id, and `register_audio_thread` is that for the calling
+  thread, with the same promotion, deadline, ticket and revert. The audio-server client (#779, #782)
+  runs a stream's callbacks on a thread of its own and tells its `thread_id`, so the thread that
+  opens a stream can now register that thread before it plays, with nothing done on it.
+  `ThreadId::of_this_process` answers `NotFound` for an id that `/proc/self/task` does not list
+  (another process's, an ended thread's, 0), before any call to rtkit. The ticket stays with the
+  thread that registered. Nine tests, on the fake RealtimeKit and on live ids: another thread
+  promoted, or raised by the fallback, and reverted by its id
+  (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`),
+  ids refused with no call
+  (`eileen-audio-linux::it::endpoints::an_id_no_thread_of_this_process_has_is_refused_with_no_call`),
+  a thread left alone when it is real-time already, by its own policy and not the caller's
+  (`eileen-audio-linux::it::endpoints::a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is`),
+  and a ticket whose thread ended first, or whose id a new thread has. Read first: PipeWire 1.4.0's
+  `module-rt.c` registers a thread for its opener by the id the thread told at its start, as here,
+  but takes one it does not know for the calling thread; Mozilla's `audio_thread_priority` 0.38.0
+  promotes a thread by id, another process's too, and demotes it through its `pthread_t`, which
+  takes `unsafe` and a thread that still lives. Neither checks the id first, or reads the thread
+  again before it puts it back. It advances BUILD.md 6.12 acceptance 3's hearing and speaking by
+  that one piece: nothing calls it yet, and which process lowers its `RLIMIT_RTTIME` first is WP4's.
+- `wp10/fuzz-mimeapps` (feature): the fuzz target `linux_mimeapps`, WP10's twelfth, in
+  `eileen-shell-linux`, over the key file parser's MIME-type mode and the groups and IDs
+  `handler` reads from `mimeapps.list`, `defaults.list` and `mimeinfo.cache`, which apps,
+  packages and the user write. It splits its input at NULs into a MIME type, an `aliases` file
+  and the lists, and holds that a list reads line for line as written or is refused; that its
+  keys hold only a MIME type's characters; that it reads as a desktop entry too, with the same
+  groups, exactly when its keys are all a desktop entry's; that written again from its groups it
+  reads back the same; that a group gives each key once, with its last line's list; that the
+  type gets the IDs of each line of it or of an alias of it, in the lines' order; and that a
+  default written last for the type, among a comment, blanks and a localized key, is read and is
+  what its key then lists, in its order. It found no bug. Its 12 seeds replay
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), and it runs under the
+  property tests the other entries have
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes`,
+  `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). It advances
+  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it, and BUILD.md
+  4.7's table lists it once #205 carries its row.
+- `wp10/record-nits-w28` (feature): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
+  done and moved here, so that line again says only what its own pull request brought. The
+  `recent_xbel` corpus gains the two seeds of the owner's unfinished branch
+  `wp10/fuzz-recent-xbel` (b4d718a5, 2026-12-12, no pull request), which #715's target
+  supersedes, that had no counterpart in it: `invalid-utf8`, whose `href` holds a byte that is
+  not UTF-8, and `huge-attribute`, one `href` of nearly all its 4096 bytes, the replay's cap. The
+  corpus is 15 seeds, and `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays` now
+  fails when the reader refuses a file that is not UTF-8, or a tag for its length, with a problem
+  that is not on the entry's list. The doc of `eileen-shell-linux`'s `tests/it/main.rs` and the
+  comments of its `Cargo.toml` name the tests of `wp10/run-callers-table`,
+  `wp10/s1-conversation-session` and `wp10/zone-oracle`. It advances BUILD.md 6.12 acceptance 4 by
+  those two seeds, and the item stays partial.
 - `wp10/amend-desktop-apps-linux` (amendment of BUILD.md section 3.1): the desktop process's
   `Apps` on Linux, which the note under 3.1's table had left to its own amendment, comes from
   `eileen-apps-linux`, which `eileen-desktop` takes under its Linux target table as `eileen-apps`
@@ -1505,7 +1729,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `eileen-supervisor`'s `Child` is for process-wrap's `try_wait` on Unix other than Linux.
 - #350, #370, #389, #405 and #291 (WP0's, as 1f6726a, a81d7d3, 9f1d27f, a148757 and dc0cbd1):
   `lint-repo`'s check 17, which holds each fuzz target to its manifest entry, its crate's
-  `fuzz_entry`, its seeds and a corpus replay, and which WP10's nine targets pass; check 20,
+  `fuzz_entry`, its seeds and a corpus replay, and which WP10's twelve targets pass; check 20,
   every workflow's actions pinned by hash and its token read-only, with zizmor's audit of every
   workflow in CI's `hygiene` job beside it, both over the desktop lane's `linux-desktop.yml`,
   whose changes are amendments (#83); check 21, under which a span or named event in a `-linux`
@@ -1689,7 +1913,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   registers each session with the grounds the harness built and the run's own, Eileen's data
   folder and the run-wide lists, and `wiring::harness` builds the harness's configuration from
   the data folder, `eileen-shim` beside `eileen`, the `claude` that `locate_claude` finds (on
-  Linux from `PATH` and `HOME`, `crates/eileen-cli/src/wiring/harness.rs:109-153`) and the
+  Linux from `PATH` and `HOME`, `locate_env` in
+  `crates/eileen-cli/src/wiring/harness.rs:132-153`) and the
   process's environment
   (`eileen-cli::wiring::endpoints::tests::a_session_registers_with_its_own_grounds_and_the_runs_folders`,
   `eileen-cli::it::commands::the_harness_is_configured_from_the_run_and_the_environment`). On
@@ -1808,7 +2033,7 @@ leads, and what would close each, the last three since the owner's merges in the
 - Unmute from the tray and the mute hotkey. `WinShell::start(on_input)` unmutes when Raw Input
   saw a device click, or a device hold the hotkey's modifiers (#586, #590); on Linux each press
   and choice mutes, and nothing unmutes until the owner's device rule has a Linux form (Findings
-  for other packages, points 34 and 35), which #644 proposes (Decisions to record).
+  for other packages, point 35), which #644 proposes (Decisions to record).
 - Path classes. The runtime's `place` and `classify` read Windows' grammar, so every Linux path
   is `Unknown`, whatever `LinuxPathProbe` answers (#443, above): #516 (open), then WP2's Linux
   classes.
@@ -1992,11 +2217,11 @@ Planned, not yet opened:
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
     the trait's two rules of form pass no Linux path (Findings for other packages), and #449
     `shortcut_target`, with the desktop-entry parser moved into `eileen-dbus-linux`, and
-    `wp10/path-probe-handler` (#460, above) `handler`, whose readers of shared-mime-info's
-    database and of the `mimeapps.list` files have property tests and no fuzz target until
-    BUILD.md 4.7's table is amended (Findings for other packages). Until a probe is wired a path
-    that needs one is `Unknown` on Linux (D86), and the runtime's `place` reads Windows' grammar
-    (#443, above);
+    `wp10/path-probe-handler` (#460, above) `handler`, whose reader of shared-mime-info's
+    database has `linux_mime_database` (`wp10/fuzz-mime-desktop-target`), and whose reader of
+    `mimeapps.list` has `linux_mimeapps` (`wp10/fuzz-mimeapps`).
+    Until a probe is wired a path that needs one is `Unknown` on Linux (D86), and the runtime's
+    `place` reads Windows' grammar (#443, above);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, whose shape Windows' reader
     took in #584 (`wp2/shell-local-time`, item 6, above), which wires neither. The call into
     `CoreConfig.local_time` comes with the composition root's, which WP2's record puts in
@@ -2022,7 +2247,10 @@ Planned, not yet opened:
   process that leaves on purpose: a same-user process moves itself out of a user scope with one
   write to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on
   Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
-  sandbox, with or without the scope.
+  sandbox, with or without the scope. The proposed record "On Linux, a caller's job is the one
+  its proven parents reach, with the core as subreaper" (Decisions to record) would take
+  `in_any_job` off the scope and end at a cancel what runs below a worker before it, leaving the
+  scope what a crash leaves, the memory limit and the CPU weight.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
@@ -2103,11 +2331,14 @@ the user's later changes, on 2026-12-13. Still open:
   integrated GPU and NPU report no memory in sysfs, so the owner's shape reads 0 MB for both
   where Windows gives the fixture's figures (`tests/it/fixture_shapes.rs`); and timing the facts
   on a real Ubuntu desktop.
-- `PathProbe` (#298, #449, `wp10/path-probe-handler`): neither `handler`'s parsers (the
-  `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs, the MIME-type keys of
-  `mimeapps.list`) nor `shortcut_target`'s reading of an entry gets a fuzz target until
-  BUILD.md 4.7's table is amended (Findings for other packages), so they have property tests
-  that never panic on any input; the cap on the threads hung walks keep
+- `PathProbe` (#298, #449, `wp10/path-probe-handler`): the MIME database's reading (the
+  `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs) and `shortcut_target`'s reading
+  of an entry have the fuzz targets `linux_mime_database` and `linux_desktop_target`
+  (`wp10/fuzz-mime-desktop-target`), and the `mimeapps.list` files' `linux_mimeapps`
+  (`wp10/fuzz-mimeapps`), whose BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines follow
+  by amendment (Findings for other packages); the order `handler` takes those files in, and its
+  two readings of their associations, are tested over fixture folders, not fuzzed;
+  the cap on the threads hung walks keep
   (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and
   a mount table that is a FIFO, not over a hung NFS or FUSE mount, and no test tells a link's read
   in its mount's turn from the lookup before it, which waits on the same mount; a hang in crossing
@@ -2189,7 +2420,7 @@ the user's later changes, on 2026-12-13. Still open:
   `wp10/shell-mute-inputs` `LinuxShell::with_inputs` turns the mute hotkey and the tray's mute
   item into `SetMute(true)` alone, as the owner's `WinShell::start(on_input)` does, and since
   `wp10/shell-component-mute` the shell component sends those mutes and no other input; nothing
-  on Linux unmutes (Findings for other packages, points 34 and 35).
+  on Linux unmutes (Findings for other packages, point 35).
   The rule's Linux form is proposed under Decisions to record ("The device rule on Linux",
   `wp10/device-rule-linux`), and the owner's yes or no to it closes this point but for
   `ShellHost`.
@@ -2228,7 +2459,12 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level; and,
+  for a thread registered by its id (`wp10/audio-thread-by-id`), a ticket kept past its thread's end
+  cannot tell a new thread that has the same id and runs just as the promotion left the old one,
+  as one registered in its turn does, and would revert it: the kernel gives ids in order, so they
+  would have to come round while the old ticket lives, and the thread's start time (field 22 of
+  its `stat`) would tell them apart. Its
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
@@ -2245,19 +2481,27 @@ the user's later changes, on 2026-12-13. Still open:
   (Findings for other packages, point 15); the sockets' folder from the runtime's data directory,
   an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
   for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
-  the inotify watch on the folder that LINUX.md section 5 proposes.
-- The nine Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
-  #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`, and
-  `wp10/recent-xbel-fuzz`'s `recent_xbel`) have never been built or run in CI: no workflow runs
-  `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built and fuzzed
-  once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
+  the inotify watch on the folder that LINUX.md section 5 proposes. A caller's job is its
+  session, so the run's servers take a child of the run in no registry, and a process a job
+  started in a session of its own, as outside every job, where macOS refuses the first as unknown
+  and counts the second in its job: rows (c) and (d) of `wp10/run-callers-table`'s table
+  (`eileen-shell-linux::it::run_callers`), point 44's gap, which jobs by proven parents would
+  close (the proposed record of that name, Decisions to record).
+- The twelve Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+  #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
+  `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
+  `linux_mime_database` and `linux_desktop_target`, and `wp10/fuzz-mimeapps`'s
+  `linux_mimeapps`) have never been built or run in CI: no
+  workflow runs `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built
+  and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
-  but for the cargo-fuzz install; `recent_xbel` has not been built at all. Until WP0 phase B's
+  but for the cargo-fuzz install; the last four have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists the five newer ones once their amendment, #205,
-  merges, and `recent_xbel` once #205 carries its row too, a sixth.
-  All nine entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486
-  and `wp10/recent-xbel-fuzz`). Those tests do not run the fuzz targets.
+  there. BUILD.md section 4.7's table lists the six newer ones, `recent_xbel` among them, once
+  their amendment, #205, merges, and the last three once #205 carries their rows too.
+  All twelve entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
+  `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target` and `wp10/fuzz-mimeapps`). Those
+  tests do not run the fuzz targets.
 - The local time zone (#202): `eileen-cli` does not call `zone::local_offsets` yet, so Linux
   keeps UTC with the start-up warning. #584 (`wp2/shell-local-time`) settled the signature in the
   Linux reader's shape, `local_offsets(year)` answering on both OSes a `ZoneOffsets` of the same
@@ -2628,8 +2872,18 @@ below).
     and #538, `wp10/open-with-systemd`, which keeps that route's case of a file opened with an
     app, merged after #531 in that order; Passes and Missing, above, keep them too.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
-  - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
-    50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
+  - Passes: on stand-ins, the slice's fast path and one brain answer, since the owner's #729. The
+    real `eileen`, with `eileen-speech` on a recording for the microphone and scripted transcripts,
+    a capture file for the speakers and `eileen-stub-harness` for `claude`, answers the time itself
+    and a question through the brain; a muted run starts the scripted CLI and completes its capture
+    when stopped; and a run refused because one of its pipes is taken makes no capture and no copy
+    (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`,
+    `eileen-cli::it::run::e2e::a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_stopped`
+    and `eileen-cli::it::run::e2e::a_run_refused_for_a_pipe_makes_no_capture_and_no_copy`, in
+    `logic-linux` in `main`'s run 50933918287 at 9fad1925). They run on stand-ins alone: no Linux
+    shell (#457), no devices and no models. Beside them on `main` are pieces of the slice, each
+    tested in `logic-linux` (run 50107321285) and none composed into a process yet:
+    `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
@@ -2645,7 +2899,10 @@ below).
     Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
-    31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
+    31dca73). Since `wp10/audio-thread-by-id`, `register_thread` registers
+    another thread by its id in the same way, against the same fake
+    (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`,
+    in `logic-linux`). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
     transport, the server check both clients make (#596, #600, #603) and the shim (#576) run in
     `logic-linux` too, over real sockets and processes
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
@@ -2707,7 +2964,7 @@ below).
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
     session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
     since `wp10/session-runtime-dir-fallback` the desktop lane checks it in its logind session,
-    where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
+    where a client with no variable reaches a server in `/run/user/<euid>` and misses one in the
     lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
@@ -2718,12 +2975,29 @@ below).
     and one in `component`) and `wp10/shell-mute-through-core` (the hotkey's and the tray's
     mutes through `eileen-runtime`'s driver and the real core, which sends audio capture off
     once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
-    tests) and `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
+    tests), `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
-    lane's logind session, from `/run/user/<uid>`, `eileen-shell-linux::it::run_stop` and
+    lane's logind session, from `/run/user/<euid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
-    the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
-    which makes the slice pass.
+    the wiring until a `linux_session` test of `eileen-cli` starts the real binary),
+    `wp10/s1-conversation-session` (slice S1's stub conversation with the real `eileen`, its
+    speech process and the scripted `claude`, the time answered by the core and the brain's first
+    line, stopped at SIGINT with no pipe file left and its speech process reaped, from a runtime
+    folder of the test's own and, in the desktop lane's logind session, from `/run/user/<euid>`,
+    `eileen-shell-linux::it::run_stop::e2e` and
+    `eileen-shell-linux::session::linux_session::conversation`, one test each),
+    `wp10/s1-brain-and-doors` (in those two tests, the brain's process leads a session of its own
+    and ends with the run, and the test's process, outside every job of the run, has its silent
+    connections to the dispatcher's two pipes closed and the brain's `Stop` hook refused, 403 with
+    the brain's token and 401 with another),
+    `wp10/run-callers-table` (the run's three servers called with their right tokens from six
+    places: a session's own job as its leader, another's, a job with no key, a child of the run
+    in no registry, a session of its own started from a job, and outside;
+    `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
+    differ from macOS's, point 44) and `wp10/zone-oracle` (for the fast path's "what time is it",
+    the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
+    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), none of which
+    makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -2746,11 +3020,25 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
-    (`wp10/recent-xbel-fuzz`, 13 seeds and one regression,
+    (`wp10/recent-xbel-fuzz`, 15 seeds with `wp10/record-nits-w28`'s two, and one regression,
     `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
     has built yet; it runs under property tests on any bytes and on its seeds mutated
     (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
-    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`).
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`). And
+    `linux_mime_database` and `linux_desktop_target` (`wp10/fuzz-mime-desktop-target`, 12 seeds
+    and 42, `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_corpus_replays` and
+    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_corpus_replays`), which no
+    `cargo fuzz` run has built yet either; they run under property tests on any bytes and on
+    their seeds mutated
+    (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_any_bytes`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
+    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes` and
+    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). And
+    `linux_mimeapps` (`wp10/fuzz-mimeapps`, 12 seeds,
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), not built by a
+    `cargo fuzz` run either, with the same two property tests
+    (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes` and
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`).
     The other eight are exercised on stable by property tests in `logic-linux`, which are not
     the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
     on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
@@ -2783,8 +3071,9 @@ below).
     table and this item name only the first three. The local run of 2026-12-18 above is not
     this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
     says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
-  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
-    newer targets, and should add `recent_xbel` as a sixth. Nothing open builds or runs them.
+  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the six
+    newer targets, `recent_xbel` among them, and should add `linux_mime_database`,
+    `linux_desktop_target` and `linux_mimeapps` too. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -3171,15 +3460,18 @@ is; for an `Application` that answer can carry the arguments too, so the classif
 `runs_code` and never takes the program alone for what runs.
 
 For the owner, from the same pull request: AGENTS.md gives every parser of untrusted input a
-fuzz target, and the reading of a desktop entry's target (a `file:` URL's decoding, the `Exec`
-program's unquoting, the rule against a key written twice) has property tests that never panic
-on any input but no target of its own, since a new target needs BUILD.md 4.7's table changed by
-an amendment: a row `linux_desktop_target`, a desktop entry file into `shortcut_target`'s
-reading, WP10 (`eileen-shell-linux`), and, since `wp10/path-probe-handler` reads them, a row
-`linux_mime_database` (a `globs2`, `aliases` or `subclasses` file and an extension into the
-MIME database's reading, `fnmatch`'s globs among it) and the `desktop_entry` target extended to
-the parser's MIME-type mode (or a row `linux_mimeapps`, a `mimeapps.list` file into
-`keyfile::parse_keys` and the groups `handler` reads), both WP10's. `keyfile::exec_args`, which
+fuzz target. The reading of a desktop entry's target (a `file:` URL's decoding, the `Exec`
+program's unquoting, the rule against a key written twice) and, since `wp10/path-probe-handler`
+reads them, the MIME database's reading have theirs in `eileen-shell-linux` since
+`wp10/fuzz-mime-desktop-target`, before their rows, as `recent_xbel` (check 17 reads no table).
+The 4.7 rows and the CODEOWNERS corpus lines follow by amendment: `linux_desktop_target`, a
+desktop entry file into `shortcut_target`'s reading and `handler`'s reading of an application,
+and `linux_mime_database`, an extension and `globs2`, `aliases` and `subclasses` files into the
+MIME database's reading, `fnmatch`'s globs among it, both WP10 (`eileen-shell-linux`). So do
+those of `linux_mimeapps` (`wp10/fuzz-mimeapps`), a MIME type, an `aliases` file and
+`mimeapps.list`, `defaults.list` and `mimeinfo.cache` files into the parser's MIME-type mode,
+which `desktop_entry` does not reach, and the groups and IDs `handler` reads, WP10
+(`eileen-shell-linux`) too. `keyfile::exec_args`, which
 `LinuxApps::launch` reads an `Exec` line with (`wp10/apps-launch-systemd`), runs inside
 `desktop_entry`, so it needs no row. And BUILD.md 3.1's note
 says `eileen-dbus-linux` holds the D-Bus helpers; since #298 it also holds `bounded`, and since
@@ -3329,8 +3621,11 @@ paths is under #443, above, and the build guard under Still open.
     RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
-    yet in its `Cargo.toml`. Nothing calls either yet, so until then no thread runs without its
-    priority.
+    yet in its `Cargo.toml`; or, for a stream whose callbacks run on a thread of the audio-server
+    client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from the thread that
+    opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME` first stays
+    WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread runs
+    without its priority.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
@@ -3457,21 +3752,22 @@ off Windows and Linux; it could read "Off Windows and Linux".
     (:290) and git's empty hooks folder (`git.rs:278`), as `HarnessConfig.data_dir`'s doc says
     (`lib.rs:272`). A session's scratch `cwd` and its learned-skill snapshot sit in its folder
     too, by sections 2.5 (`run\<session>\cwd`, BUILD.md:488) and 2.10 (`run\<session>\plugin\`,
-    BUILD.md:786); the spec carries the `cwd`, which the harness joins to the data folder
+    BUILD.md:821); the spec carries the `cwd`, which the harness joins to the data folder
     (`session.rs:219`). WP10's proposed decision put all of `run/` in
     `$XDG_RUNTIME_DIR/eileen/run/`, a tmpfs under logind's size limit (10% of RAM by default
     [inferred]), where a job's scratch folder and a skill snapshot, which grow with the work,
     would take memory and could fill it. None of those files holds a secret: the settings file
     and the MCP config only name the tokens, which travel in the session's environment
-    (`session.rs:18-20`; section 2.12, BUILD.md:1071). So the decision now puts only the sockets,
-    the `ipc` module's and the guard's (which section 2.15 lists under `run\`, BUILD.md:1157),
+    (`session.rs:18-20`; section 2.12's "Who is calling", BUILD.md:1094). So the decision now
+    puts only the sockets, the `ipc` module's and the guard's (which section 2.15 lists under
+    `run\`, "guard socket", BUILD.md:1191-1192),
     and the token files, `run/bus.json` and `run/session.json`, in the runtime folder, and leaves
     the rest of `run/` at `<data_dir>/run/` (Decisions to record). Asked of WP3: nothing; the
     harness needs no run folder of its own. Asked of WP2, when the runtime writes the two token
     files and the shim reads `session.json` (section 2.9): on Linux, in the folder the runtime
     gives the `ipc` module (point 3), not under `<data_dir>/run`. Nothing writes either file on
     any OS yet (`crates/eileen-runtime/src/loopback.rs:5-6`).
-30. **A worker's `PATH` on Linux** (WP3). Section 2.12's Workers bullet (BUILD.md:1053) gives a
+30. **A worker's `PATH` on Linux** (WP3). Section 2.12's Workers bullet (BUILD.md:1088) gives a
     worker "system plus user `PATH` read from the registry so a freshly installed toolchain is
     seen", which `HostEnv` carries in `registry_path`, with `toolchain_dirs` for the folders a
     coding job gets in front (`crates/eileen-harness/src/session/env.rs:79-87`). Nothing fills
@@ -3755,14 +4051,16 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     what a command starts stays there, while the CLI's MCP servers and its hook connection stay in
     the CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
     registry), so every command a worker runs, and all it starts, is outside the worker's job from
-    its start, where a Windows worker's Job Object, which never allows breakaway
-    (`docs/BUILD.md:1072`), holds them. Until the cgroup scope (Planned) two things follow. A cancel
+    its start, where a Windows worker's Job Object, which "never allows breakaway" (section 2.12's
+    Jobs bullet, `docs/BUILD.md:1107`), holds them.
+    Until the cgroup scope (Planned) two things follow. A cancel
     misses them: the supervisor kills the CLI's process group (`start_kill` and `try_wait`,
     `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the cancel runs on
     with its children, and what a command left in the background outlives the session, after the
     CLI's own exit too; a kill of every process in the CLI's session misses them as well. And they
     pass the "outside every Eileen job" check of the state, control, `say` and `handoff` endpoints
-    and of the session role (`docs/BUILD.md:1062-1063`; `other_caller`,
+    and of the session role (section 2.12's `session` role and loopback bullets under "Who is
+    calling", `docs/BUILD.md:1097-1098`; `other_caller`,
     `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own commands meet the
     endpoints' rule for a process Eileen did not start, routinely and not only when one leaves on
     purpose (LINUX.md section 5's open risk). A hook or a shim's role that a command claims, with
@@ -3771,14 +4069,160 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     holds alone. A `SIGTERM` to the CLI ends a command that is running with it, but not a process a
     finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
     acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
-    session and not a cgroup; and that section 2.12's Linux bullet (`docs/BUILD.md:1073`) says a
-    worker's commands are outside its job until then. Asked of WP3: a session's stop that asks the
+    session and not a cgroup; and that section 2.12's Linux bullet under "Where the checks run"
+    (`docs/BUILD.md:1108`) says a worker's commands are outside its job until then. Asked of WP3: a
+    session's stop that asks the
     CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
     command ends on Linux before the scope; and the Bash tool's session among what the
     credential-free CLI drift job checks (section 4.6, which already installs the CLI from npm),
     against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
     its session would change this point. Until then a cancel of a Linux worker leaves its commands
     running, and its commands pass the endpoints' check.
+
+For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's start on macOS
+(`wp10/record-after-s1-ci`):
+
+45. **`eileen-speech setup` finds no data folder off Windows** (WP4). `data_folder` reads
+    `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` (`crates/eileen-speech/src/setup.rs:98-102`),
+    and with neither, setup fails with `NoDataFolder` before it fetches anything (:51-52, :81),
+    asking for `EILEEN_DATA_DIR` set "to the one Eileen starts with". Linux sets neither, and
+    `eileen run` there takes `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen` (`data_dirs`,
+    `crates/eileen-runtime/src/cli/incident.rs:58-72`), which #649 (open) changes to
+    `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with `LOCALAPPDATA` read on Windows
+    alone. So a Linux user must find the run's folder and name it. That costs nothing yet, since no
+    Linux build of the speech process runs a model (point 28), but the day the speech process reads
+    its models from the folder it needs the run's rule. The rule is written twice, since BUILD.md
+    3.1 gives `eileen-speech` no dependency on `eileen-runtime` (`docs/BUILD.md:1347`). Asked of
+    WP4, in #649's refresh so that the two change together: `data_folder` finds the folder as the
+    run does,
+
+    ```rust
+    /// Eileen's data folder (BUILD.md section 2.15), as `eileen run` finds it: `EILEEN_DATA_DIR`,
+    /// else `%LOCALAPPDATA%\eileen` on Windows, else `$XDG_DATA_HOME/eileen` when that variable is an
+    /// absolute path, else `$HOME/.local/share/eileen` when `HOME` is one.
+    fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+        let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        if let Some(dir) = set("EILEEN_DATA_DIR") {
+            return Some(dir);
+        }
+        if cfg!(windows) {
+            return Some(set("LOCALAPPDATA")?.join("eileen"));
+        }
+        let absolute = |name| set(name).filter(|base| base.is_absolute());
+        let data = absolute("XDG_DATA_HOME").map(|data| data.join("eileen"));
+        data.or_else(|| Some(absolute("HOME")?.join(".local/share/eileen")))
+    }
+    ```
+
+    with a unit test beside the one at `setup/tests.rs:200-211`, whose second `assert_eq!` then
+    holds on Windows alone (`#[cfg(windows)]` above it):
+
+    ```rust
+    /// Off Windows, the folder `eileen run` takes (`cli::incident::data_dir` in `eileen-runtime`).
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_the_data_folder_is_the_runs() {
+        let with = |set: &'static [(&str, &str)]| {
+            data_folder(|name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| value.into()))
+        };
+        let share = Some(PathBuf::from("/home/sam/.local/share/eileen"));
+        assert_eq!(
+            with(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/sam")]),
+            Some("/data/eileen".into())
+        );
+        assert_eq!(with(&[("XDG_DATA_HOME", "data"), ("HOME", "/home/sam")]), share);
+        assert_eq!(with(&[("LOCALAPPDATA", "/local"), ("HOME", "/home/sam")]), share);
+        assert_eq!(with(&[("HOME", "home")]), None);
+    }
+    ```
+
+    Applied to `main` at 9fad1925 and then taken out again, the test failed on Linux without the
+    fix (`left: None`, `right: Some("/data/eileen")`) and passed with it, the existing test passing
+    too, and clippy passed on `eileen-speech`. Should the fix land before #649, it takes `main`'s
+    rule instead: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS, Linux included,
+    else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable taken when set
+    and not empty, with no absolute-path filter (`incident.rs:58-72`).
+46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
+    `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
+    Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
+    (`docs/wp/WP13-macos.md:99-103`). WP10 agrees, and the two files are ready to move: `tzif.rs`
+    imports only `super::rule::Rule` (`crates/eileen-shell-linux/src/zone/tzif.rs:17`), `rule.rs`
+    imports nothing, and neither names a Linux call or path. The byte API is `offsets_of`
+    (`crates/eileen-shell-linux/src/zone.rs:115`), which takes a file's bytes and a year and which
+    the `linux_tzif` fuzz target drives (`crates/eileen-shell-linux/src/fuzz_entry.rs:22`,
+    :133-135); only the open (`read_localtime`, under a `SysRoot`) is Linux's. Neither shell can use the other's module,
+    since each `-linux` and `-mac` crate builds empty off its OS, and both may depend on
+    `eileen-platform` and `eileen-stdx` (`docs/BUILD.md:1361-1362`). A home in either, both WP0's,
+    or in a crate of its own, takes an amendment of section 3.1. Asked of WP0 and WP13: which home;
+    WP10 then moves the two files with their unit tests, the fixtures of `tests/fixtures/zoneinfo/`
+    (Ubuntu 24.04's tzdata 2026c, fat and slim files) and the fuzz target with its corpus, in that
+    amendment's pull request. Until then WP10 keeps the byte API and its fixtures as they are. The
+    evidence a shared parser should carry with it: `wp10/zone-oracle`'s sweep, in which the two
+    files give all 447 zones Ubuntu 24.04 installs the offsets glibc's `zdump` does, from the table
+    and from the footer's rule (`eileen-shell-linux::it::zone::every_installed_zone_reads_as_zdump_has_it`).
+47. **What of Linux's path form carries to macOS** (WP13). #516 (open) gives `eileen-platform`
+    Linux's two rules of form as `PathForm::Linux` and leaves macOS on Windows' form
+    (`PathForm::NATIVE`, "macOS's is WP13's to propose"), and the proposed record "The runtime's
+    path classes on Linux" (Decisions to record) carries that form from placement to the class.
+    For WP13's proposal:
+    - It carries: the Unix root (`Root::Unix`, the record's choice 1), with `/` the only separator
+      and `\` a character of a name; the environment's names kept as spelled (choice 3), since
+      macOS's are case-sensitive too; and the walk's rules (choice 5; LINUX.md section 5), one
+      component at a time, each link's target read and checked before it is followed, and a mount
+      a user made refused. Its calls do not carry: `openat2` and `/proc/self/mountinfo` are
+      Linux's, and a Mac would walk with `openat`'s `O_NOFOLLOW` and read its mounts with `statfs`
+      [inferred].
+    - It does not carry:
+      - case: APFS ignores case by default, so choice 2's exact match in the strict classes would
+        ask about every path spelled in another case than the job folder, while ignoring case
+        would pass a second folder on a case-sensitive volume; choice 2 (d), a probe that asks
+        each volume (`pathconf`'s `_PC_CASE_SENSITIVE` [inferred]), fits macOS better;
+      - the refused spellings: in place of `/proc`, `/sys` and `/dev`, the names that reach a file
+        by something other than its path, `/.vol/<device>/<inode>`, by which #733 (open)
+        addresses its sockets, and `/dev/fd`, and the automounts that reach other hosts, `/net`
+        and `/Network` [inferred];
+      - second names: the system volume's firmlinks give each file under `/Users` a second name
+        under `/System/Volumes/Data` [inferred], as WSLg's `/mnt/wslg/distro` does on Linux
+        (LINUX.md section 5);
+      - the folders: `~/Library` holds much of what Linux keeps under the XDG folders, the
+        keychains and the browsers' profiles among them, so point 42's run-wide lists need a
+        layout of their own.
+    - So #516's `PathForm::Linux` keeps its name: macOS takes a form of its own rather than a
+      shared Unix one.
+48. **Reading the zone again while Eileen runs** (the owner, WP2, WP13; every OS). WP13's record
+    notes that every OS reads the zone once at start, so a laptop that lands in another zone speaks
+    the old one until Eileen restarts, and that the fix is one for every OS: the shell hears that
+    the zone changed, reads it again and sends the core a new `LocalTime`, a new input that needs
+    an amendment to BUILD.md section 3.3.3 (`docs/wp/WP13-macos.md:113-117`). Linux's half, for
+    that amendment: the signal is the `Timezone` property of timedated
+    (`org.freedesktop.timedate1`). timedated sends `PropertiesChanged` for it after each change of
+    zone it makes, whether `SetTimezone`, the call behind `timedatectl set-timezone`, came over
+    D-Bus or varlink (systemd's `src/timedate/timedated.c` at a6154956, :840-842, :878 and :918,
+    the property marked `EMITS_CHANGE` at :1493). timedated starts on demand and leaves when idle
+    (:1705-1710), so the shell listens without starting it, as the power facts' stream does
+    (`PowerChanges`, LINUX.md section 7), and reads `/etc/localtime` again when the signal comes.
+    A zone changed around timedated, the link rewritten by hand or the file behind it by a tzdata
+    upgrade, sends no signal [inferred], so the link itself is the second source, read again at
+    the moments the amendment chooses. Asked of the owner and WP2: the input and its section 3.3.3
+    text, with each OS's signal; WP10 then builds Linux's watch in `eileen-shell-linux`, tested
+    against a fake timedated on the private bus.
+
+For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brain-and-doors`):
+
+49. **`eileen run` can exit before its brain has** (WP3; every OS [inferred], seen on Linux). At
+    shutdown the harness aborts each session's task, which drops its driver and so kills its
+    process, and then waits for the tasks alone (`crates/eileen-harness/src/component.rs`:141-163),
+    not for the process's exit, as `Ending::finish` does when a session ends while the run goes on
+    (`crates/eileen-harness/src/worker/claude.rs`). On Linux the dropped child goes to tokio's
+    orphan queue, which reaps it only while the runtime still runs. In slice S1's stub conversation
+    the brain was reaped in 25 of 25 repeats on an idle 12-core machine, and left a zombie (state Z)
+    in 2 of 13 on one CPU shared with three busy loops (WSL2, 2026-12-22). Init reaps it, so nothing
+    stays, but a run started at once after another could meet a brain that is still ending
+    [inferred]. The fix proposed: at shutdown, await each killed process's exit within
+    `STOP_DEADLINE`, as the speech process's owner does
+    (`crates/eileen-runtime/src/speech/process.rs`, `own`). Then `tests/common/conversation.rs`
+    can hold the brain to the speech process's check, gone and reaped, where its `FIXME` names this
+    point.
 
 ## Surprises
 
@@ -3864,7 +4308,9 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   `RTTimeUSecMax`, with an `AccessDenied` that cannot be told from polkit's. rtkit 0.14 keeps a
   record of each thread's priority, which `MakeThreadHighPriority` leaves, and makes recorded
   threads real-time again after a suspend; rtkit 0.13 answers `Get` but not `GetAll`, so zbus's
-  property cache cannot be used (#80, #90).
+  property cache cannot be used (#80, #90). Both take a thread id of 0 for the caller's main thread,
+  and answer an id that is no thread of the caller's with `org.freedesktop.DBus.Error.Failed`,
+  before the rate limit counts the call (`lookup_client`, `wp10/audio-thread-by-id`).
 - Neither std nor rustix 1.1.6 has `sched_getscheduler` or `sched_getparam`, so a crate with no
   unsafe code reads a thread's policy from procfs: fields 40 (`rt_priority`) and 41 (`policy`) of
   `/proc/self/task/<tid>/stat`, counted after the last `)`, since a thread's name may hold spaces
@@ -4139,16 +4585,16 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
 
 ## Decisions to record
 
-Twenty-two proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
-whose last record on `main` is D97 (#567, of 2026-12-20; WP10's own D80 came from #114, accepted
+Twenty-three proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+whose last record on `main` is D99 (#759, of 2026-12-21; WP10's own D80 came from #114, accepted
 under the owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169,
 which conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds
-both for it. They have no numbers here: a record of these takes the next number that neither
-`main` nor an open pull request's record holds when the pull request that adds it to that log
-is published, D98 on 2026-12-20. The pull request that adds them changes `docs/DECISIONS.md`, so it
-also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30), which
-`pr-meta` checks since #232, and keeps the log's grammar and numbering, which `lint-repo`'s check
-12 checks since #291.
+both for it, and WP10's open #771 numbers its record D100. They have no numbers here: a record
+of these takes the next number that neither `main` nor an open pull request's record holds when
+the pull request that adds it to that log is published, D101 on 2026-12-22. The pull request
+that adds them changes `docs/DECISIONS.md`, so it also updates `docs/PLAYBOOK.md` or says why
+not (BUILD.md section 4b.3, check 30), which `pr-meta` checks since #232, and keeps the log's
+grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 
 ### Linux support, Ubuntu first, as WP10
 
@@ -4487,9 +4933,10 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads register once each, before their first period, and end with
-  their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that real-time comes only
-  through RealtimeKit, under "Do not change without a decision record".
+  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
+  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
+  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
@@ -4871,10 +5318,12 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   comes from the HUD's Allow or Deny (physical clicks only), the approve and deny hotkeys, or
   speech in the voice window, and never from the tray (section 2.5, BUILD.md:541). A HUD click is
   physical when Raw Input named a device for it, or named none and `GetCurrentInputMessageSource`
-  says `IMO_HARDWARE` from a touchpad, a touch screen or a pen (section 2.9, :757, since #587,
-  merged as a6774ccf), and the HUD's `physical` flag is false otherwise (section 3.3.6, :2015).
-  The tray's unmute counts only when physical (:757), and the approve, deny and unmute chords
-  only when the hotkey's message came from a keyboard and a device held each modifier (:759, as
+  says `IMO_HARDWARE` from a touchpad, a touch screen or a pen (section 2.9's "HUD." paragraph,
+  :792, since #587, merged as a6774ccf), and the HUD's `physical` flag is false otherwise
+  (section 3.3.6's wire, "`physical` is false unless", :2054). The tray's unmute counts only
+  when physical (the same paragraph, "an unmute from the tray counts only when physical", :792),
+  and the approve, deny and unmute chords only when the hotkey's message came from a keyboard
+  and a device held each modifier (section 2.9's "Tray and hotkeys", :794, as
   #591, merged as 0f2c8462, wrote it when the shell dropped the global-hotkey crate). The
   owner's Windows shell does so: the tray's mute item unmutes only when Raw Input saw a device's
   button edge on the open menu in the 50 ms before the command (#586, merged as a2bcdb4f,
@@ -4995,12 +5444,13 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   a new mechanism.
 - Consequences: Until the owner answers, option 1 holds, as LINUX.md section 3 says. On yes, the
   amendments come first, from WP10 for the owner's review: section 2.5 (:541), where the approve
-  and deny hotkeys count on Windows alone; section 2.9 (:757 and :759), for a Linux HUD's
-  `physical` and the Linux mute hotkey's rule; section 3.3.3's comment on `UserInput` (:1793 and
-  :1794) and section 3.3.4's `ApprovalSource` (`HudClick` and `Hotkey`, :1904 and :1905),
-  which say "Raw Input"; section 3.3.6 (:2015), for `physical` on Linux; section 2.6 (:575),
-  whose stop on physical input has no device source on Linux (point 20); and section 7's risk
-  (:4760); with a line in the revision log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
+  and deny hotkeys count on Windows alone; section 2.9 ("HUD." and "Tray and hotkeys", :792 and
+  :794), for a Linux HUD's `physical` and the Linux mute hotkey's rule; section 3.3.3's comment
+  on `UserInput` (:1832 and :1833) and section 3.3.4's `ApprovalSource` (`HudClick` and `Hotkey`,
+  :1943 and :1944), which say "Raw Input"; section 3.3.6's wire (:2054), for `physical` on Linux;
+  section 2.6 (:575), whose stop on physical input has no device source on Linux (point 20);
+  and section 7's risk on telling "a device from a program" (:4822); with a line in the revision
+  log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
   `wp10/device-rule-linux`'s Suggested guidance changes give them. Then in `eileen-shell-linux`
   `mute_input` (`src/host/mute.rs`, #625) turns the mute hotkey's counted press into
   `ToggleMute` with the 1 s doubt, the tray's choice stays `SetMute(true)`, each with a test,
@@ -5010,8 +5460,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   WP2 stands. Either way 24.04 is unchanged, and a Linux HUD sends `physical: false`; one drawn
   by a GNOME Shell extension (LINUX.md section 3's first option) would send its clicks over
   D-Bus, where a sender check like the portal's could apply [inferred].
-- Source: `wp10/device-rule-linux`; BUILD.md:541, :575, :757, :759, :1793, :1904, :1905,
-  :2015 and :4760, and the revision log's entries for #587 and #591; `eileen-shell-win`'s
+- Source: `wp10/device-rule-linux`; BUILD.md sections 2.5 (:541), 2.6 (:575), 2.9 (:792 and
+  :794), 3.3.3 (:1832), 3.3.4 (:1943 and :1944), 3.3.6 (:2054) and 7 (:4822), and the revision
+  log's entries for #587 and #591; `eileen-shell-win`'s
   `click.rs`, `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
   `src/tray.rs` and `src/host/mute.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections
   3, 4 and 7; points 20 and 35 of Findings for other packages; mutter 50.7's
@@ -5024,11 +5475,11 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
 - Date: 2026-12-21
 - Status: proposed (by the assistant, for the owner and WP2 to accept, change or strike). Each
   of its eight choices ends in a recommendation the owner can answer yes or no.
-- Amends: BUILD.md section 2.12's worker built-in tools paragraph (BUILD.md:983), which places a
+- Amends: BUILD.md section 2.12's worker built-in tools paragraph (BUILD.md:1018), which places a
   path in Windows' grammar alone (drive and UNC roots, `\\?\`, `%VAR%` and `$env:VAR`,
-  `GetFinalPathNameByHandleW`, `.lnk` targets), and its class table (:987 to :993), whose folders
+  `GetFinalPathNameByHandleW`, `.lnk` targets), and its class table (:1022 to :1028), whose folders
   are Windows' (`%LOCALAPPDATA%\eileen`, `.config\gh`, "Windows credential folders"); section
-  3.4's `PathProbe` comment (:3310 to :3312), "strings as Windows writes them", beside #516,
+  3.4's `PathProbe` comment (:3352 to :3354), "strings as Windows writes them", beside #516,
   which amends the two rules of form; and, by WP2's pull requests or amendments, `eileen-runtime`'s
   `paths.rs`, `paths/place.rs` and `paths/wide.rs` and `eileen-cli`'s `wiring/endpoints.rs` and
   `wiring/harness.rs` (both crates WP2's, line 13 of each `Cargo.toml`).
@@ -5076,13 +5527,14 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        `PathForm::NATIVE` in `eileen-cli`, either form in tests. In Linux's form `Parsed` has
        `Root::Unix`, the one root `/`, splits at `/` alone, and keeps `\` inside a name. The table
        tests keep their Windows rows and gain Linux rows over `FakePathProbe::new(PathForm::Linux)`,
-       all run on every OS, as section 2.12 asks of the classifier's tests (BUILD.md:983; platform
+       all run on every OS, as section 2.12 asks of the classifier's tests ("its table tests run on
+       Linux over the trait's fake", BUILD.md:1018; platform
        `paths.rs:5-6`). Cost: a parameter through three entry points and their callers
        (`eileen-cli`'s endpoints and harness, the fuzz entry).
      - (b) The root read from the string: a path from `/` with no drive is Unix. Cost: on Windows
-       `/x` is a rooted path placed against the working folder's drive (BUILD.md:983), and on
-       Linux `C:\x` is a relative name, so a string would take its meaning by guess, and no test
-       could hold one row in each form.
+       `/x` is a rooted path placed against the working folder's drive (section 2.12, "resolved
+       against the root of that folder", BUILD.md:1018), and on Linux `C:\x` is a relative name,
+       so a string would take its meaning by guess, and no test could hold one row in each form.
      - (c) `cfg(target_os)` inside the classifier. Cost: the Windows tables stop running in
        `logic-linux`, and the Linux rows never run on Windows.
      - Under any of them `\` stops being a separator in Linux's form: read as one, a folder
@@ -5198,7 +5650,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        (LINUX.md:251), so there every `Read` and `Edit` of an existing job file is asked, and a
        `Write` of a new one is not (other names are read only when nothing is missing,
        place.rs:235). Options: (i) the strictest class across names, as section 2.12 has it
-       (BUILD.md:983); (ii) point 10's rule, an amendment of section 2.12: another name changes the
+       ("takes the strictest class", BUILD.md:1018); (ii) point 10's rule, an amendment of section
+       2.12: another name changes the
        class only when its class is tried before `JobFolder` or is `EileenData`; (iii) the probe
        leaving out names on read-only mounts, which would pass a read through a read-only second
        mount of `~/.ssh` and moves a class decision into the probe. Recommended: (ii), proposed
@@ -5222,8 +5675,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        Eileen's data on Linux: the sockets and the token files `run/bus.json` and
        `run/session.json` sit under `$XDG_RUNTIME_DIR/eileen` (LINUX.md:226-227, :269), and #649
        keeps the machine-wide files at the build guard's root, `$XDG_STATE_HOME/eileen`, where
-       Windows keeps them under `%LOCALAPPDATA%\eileen` (BUILD.md:1167). Section 2.12 makes the
-       token files `EileenData`, tier 3 (BUILD.md:992); with one entry a worker's `Read` of
+       Windows keeps them under `%LOCALAPPDATA%\eileen` (section 2.15, "machine-wide",
+       BUILD.md:1202). Section 2.12's class table makes the token files `EileenData`, tier 3
+       (BUILD.md:1027); with one entry a worker's `Read` of
        `$XDG_RUNTIME_DIR/eileen/run/session.json` would be `Elsewhere`, tier 2, asked. Nothing
        writes the token files yet (`crates/eileen-runtime/src/loopback.rs:5-6`). Options: (i)
        `data_dir` becomes a list, `data_dirs`: the data folder, the runtime folder's `eileen` and
@@ -5235,7 +5689,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        the form. Not in a WP10 crate: check 14 refuses the vendor credential files' names in every
        source but `wide.rs` and its tests (`xtask/tidy/credential-boundary.toml:6-12` and :24-30),
        `RunWide`'s `bases`, which `too_wide` checks, are private (wide.rs:62), and BUILD.md 3.1
-       gives `eileen-shell-linux` no edge to `eileen-runtime` (BUILD.md:1326).
+       gives `eileen-shell-linux` no edge to `eileen-runtime` (its `eileen-shell-linux` row,
+       BUILD.md:1361).
      - Bases: `HOME`, which must be absolute (else no home lists, and `HOME` in `unread`), and the
        XDG folders, `XDG_CONFIG_HOME` (else `~/.config`), `XDG_DATA_HOME` (else `~/.local/share`)
        and `XDG_CACHE_HOME` (else `~/.cache`); a relative one is to be ignored, the XDG Base
@@ -5271,7 +5726,8 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
        Listing either whole as `Credential` would make every settings read tier 3, never asked,
        and neither can be a toolchain, which `too_wide` refuses for a folder that holds a tier 3
        entry (wide.rs:384-393).
-     - `Toolchain` (BUILD.md:991, read at tier 0): `$CARGO_HOME/registry` and `git` (else under
+     - `Toolchain` (section 2.12's class table, BUILD.md:1026, read at tier 0):
+       `$CARGO_HOME/registry` and `git` (else under
        `~/.cargo`), `$RUSTUP_HOME/toolchains` (else `~/.rustup`), npm's global modules at
        `$NPM_CONFIG_PREFIX/lib/node_modules` (a Unix prefix keeps them under `lib/`, where Windows'
        keeps them at the prefix, wide.rs:260 [inferred]) and uv's cache (`$UV_CACHE_DIR`, else the
@@ -5355,6 +5811,294 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   and 7; points 7, 8, 10, 12 and 31 of Findings for other packages; nono's
   `crates/nono-cli/data/policy.json` at 2568fb93bb, and git's `environment.c` and
   `Documentation/config/core.adoc` on its `master`, read on 2026-12-21.
+
+### On Linux, a caller's job is the one its proven parents reach, with the core as subreaper
+
+- Date: 2026-12-22
+- Status: proposed (by the assistant, for the owner to accept, change or strike). It answers
+  point 44's question to the owner (Findings for other packages), whether S1-L's Claude job
+  waits for the cgroup scope. Each of its five choices ends in a recommendation the owner can
+  answer yes or no.
+- Amends: BUILD.md section 2.12's Linux bullet under "Where the checks run" (BUILD.md:1108),
+  which also still says that every call of the module answers `Unsupported` (point 41); section
+  3.1's `ipc` paragraph, which names the cgroup scope among the module's Linux forms (:1370);
+  LINUX.md section 5's `Jobs` bullet (LINUX.md:187-190), and for a cancel its Supervision
+  bullet's "are not reached" (:155) and the record above "What outlives a supervised child in a
+  crash is the cgroup scope's"; and the job half of the record above "On Linux, the ipc sockets
+  and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope". The
+  code is WP10's: the walk, the subreaper and the reaper in `eileen-supervisor`'s `ipc/linux/`
+  and `ipc/jobs.rs` under D86 (DECISIONS.md:886; BUILD.md:1370 leaves the module's Linux forms
+  to WP10), as #463's were; the kill in its `linux.rs` by an amendment to WP0's crate, as #106's
+  was; and one call at `eileen run`'s start in `eileen-runtime`, which is WP2's
+  (`crates/eileen-runtime/Cargo.toml:13`).
+- Needs:
+  - A Linux job is the session its child leads (LINUX.md:187), and `Peer::facts` compares
+    sessions alone (`crates/eileen-supervisor/src/ipc/linux/callers.rs:112-127`, through
+    `Leader::holds_session`, `ipc/jobs.rs:44-73`), so a process that calls `setsid` is in no
+    job: `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` asserts it
+    (`crates/eileen-supervisor/src/tests/jobs/linux.rs:60-88`).
+  - Point 44 (#687) measured that the claude CLI 2.1.353 starts each Bash command in a session of
+    its own. So every command a worker runs passes the "outside every Eileen job" check of the
+    session role and of the state, control, `say` and `handoff` endpoints (BUILD.md:1097-1098)
+    from its start, and a cancel, which kills the CLI's process group
+    (`crates/eileen-supervisor/src/linux.rs:156-180`), leaves it running.
+  - The cgroup scope does not hold a process that moves itself: under systemd the cgroups a move
+    needs belong to the user (LINUX.md:190).
+  - macOS has the same process model and no Job Objects. The owner's #734
+    (`origin/wp13/supervisor-jobs`, 8287bc41) places a caller by its proven parents
+    (`crates/eileen-supervisor/src/ipc/macos/lineage.rs:1-35` there), where leaving a session or
+    a group changes nothing (`tests/jobs/macos.rs:132-169` there), and #737 made macOS 15.4 the
+    floor so that a link can be proven (MACOS.md:16-19).
+  - #775 (`wp10/run-callers-table`) pins the gap over the run's three servers as rows (c) and (d)
+    of its table (`crates/eileen-shell-linux/tests/it/run_callers.rs:21-26` and :114-123, as at
+    its 4a2d97c6).
+- Choices, each with what it costs:
+  1. **What a Linux job is.**
+     - (i) Lineage: a process is in the job of the first registered leader that its chain of
+       proven parents reaches.
+       - The walk starts at the peer, pinned as its `/proc/<pid>` folder by `Peer::open`
+         (callers.rs:44-64). At each process it reads the parent's id, field 4 of `stat`, one
+         field more for the parser that reads fields 6 and 22 after the last `)`
+         (`ipc/linux/stat.rs:18-32`), opens the parent's folder and steps up. It stops at a
+         registered leader whose entry's pidfd shows it unreaped (`waitid` with `WNOWAIT`,
+         jobs.rs:66-72): in that leader's job. At the core itself, it has found a child of the run
+         that no registry holds, or not yet: unknown, and refused, as macOS answers it
+         (lineage.rs:147-150 there). At PID 1, a parent id of 0, or a process that started before
+         the core (field 22 against the core's own), it answers outside, since everything a job
+         holds started after the core. After 256 links, #734's bound (lineage.rs:59-61 there), or
+         at a link it cannot prove, it answers unknown. An unknown is an error of `facts`, which
+         every caller check refuses (`crates/eileen-runtime/src/loopback/server.rs:467-485`).
+       - A link is proven when, with the parent's folder open, the child's `stat` read again
+         still names that parent, and the parent started no later than the child by the start
+         ticks of field 22. The kernel gives a process a new parent when its parent exits, before
+         that parent is a zombie (`exit_notify` calls `forget_original_parent` before it sets
+         `EXIT_ZOMBIE`, `kernel/exit.c:736-741` at v6.8), so a parent that a child still names
+         had not exited when its folder was opened, and the folder is that process.
+       - `setsid` and `setpgid` change no parent, so point 44's Bash commands stay in their
+         worker's job.
+       - An orphan goes to a live thread of its parent's process, else to the nearest ancestor
+         that set itself as a child subreaper, else to PID 1 (`find_new_reaper`,
+         `kernel/exit.c:616-656` at v6.8; prctl(2), `PR_SET_CHILD_SUBREAPER`). Without a
+         subreaper, an orphan of a job would be the child of the user's service manager, older
+         than the core, and so outside: any `cmd &` left by a command that ends, or a double fork,
+         would leave the job by the walk. So the core is the subreaper (choice 2), and an orphan
+         of any job becomes the core's child that no registry holds: unknown, as on macOS, where
+         an orphan is unknown by its parent's version (lineage.rs:17-18 and :22-27 there).
+       - Measured on this WSL2 machine (kernel 6.18) on 2026-12-22, with a scratch Perl script
+         that calls `prctl`, `pidfd_open` and `waitid` by their syscall numbers: with the
+         subreaper set, a grandchild that called `setsid` and whose parent then exited had the
+         subreaper for its parent, a session of its own, and was listed in the subreaper's
+         `/proc/<pid>/task/*/children`; without it, its parent was WSL's `Relay(57)`. An orphan
+         that had exited was the subreaper's zombie, and `waitid(P_PIDFD, WEXITED)` on a
+         `pidfd_open` of it reaped it with its exit status.
+       - Cost: each link reads a few `/proc` files (the parent's folder opened, its `stat`, and
+         the child's `stat` again). A worker's command itself is two links below its leader (the
+         command, the Bash tool's shell, the CLI; point 44), and what the command starts sits
+         deeper (a build or a test run, `npm run` to `sh` to `node`), each process a possible
+         caller, down to the 256-link bound, which is what bounds the walk. A hook's caller is
+         the leader itself (point 44: the CLI posts every hook from its own process), a shim is
+         one link below it, and an outside caller stops at its first ancestor older than the
+         core. The code pull request measures the walk at those depths and at the bound. The
+         loopback check already runs on a blocking task within `read_within`
+         (loopback/server.rs:470-475), which bounds the caller's wait, not the task, which runs
+         on to its end.
+     - (ii) The cgroup scope's membership. Cost: a process of the user can write itself into a
+       scope and out of one (LINUX.md:190), so membership proves neither in nor out, and the scope
+       keeps only the kill, the memory limit and the CPU weight, which it keeps under (i) too.
+     - (iii) The session, as now. Cost: point 44 stays whole. Every Bash command passes the
+       endpoints' check, and rows (c) and (d) stay apart from MACOS.md section 6's table
+       (MACOS.md:281-286).
+     - Recommended: (i).
+  2. **Where the subreaper is set.** It is an attribute of the whole process, which a child does
+     not inherit and `execve` keeps (prctl(2)). rustix 1.1.6 has it as the safe
+     `set_child_subreaper` and `child_subreaper` (`src/process/prctl.rs:866` and :849), under
+     the `process` feature that `eileen-supervisor` already enables
+     (`crates/eileen-supervisor/Cargo.toml:38`).
+     - (a) Once, at `eileen run`'s start, before its first child: one call of
+       `eileen-supervisor`'s Linux code beside `Jobs::new()`
+       (`crates/eileen-runtime/src/cli/run.rs:131`, before `wire` starts any child at :140), a
+       line WP2 adds; and in each test that asks for it, under nextest, which runs each test in a
+       process of its own and which `cargo xtask` runs every test through
+       (`xtask/src/cargo_run.rs:91-97` and :181-186). `facts` reads the setting, and where it is
+       not set answers unknown in place of outside, since an orphan of a job cannot then be told
+       from a process outside the run: a missing call fails closed.
+     - (b) In `Jobs::new`, or at the first `spawn`. Cost: every process that makes a registry
+       becomes a subreaper, each supervisor test among them, and keeps its helpers' orphans as
+       zombies unless it also runs a reaper: the grandchild that leaves its session in
+       `a_grandchild_is_in_its_job_until_it_leaves_the_session` (tests/jobs/linux.rs:60-88), for
+       one.
+     - (c) Not at all. Cost: an orphan of a job reads as outside (choice 1).
+     - Recommended: (a).
+  3. **Reaping what the core adopts.** An adopted orphan is the core's child, and once it exits
+     the core's zombie, holding its process id until it is reaped. tokio reaps only the children
+     it spawned, each by its id (tokio 1.53.3's `process/unix/reap.rs:89` and `orphan.rs:118`),
+     and the supervisor only its own. The thread name `supervisor.reap` is taken by the guard's
+     reaper (`crates/eileen-supervisor/src/detached.rs:81`).
+     - (a) A task, `supervisor.orphans`, started with the subreaper. On each `SIGCHLD` (tokio's
+       `signal` feature, in the workspace's tokio, `Cargo.toml:68`) and on a slow tick, it lists
+       the core's children from `/proc/self/task/*/children`, every thread's, since an orphan goes
+       to any live thread of the subreaper; where that file is missing, from a scan of `/proc` for
+       a parent id equal to the core's. For each it opens a pidfd (`pidfd_open`, rustix's
+       `src/process/pidfd.rs:29`) and waits for it with `waitid(P_PIDFD, WEXITED | WNOHANG)`
+       (`src/process/wait.rs:398-399` and :488), by pidfd and never by PID or group, as the
+       supervisor waits (LINUX.md:154), unless the supervisor spawned it (the set below) or it is
+       in the core's own session.
+       - The skip set is every child the supervisor spawned, not the registry's entries, since
+         two kinds of supervised child are the core's and in no registry. One is spawned with no
+         registry: `ChildSpec::new` defaults to `jobs: None`
+         (`crates/eileen-supervisor/src/child.rs:141`), and the harness's git calls run that way
+         in the core (`crates/eileen-harness/src/git.rs:401-404`). The other is a registered
+         child whose `Child` dropped: its entry leaves at once (`ipc/jobs.rs:178-189`,
+         child.rs:371-374), and tokio puts the child in its orphan queue and reaps it later by
+         its id (tokio 1.53.3's `src/process/unix/pidfd_reaper.rs:203-209`). Both lead a session
+         of their own (linux.rs:3-5), so the session test skips neither. Reaping one would take
+         its exit status from the harness's wait, which would get `ECHILD`, or from tokio's
+         later `waitpid`, which would get `ECHILD` or, once the id is reused, reap another child
+         of the core: the reused-id hazard LINUX.md:154 rules out.
+       - So `eileen-supervisor`'s Linux code keeps one set for the process, `Supervised`: each
+         child it forks, by its pid and a pidfd of it. The fork thread (linux.rs:3-4 and :61-88)
+         takes the set's lock before `wrap.spawn()` and lets it go only once the child is in, and
+         the reaper takes that lock around each check and wait, so it never meets a supervised
+         child that the set does not hold. An entry leaves only once its child is reaped, by the
+         supervisor or by tokio, its wait or its orphan queue: under the lock the reaper drops
+         each entry whose pidfd answers `ECHILD` to `waitid(P_PIDFD, WEXITED | WNOHANG |
+         WNOWAIT)`, which happens only after that reap. Dropping a `Child` leaves its entry in,
+         so the window from the drop to tokio's reap is closed, and no caller has to pass a
+         registry: the harness's git calls need no change.
+       - For each listed pid the reaper opens its pidfd first and reads the set after, and it
+         reaps only when no entry with that pid is unreaped. An unreaped entry's pid names its
+         child and no other process, so the pidfd opened is that child, and the reaper skips it.
+         An entry that answers `ECHILD` is stale, and the listed process is not the supervisor's,
+         since a supervised child holding that pid would have an unreaped entry of its own.
+       - A child that some library in the core forks for itself, outside the supervisor, stays
+         in the core's session unless it calls `setsid`, and so does the guard, which leads only a
+         process group (`process_group(0)`, detached.rs:88), so the reaper skips both. Eileen's
+         own code starts no child but through the supervisor (`clippy.toml:18-19`), and every
+         orphan of a job is in a job's session or one of its own, since every job's leader leads
+         a session of its own (linux.rs:3-5) and no call joins an existing session.
+       - The children file lists children reliably only while they are stopped, and a child that
+         exits while it is read can hide others (proc_tid_children(5)), so a listing can miss
+         one, and a later listing, at the next `SIGCHLD` or tick, finds it. Its kernel option is
+         set here (`CONFIG_PROC_CHILDREN=y` in `/proc/config.gz`) and on Ubuntu's kernels
+         [inferred]; the scan of `/proc` serves where it is not.
+       - Cost: one listing per `SIGCHLD`, and a pidfd and a `waitid` per adopted child.
+     - (b) `waitid(P_ALL, WEXITED | WNOHANG | WNOWAIT)` to peek, then reap what is not held.
+       Cost: a peek answers one zombie, the kernel's choice, so a child of tokio's or the
+       supervisor's that has exited and is not yet reaped hides every adopted zombie behind it.
+     - (c) No reaper. Cost: each adopted orphan that exits stays a zombie, holding its process id
+       and counting toward the user's process limits [inferred], until the run ends.
+     - Recommended: (a).
+  4. **Ending what a job leaves when its leader is killed.** Point 44's first consequence: the
+     supervisor kills the CLI's process group (linux.rs:156-180), so a command that runs at a
+     cancel runs on with its children, and what a command left in the background outlives the
+     session.
+     - (a) Stop, then kill, the tree below the leader before the group's kill. The supervisor
+       walks down from the leader: it takes a pidfd of each process, stops it with
+       `pidfd_send_signal(SIGSTOP)` (rustix's `src/process/pidfd.rs:41`), which no process can
+       catch, and reads its children once its `stat` shows it stopped (field 3, `T`), within a
+       bound, reading them again once those are stopped too, since the file is reliable only for
+       stopped children (proc_tid_children(5)). Then it kills each process it stopped through its
+       pidfd, the deepest first, and the leader's group as now. A stopped process forks no more,
+       so nothing a running command starts during the kill escapes it. Deepest first, so that no
+       kill leaves a stopped process group orphaned, which the kernel would wake with `SIGHUP`
+       and `SIGCONT` (`kill_orphaned_pgrp`, `kernel/exit.c:679` at v6.8). What the kills orphan
+       comes to the core, whose reaper (choice 3) reaps it.
+       - What it cannot reach: a process whose parent exited while the job ran, which is already
+         the core's and below no process of the job (a double fork, a `cmd &` that a finished
+         command left, `setsid -f`, `nohup`). A command that double-forks is in the job's tree
+         only while the middle process lives, and once that exits the kernel gives the
+         grandchild to the nearest subreaper, the core, not to the job. So at the run's stop the
+         reaper also ends the tree of every child the core adopted, all of them some job's
+         leftovers, since the core adopts only what descends from its own children.
+       - What it closes of point 44 before the scope: a cancel ends the command that runs and
+         everything below it, and what a finished command left behind ends when the run stops,
+         no longer after it. A crash of the core still leaves both to the user's service manager
+         (the record "What outlives a supervised child in a crash is the cgroup scope's").
+         BUILD.md 4.7's invariant 8, "killed children leave no descendants" (BUILD.md:3874), then
+         holds on Linux for what is below a leader at its kill.
+       - Cost: a walk and a bounded wait per level at each cancel. A process the user cannot
+         signal (set-user-ID) is not stopped, and one in uninterruptible sleep stops only when it
+         wakes, so the bound lets the kill go ahead without it.
+     - (b) After the group's kill, end the tree of each child the core adopts at that moment, as
+       a Job Object's kill-on-close would. Cost: an adopted process carries no mark of whose it
+       was, so the moment is the only tie, and with two jobs ending together, or another job's
+       command ending then, it ends another job's process; each kill orphans the next level, so
+       the cascade races every fork below it.
+     - (c) End every orphan as the core adopts it. Cost: a worker's background process (a server
+       it starts with `&` and then queries) would end with the command that started it, where
+       Windows keeps it until the job ends (BUILD.md:1107); and the kernel tells a new parent of
+       an adoption only when the orphan is already a zombie (`reparent_leader`,
+       `kernel/exit.c:670-677` at v6.8), so the core finds the others only by listing.
+     - (d) Nothing before the scope. Cost: point 44's first consequence stays whole.
+     - Recommended: (a), with the ends at the run's stop.
+  5. **The order of the pieces and their tests.**
+     1. The owner answers choices 1 to 4.
+     2. WP10, a feature under D86, under about 500 lines of logic: the walk in `ipc/linux/` (a
+        `lineage` module beside `callers.rs`, field 4 in `stat.rs` with the `linux_proc_stat`
+        target's invariants), `facts` by the walk, the subreaper call and the reaper, which
+        merges only once 3's `Supervised` set is on `main`. Its tests mirror #734's
+        (`tests/jobs/macos.rs:91-207` there) against real processes, this test binary run again:
+        a child in its own job alone (:91-119); a descendant that leaves its session still in
+        its job, and one whose parent exited unknown (:132-169); what a reaped leader left
+        behind unknown (:171-193); and a child that exits at once still leading its job until it
+        is reaped (:195-207). Linux adds an adopted orphan reaped with no child of the
+        supervisor's taken, and a supervised child whose `Child` dropped and one spawned with
+        `jobs: None`, each reaped by tokio or the supervisor, never by the orphan reaper.
+        `a_grandchild_is_in_its_job_until_it_leaves_the_session` (tests/jobs/linux.rs:60-88)
+        becomes the second of these.
+     3. WP10, an amendment to WP0's `eileen-supervisor` as #106 was, in `linux.rs`: choice 3's
+        `Supervised` set, joined on the fork thread, with a test that every child forked is in
+        it until it is reaped, a dropped one included; and choice 4's kill, with a test that a
+        cancel ends a command running below the leader in a session of its own, and its child.
+     4. WP2: the call at the run's start (choice 2), in its own pull request or by amendment.
+     5. `wp10/run-callers-table`'s rows flip with 2: (c) from closed, welcome and 403 to closed,
+        closed and 403, as MACOS.md:286 has an unknown caller; and (d) from closed, welcome and
+        403 to welcome, closed and 2xx, as row (a) reads (run_callers.rs:114-123).
+     6. The owner's amendment of BUILD.md sections 2.12 and 3.1 that says this for Linux, beside
+        point 41's text; LINUX.md section 5 follows by WP10.
+     - Recommended: this order. The code of 2 can be drafted before the answer, since #734 builds
+       the same design for macOS.
+- Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
+  first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
+  is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
+  that ask (2 (a)). A task reaps what the core adopts by pidfd, never a child the supervisor
+  spawned, which a set holds from before its fork until tokio or the supervisor reaps it, a
+  dropped child and one in no registry included, nor one in the core's own session (3 (a)). A
+  cancel stops and kills the tree below the leader, and the run's stop ends what the core adopted
+  (4 (a)). The pieces come in the order of 5. The kill stays the leader's process group with that
+  walk, and the cgroup scope stays planned for what a crash leaves, the memory limit and the CPU
+  weight. S1-L's Claude job does not wait for the scope.
+- Why: Point 44 makes the session rule wrong for every Bash command, not only for a process that
+  leaves on purpose, and the scope cannot hold a process that moves itself (LINUX.md:190). A
+  process cannot change its parent but by that parent's exit, and with the core as subreaper
+  that exit hands it to the core, where it is unknown and refused, never outside. The owner chose
+  the same rule for macOS, so both Unix OSes would give MACOS.md section 6's table the same
+  answers. The subreaper that the walk needs also hands the core what a cancel leaves, which is
+  why choice 4 can close most of point 44's first consequence before the scope.
+- Consequences: Until the owner answers, LINUX.md section 5's rule stands: a worker's Bash
+  commands are outside its job, and a cancel leaves them running. On yes, rows (c) and (d) flip.
+  A child the core spawned that is not yet in the registry is unknown for that moment, as on
+  macOS (lineage.rs:147-148 there). A member that a leader leaves behind is unknown from the
+  leader's exit, where the session rule kept it in the job until the leader was reaped
+  (jobs.rs:60-72): it fails closed. The guard, the one child outside every job (detached.rs:1-2),
+  is the core's child in no registry and so unknown, which changes nothing, since it reaches the
+  core only over its own local socket (BUILD.md:333) and no caller check reads that. A process
+  started through the user's service manager or D-Bus activation stays outside, as LINUX.md:188
+  says now and as on Windows through the shell, WMI or the Task Scheduler (BUILD.md:1107), so
+  BUILD.md section 7's open risk stays open until v0.2's sandbox. When the scope comes it keeps
+  the kill on a crash, the memory limit with `memory_limit_hit` and the CPU weight, and no caller
+  check reads it: LINUX.md:189's `in_any_job` by scope goes.
+- Source: point 44 (#687) and its measurement under Measured, and not yet verified; #775's
+  `run_callers.rs`, read at 4a2d97c6; on `main` at dd08ab9a, `crates/eileen-supervisor/src/`'s
+  `ipc/jobs.rs`, `ipc/linux/callers.rs`, `ipc/linux/stat.rs`, `linux.rs`, `detached.rs` and
+  `tests/jobs/linux.rs`, `crates/eileen-supervisor/Cargo.toml`, `crates/eileen-runtime/src/`'s
+  `cli/run.rs` and `loopback/server.rs`, `xtask/src/cargo_run.rs` and `clippy.toml`; #734's
+  `ipc/macos/lineage.rs` and `tests/jobs/macos.rs` on `origin/wp13/supervisor-jobs` at
+  8287bc41; rustix 1.1.6's `src/process/prctl.rs`, `pidfd.rs` and `wait.rs` and tokio 1.53.3's
+  `src/process/unix/`, read in the registry's sources; Linux v6.8's `kernel/exit.c`; prctl(2),
+  proc_tid_children(5), proc_pid_stat(5), pidfd_open(2), pidfd_send_signal(2) and waitid(2),
+  read on 2026-12-22; the measurement above; BUILD.md sections 2.12, 3.1 and 4.7; LINUX.md
+  section 5; MACOS.md sections 1 and 6; D86.
 
 ## Owner direction to record
 
@@ -5584,7 +6328,7 @@ Measured so far, each where it is recorded:
   under each `env -i` set and 9 under the shell's, of which one may be the `PWD` that dash adds
   where it was missing; names not logged), not a default set: a worker, whose environment
   keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
-  `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
+  `/run/user/<euid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
   a brain under #512's list gives its shim none (point 21). The hooks' connections come from
   the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below), which also
   saw the MCP server in the CLI's session with a worker's argv (without `--effort` and
@@ -5705,7 +6449,8 @@ Not yet verified:
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
+  registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
+  (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
