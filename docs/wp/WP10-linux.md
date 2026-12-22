@@ -1491,10 +1491,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   session; each pipe bound and not served; every caller taken as the session's own (200 for 403);
   any token taken (403 for 401); and a brain with no kill, no parent-death signal and no end at a
   closed stdin, which ran on after its run. With the kill alone skipped the tests still pass, since
-  the kernel's parent-death signal ends the brain with the run. What `wp10/run-callers-table`
-  checks of an outsider on servers a test makes, this checks on the real binary's. It advances
-  BUILD.md 6.12 acceptance 3: the brain runs as a job, and an outside process is refused, in the
-  real run and in the desktop lane's logind session.
+  the kernel's parent-death signal ends the brain with the run. The pipes' check shows them served
+  and no more, since the dispatcher checks a caller only after its hello: what it answers an
+  outsider that says one is `wp10/run-callers-table`'s, on servers a test makes. It advances
+  BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
+  the real run and in the desktop lane's logind session.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or

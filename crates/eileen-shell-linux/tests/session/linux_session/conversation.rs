@@ -2,8 +2,9 @@
 //! `eileen-stub-harness` for `claude`, started from an environment with the session's bus and no
 //! `XDG_RUNTIME_DIR`, so that the core, the speech process and the brain's stub all meet in
 //! `/run/user/<euid>`, the folder logind made for the session's user (#624's fallback), and
-//! stopped at SIGINT. While it serves, the test's process, which is in none of its jobs, calls its
-//! dispatcher's pipes and its brain's `Stop` hook and is turned away, and once it has stopped
+//! stopped at SIGINT. While it serves, its dispatcher closes a connection to each of its pipes
+//! that ends without a hello, as it would any process's, and its hooks endpoint refuses its
+//! brain's `Stop` hook from the test's process, which is in none of its jobs. Once it has stopped,
 //! neither its speech process nor its brain runs on. `tests/common/conversation.rs` says what it
 //! runs and checks; `run_stop::e2e` in `tests/it` is the same test in a runtime folder of its own,
 //! and `run` here starts and stops the test's own copy of the Linux wiring from the same folder.

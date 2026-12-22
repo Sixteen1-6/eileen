@@ -29,11 +29,12 @@
 //! - **The brain** is the run's `eileen-stub-harness` child, found in `/proc` as its speech
 //!   process is. It is a job of the run's, which on Linux is the session its process leads
 //!   (LINUX.md section 5), so it must lead one of its own.
-//! - **An outsider.** The test's process is in none of the run's jobs. While the run serves, a
-//!   connection of the test's to each dispatcher pipe that ends without a hello must be closed,
-//!   as `eileen_run.rs` expects of the test's own copy of the wiring, and the brain's `Stop` hook,
-//!   posted by the test, refused: 403 with the brain's own token, since the caller is outside its
-//!   job, then 401 for the same bytes with only the token changed. The endpoint checks the host,
+//! - **The pipes.** While the run serves, a connection to each dispatcher pipe that ends without a
+//!   hello must be closed, as `eileen_run.rs` expects of the test's own copy of the wiring. It
+//!   shows the pipe served, not a caller refused: the dispatcher checks a caller after its hello.
+//! - **An outsider.** The test's process is in none of the run's jobs, so the brain's `Stop` hook,
+//!   posted by the test, must be refused: 403 with the brain's own token, since the caller is outside
+//!   its job, then 401 for the same bytes with only the token changed. The endpoint checks the host,
 //!   the session header, the token and the caller in that order, so the first answer shows that
 //!   the token alone earns the second. The URL comes from the settings file the brain's command
 //!   line names, in the run's data folder, and the session and the token from its environment.
