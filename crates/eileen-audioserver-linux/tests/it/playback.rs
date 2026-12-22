@@ -37,6 +37,9 @@ const TARGET: u32 = 7680;
 /// gives 5 ms of the 20 to the sink. The client's buffer is as large.
 const TLENGTH: u32 = 5760;
 
+/// A second of float32le at 48 kHz stereo, in bytes: the most a stream owes the server.
+const SECOND: usize = 384_000;
+
 /// What a stream's callbacks hand the test: how many samples each fill took, and each trouble.
 struct Heard {
     filled: Receiver<usize>,
@@ -65,7 +68,8 @@ fn silence(samples: &mut [f32]) {
 /// Opens `spec` on `server`'s socket, with a fill that counts up from 0, one for each sample,
 /// and callbacks that hand what they do to the test.
 fn open<T: Send + 'static>(server: &FakeServer<T>, spec: PlaybackSpec) -> (PlaybackStream, Heard) {
-    let (fills, filled) = sync_channel(64);
+    // Room for every fill of a second's request, a buffer at a time, before the test reads them.
+    let (fills, filled) = sync_channel(256);
     let (troubles, trouble) = sync_channel(64);
     let mut next = 0.0;
     let fill = move |samples: &mut [f32]| {
@@ -82,10 +86,20 @@ fn open<T: Send + 'static>(server: &FakeServer<T>, spec: PlaybackSpec) -> (Playb
 
 /// Shakes hands, creates the stream on [`CHANNEL`] with a first request of `missing` bytes, and
 /// takes the play: the audio asked for, then the uncork, which it answers. Gives the audio.
-fn open_and_play(client: &mut Client, missing: u32) -> Vec<Vec<u8>> {
+///
+/// With `early` bytes, the fake asks for them while the stream is still corked, after another
+/// stream's request, and then suspends the stream, which the test hears before it plays: the
+/// audio before the uncork is then `missing` and `early` together.
+fn open_and_play(client: &mut Client, missing: u32, early: Option<u32>) -> Vec<Vec<u8>> {
     client.shake_hands();
     let _create = client.create_playback(CHANNEL, missing, TLENGTH);
-    let first = client.audio_until(CHANNEL, usize::try_from(missing).unwrap());
+    if let Some(early) = early {
+        client.event(REQUEST, &[Value::U32(OTHER), Value::U32(64)]);
+        client.event(REQUEST, &[Value::U32(CHANNEL), Value::U32(early)]);
+        client.event(PLAYBACK_STREAM_SUSPENDED, &[Value::U32(CHANNEL), Value::Bool(true)]);
+    }
+    let owed = missing + early.unwrap_or(0);
+    let first = client.audio_until(CHANNEL, usize::try_from(owed).unwrap());
     let (command, tag, values) = client.read();
     assert_eq!(command, CORK_PLAYBACK_STREAM, "a play is an uncork, after the first request");
     assert_eq!(values, [Value::U32(CHANNEL), Value::Bool(false)], "of the stream's channel");
@@ -170,9 +184,13 @@ fn an_opened_stream_stays_corked_until_played() {
 fn each_request_is_filled_with_the_bytes_asked() {
     let (done, finished) = sync_channel(1);
     let server = FakeServer::start(move |client| {
-        let mut frames = open_and_play(client, TLENGTH);
+        // 1920 bytes asked while corked: owed with the first request, and filled at the play.
+        let mut frames = open_and_play(client, TLENGTH, Some(1920));
         let whole = 4 * usize::try_from(TLENGTH).unwrap();
-        for (asked, due) in [(1920, 1920), (1925, 1920), (3, 8), (4 * TLENGTH, whole)] {
+        // The last asks for more than a second, of which a second is owed and no more.
+        let requests =
+            [(1920, 1920), (1925, 1920), (3, 8), (4 * TLENGTH, whole), (400_000, SECOND)];
+        for (asked, due) in requests {
             // Another stream's request first, which is not this stream's to fill.
             client.event(REQUEST, &[Value::U32(OTHER), Value::U32(64)]);
             client.event(REQUEST, &[Value::U32(CHANNEL), Value::U32(asked)]);
@@ -182,19 +200,24 @@ fn each_request_is_filled_with_the_bytes_asked() {
         (frames, deleted_then_hung_up(client))
     });
     let (stream, heard) = open(&server, PlaybackSpec::SPEAKERS);
+    assert_eq!(heard.trouble.recv_timeout(WAIT).unwrap(), Trouble::Suspended, "asked while corked");
     stream.play(DEADLINE).unwrap();
     finished.recv_timeout(WAIT).unwrap();
     drop(stream);
     let (frames, hung_up) = server.finish();
     let sizes: Vec<usize> = frames.iter().map(Vec::len).collect();
+    let mut due = vec![5760, 1920, 1920, 1920, 8, 5760, 5760, 5760, 5760];
+    due.extend([5760; SECOND / 5760]);
+    due.push(SECOND % 5760);
     assert_eq!(
-        sizes,
-        [5760, 1920, 1920, 8, 5760, 5760, 5760, 5760],
-        "the first request; each after it in whole sample frames, 5 bytes of 1925 carried to the \
-         3 asked next; and a request past the buffer a buffer at a time"
+        sizes, due,
+        "the first request and the one asked while corked; each after it in whole sample frames, \
+         5 bytes of 1925 carried to the 3 asked next; a request past the buffer a buffer at a \
+         time; and of one past a second, a second"
     );
     let samples = samples(&frames);
-    let counted: Vec<f32> = (0..8162_u16).map(f32::from).collect();
+    let counted: Vec<f32> =
+        std::iter::successors(Some(0.0), |n| Some(n + 1.0)).take(104_642).collect();
     assert_eq!(samples, counted, "every sample filled, once each, in order");
     assert_eq!(heard.filled.try_iter().sum::<usize>(), samples.len(), "and no more filled");
     assert!(hung_up, "deleted, then closed");
@@ -203,7 +226,7 @@ fn each_request_is_filled_with_the_bytes_asked() {
 #[test]
 fn underflow_and_started_are_reported() {
     let server = FakeServer::start(|client| {
-        let _first = open_and_play(client, TLENGTH);
+        let _first = open_and_play(client, TLENGTH, None);
         client.event(STARTED, &[Value::U32(OTHER)]);
         client.event(STARTED, &[Value::U32(CHANNEL)]);
         client.event(UNDERFLOW, &[Value::U32(OTHER), Value::S64(0)]);
@@ -227,7 +250,7 @@ fn underflow_and_started_are_reported() {
 #[test]
 fn a_killed_or_moved_stream_says_so() {
     let server = FakeServer::start(|client| {
-        let _first = open_and_play(client, TLENGTH);
+        let _first = open_and_play(client, TLENGTH, None);
         client.event(PLAYBACK_STREAM_MOVED, &moved(OTHER, false));
         client.event(PLAYBACK_STREAM_MOVED, &moved(CHANNEL, false));
         client.event(PLAYBACK_STREAM_SUSPENDED, &[Value::U32(OTHER), Value::Bool(true)]);
@@ -252,7 +275,7 @@ fn a_killed_or_moved_stream_says_so() {
     assert!(server.finish().is_none(), "the connection closed with nothing more sent");
     // A server that goes away mid-stream.
     let server = FakeServer::start(|client| {
-        let _first = open_and_play(client, TLENGTH);
+        let _first = open_and_play(client, TLENGTH, None);
     });
     let (stream, heard) = open(&server, PlaybackSpec::SPEAKERS);
     stream.play(DEADLINE).unwrap();
@@ -264,7 +287,7 @@ fn a_killed_or_moved_stream_says_so() {
 #[test]
 fn a_dropped_stream_is_deleted_within_its_bound() {
     let server = FakeServer::start(|client| {
-        let _first = open_and_play(client, TLENGTH);
+        let _first = open_and_play(client, TLENGTH, None);
         let deleted = client.read_or_end();
         if let Some((_, tag, _)) = &deleted {
             client.reply(*tag, &[]);
@@ -280,7 +303,7 @@ fn a_dropped_stream_is_deleted_within_its_bound() {
     assert!(hung_up, "and the connection closed after the reply");
     // A server that reads the delete and never answers it.
     let server = FakeServer::start(|client| {
-        let _first = open_and_play(client, TLENGTH);
+        let _first = open_and_play(client, TLENGTH, None);
         let (command, _, _) = client.read();
         (command, client.hung_up())
     });
