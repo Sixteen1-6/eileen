@@ -51,8 +51,8 @@ const MANGLE_ESCAPES: &[(char, &str)] =
 /// The device the `linux_uevent` input names a field of: a USB device, as the kernel names one.
 const USB_DEVICE: &[u8] = b"/devices/pci0000:00/0000:00:14.0/usb1/1-1";
 
-/// What separates the parts of a `linux_mime_database` input: a character no line of the
-/// database's files holds and no extension `handler` takes.
+/// What separates the parts of a `linux_mime_database` input: NUL, which no extension `handler`
+/// takes and no line of the database's files needs.
 const MIME_PART: char = '\0';
 
 /// The files of one data folder in a `linux_mime_database` input: `globs2`, `aliases` and
@@ -347,8 +347,8 @@ fn mime_types_hold<'t>(
         return Err("an extension's types are none, or not sorted and each once");
     }
     let globbed: BTreeSet<&str> = globs
-        .filter_map(|line| {
-            let mut fields = line.split(':').skip(1);
+        .filter_map(|text| {
+            let mut fields = text.split(':').skip(1);
             let (mime, pattern) = (fields.next()?, fields.next()?);
             (!pattern.is_empty() && pattern != NO_GLOBS).then_some(mime)
         })
@@ -510,7 +510,8 @@ fn percent_decoded(text: &str) -> Option<String> {
     let mut pieces = text.split('%');
     let mut bytes = pieces.next().unwrap_or_default().as_bytes().to_vec();
     for piece in pieces {
-        let digits = piece.get(..2).filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let digits =
+            piece.get(..2).filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))?;
         bytes.push(u8::from_str_radix(digits, 16).ok()?);
         bytes.extend_from_slice(piece.get(2..)?.as_bytes());
     }
