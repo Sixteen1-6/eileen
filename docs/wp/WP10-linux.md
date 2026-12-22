@@ -1502,7 +1502,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   built-in tool on Linux is `Unknown`, tier 2 and HUD only. Nothing composed a probe on
   any OS then: `WinPathProbe` is the owner's #445, merged on 2026-12-20 as 1a3cffd2, and since
   #641 and #657 `eileen run` gives it to the servers and the run-wide folders on Windows and
-  `NoProbe` to the servers elsewhere (below).
+  `NoProbe` to the servers elsewhere, and since #457 `LinuxPathProbe` on Linux (below).
 - #416 (as f0495a1): the harness component, which runs worker sessions, with a one-line change to
   WP2's `eileen-cli` (`wiring.rs`, to `eileen_harness::unwired()`), the file whose
   `platform_components` WP10's amendment #457 changes for Linux.
@@ -1565,7 +1565,8 @@ WP10's work; each item says what it changes for Linux:
   proposes), and answers `Unavailable` for `shortcut_target` and `handler` until the shell's COM
   thread (`paths.rs`), where `LinuxPathProbe` serves all seven. Nothing composed either probe
   then; since #641 and #657 (the next list) `eileen run` composes `WinPathProbe` on Windows,
-  for the servers and the run-wide folders, and `NoProbe` elsewhere, and the runtime's `place`
+  for the servers and the run-wide folders, and `NoProbe` elsewhere (since #457 the servers
+  `LinuxPathProbe` on Linux), and the runtime's `place`
   and `classify` still read Windows' grammar (#443, above).
 - #566, #570, #572, #575, #576 and #578 (as 2dc64fb, 84b917b, b111dd8, 3ea6fbb, 0cfaeb0 and
   2a9241f): the dispatcher's two pipes and which shims it admits (`eileen-runtime`'s
@@ -1597,9 +1598,9 @@ WP10's work; each item says what it changes for Linux:
   (#202): the same signature and a `ZoneOffsets` of the same shape (`initial_min` and
   `changes`), each crate's own like its `ZoneError`. So the signature the Linux reader was to
   follow is settled, with no change to it. Neither reader was called then; since #634
-  `eileen run` calls Windows' and converts its answer to `LocalTime`, since #756 macOS's too
-  (`crates/eileen-cli/src/wiring.rs:144-170`), and gives Linux UTC until #457 (open) calls
-  `eileen_shell_linux::zone`'s reader the same way (the next list).
+  `eileen run` calls Windows' and converts its answer to `LocalTime`, since #756 macOS's too,
+  and since #457 Linux's, `eileen_shell_linux::zone`'s reader, the same way
+  (`crates/eileen-cli/src/wiring.rs`; the next list).
 - #586 and #590 (`wp2/shell-tray` and `wp2/shell-hotkey`, as a2bcdb4 and f5f77d7): the tray and
   the mute hotkey on Windows, run by `WinShell::start(on_input)`, a sink of the shell's own and
   not a `ShellHost` method. The tray's mute item unmutes only when Raw Input saw a device click,
@@ -1611,7 +1612,7 @@ WP10's work; each item says what it changes for Linux:
   mutes to the core's input queue since #629 (`wp10/shell-component-mute`); unmute, approve and
   deny still wait for the device rule (Findings for other packages). Nothing calls
   `WinShell::start` yet: `eileen-cli` still gives `eileen run` the Windows shell's idle
-  component (`wiring.rs`), and nothing on Linux (#457).
+  component (`wiring.rs`), and since #457 Linux `eileen-shell-linux`'s.
 - #588 (`wp2/platform-chord`, as fc9e20b): one chord grammar, `eileen_platform::chord::Chord`,
   which the desktop server and the Windows shell read. Its doc says the Linux shell still has its
   own reader, `trigger_of_chord`, which "takes fewer spellings, each with the same meaning", so
@@ -1678,23 +1679,24 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   `wp10/run-stops-on-sigterm` takes up; off Windows the data folder falls back to
   `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`), which #649 (open) gives
   LINUX.md's form. The wiring calls Windows' zone reader, and since #756 macOS's
-  (`crates/eileen-cli/src/wiring.rs:144-170`), and gives Linux UTC, under a doc line that said
-  `eileen-shell-linux` had no zone reader, untrue since #202, and since #756 says WP10 wires it
-  there (`wiring.rs:172`); #457 (open) makes Linux's call. The shell in the run is the Windows
-  crate's `IdleComponent`, which accepts toasts and does nothing (`wiring.rs:133-136`,
-  `eileen-shell-win`'s `component`), and nothing on Linux (`wiring.rs:138-142`), where #457
-  wires `eileen-shell-linux`'s component.
+  (`crates/eileen-cli/src/wiring.rs`), and gave Linux UTC, under a doc line that said
+  `eileen-shell-linux` had no zone reader, untrue since #202, and since #756 said WP10 wires it
+  there; since #457 it calls Linux's, `eileen_shell_linux::zone`'s reader, the same way. The
+  shell in the run is the Windows crate's `IdleComponent`, which accepts toasts and does nothing
+  (`wiring.rs`, `eileen-shell-win`'s `component`), and it gave Linux none; since #457 it gives
+  Linux `eileen-shell-linux`'s component.
 - #641 (`wp2/run-servers`, as e67c558): `eileen run` makes the hooks' loopback endpoint and the
   dispatcher's two pipes over one session registry before any component starts, with the parts
   `eileen-cli` brings (`crates/eileen-cli/src/wiring/servers.rs`): the platform's path probe, no
   origins at first (`NoOrigins`, so every call from a session Eileen started was refused; since
   the owner's #691 and #699 the harness's record of the turn or job each session is on, `Doing`)
-  and the owner's pipe. The probe is `WinPathProbe` on Windows and `NoProbe` elsewhere
-  (`servers.rs:41-49`), which answers `Unavailable` to every call, so on Linux every path a
-  worker's tool names is `Unknown` and never allowed, whatever `LinuxPathProbe` would answer
-  (Still open). Since #456 the pipes answer on Linux, so a Linux run serves the dispatcher on its
-  sockets in the runtime folder rather than logging `dispatcher.unserved`, as an OS with no
-  pipes does, both servers over one session registry
+  and the owner's pipe. The probe was `WinPathProbe` on Windows and `NoProbe` elsewhere
+  (`servers.rs`), which answers `Unavailable` to every call, so on Linux every path a worker's
+  tool names was `Unknown` and never allowed, whatever `LinuxPathProbe` would answer; since #457
+  it is `LinuxPathProbe` on Linux, which changes no class until the runtime's classifier reads
+  Unix paths (Still open). Since #456 the pipes answer on Linux, so a Linux run serves the
+  dispatcher on its sockets in the runtime folder rather than logging `dispatcher.unserved`, as
+  an OS with no pipes does, both servers over one session registry
   (`eileen-runtime::cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`,
   which makes them on Linux's sockets in a copy of the test binary with a runtime folder of its
   own), and the loopback server checks its callers through `OsCallers` over #463's Linux forms
