@@ -10,7 +10,7 @@ use eileen_platform::{AudioEndpoints, Deadline, EndpointInfo, PlatformError, Str
 use eileen_stdx::clock::{self, Clock};
 
 use super::endpoints_on;
-use crate::audio_server::{FakeAudioServer, HEADSET, MONITOR, Machine, SOURCE};
+use crate::audio_server::{DUMMY, FakeAudioServer, HEADSET, MONITOR, Machine, SOURCE};
 
 /// The endpoint the fake audio server's device `id` is, named `name`, with `channels` at 48 kHz.
 fn endpoint(id: &str, name: &str, channels: u16) -> EndpointInfo {
@@ -111,6 +111,19 @@ fn a_default_sink_with_no_monitor_has_no_loopback() {
         endpoints.default_capture(StreamCategory::Speech),
         Ok(endpoint(SOURCE, "USB Headset Microphone", 1)),
         "and the microphone is there still"
+    );
+}
+
+#[test]
+fn a_servers_placeholder_sink_is_no_loopback_endpoint() {
+    // What both servers' default sink is on a machine with no output device. It has a monitor.
+    let audio = FakeAudioServer::answering(Machine { sink: Some(DUMMY), ..HEADSET });
+    let bus = PrivateBus::start();
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).with_audio_server(audio.socket());
+    assert_eq!(
+        endpoints.default_render_loopback(),
+        Err(PlatformError::NotFound { what: "default render loopback" }),
+        "nothing plays there to be heard"
     );
 }
 

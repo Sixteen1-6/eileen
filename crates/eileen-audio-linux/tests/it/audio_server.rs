@@ -2,8 +2,9 @@
 //! codec (`eileen_audioserver_linux::packet` and `tagstruct`): a Unix socket in a folder of the
 //! test's own, removed when the fake drops, and a named thread that runs the test's script on
 //! each client in the order they connect. It holds a USB headset's speakers, their monitor and its
-//! microphone, and a display's speakers with theirs, as `PulseAudio` 17.0 and `pipewire-pulse`
-//! describe them. Its scripts can answer requests and serve a stream.
+//! microphone, a display's speakers with theirs, and the placeholder that stands in for speakers
+//! where there are none, as `PulseAudio` 17.0 and `pipewire-pulse` describe them. Its scripts can
+//! answer requests and serve a stream.
 
 use std::io::{Read, Write};
 use std::net::Shutdown;
@@ -30,6 +31,11 @@ pub(super) const SOURCE: &str = "alsa_input.usb-Headset-00.mono-fallback";
 /// The display's speakers and their monitor, by name.
 pub(super) const DISPLAY: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo";
 pub(super) const DISPLAY_MONITOR: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo.monitor";
+
+/// The sink a server holds while it has no output device, which plays into nothing, and its
+/// monitor, by name.
+pub(super) const DUMMY: &str = "auto_null";
+pub(super) const DUMMY_MONITOR: &str = "auto_null.monitor";
 
 /// The channel the fake gives each stream: not 0, so a client that took one for granted would
 /// miss its stream's audio and events.
@@ -304,6 +310,12 @@ fn reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>>
         (GET_SOURCE_INFO, DISPLAY_MONITOR) => {
             device(5, DISPLAY_MONITOR, "Monitor of Display", STEREO, &[Value::U32(4)])
         }
+        (GET_SINK_INFO, DUMMY) => {
+            device(6, DUMMY, "Dummy Output", STEREO, &[Value::U32(7), text(Some(DUMMY_MONITOR))])
+        }
+        (GET_SOURCE_INFO, DUMMY_MONITOR) => {
+            device(7, DUMMY_MONITOR, "Monitor of Dummy Output", STEREO, &[Value::U32(6)])
+        }
         _ => None,
     }
 }
@@ -327,7 +339,7 @@ fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<
     let (channel, spec) = (Value::U32(CHANNEL), Value::SampleSpec(*spec));
     match command {
         CREATE_RECORD_STREAM => {
-            let sources = [SOURCE, MONITOR, DISPLAY_MONITOR];
+            let sources = [SOURCE, MONITOR, DISPLAY_MONITOR, DUMMY_MONITOR];
             let source = name.as_deref().or(machine.source)?;
             sources.contains(&source).then(|| vec![channel, Value::U32(41), most, bytes, spec])
         }

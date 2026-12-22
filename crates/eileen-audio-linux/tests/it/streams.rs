@@ -17,7 +17,7 @@ use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
 use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::{self, Clock};
 
-use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, FakeAudioServer, HEADSET};
+use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, DUMMY, FakeAudioServer, HEADSET};
 use crate::audio_server::{MONITOR, Machine, SINK, Sent};
 
 /// A deadline no call to the fake server comes near.
@@ -224,11 +224,11 @@ fn the_speakers_play_the_fill_on_the_default_sink_in_48_khz_stereo() {
         "float32le stereo, whatever sink is the default, corked"
     );
     assert_eq!((RenderStream::RATE_HZ, RenderStream::CHANNELS), (48_000, 2), "as it says");
-    assert_eq!(sent.get(1), Some(&Sent::Audio(filled)), "the fill's samples, before the uncork");
+    assert_eq!(sent.get(2), Some(&Sent::Audio(filled)), "the fill's samples, before the uncork");
     assert_eq!(
         commands(&sent),
-        [CREATE_PLAYBACK_STREAM, CORK_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM],
-        "then uncorked, and deleted"
+        [GET_SERVER_INFO, CREATE_PLAYBACK_STREAM, CORK_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM],
+        "the default sink looked up, then the stream created, uncorked and deleted"
     );
 }
 
@@ -254,8 +254,9 @@ fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
     let (stream, heard) = speakers(&server);
     drop(stream.unwrap());
     let sent = sent_in_all(server, &sent);
-    assert_eq!(sent.len(), 2, "the speakers: no audio, though the server asked for some: {sent:?}");
-    assert_eq!(commands(&sent), [CREATE_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM], "or uncork");
+    assert_eq!(sent.len(), 3, "the speakers: no audio, though the server asked for some: {sent:?}");
+    let expected = [GET_SERVER_INFO, CREATE_PLAYBACK_STREAM, DELETE_PLAYBACK_STREAM];
+    assert_eq!(commands(&sent), expected, "or uncork");
     assert_eq!(heard.audio.iter().count(), 0, "and nothing filled");
 }
 
@@ -277,8 +278,27 @@ fn a_missing_default_is_not_found() {
     }
     let (server, _sent) = serving(Machine { sink: None, ..HEADSET }, nothing);
     let (stream, _heard) = speakers(&server);
-    let what = "the audio server's CREATE_PLAYBACK_STREAM";
+    let what = "default render endpoint";
     assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "the speakers with no sink");
+}
+
+#[test]
+fn a_servers_placeholder_sink_is_no_speakers() {
+    // As both servers have it with no output device: their default sink plays into nothing.
+    let (server, sent) = serving(Machine { sink: Some(DUMMY), ..HEADSET }, nothing);
+    let (stream, _heard) = speakers(&server);
+    let what = "default render endpoint";
+    assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "as with no sink at all");
+    assert_eq!(commands(&sent_in_all(server, &sent)), [GET_SERVER_INFO], "and no stream there");
+}
+
+#[test]
+fn a_servers_placeholder_sink_has_no_loopback() {
+    let (server, sent) = serving(Machine { sink: Some(DUMMY), ..HEADSET }, nothing);
+    let (stream, _heard) = capture(&server, Capture::Loopback, DEADLINE);
+    let what = "default render loopback";
+    assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "though it has a monitor");
+    assert_eq!(commands(&sent_in_all(server, &sent)), [GET_SERVER_INFO], "and no stream there");
 }
 
 #[test]
@@ -450,30 +470,46 @@ fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
     );
 }
 
+/// Opens a stream with `open` on a server that takes most of the deadline to let the first
+/// connection in, the lookup's, and never answers what comes on the second, `creating` the stream:
+/// it gives up at the one deadline, with what the lookup left of it, not after a whole one more.
+fn assert_one_deadline<T: std::fmt::Debug>(
+    creating: &'static str,
+    open: impl FnOnce(&FakeAudioServer, Deadline) -> Result<T, PlatformError>,
+) {
+    let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
+    let server = FakeAudioServer::start(move |client, n| {
+        if n == 0 {
+            client.shake_hands_after(Some(late));
+            client.serve(HEADSET, usize::MAX);
+        } else {
+            client.shake_hands();
+            while client.read().is_some() {}
+        }
+    });
+    let started = clock::system().mono().0;
+    let answer = open(&server, Deadline::after(shared));
+    let waited = Duration::from_nanos(clock::system().mono().0 - started);
+    let late_open = PlatformError::DeadlineExceeded { call: creating };
+    assert_eq!(answer.unwrap_err(), late_open, "the stream's creation");
+    assert!(
+        waited >= shared && waited < shared + late * 2 / 3,
+        "{creating}: one deadline for the lookup and the creation together: {waited:?}"
+    );
+}
+
 #[test]
 fn one_deadline_bounds_all_a_capture_stream_asks() {
-    let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
     for of in [Capture::Microphone, Capture::Loopback] {
-        let server = FakeAudioServer::start(move |client, n| {
-            if n == 0 {
-                // The lookup's connection, which the server takes most of the deadline to let in.
-                client.shake_hands_after(Some(late));
-                client.serve(HEADSET, usize::MAX);
-            } else {
-                // The stream's, whose creation is never answered.
-                client.shake_hands();
-                while client.read().is_some() {}
-            }
+        assert_one_deadline("opening a record stream on the audio server", |server, deadline| {
+            capture(server, of, deadline).0
         });
-        let started = clock::system().mono().0;
-        let (stream, _heard) = capture(&server, of, Deadline::after(shared));
-        let waited = Duration::from_nanos(clock::system().mono().0 - started);
-        let call = "opening a record stream on the audio server";
-        let late_open = PlatformError::DeadlineExceeded { call };
-        assert_eq!(stream.unwrap_err(), late_open, "{of:?}: its creation");
-        assert!(
-            waited >= shared && waited < shared + late * 2 / 3,
-            "{of:?}: with what the lookup left of the one deadline, not a whole one more: {waited:?}"
-        );
     }
+}
+
+#[test]
+fn one_deadline_bounds_all_the_speakers_ask() {
+    assert_one_deadline("opening a playback stream on the audio server", |server, deadline| {
+        RenderStream::speakers_at(server.socket(), deadline, |_: &mut [f32]| {}, |_| {})
+    });
 }

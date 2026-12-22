@@ -19,8 +19,10 @@
 //! description, else its name, as the friendly name, and its sample spec's rate and channels as
 //! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`.
 //! So does a default source that is a sink's monitor, the one a server falls back to on a machine
-//! with no microphone, since it hears what the speakers play. The category is not read: `PipeWire`
-//! and `PulseAudio` have one default source and no communications endpoint, as Windows has.
+//! with no microphone, since it hears what the speakers play, and a default sink that is the
+//! server's placeholder, `auto_null`, the one it holds while there is no output device, since
+//! nothing is heard there. The category is not read: `PipeWire` and `PulseAudio` have one default
+//! source and no communications endpoint, as Windows has.
 //!
 //! The endpoints keep one [`AudioServer`], since each connection is a thread and a handshake. It
 //! is made on a call's first use, at the socket [`LinuxAudioEndpoints::with_audio_server`] names,
@@ -107,8 +109,14 @@ pub const REVERT_WAIT: Duration = Duration::from_secs(1);
 const REGISTER: &str = "audio thread registration";
 const REVERT: &str = "audio thread revert";
 const CAPTURE: &str = "default capture endpoint";
+const RENDER: &str = "default render endpoint";
 const LOOPBACK: &str = "default render loopback";
 const DUCKING: &str = "communications ducking";
+
+/// The sink a server holds while it has no other, so that it always has a default one: `PulseAudio`
+/// 17.0's `module-always-sink` and `PipeWire` 1.4.0's `module-fallback-sink` both name it so. It
+/// takes audio as a device does, and plays it into nothing.
+const PLACEHOLDER: &str = "auto_null";
 
 /// The detail of a registration whose promoter task ended without answering: it panicked, or
 /// the bridge stopped.
@@ -258,7 +266,8 @@ impl AudioEndpoints for LinuxAudioEndpoints {
     }
 
     /// The default sink's monitor, the source that records what the sink plays: the far-end
-    /// reference echo cancellation needs, as WASAPI's loopback is on Windows.
+    /// reference echo cancellation needs, as WASAPI's loopback is on Windows. A server with no
+    /// output device has none, though its placeholder has a monitor (the module's doc).
     fn default_render_loopback(&self) -> Result<EndpointInfo, PlatformError> {
         self.audio.ask(self.settings.deadline, |server, budget| {
             let monitor = default_monitor(server, budget)?;
@@ -298,17 +307,35 @@ pub(crate) fn default_microphone(
     Ok(source)
 }
 
+/// The name of `server`'s default sink, within `budget`: `NotFound` when there is none, or it is
+/// the server's placeholder (the module's doc). The speakers' stream asks it (`streams.rs`).
+pub(crate) fn default_speakers(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    default_sink(server, budget, RENDER)
+}
+
 /// The name of the source that records what `server`'s default sink plays, its monitor, within
-/// `budget`: `NotFound` when there is no such sink, or the sink has no monitor. The loopback's
-/// stream opens on it too (`streams.rs`).
+/// `budget`: `NotFound` when there is no such sink, it is the server's placeholder, or it has no
+/// monitor. The loopback's stream opens on it too (`streams.rs`).
 pub(crate) fn default_monitor(
     server: &AudioServer,
     budget: &Budget,
 ) -> Result<String, AudioServerError> {
-    let sink = server.server_info(budget.left())?.default_sink;
-    let sink = sink.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
+    let sink = default_sink(server, budget, LOOPBACK)?;
     let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
     monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })
+}
+
+/// The name of `server`'s default sink, or `NotFound` of `what` when no device is behind it.
+fn default_sink(
+    server: &AudioServer,
+    budget: &Budget,
+    what: &'static str,
+) -> Result<String, AudioServerError> {
+    let sink = server.server_info(budget.left())?.default_sink;
+    sink.filter(|name| name != PLACEHOLDER).ok_or(AudioServerError::NotFound { what })
 }
 
 /// The endpoint `source` is: its name as the id, its description, else its name, as the friendly
