@@ -2609,8 +2609,18 @@ below).
     and #538, `wp10/open-with-systemd`, which keeps that route's case of a file opened with an
     app, merged after #531 in that order; Passes and Missing, above, keep them too.)
 - Acceptance 3 (L2, slice S1 on Ubuntu 26.04), open.
-  - Passes: nothing of the slice. On `main` are pieces of it, each tested in `logic-linux` (run
-    50107321285) and none composed into a process yet: `register_audio_thread` through RealtimeKit (#90,
+  - Passes: on stand-ins, the slice's fast path and one brain answer, since the owner's #729. The
+    real `eileen`, with `eileen-speech` on a recording for the microphone and scripted transcripts,
+    a capture file for the speakers and `eileen-stub-harness` for `claude`, answers the time itself
+    and a question through the brain; a muted run starts the scripted CLI and completes its capture
+    when stopped; and a run refused because one of its pipes is taken makes no capture and no copy
+    (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`,
+    `eileen-cli::it::run::e2e::a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_stopped`
+    and `eileen-cli::it::run::e2e::a_run_refused_for_a_pipe_makes_no_capture_and_no_copy`, in
+    `logic-linux` in `main`'s run 50933918287 at 9fad1925). They run on stand-ins alone: no Linux
+    shell (#457), no devices and no models. Beside them on `main` are pieces of the slice, each
+    tested in `logic-linux` (run 50107321285) and none composed into a process yet:
+    `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
