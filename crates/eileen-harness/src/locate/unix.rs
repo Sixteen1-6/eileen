@@ -157,14 +157,14 @@ const fn only_the_users(owner: u32, group: u32, mode: u32, user: Option<u32>) ->
     const STICKY: u32 = 0o1000;
     const GROUP_WRITES: u32 = 0o020;
     const OTHERS_WRITE: u32 = 0o002;
-    let owned = owner == 0
+    let ours = owner == 0
         || match user {
             Some(user) => owner == user,
             None => false,
         };
     let sticky = mode & FORMAT == FOLDER && mode & STICKY != 0;
     let group_fits = mode & GROUP_WRITES == 0 || group == owner;
-    owned && (sticky || (group_fits && mode & OTHERS_WRITE == 0))
+    ours && (sticky || (group_fits && mode & OTHERS_WRITE == 0))
 }
 
 #[cfg(all(test, unix))]
