@@ -250,7 +250,7 @@ async fn run(
     let asked = Arc::new(Asked::default());
     let (missed, mut unbound) = mpsc::channel(1);
     let (follow_hud, waits) = (config.follow_hud, config.hotkey_retry_after.clone());
-    let thread = ShellThread::start(config, clock, Arc::clone(&asked), missed);
+    let thread = ShellThread::start(config, Given { clock, asked: Arc::clone(&asked), missed });
     tokio::select! {
         biased;
         () = shutdown.wait() => {}
@@ -360,6 +360,16 @@ async fn retry_hotkey(
     std::future::pending::<()>().await;
 }
 
+/// What the component gives its thread beside the config.
+struct Given {
+    /// What the shell times the hotkey's presses and the mutes by.
+    clock: Arc<dyn Clock>,
+    /// Where the shell leaves what it asks of the core.
+    asked: Arc<Asked>,
+    /// Where the thread leaves each try of the hotkey that no portal answered.
+    missed: mpsc::Sender<()>,
+}
+
 /// The component's end of its thread.
 struct ShellThread {
     /// Where jobs go; closed once the thread has ended, or never started.
@@ -374,22 +384,15 @@ struct ShellThread {
 }
 
 impl ShellThread {
-    /// Starts the thread on `config`, its shell, timed by `clock`, leaving what it asks of the
-    /// core in `asked`, and the thread each try of the hotkey that no portal answered in
-    /// `missed`. A thread that does not start drops its ends of the channels, as one that has
-    /// ended does, so the component runs on idle.
-    fn start(
-        config: ShellConfig,
-        clock: Arc<dyn Clock>,
-        asked: Arc<Asked>,
-        missed: mpsc::Sender<()>,
-    ) -> Self {
+    /// Starts the thread on `config` and what it is `given`. A thread that does not start drops
+    /// its ends of the channels, as one that has ended does, so the component runs on idle.
+    fn start(config: ShellConfig, given: Given) -> Self {
         let (queue, jobs) = mpsc::channel(QUEUE);
         let (mic, shown) = watch::channel(false);
         let (stop, stopped) = watch::channel(());
         let (ending, ended) = oneshot::channel::<()>();
         let _ignored = eileen_stdx::thread::spawn_named(THREAD, move || {
-            serve(config, clock, asked, missed, jobs, shown, &stopped);
+            serve(config, given, jobs, shown, &stopped);
             drop(ending);
         });
         Self { queue, mic, stop, ended }
@@ -420,14 +423,13 @@ struct Unbound {
 /// leaves the component idle, and drops the shell, then its bridge handle, as it returns.
 fn serve(
     config: ShellConfig,
-    clock: Arc<dyn Clock>,
-    asked: Arc<Asked>,
-    missed: mpsc::Sender<()>,
+    given: Given,
     mut jobs: mpsc::Receiver<Job>,
     mut mic: watch::Receiver<bool>,
     stop: &watch::Receiver<()>,
 ) {
     let ShellConfig { bridge, notifier, deadline, mute_chord, shortcut_names, tray, .. } = config;
+    let Given { clock, asked, missed } = given;
     let Some(bridge) = bridge.or_else(|| Bridge::start().ok()) else {
         return;
     };

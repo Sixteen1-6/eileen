@@ -13,8 +13,9 @@
 //! tray's mute item as soon as it registers. Each waits for the tray to show the core's mute, or
 //! the microphone on again, which reach it only from the core's snapshot, then stops the run with
 //! the same checks of what it leaves. nextest runs the cases of a module named `e2e` one at a time
-//! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so only the first two cases wait for the answers. `core_mute`
-//! does the same with the core in the test's own process.
+//! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so
+//! only the first two cases wait for the answers. `core_mute` does the same with the core in the
+//! test's own process.
 
 use std::fs;
 

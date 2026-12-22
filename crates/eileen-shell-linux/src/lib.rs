@@ -17,7 +17,7 @@
 //!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the portal's shortcuts
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's
 //!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, the
-//!   tray's mute, the hotkey's mute and unmute; [`LinuxPlatform`], the root's pieces on a [`Bridge`].
+//!   tray's mute, the hotkey's mute and unmute; [`LinuxPlatform`], the root's pieces.
 //!
 //! # Does not own
 //!
