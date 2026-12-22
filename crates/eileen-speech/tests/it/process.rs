@@ -104,6 +104,10 @@ async fn setup_and_eileen_run_take_the_same_data_folder() {
     }
 
     // `eileen` stands beside this binary once its own crate's tests are built, as CI builds all.
+    // Building this crate alone leaves an older `eileen` as it is, so only a run over the whole
+    // workspace holds the two rules together, and a failure below names that cause.
+    const STALE: &str = "`eileen` may be older than its source: `cargo xtask test -p eileen-cli` \
+                         builds it again";
     let eileen = Path::new(env!("CARGO_BIN_EXE_eileen-speech")).with_file_name("eileen");
     if !eileen.is_file() {
         assert!(std::env::var_os("CI").is_none(), "not built: {}", eileen.display());
@@ -143,12 +147,13 @@ async fn setup_and_eileen_run_take_the_same_data_folder() {
         let run = ["run", "--audio-source", "wav:not-there.wav"];
         let (_, _, err) = asked(ChildSpec::new("eileen", &eileen).args(run)).await;
         let why = if expected.is_some() { "its file cannot be read" } else { "EILEEN_DATA_DIR" };
-        assert!(err.contains(why), "{vars:?}: {err}");
+        assert!(err.contains(why), "{vars:?}: {err} ({STALE})");
         let mut made = root.0.clone();
         while !made.join("logs").is_dir() {
             let Some(entry) = fs::read_dir(&made).unwrap().next() else { break };
             made = entry.unwrap().path();
         }
-        assert_eq!((made != root.0).then_some(made), expected, "{vars:?}: the folder of the run");
+        let made = (made != root.0).then_some(made);
+        assert_eq!(made, expected, "{vars:?}: the folder of the run ({STALE})");
     }
 }
