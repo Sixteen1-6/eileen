@@ -19,6 +19,8 @@ use eileen_buildguard::{
 use crate::cli::{DesktopLockOptions, FetchNativeOptions, SlotsCommand};
 use crate::sha256;
 
+mod native;
+
 /// The prebuilt tools `setup` installs with cargo-binstall, at section 4.1's versions. The
 /// others of that table are CI's (zizmor, cargo-fuzz, mutants, coverage, module maps) or the
 /// owner's (sccache, cargo-binstall itself).
@@ -54,6 +56,9 @@ pub(crate) const SHERPA_ONNX: NativeArchive = NativeArchive {
     sha256: "b8eedf41bd6d3779218887b48367bb7a3ece5aaa7667f01f69ee823a12b0a9e7",
     folder: "sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib",
 };
+
+/// Whether this is the one Linux that has an ONNX Runtime archive pinned (decision D100).
+const LINUX_X64: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 /// The marker `fetch-native` writes once an archive's hash checked out, holding that hash.
 const VERIFIED_SUFFIX: &str = ".verified";
@@ -398,14 +403,20 @@ fn native_root() -> io::Result<PathBuf> {
     Ok(samples::machine_root()?.join("native"))
 }
 
-/// The variables every cargo invocation `cargo xtask` makes gets: on Windows, once
-/// `fetch-native` has verified the archive, where sherpa-onnx and ONNX Runtime are; otherwise
-/// none.
+/// The variables every cargo invocation `cargo xtask` makes gets once `fetch-native` has verified
+/// this OS's archive: where sherpa-onnx and ONNX Runtime are on Windows, and ONNX Runtime alone
+/// on Linux x64; otherwise none.
 pub(crate) fn native_env() -> Vec<(String, String)> {
-    if !cfg!(windows) {
-        return Vec::new();
-    }
-    native_root().ok().and_then(|root| env_for(&root, &SHERPA_ONNX)).unwrap_or_default()
+    let env = |root: PathBuf| {
+        if cfg!(windows) {
+            env_for(&root, &SHERPA_ONNX)
+        } else if LINUX_X64 {
+            native::ONNX_RUNTIME.env(&root)
+        } else {
+            None
+        }
+    };
+    native_root().ok().and_then(env).unwrap_or_default()
 }
 
 /// The variables for `archive` under `root`, when its verified marker and its unpacked `lib`
@@ -432,9 +443,13 @@ pub(crate) fn verify(path: &Path, archive: &NativeArchive) -> io::Result<bool> {
     Ok(sha256::hex(&digest) == archive.sha256)
 }
 
-/// The entries of `root` an older pin left: anything named like a sherpa-onnx archive, folder
-/// or marker that is not `archive`'s.
-pub(crate) fn stale_entries(root: &Path, archive: &NativeArchive) -> io::Result<Vec<PathBuf>> {
+/// The entries of `root` an older pin left: anything whose name starts as `archive`'s names do,
+/// with `prefix`, and that is not its archive, folder or marker.
+pub(crate) fn stale_entries(
+    root: &Path,
+    archive: &NativeArchive,
+    prefix: &str,
+) -> io::Result<Vec<PathBuf>> {
     let keep = [
         archive.file.to_owned(),
         archive.folder.to_owned(),
@@ -444,7 +459,7 @@ pub(crate) fn stale_entries(root: &Path, archive: &NativeArchive) -> io::Result<
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("sherpa-onnx-") && !keep.contains(&name) {
+        if name.starts_with(prefix) && !keep.contains(&name) {
             stale.push(entry.path());
         }
     }
@@ -478,18 +493,21 @@ fn unpack(root: &Path, archive: &NativeArchive) -> io::Result<bool> {
 
 /// `cargo xtask fetch-native`: on Windows, downloads the pinned archive with curl when it is
 /// missing or wrong, checks its size and hash, unpacks it with tar, removes what older pins
-/// left, and says (or with `--print-env` prints) the variables cargo gets. Off Windows there is
-/// nothing to fetch: the native libraries are Windows only.
+/// left, and says (or with `--print-env` prints) the variables cargo gets. On Linux x64 it does
+/// so for ONNX Runtime alone ([`native::ONNX_RUNTIME`]). Elsewhere no archive is fetched yet.
 pub(crate) fn fetch_native(
     options: FetchNativeOptions,
     out: &mut dyn Write,
 ) -> io::Result<ExitCode> {
+    if LINUX_X64 {
+        return native::ONNX_RUNTIME.fetch(&native_root()?, &mut native::curl, options, out);
+    }
     if !cfg!(windows) {
         if !options.print_env {
             writeln!(
                 out,
-                "fetch-native: nothing to fetch on this OS; the native libraries are Windows only \
-                 (BUILD.md section 4.1)"
+                "fetch-native: nothing to fetch on this OS; the native libraries are for Windows \
+                 and Linux x64 (BUILD.md section 4.1)"
             )?;
         }
         return Ok(ExitCode::SUCCESS);
@@ -497,42 +515,14 @@ pub(crate) fn fetch_native(
     let root = native_root()?;
     fs::create_dir_all(&root)?;
     let archive = SHERPA_ONNX;
-    let path = root.join(archive.file);
-    if !path.is_file() || !verify(&path, &archive)? {
-        note(options.print_env, out, &format!("fetch-native: downloading {}", archive.url))?;
-        let partial = root.join(format!("{}.partial", archive.file));
-        let mut curl = Command::new("curl");
-        curl.args(["--fail", "--location", "--retry", "5", "--retry-all-errors"])
-            .args(["--silent", "--show-error", "--output"])
-            .arg(&partial)
-            .arg(archive.url);
-        if !run_tool(&mut curl) {
-            note(options.print_env, out, "fetch-native: the download failed")?;
-            return Ok(ExitCode::from(crate::EXIT_ERROR));
-        }
-        if !verify(&partial, &archive)? {
-            fs::remove_file(&partial)?;
-            note(
-                options.print_env,
-                out,
-                "fetch-native: the download does not match the pinned size and hash",
-            )?;
-            return Ok(ExitCode::from(crate::EXIT_FINDINGS));
-        }
-        fs::rename(&partial, &path)?;
+    if let Some(failed) = native::download(&root, &archive, &mut native::curl, options, out)? {
+        return Ok(failed);
     }
     if env_for(&root, &archive).is_none() && !unpack(&root, &archive)? {
         note(options.print_env, out, &format!("fetch-native: unpacking {} failed", archive.file))?;
         return Ok(ExitCode::from(crate::EXIT_ERROR));
     }
-    for stale in stale_entries(&root, &archive)? {
-        note(
-            options.print_env,
-            out,
-            &format!("fetch-native: removing {}, left by an older pin", stale.display()),
-        )?;
-        if stale.is_dir() { fs::remove_dir_all(&stale)? } else { fs::remove_file(&stale)? }
-    }
+    native::remove_stale(&root, &archive, "sherpa-onnx-", options, out)?;
     let Some(env) = env_for(&root, &archive) else {
         note(
             options.print_env,
@@ -541,14 +531,7 @@ pub(crate) fn fetch_native(
         )?;
         return Ok(ExitCode::from(crate::EXIT_ERROR));
     };
-    for (name, value) in &env {
-        if options.print_env {
-            writeln!(out, "{name}={value}")?;
-        } else {
-            writeln!(out, "fetch-native: {name}={value}")?;
-        }
-    }
-    Ok(ExitCode::SUCCESS)
+    native::say_env(&env, options, out)
 }
 
 /// Progress of `fetch-native`: on standard error under `--print-env`, whose standard output is
@@ -703,7 +686,7 @@ mod tests {
         scratch.write("sherpa-onnx-v1.13.7-win-x64-shared-MT-Release-lib/lib/a.dll", "old");
         scratch.write("sherpa-onnx-v1.13.7-win-x64-shared-MT-Release-lib.tar.bz2", "old");
         scratch.write("buildguard.toml", "not native");
-        let stale = stale_entries(scratch.path(), &current).unwrap();
+        let stale = stale_entries(scratch.path(), &current, "sherpa-onnx-").unwrap();
         let names: Vec<String> =
             stale.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(

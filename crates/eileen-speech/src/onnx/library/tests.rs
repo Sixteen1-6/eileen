@@ -53,7 +53,7 @@ fn a_path_that_is_not_full_never_reaches_the_loader() {
 fn a_library_that_is_not_onnx_runtime_is_refused_with_its_path() {
     // The C library this test runs on.
     let maps = fs::read_to_string("/proc/self/maps").unwrap();
-    let mut mapped = maps.lines().filter_map(|line| Some(&line[line.find('/')?..]));
+    let mut mapped = maps.lines().filter_map(|line| line.get(line.find('/')?..));
     let libc = mapped.find(|path| path.contains("/libc.so")).unwrap();
     let refused = once(|| Ok(libc.into())).unwrap_err();
     assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
