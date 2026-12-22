@@ -145,11 +145,16 @@ pub fn classify(path: Located<'_>, scope: &PathScope, form: PathForm) -> Classif
         match tier_three(&at, scope, form, unclear) {
             Some(class) => class,
             None if unclear => PathClass::Unknown,
-            None => match class_in(&at, git_component, scope, form) {
-                class if !short_name_hides(&at, scope, form) => class,
-                PathClass::SkillSnapshot | PathClass::EileenData => PathClass::EileenData,
-                _ => PathClass::Unknown,
-            },
+            None => {
+                let class = class_in(&at, git_component, scope, form);
+                if !short_name_hides(&at, scope, form) {
+                    class
+                } else if matches!(class, PathClass::SkillSnapshot | PathClass::EileenData) {
+                    PathClass::EileenData
+                } else {
+                    PathClass::Unknown
+                }
+            }
         }
     };
     Classified { class, git_component }
