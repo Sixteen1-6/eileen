@@ -1363,6 +1363,40 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   Eileen runs, with Linux's signal, timedated's `Timezone` property, for the section 3.3.3 input
   every OS needs). It builds nothing and advances none of BUILD.md 6.12's acceptance items; it
   records how far acceptance 3's slice runs on Linux.
+- `wp10/s1-conversation-session` (feature): slice S1's stub conversation with the real `eileen`,
+  `eileen-speech` and `eileen-stub-harness`, on the inputs of the owner's #729 (`eileen-cli`'s
+  `run::e2e`: a 16 kHz recording, two heard lines and
+  `tests/harness-scripts/brain-two-turns.ndjson` for `claude`), from this crate's tests
+  (`tests/common/conversation.rs`, which both test binaries include): in `logic-linux` with a
+  runtime folder of the test's own and the private bus
+  (`eileen-shell-linux::it::run_stop::e2e::eileen_with_stubs_answers_and_stops_at_sigint_leaving_no_socket_or_speech_process`),
+  and in the desktop lane's logind session with the session's bus and no `XDG_RUNTIME_DIR`, so
+  that the core, the speech process and the brain's stub meet in `/run/user/<euid>`, where
+  `wp10/session-run-start-stop`'s `linux_session::run` serves the test's own copy of the wiring
+  (`eileen-shell-linux::session::linux_session::conversation::eileen_answers_the_time_and_the_brain_in_the_session_from_run_user`).
+  The programs come from the test binary's target folder, hard-linked into a folder of the
+  test's own outside any `.claude` folder: put under one, the same run fails as #729's does in a
+  worktree under `.claude/worktrees/`, the brain's answer "Sorry, I could not get an answer to
+  that.", since #295's model probe refuses a `claude` there. Each run prints #729's four console
+  lines in order, the time answered by the core and the script's first line by the brain, and at
+  SIGINT exits 0 with nothing on stderr, leaving none of its pipes' sockets and lock files (the
+  entries new in the runtime folder's `eileen` folder since the start that are the
+  `sessions_pipe` and `speech::pipe_name` of the session its `eileen-speech` child's `--pipe`
+  names, or `OWNER_PIPE`, since a run mints its session id; in the it case nothing at all), its
+  `eileen-speech` child reaped (the test's process is a child subreaper, so a child the run
+  left unreaped would come to it rather than to init) and the time in its capture. Both failed
+  with `eileen-supervisor`'s Linux `ipc` server leaving its socket at drop, each naming the
+  speech, sessions' and owner's sockets, the session case in a user namespace with a
+  `/run/user/0` of its own; the it case also failed with the speech process's handle forgotten,
+  which left it a zombie. #729's own test checks only the exit status and stderr at its stop,
+  and the desktop lane runs only `-linux` crates and `linux_session` tests. A missing program
+  fails under `CI` and in the lane and skips elsewhere; one older than the test binary is named on
+  stdout and fails nothing, since in one build cargo can link the test binary after the programs,
+  as it did on this machine, so a local run of this crate alone tests the programs built last. It
+  adds `eileen-audio` to the crate's Linux dev-dependencies, for `WavClip`. It advances BUILD.md
+  6.12 acceptance 3: the real binaries' stub conversation in a logind session over the
+  `/run/user` fallback, with a clean stop. Once #457 merges, the run has the shell on the session
+  bus, which a follow-up checks as `linux_session::run`'s `on_bus` does.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2742,8 +2776,14 @@ below).
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
     lane's logind session, from `/run/user/<euid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
-    the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
-    which makes the slice pass.
+    the wiring until a `linux_session` test of `eileen-cli` starts the real binary) and
+    `wp10/s1-conversation-session` (slice S1's stub conversation with the real `eileen`, its
+    speech process and the scripted `claude`, the time answered by the core and the brain's first
+    line, stopped at SIGINT with no pipe file left and its speech process reaped, from a runtime
+    folder of the test's own and, in the desktop lane's logind session, from `/run/user/<euid>`,
+    `eileen-shell-linux::it::run_stop::e2e` and
+    `eileen-shell-linux::session::linux_session::conversation`, one test each), none of which
+    makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
