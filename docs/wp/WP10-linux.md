@@ -1294,6 +1294,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the hooks' [inferred] sentence. It advances BUILD.md 6.12 acceptance 3, the Claude job, by
   evidence that the hooks' caller check holds on Linux and that a cancel does not reach the job's
   commands until the cgroup scope.
+- `wp10/propose-unix-classifier` (docs): a proposed record for the owner and WP2, "The runtime's
+  path classes on Linux: the classifier and placement in Unix form" (Decisions to record), on
+  what stops S1's Claude job on Linux beside the probe: `eileen-runtime`'s placement and
+  classifier read Windows' grammar alone (`place.rs`'s `qualify` and allow-list, `paths.rs`'s
+  `Parsed` and `Root`), and `eileen-cli` upper-cases the session's environment, so every Linux
+  path is `Unknown` and a worker's `Write` is refused. It weighs options with their costs, each
+  claim with its file and line on `main` at 9e3775a9, and recommends one for each of eight
+  choices: #516's `PathForm` carried to the class with a `Root::Unix`; exact case in the strict
+  match and today's folded key for tier 3; the environment's case kept; `/dev`, `/sys` and `/proc`
+  but a process's folder refused, a process's folder `Credential` by a fixed rule, and no lossy
+  scope entries; the job's folders registered as final paths, with point 10's rule apart; a list
+  of data folders for #649's folder, the runtime folder and the machine root; #648's run-wide
+  lists in a Unix layout in `wide.rs`, where check 14 lets them name the credential files, after
+  nono's Linux groups; and the order of WP2's three pieces and of WP10's tests in the
+  `PathProbe` suite and the desktop lane. Still open's `PathProbe` point, acceptance 3's Missing
+  and LINUX.md section 7 point to it. It builds nothing, and advances BUILD.md 6.12 acceptance 3,
+  one Claude job, only to questions the owner and WP2 can answer.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1918,7 +1935,11 @@ the user's later changes, on 2026-12-13. Still open:
   recorded `mountinfo` line, not a real automount; what one read at a time on each mount costs a
   burst of walks on a cold local disk is not measured; the probe is not wired: nothing composes a
   `PathProbe` on Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers
-  `Unavailable` until WP2's classifier and composition take this one; a real FUSE mount, an
+  `Unavailable` until WP2's classifier and composition take this one; that classifier and its
+  placement read Windows' grammar, so even a wired probe leaves every Linux path `Unknown`, and
+  their Linux form, with the facts of this probe they would lean on and the suite's cases to add
+  for them, is proposed for the owner and WP2 under Decisions to record ("The runtime's path
+  classes on Linux", `wp10/propose-unix-classifier`); a real FUSE mount, an
   automount point and a network mount are tested only as recorded `mountinfo` lines; and two
   points stay inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude
   CLI's file tools read `..` by name.
@@ -2454,7 +2475,9 @@ below).
     packages), wiring the `-linux` crates into their processes (the shell's is #457; `eileen run`
     starts the core since #634, and `wp10/session-run-start-stop` starts and stops #457's
     composition in a test), a Linux
-    form of the runtime's path placement, which reads Windows' grammar (#443, above), the mutes
+    form of the runtime's path placement and classes, which read Windows' grammar (#443, above;
+    proposed for the owner and WP2 as "The runtime's path classes on Linux" under Decisions to
+    record, `wp10/propose-unix-classifier`), the mutes
     the tray and the mute hotkey give sent to the core in a running `eileen run`, which the shell
     component does since `wp10/shell-component-mute` and `eileen-cli` does not start yet (#457),
     unmute, approve and deny as inputs, which wait for
@@ -3824,7 +3847,7 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
 
 ## Decisions to record
 
-Twenty-one proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
+Twenty-two proposed decision records for the owner, in the shape of [DECISIONS.md](../DECISIONS.md),
 whose last record on `main` is D97 (#567, of 2026-12-20; WP10's own D80 came from #114, accepted
 under the owner's standing rule); D87 and D88 are not on `main`, since the owner's open #169,
 which conflicts with `main`, numbers its two records so, and `xtask/tidy/decisions.toml` holds
@@ -4703,6 +4726,343 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   `src/core/keybindings.c`, xdg-desktop-portal-gnome 50.0's `src/globalshortcuts.c` and
   xdg-desktop-portal 1.21.2's `src/remote-desktop.c`, each read on 2026-12-21; mutter 46's
   `src/core/events.c`, as the physical activity record read it.
+
+### The runtime's path classes on Linux: the classifier and placement in Unix form
+
+- Date: 2026-12-21
+- Status: proposed (by the assistant, for the owner and WP2 to accept, change or strike). Each
+  of its eight choices ends in a recommendation the owner can answer yes or no.
+- Amends: BUILD.md section 2.12's worker built-in tools paragraph (BUILD.md:983), which places a
+  path in Windows' grammar alone (drive and UNC roots, `\\?\`, `%VAR%` and `$env:VAR`,
+  `GetFinalPathNameByHandleW`, `.lnk` targets), and its class table (:987 to :993), whose folders
+  are Windows' (`%LOCALAPPDATA%\eileen`, `.config\gh`, "Windows credential folders"); section
+  3.4's `PathProbe` comment (:3310 to :3312), "strings as Windows writes them", beside #516,
+  which amends the two rules of form; and, by WP2's pull requests or amendments, `eileen-runtime`'s
+  `paths.rs`, `paths/place.rs` and `paths/wide.rs` and `eileen-cli`'s `wiring/endpoints.rs` and
+  `wiring/harness.rs` (both crates WP2's, line 13 of each `Cargo.toml`).
+- Needs: S1's Claude job ("create a file called hello dot txt containing hi in the scratch repo",
+  LINUX.md:386) passes the core only when every `PathFact` of the worker's `Write` is `JobFolder`
+  or `JobTemp` with no git component (`crates/eileen-core/src/worker.rs:286-292`); anything else
+  is no allow, the CLI then raises `PermissionRequest`, and the core denies that as the tripwire
+  (:312-317). On `main` at 9e3775a9 every Linux path is `Unknown`, each step reading Windows'
+  grammar:
+  - Placing (`crates/eileen-runtime/src/paths/place.rs`). An absolute path, the form the CLI's
+    `Write` takes [inferred], fails `path_fully_qualified`
+    (`crates/eileen-platform/src/paths.rs:128-131`), and `qualify` then gives it the working
+    folder's drive (place.rs:347-349), which a Linux folder lacks, so it is `Unknown` unopened
+    (:192-194). A relative path is joined with a
+    backslash (:351) and refused by `path_allow_listed` (:218; platform `paths.rs:146-158`). The
+    git-directory test's `root_len` knows a drive or a volume alone (:519-534), the final path is
+    joined with backslashes (:399-410), and `is_git_dir` asks for `<folder>\HEAD` (:507-517).
+  - The probe. `eileen-cli` hands the servers `NoProbe` off Windows
+    (`crates/eileen-cli/src/wiring/servers.rs:29-32`), which #457's refresh replaces with
+    `LinuxPathProbe`.
+  - Classifying (`crates/eileen-runtime/src/paths.rs`). `Parsed::new` reads every `/` as `\`
+    (:264) and splits at `\` (:275-276), and `split_root` knows a drive letter, a volume or
+    nothing (:339-352), so `/home/u/job/hello.txt` has `Root::Other` and is unclear (:105). Every
+    scope entry has that root too, so `malformed` (:281-284) holds for each and
+    `PathScope::problem` (:165-187) finds one; and since Eileen's data folder is always in the
+    scope and never a full path in this grammar, `tier_three` gives every path `EileenData`,
+    tier 3, whatever the path (:34-40, :114-134). Placing refuses first, so the core sees
+    `Unknown`.
+  - The session's environment. `eileen-cli` stores its names upper-cased
+    (`crates/eileen-cli/src/wiring/endpoints.rs:42-46`), so on Linux two names that differ only
+    in case collide and the later wins (:7-9); `expand` looks names up upper-cased (place.rs:287),
+    and `~` reads `USERPROFILE` before `HOME` (:293). The harness itself keeps case off Windows
+    (`HostEnv::names_ignore_case`, set at `crates/eileen-cli/src/wiring/harness.rs:64`;
+    `crates/eileen-harness/src/session/env.rs:94`).
+  - The run-wide lists of #648 read Windows' layout (`USERPROFILE`, `APPDATA` and `LOCALAPPDATA`,
+    `crates/eileen-runtime/src/paths/wide.rs:223-234`; `;` lists, :140-141; `\` joins,
+    :400-403), and Linux gets none (`wiring/harness.rs:116-120`).
+
+  #516 (open) gives `eileen-platform` Linux's two rules of form as `PathForm::Linux` and changes
+  no runtime code; #649 (open) gives the data folder its Linux form. Nothing open changes the
+  classifier, the placement or the environment's case.
+- Choices, each with what it costs:
+  1. **How the classifier knows the grammar** (the Unix root in `Parsed` and `Root`).
+     - (a) One form value, #516's `PathForm`, which `classify`, `place` and `RunWide` take:
+       `PathForm::NATIVE` in `eileen-cli`, either form in tests. In Linux's form `Parsed` has
+       `Root::Unix`, the one root `/`, splits at `/` alone, and keeps `\` inside a name. The table
+       tests keep their Windows rows and gain Linux rows over `FakePathProbe::new(PathForm::Linux)`,
+       all run on every OS, as section 2.12 asks of the classifier's tests (BUILD.md:983; platform
+       `paths.rs:5-6`). Cost: a parameter through three entry points and their callers
+       (`eileen-cli`'s endpoints and harness, the fuzz entry).
+     - (b) The root read from the string: a path from `/` with no drive is Unix. Cost: on Windows
+       `/x` is a rooted path placed against the working folder's drive (BUILD.md:983), and on
+       Linux `C:\x` is a relative name, so a string would take its meaning by guess, and no test
+       could hold one row in each form.
+     - (c) `cfg(target_os)` inside the classifier. Cost: the Windows tables stop running in
+       `logic-linux`, and the Linux rows never run on Windows.
+     - Under any of them `\` stops being a separator in Linux's form: read as one, a folder
+       `/home/u/job\x` beside the job folder parses as `job/x`, inside it (paths.rs:264, :276),
+       which only today's `Root::Other` hides.
+     - Recommended: (a).
+  2. **Case.**
+     - (a) The strict match, which only the classes that can lower a tier use (the job's folders
+       and temporary folders, its git directories, the snapshot and the toolchains; paths.rs:19-24,
+       :231-238), compares components exactly in Linux's form, where Windows' ignores ASCII case
+       (:324). The broad match of the tier 3 lists (credentials, browser profiles, Eileen's data)
+       keeps its key in both forms: cut at a colon, trailing dots and spaces off, Unicode's simple
+       case folding (:372-391). Cost: on a mount that folds case (WSL's `/mnt/<drive>`, FAT and
+       exFAT, ext4 folders with casefolding; LINUX.md:274) a path spelled in another case than
+       the job folder is `Elsewhere`, asked, never lower; and a Linux name that folds to a
+       credential's (`~/.SSH`, `~/.ssh:x`) is tier 3, a cost only for such names. No trait change.
+     - (b) ASCII case ignored in the strict match, as on Windows. Cost: on ext4 `/home/u/JOB` is
+       another folder, so a worker's `Write` of `/home/u/JOB/x` beside the job folder
+       `/home/u/job` would be `JobFolder`, tier 1, outside the job.
+     - (c) Exact in every match. Cost: on WSL `/mnt/c/Users/<name>/.SSH/id_ed25519` reaches the
+       Windows user's key, which LINUX.md:275 makes `Credential`, and it would read as
+       `Elsewhere`, tier 2; so would a casefolded ext4 folder's.
+     - (d) The probe says whether the final path's mount or folder folds case, and each match
+       follows it. Exact, but a new field or method of WP0's `PathProbe`, and a fact
+       `LinuxPathProbe` does not read (ext4 marks casefolding per folder [inferred]).
+     - `.git` keeps its rule in both forms (`is_dotgit`, paths.rs:212-229: any ASCII case,
+       trailing dots and spaces, NTFS short names). It only flags a path, so a write there takes
+       at least tier 2, HUD only: strict on ext4, exact on the mounts above. This replaces
+       LINUX.md:274's rule, which applies the spellings by file system (as :247 does `GIT~<n>`):
+       the OS-wide rule is a superset of it, costs only a flag, and needs no per-mount fact the
+       probe does not read. Git does the same,
+       `core.protectNTFS` being on by default on every OS in its source (`environment.c` lines
+       66-67, `PROTECT_NTFS_DEFAULT 1`), though its documentation says "false elsewhere"
+       (`Documentation/config/core.adoc` line 62; both read on 2026-12-21).
+     - The runtime fuzz target's invariant "ASCII case changed a path's class"
+       (`crates/eileen-runtime/src/fuzz_entry.rs:179-182`) is Windows' form's alone; Linux's form
+       needs its own (choice 8).
+     - Recommended: (a).
+  3. **The session's environment.**
+     - (a) Names kept as the harness spells them where the host's names are case-sensitive:
+       `Grounds` (place.rs:74-85) carries the harness's `names_ignore_case` beside `env`,
+       endpoints.rs:42-46 upper-cases only when it is set, `expand`'s lookup (place.rs:287)
+       matches exactly when it is not, and `~` reads `HOME` alone in Linux's form (:293). Cost: one
+       flag; Windows unchanged.
+     - (b) Upper case on every OS, as on `main`. Cost: `http_proxy` and `HTTP_PROXY`, which tools
+       set apart [inferred], collide (endpoints.rs:7-9), and placement reads a variable the shell
+       does not: with `JOB=/home/u/job` set and `job` unset, `$job/x` places as `/home/u/job/x`,
+       and as written under the working folder, both the job's, where bash opens `/x`, outside
+       it. File tools expand nothing [inferred], so this bites once shell command lines are placed
+       (place.rs:37-38, not built), when the name classified and the name opened differ.
+     - (c) The exact lookup, and the upper-cased one as one more spelling. Every spelling must
+       pass (place.rs:170-175), so it adds `Unknown`s and nothing else.
+     - `%VAR%` and `$env:VAR`, which no Linux tool expands, stay extra spellings in both forms:
+       they only add strictness.
+     - Recommended: (a).
+  4. **Which spellings are refused.**
+     - `/dev`, `/sys`, and `/proc` but a process's folder (`/proc/<pid>`, `self`, `thread-self`):
+       off Linux's allow-list in #516, the rule of `LinuxPathProbe`'s `KERNEL_FOLDERS`
+       (`crates/eileen-shell-linux/src/paths/walk.rs:41-42`), so `Unknown` unopened at
+       place.rs:218; `/dev/null` among them, whose cost for shell redirections point 12 of
+       Findings for other packages weighs, for the owner.
+     - A process's folder passes and comes back unopened as the root with its components missing
+       (walk.rs:21-22; LINUX.md:245), to be classed `Credential` by the path alone (LINUX.md:270),
+       since a session's tokens live in its environment. Options: (i) a fixed rule of Linux's form
+       in `tier_three` (paths.rs:114-134): a final path under `/proc` is `Credential`, whatever
+       the scope; (ii) `/proc` as an entry of Linux's run-wide credentials. With (ii) a scope built
+       without the run-wide lists, as every Linux scope is on `main` (`wiring/harness.rs:116-120`),
+       reads `/proc/self/environ` as `Elsewhere`, tier 2. Recommended: (i).
+     - A NUL: refused by both forms before any probe call (platform `paths.rs:126-131` and :157;
+       #516; walk.rs:70-79). A tool's argument is a JSON string (place.rs:145-150), so a NUL comes
+       only as `\u0000`. No change.
+     - Not UTF-8. A tool's argument cannot be (`serde_json` reads a string as Unicode and refuses
+       an unpaired surrogate's escape [inferred]). From the disk, the probe refuses a link target,
+       a final path or a mount line that is not UTF-8 (walk.rs:381, :399, :120-163); from the
+       host, the harness drops such a variable (`wiring/harness.rs:49-52`), so `$VAR` for it is
+       `Unknown` (place.rs:300). But two scope entries are converted lossily: the session's
+       working folder, its first job folder (`crates/eileen-harness/src/session.rs:266`), and
+       Eileen's data folder (`wiring/harness.rs:122-126`). A folder whose name is not UTF-8 then
+       becomes a string with U+FFFD for its bad bytes, the name of another folder that a UTF-8 name
+       can hold, which would then be classed as the job's. Options: (i) checked conversions: a
+       session whose working folder is not UTF-8 is refused at its start, and a data folder that
+       is not UTF-8 is an entry the classifier cannot read, which makes every path tier 3
+       (paths.rs:34-40); (ii) lossy, as now. Recommended: (i), on both OSes, since a Windows name
+       with an unpaired surrogate converts the same way.
+     - A component ending in a dot or a space (place.rs:359-370) has one reading on Linux, but
+       stays `Unknown` in both forms, a cost only for rare names. No change proposed.
+     - Windows' spellings in Linux's form (`C:\x`, `\\host\share`, `\\?\C:\x`) are relative
+       names, joined to the working folder like any other: placement skips the verbatim, share and
+       administrative-drive steps (place.rs:196-217) in Linux's form.
+  5. **Links and mounts** (what `LinuxPathProbe` gives the classifier).
+     - The facts. `final_path` walks each link, answers the kernel's name for the deepest part
+       reached (walk.rs:394-400), refuses a `..` that removes a link by name, which the kernel and
+       Node read differently (walk.rs:12-15), and refuses a FUSE mount a user made, a network
+       mount of this machine and an automount point (LINUX.md:245, :248-249). `link_names`
+       answers every name a file or a folder has across the mounts of its file system, bind
+       mounts and WSLg's `/mnt/wslg/distro` among them, and `Refused` for a file that is not a
+       folder and has more than one hard link (`crates/eileen-shell-linux/src/paths.rs:14-16`;
+       LINUX.md:246, :250-251).
+     - The job's folders as final paths. The classifier compares final paths with entries that
+       "should be final paths themselves" (paths.rs:32), which `RunWide::finals` and `data_folder`
+       make of the run-wide lists and the data folder (wide.rs:282-328), but the job's folders,
+       temporary folders, git directories and snapshot are registered as the harness wrote them
+       (endpoints.rs:47-55; `eileen-harness`'s `session.rs:265-277`). A job under a link (on an
+       ostree system `/home` is a link to `/var/home` [inferred]) then never matches its own
+       files' final paths, and every call is asked. Options: (i) registration takes each of those
+       entries' final path through the probe within a bound, in place of the written one, as
+       `finals` does for the toolchains (wide.rs:291-303), and keeps the written one when the
+       probe cannot read it, which is strict (`Elsewhere`); (ii) as now. A job folder behind a
+       junction is the same case on Windows. Recommended: (i).
+     - Second names. `place` classes each other name of an existing file (place.rs:235-251), and
+       the core passes only when every one is the job's (worker.rs:289-292). Under WSLg every file
+       under the home has a second name under `/mnt/wslg/distro` that is `Elsewhere`
+       (LINUX.md:251), so there every `Read` and `Edit` of an existing job file is asked, and a
+       `Write` of a new one is not (other names are read only when nothing is missing,
+       place.rs:235). Options: (i) the strictest class across names, as section 2.12 has it
+       (BUILD.md:983); (ii) point 10's rule, an amendment of section 2.12: another name changes the
+       class only when its class is tried before `JobFolder` or is `EileenData`; (iii) the probe
+       leaving out names on read-only mounts, which would pass a read through a read-only second
+       mount of `~/.ssh` and moves a class decision into the probe. Recommended: (ii), proposed
+       apart as point 10 is, since it also changes Windows' hard links; until the owner answers,
+       (i), and WSLg and ostree pay a question for each existing file.
+     - Hard links: `Refused`, so `Unknown` (place.rs:250); point 8's count stays an improvement,
+       not a dependency. No change.
+  6. **#516's rules of form and #649's data folder.**
+     - #516: `place` calls `PathForm::fully_qualified` and `allow_listed` of its form in place of
+       the free functions at place.rs:340 and :218, as #516's own list of what WP2 still needs
+       says, with `qualify`, `read_two_ways`, `is_verbatim`, `share_of`, the `AdminDrive` rewrite
+       and `other_names`' `.lnk` test (place.rs:207, :252-255, :339-397). The same value reaches
+       `Parsed` (choice 1), so one form decides from the allow-list to the class, and the runtime's
+       piece waits for `PathForm` to merge. Should the owner take #516's option 1 (b) instead (the
+       free functions follow the OS), the runtime's Windows tests must pin Windows' form first:
+       #516 measured 11 of `eileen-runtime`'s 25 `paths` tests failing on Linux under it.
+     - #649: the data folder (`$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`) reaches the
+       scope through its final path (`RunWide::data_folder`, wide.rs:318-328, as
+       `wiring/harness.rs:98` does on Windows), in place of the written path off Windows
+       (:116-120). But one `data_dir` (paths.rs:64-65; endpoints.rs:52) no longer holds all of
+       Eileen's data on Linux: the sockets and the token files `run/bus.json` and
+       `run/session.json` sit under `$XDG_RUNTIME_DIR/eileen` (LINUX.md:226-227, :269), and #649
+       keeps the machine-wide files at the build guard's root, `$XDG_STATE_HOME/eileen`, where
+       Windows keeps them under `%LOCALAPPDATA%\eileen` (BUILD.md:1167). Section 2.12 makes the
+       token files `EileenData`, tier 3 (BUILD.md:992); with one entry a worker's `Read` of
+       `$XDG_RUNTIME_DIR/eileen/run/session.json` would be `Elsewhere`, tier 2, asked. Nothing
+       writes the token files yet (`crates/eileen-runtime/src/loopback.rs:5-6`). Options: (i)
+       `data_dir` becomes a list, `data_dirs`: the data folder, the runtime folder's `eileen` and
+       the machine root, each matched broadly and each through `data_folder`; (ii) the runtime
+       folder as a credential, tier 3 too, but the wrong class in what the HUD explains; (iii)
+       nothing until the token files are written, the day the gap opens. Recommended: (i).
+  7. **#648's run-wide lists in Linux form.**
+     - Where: in `wide.rs`, WP2's, as a second layout read through the same `Env` and chosen by
+       the form. Not in a WP10 crate: check 14 refuses the vendor credential files' names in every
+       source but `wide.rs` and its tests (`xtask/tidy/credential-boundary.toml:6-12` and :24-30),
+       `RunWide`'s `bases`, which `too_wide` checks, are private (wide.rs:62), and BUILD.md 3.1
+       gives `eileen-shell-linux` no edge to `eileen-runtime` (BUILD.md:1326).
+     - Bases: `HOME`, which must be absolute (else no home lists, and `HOME` in `unread`), and the
+       XDG folders, `XDG_CONFIG_HOME` (else `~/.config`), `XDG_DATA_HOME` (else `~/.local/share`)
+       and `XDG_CACHE_HOME` (else `~/.cache`); a relative one is to be ignored, the XDG Base
+       Directory specification says, so the default is listed and the variable named in `unread`.
+       A moved folder is listed where the variable points and at the default (wide.rs:11-16).
+       Linux's form reads no `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, which wide.rs:228-234
+       would name in `unread` on every Linux run were it read there (it is not today,
+       wiring/harness.rs:116-120), and splits list variables at `:`, not `;` (`KUBECONFIG`,
+       wide.rs:140-141).
+     - `Credential`: wide.rs:79-102's profile list under `HOME`, with `/` (`.ssh`, `.gnupg`,
+       `.aws`, `.azure`, `.kube`, `.docker`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`,
+       `.vault-token`, `.terraform.d`, `.terraformrc`, `.cargo/credentials` and
+       `credentials.toml`, the vendor CLIs' credential files), its four under `.config` (`gh`,
+       `git/credentials`, `gcloud`, `op`) under the config base as well; nono's Linux groups
+       (`deny_credentials` and `deny_keychains_linux` in `crates/nono-cli/data/policy.json` at
+       2568fb93bb, the file wide.rs:28-37 cites, read on 2026-12-21): `.password-store`,
+       `.1password`, `.op`, the data base's `keyrings` (GNOME Keyring's files), `.pki`, `.gcloud`,
+       `.credentials`, `.secrets`, `.keys`, `.bunfig.toml` and the config base's
+       `bun/bunfig.toml`; KDE's wallet files under the data base's `kwalletd` [inferred]; and the
+       moved folders of wide.rs:124-138, with `PASSWORD_STORE_DIR`. Under WSL the Windows user's
+       folders (LINUX.md:275) need that user's profile, which Linux cannot name without Windows'
+       interop: left out, and said so in the layout's doc.
+     - `BrowserProfile`: nono's Linux group (the config base's `google-chrome`, `chromium`,
+       `microsoft-edge`, `BraveSoftware`, `vivaldi` and `opera`, and `~/.mozilla/firefox`), with
+       every channel as Windows lists them (`google-chrome-beta`, `google-chrome-unstable`;
+       wide.rs:143-161); the same names under the cache base, since Windows' cache sits inside
+       `User Data` and Linux's apart [inferred]; Ubuntu's snaps (`~/snap/firefox`,
+       `~/snap/chromium`) [inferred]; and Flatpak's by app ID (`~/.var/app/org.mozilla.firefox`,
+       `com.google.Chrome`, `org.chromium.Chromium`, `com.brave.Browser`, `com.microsoft.Edge`)
+       [inferred]. LINUX.md:271's whole `~/.var/app` would put every Flatpak app's data at tier 3.
+     - `~/.config` and `~/.cache` themselves are no list. Each holds settings or caches beside the
+       entries above, and what no list names stays `Elsewhere`, as `%APPDATA%` does on Windows.
+       Listing either whole as `Credential` would make every settings read tier 3, never asked,
+       and neither can be a toolchain, which `too_wide` refuses for a folder that holds a tier 3
+       entry (wide.rs:384-393).
+     - `Toolchain` (BUILD.md:991, read at tier 0): `$CARGO_HOME/registry` and `git` (else under
+       `~/.cargo`), `$RUSTUP_HOME/toolchains` (else `~/.rustup`), npm's global modules at
+       `$NPM_CONFIG_PREFIX/lib/node_modules` (a Unix prefix keeps them under `lib/`, where Windows'
+       keeps them at the prefix, wide.rs:260 [inferred]) and uv's cache (`$UV_CACHE_DIR`, else the
+       cache base's `uv` [inferred]). npm's default prefix (apt's Node, nvm) waits for point 31's
+       measurement. Not LINUX.md:272's `~/.cargo` whole, which holds `credentials.toml`, nor `/usr`
+       or `/opt`, which would read every file in them at tier 0 with no `private_read`.
+     - Never read: `finals` reaches each listed path through the walk's `O_PATH` opens, which read
+       no file's contents (LINUX.md:244), and `RunWide`'s `Debug` shows counts alone
+       (wide.rs:65-76), so no listed path is read or logged.
+     - Recommended: the Unix layout in `wide.rs` with these lists, read in `eileen-cli`'s Linux arm
+       through `LinuxPathProbe`'s `finals`, as Windows' is (`wiring/harness.rs:91-107`).
+  8. **The order of the pieces.**
+     1. The owner answers #516 (WP10's amendment, open) and this record's choices 1 to 7.
+     2. WP2, `eileen-runtime`, one pull request under about 500 lines of logic: `classify`,
+        `Parsed` and `Root` take the form (choices 1 and 2, and choice 4's `/proc` rule); `place`
+        calls the form's rules and skips the Windows steps in Linux's form (4, 6); `Grounds`
+        keeps the environment's case (3). Table tests with Linux rows over
+        `FakePathProbe::new(PathForm::Linux)`, on every OS; and Linux's invariants for the fuzz
+        entry (fuzz_entry.rs:59-85): a change of case never lowers a class, a `\` never separates,
+        nothing under `/proc` is below tier 3; in the same target or a new one with a row in
+        BUILD.md 4.7.
+     3. WP2, `eileen-cli`, with WP3's line in `eileen-harness`: `data_dirs` (6), the job's entries
+        as final paths at registration (5), the case flag from the harness (3) and the checked
+        conversions (4).
+     4. WP2: `RunWide`'s Unix layout (7), and `eileen-cli`'s Linux arm of `run_wide`.
+     5. The owner: the amendment of BUILD.md sections 2.12 and 3.4 that says this for Linux,
+        after #516's; point 10's rule and point 12's null device each apart.
+     6. WP10, beside 2 to 4: `LinuxPathProbe` in the servers (#457's refresh,
+        `wiring/servers.rs:29-32`); Linux cases in the `PathProbe` suite
+        (`crates/eileen-shell-linux/tests/conformance/path_probe.rs`) for the facts the
+        classifier then leans on: a process's folder answered by its path, a second name across a
+        bind mount, a `..` that removes a link refused, a name that is not UTF-8 refused, and the
+        spelling of a final path; and in the desktop lane, whose stage has no mount of its own
+        making (`crates/eileen-shell-linux/tests/session/linux_session/conformance/paths.rs:5-6`),
+        a bind mount and a FAT loop mount made by a workflow step with the runner's `sudo`
+        [inferred], an amendment of `.github/workflows/linux-desktop.yml` by #83's route, to
+        measure `link_names` across a real bind mount and the spelling the kernel gives on a mount
+        that folds case.
+     7. Then S1-L's Claude job, whose `Write` the classifier classes `JobFolder`, checked first by
+        a Linux test in `eileen-cli` (WP2's), since `eileen-shell-linux` takes no
+        `eileen-runtime`.
+- Decision (recommended, for the owner's yes or no): Linux's form of section 2.12's placement
+  and classes through #516's `PathForm`, carried from the allow-list to the class, with
+  `Root::Unix` (1 (a)); exact case in the strict match and today's broad key for tier 3 (2 (a));
+  the environment's case kept where the host keeps it (3 (a)); `/dev`, `/sys` and `/proc` but a
+  process's folder refused by #516's form, a process's folder `Credential` by a fixed rule of the
+  form, and the scope's entries converted with a check, never lossily (4); the job's entries
+  registered as final paths, with point 10's rule proposed apart (5); `data_dirs` for the data
+  folder, the runtime folder's `eileen` and the machine root (6); `RunWide`'s Unix layout in
+  `wide.rs` with the lists above (7); in the order of 8.
+- Why: S1-L's Claude job needs the runtime to place a Linux path, and WP10's record has named
+  the gap since #211 merged (its item under Progress, and Findings for other packages' "For WP2,
+  from `LinuxPathProbe` (#298)"), with no proposal for the runtime. #516's own description lists
+  what WP2 still needs but leaves case, the environment, the refusals, the lists and the data
+  folders open, and each is a call on
+  section 2.12's protection for the owner and WP2, not WP10. The recommendations keep the
+  classifier's rule that a match errs strict both ways (paths.rs:19-31): the strict match turns
+  exact where Linux's names are, so no spelling outside a job folder takes its tier; the broad
+  match stays folded, so a mount that folds case cannot hide a credential, with no new trait
+  method; one form value keeps the fake-first tables of both grammars on every OS, as #516 chose
+  for the rules of form; and the lists stay where check 14 lets them name what they forbid. The
+  lists follow nono's Linux groups, the source #648 took Windows' from, and the `.git` rule
+  follows git's own choice to apply its NTFS rule on every OS.
+- Consequences: Until the owner answers, every Linux path stays `Unknown` and S1-L's Claude job
+  is refused at its first `Write`; nothing else on Linux changes. On yes, WP2's three pieces come
+  in the order of 8, each with its tests, and LINUX.md section 5's class lists (:269-272) and
+  its by-file-system `.git` and `GIT~<n>` rules (:247, :274) follow by WP10. Windows keeps its
+  behaviour (its form is today's grammar, its strict match still ignores ASCII case, its
+  environment stays upper-cased) but for choice 4's checked conversions and choice 5's final
+  paths at registration, which apply on both OSes. Linux keeps three costs:
+  a question for each existing file on WSLg and ostree until point 10, one for each file with
+  hard links (point 8), and one for a job folder on a mount that folds case reached by another
+  spelling.
+- Source: `wp10/propose-unix-classifier`; on `main` at 9e3775a9, `crates/eileen-runtime/src/`'s
+  `paths.rs`, `paths/place.rs`, `paths/wide.rs`, `fuzz_entry.rs` and `loopback.rs`,
+  `crates/eileen-cli/src/wiring/`'s `endpoints.rs`, `harness.rs` and `servers.rs`,
+  `crates/eileen-core/src/worker.rs`, `crates/eileen-harness/src/session.rs` and
+  `session/env.rs`, `crates/eileen-platform/src/paths.rs`, `crates/eileen-shell-linux/src/paths.rs`
+  and `paths/walk.rs`, `xtask/tidy/credential-boundary.toml`; #516's and #649's descriptions and
+  diffs, read on 2026-12-21; BUILD.md sections 2.12, 2.15, 3.1, 3.4 and 4.7; LINUX.md sections 5
+  and 7; points 7, 8, 10, 12 and 31 of Findings for other packages; nono's
+  `crates/nono-cli/data/policy.json` at 2568fb93bb, and git's `environment.c` and
+  `Documentation/config/core.adoc` on its `master`, read on 2026-12-21.
 
 ## Owner direction to record
 
