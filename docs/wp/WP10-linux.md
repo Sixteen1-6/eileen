@@ -1755,6 +1755,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   in the tests. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word. Whether Windows needs the same
   is WP2's call.
+- `wp10/open-linux-code-files` (amendment of BUILD.md section 2.7 and WP6's `eileen-apps`):
+  `apps_open_path` asks on the HUD before it opens a Linux file that runs code or opens a file
+  with a Linux app that runs it, and no setting approves a scheme GVfs reaches files by (Findings
+  for other packages, point 23, closed; point 9 now names the method the execute bit needs).
+  Tests: `eileen-apps open::linux::tests`, eight, a property test that no entry lowers a tier
+  among them, and `open::tests::the_strictest_name_a_path_reaches_decides`. It advances BUILD.md
+  6.12 acceptance 3 only in that slice S1's Claude job may open a file: nothing calls the rule in a
+  running Eileen yet. The choices are WP10's: Linux's entries on every OS; shell scripts listed
+  though GNOME opens them in its editor, as `.ps1` is, and other languages' sources left out; a
+  desktop entry at tier 2 whatever it names; an app named by its desktop entry's file name judged
+  as the app; `ssh:` refused with the rest of GVfs' schemes; and the strictest name deciding.
+  Merged under the owner's word of 2026-12-20 that an amendment may merge once its checks pass;
+  not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3435,6 +3448,22 @@ for:
    `is_executable(path)` method. Until the trait carries one, `runs_code` on Linux rests on the
    extension alone, and an extensionless executable script is not marked as running code
    (LINUX.md section 5).
+
+   Looked at again for `wp10/open-linux-code-files`: `PathFact` carries `runs_code`, a `bool` with
+   no word for "not known", and none of `PathProbe`'s seven methods answers a file's mode or
+   whether a name is a file or a folder, so `eileen-apps` cannot tell `~/job/run`, a program, from
+   `~/job/src`, a folder, and opens both at tier 1. The smallest interface that closes it is one
+   method, with no change to `PathFact`: `fn executable(&self, path: &str, deadline: Deadline) ->
+   Result<bool, PlatformError>`, on Linux true for a regular file with any execute bit whose type
+   is `application/x-executable`, one of its subtypes (a script's among them) or
+   `application/x-sharedlib`, and `Ok(false)` on Windows, whose extensions say it. The runtime sets
+   `runs_code` for `Ok(true)` and gives the name the class `Unknown` for an error, which
+   `open_path_tier` takes to tier 2, HUD only. The bit alone would ask about every document on a
+   drive that keeps no modes, such as WSL's `/mnt/c`, where `win.ini` is `r-xr-xr-x`. What it costs
+   until then: GNOME Files 46 starts such a file at a double click unless it is text, but the
+   portal `eileen-apps-linux` opens files through hands a file to its type's default app and starts
+   no file itself (xdg-desktop-portal 1.18, `open-uri.c`), so the file runs only where an app
+   registered for programs runs it.
 10. **`share` needs no change, but `link_names` covers folders.** No Linux path has a host and
     a share. A network mount whose source names this machine, and a FUSE mount a user made, are
     `final_path`'s `Refused` on Linux, which the classifier already takes as `Unknown`; another
@@ -3816,19 +3845,17 @@ paths is under #443, above, and the build guard under Still open.
     opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME` first stays
     WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread runs
     without its priority.
-23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
-    section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
-    (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
-    `INTERPRETERS` (`powershell`, `cmd`, `wscript`, `mshta`, with `bash`, `sh`, `zsh`, `node`
-    and any name that starts `python`), and in `NEVER_ALLOWED` schemes of Windows' own
-    (`ms-msdt`, `search-ms`, `ms-appinstaller`) or of every OS. None of Linux's own is there:
-    no `sh`, `desktop`, `appimage`, `run`, `deb`, `rpm`, `flatpakref` or `snap` file, no `perl`,
-    `ruby`, `env`, `dash`, `fish` or `pkexec`, and none of the GVfs schemes that reach files as
-    `smb` does (`sftp`, `dav`, `davs`, `nfs`, `admin`). It does not matter yet: no Linux path
-    classifies (#443, above), and `open_path_tier` gives a path with no usable fact tier 2, HUD
-    only, whatever its name. Asked of WP6, before Linux paths classify: the Linux entries, or a
-    list per OS, beside point 9's executable bit, which no extension shows. Until then a Linux
-    file that runs code would open at tier 1 once its path classifies as a document.
+23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
+    `wp10/open-linux-code-files`, before any Linux path classifies as a document. `eileen-apps`'
+    `open.rs` held Windows' extensions, interpreters and schemes alone (with `js`, `jar`, `py`,
+    `bash`, `sh`, `zsh`, `node` and any name that starts `python`), so a Linux file that runs
+    code would have opened at tier 1. Its `open/linux.rs` holds Linux's, which count on every OS:
+    shell scripts, desktop entries, programs and packages; the apps that run the file they are
+    given; and the GVfs schemes, with those of Yelp, `apt`, Java Web Start and LibreOffice's
+    commands. The rule also read only the first `PathFact` of the path, where the runtime gives
+    one for each name it reaches, so a second name that runs code, is a credential or is
+    `Unknown` went unseen, on Windows too; the strictest now decides. What is left is point 9's
+    execute bit, which no name shows.
 24. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
     with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
     Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
