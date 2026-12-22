@@ -46,7 +46,7 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
-use eileen_supervisor::ipc::Jobs;
+use eileen_supervisor::ipc::{Jobs, adopt_orphans};
 
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
@@ -129,6 +129,11 @@ pub fn run(
     // The high half of 128 bits always fits.
     let rng = CoreRng::from_seed(u64::try_from(random_bits()? >> 64).unwrap_or_default());
     let jobs = Jobs::new();
+    // Before the wiring, which can start the first child, and inside the runtime, whose task then
+    // reaps the orphans. On Linux no caller from outside the run's jobs is let in without it.
+    runtime
+        .block_on(async { adopt_orphans() })
+        .map_err(|error| CliError::Wiring(format!("adopting orphans: {error}")))?;
     let root = Root {
         data_dir: &data_dir,
         session,
