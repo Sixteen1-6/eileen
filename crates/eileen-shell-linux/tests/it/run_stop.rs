@@ -65,14 +65,21 @@ mod e2e {
         ];
         let mut run = folder.starts(&envs);
         run.answers().await.unwrap();
-        let speech = run.speech();
+        let (speech, brains) = (run.speech(), run.brains());
         // The runtime folder is the test's own, so the owner's pipe there is this run's, and
         // whatever the stop leaves there is the run's too.
         sockets.found(true, &speech);
+        sockets.close_a_silent_caller(&speech).await;
+        for brain in &brains {
+            brain.refuses_an_outsiders_hook(&folder).await;
+        }
         run.stops().await;
         sockets.none_left();
         for process in speech {
             process.is_gone();
+        }
+        for brain in brains {
+            brain.has_ended().await;
         }
         folder.spoke();
     }

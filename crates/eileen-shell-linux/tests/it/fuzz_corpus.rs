@@ -67,6 +67,11 @@ fn linux_mime_database_corpus_replays() {
 }
 
 #[test]
+fn linux_mimeapps_corpus_replays() {
+    replay("linux_mimeapps", fuzz_entry::linux_mimeapps);
+}
+
+#[test]
 fn linux_desktop_target_corpus_replays() {
     replay("linux_desktop_target", fuzz_entry::linux_desktop_target);
 }
@@ -196,6 +201,18 @@ proptest! {
     #[test]
     fn linux_mime_database_holds_for_mutated_seeds(bytes in mutated_seed("linux_mime_database")) {
         prop_assert_eq!(fuzz_entry::linux_mime_database(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mimeapps_holds_for_any_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+    ) {
+        prop_assert_eq!(fuzz_entry::linux_mimeapps(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mimeapps_holds_for_mutated_seeds(bytes in mutated_seed("linux_mimeapps")) {
+        prop_assert_eq!(fuzz_entry::linux_mimeapps(&bytes), Ok(()));
     }
 
     #[test]
