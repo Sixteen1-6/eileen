@@ -635,10 +635,10 @@ fn late_then_silent(
 
 /// What `late_then_silent` should see: the request misses what the handshake left of the one
 /// deadline, so the call ends at it, not at the handshake's wait and a whole deadline more.
-fn assert_one_deadline(answer: Result<EndpointInfo, PlatformError>, waited: Duration) {
+fn assert_one_deadline(answer: &Result<EndpointInfo, PlatformError>, waited: Duration) {
     assert_eq!(
         answer,
-        Err(PlatformError::DeadlineExceeded { call: "the audio server's information" }),
+        &Err(PlatformError::DeadlineExceeded { call: "the audio server's information" }),
         "the defaults' request, with what the slow handshake left"
     );
     assert!(
@@ -650,7 +650,7 @@ fn assert_one_deadline(answer: Result<EndpointInfo, PlatformError>, waited: Dura
 #[test]
 fn a_calls_connect_and_requests_share_its_deadline() {
     let (answer, waited) = late_then_silent(|call| call());
-    assert_one_deadline(answer, waited);
+    assert_one_deadline(&answer, waited);
 }
 
 #[test]
@@ -664,7 +664,7 @@ fn the_shared_deadline_is_kept_in_real_time_under_paused_tokio_time() {
             .unwrap();
         runtime.block_on(async { call() })
     });
-    assert_one_deadline(answer, waited);
+    assert_one_deadline(&answer, waited);
 }
 
 #[test]
