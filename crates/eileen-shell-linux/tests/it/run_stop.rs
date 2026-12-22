@@ -73,7 +73,9 @@ mod e2e {
         for brain in &brains {
             brain.refuses_an_outsiders_hook(&folder).await;
         }
+        run.reaps_orphans(&folder).await;
         run.stops().await;
+        folder.knew_outsiders(brains.len());
         sockets.none_left();
         for process in speech {
             process.is_gone();

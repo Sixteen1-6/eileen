@@ -58,7 +58,9 @@ async fn eileen_answers_the_time_and_the_brain_in_the_session_from_run_user() {
     for brain in &brains {
         brain.refuses_an_outsiders_hook(&folder).await;
     }
+    run.reaps_orphans(&folder).await;
     run.stops().await;
+    folder.knew_outsiders(brains.len());
     sockets.none_left();
     for process in speech {
         process.is_gone();
