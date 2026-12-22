@@ -47,6 +47,24 @@ pub const RECORD_STREAM_KILLED: u32 = 65;
 pub const RECORD_STREAM_SUSPENDED: u32 = 77;
 /// A record stream was moved to another source.
 pub const RECORD_STREAM_MOVED: u32 = 79;
+/// A playback stream's creation: its sample spec, sink, buffer, volume and flags.
+pub const CREATE_PLAYBACK_STREAM: u32 = 3;
+/// A playback stream's end, by its channel.
+pub const DELETE_PLAYBACK_STREAM: u32 = 4;
+/// A playback stream corked (paused) or uncorked, by its channel.
+pub const CORK_PLAYBACK_STREAM: u32 = 41;
+/// The server asks a playback stream, whose channel it names, for more bytes, and how many.
+pub const REQUEST: u32 = 61;
+/// A playback stream's sink played all the stream had given it.
+pub const UNDERFLOW: u32 = 63;
+/// The server ended a playback stream, whose channel it names: its sink went away.
+pub const PLAYBACK_STREAM_KILLED: u32 = 64;
+/// A playback stream's sink was suspended or resumed.
+pub const PLAYBACK_STREAM_SUSPENDED: u32 = 76;
+/// A playback stream was moved to another sink.
+pub const PLAYBACK_STREAM_MOVED: u32 = 78;
+/// A playback stream's audio began to play, its prebuffer full.
+pub const STARTED: u32 = 86;
 /// The tag of a command the server sends unasked, such as an event: no request has it.
 pub const NO_TAG: u32 = u32::MAX;
 
@@ -137,6 +155,18 @@ pub fn frame(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
     Ok(bytes)
 }
 
+/// The descriptor of `length` bytes of audio for the stream on `channel`, with no offset and no
+/// flags, which `pstream.c` reads as a write at the stream's own place (`PA_SEEK_RELATIVE`), as
+/// libpulse's `pa_stream_write` sends one by default.
+#[must_use]
+pub fn audio_descriptor(channel: u32, length: u32) -> [u8; DESCRIPTOR] {
+    let mut bytes = [0; DESCRIPTOR];
+    for (place, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([length, channel]) {
+        *place = word.to_be_bytes();
+    }
+    bytes
+}
+
 /// The frame of the command `command`, tagged `tag`, with `values`.
 pub fn command(command: u32, tag: u32, values: &[Value]) -> Result<Vec<u8>, FrameError> {
     let mut payload = Writer::new();
@@ -208,6 +238,13 @@ mod tests {
         assert_eq!(descriptor(flagged), Err(FrameError::PacketFlags(1)), "a packet with a seek");
         let audio = head([8, 3, 0, 0, 1]);
         assert_eq!(descriptor(audio), Ok(Frame::Audio { channel: 3, length: 8 }), "audio may seek");
+    }
+
+    #[test]
+    fn an_audio_descriptor_reads_back_as_its_channel_and_length() {
+        let bytes = audio_descriptor(3, 7680);
+        assert_eq!(bytes, head([7680, 3, 0, 0, 0]), "no offset and no flags");
+        assert_eq!(descriptor(bytes), Ok(Frame::Audio { channel: 3, length: 7680 }), "as sent");
     }
 
     #[test]

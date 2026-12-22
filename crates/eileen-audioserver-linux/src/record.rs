@@ -58,10 +58,11 @@ const OPEN: &str = "opening a record stream on the audio server";
 /// What the stream's two calls name.
 const CREATE: &str = "the audio server's CREATE_RECORD_STREAM";
 const START: &str = "the audio server's CORK_RECORD_STREAM";
-/// How many starts may wait for the thread, and how many for their replies.
-const STARTS: usize = 4;
+/// How many starts may wait for the thread, and how many for their replies; a playback stream's
+/// plays too.
+pub(crate) const STARTS: usize = 4;
 /// Why a start that the thread cannot take now is refused.
-const BUSY: &str = "busy";
+pub(crate) const BUSY: &str = "busy";
 /// The stream's `media.name`, as a mixer lists it under the client's name. No `media.role`.
 const MEDIA_NAME: &str = "Recording";
 /// `PA_SAMPLE_FLOAT32LE`.
@@ -69,26 +70,26 @@ const FLOAT32LE: u8 = 5;
 /// The fragment: 10 ms, a hundredth of a second.
 const FRAGMENTS_PER_SECOND: u32 = 100;
 /// `PA_CHANNEL_POSITION_MONO`, `FRONT_LEFT` and `FRONT_RIGHT`.
-const MONO: [u8; 1] = [0];
-const STEREO: [u8; 2] = [1, 2];
+pub(crate) const MONO: [u8; 1] = [0];
+pub(crate) const STEREO: [u8; 2] = [1, 2];
 /// `PA_VOLUME_NORM`, a stream's volume left as it is.
-const NORMAL: u32 = 0x1_0000;
+pub(crate) const NORMAL: u32 = 0x1_0000;
 /// A flag the stream does not set.
-const NO: Value = Value::Bool(false);
+pub(crate) const NO: Value = Value::Bool(false);
 /// The most of a packet the thread reads, and the piece it reads past the rest in: well over
-/// the largest reply or event it takes, a move's, whose source name `PulseAudio` caps at 128.
-const PACKET: usize = 4096;
+/// the largest reply or event it takes, a move's, whose device name `PulseAudio` caps at 128.
+pub(crate) const PACKET: usize = 4096;
 
-/// A record stream's rate.
+/// A stream's rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rate {
     /// 16 kHz, the speech pipe's.
     Hz16000,
-    /// 48 kHz.
+    /// 48 kHz, as `eileen-audio`'s sinks take it.
     Hz48000,
 }
 
-/// A record stream's channels, interleaved in each buffer.
+/// A stream's channels, interleaved in each buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channels {
     /// One.
@@ -111,27 +112,40 @@ pub struct RecordSpec {
 
 impl RecordSpec {
     const fn sample_spec(&self) -> SampleSpec {
-        let channels = match self.channels {
-            Channels::Mono => 1,
-            Channels::Stereo => 2,
-        };
-        let rate = match self.rate {
-            Rate::Hz16000 => 16_000,
-            Rate::Hz48000 => 48_000,
-        };
-        SampleSpec { format: FLOAT32LE, channels, rate }
+        sample_spec(self.rate, self.channels)
     }
 }
 
-/// What the trouble callback hears.
+/// The float32le sample spec of `rate` and `channels`, as a stream asks for it.
+pub(crate) const fn sample_spec(rate: Rate, channels: Channels) -> SampleSpec {
+    let channels = match channels {
+        Channels::Mono => 1,
+        Channels::Stereo => 2,
+    };
+    let rate = match rate {
+        Rate::Hz16000 => 16_000,
+        Rate::Hz48000 => 48_000,
+    };
+    SampleSpec { format: FLOAT32LE, channels, rate }
+}
+
+/// What a stream's trouble callback hears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
-    /// The server moved the stream to another source: the default changed, or the user moved it.
+    /// The server moved the stream to another source or sink: the default changed, or the user
+    /// moved it.
     Moved,
-    /// The source was suspended, so no audio comes until it resumes, which is not reported: the
-    /// audio coming again says so. A source with no stream started may be suspended for idleness.
+    /// Its source or sink was suspended, so no audio moves until it resumes, which is not
+    /// reported: the audio moving again says so. A device with no stream started may be
+    /// suspended for idleness.
     Suspended,
-    /// The server ended the stream, as it does when its source goes away. Nothing more comes.
+    /// A playback stream's audio began to play, its prebuffer full: after its play, and again
+    /// after each `Underflow`.
+    Started,
+    /// A playback stream's sink played all it had: the callback filled too late, or the server
+    /// asked too late. It plays again once the prebuffer refills, with `Started`.
+    Underflow,
+    /// The server ended the stream, as it does when its device goes away. Nothing more comes.
     Killed,
     /// The connection ended, or the server sent what ends it. Nothing more comes.
     Ended,
@@ -148,8 +162,8 @@ pub struct RecordStream {
     _thread: Worker,
 }
 
-/// Where a start's reply goes.
-type Start = SyncSender<Result<(), AudioServerError>>;
+/// Where a start's reply goes, or a play's.
+pub(crate) type Start = SyncSender<Result<(), AudioServerError>>;
 
 impl RecordStream {
     /// Opens a corked stream as `spec` says on this session's audio server, at the socket
@@ -222,7 +236,7 @@ struct Callbacks<A, T> {
 }
 
 /// How a running stream ended.
-enum End {
+pub(crate) enum End {
     /// The server answered the drop's delete.
     Deleted,
     /// The server killed it, or the connection ended.
@@ -338,30 +352,40 @@ pub(crate) fn created(reply: &mut Reader<'_>) -> Result<Created, TagError> {
     Ok(Created { channel, fragsize, sample_spec })
 }
 
-/// The channel and troubles of a record stream's event, the command `command` with `body`, as
-/// both servers write them (`PulseAudio`'s `record_stream_send_killed`, `source_output_moving_cb`
-/// and `source_output_suspend_cb`): `None` for any other command, and for a resume. A move to a
-/// suspended source is a move and a suspension, since no suspension is sent for it.
+/// A direction's three stream events: killed, moved and suspended.
+pub(crate) type Events = [u32; 3];
+
+/// A record stream's events.
+pub(crate) const RECORD_EVENTS: Events =
+    [packet::RECORD_STREAM_KILLED, packet::RECORD_STREAM_MOVED, packet::RECORD_STREAM_SUSPENDED];
+
+/// The channel and troubles of a stream's event, the command `command` with `body`, among
+/// `events`, as both servers write them for either direction (`PulseAudio`'s
+/// `record_stream_send_killed`, `source_output_moving_cb` and `source_output_suspend_cb`, and
+/// their sink input twins): `None` for any other command, and for a resume. A move to a suspended
+/// device is a move and a suspension, since no suspension is sent for it.
 pub(crate) fn event(
+    events: Events,
     command: u32,
     body: &mut Reader<'_>,
 ) -> Result<Option<(u32, &'static [Trouble])>, TagError> {
-    if ![packet::RECORD_STREAM_KILLED, packet::RECORD_STREAM_MOVED, packet::RECORD_STREAM_SUSPENDED]
-        .contains(&command)
-    {
+    let [killed, _, suspended] = events;
+    if !events.contains(&command) {
         return Ok(None);
     }
     let channel = body.u32()?;
-    let troubles: &[Trouble] = match command {
-        packet::RECORD_STREAM_KILLED => &[Trouble::Killed],
-        packet::RECORD_STREAM_SUSPENDED if body.boolean()? => &[Trouble::Suspended],
-        packet::RECORD_STREAM_SUSPENDED => return Ok(None),
-        _ => {
-            // The new source's index and name, then whether it is suspended.
-            body.u32()?;
-            body.string()?;
-            if body.boolean()? { &[Trouble::Moved, Trouble::Suspended] } else { &[Trouble::Moved] }
+    let troubles: &[Trouble] = if command == killed {
+        &[Trouble::Killed]
+    } else if command == suspended {
+        if !body.boolean()? {
+            return Ok(None);
         }
+        &[Trouble::Suspended]
+    } else {
+        // The new device's index and name, then whether it is suspended.
+        body.u32()?;
+        body.string()?;
+        if body.boolean()? { &[Trouble::Moved, Trouble::Suspended] } else { &[Trouble::Moved] }
     };
     Ok(Some((channel, troubles)))
 }
@@ -451,7 +475,7 @@ async fn run<A: FnMut(&[f32]), T: FnMut(Trouble)>(
 }
 
 /// Sends `command`, tagged `tag`, with `values`; whether it was written.
-async fn write(
+pub(crate) async fn write(
     writing: &mut (impl AsyncWrite + Unpin),
     command: u32,
     tag: u32,
@@ -505,7 +529,11 @@ async fn receive<A: FnMut(&[f32]), T: FnMut(Trouble)>(
 }
 
 /// Reads `length` bytes past, through `piece` a piece at a time; whether they all came.
-async fn skip(reading: &mut (impl AsyncRead + Unpin), mut length: usize, piece: &mut [u8]) -> bool {
+pub(crate) async fn skip(
+    reading: &mut (impl AsyncRead + Unpin),
+    mut length: usize,
+    piece: &mut [u8],
+) -> bool {
     while length > 0 {
         let Some(place) = piece.get_mut(..length.min(PACKET)) else { return false };
         if reading.read_exact(place).await.is_err() {
@@ -533,7 +561,7 @@ fn answer<A, T: FnMut(Trouble)>(
         let _ignored = start.try_send(client::outcome(START, message).map(|_body| ()));
         return None;
     }
-    match event(message.command, &mut message.body) {
+    match event(RECORD_EVENTS, message.command, &mut message.body) {
         Ok(Some((of, &[Trouble::Killed]))) if of == channel => Some(End::Trouble(Trouble::Killed)),
         Ok(Some((of, troubles))) if of == channel => {
             for trouble in troubles {
