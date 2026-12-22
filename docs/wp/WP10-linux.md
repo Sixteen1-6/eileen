@@ -3191,13 +3191,13 @@ below).
     Linux since `wp10/cli-wire-shell-linux`, and which `wp10/run-shell-mutes` shows of the real
     `eileen` against the private bus's fakes alone,
     a press of the mute hotkey that unmutes on a GNOME 50 desktop, which
-    `wp10/portal-press-unmutes` shows against the fakes alone, endpoints that refuse a Claude job's Bash commands, which wait for the owner's
-    answer on jobs by proven parents (Decisions to record), since the CLI starts each command in
-    a session of its own (point 44; a cancel ends the one that runs since
-    `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet; the hooks themselves
-    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the
-    shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice S1 itself, which
-    has not passed on any OS (WP2's acceptance 1);
+    `wp10/portal-press-unmutes` shows against the fakes alone, endpoints that refuse a Claude job's
+    Bash commands, which wait for the owner's answer on jobs by proven parents (Decisions to
+    record), since the CLI starts each command in a session of its own (point 44; a cancel ends the
+    one that runs since `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet;
+    the hooks themselves come from the CLI's own process, Measured, and not yet verified), a check
+    of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice
+    S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of

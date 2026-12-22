@@ -14,10 +14,10 @@
 //! on the stand-in ports of `tests/common/`), and inside `eileen run` itself, as the Linux arm of
 //! `eileen-cli`'s wiring composes it, in this binary run again and stopped at SIGINT (`run_stop`,
 //! which also holds slice S1's stub conversation with the real `eileen` binary, stopped the same
-//! way; the desktop lane's forms of the two are `linux_session::run` and `linux_session::conversation`); the
-//! `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and `MachineIdentity` suites of
-//! `tests/conformance/` on the fakes and the Linux backends, the last on `eileen-platform`'s
-//! `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
+//! way; the desktop lane's forms of the two are `linux_session::run` and
+//! `linux_session::conversation`); the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
+//! `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the last
+//! on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
 //! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
 //! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
