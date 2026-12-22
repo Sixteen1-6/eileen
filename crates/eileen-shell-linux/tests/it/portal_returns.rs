@@ -3,10 +3,12 @@
 //! portal fakes of `shortcuts`, which leave the bus in the middle of a call as a portal that
 //! crashes does. Each time the set must be bound on the next portal with no call from the caller:
 //! after a session left without a reply or without its `Response`, after a portal that came and
-//! went in `Register`, after one the bus starts for the holder's own call, and, for the
-//! component, after a first call that failed or that the portal answered too late. The guards: a
-//! portal that dies at every session is opened once more than there are waits, one that refuses
-//! a session is not asked again, and a stop during a wait ends the component at once.
+//! went in `Register` or in the bind, after one the bus starts for the holder's own call, after one
+//! that comes once every wait has passed, and, for the component, after a first call that failed or
+//! that the portal answered too late. The guards: a portal that dies at every session, or after
+//! every bind, is opened once more than there are waits, and so is one whose backend goes after
+//! every bind, unless a session lasted; one that refuses a session is not asked again; and a stop
+//! during a wait ends the component at once.
 //!
 //! The waits are real time, since the holder runs on the bridge's thread and beside a real bus
 //! daemon: milliseconds where the test lets one pass, and an hour where it must not.
@@ -33,7 +35,7 @@ use crate::keep_awake::left;
 use crate::shell_component::{BOUND, Running, config_on, desktop_on, muted};
 use crate::shell_host::{Fakes, settings};
 use crate::shell_shortcuts::{GNOME_BACKEND, answer_of, bind_of, events_sink, ids, key};
-use crate::shortcuts::{Bind, FakeShortcuts, Leaves, Mode, Modes, PORTAL, Report};
+use crate::shortcuts::{Bind, FakeShortcuts, Leaves, Mode, Modes, PORTAL, PORTAL_PATH, Report};
 
 /// A wait the test lets pass.
 const SOON: Duration = Duration::from_millis(10);
@@ -57,7 +59,9 @@ struct Rig {
     bridge: Bridge,
     events: mpsc::Receiver<LinuxShellEvent>,
     first: zbus::Connection,
-    /// The first portal's one bind.
+    /// What the first portal reports after its first bind.
+    reports: mpsc::Receiver<Report>,
+    /// The first portal's first bind.
     bind: Bind,
     observer: zbus::Connection,
     fakes: Fakes,
@@ -82,7 +86,7 @@ impl Rig {
         let bind = bind_of(&mut reports, 1);
         assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
         let observer = fakes.runtime.block_on(bus.connect());
-        Self { shell, bridge, events, first, bind, observer, fakes, bus }
+        Self { shell, bridge, events, first, reports, bind, observer, fakes, bus }
     }
 
     /// The next portal on the bus, answering as `modes` say, and what it reports.
@@ -99,10 +103,32 @@ impl Rig {
         assert!(released, "the backend has left the bus");
     }
 
-    /// The first portal crashes, and the sink hears that the shortcuts are off.
+    /// The first portal crashes, as [`Self::crash`] has one do.
     fn crash_first(&mut self) {
-        self.fakes.runtime.block_on(self.first.clone().close()).unwrap();
+        self.crash(self.first.clone());
+    }
+
+    /// `portal` crashes, and the sink hears that the shortcuts are off.
+    fn crash(&mut self, portal: zbus::Connection) {
+        self.fakes.runtime.block_on(portal.close()).unwrap();
+        self.assert_off();
+    }
+
+    /// The sink hears next that the shortcuts are off, for a portal that is not there.
+    fn assert_off(&mut self) {
         assert_eq!(self.refusal(), DbusError::Unavailable { what: "GlobalShortcuts session" });
+    }
+
+    /// Nothing asks the portal that reports to `reports` for a session, the holder having taken
+    /// all the bus had sent it.
+    fn assert_not_asked(&self, reports: &mut mpsc::Receiver<Report>) {
+        self.settle();
+        self.fakes.runtime.block_on(round_trip(&self.observer, Some(PORTAL)));
+        assert_eq!(
+            reports.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty),
+            "the holder has given up"
+        );
     }
 
     /// Why the sink hears next that the shortcuts are off.
@@ -159,13 +185,19 @@ struct Starts {
 impl Starts {
     /// The program, and a bus that starts it; `test` names its folder.
     fn new(test: &str) -> (Self, PrivateBus) {
+        Self::exiting(test, 0)
+    }
+
+    /// The program ending with `code`: with one other than 0 the bus answers the call that no
+    /// portal could be started.
+    fn exiting(test: &str, code: u8) -> (Self, PrivateBus) {
         let folder = Scratch::new(test);
         let path = folder.autostart();
         mkfifoat(CWD, &path, Permissions::RUSR | Permissions::WUSR).unwrap();
         // Open for writing too, so that the program never waits for a reader, nor the test's
         // reads see an end.
         let said = File::options().read(true).write(true).open(&path).unwrap();
-        let command = format!("/bin/sh -c \"echo started > '{}'\"", path.display());
+        let command = format!("/bin/sh -c \"echo started > '{}'; exit {code}\"", path.display());
         let bus = PrivateBus::start_activating(PORTAL, &command);
         (Self { said: BufReader::new(said), _folder: folder }, bus)
     }
@@ -264,20 +296,111 @@ fn a_portal_that_dies_at_every_session_is_opened_once_more_than_there_are_waits(
     assert!(waited >= WHILE, "the third open came {waited:?} after the second, not {WHILE:?}");
     // Some other app's call has the portal started, a sound one now.
     let (portal, mut reports) = rig.portal(Modes::GRANT);
-    rig.settle();
-    rig.fakes.runtime.block_on(round_trip(&rig.observer, Some(PORTAL)));
-    assert_eq!(
-        reports.try_recv(),
-        Err(mpsc::error::TryRecvError::Empty),
-        "the holder has given up"
-    );
+    rig.assert_not_asked(&mut reports);
     rig.shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
     let bind = bind_of(&mut reports, 2);
     assert_eq!(ids(&bind), ["hotkey-1", "hotkey-2"], "a call opens one, and binds the whole set");
-    // The desktop's answer starts the waits over.
+    // The call starts the waits over.
     assert!(matches!(answer_of(&mut rig.events), LinuxShellEvent::ShortcutsBound(_)), "bound");
     rig.fakes.runtime.block_on(portal.close()).unwrap();
     starts.next();
+}
+
+/// The bus tells the holder both that the portal has gone and that the bind has no answer, and
+/// the holder may take either first, so the case comes often enough to meet both orders.
+#[test]
+fn a_portal_that_dies_as_it_binds_leaves_the_set_to_its_successor() {
+    let mut rig = Rig::new(PrivateBus::start(), Modes::GRANT, DEFAULT_DEADLINE, &[NEVER; 40]);
+    rig.crash_first();
+    for _ in 0..40 {
+        let (_dying, mut reports) = rig.portal(Modes { leaves: Leaves::AtBind, ..Modes::GRANT });
+        let bind = bind_of(&mut reports, 1);
+        assert_eq!(bind.shortcuts, rig.bind.shortcuts, "each successor is asked for the set");
+        rig.assert_off();
+    }
+    let (portal, mut reports) = rig.portal(Modes::GRANT);
+    rig.assert_bound_on(&portal, &mut reports);
+}
+
+/// A portal that dies just after each bind it answers, as one with a fault in what a bind leaves
+/// behind would. The first two opens are the holder's own, and the third is on a portal another
+/// app's call had started.
+#[test]
+fn a_portal_that_dies_after_every_bind_is_opened_once_more_than_there_are_waits() {
+    let (mut starts, bus) = Starts::new("portal-bind-loop");
+    let mut rig = Rig::new(bus, Modes::GRANT, DEFAULT_DEADLINE, &[SOON, NEVER]);
+    rig.crash_first();
+    for own in [true, true, false] {
+        if own {
+            starts.next();
+        }
+        let (dying, mut reports) = rig.portal(Modes::GRANT);
+        rig.assert_bound_on(&dying, &mut reports);
+        rig.crash(dying);
+    }
+    let (_portal, mut reports) = rig.portal(Modes::GRANT);
+    rig.assert_not_asked(&mut reports);
+}
+
+#[test]
+fn a_portal_whose_sessions_last_is_opened_on_however_often_it_restarts() {
+    let mut rig = Rig::new(PrivateBus::start(), Modes::GRANT, DEFAULT_DEADLINE, &[SOON]);
+    rig.crash_first();
+    for _ in 0..4 {
+        let (portal, mut reports) = rig.portal(Modes::GRANT);
+        rig.assert_bound_on(&portal, &mut reports);
+        let bound = Instant::now();
+        while bound.elapsed() < SOON {
+            rig.fakes.runtime.block_on(round_trip(&rig.observer, None));
+        }
+        rig.crash(portal);
+    }
+}
+
+/// The portal stays, and its backend goes after each bind: the first time the holder binds again
+/// at once, the second after the first wait, and the third only when a call asks.
+#[test]
+fn a_backend_that_goes_after_every_bind_has_its_next_sessions_wait() {
+    let mut rig = Rig::new(PrivateBus::start(), Modes::GRANT, DEFAULT_DEADLINE, &[SOON, NEVER]);
+    for at_once in [true, false] {
+        rig.restart_backend();
+        if !at_once {
+            rig.assert_off();
+        }
+        let again = bind_of(&mut rig.reports, 1);
+        assert_eq!(again.shortcuts, rig.bind.shortcuts, "the same set");
+        let answer = answer_of(&mut rig.events);
+        assert!(matches!(answer, LinuxShellEvent::ShortcutsBound(_)), "bound again: {answer:?}");
+    }
+    rig.restart_backend();
+    rig.assert_off();
+    rig.settle();
+    rig.fakes.runtime.block_on(round_trip(&rig.observer, Some(PORTAL)));
+    let asked = std::iter::from_fn(|| rig.reports.try_recv().ok());
+    let sessions = asked.filter(|report| matches!(report, Report::Created(_))).count();
+    assert_eq!(sessions, 0, "no session before the next wait has passed");
+    rig.shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
+    let bind = bind_of(&mut rig.reports, 2);
+    assert_eq!(ids(&bind), ["hotkey-1", "hotkey-2"], "a call opens one, and binds the whole set");
+}
+
+/// No portal can be started while the waits pass, so none of the holder's opens meets one, which
+/// must not count against a portal that comes in the end.
+#[test]
+fn a_portal_that_comes_after_the_last_wait_still_gets_the_set() {
+    let (mut starts, bus) = Starts::exiting("portal-late", 1);
+    let mut rig = Rig::new(bus, Modes::GRANT, DEFAULT_DEADLINE, &[SOON, SOON]);
+    rig.crash_first();
+    // Each of the three opens makes two calls, `Register` and `CreateSession`.
+    for _ in 0..6 {
+        starts.next();
+    }
+    // Answered once the program the last call started has ended, so after the holder is.
+    let last = rig.observer.call_method(Some(PORTAL), PORTAL_PATH, None::<&str>, "Ask", &());
+    assert!(rig.fakes.runtime.block_on(last).is_err(), "no portal can be started");
+    rig.settle();
+    let (portal, mut reports) = rig.portal(Modes::GRANT);
+    rig.assert_bound_on(&portal, &mut reports);
 }
 
 #[test]

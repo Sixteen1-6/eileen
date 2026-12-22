@@ -54,12 +54,14 @@ pub(super) enum Leaves {
     /// As a session closes: it gives up the portal's name before it answers the `Close`, so that
     /// the caller's next call finds no portal.
     AtClose,
-    /// In `Register`, unanswered: its connection closes, as in the two below.
+    /// In `Register`, unanswered: its connection closes, as in the three below.
     AtRegister,
     /// In the `CreateSession` that comes after this many others, unanswered.
     AtCreate(usize),
     /// Once it has replied to that `CreateSession` with the request's handle, no `Response` sent.
     AfterCreate(usize),
+    /// In `BindShortcuts`, unanswered.
+    AtBind,
 }
 
 /// How the fake answers `CreateSession` and `BindShortcuts`, and when it leaves the bus.
@@ -213,6 +215,9 @@ impl FakeShortcuts {
         };
         let results = HashMap::from([("shortcuts", triggers(&bind.shortcuts))]);
         let _ignored = self.reports.send(Report::Bound(bind)).await;
+        if self.modes.leaves == Leaves::AtBind {
+            leave(conn).await;
+        }
         let mode = if again { Mode::Code(2) } else { self.modes.bind };
         answer(conn, &caller, &request, mode, results).await;
         Ok(request)

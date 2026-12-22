@@ -101,21 +101,27 @@
 //!   waits on. Each new session registers the app again, the new portal's first call from the
 //!   holder's connection, since the registry lives in the portal's process.
 //! - A portal that leaves a new session unanswered, as one that dies in the middle of the call
-//!   does, is the same as none, with `DeadlineExceeded` for the sink. The opens are limited: once
-//!   there has been one more than there are waits since the desktop last answered a bind, the
-//!   holder opens none by itself, and none on a new owner either when that many portals took a
-//!   call and died or did not answer, so that Eileen does not crash a portal at fault again and
-//!   again. A call still opens one. A portal that answers with a refusal ends the holder.
+//!   does, is the same as none, with `DeadlineExceeded` for the sink. One that dies in the bind is
+//!   gone like any other, and the next session binds what it was asked.
+//! - The opens are limited, so that Eileen does not crash a portal at fault again and again. After
+//!   the last wait, which leaves one open more than there are waits, the holder opens none by
+//!   itself, and none on a new owner either when that many opens met a portal; an open that found
+//!   none does not count against the owner that comes in the end. A call still opens one, and the
+//!   waits start over once a call's shortcut is taken or a session has lasted as long as the
+//!   longest wait after its bind's answer. A session that ends sooner may have ended because of
+//!   the bind, so it counts like one never bound. A portal that answers with a refusal ends the holder.
 //! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
 //!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
 //!   one, so when either name loses its owner, whether another takes it or none does, the
 //!   holder releases a dictation key still down and closes the dead session, and binds again
 //!   in a new session what the old one held or was binding, once per restart and within the
 //!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
-//!   new session's call lets the bus start a backend that has gone. When that call finds no
-//!   portal either, or one that dies in it, as when the portal goes with its backend, the sink
-//!   hears `ShortcutsRefused` and the holder waits as when the portal alone goes, whichever of
-//!   the two changes it heard first.
+//!   new session's call lets the bus start a backend that has gone. A backend that goes again
+//!   before the waits have started over may be dying of the bind, so the holder then waits as when
+//!   the portal goes, within the same limits, and the sink hears `ShortcutsRefused`. When the new
+//!   session's call finds no portal either, or one that dies in it, as when the portal goes with
+//!   its backend, the sink hears `ShortcutsRefused` and the holder waits as when the portal alone
+//!   goes, whichever of the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
 //!   connection and ends each `watch_input`'s events, when the portal closes the session or
 //!   refuses a new one, or when its first session cannot open, for whatever reason; the next
@@ -333,9 +339,11 @@ pub struct LinuxShellSettings {
     /// for.
     pub shortcut_names: ShortcutNames,
     /// How long the shortcuts holder waits before each session it opens by itself while the
-    /// portal is gone or leaves its calls unanswered (the module's doc, "Hotkeys and the
-    /// dictation key"): [`PORTAL_RETRY_AFTER`], unless a caller, such as a test, gives others.
-    /// After the last it opens none until a portal comes or a call asks.
+    /// portal is gone or leaves its calls unanswered, or it or a backend goes again soon after a
+    /// bind (the module's doc, "Hotkeys and the dictation key"): [`PORTAL_RETRY_AFTER`], unless a
+    /// caller, such as a test, gives others. After the last it opens none by itself; a call still
+    /// opens one, and so does a new owner of the portal's name, unless one more open than there
+    /// are waits has met a portal by then.
     pub portal_retry_after: Vec<Duration>,
     /// The tray's icons. The tray names Eileen by `notifier`'s desktop entry.
     pub tray: TraySettings,

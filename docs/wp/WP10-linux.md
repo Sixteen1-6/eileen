@@ -1565,14 +1565,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (xdg-desktop-portal 1.18.4 to 1.20.3) is `Type=dbus` with no `Restart=` and only a call to its
   name has the bus start it, which nothing made. And the shell component registered the hotkey once
   and dropped the answer, so a portal late at sign-in cost it for the run. The holder now keeps the
-  set through all of them: with no portal, or none that answers, it reports `ShortcutsRefused` and
-  opens again on the name's next owner, on a call, or by itself after each of
-  `PORTAL_RETRY_AFTER` (2 s, 10 s, 30 s, 2 min, 10 min). Until the desktop answers a bind, a portal
-  that dies at every session is opened at most once more than there are waits, so Eileen does not
-  crash it without end. The component's task has the thread try the hotkey again after 2 s, 10 s,
-  30 s and 2 min (`ShellConfig::hotkey_retry_after`). A refusal still ends the holder and the
-  tries. `PrivateBus::start_activating` has the private bus start a program for one name. The tests
-  are `eileen-shell-linux::it::portal_returns`; no real portal has been killed under it yet. It
+  set through all of them, and through a portal that dies in the bind: with no portal, or none that
+  answers, it reports `ShortcutsRefused` and opens again on the name's next owner, on a call, or by
+  itself after each of `PORTAL_RETRY_AFTER` (2 s, 10 s, 30 s, 2 min, 10 min). After a crash the
+  first wait comes both before and after the first open, so it opens six times: after 2 s, 2 s,
+  10 s, 30 s, 2 min and 10 min. The waits start over once a session has lasted as long as the
+  longest of them, or a call asks for a shortcut, not at a bind's answer. So a portal that dies at
+  every session, or just after every bind, is opened at most once more than there are waits, and
+  one whose backend goes after every bind too, so that Eileen does not crash it without end. The
+  component's task has the thread try the hotkey again after 2 s, 10 s, 30 s and 2 min
+  (`ShellConfig::hotkey_retry_after`). A refusal still ends the holder and the tries.
+  `PrivateBus::start_activating` has the private bus start a program for one name. The tests are
+  `eileen-shell-linux::it::portal_returns`; no real portal has been killed under it yet. It
   advances BUILD.md 6.12 acceptance 3 for the mute hotkey of S1-L, and the item stays open.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
