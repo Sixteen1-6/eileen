@@ -1577,13 +1577,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   is the one root and the one separator; the job's folders, git directories, snapshot and
   toolchains match by exact names, and tier 3 in any case, as before; a path that names a
   process's folder of `/proc`, as written or final, is `Credential` whatever the scope, and any
-  other path off the allow-list, or with a NUL or U+FFFD in it, `Unknown`; and
+  other path off the allow-list, or with a NUL or U+FFFD in it, `Unknown`; so is a path that an
+  8.3 short name (`SSH~1`, which a Windows drive's mount opens) could put in a stricter folder; and
   `PathScope::data_dirs` lists Eileen's data folders, none being as strict as a broken one.
   Windows' form gives the verdicts it gave: its tables' rows are unchanged. The Linux rows run on
   every OS (`eileen-runtime::paths::tests::linux`), with one for each way a path can look like the
   job's own; the same ways over real links, folders and recorded mounts, read by
   `LinuxPathProbe`, are `eileen-shell-linux::it::path_classes`; and the `windows_path` fuzz target
-  checks Linux's invariants too, with twelve seeds. It advances acceptance 3 by the classes slice
+  checks Linux's invariants too, with thirteen seeds. It advances acceptance 3 by the classes slice
   S1's Claude job needs, and closes none: `place` and `RunWide` still read Windows' form, so a
   Linux path is `Unknown` in a run until the next part.
 
@@ -2387,8 +2388,11 @@ the user's later changes, on 2026-12-13. Still open:
   on real files with recorded `mountinfo` lines, and a mount that folds case on data alone, since
   no test can make one without privilege; on an ext4 folder with casefolding, which compares names
   by their Unicode normal form too [inferred], a tier 3 folder spelled in another normal form is
-  `Elsewhere`, asked, and not tier 3; and Linux's invariants in the `windows_path` fuzz target have
-  run over its corpus and the tables' names, not in a fuzz run.
+  not tier 3 but `Elsewhere`, asked, or the job's own class, not asked, when the job folder holds
+  it; a short name that `fsutil` set by hand, with no `~` and digits at its end, is not known for
+  one, nor is a job folder that is itself a tier 3 folder under its short name; and Linux's
+  invariants in the `windows_path` fuzz target have run over its corpus and the tables' names, not
+  in a fuzz run.
 - The run's path probe (`wp10/record-owner-merges-1221`): since #641 `eileen run` gives its
   servers `NoProbe` off Windows (`crates/eileen-cli/src/wiring/servers.rs:41-49`), so a Linux run
   places every path a worker's tool names as `Unknown`, tier 2 and HUD only, before the
@@ -5490,17 +5494,24 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 
 - Date: 2026-12-21
 - Status: proposed (by the assistant, for the owner and WP2 to accept, change or strike). Each
-  of its eight choices ends in a recommendation the owner can answer yes or no. Built in part, as
-  recommended, by `wp10/path-classes-linux`: choices 1 (a) and 2 (a) in the classifier, choice 4's
-  rule for a process's folder, choice 6's `data_dirs` and choice 8's fuzz invariants. The choice
+  of its eight choices ends in a recommendation the owner can answer yes or no. Built in part by
+  `wp10/path-classes-linux`: choices 1 (a) and 2 (a) in the classifier, choice 4's rule for a
+  process's folder, choice 6's `data_dirs` and choice 8's fuzz invariants. The choice
   is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge once its
-  checks pass; not an owner decision, and open to the owner's word. That part goes past the text
-  below in three places, each stricter: the rule for a process's folder reads the path as written
-  too, since `self` is whoever reads it; the classifier itself refuses U+FFFD in a path or a
-  scope's folder, whatever choice 4's conversions do; and an empty `data_dirs` counts as a broken
-  entry. Two points below are wrong or out of date: a change of case does take `/proc/self` out
-  of tier 3 (`/PROC` is no kernel folder), so choice 8's invariant holds for the scope's folders
-  alone; and `eileen-shell-linux`'s tests do take `eileen-runtime`, so they class real files.
+  checks pass; not an owner decision, and open to the owner's word. For `/proc` that part
+  follows the Decision line below and not the wider words of choices 4 (i) and 8, so it is less
+  strict than those: only a process's folder is `Credential`, the rest of `/proc` is `Unknown`,
+  tier 2, and the fuzz invariant says the same of each. It goes past the text below in five
+  places, each stricter: the rule for a process's folder reads the path as written too, since
+  `self` is whoever reads it; the classifier applies the allow-list itself, to the path as written
+  and the final one, where the text leaves that to `place`; it refuses U+FFFD in a path or a
+  scope's folder, whatever choice 4's conversions do; an empty `data_dirs` counts as a broken
+  entry; and a path that an 8.3 short name could put in a tier 3 folder, a git directory or the
+  snapshot is `Unknown`, which choice 2 does not weigh. Two points below are wrong or out of date.
+  Choice 8's "a change of case never lowers a class" holds for the scope's tier 3 folders alone:
+  the folders that lower a tier match exactly, so another case of one is another folder, and
+  `/PROC` is no kernel folder. And `eileen-shell-linux`'s tests do take `eileen-runtime`, so they
+  class real files.
 - Amends: BUILD.md section 2.12's worker built-in tools paragraph (BUILD.md:1018), which places a
   path in Windows' grammar alone (drive and UNC roots, `\\?\`, `%VAR%` and `$env:VAR`,
   `GetFinalPathNameByHandleW`, `.lnk` targets), and its class table (:1022 to :1028), whose folders
@@ -6496,7 +6507,7 @@ Not yet verified:
   user's); that Ubuntu's AppArmor restriction of unprivileged user namespaces blocks a cgroup
   namespace rooted at a scope; which types L1 lists as running code; how often cargo and git
   make files with more than one link; logind's 10% size limit on the runtime folder; whether a
-  vfat or `9p` 8.3 alias still opens a file; the kernel of Ubuntu 26.04; and that the walk of
+  vfat 8.3 alias still opens a file (a `9p` one of a Windows drive does, LINUX.md section 5); the kernel of Ubuntu 26.04; and that the walk of
   `final_path` mounts nothing. Binding a socket through `/proc/self/fd/<n>/<name>`, inferred
   there too, is verified: `wp10/ipc-linux-pipes` binds and connects every socket so, and its 14
   socket tests pass on Ubuntu 24.04 under WSL2 (kernel 6.18). So is that a `/proc/<pid>`
