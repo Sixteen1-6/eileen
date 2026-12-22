@@ -44,6 +44,7 @@
 //!   utterance until one is back, and `DeviceChanged` when another device has taken the sink's
 //!   buffers; nothing of a stopped reply plays on it, a reply that was not stopped plays on, and
 //!   one whose first PCM comes once a device is back plays whole (`tests/it/lost_device.rs`).
+//!   On Linux the server's placeholder sink, there when no other is, counts as one (`speakers`).
 //! - Every accept, read and write on a speech connection has a deadline, and every queue of the
 //!   memory transport a maximum (tests in `fake::tests`). A shipped binary never enables `fake`.
 //! - On each new speech connection the component sends the latest `SetMode` and `SetHotwords`

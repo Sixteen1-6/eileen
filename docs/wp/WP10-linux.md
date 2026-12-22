@@ -1478,9 +1478,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   thread, its backoff and its conversion to 16 kHz serve both. No server and no default device are
   `AudioError::NoDevice`, any other refusal keeps its cause, and each `Lost` is the device thread's
   reason of the same name. The host fills a playback stream's prebuffer with silence of its own,
-  since the server asks for it before the sink runs (Surprises). Five tests in
-  `eileen-audio::device::pulse::tests`, and the three devices by hand against WSLg's PulseAudio 17.0
-  on null sinks of the measurement's own (Measured). It advances BUILD.md 6.12 acceptance 3 by the
+  since the server asks for it before the sink runs (Surprises). With no output device left the
+  speakers open on the server's placeholder sink and count as working (Surprises), which
+  `eileen-audio-linux` is to refuse in a pull request of its own. Six tests in
+  `eileen-audio::device::pulse::tests`, one of them each host's open and start on a stand-in server,
+  and the three devices by hand against WSLg's PulseAudio 17.0 on null sinks of the measurement's
+  own (Measured). It advances BUILD.md 6.12 acceptance 3 by the
   devices `eileen run` is to be given, which it gives on no OS yet, and the streams' threads are not
   registered for real time, which needs the bridge there.
 
@@ -2851,7 +2854,7 @@ below).
     host opens and starts apart, against the same fake server, `eileen-audio-linux::it::streams`,
     twelve tests, and `it::endpoints::a_default_source_that_is_a_monitor_is_no_microphone`),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
-    `eileen-audio::device::pulse::tests`, five tests),
+    `eileen-audio::device::pulse::tests`, six tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4339,6 +4342,17 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   thread counts buffers, and gives a device 5 s for its first and 1 s between any two after it, so
   a sink that took 2 s to start (a null sink just loaded) was counted from the prebuffer, taken for
   a quiet one at 1 s and opened a second time. So the host fills the prebuffer itself, with silence.
+- With no output device, the default sink is a placeholder that plays into nothing
+  (`wp10/audio-linux-host`). PulseAudio 17.0's `default.pa` loads `module-always-sink`, and so does
+  `pipewire-pulse`'s own configuration (`pipewire-pulse.conf`, 1.0.5 on Ubuntu 24.04 and 1.6.2 on
+  26.04): while the server has no other sink it holds a null sink, `auto_null`, "Dummy Output". A
+  playback stream opens there, or is moved there when the last device goes, and its buffers are
+  taken. So `eileen-audio`'s speakers count it as a device: the core hears `DeviceChanged` where
+  Windows gives `Stalled`, and a reply plays into nothing and counts as played. The microphone's
+  open looks its device up and refuses a monitor; the speakers' open (`RenderStream::speakers_at`)
+  looks nothing up. It is to look the default sink up and answer `NotFound` for `auto_null`, in
+  `eileen-audio-linux`, apart from the amendment. Read in the sources, not seen on a server (Not
+  yet verified).
 
 ## Decisions to record
 
@@ -6026,6 +6040,8 @@ Not yet verified:
   microphone, and one whose only microphone is unplugged while it records, gives as its default
   source, the speakers' monitor by the sources of both servers (Surprises), which the
   microphone's open is to answer with `NotFound`.
+- What the speakers open on with no output device left (`wp10/audio-linux-host`): `auto_null` by the
+  sources of both servers (Surprises).
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
