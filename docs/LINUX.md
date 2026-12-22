@@ -215,19 +215,17 @@ The Windows design's safety rests on Job Objects, named-pipe caller checks and p
   | `INET_DIAG_CGROUP_ID` | [inferred] | in 6.8's headers | yes |
 
   The supervisor already needs Linux 5.4 (Supervision above). The plan raises that floor to 5.8 for `PathProbe`'s walk (`openat2` from 5.6, `statx`'s mount id from 5.8, below) and to 5.14 for the cgroup scope's `cgroup.kill`, all met by Ubuntu 24.04 and 26.04. `SO_PEERPIDFD` (6.5) is the one mechanism with a fallback: on an older kernel `Peer` checks the start time instead.
-- **Data directory.** XDG base directories:
+- **Data directory.** XDG base directories, as BUILD.md 2.15 gives them on Linux:
 
   | Data | Linux location |
   |---|---|
-  | Configuration | `~/.config/eileen` |
-  | Data | `~/.local/share/eileen` |
-  | Logs, incidents and the machine-wide `machine/` files | `~/.local/state/eileen` |
-  | Caches and models | `~/.cache/eileen` |
+  | The data folder: BUILD.md 2.15's tree but for the machine-wide files, configuration, models, caches, logs and incidents included | `$XDG_DATA_HOME/eileen` when that variable is absolute, else `~/.local/share/eileen` |
+  | The machine-wide files: the build guard's locks, `buildguard.toml` and `machine/` | `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen` |
   | Sockets | `$XDG_RUNTIME_DIR/eileen` |
   | Token files (`run/bus.json`, `run/session.json`) | `$XDG_RUNTIME_DIR/eileen/run` (above) |
-  | The rest of `run/` (the sessions' folders, `models.json`) | `~/.local/share/eileen/run` (above) |
+  | The rest of `run/` (the sessions' folders, `models.json`) | `<data_dir>/run` (above) |
 
-  `EILEEN_DATA_DIR` redirects everything exactly as on Windows. The machine-wide files keep their rule of ignoring it (BUILD.md 2.5 and 6.1).
+  `EILEEN_DATA_DIR` redirects everything exactly as on Windows, and `LOCALAPPDATA` is never read for the data folder: `eileen-runtime`'s `cli::incident::data_dir`, which `eileen run` takes, and `eileen-shell-linux`'s `default_data_dir` find the same folder. The machine-wide files keep their rule of ignoring `EILEEN_DATA_DIR` (BUILD.md 2.5 and 6.1); their root is `eileen_buildguard::samples::machine_root`, which reads a set `LOCALAPPDATA` first on every OS, as the guard's tests set it. v0.1 keeps one data folder, logs and incidents in it as on Windows; configuration in `~/.config/eileen`, caches and models in `~/.cache/eileen` and logs in `~/.local/state/eileen`, as the XDG specification would split them, are later work.
 - **Path classes.** The classes of BUILD.md 2.12 need a Linux list.
   - The classification reads the OS only through the `PathProbe` trait (decision D86), which WP2's #211 added to `eileen-platform` with its fake and which `eileen-shell-linux` implements on Linux as `LinuxPathProbe` (#298, below; BUILD.md 3.4). Since #641 the runtime takes a probe, and `eileen-cli` passes it `NoProbe` off Windows (`crates/eileen-cli/src/wiring/servers.rs`), so until it passes this one a path that needs a probe is `Unknown` on Linux. The trait takes paths as Windows writes them, and its two rules of form, `path_fully_qualified` and `path_allow_listed`, pass no Linux path, so `LinuxPathProbe` applies Linux's form in their place ([docs/wp/WP10-linux.md](wp/WP10-linux.md), Findings for other packages).
   - **`PathProbe` on Linux.** Each method that reads the disk runs on a named thread within the caller's `Deadline` and is left to that thread past it, since a path on an NFS or FUSE mount can hang: through `eileen-dbus-linux`'s `bounded` in #298, which moved it there from `eileen-apps-linux` so that both crates use it, a thread per call, and since #494 on the probe's own threads, eight at most. For each of the trait's answers:
