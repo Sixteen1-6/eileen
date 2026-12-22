@@ -1428,6 +1428,43 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   acceptance 3 by the stream the spoken answers and barge-in need on the real speakers, and
   acceptance 4 by the decoders under the tenth target, not yet fuzzed. A subscription for the
   default sink's changes (`SUBSCRIBE`) comes next.
+- `wp10/lane-tumbler` (amendment): BUILD.md section 4.6, the Linux desktop lane installs tumbler,
+  XFCE's thumbnail service (`org.freedesktop.thumbnails.Thumbnailer1`), which the session bus starts
+  from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd activation. Before
+  the tests, `session.sh` has it make the `normal` thumbnail of a copy of weston's background in the
+  session's own folder, failing the step when none comes within 20 s, and then removes both; the
+  run's summary records the process that serves the name and whether its cgroup is the session's,
+  the thumbnail's size, `Thumb::URI` and `Thumb::MTime`, and whether the service still runs after
+  the tests. Its `Linux desktop` run 50358372893 at 08fc854 measured it: tumbler 4.20.1-1 installed
+  with the rest of the list in 67 s on a cache miss, and in both session steps a tumblerd the bus
+  started from the `Exec` line, in the session's own scope, made a 128 by 96 thumbnail with both
+  keys; 95 of 95 `linux_session` tests passed. That run predates #545. Since
+  `wp10/session-thumbnailer` (#545), the `RecentSources` stage asks tumbler for thumbnails.
+  The four cases that need one failed in run 50410927007 before #563 added support for
+  tumbler's microsecond timestamps. This amendment advances BUILD.md 6.12 acceptance 2
+  toward `RecentSources`' real-service half, giving the lane its first program that writes the
+  freedesktop thumbnail cache, and narrows the Still open bullet on the `Apps` and `RecentSources`
+  suites.
+- `wp10/lane-pulse-server` (amendment, stacked on #549): BUILD.md section 4.6, the Linux desktop
+  lane installs `pipewire-pulse` and `pulseaudio-utils` (for `pactl`), starts `pipewire-pulse`
+  after WirePlumber, and gives the session a second null sink, `eileen-mic-feed`, below the
+  speakers' `priority.session`, whose monitor `pactl` makes the default source; where the server
+  refuses it (after 5 s, PipeWire's default metadata holds the feed as the configured default
+  source and another node as the default), the default source is one that `module-remap-source`
+  makes from it, and the log and the summary say which way it went and why. The step fails when
+  the socket, the feed's monitor or that default source does not come within 20 s (25 s for the
+  default source), and the run's summary records the socket, `pactl info`'s server and defaults,
+  and both packages. A harness that ran `session.sh`'s audio lines on a `dbus-run-session` bus
+  here, with Ubuntu 24.04's PipeWire 1.0.5, WirePlumber 0.4.17 and pactl 16.1, came up in about
+  1 s with `eileen-mic-feed.monitor` the default source, and without `pipewire-pulse` or the feed
+  it failed at the check for each. With stubs for `pactl` and `pw-metadata`, a refusing server got
+  the remapped source, or failed at the default source's check without the remap module, and a
+  slow one got the monitor (Measured). On Ubuntu 26.04 the lane's run on #689 (50740037123)
+  installed the session's 184 packages in 26 s with no cache, and `pipewire-pulse` 1.6.2 took
+  `eileen-mic-feed.monitor` as the default source within the 5 s try, so the remap went unused.
+  It advances no acceptance item by itself: it gives the lane the server that the audio-server
+  client's session tests need, toward BUILD.md 6.12 acceptance 3's fast-path command and
+  barge-in, and narrows the Not yet verified bullet on `pipewire-pulse`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2422,11 +2459,11 @@ the user's later changes, on 2026-12-13. Still open:
   CI can hold a thumbnail's reads, whose files open without waiting, so only a hung mount would, and
   the trait gives `thumbnail` no deadline to pass (CS13). The desktop lane's stage asks the
   session's thumbnailer (`org.freedesktop.thumbnails.Thumbnailer1`) for each thumbnail its cases
-  need since `wp10/session-thumbnailer`, but the lane runs none yet (no file manager or tumbler),
-  and a thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
-  `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine), so there the four cases that
-  need a thumbnail are unchecked. Checking tumbler's thumbnails on the lane waits for #549
-  (Surprises). On both D-Bus activation stages the apps
+  need since `wp10/session-thumbnailer`, and `wp10/lane-tumbler` supplies tumbler.
+  A thumbnailer program alone, such as `gdk-pixbuf-thumbnailer`, writes no `Thumb::URI` or
+  `Thumb::MTime` (measured with gdk-pixbuf 2.42.10 on this machine). Since #563,
+  `LinuxRecent` checks tumbler's timestamps to the microsecond (Surprises).
+  On both D-Bus activation stages the apps
   are connections of the test's own process, the caller's, so no pid tells `launch`'s answer for
   the app from one for the caller, and the launch case is unchecked at that step on both, until a
   stage serves an app from a process of its own, such as one the bus starts from a service file.
@@ -2661,19 +2698,20 @@ below).
       has no tray host and its portal backend no `GlobalShortcuts`.
     Every one of these cases gave the verdict its test expects in #490's run 50098630735 at
     3163ea5, which holds `main` at aa91a02 and #490: 95 of 95 `linux_session` tests passed. The
-    lane also runs CI's `LinuxRecent` stage again, over a list of the stage's own, whose six
-    thumbnail cases give one kept and five unchecked there, since no program on the lane writes
-    the thumbnail cache; since `wp10/session-thumbnailer` the thumbnails come from the session's
-    thumbnailer once it has one, the list staying the stage's own, so it does not count here
-    until a list of the session's reaches it.
+    lane also ran CI's `LinuxRecent` stage again, with one thumbnail case kept and five
+    unchecked in that run. In `wp10/lane-tumbler`'s run 50358372893 at 08fc854, tumblerd in the
+    session's scope made a thumbnail with `Thumb::URI` and `Thumb::MTime` before the tests, and
+    95 of 95 `linux_session` tests passed. Both runs predate `wp10/session-thumbnailer`, which
+    asks the session's thumbnailer for the thumbnails. The list stays the stage's own, so it
+    does not count here until a list of the session's reaches it.
   - Missing: `SecretStore` itself, which nothing serves on Linux and which waits for the owner's
     answer on #111, and so its suite's Linux stage: since `wp10/secret-store-suite` the suite runs
     on `FakeSecretStore` alone (`eileen-shell-linux::it::conformance::secret_store::fake`), which
     keeps 8 of 10, the refused call (CS18) and the hung service unchecked; the real-service
     half of `RecentSources`, which waits for an app on the lane that records openings through
-    GTK's recent manager, and for a thumbnailer on the lane's session bus, which the stage asks
-    for its thumbnails once there is one (`wp10/session-thumbnailer`), and whose thumbnails
-    `LinuxRecent` reads (`wp10/thumbnail-session-fix`, Surprises); `ShellHost`'s
+    GTK's recent manager. The stage asks tumbler for thumbnails since `wp10/session-thumbnailer`
+    and `wp10/lane-tumbler`, and `LinuxRecent` reads them (`wp10/thumbnail-session-fix`,
+    Surprises); `ShellHost`'s
     tray, hotkeys and input watch against a real desktop, which wait for the attended Linux
     desktop scenarios (LINUX.md section 6), its case of a chord another app owns on every stage
     (CS15, CS16), and physical activity against a real desktop, since the lane's weston serves no
@@ -4232,6 +4270,13 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   measurement of this branch, which was let in. libpulse sends `SCM_CREDENTIALS` with its
   `AUTH`; the client turns `SO_PASSCRED` on for its own socket before its first write, which
   attaches its uid to every write whatever the server's timing.
+- With no microphone, the default source is the speakers' monitor. WirePlumber counts a sink among
+  the nodes a default source may be (0.4.17, measured; `default-nodes/rescan.lua` at tag 0.5.13),
+  and with no source it takes the sink of highest priority, whose monitor `pipewire-pulse` names
+  `<sink>.monitor` (`wp10/lane-pulse-server`, Measured). So a client that records the default
+  source on a machine without a microphone records Eileen's own speech. Whether the audio-server
+  client takes a monitor as a microphone is its own to decide; the desktop lane names its default
+  source itself, so its tests do not depend on that choice.
 
 ## Decisions to record
 
@@ -5835,6 +5880,30 @@ Measured so far, each where it is recorded:
   96,000 samples a second; `Started` came 10 ms and 5 ms after `play`, and no underflow; and each
   drop returned in under a millisecond, so the server answered `DELETE_PLAYBACK_STREAM` well within
   the 50 ms bound.
+- For `wp10/lane-pulse-server`, on this WSL2 machine on 2026-12-21, with Ubuntu 24.04's PipeWire
+  1.0.5, WirePlumber 0.4.17 (its logind module off, since WSL2 runs no logind) and pactl 16.1
+  unpacked under the worktree's `target/scratch/` and run on a `dbus-run-session` bus: of two null
+  sinks with no `priority.session`, WirePlumber made the one created first the default sink, so
+  swapping them in the configuration swapped the default; with 1000 for the speakers and 500 for
+  the feed, the speakers stayed the default in either order. Unconfigured, the default source was
+  the speakers' sink, `eileen-null-sink.monitor` to `pactl` (`default.audio.source` naming
+  `eileen-null-sink`). `pactl set-default-source eileen-mic-feed.monitor` was taken:
+  `pipewire-pulse` wrote `default.configured.audio.source` as `{ "name": "eileen-mic-feed" }`,
+  WirePlumber set `default.audio.source` to that sink, and `pactl get-default-source` answered
+  `eileen-mic-feed.monitor`. That source has `device.class` `monitor` and is the monitor of
+  `eileen-mic-feed`; a source that `module-remap-source` made from it, `eileen-microphone`, has
+  `media.class` `Audio/Source` and `device.class` `filter`, and is the monitor of no sink.
+  WirePlumber 0.5.13, which Ubuntu 26.04 ships with PipeWire 1.6.2 (Launchpad, read on
+  2026-12-21), lists `Audio/Sink` among the classes a default source may have and adds 30000 to
+  the configured node's priority (`default-nodes/rescan.lua` and `find-selected-default-node.lua`
+  at tag 0.5.13, read on 2026-12-21), so 26.04 should take the monitor too. It did: #689's lane
+  run, 50740037123, gave `Server Name: PulseAudio (on PipeWire 1.6.2); Default Source:
+  eileen-mic-feed.monitor` and wrote no line for the 5 s try. With `session.sh`'s functions
+  sourced and `pactl` and `pw-metadata` replaced by shell stubs, its choice after the 5 s try went
+  as meant: a server that wrote the feed into `default.configured.audio.source` while
+  `default.audio.source` stayed on the speakers' sink got `eileen-microphone`; one that wrote
+  nothing in those 5 s and took the monitor later kept the monitor, where the script before the
+  review took the remap for it, saying nothing.
 
 Not yet verified:
 
@@ -5867,6 +5936,9 @@ Not yet verified:
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
   gives real devices, that its source outputs include native PipeWire clients' capture, and
   whether it gives a stream that declares no `media.role` one.
+  The desktop lane runs it since `wp10/lane-pulse-server` (#689), whose run's summary gives
+  its version (1.6.2), socket and default sink and source (the feed's monitor); the rest waits
+  for the client's session tests.
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
   PulseAudio's ALSA source and `pipewire-pulse`'s give its 10 ms buffers every 10 ms rather than
   a source's buffer at a time, which WSLg's monitor source, pacing itself, cannot show.
