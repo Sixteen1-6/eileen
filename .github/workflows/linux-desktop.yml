@@ -23,15 +23,18 @@ on:
       - .github/linux-desktop/**
       - .config/nextest.toml
       - crates/*-linux/**
-      # Other packages' code whose Linux behaviour only a session shows: where the run's
-      # sockets go without XDG_RUNTIME_DIR (logind's /run/user/<uid>), which the session tests
-      # check, and how `eileen run` starts, composes and stops there.
-      - crates/eileen-cli/src/wiring.rs
-      - crates/eileen-cli/src/wiring/**
+      # Other packages' code that the session tests run: where the run's sockets go without
+      # XDG_RUNTIME_DIR (logind's /run/user/<uid>), which the runtime_dir and run tests check,
+      # but not the pipes of other OSes; and `eileen run`'s start and stop, which the run test
+      # drives, but not the other subcommands. eileen-cli's wiring is not here: no session test
+      # runs it yet, and the first session test of the `eileen` binary brings its own paths.
       - crates/eileen-runtime/src/cli.rs
-      - crates/eileen-runtime/src/cli/**
+      - crates/eileen-runtime/src/cli/run.rs
+      - crates/eileen-runtime/src/cli/run/**
       - crates/eileen-supervisor/src/ipc.rs
       - crates/eileen-supervisor/src/ipc/**
+      - "!crates/eileen-supervisor/src/ipc/win.rs"
+      - "!crates/eileen-supervisor/src/ipc/other.rs"
 
 permissions:
   contents: read
