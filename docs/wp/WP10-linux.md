@@ -1530,10 +1530,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
   the real run and in the desktop lane's logind session.
 - `wp10/run-shell-mutes` (feature, tests alone, on #457): the real `eileen run` muted from the
-  Linux tray and the mute hotkey. The mute had reached the core only in the test's own process
-  (`wp10/shell-mute-through-core`), and the run's shell was checked on the bus only in the test's
-  copy of the wiring. Two cases join `eileen-shell-linux::it::run_stop::e2e`, with the tray watcher
-  and the `GlobalShortcuts` portal of this crate's other tests on the private bus. In
+  Linux tray and the mute hotkey. No test had muted a running `eileen` on Linux: `eileen-cli`'s own
+  starts muted, with `--muted`, and a mute from the hotkey or the tray had reached the core only in
+  the test's own process (`wp10/shell-mute-through-core`). The run's shell was checked on the bus
+  only in the test's copy of the wiring. Two cases join `eileen-shell-linux::it::run_stop::e2e`,
+  with the tray watcher and the `GlobalShortcuts` portal of this crate's other tests on the private
+  bus, and each call the test makes to the run's tray fails after 40 s. In
   `eileen-shell-linux::it::run_stop::e2e::the_mute_hotkey_mutes_eileen_after_its_answers_and_the_tray_shows_it`
   the run binds the default mute chord alone, gives its four answers, and hears one press. In
   `eileen-shell-linux::it::run_stop::e2e::the_trays_mute_item_mutes_eileen_as_soon_as_it_registers`
@@ -2936,7 +2938,7 @@ below).
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
     lane's logind session, from `/run/user/<euid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
-    the wiring until a `linux_session` test of `eileen-cli` starts the real binary),
+    the wiring; `wp10/s1-conversation-session` and `wp10/run-shell-mutes` run the real binary),
     `wp10/s1-conversation-session` (slice S1's stub conversation with the real `eileen`, its
     speech process and the scripted `claude`, the time answered by the core and the brain's first
     line, stopped at SIGINT with no pipe file left and its speech process reaped, from a runtime

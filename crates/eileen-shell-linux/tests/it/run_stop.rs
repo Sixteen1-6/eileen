@@ -11,10 +11,10 @@
 //! tray watcher of `tray` and the `GlobalShortcuts` portal of `shortcuts`, and mute the run: with
 //! the mute hotkey once it has given its answers, and with the tray's mute item as soon as it
 //! registers. Each waits for the tray to show the core's mute, which reaches it only from the core's
-//! snapshot, then stops the run with the same checks of what it leaves. `core_mute` does so with
-//! the core in the test's own process. It is an `e2e` module, which nextest runs one at a time
-//! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so
-//! only the first two cases wait for the answers.
+//! snapshot, then stops the run with the same checks of what it leaves. nextest runs the cases of
+//! a module named `e2e` one at a time with a longer slow-timeout (`.config/nextest.toml`), since
+//! the recording alone lasts 11 s, so only the first two cases wait for the answers. `core_mute`
+//! mutes the same two ways with the core in the test's own process.
 
 use std::fs;
 
@@ -94,7 +94,7 @@ mod e2e {
     #[test]
     fn the_mute_hotkey_mutes_eileen_after_its_answers_and_the_tray_shows_it() {
         let Some(programs) = programs() else { return };
-        let mut rig = Rig::new();
+        let mut rig = Rig::calling_within(HANG);
         // The test's streams drop inside the runtime's context, a panicking test's included.
         let runtime = rig.runtime.handle().clone();
         let _context = runtime.enter();
@@ -123,7 +123,7 @@ mod e2e {
     #[test]
     fn the_trays_mute_item_mutes_eileen_as_soon_as_it_registers() {
         let Some(programs) = programs() else { return };
-        let mut rig = Rig::new();
+        let mut rig = Rig::calling_within(HANG);
         let runtime = rig.runtime.handle().clone();
         let _context = runtime.enter();
         let mut registrations = rig.watcher();
@@ -134,7 +134,8 @@ mod e2e {
         let mut tray = Tray::registered(&rig, &mut registrations);
         let (_revision, menu) = rig.layout(&tray.item, 0, -1);
         assert_eq!(menu.labels(), ["Mute microphone"], "the mute item alone");
-        rig.menu_event(&tray.item, menu.children[0].id, "clicked").unwrap();
+        rig.menu_event(&tray.item, menu.children[0].id, "clicked")
+            .expect("the item takes the click");
         tray.shows_the_mute(&rig);
         // The core has stepped the mute, so the run's loop has gone round, and with it its wait for
         // SIGINT.
@@ -154,7 +155,8 @@ mod e2e {
     }
 
     /// Stops the run at SIGINT, and expects it to end well with none of its pipes' files left,
-    /// nor anything else in its runtime folder, `speech` gone and each of `brains` ended.
+    /// nor anything else in its runtime folder's `eileen` folder, `speech` gone and each of
+    /// `brains` ended.
     async fn stops_leaving_nothing(
         run: Run,
         sockets: &Sockets,

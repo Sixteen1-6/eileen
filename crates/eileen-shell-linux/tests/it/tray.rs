@@ -230,12 +230,28 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    /// A private bus with nothing on it yet but the host's connection.
+    /// A private bus with nothing on it yet but the host's connection, whose calls have no limit:
+    /// the items it reads are in the test's own process.
     pub(super) fn new() -> Self {
+        Self::with_host(None)
+    }
+
+    /// The same, for an item in another process: each of the host's calls fails after `limit`.
+    pub(super) fn calling_within(limit: Duration) -> Self {
+        Self::with_host(Some(limit))
+    }
+
+    /// A rig whose host's calls fail after `limit`, or have none.
+    fn with_host(limit: Option<Duration>) -> Self {
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         let runtime = runtime.worker_threads(2).enable_all().build().unwrap();
         let bus = PrivateBus::start();
-        let host = runtime.block_on(bus.connect());
+        let host = runtime.block_on(async {
+            match limit {
+                Some(limit) => bus.connect_within(limit).await,
+                None => bus.connect().await,
+            }
+        });
         Self { runtime, host: Some(host), watchers: Vec::new(), bus }
     }
 
@@ -312,7 +328,8 @@ impl Rig {
         let properties = Some(PROPERTIES);
         let asked = (interface, name);
         let get = self.host().call_method(Some(item), path, properties, "Get", &asked);
-        let reply = self.runtime.block_on(get).unwrap();
+        let reply = self.runtime.block_on(get);
+        let reply = reply.unwrap_or_else(|error| panic!("no {name} from {item}: {error}"));
         reply.body().deserialize().unwrap()
     }
 
@@ -333,7 +350,8 @@ impl Rig {
     /// The menu's revision and the node `parent` of its layout, `depth` levels of children down.
     pub(super) fn layout(&self, item: &str, parent: i32, depth: i32) -> (u32, Node) {
         let reply = self.menu_call(item, "GetLayout", &(parent, depth, Vec::<String>::new()));
-        let (revision, node): (u32, Layout) = reply.unwrap().body().deserialize().unwrap();
+        let reply = reply.unwrap_or_else(|error| panic!("no menu layout from {item}: {error}"));
+        let (revision, node): (u32, Layout) = reply.body().deserialize().unwrap();
         let value = zbus::Variant::from(node);
         (revision, Node::of(value.try_into_owned().unwrap()))
     }

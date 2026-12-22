@@ -306,15 +306,20 @@ impl Run {
     /// The run's children whose `comm` is `comm`, once one of them is given `flag`. The run starts
     /// each as it starts, so one that has not answered yet can still be starting it.
     async fn children_given(&self, comm: &'static str, flag: &str) -> Vec<Process> {
+        let given =
+            |children: &[Process]| children.iter().any(|child| argument(child.pid, flag).is_some());
         let started = async {
-            while !self.children(comm).iter().any(|child| argument(child.pid, flag).is_some()) {
+            while !given(&self.children(comm)) {
                 tokio::task::yield_now().await;
             }
         };
         let started = timeout(HANG, started).await;
         assert!(started.is_ok(), "the run {} has no {comm} child given {flag}", self.pid);
-        // Listed again, since a child can get its name before its command line can be read.
-        self.children(comm)
+        // Listed again, since a child can get its name before its command line can be read, and
+        // checked again, since the child can have ended between the two listings.
+        let children = self.children(comm);
+        assert!(given(&children), "the run {} lost its {comm} child given {flag}", self.pid);
+        children
     }
 
     /// The processes whose parent is the run and whose `comm` is `comm`.
