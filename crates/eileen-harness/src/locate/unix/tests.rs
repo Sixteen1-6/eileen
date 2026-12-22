@@ -119,7 +119,10 @@ fn with_no_default_that_is_installed_nvms_newest_version_is_searched_first() {
 
     machine.alias("loop", "default");
     machine.0.file("home/.nvm/outside", "v22.24.0");
-    for default in ["node", "system", "v24.24.0", "loop", "../outside", "lts/none", "", "22.x"] {
+    let outside = machine.at("home/.nvm/outside").to_str().unwrap().to_owned();
+    for default in
+        ["node", "system", "v24.24.0", "loop", "../outside", &outside, "lts/none", "", "22.x"]
+    {
         machine.alias("default", default);
         assert_eq!(machine.node_version(), "v26.15.0", "nvm's default is {default:?}");
     }
