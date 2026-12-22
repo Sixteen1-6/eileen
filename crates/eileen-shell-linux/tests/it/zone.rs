@@ -107,9 +107,11 @@ async fn output(program: &str, args: impl IntoIterator<Item = OsString>) -> Stri
     let (mut stdout, mut stderr) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
     let (mut said, mut complaint) = (String::new(), String::new());
     let run = async {
-        let (out, err) =
-            tokio::join!(stdout.read_to_string(&mut said), stderr.read_to_string(&mut complaint));
-        (out.unwrap(), err.unwrap());
+        let read = tokio::try_join!(
+            stdout.read_to_string(&mut said),
+            stderr.read_to_string(&mut complaint)
+        );
+        read.unwrap();
         child.wait().await.unwrap()
     };
     let ended = timeout(WITHIN, run).await;
