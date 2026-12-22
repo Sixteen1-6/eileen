@@ -20,8 +20,8 @@
 //! # Invariants
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
-//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6): [`Atspi::text`] refuses
-//!   role `password text` before any `Text` call, and a field that displays a mask before `GetText`
+//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6). [`Atspi::text`] refuses
+//!   role `password text` before any `Text` call, and a mask, or nothing, displayed before `GetText`
 //!   (tests `password_text_is_refused_without_asking_for_it` and `hidden_text_is_refused`).
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
 //!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies

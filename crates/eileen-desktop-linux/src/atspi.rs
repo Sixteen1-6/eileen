@@ -197,7 +197,8 @@ impl Atspi {
     /// It refuses a password field, as Windows refuses an element whose `IsPassword` is set
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
     /// displays a mask, or nothing, for its text before `GetText`. An app that does not say what it
-    /// displays, or that displays a mask character GTK does not use, is known by its role alone.
+    /// displays, or that displays a mask character GTK does not use, is known by its role alone. So
+    /// is a field whose user shows its text: a libadwaita password row with its text shown is read.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
