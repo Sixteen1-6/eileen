@@ -355,7 +355,8 @@ impl Text {
         offset: i32,
         granularity: u32,
     ) -> Result<(String, i32, i32), Failure> {
-        let shown = self.0.shown.as_deref().unwrap_or(self.text());
+        let text = self.text();
+        let shown = self.0.shown.as_deref().unwrap_or(text);
         if let Some(name) = self.0.string_error {
             return Err(Failure(name));
         }
