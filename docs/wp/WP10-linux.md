@@ -1667,8 +1667,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   share the settings' deadline, measured in real time. The client's sink and source decoders
   keep the description, `None` for the null string or an empty one, whose place the fuzz
   entry checks. Against a fake audio server on a Unix socket, written with the client's codec,
-  eleven new tests in `eileen-audio-linux::it::endpoints`, and the `AudioEndpoints` suite's two
-  default-endpoint cases, kept on `LinuxAudioEndpoints` now, whose list cases stay unchecked;
+  eleven new tests in `eileen-audio-linux::it::endpoints::defaults`, and the `AudioEndpoints`
+  suite's two default-endpoint cases, kept on `LinuxAudioEndpoints` now, whose list cases stay
+  unchecked;
   `eileen-audioserver-linux::it::info`, two tests more. It advances BUILD.md 6.12 acceptance
   3 by the microphone and the far-end reference that the slice's capture and barge-in need,
   not yet read from a real PipeWire, and acceptance 4 by one more field under the thirteenth
@@ -3075,8 +3076,8 @@ below).
     `eileen-audioserver-linux::it::playback`, eight tests),
     `wp10/audio-endpoints-defaults` (`LinuxAudioEndpoints`' default capture endpoint and its
     loopback, the default sink's monitor, against a fake server,
-    eleven new tests in `eileen-audio-linux::it::endpoints`, and two cases of the `AudioEndpoints`
-    suite),
+    eleven new tests in `eileen-audio-linux::it::endpoints::defaults`, and two cases of the
+    `AudioEndpoints` suite),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
