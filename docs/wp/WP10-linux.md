@@ -1691,14 +1691,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-audio`'s host reports: `Changed` for a move, `Gone` for a kill and `Failed` for the
   connection's end; a suspension, a start and an underflow report nothing. A capture stream that has
   moved hands on no more audio, since PulseAudio can move a loopback to the microphone and a
-  microphone to a monitor; an open loopback is mostly not told of a new default sink (all three in
-  Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`, extended to streams,
-  `eileen-audio-linux::it::streams` (fifteen tests) and two more in `it::endpoints::defaults`;
-  against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence on the
-  default sink; and against a PulseAudio 16.1 and a `pipewire-pulse` 1.0.5 of the test's own, with
-  no device, the placeholder refused (Measured). It advances BUILD.md 6.12 acceptance 3 by what
-  `eileen-audio`'s Linux host is to open, which nothing opens yet. That host, in `eileen-audio`,
-  comes next, as an amendment, and `SUBSCRIBE` in the client, for the loopback.
+  microphone to a monitor; on PulseAudio an open loopback is mostly not told of a new default sink
+  (all three in Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`,
+  extended to streams, `eileen-audio-linux::it::streams` (fifteen tests) and two more in
+  `it::endpoints::defaults`; against WSLg's PulseAudio 17.0, the loopback on a null sink of the
+  test's own and silence on the default sink; and against a PulseAudio 16.1 and a `pipewire-pulse`
+  1.0.5 of the test's own, with no device, the placeholder refused (Measured). It advances BUILD.md
+  6.12 acceptance 3 by what `eileen-audio`'s Linux host is to open, which nothing opens yet. That
+  host, in `eileen-audio`, comes next, as an amendment, and `SUBSCRIBE` in the client, for the
+  loopback.
 - `wp10/lane-tumbler` (amendment): BUILD.md section 4.6, the Linux desktop lane installs tumbler,
   XFCE's thumbnail service (`org.freedesktop.thumbnails.Thumbnailer1`), which the session bus starts
   from its service file's `Exec` line, as `dbus-run-session`'s bus has no systemd activation. Before
@@ -6905,6 +6906,13 @@ Measured so far, each where it is recorded:
   the remapped `eileen-microphone`: on Ubuntu 26.04's versions, in a root of their own as above,
   both crates' nine tests passed 20 runs, 10 of them with the servers and the tests held to two CPUs
   beside two busy loops, and on Ubuntu 24.04's (`pipewire-pulse` 1.0.5, WirePlumber 0.4.17) 4 runs.
+  Those were too few to show a race in the tests' own guard: `pactl` can have its answer to
+  `load-module` before a connection that is already open sees the new sink, since the server keeps a
+  view of its objects for each client. On 24.04's versions, held to one CPU beside a busy loop, the
+  monitor's test failed 20 of 900 runs on that lookup ("NotFound"). Since the guard waits until the
+  test's own connection sees the sink, that test passed 1200 of 1200 (600 so, 300 on two CPUs beside
+  two busy loops, 300 on one CPU with none), and the nine tests 60 runs on two CPUs beside two busy
+  loops, all on 24.04's versions; on 26.04's, the lane alone has run it since.
   On 26.04's, `CaptureStream::loopback` had the first sound of what `RenderStream::speakers` plays
   7.1 to 11.7 ms after its first fill (9.1 to 17.2 ms on the busy CPUs) and
   `CaptureStream::microphone` that of a tone into its feed after 10.0 to 11.9 ms (6.6 to 23.9 ms),
