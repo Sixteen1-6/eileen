@@ -140,22 +140,29 @@ impl OpenPathTier {
 }
 
 /// The tier of opening `args.path`, from the runtime's facts for the call.
+///
+/// The runtime gives one fact for each name the path reaches (a hard link's other names, a
+/// shortcut's target), in no order that says which matters, so the strictest of them decides.
 #[must_use]
 pub fn open_path_tier(args: &AppsOpenPath, facts: &[PathFact]) -> OpenPathTier {
-    let fact = facts.iter().find(|fact| fact.arg == PATH_ARG);
-    let reason = match fact.map(|fact| fact.class) {
-        Some(
-            class @ (PathClass::EileenData | PathClass::Credential | PathClass::BrowserProfile),
-        ) => OpenPathReason::Protected(class),
-        _ if fact.is_some_and(|fact| fact.runs_code)
-            || runs_code_by_name(&args.path)
-            || fact.is_some_and(|fact| runs_code_by_name(fact.canonical.get())) =>
-        {
-            OpenPathReason::RunsCode
-        }
-        _ if args.with_app.as_deref().is_some_and(is_interpreter) => OpenPathReason::Interpreter,
-        None | Some(PathClass::Unknown) => OpenPathReason::Unclassified,
-        Some(_) => OpenPathReason::Document,
+    let facts: Vec<&PathFact> = facts.iter().filter(|fact| fact.arg == PATH_ARG).collect();
+    let protected = facts.iter().map(|fact| fact.class).find(|class| {
+        matches!(class, PathClass::EileenData | PathClass::Credential | PathClass::BrowserProfile)
+    });
+    let runs_code = runs_code_by_name(&args.path)
+        || facts.iter().any(|fact| fact.runs_code || runs_code_by_name(fact.canonical.get()));
+    let unclassified =
+        facts.is_empty() || facts.iter().any(|fact| fact.class == PathClass::Unknown);
+    let reason = if let Some(class) = protected {
+        OpenPathReason::Protected(class)
+    } else if runs_code {
+        OpenPathReason::RunsCode
+    } else if args.with_app.as_deref().is_some_and(is_interpreter) {
+        OpenPathReason::Interpreter
+    } else if unclassified {
+        OpenPathReason::Unclassified
+    } else {
+        OpenPathReason::Document
     };
     OpenPathTier::new(reason)
 }
@@ -411,6 +418,30 @@ mod tests {
             unclassified,
             "another argument's fact"
         );
+    }
+
+    #[test]
+    fn the_strictest_name_a_path_reaches_decides() {
+        let doc = "/home/me/notes.txt";
+        let named =
+            |class, canonical: &str| [fact(PathClass::JobFolder, doc), fact(class, canonical)];
+        let mut marked = named(PathClass::Elsewhere, "/home/me/tool");
+        marked[1].runs_code = true;
+        let rows = [
+            (named(PathClass::Elsewhere, "/home/me/copy.txt"), OpenPathReason::Document),
+            (named(PathClass::Elsewhere, r"C:\d\run.ps1"), OpenPathReason::RunsCode),
+            (marked, OpenPathReason::RunsCode),
+            (named(PathClass::Unknown, doc), OpenPathReason::Unclassified),
+            (
+                named(PathClass::Credential, "/home/me/.ssh/id_ed25519"),
+                OpenPathReason::Protected(PathClass::Credential),
+            ),
+        ];
+        for (mut facts, reason) in rows {
+            assert_eq!(tier(doc, None, &facts).2, reason, "{facts:?}");
+            facts.reverse();
+            assert_eq!(tier(doc, None, &facts).2, reason, "in either order: {facts:?}");
+        }
     }
 
     #[test]
