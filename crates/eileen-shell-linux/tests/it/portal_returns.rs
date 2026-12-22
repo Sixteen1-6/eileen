@@ -37,6 +37,8 @@ use crate::shortcuts::{Bind, FakeShortcuts, Leaves, Mode, Modes, PORTAL, Report}
 
 /// A wait the test lets pass.
 const SOON: Duration = Duration::from_millis(10);
+/// A wait the test lets pass and measures.
+const WHILE: Duration = Duration::from_millis(300);
 /// A wait no test reaches.
 const NEVER: Duration = Duration::from_secs(3_600);
 /// The deadline of a session whose `Response` never comes, which passes in real time: the calls
@@ -117,14 +119,14 @@ impl Rig {
     }
 
     /// Lets the holder take what the bus has sent it, and what comes of that, and checks that it
-    /// has not ended: a job on the bridge's thread, the holder's own, asks the bus a few times
+    /// has not ended: a job on the bridge's thread, the holder's own, asks the bus several times
     /// who owns the holder's connection.
     fn settle(&self) {
         let holder = self.bind.caller.clone();
         let ask = |buses: Buses| async move {
             let session = buses.session().await?;
             let mut owner = None;
-            for _ in 0..4 {
+            for _ in 0..20 {
                 owner = name_owner(&session, &holder).await?;
             }
             Ok(owner)
@@ -242,18 +244,23 @@ fn a_portal_that_crashes_is_started_again_by_the_holders_own_call() {
 
 /// The bus starts a portal for each of the holder's calls, and each dies at `CreateSession`, as
 /// one with a fault there would: without a limit the holder would crash it for ever, and with it
-/// every other app's use of the portal.
+/// every other app's use of the portal. Each comes and goes while the holder's open waits, which
+/// must not count as a new portal to open on before the next wait has passed.
 #[test]
 fn a_portal_that_dies_at_every_session_is_opened_once_more_than_there_are_waits() {
     let (mut starts, bus) = Starts::new("portal-crash-loop");
-    let mut rig = Rig::new(bus, Modes::GRANT, DEFAULT_DEADLINE, &[SOON, SOON]);
+    let mut rig = Rig::new(bus, Modes::GRANT, DEFAULT_DEADLINE, &[SOON, WHILE]);
     rig.crash_first();
+    let mut started = Vec::new();
     for _ in 0..3 {
         let mut owners = rig.owners(PORTAL);
         starts.next();
+        started.push(Instant::now());
         let (_dying, _reports) = rig.portal(dies_after(0));
         rig.fakes.runtime.block_on(async { while !left(&mut owners).await {} });
     }
+    let waited = started[2] - started[1];
+    assert!(waited >= WHILE, "the third open came {waited:?} after the second, not {WHILE:?}");
     // Some other app's call has the portal started, a sound one now.
     let (portal, mut reports) = rig.portal(Modes::GRANT);
     rig.settle();
