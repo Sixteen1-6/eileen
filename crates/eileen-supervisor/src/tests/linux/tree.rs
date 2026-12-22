@@ -1,0 +1,320 @@
+//! Tests of the kill of what runs below a child (`crate::linux::tree`): this test binary run
+//! again as a child with a chain of processes below it, each in a session of its own, as the
+//! claude CLI starts each Bash command. They are started with a plain spawn, never through
+//! [`spawn`], whose parent-death signal would end each with its parent whatever the kill
+//! reached, and they leave their parent's session themselves. Each blocks on `block.lock`, so
+//! one that a failing test leaves behind ends once the test lets go of it, and the guards kill
+//! those whose ids the test was told.
+
+use std::io::{BufRead as _, BufReader};
+use std::os::unix::process::ExitStatusExt as _;
+use std::sync::mpsc::sync_channel;
+
+use eileen_trace::{names, test_support};
+use tokio::io::AsyncReadExt as _;
+use tokio::time::timeout;
+
+use super::*;
+use crate::ipc::linux::stat::{self, Stat};
+use crate::linux::tree::{self, Bound, Tree};
+
+/// The variable that says how many processes a `tree` helper has below it.
+const DEPTH_ENV: &str = "EILEEN_SV_DEPTH";
+
+/// How many threads of the `tree-forks-below` helper start processes at once, and how many each
+/// starts: fewer in all than the walk stops at most, and an end to them should it miss any.
+const FORKERS: usize = 4;
+const FORKS_EACH: usize = 40;
+
+/// The helpers only these tests use.
+pub(super) fn helper_entry(mode: &str, dir: &Path) {
+    match mode {
+        "tree" => say_ready(&chain(dir)),
+        // One link of the chain, which leaves its parent's session itself.
+        "tree-below" => {
+            rustix::process::setsid().unwrap();
+            say_ready(&chain(dir));
+        }
+        // A child whose own child has exited and is not reaped.
+        "tree-unreaped" => {
+            let exited = plain(&helper("session", dir), Stdio::null());
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+            waitid(WaitId::Pid(pid(exited.id())), options).unwrap();
+            say_ready(&exited.id().to_string());
+        }
+        // A child with a process below it, in a session of its own, that keeps starting others.
+        "tree-forks" => {
+            let _below = plain(&helper("tree-forks-below", dir), Stdio::inherit());
+        }
+        "tree-forks-below" => {
+            rustix::process::setsid().unwrap();
+            keep_forking(dir);
+        }
+        other => panic!("unknown helper {other}"),
+    }
+    lock_file(dir).lock().unwrap();
+}
+
+/// Starts `spec` with a plain spawn: its stdout is `out`, and its stderr this process's.
+fn plain(spec: &ChildSpec, out: Stdio) -> std::process::Child {
+    crate::child::base_command(spec)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap()
+}
+
+/// A `mode` helper with `depth` processes below it, one under the other.
+fn deep(mode: &str, depth: usize, dir: &Path) -> ChildSpec {
+    helper(mode, dir).envs([(DEPTH_ENV, depth.to_string())])
+}
+
+/// Starts the rest of this helper's chain, as deep as its environment says, and answers the
+/// process ids of all below this one, the nearest first, once every one of them runs.
+fn chain(dir: &Path) -> String {
+    let depth: usize = std::env::var(DEPTH_ENV).unwrap().parse().unwrap();
+    let Some(rest) = depth.checked_sub(1) else { return String::new() };
+    let mut below = plain(&deep("tree-below", rest, dir), Stdio::piped());
+    let id = below.id();
+    let mut lines = BufReader::new(below.stdout.as_mut().unwrap()).lines();
+    loop {
+        let line = lines.next().expect("the process below ended without ready").unwrap();
+        if let Some(further) = line.trim_end().strip_prefix("ready") {
+            return format!("{id}{further}");
+        }
+    }
+}
+
+/// Starts processes that block from [`FORKERS`] threads at once, and says ready once each
+/// thread has started one.
+fn keep_forking(dir: &Path) {
+    let (started, first) = sync_channel(FORKERS);
+    let forkers: Vec<_> = (0..FORKERS)
+        .map(|_| {
+            let (dir, started) = (dir.to_path_buf(), started.clone());
+            let forks = move || {
+                for _ in 0..FORKS_EACH {
+                    let _blocked = plain(&helper("block", &dir), Stdio::null());
+                    let _full = started.try_send(());
+                }
+            };
+            eileen_stdx::thread::spawn_named("test.forks", forks).unwrap()
+        })
+        .collect();
+    for _ in 0..FORKERS {
+        first.recv().unwrap();
+    }
+    say_ready("forking");
+    for forker in forkers {
+        forker.join().unwrap();
+    }
+}
+
+fn stat_of(id: u32) -> Stat {
+    stat::parse(&std::fs::read(format!("/proc/{id}/stat")).unwrap()).unwrap()
+}
+
+/// Watches the processes below a `tree` helper, whose ids it said while every one of them runs,
+/// blocked on the lock. Checks first that each is the child of the one before it and leads a
+/// session of its own, which the kill of the child's process group does not reach.
+fn watch_below(child: u32, said: &str) -> Vec<(u32, Watched)> {
+    let mut parent = child;
+    let mut below = Vec::new();
+    for id in said.split_whitespace().map(|id| id.parse().unwrap()) {
+        let watched = Watched::open(id);
+        let Stat { parent: its_parent, session, .. } = stat_of(id);
+        assert_eq!((its_parent, session), (parent, id), "below the last, in its own session");
+        below.push((id, watched));
+        parent = id;
+    }
+    below
+}
+
+/// A child with two processes below it, the second under the first, and the walk's own hold on
+/// it: its id and a pidfd.
+struct Deep {
+    child: crate::Child,
+    leader: u32,
+    pidfd: OwnedFd,
+    below: Vec<(u32, Watched)>,
+    _stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl Deep {
+    async fn start(dir: &TempDir) -> Self {
+        let mut child = spawn(&deep("tree", 2, &dir.0)).unwrap();
+        let (said, stdout) = timeout(KILL_LANDS, read_ready(&mut child)).await.unwrap();
+        let leader = child.id().unwrap();
+        let below = watch_below(leader, &said);
+        assert_eq!(below.len(), 2, "a grandchild and its child");
+        let pidfd = pidfd_open(pid(leader), PidfdFlags::empty()).unwrap();
+        Self { child, leader, pidfd, below, _stdout: stdout }
+    }
+}
+
+#[test]
+fn dropping_the_child_ends_what_runs_below_it_in_other_sessions() {
+    let dir = TempDir::new("drop-tree");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let Deep { child, below, .. } = Deep::start(&dir).await;
+        drop(child);
+        assert!(below[0].1.ends().await, "the drop ended the grandchild");
+        assert!(below[1].1.ends().await, "and its child");
+    });
+    drop(block);
+}
+
+#[test]
+fn a_kill_ends_what_runs_below_the_child_in_other_sessions() {
+    let dir = TempDir::new("kill-tree");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let Deep { mut child, below, .. } = Deep::start(&dir).await;
+        child.start_kill().unwrap();
+        assert!(below[0].1.ends().await, "the kill ended the grandchild");
+        assert!(below[1].1.ends().await, "and its child");
+        let status = timeout(KILL_LANDS, child.wait()).await.expect("killed").unwrap();
+        assert_eq!(status.signal(), Some(9), "and the child, by SIGKILL: {status:?}");
+    });
+    drop(block);
+}
+
+#[test]
+fn a_child_with_nothing_below_it_is_killed_as_before() {
+    let dir = TempDir::new("kill-alone");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let mut child = spawn(&ChildSpec { piped: false, ..helper("block", &dir.0) }).unwrap();
+        child.start_kill().unwrap();
+        let status = timeout(KILL_LANDS, child.wait()).await.expect("killed").unwrap();
+        assert_eq!(status.signal(), Some(9), "by SIGKILL: {status:?}");
+        child.start_kill().expect("a reaped child is not signalled");
+    });
+    drop(block);
+}
+
+/// The walk's bound here is the longest the test waits, so a walk that waited for an exited
+/// process to stop would spend it whole and answer that it had not seen everything stopped.
+#[test]
+fn an_exited_process_counts_as_stopped() {
+    let dir = TempDir::new("kill-exited");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let mut above = spawn(&helper("tree-unreaped", &dir.0)).unwrap();
+        let (said, _stdout) = timeout(KILL_LANDS, read_ready(&mut above)).await.unwrap();
+        let exited: u32 = said.parse().unwrap();
+        let leader = above.id().unwrap();
+        assert_eq!((stat_of(exited).state, stat_of(exited).parent), (b'Z', leader), "unreaped");
+        let pidfd = pidfd_open(pid(leader), PidfdFlags::empty()).unwrap();
+        assert!(tree::kill(leader, pidfd.as_fd(), KILL_LANDS), "one below the child");
+
+        // The child itself: it is dropped once it has exited and before anything reaps it.
+        let child = spawn(&ChildSpec { piped: false, ..helper("session", &dir.0) }).unwrap();
+        let id = child.id().unwrap();
+        waitid(WaitId::Pid(pid(id)), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).unwrap();
+        let pidfd = pidfd_open(pid(id), PidfdFlags::empty()).unwrap();
+        assert!(tree::kill(id, pidfd.as_fd(), KILL_LANDS), "the child itself");
+        drop(child);
+    });
+    drop(block);
+}
+
+#[test]
+fn a_passed_bound_leaves_nothing_stopped() {
+    let dir = TempDir::new("kill-cut");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        // A wait that has passed before the first look: what the looks find then is ended.
+        let mut cut = Deep::start(&dir).await;
+        let _whole = tree::kill(cut.leader, cut.pidfd.as_fd(), Duration::ZERO);
+        timeout(KILL_LANDS, cut.child.wait()).await.expect("the child is killed").unwrap();
+        assert!(cut.below[0].1.ends().await, "and the grandchild");
+        assert!(cut.below[1].1.ends().await, "and its child");
+
+        // A walk that ends once it has stopped the first process below the child.
+        let mut cut = Deep::start(&dir).await;
+        let mut tree = Tree::default();
+        tree.stop(cut.leader, cut.pidfd);
+        let bound = Bound::new(KILL_LANDS);
+        while !tree.settle(&bound) {
+            tokio::task::yield_now().await;
+        }
+        tree.look_below(false, &bound);
+        drop(tree);
+        timeout(KILL_LANDS, cut.child.wait()).await.expect("the child is killed").unwrap();
+        assert!(cut.below[0].1.ends().await, "and the process it had stopped below it");
+        assert_ne!(stat_of(cut.below[1].0).state, b'T', "the one it had not reached runs on");
+    });
+    drop(block);
+}
+
+/// Holds the child without stopping it, as when it is in an uninterruptible sleep for longer
+/// than the walk waits: the walk goes on below it then.
+#[test]
+fn what_runs_below_a_process_that_does_not_stop_is_ended() {
+    let dir = TempDir::new("kill-unstopped");
+    let block = hold_block(&dir.0);
+    let ((), captured) = test_support::capture(|| {
+        current_thread().block_on(async {
+            let Deep { child, leader, pidfd, below, .. } = Deep::start(&dir).await;
+            let mut tree = Tree::default();
+            tree.hold(leader, pidfd);
+            assert!(!tree.end(Duration::from_millis(100)), "it says that the child never stopped");
+            assert!(below[0].1.ends().await, "the grandchild is killed all the same");
+            assert!(below[1].1.ends().await, "as is its child");
+            drop(child);
+        });
+    });
+    let passed = captured.events_named(names::DEADLINE_PASSED);
+    assert_eq!(passed.len(), 1, "logged once: {passed:?}");
+    assert_eq!(passed[0].fields["call"], "child.tree", "as the walk's bound");
+    drop(block);
+}
+
+/// By the time a number is read from a list it can be another process's: here it is that of a
+/// child of this test's own, which must go on.
+#[test]
+fn a_process_that_is_not_the_child_of_the_one_it_was_listed_under_is_left_alone() {
+    let dir = TempDir::new("kill-other");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let mut other = spawn(&helper("echo", &dir.0)).unwrap();
+        let Deep { mut child, leader, pidfd, .. } = Deep::start(&dir).await;
+        let mut tree = Tree::default();
+        tree.stop(leader, pidfd);
+        tree.stop_child(0, other.id().unwrap());
+        drop(tree);
+        timeout(KILL_LANDS, child.wait()).await.expect("the child is killed").unwrap();
+        other.take_stdin().unwrap().write_all(b"ping\n").await.unwrap();
+        let (said, _stdout) = timeout(KILL_LANDS, read_ready(&mut other)).await.expect("it runs");
+        assert_eq!(said, "ping", "the other one was neither stopped nor killed");
+    });
+    drop(block);
+}
+
+/// Every process the helper starts holds the child's stderr pipe, which ends only once all of
+/// them have. The walk gets the longest the test waits, so a slow machine does not cut it short.
+#[test]
+fn a_process_started_while_the_walk_runs_does_not_escape() {
+    let dir = TempDir::new("kill-forks");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        for round in 1..=5 {
+            let spec = ChildSpec { raw_stderr: true, ..helper("tree-forks", &dir.0) };
+            let mut child = spawn(&spec).unwrap();
+            let mut held = child.take_stderr().unwrap();
+            let (_forking, _stdout) = timeout(KILL_LANDS, read_ready(&mut child)).await.unwrap();
+            let leader = child.id().unwrap();
+            let pidfd = pidfd_open(pid(leader), PidfdFlags::empty()).unwrap();
+            let whole = tree::kill(leader, pidfd.as_fd(), KILL_LANDS);
+            assert!(whole, "round {round}: everything below the child was stopped");
+            drop(child);
+            let mut said = Vec::new();
+            let ended = timeout(KILL_LANDS, held.read_to_end(&mut said)).await;
+            assert!(ended.is_ok(), "round {round}: a process outlived the kill");
+        }
+    });
+    drop(block);
+}

@@ -31,6 +31,8 @@ use tokio::io::unix::AsyncFd;
 
 use crate::ipc::{JobEntry, Leader};
 
+pub(crate) mod tree;
+
 /// Spawns `wrap` on the fork thread, inside the caller's tokio runtime, and wraps the child so
 /// its whole group dies with it.
 pub(crate) fn spawn(wrap: CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
@@ -153,10 +155,14 @@ impl ChildWrapper for GroupChild {
         self.inner
     }
 
-    /// Kills the whole group while the leader is unreaped; once it is reaped, the group was
-    /// killed before the reap and there is nothing left to signal.
+    /// Kills what runs below the leader in any session ([`tree::kill`]), then the whole group,
+    /// while the leader is unreaped; once it is reaped, the group was killed before the reap and
+    /// there is nothing left to signal. The walk holds the calling thread, under a millisecond
+    /// for a few processes and [`tree::WITHIN`] when one of them does not stop.
     fn start_kill(&mut self) -> io::Result<()> {
-        self.inner.id().map_or(Ok(()), kill_group)
+        let Some(id) = self.inner.id() else { return Ok(()) };
+        let _whole = tree::kill(id, self.exit.get_ref().as_fd(), tree::WITHIN);
+        kill_group(id)
     }
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
