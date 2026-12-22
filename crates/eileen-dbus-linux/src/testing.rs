@@ -142,7 +142,7 @@ impl PrivateBus {
     /// The daemon's process ID, for tests that look at the daemon or signal it. It is no other
     /// process's while the bus lives, since a daemon that ends meanwhile is not reaped before.
     #[must_use]
-    pub fn daemon_id(&self) -> u32 {
+    pub const fn daemon_id(&self) -> u32 {
         self.daemon.id
     }
 
