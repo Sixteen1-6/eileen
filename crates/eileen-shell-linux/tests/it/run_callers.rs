@@ -79,7 +79,7 @@ use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::SystemClock;
 use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, PipeServer};
 use eileen_supervisor::{Child, ChildSpec, spawn};
-use rustix::process::{Signal, getpid, getppid, kill_process};
+use rustix::process::{Signal, child_subreaper, getpid, getppid, kill_process};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpStream;
 use tokio::process::{ChildStdin, ChildStdout};
@@ -217,6 +217,8 @@ fn serve() {
     let data_dir = PathBuf::from(var_os(RUNTIME_DIR).unwrap()).join("data");
     let args = RunArgs { data_dir: Some(data_dir), ..RunArgs::default() };
     let ran = run(&args, |_args, root| {
+        let adopts = child_subreaper().unwrap().is_some();
+        assert!(adopts, "the run adopts orphans before its wiring can start a child");
         let ([dispatcher, hooks], doors) = servers(root.jobs);
         let calls = Box::new(Calls { jobs: root.jobs.clone(), doors });
         let components: Vec<Box<dyn Component>> = vec![dispatcher, hooks, calls];
