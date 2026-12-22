@@ -1558,19 +1558,106 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   comments of its `Cargo.toml` name the tests of `wp10/run-callers-table`,
   `wp10/s1-conversation-session` and `wp10/zone-oracle`. It advances BUILD.md 6.12 acceptance 4 by
   those two seeds, and the item stays partial.
-- `wp10/data-dir-linux` (amendment of BUILD.md section 2.15 and WP2's `eileen-runtime`): on Linux
-  Eileen's data folder, which `eileen run` and `eileen incident show` take from `eileen-runtime`'s
-  `cli::incident::data_dir`, is `$XDG_DATA_HOME/eileen` when that variable is absolute, else
-  `~/.local/share/eileen` when `HOME` is, after `EILEEN_DATA_DIR`, where it read `LOCALAPPDATA` on
-  every OS, fell back to the XDG state folder and took relative values. Section 2.15 gains that
-  Linux form, and LINUX.md section 5's table keeps logs and incidents in the one data folder for
-  v0.1, with the machine-wide files at the build guard's root
+- `wp10/proc-text-not-utf8` (fix): one name that is not UTF-8 no longer hides a file of `/proc` from
+  `eileen-shell-linux`. The kernel cuts a process's name at 15 bytes, which can fall inside a
+  character, and `LinuxSystemMemory` left such a process out: it was never the largest, and what it
+  had started left Eileen's tree. A mount point is any bytes, and one that is not UTF-8 left the
+  disk of a data folder on btrfs unknown. Both files are now read with U+FFFD for such bytes
+  (`SysRoot::read_lossy`), and the disk's lookup replaces the data folder's path the same way, so a
+  folder whose own name is not UTF-8 keeps the answer of the mount it is on. A replaced mount point
+  is no path, so the disk is unknown where the mount point found holds U+FFFD, which may be another
+  folder's. The path probe's mount table keeps its own split and refusal. Tests:
+  `eileen-shell-linux::it::memory::a_process_whose_name_the_kernel_cut_inside_a_character_can_be_the_largest`,
+  `eileen-shell-linux::it::memory::what_a_process_with_a_cut_name_started_stays_in_eileens_tree`,
+  `eileen-shell-linux::it::machines::a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known`,
+  `eileen-shell-linux::it::machines::a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk`
+  and, for the refusals,
+  `eileen-shell-linux::it::machines::a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk`
+  and `eileen-shell-linux::it::machines::a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it`.
+  It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/atspi-hidden-text` (fix): `Atspi::text` (#87) refused a password field by its role alone,
+  and GTK 4.14, Ubuntu 24.04's, gives `password text` to `GtkPasswordEntry` alone. A libadwaita
+  password row, or an entry made invisible, is a `text` whose `GetText` answers what was typed, so
+  the client would have returned it. It now also refuses a field that displays a mask, or nothing,
+  for what it holds, before it asks for the text: GTK answers `GetStringAtOffset` from what a field
+  displays and `GetCharacterAtOffset` from what it holds. A blank first line, for which GTK's text
+  view displays nothing, is not hidden text. An app that does not serve `GetStringAtOffset` (Qt 6.4,
+  Ubuntu 24.04's, answers `UnknownObject`), or that displays a mask character GTK would not choose
+  itself, is still known by its role alone. A password row whose user shows its text displays what
+  it holds, so on GTK 4.14 it reads as any other text field. The same method answered an empty text
+  whenever Firefox or a Qt text editor held fewer characters than asked for, since both give nothing
+  for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
+  more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
+  (`set_value`'s read back); #94's `Atspi::selection` and `is_password` still go by the role
+  alone, and take `Atspi::hides_text` next. The tests are `eileen-desktop-linux::it::text`, on the
+  fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
+  Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
+  to listen, since zbus drops a call that comes before, and its caller then waits for good.
+- `wp10/recent-watch-baseline` (fix): `LinuxRecent::watch` no longer reports every file of
+  `recently-used.xbel` as new when the list could not be read as the watch started. Such a start
+  counted as an empty list; now the first list that can be read is what the watch compares with,
+  and is not reported. A missing or empty list at the start still holds nothing, so its first file
+  is reported. Tests:
+  `eileen-apps-linux::it::recent_watch::a_list_that_cannot_be_read_as_the_watch_starts_is_known_once_it_can_be`
+  and, for what stays,
+  `eileen-apps-linux::it::recent_watch::an_empty_list_after_one_that_cannot_be_read_reports_the_first_file_added_to_it`,
+  `eileen-apps-linux::it::recent_watch::a_list_that_cannot_be_read_after_one_that_could_changes_nothing`,
+  `eileen-apps-linux::it::recent_watch::a_list_missing_as_the_watch_starts_reports_its_first_file`
+  and `eileen-apps-linux::it::recent_watch::a_list_empty_as_the_watch_starts_reports_its_first_file`.
+  It adds what this costs to the watch's bullet under Still open, and advances none of BUILD.md
+  6.12's acceptance items.
+- `wp10/shortcuts-portal-returns` (fix): the mute hotkey was lost until the next run in three ways,
+  found by reading and shown by tests that failed first. The shortcuts holder (#107, #199) ended
+  when a portal died in the middle of the session it opened after a restart, with or without a
+  reply, or came and went as the app registered. A portal that crashed stayed gone, since its unit
+  (xdg-desktop-portal 1.18.4 to 1.20.3) is `Type=dbus` with no `Restart=` and only a call to its
+  name has the bus start it, which nothing made. And the shell component registered the hotkey once
+  and dropped the answer, so a portal late at sign-in cost it for the run. The holder now keeps the
+  set through all of them, and through a portal that dies in the bind: with no portal, or none that
+  answers, it reports `ShortcutsRefused` and opens again on the name's next owner, on a call, or by
+  itself after each of `PORTAL_RETRY_AFTER` (2 s, 10 s, 30 s, 2 min, 10 min). After a crash the
+  first wait comes both before and after the first open, so it opens six times: after 2 s, 2 s,
+  10 s, 30 s, 2 min and 10 min. The waits start over once a session has lasted as long as the
+  longest of them, or a call asks for a shortcut, not at a bind's answer. So a portal that dies at
+  every session, or just after every bind, is opened at most once more than there are waits, and
+  one whose backend goes after every bind too, so that Eileen does not crash it without end. The
+  component's task has the thread try the hotkey again after 2 s, 10 s, 30 s and 2 min
+  (`ShellConfig::hotkey_retry_after`). A refusal still ends the holder and the tries.
+  `PrivateBus::start_activating` has the private bus start a program for one name. The tests are
+  `eileen-shell-linux::it::portal_returns`; no real portal has been killed under it yet. It
+  advances BUILD.md 6.12 acceptance 3 for the mute hotkey of S1-L, and the item stays open.
+- `wp10/private-bus-spawn-route`, #113 (amendment, text only): BUILD.md section 3.1 lets
+  `eileen-dbus-linux` depend on `eileen-supervisor`, only under its `private-bus` feature, so that
+  the private test bus can start `dbus-daemon` through `eileen_supervisor::spawn`. The other way
+  was a new entry in check 14's list with a decision record. The choice is WP10's, merged under the
+  owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
+  decision, and open to the owner's word. The code follows in a pull request of its own (Planned,
+  below), and until then `lint-repo` still reports the two check 14 problems in
+  `crates/eileen-dbus-linux/src/testing.rs`. It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/zbus-6-pin`, #204 (amendment): BUILD.md section 4.1's `zbus` line and comment say what #203
+  put in the root manifest, `=6.5.0`, and the spawn ban names a method that exists again. The entry
+  for `zbus::Executor::spawn`, a type zbus 6 no longer has, is `zbus::Connection::spawn` in the
+  three `clippy.toml` files (root, `xtask/`, `crates/eileen-core/`) and in the block section 4b.2
+  quotes, so clippy no longer warns that the path does not resolve. Merged under the owner's word
+  of 2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open
+  to the owner's word. It closes that part of zbus 6.5.0's bullet under Still open and advances
+  none of BUILD.md 6.12's acceptance items.
+- `wp10/data-dir-linux`, #649 (amendment of BUILD.md section 2.15 and WP2's `eileen-runtime`): on
+  Linux Eileen's data folder, which `eileen run` and `eileen incident show` take from
+  `eileen-runtime`'s `cli::incident::data_dir`, is `$XDG_DATA_HOME/eileen` when that variable is
+  absolute, else `~/.local/share/eileen` when `HOME` is, after `EILEEN_DATA_DIR`, where it read
+  `LOCALAPPDATA` on every OS, fell back to the XDG state folder and took relative values. Section
+  2.15 gains that Linux form, and LINUX.md section 5's table keeps logs and incidents in the one
+  data folder for v0.1, with the machine-wide files at the build guard's root
   (`eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`; Findings
-  for other packages, point 40). The folders a run with a stub must avoid (`data_dirs`, #729)
-  follow the same rule, and WP2's test of them sets `XDG_DATA_HOME` off Windows
+  for other packages, point 40). The folders a run with a stub must avoid (`data_dirs`, #729) follow
+  the same rule, and WP2's test of them sets `XDG_DATA_HOME` off Windows
   (`eileen-cli::it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`). It advances
   BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps `eileen.db`, logs, learning and `run/` in
-  the folder that WP10's `default_data_dir` names.
+  the folder that WP10's `default_data_dir` names. The choices are WP10's: the XDG data folder over
+  the state folder, `LOCALAPPDATA` ignored off Windows, a relative `HOME` giving no folder, and one
+  folder in v0.1. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
+  checks pass; not an owner decision, and open to the owner's word.
 - `wp10/speech-setup-data-dir` (amendment of WP4's `eileen-speech`, on `wp10/data-dir-linux`): on
   Linux `eileen-speech setup` finds the data folder `eileen run` takes, `$XDG_DATA_HOME/eileen`,
   else `~/.local/share/eileen`, after `EILEEN_DATA_DIR`, where it read `LOCALAPPDATA`, which Linux
@@ -2115,8 +2202,8 @@ merged, merged after it in that order (their lines above).
     crate's `src/lib.rs` and `tests/it/main.rs`, so it merges `main` in when it next moves. Each
     stays a draft for the two `lint-repo` check 14 problems of #94's test, which
     starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
-    wait for the owner's answer on the amendment #113, and #112 retargets to `main` once #94
-    merges.
+    are to take the supervisor route too, which the amendment #113 (merged since, its line above)
+    opened for the private bus, and #112 retargets to `main` once #94 merges.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
@@ -2144,20 +2231,20 @@ merged, merged after it in that order (their lines above).
     `linux_uevent`, `linux_proc_stat` and `linux_sock_diag`, all on `main` since #486, with their
     lines in `fuzz/AGENTS.md`, `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main`
     once #202 merged.
-  - #204 (`wp10/zbus-6-pin`, draft, into `main`, free of conflicts with it): section 4.1's zbus
-    6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which names a type zbus 6 no
-    longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; stacked on
-    #203 until #203 merged, it builds on `main` at 7937215.
+  - #204 (`wp10/zbus-6-pin`, a draft then, merged since, its line above): section 4.1's zbus
+    6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which named a type zbus 6 no
+    longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; it was
+    stacked on #203 until #203 merged.
   - #197 (`wp10/idle-io-priority`, ready, into `main`, free of conflicts with it): section 4.1
     with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in the
     idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the supervisor's
     Still open point below; it builds on `main` at 31dca73 (head ed320fc, whose CI run 50321167657
     passed), with #456's and #463's Linux `ipc` forms.
-  - #113 (`wp10/private-bus-spawn-route`, draft, into `main`, free of conflicts with it): section
+  - #113 (`wp10/private-bus-spawn-route`, a draft then, merged since, its line above): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
-    the private test bus starts `dbus-daemon` through `eileen_supervisor::spawn`; it builds on
-    `main` at df8c9a7. A WP10 pull request then clears the two check 14 problems at
-    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same answer.
+    the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
+    request, not yet opened, then clears the two check 14 problems at
+    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same route.
   - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
@@ -2238,8 +2325,8 @@ Planned, not yet opened:
     `CoreConfig.local_time` comes with the composition root's, which WP2's record puts in
     `wp2/s1-live`. Until then Linux logs a warning at start and uses UTC (BUILD.md section
     3.3.3).
-- After the owner's answer on #113: `PrivateBus` starting its `dbus-daemon` through
-  `eileen_supervisor::spawn`, with tests that the daemon dies on drop and on panic.
+- `PrivateBus` starting its `dbus-daemon` through `eileen_supervisor::spawn`, which BUILD.md
+  section 3.1 allows since #113 (above), with tests that the daemon dies on drop and on panic.
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
@@ -2394,14 +2481,17 @@ the user's later changes, on 2026-12-13. Still open:
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
-  test binary wait for the owner's answer on #113.
+  test binary are to start through `eileen_supervisor::spawn`. BUILD.md section 3.1 allows the
+  private bus that dependency since #113; the code is not written yet (Planned, above).
 - The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
   fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
   portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
   which the holder does not see, since it follows only those two backends' names beside
   `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
-  new session's call is to start a backend that has gone again (read in the sources; the
-  private bus starts nothing).
+  new session's call is to start a backend that has gone again (read in the sources), and of a
+  portal's crash there, which the holder's own call is to end (`wp10/shortcuts-portal-returns`; on
+  the private bus a stand-in program is started for the portal's name). Its waits are chosen, not
+  measured.
 - Physical activity (`wp10/shell-physical-activity`): no source is chosen for a desktop without
   GNOME's idle monitor, KDE Plasma's, a wlroots compositor's or weston's, where `watch_input`
   reports the dictation key alone; on Ubuntu 24.04's GNOME 46, whose idle monitor is there,
@@ -2438,8 +2528,11 @@ the user's later changes, on 2026-12-13. Still open:
   bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
-  registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
-  hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
+  does not register the mute hotkey again once the desktop has taken it, so a shortcuts session the
+  portal closes, or a portal that goes soon after each bind until the holder opens no more, leaves
+  the hotkey off until the next run, each later try of a hotkey no portal
+  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), and the
+  hotkey's and the tray's answers go unlogged; and its
   tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
   has it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
@@ -2521,13 +2614,12 @@ the user's later changes, on 2026-12-13. Still open:
   run tries again: so it went on 2026-11-06 (run 42210445439, the first on image
   20261101.186.1), and the next night's run saved the key. Its rust-cache step finds no cache on
   `main` (the open #144 above amends that step's key).
-- zbus 6.5.0 (#203): BUILD.md section 4.1's `zbus` pin and comment, and the
-  `zbus::Executor::spawn` ban in the three `clippy.toml` files (root, `xtask/`,
-  `crates/eileen-core/`) and section 4b.2, which names a type zbus 6 no longer has (clippy warns
-  that the path does not resolve), change in the amendment #204 (open, above). The ban moves to
-  `zbus::Connection::spawn`, public though `#[doc(hidden)]`, which on the tokio backend is a bare
-  `Handle::spawn` with the same reason. #94, #112 and #111 moved to zbus 6 on 2026-12-17; #116
-  moves when it next merges #77. Dependabot's #447 moves zbus to 6.6.0 (open, above).
+- zbus 6.5.0 (#203; BUILD.md section 4.1's pin and the spawn ban followed in #204, above). The
+  ban names `zbus::Connection::spawn`, public though `#[doc(hidden)]`, which zbus may take away
+  without notice, so a zbus update checks that clippy still finds the path. #94, #112 and #111
+  moved to zbus 6 on 2026-12-17; #116 moves when it next merges #77. Dependabot's #714 (open),
+  which followed its #447 (closed on 2026-12-21), proposes zbus 6.6.0: section 4.1's block and the
+  root manifest's comment change with it.
 - A read-only file system (`EROFS`) is `Io` in both `FileError` and `AutostartError`; if it should
   be `Refused`, both crates change together.
 - The build guard on Linux (WP0's `eileen-buildguard`, which every `cargo xtask` build on WP10's
@@ -2586,9 +2678,11 @@ the user's later changes, on 2026-12-13. Still open:
   is not recursive, and its watches come from a limit every app of the user shares); a sink
   that blocks holds the watch's thread, and past the kernel's queue limit the overflow reads the
   whole list again; a data folder on a hung mount holds that thread for good, so a dropped
-  subscription cannot end it; and a path through a symbolic link under a root is reported as
+  subscription cannot end it; a path through a symbolic link under a root is reported as
   written, though the file it names may be outside every root, since nothing is resolved on
-  disk.
+  disk; and after a start whose list could not be read, a file added before the first read that
+  succeeds is not reported, such as the one file in the list GTK writes in place of a broken one
+  (`wp10/recent-watch-baseline`).
 - The `Apps` and `RecentSources` suites (#452): `Apps::main_window` answers `Unavailable` on Linux
   until L2, so its case is unchecked there, the test asserting that; once it is served the case
   judges it, still unchecked where its stage shows no window (the private bus and the lane both).
@@ -2999,10 +3093,13 @@ below).
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
     `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
-    differ from macOS's, point 44) and `wp10/zone-oracle` (for the fast path's "what time is it",
+    differ from macOS's, point 44), `wp10/zone-oracle` (for the fast path's "what time is it",
     the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
-    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), none of which
-    makes the slice pass.
+    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more) and #649
+    (merged: a Linux `eileen run` keeps its data in `$XDG_DATA_HOME/eileen`, else
+    `~/.local/share/eileen`, the folder `default_data_dir` names,
+    `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -3963,20 +4060,21 @@ For WP1 and WP2, from the shell component's claim of `Hud` (`wp10/shell-follows-
 
 For WP2 and the owner, from giving the data folder its Linux form (`wp10/data-dir-linux`):
 
-40. **The data folder on Linux** (WP2, the owner). Resolved by `wp10/data-dir-linux`, an amendment
-    (Progress). On `main` at 14af8c6e, `eileen-runtime`'s one resolver of the data folder,
-    `cli::incident::data_dir` (`crates/eileen-runtime/src/cli/incident.rs:48-70`), which
-    `eileen run` takes since #634 (`cli/run.rs:96`) and hands every component as `Root.data_dir`,
-    read `EILEEN_DATA_DIR`, then `LOCALAPPDATA` on every OS, then `$XDG_STATE_HOME/eileen` or
-    `~/.local/state/eileen`, and took relative values. LINUX.md section 5 and `eileen-shell-linux`'s
-    `default_data_dir` (`probe.rs:367-383`) said `$XDG_DATA_HOME/eileen`, else
-    `~/.local/share/eileen`, and BUILD.md 2.15 gave only `%LOCALAPPDATA%\eileen`. So the first Linux
-    runs would have put `eileen.db`, the learning store and the notes in the state folder, or under
-    any `LOCALAPPDATA` the session happened to have. The amendment gives section 2.15 its Linux
-    form, and the resolver follows it. Left as it is, and not amended here: WP0's build guard reads
-    a set `LOCALAPPDATA` first on Linux too for the machine-wide root
-    (`crates/eileen-buildguard/src/samples.rs:291`), which its tests set on every OS; without it the
-    root is `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen`, as LINUX.md section 5 has it.
+40. **The data folder on Linux** (WP2, the owner). Resolved by `wp10/data-dir-linux`, the amendment
+    #649 (merged; its choices are WP10's and open to the owner's word, Progress). On `main` at
+    14af8c6e, `eileen-runtime`'s one resolver of the data folder, `cli::incident::data_dir`
+    (`crates/eileen-runtime/src/cli/incident.rs:48-70`), which `eileen run` takes since #634
+    (`cli/run.rs:96`) and hands every component as `Root.data_dir`, read `EILEEN_DATA_DIR`, then
+    `LOCALAPPDATA` on every OS, then `$XDG_STATE_HOME/eileen` or `~/.local/state/eileen`, and took
+    relative values. LINUX.md section 5 and `eileen-shell-linux`'s `default_data_dir`
+    (`probe.rs:367-383`) said `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, and BUILD.md
+    2.15 gave only `%LOCALAPPDATA%\eileen`. So the first Linux runs would have put `eileen.db`, the
+    learning store and the notes in the state folder, or under any `LOCALAPPDATA` the session
+    happened to have. The amendment gives section 2.15 its Linux form, and the resolver follows it.
+    Left as it is, and not amended here: WP0's build guard reads a set `LOCALAPPDATA` first on Linux
+    too for the machine-wide root (`crates/eileen-buildguard/src/samples.rs:291`), which its tests
+    set on every OS; without it the root is `$XDG_STATE_HOME/eileen`, else `~/.local/state/eileen`,
+    as LINUX.md section 5 has it.
 
 For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-12-21
 (`wp10/record-owner-merges-1221`):
@@ -6420,8 +6518,9 @@ Not yet verified:
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
-  (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
+  (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87), a libadwaita
+  password row's refusal and a short Firefox field's text among them (`wp10/atspi-hidden-text`);
+  and a thread registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
   (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),

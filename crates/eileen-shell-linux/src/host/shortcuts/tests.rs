@@ -13,8 +13,8 @@ use zbus::message::Sequence;
 use zbus::names::{OwnedBusName, OwnedUniqueName, UniqueName};
 
 use super::{
-    Ask, BACKENDS, EDGES, LinuxShellEvent, Next, PORTAL, Rebind, Shortcut, ShortcutEvent, Turn,
-    Wanted,
+    Ask, BACKENDS, DbusError, EDGES, LinuxShellEvent, Next, PORTAL, Rebind, Shortcut,
+    ShortcutEvent, Turn, Wanted,
 };
 
 /// The bus's word that the portal's name went from `old` to `new`.
@@ -43,14 +43,14 @@ fn a_backend_that_loses_its_owner_binds_the_set_again_once() {
         // A restart: the name goes from its owner to none, then to the next; or straight on.
         let gone = turn.after_backend(&change_of(name, Some(":1.30"), None));
         assert!(
-            matches!(&gone, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
+            matches!(&gone, Some(Next::Stale(Some(Rebind::These(list)))) if *list == held),
             "{name} with no owner ended a session as {gone:?}"
         );
         let next = turn.after_backend(&change_of(name, None, Some(":1.40")));
         assert!(next.is_none(), "{name}'s next owner ended a session as {next:?}");
         let replaced = turn.after_backend(&change_of(name, Some(":1.30"), Some(":1.40")));
         assert!(
-            matches!(&replaced, Some(Next::Again(Some(Rebind::These(list)))) if *list == held),
+            matches!(&replaced, Some(Next::Stale(Some(Rebind::These(list)))) if *list == held),
             "{name} replaced ended a session as {replaced:?}"
         );
     }
@@ -59,7 +59,7 @@ fn a_backend_that_loses_its_owner_binds_the_set_again_once() {
     assert!(other.is_none(), "a backend with no GlobalShortcuts ended a session as {other:?}");
     let refused = Turn { had_bind: true, ..Turn::default() };
     let nothing = refused.after_backend(&change_of(BACKENDS[0], Some(":1.30"), None));
-    assert!(matches!(nothing, Some(Next::Again(None))), "with nothing bound, {nothing:?}");
+    assert!(matches!(nothing, Some(Next::Stale(None))), "with nothing bound, {nothing:?}");
 }
 
 #[test]
@@ -96,6 +96,34 @@ fn a_session_that_ends_reaches_a_waiting_call_as_no_missing_portal() {
             matches!(answered, PlatformError::Io { what: "GlobalShortcuts session", .. }),
             "{event:?} reached a waiting call as {answered:?}, not as Unavailable"
         );
+    }
+}
+
+/// What the holder reports of a turn's answer, for a test that does not look.
+fn unheard(_event: LinuxShellEvent) {}
+
+#[test]
+fn a_set_the_portal_left_unanswered_is_bound_by_the_next_session_and_a_refused_one_is_not() {
+    let refused = DbusError::Refused { what: "GlobalShortcuts binding", reason: "cancelled" };
+    let unanswered = DbusError::DeadlineExceeded { call: "GlobalShortcuts binding" };
+    for (error, bound_again) in [(unanswered, true), (refused, false)] {
+        let mut wanted = Wanted::default();
+        wanted.shortcuts.insert("hotkey-1".to_owned(), hotkey(1));
+        let mut turn = Turn::default();
+        let list = turn.start(&wanted);
+        let next = turn.answered(&mut wanted, list, Err(error.clone()), &unheard);
+        assert!(next.is_none(), "{error:?} had the holder ask at once again: {next:?}");
+        let rebind = turn.rebind();
+        assert_eq!(
+            matches!(&rebind, Some(Rebind::These(list)) if *list == [hotkey(1)]),
+            bound_again,
+            "after {error:?} the session after a restart binds {rebind:?}"
+        );
+        // A call for the same shortcut asks for it again, as after a refusal.
+        let (answer, _answered) = oneshot::channel();
+        assert!(turn.take(&mut wanted, Ask { shortcut: hotkey(1), edges: None, answer }));
+        assert!(turn.bind_at.is_some(), "a call after {error:?} is bound");
+        assert!(matches!(turn.rebind(), Some(Rebind::Whole)), "with the whole set");
     }
 }
 
