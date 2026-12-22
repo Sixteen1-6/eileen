@@ -292,7 +292,8 @@ fn the_zones_of_this_machine_read() {
 
 /// Each installed zone over three windows of two years: from 2026, which a fat file's table holds;
 /// from 2037, that table's last year and the first its footer's rule alone gives; and from 2040,
-/// all the rule's.
+/// all the rule's. The tables of `Asia/Gaza` and `Asia/Hebron` run to 2086 (tzdata 2026c), so no
+/// window reaches their rule.
 #[tokio::test]
 async fn every_installed_zone_reads_as_zdump_has_it() {
     // Not `right/`, whose files count leap seconds: the times in them are not Unix times.
@@ -335,7 +336,8 @@ async fn this_machine_agrees_with_date_now() {
     let before = now();
     let zone = match local_offsets(before.date().y) {
         Ok(zone) => zone,
-        // glibc keeps UTC without the file, as the caller does.
+        // The caller keeps UTC without the file, and so does GNU's `date`, by glibc. Ubuntu 26.04's
+        // `date` is the Rust coreutils', whose answer there is not checked yet.
         Err(ZoneError::Missing) => offsets(0, &[]),
         Err(error) => panic!("this machine's /etc/localtime: {error}"),
     };

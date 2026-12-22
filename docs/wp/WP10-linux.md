@@ -1473,16 +1473,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
-- `wp10/zone-oracle` (feature, tests only): #202's zone reader held against the machine's own glibc.
+- `wp10/zone-oracle` (feature, tests only): #202's zone reader held against glibc's `zdump` and the
+  machine's `date`.
   `eileen-shell-linux::it::zone::every_installed_zone_reads_as_zdump_has_it` reads every zone file
   under `/usr/share/zoneinfo` but `right/`'s over the two years from 2026, 2037 and 2040, and each
   first offset and change must be what `zdump -i` prints: on Ubuntu 24.04 (tzdata 2026c, glibc
   2.39) all 447 agree, in 0.8 s. Until now the installed zones were only parsed, and values
-  checked for the eight fixture zones. With the footer's rule ignored it names the 125 zones that
-  keep daylight saving time, from 2037 and from 2040; with a change's negative time dropped,
-  `America/Nuuk` and `America/Scoresbysund`. It skips, saying so, without `zdump` or tzdata, and
-  fails there in CI. `eileen-shell-linux::it::zone::this_machine_agrees_with_date_now`, as the
-  Mac's reader is tested, holds the offset now against `date +%z`. No code outside tests changes.
+  checked for the eight fixture zones. With the footer's rule ignored it names 125 zones, from
+  2037 and from 2040: every zone that keeps daylight saving time but `Asia/Gaza` and
+  `Asia/Hebron`, whose tables run to 2086, so no window reaches their footer's rule. With a
+  change's negative time dropped it names `America/Nuuk` and `America/Scoresbysund`. It skips,
+  saying so, without `zdump` or tzdata, and fails there in CI.
+  `eileen-shell-linux::it::zone::this_machine_agrees_with_date_now`, as the Mac's reader is
+  tested, holds the offset now against `date +%z`: GNU's, with glibc's reading, on Ubuntu 24.04,
+  and the Rust coreutils' on 26.04 (`coreutils-from-uutils`). No code outside tests changes.
   It advances BUILD.md 6.12 acceptance 3's fast-path command, the time, which Linux speaks in UTC
   until #457 reads the zone.
 
