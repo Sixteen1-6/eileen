@@ -1623,7 +1623,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   scope's Planned one, and adds the walk's cost to Measured. It advances BUILD.md 6.12 acceptance 3,
   one Claude job, in tests only: `eileen run`'s call of `adopt_orphans`, without which every caller
   from outside the run's jobs is refused, and the reaper of what the core adopts are
-  `wp10/run-adopts-orphans`'s (below), and the two merge together.
+  `wp10/run-adopts-orphans`'s (below). That one merges into this branch first, and `main` then takes
+  both as this pull request's one commit.
 - `wp10/run-adopts-orphans` (amendment of WP0's `eileen-supervisor` and one call in WP2's
   `eileen-runtime`): `eileen run` adopts what its jobs orphan and reaps it, choices 2 and 3 of the
   same record. `cli/run.rs` calls `ipc::adopt_orphans` once, before the wiring, and a run that
@@ -5906,9 +5907,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 ### On Linux, a caller's job is the one its proven parents reach, with the core as subreaper
 
 - Date: 2026-12-22
-- Status: proposed (by the assistant, for the owner to accept, change or strike). Choices 1, 2,
-  3 and 5 are built as recommended, by `wp10/jobs-by-parents-walk` and `wp10/run-adopts-orphans`:
-  the choice is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
+- Status: proposed (by the assistant, for the owner to accept, change or strike). Choices 1, 2
+  and 3 are built as recommended, by `wp10/jobs-by-parents-walk` and `wp10/run-adopts-orphans`, with
+  choice 5's tests and `run_callers` rows but not its order (its last two bullets say how): the
+  choice is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
   once its checks pass; not an owner decision, and open to the owner's word. It answers
   point 44's question to the owner (Findings for other packages), whether S1-L's Claude job
   waits for the cgroup scope. Each of its five choices ends in a recommendation the owner can
@@ -6160,14 +6162,17 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        has 2's walk, `facts` by it, the subreaper call and 5's rows, without the reaper. Where it
        goes further than choice 1's text, the core's own process is outside whatever the setting,
        a parent is opened whosever process it is, and a caller in a PID namespace below the core's
-       that its chain places in no job is unknown, not outside. It merges only with 3's set and
-       the reaper, and 4's call, without which `eileen run` would refuse every caller from outside
-       its jobs.
+       that its chain places in no job is unknown, not outside. It goes to `main` only once the
+       branch below, with 3's set, the reaper and 4's call, is merged into it: without them
+       `eileen run` would refuse every caller from outside its jobs.
      - Built on that branch: `wp10/run-adopts-orphans`, with 3's set, 2's reaper and 4's call in one
-       pull request, since none is of use alone. Where it goes further than choice 3's text: the
-       sweep runs on the blocking pool, since it can wait for a fork that is under way; two sweeps
-       are 20 ms apart, so children that exit without end cannot keep it running; the slow tick is
-       5 s; and `adopt_orphans` answers an error outside a runtime, before it sets anything.
+       pull request, since none is of use alone. Where it differs from choice 3's text or goes
+       further: the reaper holds the set's lock for the check alone and not for the wait, which is
+       safe since the wait is by a pidfd opened before the check, and so reaches no process but the
+       one checked; the sweep runs on the blocking pool, since it can wait for a fork that is under
+       way; two sweeps are 20 ms apart, so children that exit without end cannot keep it running;
+       the slow tick is 5 s; and `adopt_orphans` answers an error outside a runtime, before it sets
+       anything.
 - Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
   first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
   is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
@@ -6596,9 +6601,9 @@ Measured so far, each where it is recorded:
   | 100 | none | 2.0 to 3.4 ms | 10.1 ms |
   | 100 | 20 | 2.7 to 4.2 ms | 4.8 ms |
 
-  So with sweeps at least 20 ms apart the reaper takes under 1% of one core with a run's children
-  even while they exit without end. Not yet verified: a release build, and a run with the real claude
-  CLI.
+  So with sweeps at least 20 ms apart the reaper takes about 1% of one core with a run's children
+  even while they exit without end and leave an orphan each time. Not yet verified: a release build,
+  and a run with the real claude CLI.
 
 Not yet verified:
 
