@@ -4,7 +4,7 @@
 use std::future::{Future, pending, poll_fn};
 use std::io;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -257,7 +257,10 @@ async fn an_accept_ends_with_the_run_and_none_begins_after_it() {
 #[tokio::test(start_paused = true)]
 async fn a_run_s_audio_talks_to_the_process_its_sidecars_started() {
     let (speech, mut rig) = rig();
-    for component in wiring::components(eileen_harness::unwired(), speech, Sound::default()) {
+    let platform = wiring::platform(Path::new("data")).unwrap();
+    for component in
+        wiring::components(&platform, eileen_harness::unwired(), speech, Sound::default())
+    {
         let claims = component.accepts();
         // The others read the machine, or have no part in this.
         if claims.contains(&EffectFamily::Sidecar) || claims.contains(&EffectFamily::Speech) {
@@ -291,7 +294,8 @@ async fn a_recording_reaches_the_speech_process_and_its_voice_the_capture() {
         ))),
     };
     let (speech, mut rig) = rig();
-    for component in wiring::components(eileen_harness::unwired(), speech, sound) {
+    let platform = wiring::platform(Path::new("data")).unwrap();
+    for component in wiring::components(&platform, eileen_harness::unwired(), speech, sound) {
         if ["audio", "sidecars"].contains(&component.name()) {
             rig.run(component);
         }

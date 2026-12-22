@@ -231,8 +231,8 @@
   },
   "WP10.3": {
    "s": "open",
-   "note": "Slice S1 has not passed on Ubuntu. On stand-ins for the microphone, speakers, models and claude, the real eileen answers the time and one brain question there. Left: the shell in the run, sound devices, speech models, barge-in, the Claude job and the live run.",
-   "ev": "#729, #777, #789"
+   "note": "Slice S1 has not passed on Ubuntu. On stand-ins for the microphone, speakers, models and claude, the real eileen answers the time and one brain question there, with the Linux shell in the run. Left: sound devices, speech models, barge-in, the Claude job and the live run.",
+   "ev": "#729, #777, #789, #457"
   },
   "WP10.4": {
    "s": "partial",

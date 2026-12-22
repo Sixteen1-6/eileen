@@ -82,8 +82,9 @@ S1_LINUX = {
     "wp2/supervisor-callers": (
         ("wp2/supervisor-callers", "wp10/ipc-linux-callers", "wp10/supervisor-tree-kill",
          "wp10/jobs-by-parents-walk", "wp10/run-adopts-orphans"),
-        "Linux checks its callers and has the registry. Until the rest merges, the commands a worker "
-        "runs fall outside its job and outlive a cancel; a Windows job holds them."),
+        "Linux checks its callers and has the registry, and a cancel ends what runs below the "
+        "session. Until the rest merges, the commands a worker runs fall outside its job, and one "
+        "whose parent has exited outlives the cancel; a Windows job holds them."),
     "wp2/path-probe-trait": (SHARED, "The trait and its fake are neutral. The run's use of a probe "
                                      "counts under path classes."),
     "wp2/shell-local-time": (
@@ -97,15 +98,16 @@ S1_LINUX = {
     "wp2/path-classes": (
         ("wp2/path-classes", "wp10/path-probe-linux", "wp10/path-rules-linux",
          "wp10/path-classes-linux", "wp10/path-places-linux", "wp10/cli-wire-shell-linux"),
-        "The classes read Windows' paths alone, so on Linux no path a worker names is allowed. Linux "
-        "needs its own grammar, its lists of credential, browser and toolchain folders (planned in "
-        "wp10/path-places-linux) and its probe in the run."),
+        "The run's servers have Linux's probe, but the classes read Windows' paths alone, so on Linux "
+        "no path a worker names is allowed. Linux still needs its own grammar in the classes "
+        "(wp10/path-classes-linux) and its lists of credential, browser and toolchain folders "
+        "(wp10/path-places-linux)."),
     "wp2/shell-tray": (
         ("wp10/shell-tray", "wp10/shell-shortcuts-holder", "wp10/shell-mute-inputs",
          "wp10/shell-component-mute", "wp10/portal-press-unmutes"),
-        "Both systems' tray and hotkey are built, and eileen run starts neither yet. Linux's can mute "
-        "but not unmute. The proposed rule lets the hotkey unmute on Ubuntu 26.04; the tray would "
-        "stay mute-only, and 24.04 gains nothing."),
+        "Both systems' tray and hotkey are built, and eileen run starts Linux's alone so far. Linux's "
+        "can mute but not unmute. The proposed rule lets the hotkey unmute on Ubuntu 26.04; the tray "
+        "would stay mute-only, and 24.04 gains nothing."),
     "wp2/s1-live": (
         ("wp2/s1-live", "wp10/cli-wire-shell-linux"),
         "On Linux this also needs every Linux branch of the steps it is built from. If it wires the "
@@ -113,8 +115,8 @@ S1_LINUX = {
     "wp3/worker-ready": (SHARED, "The worker's ready and refused states are neutral code."),
     "wp3/worker-brain": (
         ("wp3/worker-brain", "wp10/brain-env-unix"),
-        "A Linux brain starts without HOME, under which claude keeps its sign-in, until its "
-        "environment has a Unix list."),
+        "A Linux brain's environment has its Unix list, with HOME, under which claude keeps its "
+        "sign-in. The step itself is left, on both systems."),
     "wp4/s1-audio-transport": (SHARED, "Neutral traits and a transport for tests."),
     "wp4/s1-audio-ring": (SHARED, "The speech ring is neutral code."),
     "wp4/s1-audio-resample": (SHARED, "The resamplers are neutral code."),
