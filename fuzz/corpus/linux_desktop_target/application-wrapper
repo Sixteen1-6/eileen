@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Wrapper
+Exec=env FOO=1 /usr/bin/x %F
