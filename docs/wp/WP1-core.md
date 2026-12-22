@@ -771,7 +771,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer that lands after the turn starts, or the user closing the panel once the reply's lines
   are on it, keeps the panel from it for good. A reply that answered only on the panel
   counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
-  resend its request. A stopped reply shows nothing more, `---ignore---` shows nothing, and a
+  resend its request. A stopped reply shows nothing more, an ignored one nothing, and a
   Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
   the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit
   a5dc0dd478, BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS
@@ -779,11 +779,82 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `voice/transcription/filters.py` (commit 35ad2fe, Apache-2.0), which strips Markdown from what
   is spoken and shows the full text as the transcript. Eileen keeps section 2.3's single marker
   line: the screen part is last, so no closing pattern exists to wait for and the spoken part is
-  never held for one (at most two dashes are). The screen part is kept to 64 KiB, more than the 32
-  KiB panel, where Pipecat's open span has no bound, and it goes out whole lines at a time, so the
-  HUD never draws a half table row, and at most ten times a second rather than once a token.
-  `---ignore---` and `[addressee: unsure]` stay for later. Tests: `tests::screen::*` and
-  `clauses::tests::the_screen_part_*`.
+  never held for one (at most the start of a marker is, 11 bytes). The screen part is kept to 64
+  KiB, more than the 32 KiB panel, where Pipecat's open span has no bound, and it goes out whole
+  lines at a time, so the HUD never draws a half table row, and at most ten times a second rather
+  than once a token.
+  `---ignore---` and `[addressee: unsure]` came with `wp1/brain-ignore` (below). Tests:
+  `tests::screen::*` and `clauses::tests::the_screen_part_*`.
+- `wp1/brain-ignore`: words that may not be for Eileen (BUILD.md sections 2.3, "Turn output", 2.8
+  rules 3, 5 and 6, and 2.12). An unnamed follow-up inside the conversation window that is no
+  built-in command passes the gate on its score alone, so the brain's turn carries
+  `[addressee: unsure]` under `[heard]`; a named, typed or sent turn and a command never do. Such a
+  turn's reply is held in the core until it is clearly an answer: its first sentence is over and
+  more follows, its part for the screen says something, the core accepts a `jobs_dispatch` or
+  `jobs_control` from it, it ends with something to say, or 30 words came with none of these.
+  Punctuation alone, such as "..." or a code fence, says nothing. Then `Heard` goes on the bus, the
+  turn counts for the window and the HUD's topic, and what was held is spoken. When the reply has
+  `---ignore---`, nothing is spoken or shown, `TurnRouted` with `Ignored` follows and no `Heard`, so
+  the recorder keeps only the number of words of the transcript; the window and topic stay as they
+  were, a tool call from the turn is refused, and the next turn does not carry its words. The marker
+  has one rule: once complete, in capitals or not, anywhere in the reply before its `---hud---`
+  part, it is taken out and never spoken, and neither are quotes or stars left around it or a clause
+  it leaves with no letter or digit; fewer than six marks before the first words, such as "...", wait for
+  those words, so they are not spoken ahead of it; a reply cut off inside it, past its first three
+  dashes, counts as having it. On an unsure turn that has not acted it counts from that moment,
+  without waiting for the end of its line; on any other turn it is only left out, and a reply of
+  nothing else gets the apology, unless the brain acted. Where it stands is not judged: on an unsure
+  turn a wrong guess only greys words that a click runs, while the other way round private words are
+  published and she says the marker aloud. When the marker comes after an unsure turn's answer
+  began, the speech stops and its HUD line is taken back, but no `Ignored` follows a `Heard`, the
+  window and the topic stay moved, and what a mute had cut from that answer can still be asked for
+  with "go on"; once the core accepted a job request from the turn it is only left out, since a
+  click on the greyed words would start the job again. An unsure turn that ends or fails with
+  nothing said was not judged, and neither was one a command cut off (the time, stop, cancel, mute,
+  "go on" with something to play, or one not built yet): a second `TurnRouted` says `Brain` with the
+  reason `no_answer` and no `Heard` follows. A failure (the brain's error or its exit) is apologised
+  for too, as on a sure turn. The words of all these turns, ignored or not judged, and those merged
+  into them, show greyed on the HUD for 30 s (`HeardLine.addressed` false, in memory only), and the
+  user's own click there (`HudInput::RunHeardLine` with `physical`) runs them as a new addressed
+  turn. A turn the core accepted a job request from is never merged into the next, whose words go
+  out alone, marked when unsure: sent again, the request could start its job twice. Accepted: talked
+  over before its answer began, such a turn loses that answer, even when the new words are ignored;
+  its job still runs and is announced when it ends. Accepted too: unsure words merged into a turn
+  with words surely for Eileen are not marked, since an ignored reply would lose the sure request;
+  they then stay off the bus and out of a job's `override_words`, which keeps only the words surely
+  for Eileen. Unsure words over Eileen's speech still stop her within the barge-in's
+  600 ms, and "go on" plays the rest after they were ignored. The cost for a real follow-up is the
+  time the brain takes to write one sentence, and a model that writes two before the marker is
+  caught late: the words are known by then, and only the speech stops. A brain that stalls while
+  text is held keeps it until the turn ends, its process exits (what was held is then spoken), or a
+  new turn or a command comes: section 2.3's swap after 30 s without a stream event, which ends any
+  stalled turn, is not built yet.
+  Read first: Pipecat's `turns/user_stop/llm_turn_completion/llm_extension.py` and
+  `turns/speculation_gate.py` (commit f5ebf3e39d, BSD-2-Clause) and LiveKit Agents'
+  `voice/agent_activity.py` (commit a65a4396f5, Apache-2.0); no code taken. Pipecat asks the model
+  for a marker on every reply, holds the text until one is read, drops the rest after an
+  "incomplete" marker, counts a tool call as the model's "complete", and speaks an unmarked reply
+  whole at its end; its speculation gate holds, releases or drops a whole reply on a verdict from
+  outside the model. Taken: holding the text, and a tool call as an answer. Better here: only an
+  unsure turn is held, a plain answer needs no marker and is spoken after one sentence rather than
+  at its end, and the words themselves are kept off the bus until then. LiveKit's `StopResponse`
+  lets the app's own hook drop a finished user turn, cancelling any reply begun early and leaving
+  the words out of the conversation; it is the app that decides there, not the model. LiveKit also
+  resumes speech a false interruption paused; here the plan decides a barge-in within 600 ms, before
+  the brain can answer, so the user says "go on".
+  Not here: greying words the gate itself turned away (rule 6), "that was for you" by voice, and
+  the rest of rule 5's score, all with the full gate of item 4 above. The recorder keeps the brain's
+  own text about such a turn (`TextDelta`), which may repeat the words: before anything writes its
+  lane to disk, `recording_lines` must empty that text for every turn with no `Heard` among the
+  events, as it does with the transcript. That covers a turn that was ignored, not judged, taken on
+  by the next or not decided yet, and a missing event costs the replay a reply, never the user's
+  privacy. A turn with a `Heard` that took unsure words on may still repeat them in its answer,
+  which is on the bus too once spoken (`Speaking`).
+  `Resolution::Brain.addressee_unsure` is still read by nobody: the gate decides, not the resolver.
+  Tests: `tests::ignored::*`,
+  `clauses::tests::the_ignore_marker_is_taken_out_and_noted_wherever_it_stands`,
+  `addressee::tests::the_gate_applies_rules_one_three_and_four_in_order` and
+  `it::addressee::*`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
