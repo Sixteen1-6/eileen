@@ -92,12 +92,20 @@
 //!   portal restarts, the holder opens a session there and binds again what the old one held
 //!   or was binding, within [`CONSENT_WAIT`] as any bind; GNOME answers a set it has stored
 //!   without a dialog. While no portal owns the name, the shortcuts are off: the sink hears
-//!   `ShortcutsRefused` with `Unavailable`, a dictation key still down is released, and each
-//!   call opens a session at once, which lets the bus start the portal where it can, to bind
-//!   the whole set with the call's shortcut. A call that still finds no portal is
-//!   `Unavailable`, its shortcut not taken, and the holder waits on for the name's next owner.
-//!   Each new session registers the app again, the new portal's first call from the holder's
-//!   connection, since the registry lives in the portal's process.
+//!   `ShortcutsRefused` with `Unavailable`, a dictation key still down is released, and the
+//!   holder waits for the first of three things, each of which opens a session at once: the
+//!   name's next owner, a call, to bind the whole set with the call's shortcut, or the next of
+//!   [`LinuxShellSettings::portal_retry_after`]. Opening lets the bus start the portal where it
+//!   can, and for a portal that crashed nothing else may: its systemd unit has no `Restart=`. A
+//!   call that still finds no portal is `Unavailable`, its shortcut not taken, and the holder
+//!   waits on. Each new session registers the app again, the new portal's first call from the
+//!   holder's connection, since the registry lives in the portal's process.
+//! - A portal that leaves a new session unanswered, as one that dies in the middle of the call
+//!   does, is the same as none, with `DeadlineExceeded` for the sink. The opens are limited: once
+//!   there has been one more than there are waits since the desktop last answered a bind, the
+//!   holder opens none by itself, and none on a new owner either when that many portals took a
+//!   call and died or did not answer, so that Eileen does not crash a portal at fault again and
+//!   again. A call still opens one. A portal that answers with a refusal ends the holder.
 //! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
 //!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
 //!   one, so when either name loses its owner, whether another takes it or none does, the
@@ -105,12 +113,13 @@
 //!   in a new session what the old one held or was binding, once per restart and within the
 //!   same bounds. The sink hears the bind's answer, with no `ShortcutsRefused` before it. The
 //!   new session's call lets the bus start a backend that has gone. When that call finds no
-//!   portal either, as when the portal went with its backend, the sink hears `ShortcutsRefused`
-//!   with `Unavailable` and the holder waits for the name's next owner, as when the portal
-//!   alone goes, whichever of the two changes it heard first.
+//!   portal either, or one that dies in it, as when the portal goes with its backend, the sink
+//!   hears `ShortcutsRefused` and the holder waits as when the portal alone goes, whichever of
+//!   the two changes it heard first.
 //! - The holder ends when the [`LinuxShell`] drops, which closes the session and the
-//!   connection and ends each `watch_input`'s events, or when the portal closes the session;
-//!   the next call then starts a new holder.
+//!   connection and ends each `watch_input`'s events, when the portal closes the session or
+//!   refuses a new one, or when its first session cannot open, for whatever reason; the next
+//!   call then starts a new holder.
 //!
 //! # The tray
 //!
@@ -212,6 +221,10 @@
 //!   input once its desktop server sends any on Linux, which it does not yet.
 //! - Without the portal's `GlobalShortcuts`, `watch_input` is `Unavailable`, so no activity
 //!   comes either, though the idle monitor is there, as on Ubuntu 24.04's GNOME 46.
+//! - While the holder opens a session, no call is answered: with a portal that is there and hangs
+//!   that is two calls of the connection's method timeout (5 s) and the settings' deadline, so a
+//!   call made meanwhile passes its own deadline. Its shortcut is not taken then, though the
+//!   session may open after: the caller asks again, as the shell component does.
 //! - A portal that closes the session ends the holder, and the next call starts one that binds
 //!   that call's shortcut alone; `watch_input` hears nothing more, which nothing reports yet.
 //!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
