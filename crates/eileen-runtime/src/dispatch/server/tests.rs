@@ -93,8 +93,14 @@ impl Doing {
     }
 }
 
+/// The id of a call that belongs to a turn already ended, in every session.
+const LATE: &str = "toolu_late";
+
 impl Origins for Doing {
-    fn origin(&self, session: WorkerSessionId) -> Option<CallOrigin> {
+    fn origin(&self, session: WorkerSessionId, call: Option<&str>) -> Option<CallOrigin> {
+        if call == Some(LATE) {
+            return None;
+        }
         let all = self.0.lock().unwrap();
         all.iter().rev().find(|(of, _)| *of == session).map(|(_, origin)| origin.clone())
     }

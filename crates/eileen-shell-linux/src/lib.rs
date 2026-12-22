@@ -61,7 +61,7 @@
 //!   `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run in paused time on
 //!   fakes on `eileen-dbus-linux`'s private bus (`private-bus`, tests only), and [`LinuxShell`],
 //!   its `ShellHost` suite (also on the fake), `watch`, [`LinuxSecretStore`] and [`component()`] on
-//!   a bridge to it; the desktop lane runs the first three on real buses, the facts within 200 ms.
+//!   a bridge; the desktop lane runs all but the store, the last in `eileen run`, facts in 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!

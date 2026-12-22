@@ -77,12 +77,17 @@ pub struct FrameHeader {
     pub len: u32,
     /// On an audio frame, its number among the frames captured since the core started, from 1
     /// (decision D81). It never restarts with a connection, so a replayed frame keeps the number
-    /// it was captured with, and a gap in the numbers is frames the ring dropped. On every frame
-    /// the speech process sends, the number of the newest audio frame it has read, or 0 before
-    /// the first. Zero on the core's other frames.
+    /// it was captured with, and a gap in the numbers is frames the ring dropped. On a frame the
+    /// speech process sends, the number of the newest audio frame it has read, or 0 before the
+    /// first; but an event that waited for an engine, as an `EndOfTurn` waits for its last words,
+    /// carries the number of the audio frame that caused it, since the frames read after that one
+    /// can be the next turn's (decision D98). Zero on the core's other frames.
     pub seq: u64,
     /// On a `Pong` from the speech process, the ULID bytes of the turn open at the audio frame
-    /// its `seq` names, or zeros when none is open (decision D81). Zeros on every other frame.
+    /// its `seq` names, or zeros when none is open (decision D81). A turn is open from its first
+    /// speech window until its `EndOfTurn` is sent, or until it is dropped because its speech was
+    /// too short or capture broke. With more than one open this names the oldest (decision D98).
+    /// Zeros on every other frame.
     pub turn: [u8; 16],
 }
 

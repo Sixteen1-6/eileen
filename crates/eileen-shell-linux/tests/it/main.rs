@@ -8,18 +8,23 @@
 //! a fake portal; the tray as a host reads it, with a fake watcher; `ShellHost` through
 //! `LinuxShell` on a bridge to that bus, against the same fakes and a fake of GNOME's idle
 //! monitor for `watch_input`'s physical activity (`shell_activity`), with the mutes it hands
-//! the core (`shell_inputs`), and the shell component there, driven as the runtime drives it;
-//! the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and `MachineIdentity` suites of
-//! `tests/conformance/` on the fakes and the Linux backends, the last on `eileen-platform`'s
-//! `FileMachineIdentity`, the `SecretStore` suite on its fake and on `LinuxSecretStore`, and this
-//! machine's own id, read only (`conformance`, `live`); `MachineProbe` through
-//! `LinuxMachineProbe`, its facts within a deadline and its changes from the fake power daemons
-//! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
-//! (`displays`); the local time zone under a root of each test's own; the path probe and its
-//! handlers over real trees and fixture XDG folders in folders a guard removes; and `SecretStore`
-//! through `LinuxSecretStore` on a bridge to the private bus, against a fake Secret Service
-//! (`secrets`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the
-//! test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
+//! the core (`shell_inputs`), and the shell component there, driven as the runtime drives it,
+//! and with the real core behind `eileen-runtime`'s driver (`core_mute`, on the stand-in ports
+//! of `tests/common/`), and inside `eileen run` itself, as the Linux arm of `eileen-cli`'s wiring
+//! composes it, in this binary run again and stopped at SIGINT (`run_stop`, beside the same
+//! test's desktop lane form); the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
+//! `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the
+//! last on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake and on
+//! `LinuxSecretStore`, and this machine's own id, read only (`conformance`, `live`);
+//! `MachineProbe` through `LinuxMachineProbe`, its facts within a deadline and its changes from
+//! the fake power daemons and, over a fixture tree, from uevents the test sends on sockets it
+//! gives the probe (`displays`); the local time zone under a root of each test's own; the path
+//! probe and its handlers over real trees and fixture XDG folders in folders a guard removes;
+//! `eileen run`'s hooks endpoint with the real caller check, for a client this binary starts
+//! again in a session's job or in none (`run_admission`); and `SecretStore` through
+//! `LinuxSecretStore` on a bridge to the private bus, against a fake Secret Service (`secrets`).
+//! Linux only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test rules
+//! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -29,6 +34,11 @@ mod autostart;
 mod codeowners;
 #[cfg(test)]
 mod conformance;
+#[cfg(test)]
+mod core_mute;
+#[cfg(test)]
+#[path = "../common/core_ports.rs"]
+mod core_ports;
 #[cfg(test)]
 mod displays;
 #[cfg(test)]
@@ -51,6 +61,10 @@ mod memory;
 mod notifications;
 #[cfg(test)]
 mod paths;
+#[cfg(test)]
+mod run_admission;
+#[cfg(test)]
+mod run_stop;
 #[cfg(test)]
 mod secrets;
 #[cfg(test)]
