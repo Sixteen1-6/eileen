@@ -194,7 +194,7 @@ fn the_server_lets_the_client_in_with_a_cookie_of_zeros() {
     let Some(session) = Session::find() else { return };
     let start = now();
     let server = AudioServer::connect(DEADLINE).unwrap();
-    let took = now() - start;
+    let took = now().saturating_sub(start);
     // As another client sees it: at the index the handshake gave, under the name it sent.
     let clients = session.pactl(&["list", "clients"]).unwrap();
     let heading = format!("Client #{}\n", server.client_index());
@@ -252,7 +252,7 @@ fn a_dropped_record_stream_is_gone_from_the_server() {
         assert_eq!(ours.len(), 1, "the open stream, beside the {others:?} there were: {ours:?}");
         let start = now();
         drop(ear.stream);
-        quickest = quickest.min(now() - start);
+        quickest = quickest.min(now().saturating_sub(start));
         // Asked once, with no second try: the drop has returned.
         let left = session.source_outputs();
         assert!(!left.contains(&ours[0]), "{ours:?} records on after its drop: {left:?}");
@@ -289,8 +289,8 @@ fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
         "A new default sink moved the speakers' stream in {} ms, which heard {voice_heard:?}, and \
          the echo reference, on the old one's monitor by name, in {} ms, which heard \
          {reference_heard:?}.",
-        (voice_at - asked).as_millis(),
-        (reference_at - asked).as_millis(),
+        voice_at.saturating_sub(asked).as_millis(),
+        reference_at.saturating_sub(asked).as_millis(),
     ));
 
     // The tone comes out of the new default sink, and the reference records it there.
