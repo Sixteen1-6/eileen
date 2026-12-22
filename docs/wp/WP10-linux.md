@@ -1512,6 +1512,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   outsider that says one is `wp10/run-callers-table`'s, on servers a test makes. It advances
   BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
   the real run and in the desktop lane's logind session.
+- `wp10/audio-thread-by-id` (feature): `LinuxAudioEndpoints::register_thread` registers any thread
+  of this process with RealtimeKit by its id, and `register_audio_thread` is that for the calling
+  thread, with the same promotion, deadline, ticket and revert. The audio-server client (#779, #782)
+  runs a stream's callbacks on a thread of its own and tells its `thread_id`, so the thread that
+  opens a stream can now register that thread before it plays, with nothing done on it.
+  `ThreadId::of_this_process` answers `NotFound` for an id that `/proc/self/task` does not list
+  (another process's, an ended thread's, 0), before any call to rtkit. The ticket stays with the
+  thread that registered. Nine tests, on the fake RealtimeKit and on live ids: another thread
+  promoted, or raised by the fallback, and reverted by its id
+  (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`),
+  ids refused with no call
+  (`eileen-audio-linux::it::endpoints::an_id_no_thread_of_this_process_has_is_refused_with_no_call`),
+  a thread left alone when it is real-time already, by its own policy and not the caller's
+  (`eileen-audio-linux::it::endpoints::a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is`),
+  and a ticket whose thread ended first, or whose id a new thread has. Read first: PipeWire 1.4.0's
+  `module-rt.c` registers a thread for its opener by the id the thread told at its start, as here,
+  but takes one it does not know for the calling thread; Mozilla's `audio_thread_priority` 0.38.0
+  promotes a thread by id, another process's too, and demotes it through its `pthread_t`, which
+  takes `unsafe` and a thread that still lives. Neither checks the id first, or reads the thread
+  again before it puts it back. It advances BUILD.md 6.12 acceptance 3's hearing and speaking by
+  that one piece: nothing calls it yet, and which process lowers its `RLIMIT_RTTIME` first is WP4's.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2393,7 +2414,12 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level; and,
+  for a thread registered by its id (`wp10/audio-thread-by-id`), a ticket kept past its thread's end
+  cannot tell a new thread that has the same id and runs just as the promotion left the old one,
+  as one registered in its turn does, and would revert it: the kernel gives ids in order, so they
+  would have to come round while the old ticket lives, and the thread's start time (field 22 of
+  its `stat`) would tell them apart. Its
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
@@ -2827,7 +2853,10 @@ below).
     Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
-    31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
+    31dca73). Since `wp10/audio-thread-by-id`, `register_thread` registers
+    another thread by its id in the same way, against the same fake
+    (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`,
+    in `logic-linux`). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
     transport, the server check both clients make (#596, #600, #603) and the shim (#576) run in
     `logic-linux` too, over real sockets and processes
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
@@ -3527,8 +3556,11 @@ paths is under #443, above, and the build guard under Still open.
     RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
-    yet in its `Cargo.toml`. Nothing calls either yet, so until then no thread runs without its
-    priority.
+    yet in its `Cargo.toml`; or, for a stream whose callbacks run on a thread of the audio-server
+    client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from the thread that
+    opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME` first stays
+    WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread runs
+    without its priority.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
@@ -4211,7 +4243,9 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   `RTTimeUSecMax`, with an `AccessDenied` that cannot be told from polkit's. rtkit 0.14 keeps a
   record of each thread's priority, which `MakeThreadHighPriority` leaves, and makes recorded
   threads real-time again after a suspend; rtkit 0.13 answers `Get` but not `GetAll`, so zbus's
-  property cache cannot be used (#80, #90).
+  property cache cannot be used (#80, #90). Both take a thread id of 0 for the caller's main thread,
+  and answer an id that is no thread of the caller's with `org.freedesktop.DBus.Error.Failed`,
+  before the rate limit counts the call (`lookup_client`, `wp10/audio-thread-by-id`).
 - Neither std nor rustix 1.1.6 has `sched_getscheduler` or `sched_getparam`, so a crate with no
   unsafe code reads a thread's policy from procfs: fields 40 (`rt_priority`) and 41 (`policy`) of
   `/proc/self/task/<tid>/stat`, counted after the last `)`, since a thread's name may hold spaces
@@ -4834,9 +4868,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads register once each, before their first period, and end with
-  their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that real-time comes only
-  through RealtimeKit, under "Do not change without a decision record".
+  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
+  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
+  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
@@ -6349,7 +6384,8 @@ Not yet verified:
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
+  registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
+  (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
