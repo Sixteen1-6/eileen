@@ -25,7 +25,7 @@ use tokio::time::timeout;
 /// The thread's name, as dumps show it.
 const THREAD: &str = "private-bus";
 /// How long the daemon may take to print its address, and to end once killed: long, for a loaded
-/// machine, but short of nextest's slow-timeout, so the test fails with the reason.
+/// machine, but short of the 30 s at which nextest ends a test, so that one fails with the reason.
 const WITHIN: Duration = Duration::from_secs(20);
 
 /// A running daemon, killed and reaped when this drops.
@@ -52,7 +52,7 @@ impl Daemon {
         Self::start_as(spec, WITHIN)
     }
 
-    /// Starts `spec`, which prints its address on its first line, `within` a time.
+    /// Starts `spec`, whose first line of output, due `within` this long, is its address.
     fn start_as(spec: ChildSpec, within: Duration) -> Self {
         let (tell, told) = sync_channel(1);
         let (stop, stopped) = oneshot::channel();

@@ -87,7 +87,9 @@ impl PrivateBus {
     /// `command` is the file's `Exec`, a program's absolute path with its arguments, a quoted one
     /// as a shell takes it. The call waits for `service`'s next owner, whoever that is: the
     /// program, or a fake the test serves once the program has told it of the call. A program
-    /// that exits with an error fails the call at once.
+    /// that exits with an error fails the call at once. One that still runs is killed with the
+    /// bus, unless it has left the daemon's process group, but not with a test process that is
+    /// killed: give a program that ends by itself.
     #[must_use]
     pub fn start_activating(service: &str, command: &str) -> Self {
         let dir = TempDir::new();

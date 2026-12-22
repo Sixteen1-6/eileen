@@ -40,21 +40,21 @@
 //!   connection of `LinuxPowerRequest::keep_awake` is taken by value: its close ends the hold.
 //! - Bridge jobs answer plain data, never a zbus connection, proxy or stream (all are `Send`),
 //!   so those stay on the bridge's thread: a rule each job keeps, which no type checks.
-//! - It never starts a process, except `dbus-daemon` for a test through `testing`, not even for
-//!   an address: [`bus_at_within`] follows a Unix socket's only and refuses `unixexec:`.
+//! - It never starts a process, not even for an address ([`bus_at_within`] follows a Unix socket's
+//!   only and refuses `unixexec:`), but for a test's `dbus-daemon`, a supervised child.
 //!
 //! # Boundaries
 //!
 //! - May depend on `eileen-platform` (the error, `Deadline`, `Subscription`), `eileen-stdx`
 //!   (the named threads, the clock), `zbus` (on tokio only: its `default-rt` stays off), `tokio`
-//!   (the bridge's runtime, the timer of a signal-answered wait) and `thiserror`. The Linux crates
-//!   depend on it. Product code never turns on `private-bus`: only dev-dependencies do.
+//!   (the bridge's runtime, the timer of a signal-answered wait) and `thiserror`; `private-bus`,
+//!   which only dev-dependencies turn on, adds `eileen-supervisor`. The Linux crates depend on it.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-dbus-linux`.
-//! - Layers: unit tests for every error mapping and owner-change parse, and property tests of
-//!   [`keyfile`]; integration tests in `tests/it/` against fake services on a
+//! - Layers: unit tests for every error mapping, owner-change parse and the test daemon's life;
+//!   property tests of [`keyfile`]; integration tests in `tests/it/` against fake services on a
 //!   `testing::PrivateBus`, the bridge's through `Bridge::on_private_bus`. No test asserts that
 //!   nothing arrived within a wall-clock window: `testing::round_trip` and `testing::nothing_ready`
 //!   make that deterministic. Deadlines use tokio's paused time, except the bridge's and a
