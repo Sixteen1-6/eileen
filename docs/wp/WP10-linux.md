@@ -1761,11 +1761,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   time; no caller changed. `lint-repo` reports 20 problems, not 22: its two of check 14 are gone.
   The daemon now dies with a test process that is killed, where it ran on before, and it leads a
   process group of its own: a program the bus started, which outlived the bus, dies with it while
-  it stays in that group, but nextest's kill of a test's group no longer reaches one (the two
-  tests that start one start a program that ends by itself). The five D-Bus crates' 1244 tests
-  start 540 daemons and take as long as they did. The tests are
-  `eileen-dbus-linux::testing::daemon::tests`. It closes the check 14 bullet under Still open and
-  advances none of BUILD.md 6.12's acceptance items.
+  it stays in that group, but nextest's kill of a test's group no longer reaches one (in the five
+  tests that had a bus start one, it ends by itself). The five D-Bus crates' 1244 tests start 540
+  daemons and take as long as they did. The tests are `eileen-dbus-linux::testing::daemon::tests`.
+  It closes the check 14 bullet under Still open and advances none of BUILD.md 6.12's acceptance
+  items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
