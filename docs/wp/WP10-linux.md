@@ -1558,6 +1558,41 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   comments of its `Cargo.toml` name the tests of `wp10/run-callers-table`,
   `wp10/s1-conversation-session` and `wp10/zone-oracle`. It advances BUILD.md 6.12 acceptance 4 by
   those two seeds, and the item stays partial.
+- `wp10/proc-text-not-utf8` (fix): one name that is not UTF-8 no longer hides a file of `/proc` from
+  `eileen-shell-linux`. The kernel cuts a process's name at 15 bytes, which can fall inside a
+  character, and `LinuxSystemMemory` left such a process out: it was never the largest, and what it
+  had started left Eileen's tree. A mount point is any bytes, and one that is not UTF-8 left the
+  disk of a data folder on btrfs unknown. Both files are now read with U+FFFD for such bytes
+  (`SysRoot::read_lossy`), and the disk's lookup replaces the data folder's path the same way, so a
+  folder whose own name is not UTF-8 keeps the answer of the mount it is on. A replaced mount point
+  is no path, so the disk is unknown where the mount point found holds U+FFFD, which may be another
+  folder's. The path probe's mount table keeps its own split and refusal. Tests:
+  `eileen-shell-linux::it::memory::a_process_whose_name_the_kernel_cut_inside_a_character_can_be_the_largest`,
+  `eileen-shell-linux::it::memory::what_a_process_with_a_cut_name_started_stays_in_eileens_tree`,
+  `eileen-shell-linux::it::machines::a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known`,
+  `eileen-shell-linux::it::machines::a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk`
+  and, for the refusals,
+  `eileen-shell-linux::it::machines::a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk`
+  and `eileen-shell-linux::it::machines::a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it`.
+  It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/atspi-hidden-text` (fix): `Atspi::text` (#87) refused a password field by its role alone,
+  and GTK 4.14, Ubuntu 24.04's, gives `password text` to `GtkPasswordEntry` alone. A libadwaita
+  password row, or an entry made invisible, is a `text` whose `GetText` answers what was typed, so
+  the client would have returned it. It now also refuses a field that displays a mask, or nothing,
+  for what it holds, before it asks for the text: GTK answers `GetStringAtOffset` from what a field
+  displays and `GetCharacterAtOffset` from what it holds. A blank first line, for which GTK's text
+  view displays nothing, is not hidden text. An app that does not serve `GetStringAtOffset` (Qt 6.4,
+  Ubuntu 24.04's, answers `UnknownObject`), or that displays a mask character GTK would not choose
+  itself, is still known by its role alone. A password row whose user shows its text displays what
+  it holds, so on GTK 4.14 it reads as any other text field. The same method answered an empty text
+  whenever Firefox or a Qt text editor held fewer characters than asked for, since both give nothing
+  for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
+  more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
+  (`set_value`'s read back); #94's `Atspi::selection` and `is_password` still go by the role
+  alone, and take `Atspi::hides_text` next. The tests are `eileen-desktop-linux::it::text`, on the
+  fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
+  Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
+  to listen, since zbus drops a call that comes before, and its caller then waits for good.
 - `wp10/recent-watch-baseline` (fix): `LinuxRecent::watch` no longer reports every file of
   `recently-used.xbel` as new when the list could not be read as the watch started. Such a start
   counted as an empty list; now the first list that can be read is what the watch compares with,
@@ -6430,8 +6465,9 @@ Not yet verified:
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
-  (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
+  (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87), a libadwaita
+  password row's refusal and a short Firefox field's text among them (`wp10/atspi-hidden-text`);
+  and a thread registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
   (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
