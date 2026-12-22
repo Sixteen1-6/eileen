@@ -1467,8 +1467,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   microphone to a monitor; an open loopback is mostly not told of a new default sink (both in
   Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`, extended to
   streams, `eileen-audio-linux::it::streams` (twelve tests) and one more in `it::endpoints`;
-  against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence
-  on the default sink (Measured). It advances BUILD.md 6.12 acceptance 3 by what `eileen-audio`'s
+  against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence on the
+  default sink (Measured). It advances BUILD.md 6.12 acceptance 3 by what `eileen-audio`'s
   Linux host is to open, which nothing opens yet. That host, in `eileen-audio`, comes next, as an
   amendment, and `SUBSCRIBE` in the client, for the loopback.
 
@@ -4299,27 +4299,26 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   hands on no more audio, so its host opens it again and the check runs again. A default that turns
   into a monitor between that check and the stream's creation is not seen. Read in the sources, not
   seen on a server (Not yet verified).
-- An open loopback stays on the old sink when the default sink changes, while there is a
-  microphone, and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the
-  streams of the old default to the new one: a new default sink takes the old sink's inputs
+- An open loopback stays on the old sink when the default sink changes, while there is a microphone,
+  and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the streams of the
+  old default to the new one: a new default sink takes the old sink's inputs
   (`pa_sink_move_streams_to_default_sink` in `pulsecore/sink.c`), and a new default source the old
   source's outputs (`pa_source_move_streams_to_default_source` in `source.c`), which a monitor is
   not while there is a microphone. Naming the monitor does not hold the stream there: that function
   spares only a stream whose `preferred_source` is the old one, which a client's own choice of
   source never sets (`pa_source_output_new_data_set_source` with `save` false in
-  `protocol-native.c`). So once a headset is plugged in, the
-  speakers' stream hears `Moved` while the loopback goes on recording the old sink's silence, whose
-  buffers `eileen-audio`'s device thread takes for a device at work, since it counts buffers and not
-  sound (`Watch::quiet` in `crates/eileen-audio/src/device/keeper.rs`), and echo cancellation would
-  lose its reference. The server's events tell a client that asks for them (`SUBSCRIBE`), which the
-  client does not yet; `eileen-audio-linux::it::streams::an_open_loopback_hears_nothing_of_a_new_default_sink`
-  holds how it is until then. PulseAudio does move the loopback, and says so, in two cases: when
-  the sink itself goes, to the default source (`pa_source_unlink`), the microphone where there is
-  one; and when its monitor is the default source, there being no microphone, and another source
-  takes over, the new default sink's monitor or a microphone just plugged in, with the loopback's
-  own sink still there. So a loopback that has moved hands on no more audio, and the user's own
-  voice never passes for what the speakers play. Read in the sources, not seen on a server (Not yet
-  verified).
+  `protocol-native.c`). So once a headset is plugged in, the speakers' stream hears `Moved` while
+  the loopback goes on recording the old sink's silence, whose buffers `eileen-audio`'s device
+  thread takes for a device at work, since it counts buffers and not sound (`Watch::quiet` in
+  `crates/eileen-audio/src/device/keeper.rs`), and echo cancellation would lose its reference. The
+  server's events tell a client that asks for them (`SUBSCRIBE`), which the client does not yet;
+  `eileen-audio-linux::it::streams::an_open_loopback_hears_nothing_of_a_new_default_sink` holds how
+  it is until then. PulseAudio does move the loopback, and says so, in two cases: when the sink
+  itself goes, to the default source (`pa_source_unlink`), the microphone where there is one; and
+  when its monitor is the default source, there being no microphone, and another source takes over,
+  the new default sink's monitor or a microphone just plugged in, with the loopback's own sink still
+  there. So a loopback that has moved hands on no more audio, and the user's own voice never passes
+  for what the speakers play. Read in the sources, not seen on a server (Not yet verified).
 
 ## Decisions to record
 
