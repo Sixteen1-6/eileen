@@ -1,18 +1,21 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `desktop_entry`, a
 //! desktop entry file through `eileen-dbus-linux`'s parser, the index's reading of it and the
-//! start's of its `Exec` line, with no file and with one, since apps and users write these files,
-//! and `thumbnail_text`, a thumbnail's PNG file through the reader of its text chunks, since any
-//! app of the user's writes the thumbnail cache. The seed corpora under `fuzz/corpus/<target>/`
-//! replay through them as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input
-//! that keeps the invariants it guards and `Err` naming the broken one; it never panics. The tests
-//! and the cargo-fuzz targets turn an `Err` into a failure.
+//! start's of its `Exec` line, with no file and with one, since apps and users write these files;
+//! `thumbnail_text`, a thumbnail's PNG file through the reader of its text chunks, since any app
+//! of the user's writes the thumbnail cache; and `recent_xbel`, a `recently-used.xbel` file
+//! through the reader of its bookmarks, since any app of the user's writes that list too. The seed
+//! corpora under `fuzz/corpus/<target>/` replay through them as ordinary tests
+//! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
+//! `Err` naming the broken one; it never panics. The tests and the cargo-fuzz targets turn an
+//! `Err` into a failure.
 //!
 //! `desktop_entry` decodes bytes lossily, as `uia_text` decodes them, so every input reaches the
 //! parser. An absolute `TryExec` is looked up on the machine the target runs on, which can only
 //! move an entry between listed and hidden. The cargo-fuzz targets themselves are
-//! `fuzz/fuzz_targets/desktop_entry.rs` and `fuzz/fuzz_targets/thumbnail_text.rs`. This crate
-//! builds only on Linux, so the corpora replay only there, which is where fuzzing runs.
+//! `fuzz/fuzz_targets/<target>.rs`, one for each entry here. This crate builds only on Linux, so
+//! the corpora replay only there, which is where fuzzing runs.
 
+use std::io::BufReader;
 use std::path::Path;
 
 use eileen_dbus_linux::keyfile::{
@@ -21,8 +24,95 @@ use eileen_dbus_linux::keyfile::{
 
 use crate::entry::{DesktopEntry, Meaning, interpret};
 use crate::launch::Launch;
+use crate::recent::{RecentItem, read_bookmarks};
 use crate::thumbnail::png::{self, Text};
-use crate::{Session, app_name};
+use crate::{FileError, Session, app_name};
+
+/// The file the bookmark reader's errors name.
+const XBEL_FILE: &str = "recently-used.xbel";
+
+/// The problems the bookmark reader describes a file that does not read by, as it writes them:
+/// fixed texts, so that an error quotes none of the file. A new problem joins this list once it
+/// is checked to quote nothing.
+const XBEL_PROBLEMS: [&str; 5] = [
+    "not well-formed XML",
+    "not UTF-8",
+    "a bad entity or character reference",
+    "a bad namespace declaration",
+    "not an XBEL bookmark file",
+];
+
+/// A `recently-used.xbel` file, through the reader of its bookmarks. Read, it gives no more
+/// items than the input has `<bookmark` start tags, each a path that is absolute and holds no
+/// NUL, with an app name that is not empty when it has one, and the paths and names together
+/// hold no more bytes than the input. A file that does not read is `FileError::Invalid` naming
+/// the file, its detail one of the reader's fixed problems near a byte within the input, and
+/// never an I/O error, since bytes in memory read without one. Read again a byte at a time, as
+/// through a buffer that every event straddles, it gives the same answer: the reader streams
+/// the file through a buffer, which the fixtures, read whole, never cut.
+pub fn recent_xbel(data: &[u8]) -> Result<(), &'static str> {
+    let read = read_bookmarks(data);
+    if read_bookmarks(BufReader::with_capacity(1, data)) != read {
+        return Err("the bookmarks read a byte at a time differ from those read whole");
+    }
+    match read {
+        Ok(items) => check_bookmarks(data, &items),
+        Err(error) => check_xbel_error(data, &error),
+    }
+}
+
+/// `items`, read from `data`, are no more than its `<bookmark` start tags, and each is an
+/// absolute path without a NUL and, when it has one, an app name that is not empty; together
+/// they hold no more text than `data`. A start tag's name ends at XML's whitespace, `/` or `>`,
+/// as quick-xml reads it, so metadata tags such as `<bookmark:application` do not count.
+fn check_bookmarks(data: &[u8], items: &[RecentItem]) -> Result<(), &'static str> {
+    const TAG: &[u8] = b"<bookmark";
+    let tags = data
+        .windows(TAG.len() + 1)
+        .filter(|window| {
+            matches!(window.split_last(), Some((end, name))
+                if name == TAG && matches!(end, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))
+        })
+        .count();
+    if items.len() > tags {
+        return Err("more bookmarks than the input has bookmark start tags");
+    }
+    let mut text = 0_usize;
+    for item in items {
+        let path = item.path.get();
+        if !path.starts_with('/') || path.contains('\0') {
+            return Err("a bookmark's path is not absolute or holds a NUL");
+        }
+        let app = item.app.as_ref().map(|app| app.get().as_str());
+        if app.is_some_and(str::is_empty) {
+            return Err("a bookmark's app has an empty name");
+        }
+        text = text.saturating_add(path.len()).saturating_add(app.map_or(0, str::len));
+    }
+    if text > data.len() {
+        return Err("the bookmarks' paths and app names hold more text than the input");
+    }
+    Ok(())
+}
+
+/// `error`, from reading `data`, says the file is invalid, by its name, with one of the reader's
+/// fixed problems near a byte within `data`.
+fn check_xbel_error(data: &[u8], error: &FileError) -> Result<(), &'static str> {
+    let FileError::Invalid { what: XBEL_FILE, detail } = error else {
+        return Err("a bookmark file in memory failed other than as invalid");
+    };
+    let Some((problem, offset)) = detail.rsplit_once(" near byte ") else {
+        return Err("an invalid bookmark file's detail does not say near which byte");
+    };
+    if !XBEL_PROBLEMS.contains(&problem) {
+        return Err("an invalid bookmark file's problem is not one of the reader's fixed texts");
+    }
+    let within = offset.parse::<usize>().is_ok_and(|offset| offset <= data.len());
+    if !within {
+        return Err("an invalid bookmark file's offset is not a byte within the input");
+    }
+    Ok(())
+}
 
 /// The fewest bytes a PNG chunk takes: its length, type and CRC.
 const CHUNK_BYTES: usize = 12;

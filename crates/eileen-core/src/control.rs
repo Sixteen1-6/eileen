@@ -114,11 +114,13 @@ impl Core {
         match args.action {
             JobAction::Cancel => {
                 let by = by.ok_or_else(|| refusal(NOT_ASKED))?;
+                self.brain_acts(cx);
                 let said = self.cancel_named(cx, id, by);
                 let said = said.map_or_else(|| format!("Cancelled {name}."), str::to_owned);
                 Ok(text_result(said, false, None))
             }
             JobAction::Focus => {
+                self.brain_acts(cx);
                 self.focus(cx, id);
                 Ok(text_result(format!("Following {name} now."), false, None))
             }
@@ -189,6 +191,7 @@ impl Core {
             let sentence = format!("{name} is still catching up; tell it again in a moment.");
             return Err(text_result(sentence, true, None));
         }
+        self.brain_acts(cx);
         for (worker, session, initialized) in sent {
             if initialized {
                 cx.push(job_ctx(worker), Effect::Worker(session, WorkerCmd::Interrupt));
@@ -244,6 +247,7 @@ impl Core {
         if open >= KEPT {
             return Err(refusal(FULL));
         }
+        self.brain_acts(cx);
         let Ask { route, model, .. } = ask;
         let spec =
             JobSpec { depth: routed.depth, route, model, authorized_by: turn, ..old.spec.clone() };
