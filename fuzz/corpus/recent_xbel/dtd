@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xbel [
+  <!ENTITY home "file:///home/sam">
+  <!ENTITY lol "&home;&home;&home;&home;&home;&home;&home;&home;">
+  <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+]>
+<xbel version="1.0">
+  <title>&lol2;</title>
+  <bookmark href="&home;/defined-in-the-dtd.txt" modified="2026-10-01T10:00:00Z"/>
+</xbel>
