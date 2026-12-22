@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Link
+URL=file:///home/sam/a
+Type=Application
+Exec=/usr/bin/b
