@@ -2,11 +2,13 @@
 //! that no command checks: how the jobs that save rust-cache, and every job that restores what they
 //! save, keep the cache usable, how the test jobs keep insta's pending snapshots from a failed run
 //! out of the tree and in the run's artifact, every changed one from a single run, that clippy
-//! lints the configuration that ships as well as every target, and check 11's configuration: the
-//! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
-//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
-//! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
-//! that drops or changes one of these steps fails the pull request that makes it.
+//! lints the configuration that ships as well as every target, that the Linux tests run on both
+//! Ubuntu images BUILD.md section 6.12 names, with `all-green` waiting for every job but upkeep,
+//! and check 11's configuration: the root manifest's `missing_docs` lint, which every member
+//! inherits, and the doc step that denies warnings. The Mesh fixtures run the shell steps that
+//! choose and enforce the lanes, including the aggregate that blocks a merge on a failure. CI runs
+//! these tests like any other, so a later edit that drops or changes one of these steps fails the
+//! pull request that makes it.
 
 #[cfg(all(test, unix))]
 pub(crate) use tests::bash_step;
@@ -27,8 +29,9 @@ mod tests {
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");
 
     /// The jobs that restore and, on `main`, save a rust-cache entry, with their shared keys.
-    const SAVERS: [(&str, &str); 4] = [
+    const SAVERS: [(&str, &str); 5] = [
         ("logic-linux", "linux"),
+        ("logic-linux-2404", "linux-2404"),
         ("logic-macos", "macos"),
         ("windows-clippy", "win-clippy"),
         ("windows-test", "win-test"),
@@ -333,10 +336,9 @@ mod tests {
     fn superseded_caches_are_pruned_only_after_mains_saves() {
         let job = job(CI, "prune-caches");
         let text = job.join("\n");
-        assert!(
-            text.contains("needs: [logic-linux, logic-macos, windows-clippy, windows-test]\n"),
-            "{text}"
-        );
+        let savers: Vec<&str> = SAVERS.iter().map(|(name, _)| *name).collect();
+        let needs = format!("needs: [{}]\n", savers.join(", "));
+        assert!(text.contains(&needs), "after every saving job, {needs}{text}");
         assert!(
             text.contains(&format!("if: github.event_name == 'push' && {ON_MAIN}\n")),
             "only pushes to main save, so only they prune: {text}"
@@ -356,7 +358,9 @@ mod tests {
         // Only rust-cache's own entries on main, one shared key at a time, never the others
         // (the Linux desktop lane's apt cache, for one).
         assert!(text.contains("--ref refs/heads/main"), "{text}");
-        assert!(text.contains("for shared in linux macos win-clippy win-test; do"), "{text}");
+        let keys: Vec<&str> = SAVERS.iter().map(|(_, shared)| *shared).collect();
+        let each = format!("for shared in {}; do", keys.join(" "));
+        assert!(text.contains(&each), "every saved key, {each}: {text}");
         assert!(text.contains("--key \"v0-rust-$shared-\""), "{text}");
         assert!(text.contains("--sort created_at --order desc"), "newest first: {text}");
         // A later key that starts the same way, such as `linux-fuzz`, is left alone: only the
@@ -390,6 +394,58 @@ mod tests {
                 position(&steps, &["run: cargo clippy --workspace --locked -- -D warnings\n"]);
             assert!(shipped > every_target, "{name}: the shipped configuration, after the rest");
         }
+    }
+
+    /// The image a job runs on, from its `runs-on:` line.
+    fn runs_on<'a>(job: &[&'a str]) -> Option<&'a str> {
+        job.iter().find_map(|line| line.trim().strip_prefix("runs-on: "))
+    }
+
+    /// BUILD.md section 6.12, acceptance 1: the pull request lane's Linux tests pass on
+    /// `ubuntu-26.04` and on `ubuntu-24.04`. `logic-linux` runs every Linux check on the first,
+    /// named rather than `ubuntu-latest`, which moves; `logic-linux-2404` runs the same test
+    /// steps on the second, with a cache key of its own, since rust-cache's key does not name the
+    /// image and build scripts built on the newer one would run on the older glibc.
+    #[test]
+    fn the_linux_tests_run_on_both_images() {
+        let current = job(CI, "logic-linux");
+        let older = job(CI, "logic-linux-2404");
+        assert_eq!(runs_on(&current), Some("ubuntu-26.04"), "logic-linux names its image");
+        assert_eq!(runs_on(&older), Some("ubuntu-24.04"), "logic-linux-2404 names its image");
+        let (current, older) = (steps(&current), steps(&older));
+        for command in [
+            "run: cargo nextest run --workspace --locked --profile ci\n",
+            "run: cargo test --workspace --doc --locked\n",
+        ] {
+            let ours = &older[position(&older, &[command])];
+            assert_eq!(*ours, current[position(&current, &[command])], "the same step: {command}");
+        }
+        let keys: Vec<&str> = [&current, &older]
+            .iter()
+            .map(|steps| {
+                let cache = position(steps, &["uses: Swatinem/rust-cache@"]);
+                shared_key(&steps[cache]).unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(keys, ["linux", "linux-2404"], "a cache key for each image");
+    }
+
+    /// `all-green`, the one required check of `ci.yml`, waits for every job but the upkeep that
+    /// runs only on `main`, so a job added later cannot fail without blocking the merge.
+    #[test]
+    fn all_green_waits_for_every_blocking_job() {
+        let aggregate = job_text("all-green");
+        let needs = aggregate
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("needs: ["))
+            .and_then(|list| list.strip_suffix(']'))
+            .unwrap_or_else(|| panic!("all-green lists its needs on one line: {aggregate}"));
+        let needs: Vec<&str> = needs.split(", ").collect();
+        let blocking: Vec<&str> = jobs(CI)
+            .into_iter()
+            .filter(|name| !matches!(*name, "all-green" | "prune-caches"))
+            .collect();
+        assert_eq!(needs, blocking, "all-green needs every blocking job, in the workflow's order");
     }
 
     fn job_text(name: &str) -> String {

@@ -243,7 +243,10 @@ jobs:
     name: logic-linux
     needs: plan
     if: needs.plan.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    # BUILD.md section 6.12, acceptance 1: the Linux checks on `ubuntu-26.04`, and the tests
+    # again on `ubuntu-24.04` in `logic-linux-2404`. Named, so a later move of `ubuntu-latest`
+    # does not change which image a pull request is checked on.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       # insta writes no pending snapshot when it detects CI. With `new` it writes a failing or new
@@ -337,6 +340,83 @@ jobs:
         # rust-cache saves after the last step, so this is the last step and runs only there.
         # `touch -t` with local time is the form GNU, Git Bash and macOS's BSD touch all read;
         # BSD touch has no `-d @seconds`.
+        if: success() && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          stamp="$(date +%Y%m%d%H%M.%S)"
+          for dir in target/debug/build target/debug/.fingerprint target/debug/deps; do
+            if [ -d "$dir" ]; then
+              find "$dir" -exec touch -c -t "$stamp" -- {} +
+              echo "$dir: dated $(find "$dir" | wc -l) files and folders to $stamp"
+            fi
+          done
+
+  logic-linux-2404:
+    name: logic-linux-2404
+    # BUILD.md section 6.12, acceptance 1: the Linux tests on `ubuntu-24.04` too. Clippy and
+    # rustdoc read the same sources with the same toolchain and target on either image. The
+    # simulator's seeds run the real core against simulated parts and no OS service, so the image
+    # has nothing to change in their trace, and they cost 125 to 229 s; its own tests still run
+    # in the nextest step here. So those three run once, in logic-linux. A key of
+    # its own: build scripts and proc macros built on 26.04 link against its newer glibc, and a
+    # restore of `linux`, whose key does not name the image, would run them here on 24.04's.
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Pending snapshots, as in logic-linux.
+      INSTA_UPDATE: new
+      INSTA_PENDING_DIR: ${{ github.workspace }}/target/insta-pending
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Keep only the pinned toolchain, so the cache key does not follow the runner image
+        # As in logic-linux: every run computes the key that main saved.
+        shell: bash
+        run: |
+          pinned="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [ -z "$pinned" ]; then
+            echo "::error file=rust-toolchain.toml::no channel line to read the pinned version from"
+            exit 1
+          fi
+          rustup default "$pinned"
+          installed="$(rustup toolchain list --quiet)"
+          for toolchain in $installed; do
+            case "$toolchain" in
+              "$pinned"-*) ;;
+              *) rustup toolchain uninstall "$toolchain" ;;
+            esac
+          done
+          rustup toolchain list
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-2404
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Tests
+        # The ci profile runs every test after a failure, as in logic-linux.
+        run: cargo nextest run --workspace --locked --profile ci
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
+      - name: Keep the test report and the pending snapshots
+        # As in logic-linux, under a name of its own.
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logic-linux-2404-junit
+          path: |
+            target/nextest/ci/junit.xml
+            target/insta-pending/
+          include-hidden-files: true
+          if-no-files-found: ignore
+      - name: Date the cached dependency artifacts to this save
+        # As in logic-linux: the last step, on main's runs alone, before rust-cache saves.
         if: success() && github.ref == 'refs/heads/main'
         shell: bash
         run: |
@@ -618,15 +698,15 @@ jobs:
 
   prune-caches:
     name: prune-caches
-    # Each lockfile change leaves a superseded generation of the four rust-cache entries (1.0
+    # Each lockfile change leaves a superseded generation of the five rust-cache entries (1.0
     # to 1.25 GB) until it goes seven days unread, which kept the repository over its 10 GB
-    # cache limit, where GitHub evicts. After main's four saving jobs, keep the newest
+    # cache limit, where GitHub evicts. After main's five saving jobs, keep the newest
     # entry of each shared key and delete the rest. The Linux desktop lane restores the `linux`
     # entry, so the older entry it matched while it kept the image's stable toolchain goes too;
     # it matches again once it keeps only the pinned one (FIXME(#144), tracked by
     # xtask::workflows::tests). Other caches, such as that lane's packages, are never touched.
     # Not an all-green need: it is upkeep, and only runs where nothing waits for it.
-    needs: [logic-linux, logic-macos, windows-clippy, windows-test]
+    needs: [logic-linux, logic-linux-2404, logic-macos, windows-clippy, windows-test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -638,7 +718,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for shared in linux macos win-clippy win-test; do
+          for shared in linux linux-2404 macos win-clippy win-test; do
             # The key prefix alone would also match a later key such as `linux-fuzz`, so only
             # entries whose next part is rust-cache's OS name (Node's os.type()) count, newest
             # first, and the first of those is kept.
@@ -663,7 +743,7 @@ jobs:
 
   all-green:
     name: all-green
-    needs: [plan, hygiene, mesh, logic-linux, logic-macos, windows-clippy, windows-test]
+    needs: [plan, hygiene, mesh, logic-linux, logic-linux-2404, logic-macos, windows-clippy, windows-test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

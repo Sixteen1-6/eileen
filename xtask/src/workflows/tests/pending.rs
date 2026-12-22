@@ -458,8 +458,48 @@ fn ci_keeps_pending_snapshots() {
     let problems = pending_snapshot_problems(CI);
     assert!(problems.is_empty(), "ci.yml loses pending snapshots: {problems:#?}");
     let testing = test_jobs(CI);
-    for name in ["logic-linux", "logic-macos", "windows-test"] {
+    for name in ["logic-linux", "logic-linux-2404", "logic-macos", "windows-test"] {
         assert!(testing.contains(&name), "{name} runs tests: {testing:?}");
+    }
+}
+
+/// The `name:` of each upload-artifact step in a workflow, with its job, in the workflow's
+/// order: the line under the step's `with:`, not the step's own name.
+fn artifact_names(workflow: &str) -> Vec<(&str, String)> {
+    let mut names = Vec::new();
+    for name in jobs(workflow) {
+        for step in steps(&job(workflow, name)) {
+            if !has_key(&step, "uses: actions/upload-artifact@") {
+                continue;
+            }
+            let artifact = step
+                .lines()
+                .skip_while(|line| *line != "with:")
+                .find_map(|line| line.strip_prefix("name: "))
+                .unwrap_or_default();
+            names.push((name, artifact.to_owned()));
+        }
+    }
+    names
+}
+
+/// Artifact names are unique within a run since upload-artifact v4, so two jobs that upload
+/// under one name, as a test failing on both Linux images would make them, lose the second
+/// upload and its pending snapshots. Each test job uploads under its own name.
+#[test]
+fn every_test_job_uploads_under_its_own_name() {
+    let names = artifact_names(CI);
+    for (at, (name, artifact)) in names.iter().enumerate() {
+        assert!(!artifact.is_empty(), "{name}: the upload names its artifact");
+        let twin = names[..at].iter().find(|(_, earlier)| earlier == artifact);
+        assert!(twin.is_none(), "{name} uploads `{artifact}`, as {twin:?} does");
+    }
+    for name in test_jobs(CI) {
+        let expected = format!("{name}-junit");
+        assert!(
+            names.iter().any(|(job, artifact)| *job == name && *artifact == expected),
+            "{name} keeps its report as `{expected}`: {names:?}"
+        );
     }
 }
 
@@ -485,5 +525,8 @@ fn one_failed_run_writes_every_changed_snapshot() {
             }
         }
     }
-    assert!(runs >= 3, "logic-linux, logic-macos and windows-test run nextest: {runs} runs");
+    assert!(
+        runs >= 4,
+        "logic-linux, logic-linux-2404, logic-macos and windows-test run nextest: {runs} runs"
+    );
 }
