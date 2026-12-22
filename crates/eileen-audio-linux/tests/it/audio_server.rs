@@ -30,17 +30,19 @@ const MONO: SampleSpec = SampleSpec { format: 3, channels: 1, rate: 48_000 };
 /// closes ends its script rather than holding the fake.
 const READ_WAIT: Duration = Duration::from_secs(10);
 
-/// What the server holds: its default sink and source, and whether its devices are described.
+/// What the server holds: its default sink and source, whether its devices are described, and
+/// whether the sink has a monitor.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Machine {
     pub(super) sink: Option<&'static str>,
     pub(super) source: Option<&'static str>,
     pub(super) described: bool,
+    pub(super) monitored: bool,
 }
 
-/// The headset's speakers and microphone as the defaults, each described.
+/// The headset's speakers, with their monitor, and microphone as the defaults, each described.
 pub(super) const HEADSET: Machine =
-    Machine { sink: Some(SINK), source: Some(SOURCE), described: true };
+    Machine { sink: Some(SINK), source: Some(SOURCE), described: true, monitored: true };
 
 /// The fake server. A script's panic fails the test when the fake drops.
 pub(super) struct FakeAudioServer {
@@ -130,16 +132,45 @@ impl Client {
 
     /// Answers `AUTH` and `SET_CLIENT_NAME` as a server of protocol version 35.
     pub(super) fn shake_hands(&mut self) {
-        for answer in [35, 7] {
+        self.shake_hands_after(None);
+    }
+
+    /// Answers `AUTH`, after waiting `late` if given, as a busy server might, then
+    /// `SET_CLIENT_NAME`, as a server of protocol version 35.
+    pub(super) fn shake_hands_after(&mut self, late: Option<Duration>) {
+        for (answer, late) in [(35, late), (7, None)] {
             let (_, tag, _) = self.read().unwrap();
+            if let Some(late) = late {
+                self.idle(late);
+            }
             self.send(REPLY, tag, &[Value::U32(answer)]);
         }
     }
 
-    /// Shakes hands, then answers up to `requests` requests as `machine` has it, a device it lacks
-    /// with `PA_ERR_NOENTITY`, and hangs up after them, unless the client closes first.
+    /// Waits `wait` for a packet that the client, which waits for an answer, does not send: a
+    /// wait with no sleep in it. A client that closes meanwhile ends it early.
+    fn idle(&mut self, wait: Duration) {
+        self.0.set_read_timeout(Some(wait)).unwrap();
+        let _timed_out = self.0.read(&mut [0]);
+        self.0.set_read_timeout(Some(READ_WAIT)).unwrap();
+    }
+
+    /// Answers the next request with the error `code`, unless the client has closed.
+    pub(super) fn fail(&mut self, code: u32) {
+        if let Some((_, tag, _)) = self.read() {
+            self.send(ERROR, tag, &[Value::U32(code)]);
+        }
+    }
+
+    /// Shakes hands, then answers up to `requests` requests ([`Client::serve`]).
     pub(super) fn answer(&mut self, machine: Machine, requests: usize) {
         self.shake_hands();
+        self.serve(machine, requests);
+    }
+
+    /// Answers up to `requests` requests as `machine` has it, a device it lacks with
+    /// `PA_ERR_NOENTITY`, and hangs up after them, unless the client closes first.
+    pub(super) fn serve(&mut self, machine: Machine, requests: usize) {
         for _ in 0..requests {
             let Some((command, tag, values)) = self.read() else { return };
             match reply(machine, command, &values) {
@@ -179,7 +210,9 @@ fn reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>>
             Some([&strings[..], &defaults[..]].concat())
         }
         (GET_SINK_INFO, SINK) => {
-            device(1, SINK, "USB Headset", STEREO, &[Value::U32(2), text(Some(MONITOR))])
+            let monitor = machine.monitored.then_some(MONITOR);
+            let index = if monitor.is_some() { 2 } else { u32::MAX };
+            device(1, SINK, "USB Headset", STEREO, &[Value::U32(index), text(monitor)])
         }
         (GET_SOURCE_INFO, MONITOR) => {
             device(2, MONITOR, "Monitor of USB Headset", STEREO, &[Value::U32(1)])

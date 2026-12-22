@@ -28,7 +28,8 @@
 //! reply to a caller that has stopped waiting is dropped, and so is one whose tag no request has.
 //! At most [`IN_FLIGHT`] requests wait for their replies, so one that comes while that many do is
 //! busy at once: a server that stops answering holds no more than that, and its connection stays
-//! busy until it answers them. When the connection ends, every waiting caller hears so at once.
+//! busy until it answers them. When the connection ends, every waiting caller hears so at once,
+//! and [`AudioServer::is_closed`] says so from then on.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -183,6 +184,15 @@ impl AudioServer {
     #[must_use]
     pub const fn client_index(&self) -> u32 {
         self.hello.client
+    }
+
+    /// Whether the connection has ended: the server hung up, or its socket failed. It is `true`
+    /// from the moment a request hears so, which tells that request's `Io` from one the server
+    /// answered with a code [`AudioServerError::from_code`] does not narrow, on a connection that
+    /// lives on.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.requests.is_closed()
     }
 
     /// Sends `command` with `values` and gives its reply's body, unread, within `deadline`. An
@@ -390,6 +400,10 @@ impl Connection {
             () = send => {}
             () = receive => {}
         }
+        // Closed before the waiting callers hear the connection has ended, so each that hears it
+        // finds `is_closed` true.
+        queue.close();
+        drop(unanswered);
     }
 }
 

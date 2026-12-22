@@ -21,10 +21,11 @@
 //! The endpoints keep one [`AudioServer`], since each connection is a thread and a handshake. It
 //! is made on a call's first use, at the socket [`LinuxAudioEndpoints::with_audio_server`] names,
 //! else at the one the environment names ([`AudioServer::connect`]). A call's connect and its
-//! requests share the settings' deadline, each taking what is left of it. A request that answers
-//! `Io`, as each does once its connection has ended (the server restarted, say), drops the
-//! connection, and a call whose kept connection did so connects again and asks once more, within
-//! what is left. No server answers `Unavailable` and a passed deadline `DeadlineExceeded`, as the
+//! requests share the settings' deadline, each taking what is left of it, in real time. A request
+//! that finds the connection ended (the server restarted, say: [`AudioServer::is_closed`]) drops
+//! it, and a call whose kept connection had ended so connects again and asks once more, within
+//! what is left. An `Io` the server answers with a code, on a live connection, is the call's
+//! answer. No server answers `Unavailable` and a passed deadline `DeadlineExceeded`, as the
 //! client's errors map. None of it is D-Bus, so none of it runs on the bridge's thread.
 //!
 //! # The registration
@@ -67,13 +68,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use eileen_audioserver_linux::{AudioServer, AudioServerError, SourceInfo};
-use eileen_contracts::ids::Personal;
+use eileen_contracts::ids::{MonoTime, Personal};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE, METHOD_TIMEOUT};
 use eileen_platform::{
     AudioEndpoints, Deadline, EndpointInfo, PlatformError, StreamCategory, ThreadTicket,
 };
+use eileen_stdx::clock::{self, Clock};
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 use crate::{DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId};
 
@@ -271,7 +272,7 @@ fn endpoint(source: SourceInfo) -> EndpointInfo {
 }
 
 /// The connection to the audio server that the endpoints keep, at `socket` or, with none, where
-/// the environment says, made on first use and dropped once a request hears it has ended (the
+/// the environment says, made on first use and dropped once a request finds it has ended (the
 /// module's doc).
 #[derive(Debug)]
 struct KeptServer {
@@ -295,7 +296,9 @@ impl KeptServer {
         let budget = Budget::start(deadline);
         let (server, new) = self.server(&budget)?;
         match self.asked(&server, &budget, &ask) {
-            Err(AudioServerError::Io { .. }) if !new => {
+            // An `Io` that the server answered with a code, on a connection that lives on, is
+            // the call's answer.
+            Err(AudioServerError::Io { .. }) if !new && server.is_closed() => {
                 let (server, _new) = self.server(&budget)?;
                 Ok(self.asked(&server, &budget, &ask)?)
             }
@@ -303,7 +306,7 @@ impl KeptServer {
         }
     }
 
-    /// `ask` on `server`, which is dropped when the answer is `Io`: its connection has ended.
+    /// `ask` on `server`, which is no longer kept once its connection has ended.
     fn asked<T>(
         &self,
         server: &Arc<AudioServer>,
@@ -311,7 +314,7 @@ impl KeptServer {
         ask: &impl Fn(&AudioServer, &Budget) -> Result<T, AudioServerError>,
     ) -> Result<T, AudioServerError> {
         let answer = ask(server, budget);
-        if matches!(answer, Err(AudioServerError::Io { .. })) {
+        if server.is_closed() {
             let ended = self.lock().take_if(|kept| Arc::ptr_eq(kept, server));
             // Outside the lock: the last handle's drop joins the connection's thread.
             drop(ended);
@@ -343,21 +346,23 @@ impl KeptServer {
     }
 }
 
-/// What is left of a call's deadline, which its connect and its requests share.
+/// What is left of a call's deadline, which its connect and its requests share. In real time,
+/// as the client waits, whatever clock a tokio runtime around the call keeps.
 struct Budget {
-    started: Instant,
+    started: MonoTime,
     deadline: Deadline,
 }
 
 impl Budget {
     /// A budget of `deadline` from now.
     fn start(deadline: Deadline) -> Self {
-        Self { started: Instant::now(), deadline }
+        Self { started: clock::system().mono(), deadline }
     }
 
     /// The deadline of the next step: what is left, at least nothing.
     fn left(&self) -> Deadline {
-        Deadline::after(self.deadline.budget().saturating_sub(self.started.elapsed()))
+        let spent = Duration::from_nanos(clock::system().mono().0.saturating_sub(self.started.0));
+        Deadline::after(self.deadline.budget().saturating_sub(spent))
     }
 }
 

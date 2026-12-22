@@ -22,6 +22,9 @@ eileen-audioserver-linux.workspace = true
 eileen-contracts.workspace = true
 eileen-dbus-linux.workspace = true
 eileen-platform.workspace = true
+# The clock a default endpoint's call measures its deadline by, in real time; the live test's
+# thread, which reads the scheduling of a thread that has ended.
+eileen-stdx.workspace = true
 # The thread's kernel id (gettid, the thread feature), its nice level and the process's
 # RLIMIT_RTTIME (getpriority, getrlimit and setrlimit, the process feature), which RealtimeKit
 # asks for. Neither feature brings a crate: each turns on linux-raw-sys's prctl.
@@ -37,8 +40,6 @@ zbus = { workspace = true, features = ["proxy"] }
 eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 # FakeAudioEndpoints and the desktop fixture machine, the AudioEndpoints suite's reference stage.
 eileen-platform = { workspace = true, features = ["fake"] }
-# A thread of the live test's own, to read the scheduling of a thread that has ended.
-eileen-stdx.workspace = true
 # The capture layer, to read the line a revert that leaves its thread logs.
 eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true

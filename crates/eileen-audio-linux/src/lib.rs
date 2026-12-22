@@ -36,9 +36,9 @@
 //!
 //! - May depend on `eileen-platform` (the trait), `eileen-contracts` (`Personal`),
 //!   `eileen-dbus-linux` (the bridge, `DbusError`), `eileen-audioserver-linux` (the defaults),
-//!   `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`), `tokio` (the promoter's task,
-//!   its channels and a call's clock), `tracing` and `zbus`. `eileen-audio` and `eileen-speech`
-//!   may take it under their Linux target tables (BUILD.md section 3.1). Wire types: none.
+//!   `eileen-stdx` (a call's clock), `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`),
+//!   `tokio` (the promoter's task, its channels), `tracing` and `zbus`. `eileen-audio` and
+//!   `eileen-speech` may take it in their Linux tables (BUILD.md section 3.1). Wire types: none.
 //!
 //! # Testing
 //!
