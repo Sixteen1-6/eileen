@@ -4,10 +4,10 @@
 # crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
 # parser of its formats), `linux_tzif`, `linux_uevent`, `thumbnail_text`, `recent_xbel`,
-# `linux_mime_database` and `linux_desktop_target`, which WP10 adds for `/etc/localtime`, the
-# kernel's uevent messages, the thumbnail cache's PNG text, the recent files'
-# `recently-used.xbel`, shared-mime-info's database and a desktop entry's target (section 4.7's
-# table lists none of them yet),
+# `linux_mime_database`, `linux_mimeapps` and `linux_desktop_target`, which WP10 adds for
+# `/etc/localtime`, the kernel's uevent messages, the thumbnail cache's PNG text, the recent
+# files' `recently-used.xbel`, shared-mime-info's database, the `mimeapps.list` files and a
+# desktop entry's target (section 4.7's table lists none of them yet),
 # `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
 # Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
 # section 4.7's table lists neither yet), `key_chord`, which WP5 adds for the chord text of
