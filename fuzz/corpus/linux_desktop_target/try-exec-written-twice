@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Twice
+TryExec=/usr/bin/a
+TryExec=/usr/bin/b
+Exec=/usr/bin/a %U

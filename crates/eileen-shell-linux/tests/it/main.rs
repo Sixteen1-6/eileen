@@ -21,9 +21,10 @@
 //! (`displays`); the local time zone under a root of each test's own; the path probe and its
 //! handlers over real trees and fixture XDG folders in folders a guard removes; and `eileen run`'s
 //! hooks endpoint with the real caller check, for a client this binary starts again in a session's
-//! job or in none (`run_admission`). Linux only, as the crate is. Each module is `cfg(test)`, so
-//! clippy holds it to the test rules (`clippy.toml`'s test allowances and
-//! `tests_outside_test_module`).
+//! job or in none (`run_admission`), and with the dispatcher's two pipes, all three called from
+//! each place a caller can stand, as MACOS.md section 6's table lists them (`run_callers`). Linux
+//! only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test rules
+//! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #![cfg(target_os = "linux")]
 
@@ -62,6 +63,8 @@ mod notifications;
 mod paths;
 #[cfg(test)]
 mod run_admission;
+#[cfg(test)]
+mod run_callers;
 #[cfg(test)]
 mod run_stop;
 #[cfg(test)]

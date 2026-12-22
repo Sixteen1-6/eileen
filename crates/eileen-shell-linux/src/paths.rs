@@ -33,9 +33,9 @@
 //! - A thread a hung walk holds is left to it, eight at most, and a hung mount keeps one; while
 //!   every thread is held, a call answers `DeadlineExceeded` at its deadline (`walks`' traps).
 
-mod entry;
+pub(crate) mod entry;
 mod handler;
-mod mime;
+pub(crate) mod mime;
 mod mounts;
 mod walk;
 mod walks;

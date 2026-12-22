@@ -33,6 +33,10 @@ tracing.workspace = true
 zbus = { workspace = true, features = ["proxy", "service"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# `WavClip`, which writes the recording the real `eileen run` hears in slice S1's stub
+# conversation and reads the capture of what it says (tests/common/conversation.rs), in
+# `run_stop::e2e` and `linux_session::conversation`.
+eileen-audio.workspace = true
 # The core the shell component's mutes reach in tests/it/core_mute.rs, with the stand-in ports of
 # tests/common/core_ports.rs, and the core of `eileen run` in tests/common/eileen_run.rs.
 eileen-core.workspace = true
@@ -58,7 +62,8 @@ eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 # rustix's process feature gives geteuid, which names that test's folder in /run/user, and
 # kill_process and getppid: the SIGINT the run's tests send, and the test the helper names its
-# owner's pipe for.
+# owner's pipe for; and set_child_subreaper, through which the conversation's tests see a speech
+# process the real run leaves unreaped.
 rustix = { workspace = true, features = ["process"] }
 # ExposeSecret, through which the SecretStore suite reads back the values it stores.
 secrecy.workspace = true
