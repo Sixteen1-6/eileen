@@ -40,6 +40,18 @@ impl SysRoot {
         std::fs::read_to_string(self.path(rel))
     }
 
+    /// The text of `rel` with U+FFFD in place of what is not UTF-8, for the two files of `/proc`
+    /// that hold names users choose, so one such name does not hide the rest of the file: a
+    /// process's `status`, whose name the kernel cuts at 15 bytes, which can fall inside a
+    /// character, and `mountinfo`, whose mount points are any bytes.
+    ///
+    /// A replaced name may be shown, but it is not a path. A UTF-8 path never lies under a mount
+    /// point that is not UTF-8, so its own mount's point is kept as written; the data folder's
+    /// disk is looked up for such a path alone, and never through a mount point holding U+FFFD.
+    pub(crate) fn read_lossy(&self, rel: &str) -> io::Result<String> {
+        std::fs::read(self.path(rel)).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     /// The text of `rel` with surrounding whitespace removed, or `None` when it cannot be read.
     pub(crate) fn read_trimmed(&self, rel: &str) -> Option<String> {
         self.read(rel).ok().map(|text| text.trim().to_owned())

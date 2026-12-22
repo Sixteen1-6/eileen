@@ -226,9 +226,17 @@ fn locate(root: &SysRoot, volume: &Volume) -> Result<Block, String> {
         return Ok(block);
     }
     let not_found = || "the data folder's block device was not found".to_owned();
-    let text = root.read("proc/self/mountinfo").map_err(|_| not_found())?;
+    let at = volume.at.get();
+    // Its own mount point may not be UTF-8 either, and the mount above would answer in its place.
+    if at.to_str().is_none() {
+        return Err(not_found());
+    }
+    let text = root.read_lossy("proc/self/mountinfo").map_err(|_| not_found())?;
     let mounts = parse_mountinfo(&text);
-    let mount = mount_of(&mounts, volume.at.get()).ok_or_else(not_found)?;
+    // A mount point that holds U+FFFD may be another folder's, whose name was replaced.
+    let mount = mount_of(&mounts, at)
+        .filter(|mount| !mount.point.contains(char::REPLACEMENT_CHARACTER))
+        .ok_or_else(not_found)?;
     if mount.source.starts_with("/dev/") {
         find_by_source(root, &mount.source).ok_or_else(not_found)
     } else {

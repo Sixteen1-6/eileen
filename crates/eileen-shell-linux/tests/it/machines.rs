@@ -20,6 +20,9 @@ use crate::tree;
 /// The data folder every fixture measures: under a home folder, as on a real install.
 const DATA: &str = "/home/sam/.local/share/eileen";
 
+/// The degraded entry of a data folder whose mount or disk is not found.
+const DISK_NOT_FOUND: &str = "disk media: the data folder's block device was not found";
+
 fn volume(at: impl Into<PathBuf>, major: u32, minor: u32) -> Volume {
     Volume { at: Personal::new(at.into()), major, minor, free_mb: 200_000, total_mb: 950_000 }
 }
@@ -227,16 +230,19 @@ fn a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known() {
 }
 
 #[test]
-fn a_data_folder_a_replaced_mount_point_would_misplace_has_no_known_disk() {
-    let not_found = ["disk media: the data folder's block device was not found"];
-    let under = OsStr::from_bytes(b"/srv/m\xe9dia/eileen");
-    let facts = facts_beside_a_latin1_mount("amd_latin1_data", under);
-    assert_eq!(facts.disk.media, DiskMedia::Unknown, "on the hard disk, not the root's NVMe");
-    assert_eq!(facts.degraded, not_found, "named");
-    // A folder of the root's whose name does hold U+FFFD, which stands for the byte once replaced.
+fn a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk() {
+    let at = OsStr::from_bytes(b"/srv/m\xe9dia/eileen");
+    let facts = facts_beside_a_latin1_mount("amd_latin1_data", at);
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the root's NVMe disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
+}
+
+#[test]
+fn a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it() {
+    // A folder on the root's disk whose name does hold U+FFFD, which replaces the mount's byte.
     let facts = facts_beside_a_latin1_mount("amd_u_fffd_data", "/srv/m\u{fffd}dia/eileen");
-    assert_eq!(facts.disk.media, DiskMedia::Unknown, "on the root's NVMe, not the hard disk");
-    assert_eq!(facts.degraded, not_found, "named");
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the second hard disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
 }
 
 #[test]
