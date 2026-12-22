@@ -1481,8 +1481,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   keys hold only a MIME type's characters; that it reads as a desktop entry too, with the same
   groups, exactly when its keys are all a desktop entry's; that written again from its groups it
   reads back the same; that a group gives each key once, with its last line's list; that the
-  type gets only IDs a line of it or of an alias of it lists; and that a default written last
-  for the type is what its key then lists, in its order. It found no bug. Its 12 seeds replay
+  type gets the IDs of each line of it or of an alias of it, in the lines' order; and that a
+  default written last for the type, among a comment, blanks and a localized key, is read and is
+  what its key then lists, in its order. It found no bug. Its 12 seeds replay
   (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), and it runs under the
   property tests the other entries have
   (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes`,

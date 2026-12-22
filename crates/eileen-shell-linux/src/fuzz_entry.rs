@@ -438,10 +438,10 @@ fn lineage_holds(
 /// value, it writes, so a malformed line refuses the file. It reads as a desktop entry too, with
 /// the same groups, exactly when each of its keys may be one's; and written again from its groups
 /// it reads back the same. Each group `handler` reads gives each key once, with its last line's
-/// list. The desktop file IDs listed for the type, or for the type it is an alias of, are ones a
-/// line of that type or of an alias of it lists. And a default for the type, written after all
-/// that a file says, leaves the file readable, is what the key then lists, and is listed for the
-/// type in its order.
+/// list. The desktop file IDs listed for the type, or for the type it is an alias of, are those
+/// of each line of that type or of an alias of it, in the lines' order. And a default for the
+/// type, written after all that a file says, among a comment, blanks and a localized key, leaves
+/// the file readable, is what the key then lists, and is listed for the type in its order.
 pub fn linux_mimeapps(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data);
     let mut parts = text.split(MIME_PART);
@@ -449,8 +449,11 @@ pub fn linux_mimeapps(data: &[u8]) -> Result<(), &'static str> {
     let aliases = parts.next().unwrap_or_default();
     let mut database = Database::default();
     database.add(None, Some(aliases), None);
-    let aliases: BTreeSet<(&str, &str)> =
-        aliases.lines().filter_map(|line| line.split_once(' ')).collect();
+    let mut canonical: BTreeMap<&str, &str> = BTreeMap::new();
+    let pairs = aliases.lines().filter_map(|line| line.split_once(' '));
+    for (alias, of) in pairs.filter(|(alias, of)| is_mime_type(alias) && is_mime_type(of)) {
+        canonical.entry(alias).or_insert(of);
+    }
     written_default_holds("", mime, &database)?;
     for text in parts {
         let Some(file) = lists_read(text)? else { continue };
@@ -458,7 +461,7 @@ pub fn linux_mimeapps(data: &[u8]) -> Result<(), &'static str> {
             let lines = group(&file, name);
             group_holds(&file, name, &lines)?;
             for wanted in [mime, database.canonical(mime)] {
-                ids_hold(&lines, &database, wanted, &aliases)?;
+                ids_hold(&lines, &database, wanted, &canonical)?;
             }
         }
         written_default_holds(text, mime, &database)?;
@@ -558,19 +561,19 @@ fn group_holds(
     Ok(())
 }
 
-/// The check of the desktop file IDs `lines` list for the type `mime`: each is one that a line
-/// of the type, or of an alias an `aliases` pair gives it, lists.
+/// The check of the desktop file IDs `lines` list for the type `mime`: those of every line whose
+/// key is the type, or an alias whose first `aliases` line makes it the type, in the lines'
+/// order. `canonical` holds that type of each alias.
 fn ids_hold(
     lines: &[(String, Vec<String>)],
     database: &Database,
     mime: &str,
-    aliases: &BTreeSet<(&str, &str)>,
+    canonical: &BTreeMap<&str, &str>,
 ) -> Result<(), &'static str> {
-    let names = |key: &str| key == mime || aliases.contains(&(key, mime));
-    let listed: BTreeSet<&String> =
-        lines.iter().filter(|(key, _)| names(key)).flat_map(|(_, ids)| ids).collect();
-    if ids(lines, database, mime).iter().any(|id| !listed.contains(id)) {
-        return Err("a type is given an ID that no line of it or of an alias of it lists");
+    let of_type = |key: &str| canonical.get(key).copied().unwrap_or(key) == mime;
+    let listed = lines.iter().filter(|(key, _)| of_type(key)).flat_map(|(_, ids)| ids);
+    if !ids(lines, database, mime).iter().eq(listed) {
+        return Err("a type is given other IDs than its lines and its aliases' list, in order");
     }
     Ok(())
 }
@@ -578,13 +581,19 @@ fn ids_hold(
 /// The checks of a default for `mime` written after all that `text`, a file that reads, says, as
 /// a desktop's settings write one: the file still reads, the key lists what this last line of it
 /// lists, and those IDs are listed in their order for the type, or for the one it is an alias of.
-/// A type that starts with `#` has no line, since its line is a comment.
+/// It is written in the forms the format allows, among a comment, a blank line, blanks around the
+/// header, the key and the value, and a localized key, so a parser that refuses one of those in
+/// every mode, which `lists_read` takes for a malformed file, is found out. A type that starts
+/// with `#` has no line, since its line is a comment.
 fn written_default_holds(text: &str, mime: &str, database: &Database) -> Result<(), &'static str> {
     if !is_mime_type(mime) || mime.starts_with('#') {
         return Ok(());
     }
     let [first, second] = WRITTEN_IDS;
-    let text = format!("{text}\n[{DEFAULTS}]\n{mime}={first};{second};\n");
+    let text = format!(
+        "{text}\n# a comment\n \t\n[{DEFAULTS}] \t\n {mime} \t= {first};{second};\n\
+         {mime}[de]=localized.desktop;\n"
+    );
     let Some(file) = parse_keys(&text, Keys::MimeTypes) else {
         return Err("a default written for a MIME type makes its file malformed");
     };
