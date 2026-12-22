@@ -16,9 +16,10 @@
 //! says what changed, and one change can bring several, or one that leaves both names as they
 //! were. So at each event the thread asks `GET_SERVER_INFO` again, and the reader is told only of
 //! a name that differs from the one it knows. An event heard before an answer has it ask once
-//! more: the answer can be older than the change, since `pipewire-pulse` drops an event while one
-//! like it waits to be sent (`client_prune_subscribe_events` in `client.c`), the reply written in
-//! between or not. Other events, unknown ones and audio are skipped.
+//! more, since the answer can be older than the last change: `pipewire-pulse` sends no event for a
+//! change while the event of an earlier one waits to be sent, even with an answer queued behind it
+//! (`client_prune_subscribe_events` in `client.c`). Other events, unknown ones and audio are
+//! skipped.
 //!
 //! The thread keeps the newest answer alone, in one place it overwrites, so a reader that is slow,
 //! or never comes, holds neither the thread nor more than one pair of names. Nothing is polled:
@@ -45,7 +46,7 @@ use crate::packet::{self, Frame};
 use crate::tagstruct::{Reader, Value};
 
 /// How long the server has to answer the watch's own `GET_SERVER_INFO`, before the watch ends:
-/// BUILD.md section 2.1 rule 2's default for a call to another process.
+/// what BUILD.md section 2.1 rule 2 gives a UIA call by default.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
 /// The thread's name, as logs and dumps show it.
