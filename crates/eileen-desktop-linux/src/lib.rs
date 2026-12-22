@@ -22,9 +22,9 @@
 //! # Invariants
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
-//! - It never reads a password field's text: [`Atspi::text`] and [`Atspi::selection`] refuse the
-//!   `password text` role before any `Text` call, as Windows refuses `IsPassword` (BUILD.md 2.6;
-//!   the tests whose names hold `password`, which count every `Text` call the field receives).
+//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6): role `password text`
+//!   before any `Text` call, and in [`Atspi::text`] one that displays a mask, or nothing, before
+//!   `GetText` (`hidden_text_is_refused`, and the tests whose names hold `password`).
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox tree
 //!   (2.6), nor any app's state (test `toolkit_accessibility_is_read_and_never_written`).
 //! - Every app text is sanitized and bounded, and no error carries it or an error name an app

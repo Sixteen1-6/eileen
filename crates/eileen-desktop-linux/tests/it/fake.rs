@@ -42,13 +42,21 @@ pub(crate) const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
 /// The error for a call its callee refuses to answer.
 pub(crate) const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 /// The error for a method the object does not have.
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+pub(crate) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The error for an object the app does not serve, or no longer does.
 pub(crate) const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
+/// The error for an interface the object does not have.
+pub(crate) const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+/// The error for a method the object has and does not support.
+pub(crate) const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 /// The error for arguments the object cannot use.
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 /// `ATSPI_COORD_TYPE_WINDOW`, the one kind of coordinate a fake box is given in.
 const WINDOW_COORDS: u32 = 1;
+/// `ATSPI_TEXT_GRANULARITY_CHAR`.
+const CHAR: u32 = 0;
+/// `ATSPI_TEXT_GRANULARITY_LINE`.
+const LINE: u32 = 3;
 
 /// A reference as AT-SPI2 sends one: a bus name and a path.
 pub(crate) type Reference = (String, OwnedObjectPath);
@@ -167,8 +175,9 @@ pub(crate) struct Calls {
     pub(crate) index_reads: Arc<AtomicU32>,
     /// The range each `Text.GetText` call asked for.
     pub(crate) text_reads: Arc<Mutex<Vec<(i32, i32)>>>,
-    /// How many calls its `Text` received, of any of its methods: `GetText`, `GetNSelections`
-    /// and `GetSelection`.
+    /// How many times `Text.CharacterCount` was read.
+    pub(crate) count_reads: Arc<AtomicU32>,
+    /// How many calls its `Text` received, of any of its members.
     pub(crate) text_uses: Arc<AtomicU32>,
 }
 
@@ -203,7 +212,8 @@ pub(crate) struct Node {
     pub(crate) slow_listing: Option<Duration>,
     /// `GetRole` never answers.
     pub(crate) silent: bool,
-    /// The text `Text.GetText` answers, whatever range is asked for; `None` serves no `Text`.
+    /// The text it holds, which `Text.GetText` and `GetCharacterAtOffset` answer from; `None`
+    /// serves no `Text`.
     pub(crate) text: Option<String>,
     /// The selected ranges `Text.GetNSelections` and `GetSelection` answer.
     pub(crate) selections: Vec<(i32, i32)>,
@@ -215,6 +225,17 @@ pub(crate) struct Node {
     pub(crate) accessible_id: Option<String>,
     /// `AccessibleId` answers `InvalidArgs`, as a `GDBus` server does for a property it lacks.
     pub(crate) id_invalid_args: bool,
+    /// `GetText` answers its whole text whatever range is asked for, so the bound a test sees is
+    /// the client's own.
+    pub(crate) any_range: bool,
+    /// What it displays for its text, which `GetStringAtOffset` answers from, as GTK's does;
+    /// `None` displays the text itself.
+    pub(crate) shown: Option<String>,
+    /// `GetStringAtOffset` answers this error name.
+    pub(crate) string_error: Option<&'static str>,
+    /// What `CharacterCount` answers, one a read, before the text's own length: `None` fails
+    /// that read.
+    pub(crate) counts: Vec<Option<i32>>,
     /// The calls it receives.
     pub(crate) calls: Calls,
 }
@@ -316,31 +337,83 @@ impl Object {
     }
 }
 
-/// A fake object's `org.a11y.atspi.Text`, which counts every call it receives. It answers its
-/// whole text whatever range is asked for, so the bound a test sees is the client's own.
-struct Text {
-    content: String,
-    selections: Vec<(i32, i32)>,
-    reads: Arc<Mutex<Vec<(i32, i32)>>>,
-    calls: Arc<AtomicU32>,
+/// A fake object's `org.a11y.atspi.Text`, which counts every call it receives. It gives nothing
+/// for a range that ends past its text, as Firefox does.
+struct Text(Node);
+
+impl Text {
+    /// The text it holds, one call counted.
+    fn text(&self) -> &str {
+        self.0.calls.text_uses.fetch_add(1, Ordering::SeqCst);
+        self.0.text.as_deref().unwrap_or_default()
+    }
 }
 
 #[zbus::interface(name = "org.a11y.atspi.Text")]
 impl Text {
+    #[zbus(property)]
+    fn character_count(&self) -> fdo::Result<i32> {
+        let length = i32::try_from(self.text().chars().count()).unwrap();
+        let read = self.0.calls.count_reads.fetch_add(1, Ordering::SeqCst);
+        let count = self.0.counts.get(usize::try_from(read).unwrap());
+        let failed = || fdo::Error::Failed("the app has no count".to_owned());
+        count.copied().unwrap_or(Some(length)).ok_or_else(failed)
+    }
+
     fn get_text(&self, start_offset: i32, end_offset: i32) -> String {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.reads.lock().unwrap().push((start_offset, end_offset));
-        self.content.clone()
+        self.0.calls.text_reads.lock().unwrap().push((start_offset, end_offset));
+        let text = self.text();
+        if self.0.any_range {
+            return text.to_owned();
+        }
+        let start = usize::try_from(start_offset).unwrap();
+        let end = usize::try_from(end_offset).unwrap();
+        if end > text.chars().count() {
+            return String::new();
+        }
+        text.chars().take(end).skip(start).collect()
+    }
+
+    fn get_character_at_offset(&self, offset: i32) -> i32 {
+        let found = self.text().chars().nth(usize::try_from(offset).unwrap());
+        found.map_or(0, |found| i32::try_from(u32::from(found)).unwrap())
+    }
+
+    /// Asked for the character at an offset within its text, or for the first line. The end of a
+    /// paragraph displays nothing, as in GTK's text view.
+    fn get_string_at_offset(
+        &self,
+        offset: i32,
+        granularity: u32,
+    ) -> Result<(String, i32, i32), Failure> {
+        let text = self.text();
+        let shown = self.0.shown.as_deref().unwrap_or(text);
+        if let Some(name) = self.0.string_error {
+            return Err(Failure(name));
+        }
+        let found: String = match (offset, granularity) {
+            (0.., CHAR) if usize::try_from(offset).unwrap() < text.chars().count() => {
+                let found = shown.chars().nth(usize::try_from(offset).unwrap());
+                found
+                    .filter(|found| !['\n', '\r', '\u{2029}'].contains(found))
+                    .into_iter()
+                    .collect()
+            }
+            (0, LINE) => shown.split('\n').take(1).collect(),
+            _ => return Err(Failure(INVALID_ARGS)),
+        };
+        let end = i32::try_from(found.chars().count()).unwrap();
+        Ok((found, offset, offset + end))
     }
 
     fn get_n_selections(&self) -> i32 {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        i32::try_from(self.selections.len()).unwrap()
+        self.0.calls.text_uses.fetch_add(1, Ordering::SeqCst);
+        i32::try_from(self.0.selections.len()).unwrap()
     }
 
     fn get_selection(&self, selection_num: i32) -> Result<(i32, i32), Failure> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let range = usize::try_from(selection_num).ok().and_then(|n| self.selections.get(n));
+        self.0.calls.text_uses.fetch_add(1, Ordering::SeqCst);
+        let range = usize::try_from(selection_num).ok().and_then(|n| self.0.selections.get(n));
         range.copied().ok_or(Failure(INVALID_ARGS))
     }
 }
@@ -357,6 +430,15 @@ impl Component {
     }
 }
 
+/// What a fake app serves from its start, for its connection to take calls from then on. zbus drops
+/// a call that comes before its object server has begun to listen, which takes a round trip to
+/// the bus; a connection built with an object waits for it, and `Connection::object_server` does
+/// not.
+struct Started;
+
+#[zbus::interface(name = "org.eileen.test.Started")]
+impl Started {}
+
 /// A fake app on an accessibility bus: a connection that serves the objects a test adds.
 pub(crate) struct App {
     conn: zbus::Connection,
@@ -365,7 +447,7 @@ pub(crate) struct App {
 impl App {
     /// An app with no objects yet.
     pub(crate) async fn start(bus: &PrivateBus) -> Self {
-        Self { conn: bus.connect().await }
+        Self::at(bus.address()).await
     }
 
     /// An app with no objects yet on the bus at `address`, as a child process reaches the
@@ -373,7 +455,7 @@ impl App {
     pub(crate) async fn at(address: &str) -> Self {
         // zbus 6's builder reports an address it cannot use from `build`.
         let builder = zbus::connection::Builder::address(address);
-        Self { conn: builder.build().await.unwrap() }
+        Self { conn: builder.serve_at("/started", Started).build().await.unwrap() }
     }
 
     /// The unique name of the app's connection.
@@ -412,10 +494,8 @@ impl App {
     pub(crate) async fn add(&self, path: &str, mut node: Node) -> Calls {
         let calls = node.calls.clone();
         let server = self.conn.object_server();
-        if let Some(text) = node.text.clone() {
-            let (reads, text_uses) = (Arc::clone(&calls.text_reads), Arc::clone(&calls.text_uses));
-            let selections = node.selections.clone();
-            let text = Text { content: text, selections, reads, calls: text_uses };
+        if node.text.is_some() {
+            let text = Text(node.clone());
             assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }

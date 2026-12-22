@@ -159,12 +159,15 @@ fn summary(windows: &[WindowInfo]) -> Vec<(i64, &str, u32, bool, Rect)> {
 }
 
 /// A world whose active window's focused text field holds `text` with `selections`, and the
-/// field's calls. The field's `AccessibleId` is empty.
+/// field's calls. The field's `AccessibleId` is empty, and its `GetText` gives its whole text for
+/// any range, so the bound a test sees is the client's own.
 fn focused_text(text: String, selections: Vec<(i32, i32)>) -> (World, Calls) {
     let mut world = World::new();
     let (states, accessible_id) = (words(&[SHOWING, FOCUSED]), Some(String::new()));
     let text = Some(text);
-    let field = Node { role: TEXT, states, text, selections, accessible_id, ..Node::default() };
+    let any_range = true;
+    let field =
+        Node { role: TEXT, states, text, selections, accessible_id, any_range, ..Node::default() };
     let calls = field.calls.clone();
     world.app(|app| {
         let editor = window(FRAME, "Editor", &[ACTIVE], app.references(&["/letter"]));

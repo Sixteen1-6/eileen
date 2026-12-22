@@ -69,8 +69,20 @@ pub(super) trait Accessible {
 /// An object's `org.a11y.atspi.Text`.
 #[zbus::proxy(interface = "org.a11y.atspi.Text")]
 pub(super) trait Text {
+    /// How many characters it holds.
+    #[zbus(property)]
+    fn character_count(&self) -> zbus::Result<i32>;
     /// The text from `start_offset` to `end_offset`, in characters.
     fn get_text(&self, start_offset: i32, end_offset: i32) -> zbus::Result<String>;
+    /// The character at `offset`, as its code point.
+    fn get_character_at_offset(&self, offset: i32) -> zbus::Result<i32>;
+    /// The piece of the text at `offset` that `granularity` names, and where it starts and ends.
+    /// GTK gives it as it displays it, a hidden field's mask in place of its characters.
+    fn get_string_at_offset(
+        &self,
+        offset: i32,
+        granularity: u32,
+    ) -> zbus::Result<(String, i32, i32)>;
     /// How many ranges of the text are selected.
     fn get_n_selections(&self) -> zbus::Result<i32>;
     /// Where selected range `selection_num` starts, and the character after its last.
