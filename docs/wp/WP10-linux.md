@@ -1586,7 +1586,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   6.12 acceptance 3, one Claude job, whose cancel now ends the command it runs, against stand-ins
   and not the real CLI yet. A process whose parent has exited is still missed, as is all of it when
   the CLI exits by itself.
-- `wp10/jobs-by-parents-walk` (feature, a draft until the owner answers the proposed record "On
+- `wp10/jobs-by-parents-walk` (feature; WP10's choices in the proposed record "On
   Linux, a caller's job is the one its proven parents reach, with the core as subreaper"): that
   record's choice 1 (i), and choice 2's call without its place in the run. `Peer::facts` walks up
   the caller's parents in `/proc` (`eileen-supervisor`'s `ipc::linux::lineage`, in the shape of
@@ -1621,10 +1621,37 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   which the parser refuses, so it is never taken for a process with no parent. It changes LINUX.md
   section 5's `Jobs` bullets, points 6, 41 and 44, the Still open bullet on `ipc` and the cgroup
   scope's Planned one, and adds the walk's cost to Measured. It advances BUILD.md 6.12 acceptance 3,
-  one Claude job, in tests only: `eileen run` does not call `adopt_orphans` yet, so it must not
-  merge before that call does, or every caller from outside the run's jobs is refused. Nor before
-  the `Supervised` set and the reaper of what the core adopts (choice 3), since an adopted orphan
-  that exits stays a zombie until the run ends.
+  one Claude job, in tests only: `eileen run`'s call of `adopt_orphans`, without which every caller
+  from outside the run's jobs is refused, and the reaper of what the core adopts are
+  `wp10/run-adopts-orphans`'s (below), and the two merge together.
+- `wp10/run-adopts-orphans` (amendment of WP0's `eileen-supervisor` and one call in WP2's
+  `eileen-runtime`): `eileen run` adopts what its jobs orphan and reaps it, choices 2 and 3 of the
+  same record. `cli/run.rs` calls `ipc::adopt_orphans` once, before the wiring, and a run that
+  cannot adopt does not start. The call now also starts a task, `supervisor.orphans`
+  (`eileen-supervisor`'s `linux::orphans`), which at each `SIGCHLD`, and after 5 s without one,
+  lists the core's children on the blocking pool and reaps each adopted one that has exited, by
+  pidfd, at most one sweep every 20 ms. It never takes a child another part waits for. tokio waits
+  for each of its own by its number, a dropped one's from a queue it reads at `SIGCHLD`, and the
+  guard's thread for the guard's (`supervisor.reap`), so nothing in the core waits for any child at
+  large. The supervisor holds each child it forks in a set (`Supervised`), locked from before the
+  fork until the child is in, and lets go of it once it is reaped; the guard is told by its session,
+  the core's own. `run_callers`' run is now `eileen run`'s own function (`eileen_runtime::cli::run`)
+  around the test's servers, in place of one of the test's own that made the call itself. So row
+  (e), the owner's hello welcomed from outside, rests on the product's call: without it the row read
+  `closed closed 403`. A new row (g), a command's process left by a double fork and `setsid`, is
+  refused by all three servers and then reaped
+  (`eileen-shell-linux::it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents`).
+  The real `eileen` keeps the owner's token to itself (`cli/run/servers.rs`), so no process can be
+  welcome on its owner's pipe yet. `run_stop::e2e` and `linux_session::conversation` hold it instead
+  to the reason its log gives for refusing the test's `Stop` hook, a caller not inside the job and
+  not one whose job cannot be shown, and to having reaped the process each start of its stub leaves
+  behind. Eleven tests of the reaper (`eileen-supervisor::tests::linux::orphans`), one of which runs
+  60 rounds, each of 4 children that leave an orphan and whose status is awaited, 4 that are dropped
+  and 4 whose program is not there. It changes LINUX.md section 5's Supervision and `Jobs` bullets,
+  the Still open bullet on `ipc` and the Planned one on that record. It advances BUILD.md 6.12
+  acceptance 3, one Claude job: the run's servers tell a worker's command from the user's own in the
+  product, the real CLI aside. What the core adopts and still runs when the run stops is not ended
+  (choice 4).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2299,9 +2326,8 @@ Planned, not yet opened:
   job is the one its proven parents reach, with the core as subreaper" (Decisions to record) would
   also end what a finished command left at the run's stop, leaving the scope what a crash leaves,
   the memory limit and the CPU weight.
-- For jobs by proven parents, on the owner's yes to that record: its choice 3, the `Supervised` set
-  (an amendment of WP0's `linux.rs`) and the reaper of what the core adopts, which also ends it at
-  the run's stop. `eileen run`'s call of `ipc::adopt_orphans`, before its first child, is WP2's.
+- For jobs by proven parents, the rest of that record's choice 4: at the run's stop, ending the
+  tree of each child the core adopted, which `wp10/run-adopts-orphans`' reaper leaves running.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
@@ -2534,10 +2560,8 @@ the user's later changes, on 2026-12-13. Still open:
   an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
   for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
   the inotify watch on the folder that LINUX.md section 5 proposes. A caller's job is the one its
-  parents reach since `wp10/jobs-by-parents-walk`, in tests alone: `eileen run` does not adopt its
-  descendants' orphans yet (`ipc::adopt_orphans`, WP2's call at its start), so there every caller
-  from outside its jobs is refused, and nothing reaps what a process that made the call adopts
-  (Planned, above).
+  parents reach since `wp10/jobs-by-parents-walk`, and `eileen run` adopts and reaps what its jobs
+  orphan since `wp10/run-adopts-orphans`; what it adopted runs on after its stop (Planned, above).
 - The twelve Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
   `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
@@ -2996,13 +3020,12 @@ below).
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
-    26.04), `eileen run`'s own call of `ipc::adopt_orphans` and the reaper of what it adopts, on
-    which its endpoints' check of a Claude job's Bash commands rests (`wp10/jobs-by-parents-walk`
-    places them in their job by their parents, which waits for the owner's answer, Decisions to
-    record), since the CLI starts each in a session of its own (point 44; a cancel ends the one
-    that runs since `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet; the
-    hooks themselves
-    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the
+    26.04), a run of the real CLI against the endpoints' check of a Claude job's Bash commands,
+    which the CLI starts in sessions of their own (point 44): `wp10/jobs-by-parents-walk` places
+    them in their job by their parents, `wp10/run-adopts-orphans` has `eileen run` adopt what they
+    orphan, and a cancel ends the one that runs since `wp10/supervisor-tree-kill`, all against
+    stand-ins (the hooks themselves come from the CLI's own process, Measured, and not yet
+    verified), a check of the tray and the
     shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
@@ -3055,7 +3078,12 @@ below).
     `eileen-shell-linux::it::zone`, two tests more) and
     `wp10/jobs-by-parents-walk` (a caller's job by its proven parents, so a worker's command in a
     session of its own is in its worker's job, `eileen-supervisor::tests::jobs::linux`, seven tests,
-    and those two rows of `run_callers`), none of which makes the slice pass.
+    and those two rows of `run_callers`) and
+    `wp10/run-adopts-orphans` (`eileen run` adopts what its jobs orphan, so its servers know a
+    caller from outside from what a job left, and reaps it;
+    `eileen-supervisor::tests::linux::orphans`, eleven tests, `run_callers`' new place, a process a
+    command left, and the real `eileen` in those two conversation tests), none of which makes the
+    slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -5878,7 +5906,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 ### On Linux, a caller's job is the one its proven parents reach, with the core as subreaper
 
 - Date: 2026-12-22
-- Status: proposed (by the assistant, for the owner to accept, change or strike). It answers
+- Status: proposed (by the assistant, for the owner to accept, change or strike). Choices 1, 2,
+  3 and 5 are built as recommended, by `wp10/jobs-by-parents-walk` and `wp10/run-adopts-orphans`:
+  the choice is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
+  once its checks pass; not an owner decision, and open to the owner's word. It answers
   point 44's question to the owner (Findings for other packages), whether S1-L's Claude job
   waits for the cgroup scope. Each of its five choices ends in a recommendation the owner can
   answer yes or no.
@@ -6129,9 +6160,14 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        has 2's walk, `facts` by it, the subreaper call and 5's rows, without the reaper. Where it
        goes further than choice 1's text, the core's own process is outside whatever the setting,
        a parent is opened whosever process it is, and a caller in a PID namespace below the core's
-       that its chain places in no job is unknown, not outside. It merges only after the owner's
-       yes, 3's set and the reaper, and 4's call, without which `eileen run` would refuse every
-       caller from outside its jobs.
+       that its chain places in no job is unknown, not outside. It merges only with 3's set and
+       the reaper, and 4's call, without which `eileen run` would refuse every caller from outside
+       its jobs.
+     - Built on that branch: `wp10/run-adopts-orphans`, with 3's set, 2's reaper and 4's call in one
+       pull request, since none is of use alone. Where it goes further than choice 3's text: the
+       sweep runs on the blocking pool, since it can wait for a fork that is under way; two sweeps
+       are 20 ms apart, so children that exit without end cannot keep it running; the slow tick is
+       5 s; and `adopt_orphans` answers an error outside a runtime, before it sets anything.
 - Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
   first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
   is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
@@ -6149,9 +6185,9 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   the same rule for macOS, so both Unix OSes would give MACOS.md section 6's table the same
   answers. The subreaper that the walk needs also hands the core what a cancel leaves, which is
   why choice 4 can close most of point 44's first consequence before the scope.
-- Consequences: Until the owner answers, the session rule stands on `main`: a worker's Bash
-  commands are outside its job. A cancel ends the one that runs since `wp10/supervisor-tree-kill`
-  (choice 4). On yes, rows (c) and (d) flip, with `wp10/jobs-by-parents-walk`.
+- Consequences: The session rule stands on `main` until `wp10/jobs-by-parents-walk` and
+  `wp10/run-adopts-orphans` merge: a worker's Bash commands are outside its job. A cancel ends the
+  one that runs since `wp10/supervisor-tree-kill` (choice 4). With the two, rows (c) and (d) flip.
   A child the core spawned that is not yet in the registry is unknown for that moment, as on
   macOS (lineage.rs:147-148 there). A member that a leader leaves behind is unknown from the
   leader's exit, where the session rule kept it in the job until the leader was reaped
