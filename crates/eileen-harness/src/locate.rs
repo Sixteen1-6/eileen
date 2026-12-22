@@ -7,10 +7,10 @@
 //! the one the user runs, then npm's global folder under `%APPDATA%` and the native installer's
 //! `~/.local/bin`, and on Unix, last, the folders npm links `claude` into that `PATH` may lack:
 //! those of the prefix the environment names and of nvm's node versions (the `unix` module).
-//! Only the two layouts are accepted (section 2.5): any other `claude` found,
-//! the desktop app's copy or a stray executable earlier on `PATH`, is skipped and named, so the
-//! user learns why it was passed over, and a `PATH` folder under a `.claude` folder is refused
-//! before anything in it is looked at.
+//! Only those two layouts are accepted (section 2.5): any other `claude` found, the desktop
+//! app's copy or a stray executable earlier on `PATH`, is skipped and named, so the user learns
+//! why it was passed over, and a `PATH` folder under a `.claude` folder is refused before
+//! anything in it is looked at.
 //!
 //! The native layout, from the installer's documentation: the binary at
 //! `~/.local/bin/claude.exe` (on Unix `~/.local/bin/claude`, a link), and each downloaded
@@ -191,13 +191,13 @@ const fn native_route(windows: bool) -> &'static str {
 }
 
 /// Finds the real `claude` executable: the first usable one on `PATH`, then in npm's global
-/// folder on Windows, then in the native installer's layout, then on Unix in the folders of
-/// [`unix::npm_dirs`], where one that another user could change is passed over.
+/// folder on Windows, then in the native installer's layout, then on Unix in the folders the
+/// `unix` module gives, where one that another user could change is passed over.
 pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
     let mut searched = Vec::new();
     let mut refused = Vec::new();
     let listed = search_dirs(env);
-    // Read only once the folders before them gave nothing.
+    // Eileen's own additions, looked up only once the folders before them gave nothing.
     let unlisted = iter::once_with(|| unix::npm_dirs(env))
         .flatten()
         .filter(|dir| !listed.contains(dir))
