@@ -5,12 +5,12 @@
 //! forwards the child's stderr and tells when it has exited. A test may have no runtime, block
 //! the one it has, or pause its time, so the daemon's thread runs one that no test sees.
 //!
-//! The daemon leads a session and a process group of its own, not the test's. A program the bus
-//! starts is in that group, so the drop of the bus kills it with the daemon; one that has left the
-//! group dies only where the supervisor's kill of any child reaches so far. A test process that is
-//! killed takes the daemon with it, by the supervisor's parent-death signal, which follows the
-//! supervisor's own fork thread and never the thread that started the bus. It takes no program
-//! the bus started, and nor does nextest, which kills the test's own group.
+//! The daemon leads a session and a process group of its own, not the test's. The drop of the bus
+//! kills a program it started with the daemon, since the supervisor's kill ends what runs below a
+//! child in any session. A test process that is killed takes the daemon with it, by the
+//! supervisor's parent-death signal, which follows the supervisor's own fork thread and never the
+//! thread that started the bus. It takes no program the bus started, and nor does nextest, which
+//! kills the test's own group.
 
 use std::convert::Infallible;
 use std::path::Path;
@@ -263,7 +263,7 @@ mod tests {
                 break (Watched::open(id.parse().unwrap()), TempDir(PathBuf::from(folder)));
             }
         };
-        // The helper alone, not through the supervisor, whose kill may reach what is below it.
+        // The helper alone, not through the supervisor, whose kill ends what is below it too.
         kill_process(pid(helper.id().unwrap()), Signal::KILL).unwrap();
         assert!(daemon.ends(), "the parent-death signal killed the daemon");
     }

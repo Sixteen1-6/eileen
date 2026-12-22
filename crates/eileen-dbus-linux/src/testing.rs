@@ -4,9 +4,9 @@
 //! - [`PrivateBus`] runs a `dbus-daemon` of its own, with a minimal configuration and no service
 //!   activation, so a fake service never meets a real one and the tests need no desktop session.
 //!   One made with [`PrivateBus::start_activating`] starts one program, for the one name the test
-//!   gives. The daemon is a supervised child (the `daemon` module): it is killed, with what it
-//!   started in its process group, and its folder removed when the bus drops, a panicking test
-//!   included, and it dies with a test process that is killed.
+//!   gives. The daemon is a supervised child (the `daemon` module): it is killed, with the
+//!   programs it started, and its folder removed when the bus drops, a panicking test included,
+//!   and it dies with a test process that is killed.
 //! - [`SilentBus`] listens and never answers, as a bus that has hung: a client's connect
 //!   completes, and its handshake then waits for good. Its folder is removed when it drops.
 //! - [`NoHelloBus`] answers a client's handshake and never its `Hello`, as a bus that has hung
@@ -87,9 +87,8 @@ impl PrivateBus {
     /// `command` is the file's `Exec`, a program's absolute path with its arguments, a quoted one
     /// as a shell takes it. The call waits for `service`'s next owner, whoever that is: the
     /// program, or a fake the test serves once the program has told it of the call. A program
-    /// that exits with an error fails the call at once. One that still runs in the daemon's
-    /// process group is killed as the bus drops, but none is killed with a test process that is
-    /// killed, so give a program that ends by itself.
+    /// that exits with an error fails the call at once. One that still runs is killed as
+    /// the bus drops, but not with a test process that is killed, so give one that ends by itself.
     #[must_use]
     pub fn start_activating(service: &str, command: &str) -> Self {
         let dir = TempDir::new();

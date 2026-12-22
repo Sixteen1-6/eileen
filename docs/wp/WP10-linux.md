@@ -1816,8 +1816,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   runtime of its own holds the child, since a test may have no runtime, block its own or pause its
   time; no caller changed. `lint-repo` reports 20 problems, not 22: its two of check 14 are gone.
   The daemon now dies with a test process that is killed, where it ran on before, and it leads a
-  process group of its own: a program the bus started, which outlived the bus, dies with it while
-  it stays in that group, but nextest's kill of a test's group no longer reaches one (in the five
+  process group of its own: a program the bus started, which outlived the bus, dies with it in any
+  session, by #792's kill, but nextest's kill of a test's group no longer reaches one (in the five
   tests that had a bus start one, it ends by itself). The five D-Bus crates' 1244 tests before it
   (`main` at 17307a7c) started 540 daemons, and they take as long as they did; its own seven tests
   start five more. The tests are `eileen-dbus-linux::testing::daemon::tests`. It closes the check 14
