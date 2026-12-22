@@ -16,8 +16,9 @@
 //!   run is refused at its start: the test says so, and skips, except in the lane, where it fails.
 //! - **The shell.** The run has the Linux shell (`eileen-cli`'s `wiring`, #457), on the session
 //!   bus whose address the test gives, and the test expects a connection of the run's process
-//!   there, as `run` does of its helper's. It does not mute the run: the session has neither a tray
-//!   watcher nor a `GlobalShortcuts` portal, which `run_stop::e2e` plays on its own bus.
+//!   there, as `run` does of its helper's. It neither mutes nor unmutes the run: the session has
+//!   neither a tray watcher nor a `GlobalShortcuts` portal, which `run_stop::e2e` plays on its own
+//!   bus.
 
 use std::env::var_os;
 
