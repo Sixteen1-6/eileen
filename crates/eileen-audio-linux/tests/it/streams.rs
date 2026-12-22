@@ -30,7 +30,7 @@ const FIRST: usize = 960;
 
 /// The two capture streams.
 #[derive(Debug, Clone, Copy)]
-enum From {
+enum Capture {
     Microphone,
     Loopback,
 }
@@ -63,10 +63,10 @@ fn kernel_thread_id() -> u64 {
     task.file_name().unwrap().to_str().unwrap().parse().unwrap()
 }
 
-/// Opens the capture stream `from` on `server` within `deadline`.
+/// Opens the capture stream `of` on `server` within `deadline`.
 fn capture(
     server: &FakeAudioServer,
-    from: From,
+    of: Capture,
     deadline: Deadline,
 ) -> (Result<CaptureStream, PlatformError>, Heard) {
     let (buffers, audio) = sync_channel(64);
@@ -78,9 +78,9 @@ fn capture(
     };
     let on_lost = move |heard| losses.send(heard).unwrap();
     let socket = server.socket();
-    let stream = match from {
-        From::Microphone => CaptureStream::microphone_at(socket, deadline, on_audio, on_lost),
-        From::Loopback => CaptureStream::loopback_at(socket, deadline, on_audio, on_lost),
+    let stream = match of {
+        Capture::Microphone => CaptureStream::microphone_at(socket, deadline, on_audio, on_lost),
+        Capture::Loopback => CaptureStream::loopback_at(socket, deadline, on_audio, on_lost),
     };
     (stream, Heard { audio, lost, thread })
 }
@@ -140,8 +140,8 @@ fn commands(sent: &[Sent]) -> Vec<u32> {
 /// name, the largest buffer and the cork, for a stream's creation.
 fn values(sent: &[Sent], command: u32) -> &[Value] {
     let found = sent.iter().find_map(|one| match one {
-        Sent::Packet(of, _, values) if *of == command => Some(values),
-        _ => None,
+        Sent::Packet(of, _, values) => (*of == command).then_some(values),
+        Sent::Audio(_) => None,
     });
     &found.expect("the command was sent")[..6]
 }
@@ -163,7 +163,7 @@ fn corked(map: &[u8], name: Option<&str>) -> [Value; 6] {
 #[test]
 fn the_microphone_records_the_default_source_in_48_khz_mono() {
     let (server, sent) = serving(HEADSET, |client| client.audio(&[0.5, -0.25]));
-    let (stream, heard) = capture(&server, From::Microphone, DEADLINE);
+    let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
     let stream = stream.unwrap();
     stream.start(DEADLINE).unwrap();
     assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5, -0.25]), "its audio");
@@ -186,7 +186,7 @@ fn the_microphone_records_the_default_source_in_48_khz_mono() {
 #[test]
 fn the_loopback_records_the_default_sinks_monitor_by_name() {
     let (server, sent) = serving(HEADSET, |client| client.audio(&[0.125]));
-    let (stream, heard) = capture(&server, From::Loopback, DEADLINE);
+    let (stream, heard) = capture(&server, Capture::Loopback, DEADLINE);
     let stream = stream.unwrap();
     stream.start(DEADLINE).unwrap();
     assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.125]), "its audio");
@@ -227,18 +227,18 @@ fn the_speakers_play_the_fill_on_the_default_sink_in_48_khz_stereo() {
 
 #[test]
 fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
-    for (from, expected) in [
-        (From::Microphone, &[CREATE_RECORD_STREAM, DELETE_RECORD_STREAM][..]),
+    for (of, expected) in [
+        (Capture::Microphone, &[CREATE_RECORD_STREAM, DELETE_RECORD_STREAM][..]),
         (
-            From::Loopback,
+            Capture::Loopback,
             &[GET_SERVER_INFO, GET_SINK_INFO, CREATE_RECORD_STREAM, DELETE_RECORD_STREAM],
         ),
     ] {
         let (server, sent) = serving(HEADSET, nothing);
-        let (stream, heard) = capture(&server, from, DEADLINE);
+        let (stream, heard) = capture(&server, of, DEADLINE);
         drop(stream.unwrap());
-        assert_eq!(commands(&sent_in_all(server, &sent)), expected, "{from:?}: never uncorked");
-        assert_eq!(heard.audio.iter().count(), 0, "{from:?}: and nothing heard");
+        assert_eq!(commands(&sent_in_all(server, &sent)), expected, "{of:?}: never uncorked");
+        assert_eq!(heard.audio.iter().count(), 0, "{of:?}: and nothing heard");
     }
     let (server, sent) = serving(HEADSET, nothing);
     let (stream, heard) = speakers(&server);
@@ -251,27 +251,22 @@ fn an_open_stream_moves_nothing_until_it_starts_and_its_drop_deletes_it() {
 
 #[test]
 fn a_missing_default_is_not_found() {
-    let created = |stream: &'static str| PlatformError::NotFound { what: stream };
-    let loopback = PlatformError::NotFound { what: "default render loopback" };
+    let microphone = "the audio server's CREATE_RECORD_STREAM";
+    let loopback = "default render loopback";
     let cases = [
-        (From::Microphone, Machine { source: None, ..HEADSET }, {
-            created("the audio server's CREATE_RECORD_STREAM")
-        }),
-        (From::Loopback, Machine { sink: None, ..HEADSET }, loopback.clone()),
-        (From::Loopback, Machine { monitored: false, ..HEADSET }, loopback),
+        (Capture::Microphone, Machine { source: None, ..HEADSET }, microphone),
+        (Capture::Loopback, Machine { sink: None, ..HEADSET }, loopback),
+        (Capture::Loopback, Machine { monitored: false, ..HEADSET }, loopback),
     ];
-    for (from, machine, expected) in cases {
+    for (of, machine, what) in cases {
         let (server, _sent) = serving(machine, nothing);
-        let (stream, _heard) = capture(&server, from, DEADLINE);
-        assert_eq!(stream.unwrap_err(), expected, "{from:?} on {machine:?}");
+        let (stream, _heard) = capture(&server, of, DEADLINE);
+        assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "{of:?} on {machine:?}");
     }
     let (server, _sent) = serving(Machine { sink: None, ..HEADSET }, nothing);
     let (stream, _heard) = speakers(&server);
-    assert_eq!(
-        stream.unwrap_err(),
-        created("the audio server's CREATE_PLAYBACK_STREAM"),
-        "the speakers with no sink"
-    );
+    let what = "the audio server's CREATE_PLAYBACK_STREAM";
+    assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "the speakers with no sink");
 }
 
 #[test]
@@ -296,20 +291,20 @@ fn moved_to(name: &str) -> [Value; 3] {
 
 #[test]
 fn each_trouble_is_the_reason_a_host_reports_or_none() {
-    for from in [From::Microphone, From::Loopback] {
+    for of in [Capture::Microphone, Capture::Loopback] {
         let (server, _sent) = serving(HEADSET, |client| {
             client.event(RECORD_STREAM_SUSPENDED, &[Value::Bool(true)]);
             client.event(RECORD_STREAM_SUSPENDED, &[Value::Bool(false)]);
             client.event(RECORD_STREAM_MOVED, &moved_to("alsa_input.usb-webcam"));
             client.event(RECORD_STREAM_KILLED, &[]);
         });
-        let (stream, heard) = capture(&server, from, DEADLINE);
+        let (stream, heard) = capture(&server, of, DEADLINE);
         let stream = stream.unwrap();
         stream.start(DEADLINE).unwrap();
         assert_eq!(
             heard.lost_to_the_end(),
             [Lost::Changed, Lost::Gone],
-            "{from:?}: moved, then killed, and nothing of the suspension before them"
+            "{of:?}: moved, then killed, and nothing of the suspension before them"
         );
         drop(stream);
     }
@@ -333,7 +328,7 @@ fn each_trouble_is_the_reason_a_host_reports_or_none() {
 #[test]
 fn a_server_that_hangs_up_fails_the_stream() {
     let (server, _sent) = serving(HEADSET, Client::hang_up);
-    let (stream, heard) = capture(&server, From::Microphone, DEADLINE);
+    let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
     let stream = stream.unwrap();
     // The hang-up can come before the start's answer is read.
     let _started = stream.start(DEADLINE);
@@ -357,15 +352,15 @@ fn audio_across_a_move(client: &mut Client) {
 fn a_moved_loopback_hands_on_no_more_audio_and_a_moved_microphone_does() {
     // As PulseAudio moves both when the headset is unplugged: to the default source, the next
     // microphone, which for the loopback is not what the speakers play.
-    for (from, expected) in
-        [(From::Loopback, &[vec![0.25]][..]), (From::Microphone, &[vec![0.25], vec![0.75]])]
+    for (of, expected) in
+        [(Capture::Loopback, &[vec![0.25]][..]), (Capture::Microphone, &[vec![0.25], vec![0.75]])]
     {
         let (server, _sent) = serving(HEADSET, audio_across_a_move);
-        let (stream, heard) = capture(&server, from, DEADLINE);
+        let (stream, heard) = capture(&server, of, DEADLINE);
         let stream = stream.unwrap();
         stream.start(DEADLINE).unwrap();
-        assert_eq!(heard.lost_to_the_end(), [Lost::Changed, Lost::Gone], "{from:?}: it moved");
-        assert_eq!(heard.audio.iter().collect::<Vec<_>>(), expected, "{from:?}: its audio");
+        assert_eq!(heard.lost_to_the_end(), [Lost::Changed, Lost::Gone], "{of:?}: it moved");
+        assert_eq!(heard.audio.iter().collect::<Vec<_>>(), expected, "{of:?}: its audio");
         drop(stream);
     }
 }
@@ -384,13 +379,13 @@ fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
             client.audio(&[0.0; 480]);
         });
     });
-    let (stream, heard) = capture(&server, From::Loopback, DEADLINE);
+    let (stream, heard) = capture(&server, Capture::Loopback, DEADLINE);
     let stream = stream.unwrap();
     stream.start(DEADLINE).unwrap();
     assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.0; 480]), "silence, as if all is well");
     drop(stream);
     assert_eq!(heard.lost_to_the_end(), [], "and no word of the new default");
-    let (stream, _heard) = capture(&server, From::Loopback, DEADLINE);
+    let (stream, _heard) = capture(&server, Capture::Loopback, DEADLINE);
     drop(stream.unwrap());
     let sent = sent_in_all(server, &sent);
     let (first, second) = sent.split_at(5);
@@ -428,7 +423,7 @@ fn one_deadline_bounds_all_the_loopback_asks() {
         }
     });
     let started = clock::system().mono().0;
-    let (stream, _heard) = capture(&server, From::Loopback, Deadline::after(shared));
+    let (stream, _heard) = capture(&server, Capture::Loopback, Deadline::after(shared));
     let waited = Duration::from_nanos(clock::system().mono().0 - started);
     let call = "opening a record stream on the audio server";
     assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "its creation");
