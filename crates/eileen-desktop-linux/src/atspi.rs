@@ -264,7 +264,7 @@ impl Atspi {
     ///   `invisible-char` of 0;
     /// - that displays a character just typed (GTK does only when `gtk-entry-password-hint-timeout`
     ///   is set, 0 by default) or what an input method composes, when its first two characters do
-    ///   not tell: it holds one character, or its mask among the first two, or several are composed.
+    ///   not tell: it holds one character, its mask is one of the two, or several are composed.
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,
