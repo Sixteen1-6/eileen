@@ -1476,11 +1476,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   supersedes, that had no counterpart in it: `invalid-utf8`, whose `href` holds a byte that is
   not UTF-8, and `huge-attribute`, one `href` of nearly all its 4096 bytes, the replay's cap. The
   corpus is 15 seeds, and `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays` now
-  fails when the reader refuses a file that is not UTF-8 with anything but its fixed problem, or
-  refuses a tag for its length with a problem that is not on the entry's list. The doc of
-  `eileen-shell-linux`'s `tests/it/main.rs` and the comments of its `Cargo.toml` name the tests
-  of `wp10/run-callers-table` and `wp10/s1-conversation-session`. It advances BUILD.md 6.12
-  acceptance 4 by those two seeds, and the item stays partial.
+  fails when the reader refuses a file that is not UTF-8, or a tag for its length, with a problem
+  that is not on the entry's list. The doc of `eileen-shell-linux`'s `tests/it/main.rs` and the
+  comments of its `Cargo.toml` name the tests of `wp10/run-callers-table` and
+  `wp10/s1-conversation-session`. It advances BUILD.md 6.12 acceptance 4 by those two seeds, and
+  the item stays partial.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
