@@ -8,7 +8,7 @@ use std::process::{Command, ExitCode};
 
 use super::{Library, ONNX_RUNTIME};
 use crate::cli::FetchNativeOptions;
-use crate::machine::NativeArchive;
+use crate::machine::{LINUX_X64, NativeArchive, native_env_in};
 use crate::repo::mem::ScratchGit;
 use crate::sha256;
 
@@ -122,6 +122,23 @@ fn the_library_alone_is_kept_and_named_to_cargo() {
     // Again: nothing is downloaded, and `--print-env` prints the variable alone.
     let (ended, printed) = machine.fetch(None, true);
     assert_eq!((ended, printed), (ExitCode::SUCCESS, format!("ORT_DYLIB_PATH={}\n", env[0].1)));
+}
+
+/// `native_env` hands every cargo run what this gives for the machine's own native folder.
+#[test]
+fn cargo_is_given_the_pinned_library_on_linux_x64() {
+    let scratch = ScratchGit::new("native-env");
+    let Library { archive, file, size, .. } = ONNX_RUNTIME;
+    let marker = format!("{}.verified", archive.file);
+    let library = format!("{}/lib/{file}", archive.folder);
+    scratch.write(&library, "");
+    assert_eq!(native_env_in(scratch.path()), None);
+    scratch.write(&marker, archive.sha256);
+    let path = scratch.path().join(library);
+    // Of the right size, and empty of bytes on the disk.
+    fs::File::options().write(true).open(&path).unwrap().set_len(size).unwrap();
+    let env = vec![("ORT_DYLIB_PATH".to_owned(), path.display().to_string())];
+    assert_eq!(native_env_in(scratch.path()), LINUX_X64.then_some(env));
 }
 
 #[test]

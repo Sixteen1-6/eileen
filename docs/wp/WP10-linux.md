@@ -1581,8 +1581,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   link in an archive decides where a file goes, and names it in `ORT_DYLIB_PATH`, which every
   cargo run through `cargo xtask` then gets. `onnx::library` opens it by a full path alone, once
   in a process, and refuses a path that is not full, a missing file, a file that is no ONNX
-  Runtime and another build, each with an error that says so. Fourteen new tests need no model and
-  no library and run in `logic-linux`, seven of the fetch and seven of the load. Point 28 is
+  Runtime and another build, each with an error that says so. Fifteen new tests need no model and
+  no library and run in `logic-linux`, eight of the fetch and seven of the load. Point 28 is
   settled for these two engines, point 50 is new, and Measured holds what was read once on this
   machine with the real library and models, which is no acceptance result. It advances BUILD.md
   6.12 acceptance 3 by two of the engines its speech process needs; the process loads neither on

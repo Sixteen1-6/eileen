@@ -407,16 +407,18 @@ fn native_root() -> io::Result<PathBuf> {
 /// this OS's archive: where sherpa-onnx and ONNX Runtime are on Windows, and ONNX Runtime alone
 /// on Linux x64; otherwise none.
 pub(crate) fn native_env() -> Vec<(String, String)> {
-    let env = |root: PathBuf| {
-        if cfg!(windows) {
-            env_for(&root, &SHERPA_ONNX)
-        } else if LINUX_X64 {
-            native::ONNX_RUNTIME.env(&root)
-        } else {
-            None
-        }
-    };
-    native_root().ok().and_then(env).unwrap_or_default()
+    native_root().ok().and_then(|root| native_env_in(&root)).unwrap_or_default()
+}
+
+/// [`native_env`]'s variables for what the native folder `root` holds.
+fn native_env_in(root: &Path) -> Option<Vec<(String, String)>> {
+    if cfg!(windows) {
+        env_for(root, &SHERPA_ONNX)
+    } else if LINUX_X64 {
+        native::ONNX_RUNTIME.env(root)
+    } else {
+        None
+    }
 }
 
 /// The variables for `archive` under `root`, when its verified marker and its unpacked `lib`
@@ -506,8 +508,8 @@ pub(crate) fn fetch_native(
         if !options.print_env {
             writeln!(
                 out,
-                "fetch-native: nothing to fetch on this OS; the native libraries are for Windows \
-                 and Linux x64 (BUILD.md section 4.1)"
+                "fetch-native: nothing to fetch here yet; it fetches the archives of Windows and \
+                 Linux x64 so far (BUILD.md section 4.1)"
             )?;
         }
         return Ok(ExitCode::SUCCESS);
