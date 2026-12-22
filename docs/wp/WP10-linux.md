@@ -6824,9 +6824,10 @@ Not yet verified:
   the sources of both servers (Surprises), as a server that has had none gives (Measured), which the
   microphone's open is to answer with `NotFound`.
 - The speakers with no output device on Ubuntu 26.04 (`wp10/audio-linux-host`): that
-  `pipewire-pulse` 1.6.2 names its placeholder `auto_null` too, as its configuration says
-  (Surprises); and that `eileen-audio`'s own device thread opens them on a real server once a device
-  is back, which the stand-in server alone shows.
+  `pipewire-pulse` 1.6.2 names its placeholder `auto_null` too, which its configuration does not
+  say: that loads the same module as 1.0.5's (Surprises), and the name was read only in PipeWire
+  1.6.2's `module-fallback-sink`; and that `eileen-audio`'s own device thread opens them on a real
+  server once a device is back, which the stand-in server alone shows.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
