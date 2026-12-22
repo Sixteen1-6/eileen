@@ -8,7 +8,9 @@ use eileen_contracts::ids::{IncidentId, TurnId};
 use eileen_trace::{Console, ProcessKind, TraceConfig, names};
 use serde_json::json;
 
-use super::{CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, manifest_trigger, summary};
+use super::{
+    CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, data_dirs, manifest_trigger, summary,
+};
 
 const ID: IncidentId = IncidentId::from_parts(1, 1);
 
@@ -114,6 +116,20 @@ fn the_data_folder_follows_section_2_15_on_each_os() {
         })
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn every_folder_a_set_variable_gives_counts_the_one_in_use_first() {
+    let (_, vars, ..) = CASES[0];
+    let all =
+        |key| vars.iter().find(|(name, _)| *name == key).map(|(_, value)| OsString::from(value));
+    // `eileen run` keeps a stub out of each, since another terminal can lack the variable.
+    let known: &[&str] = if cfg!(windows) {
+        &["test", "local/eileen"]
+    } else {
+        &["test", "/data/eileen", "/home/sam/.local/share/eileen"]
+    };
+    assert!(data_dirs(all).eq(known.iter().map(PathBuf::from)));
 }
 
 #[test]

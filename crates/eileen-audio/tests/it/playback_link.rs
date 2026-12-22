@@ -11,14 +11,14 @@
 //! from the next buffer, at 10 ms or 30 ms: sample 480 or 1440 of what the speakers played.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use allocation_counter::AllocationInfo;
 use eileen_audio::fake::{MemoryLimits, StandIns, memory_transport, played};
 use eileen_audio::{
     AudioConfig, AudioError, AudioSink, AudioStream, CaptureSink, Pace, RenderCallback, RenderInfo,
-    SharedSink, SpeechConnection, StreamFormat, WavClip,
+    SharedSink, SpeechConnection, StreamFormat, StreamHealth, WavClip,
 };
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent, RecordPurpose};
 use eileen_contracts::ids::{SpeakId, TraceCtx};
@@ -37,12 +37,12 @@ const RATE: u32 = 48_000;
 const SPEAKERS: StreamFormat = StreamFormat { sample_rate_hz: RATE, channels: 1 };
 
 /// Samples in one of the speakers' 10 ms buffers.
-const BUFFER: usize = 480;
+pub(crate) const BUFFER: usize = 480;
 
 /// The samples a duck's gain moves over: the first millisecond of the next callback.
 const RAMP: usize = 48;
 
-fn speak(n: u128) -> SpeakId {
+pub(crate) fn speak(n: u128) -> SpeakId {
     SpeakId::from_parts(1_700_000_000_000, n)
 }
 
@@ -70,7 +70,7 @@ fn pcm_frame(speak: SpeakId, clause: u16, samples: &[i16]) -> Vec<u8> {
 
 /// `len` synthesized samples of a tone that starts at sample `from`.
 #[expect(clippy::cast_possible_truncation, reason = "a test tone within i16")]
-fn tone(from: usize, len: usize) -> Vec<i16> {
+pub(crate) fn tone(from: usize, len: usize) -> Vec<i16> {
     (from..from + len)
         .map(|n| (f64::from(u32::try_from(n).unwrap()) * 0.13).sin() * 12_000.0)
         .map(|sample| sample as i16)
@@ -78,17 +78,17 @@ fn tone(from: usize, len: usize) -> Vec<i16> {
 }
 
 /// What the speakers play for these synthesized samples, as one utterance without a break.
-fn heard(samples: &[i16]) -> Vec<f32> {
+pub(crate) fn heard(samples: &[i16]) -> Vec<f32> {
     played(RATE, samples).unwrap()
 }
 
 /// The bit patterns of samples, so tests compare them exactly.
-fn bits(samples: &[f32]) -> Vec<u32> {
+pub(crate) fn bits(samples: &[f32]) -> Vec<u32> {
     samples.iter().copied().map(f32::to_bits).collect()
 }
 
 /// The playback events among `inputs`, in order.
-fn playback(inputs: &[Input]) -> Vec<PlaybackEvent> {
+pub(crate) fn playback(inputs: &[Input]) -> Vec<PlaybackEvent> {
     inputs
         .iter()
         .filter_map(|input| if let Input::Playback(event) = input { Some(*event) } else { None })
@@ -112,12 +112,24 @@ struct Measured {
     allocating: AtomicU64,
 }
 
+/// The speakers' device, as a test loses it, gives it back or changes it.
+#[derive(Default)]
+pub(crate) struct PlayedOn {
+    /// Lost: no callback runs, and the stream's health says it is stalled.
+    pub(crate) lost: AtomicBool,
+    /// Devices the stream has run on.
+    pub(crate) devices: AtomicU32,
+    /// Times the component asked after the stream's health.
+    pub(crate) asked: AtomicU64,
+}
+
 /// The speakers: a `CaptureSink` that writes what Eileen plays to a WAV file, with each render
 /// callback the component gives it run inside `allocation_counter::measure`, on the sink's task.
-struct Speakers {
+pub(crate) struct Speakers {
     format: StreamFormat,
     sink: Option<CaptureSink>,
     measured: Arc<Measured>,
+    device: Arc<PlayedOn>,
 }
 
 impl AudioSink for Speakers {
@@ -127,14 +139,40 @@ impl AudioSink for Speakers {
 
     fn start(&mut self, mut fill: RenderCallback) -> Result<Box<dyn AudioStream>, AudioError> {
         let measured = Arc::clone(&self.measured);
+        let device = Arc::clone(&self.device);
         let measuring = move |out: &mut [f32], info: RenderInfo| {
+            if device.lost.load(Ordering::Relaxed) {
+                out.fill(0.0);
+                return;
+            }
             let counted = allocation_counter::measure(|| fill(out, info));
             measured.callbacks.fetch_add(1, Ordering::Relaxed);
             if counted != AllocationInfo::default() {
                 measured.allocating.fetch_add(1, Ordering::Relaxed);
             }
         };
-        self.sink.as_mut().unwrap().start(Box::new(measuring))
+        let stream = self.sink.as_mut().unwrap().start(Box::new(measuring))?;
+        Ok(Box::new(DeviceStream { stream, device: Arc::clone(&self.device) }))
+    }
+}
+
+/// The speakers' stream, with the health the test gives its device.
+struct DeviceStream {
+    stream: Box<dyn AudioStream>,
+    device: Arc<PlayedOn>,
+}
+
+impl AudioStream for DeviceStream {
+    fn stop(self: Box<Self>) {
+        self.stream.stop();
+    }
+
+    fn health(&mut self) -> StreamHealth {
+        self.device.asked.fetch_add(1, Ordering::Relaxed);
+        StreamHealth {
+            stalled: self.device.lost.load(Ordering::Relaxed),
+            devices: self.device.devices.load(Ordering::Relaxed),
+        }
     }
 }
 
@@ -163,16 +201,17 @@ impl Drop for Scratch {
 }
 
 /// The audio component playing on the speakers, with the test's side of its transport.
-struct Rig {
+pub(crate) struct Rig {
     running: Running,
     stand_ins: StandIns,
     speakers: Arc<Mutex<Speakers>>,
     measured: Arc<Measured>,
+    pub(crate) device: Arc<PlayedOn>,
     scratch: Scratch,
 }
 
 impl Rig {
-    fn start(test: &str) -> Self {
+    pub(crate) fn start(test: &str) -> Self {
         Self::start_with(test, SPEAKERS, MemoryLimits::default())
     }
 
@@ -181,7 +220,9 @@ impl Rig {
         let scratch = Scratch::new(test);
         let sink = CaptureSink::create(&scratch.played(), format, Pace::RealTime).unwrap();
         let measured = Arc::new(Measured::default());
-        let speakers = Speakers { format, sink: Some(sink), measured: Arc::clone(&measured) };
+        let device = Arc::new(PlayedOn::default());
+        let (sink, counts) = (Some(sink), Arc::clone(&measured));
+        let speakers = Speakers { format, sink, measured: counts, device: Arc::clone(&device) };
         let speakers = Arc::new(Mutex::new(speakers));
         let (transport, stand_ins) = memory_transport(limits);
         let playback: SharedSink = Arc::<Mutex<Speakers>>::clone(&speakers);
@@ -191,11 +232,11 @@ impl Rig {
             ..AudioConfig::default()
         };
         let running = Running::start(&config, 1_024);
-        Self { running, stand_ins, speakers, measured, scratch }
+        Self { running, stand_ins, speakers, measured, device, scratch }
     }
 
     /// Connects a stand-in, as a speech process that has loaded its models.
-    fn connect(&mut self) -> StandIn {
+    pub(crate) fn connect(&mut self) -> StandIn {
         StandIn {
             connection: self.stand_ins.connect().unwrap(),
             frames: FrameReader::for_speech(),
@@ -204,7 +245,7 @@ impl Rig {
     }
 
     /// Sends a playback command, as the core does, and gives the component a millisecond.
-    async fn audio(&self, cmd: AudioCmd) {
+    pub(crate) async fn audio(&self, cmd: AudioCmd) {
         self.running.effect(Effect::Audio(cmd)).await;
     }
 
@@ -212,14 +253,14 @@ impl Rig {
         self.running.effect(Effect::Speech(cmd)).await;
     }
 
-    fn inputs(&mut self) -> Vec<Input> {
+    pub(crate) fn inputs(&mut self) -> Vec<Input> {
         self.running.inputs()
     }
 
     /// Stops the component, then the speakers, and returns every sample they played. Checks that
     /// the speakers ran the component's render callback and that no run of it allocated or freed
     /// anything.
-    async fn finish(self) -> Vec<f32> {
+    pub(crate) async fn finish(self) -> Vec<f32> {
         self.running.stop().await;
         let sink = self.speakers.lock().unwrap().sink.take().unwrap();
         sink.finish().unwrap();
@@ -232,7 +273,7 @@ impl Rig {
 }
 
 /// The scripted speech process: it reads the core's commands and sends PCM and events.
-struct StandIn {
+pub(crate) struct StandIn {
     connection: SpeechConnection,
     frames: FrameReader,
     /// Bytes read and not yet taken as frames.
@@ -281,7 +322,7 @@ impl StandIn {
     }
 
     /// One PCM frame of a clause at 24 kHz.
-    async fn pcm(&mut self, speak: SpeakId, clause: u16, samples: &[i16]) {
+    pub(crate) async fn pcm(&mut self, speak: SpeakId, clause: u16, samples: &[i16]) {
         self.write(&pcm_frame(speak, clause, samples)).await;
     }
 

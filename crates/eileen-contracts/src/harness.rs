@@ -514,7 +514,7 @@ pub enum EnvPolicy {
 /// A build slot a build-heavy coding job holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct BuildSlotTicket {
-    /// The slot, 0 or 1.
+    /// The slot, 0 to 3.
     pub slot: u8,
     /// The memory-scaled `CARGO_BUILD_JOBS`.
     pub cargo_jobs: u8,
