@@ -77,17 +77,9 @@ fn a_field_found_as_the_search_runs_out_is_still_asked() {
 
 #[test]
 fn a_field_is_asked_before_its_box_is_read() {
-    // The box takes 600 ms, past half of the second the whole call has.
     let (text, extents) = (Some("Dear Ada".to_owned()), Some((0, 0, 10, 10)));
-    let slow_extents = Duration::from_millis(600);
-    let (mut world, _calls) =
-        focused(Node { role: TEXT, text, extents, slow_extents, ..Node::default() });
-    let element =
-        world.desktop(settings()).focused_element(Deadline::after(Duration::from_secs(1)));
-    let element = element.expect("within the deadline").expect("the focused field");
-    assert_eq!(
-        (element.is_password, element.rect.w),
-        (false, 10),
-        "a box that is slow to come does not use up the time to ask the field"
-    );
+    let (mut world, calls) = focused(Node { role: TEXT, text, extents, ..Node::default() });
+    let element = world.desktop(settings()).focused_element(Deadline::UIA).unwrap().unwrap();
+    assert_eq!((element.is_password, element.rect.w), (false, 10), "a plain field, with its box");
+    assert_eq!(count(&calls.text_uses_by_box), 3, "a slow box cannot use up the time to ask it");
 }

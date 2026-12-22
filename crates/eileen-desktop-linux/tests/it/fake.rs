@@ -179,6 +179,8 @@ pub(crate) struct Calls {
     pub(crate) count_reads: Arc<AtomicU32>,
     /// How many calls its `Text` received, of any of its members.
     pub(crate) text_uses: Arc<AtomicU32>,
+    /// How many of those calls had come by the last `Component.GetExtents` call.
+    pub(crate) text_uses_by_box: Arc<AtomicU32>,
 }
 
 /// What a fake object answers. The default has no name, role 0, no states and no children.
@@ -220,8 +222,6 @@ pub(crate) struct Node {
     /// The box `Component.GetExtents` answers in window coordinates, `(x, y, width, height)`;
     /// `None` serves no `Component`.
     pub(crate) extents: Option<(i32, i32, i32, i32)>,
-    /// How long `GetExtents` waits before it answers, on tokio's clock.
-    pub(crate) slow_extents: Duration,
     /// `AccessibleId`; `None` answers `UnknownProperty`, as an app that predates it does through
     /// libdbus, as atk-bridge does.
     pub(crate) accessible_id: Option<String>,
@@ -430,13 +430,13 @@ impl Text {
 /// argument, as at-spi2-core's `GetExtents` answers it.
 struct Component {
     extents: (i32, i32, i32, i32),
-    wait: Duration,
+    calls: Calls,
 }
 
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Component {
-    async fn get_extents(&self, coord_type: u32) -> Result<((i32, i32, i32, i32),), Failure> {
-        tokio::time::sleep(self.wait).await;
+    fn get_extents(&self, coord_type: u32) -> Result<((i32, i32, i32, i32),), Failure> {
+        self.calls.text_uses_by_box.store(count(&self.calls.text_uses), Ordering::SeqCst);
         if coord_type == WINDOW_COORDS { Ok((self.extents,)) } else { Err(Failure(INVALID_ARGS)) }
     }
 }
@@ -511,7 +511,7 @@ impl App {
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }
         if let Some(extents) = node.extents {
-            let component = Component { extents, wait: node.slow_extents };
+            let component = Component { extents, calls: calls.clone() };
             assert!(server.at(path, component).await.unwrap().is_none(), "Component at {path}");
             node.interfaces.push("org.a11y.atspi.Component".to_owned());
         }
