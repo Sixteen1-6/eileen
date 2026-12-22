@@ -1,7 +1,7 @@
 //! The features against `transformers`' Whisper extractor, run with Smart Turn's arguments by
 //! `tools/mel_reference.py` on the same synthetic clips.
 
-use super::{FRAMES, LogMel, MELS};
+use super::{FRAMES, LogMel, MELS, MelBank, hann};
 
 const REFERENCE: &str = include_str!("../../tests/fixtures/smart-turn-mel.txt");
 
@@ -12,7 +12,7 @@ const TOLERANCE: f64 = 1e-5;
 
 /// The clip `tools/mel_reference.py` makes: a 400 Hz triangle, a 667 Hz square in odd half
 /// seconds and noise, under a gain that changes every half second and is 0 in two of eight.
-fn clip(length: usize, seed: u32) -> Vec<i16> {
+pub(crate) fn clip(length: usize, seed: u32) -> Vec<i16> {
     const GAINS: [i32; 8] = [0, 1, 3, 2, 4, 1, 0, 2];
     let mut state = seed;
     (0..length)
@@ -54,10 +54,15 @@ fn reference(length: usize, seed: u32) -> Reference {
     Reference { rows: numbers("rows "), frames: numbers("frames "), every: numbers("every ") }
 }
 
-/// The largest difference between two lists of the same length.
-fn largest_difference(ours: &[f64], theirs: &[f64]) -> f64 {
+/// The largest difference between two lists of the same length, NaN if any of them is.
+pub(crate) fn largest_difference(ours: &[f64], theirs: &[f64]) -> f64 {
     assert_eq!(ours.len(), theirs.len());
-    ours.iter().zip(theirs).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+    ours.iter().zip(theirs).map(|(a, b)| (a - b).abs()).max_by(f64::total_cmp).unwrap()
+}
+
+#[test]
+fn a_value_that_is_not_a_number_is_the_largest_difference() {
+    assert!(largest_difference(&[0.0, f64::NAN, 1.0], &[0.0; 3]).is_nan());
 }
 
 fn check_against_reference(length: usize, seed: u32) {
@@ -110,12 +115,25 @@ fn silence_and_no_audio_give_the_floor_everywhere() {
     }
 }
 
+/// Every one of a bank's `mels` filters covers at least one of its `bins`, and none runs past them.
+pub(crate) fn check_filters(bank: &MelBank, mels: usize, bins: usize) {
+    assert_eq!(bank.filters.len(), mels);
+    for filter in &*bank.filters {
+        assert!(!filter.weights.is_empty());
+        assert!(filter.first + filter.weights.len() <= bins);
+    }
+}
+
 #[test]
 fn every_filter_covers_at_least_one_bin_and_none_runs_past_the_spectrum() {
-    let mel = LogMel::new();
-    assert_eq!(mel.filters.len(), MELS);
-    for filter in &*mel.filters {
-        assert!(!filter.weights.is_empty());
-        assert!(filter.first + filter.weights.len() <= 201);
-    }
+    check_filters(&LogMel::new().bank, MELS, 201);
+}
+
+#[test]
+fn what_the_fft_left_in_its_buffer_does_not_reach_the_next_frame() {
+    let bank = MelBank::new(512, hann(400, 399), 128);
+    let mut scratch = bank.scratch();
+    scratch.input.fill(1.0);
+    let energies = bank.energies(std::iter::repeat(0.0), &mut scratch).unwrap();
+    assert!(energies.max_by(f64::total_cmp).unwrap() <= 0.0);
 }

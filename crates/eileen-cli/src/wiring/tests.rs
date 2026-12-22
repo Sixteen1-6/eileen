@@ -100,7 +100,7 @@ fn the_servers_probe_reads_a_final_path_on_linux() {
     };
     let etc = data.0.join("etc");
 
-    let parts = server_parts(&root, &platform);
+    let (parts, _doing) = server_parts(&root, &platform);
     let answer = parts.probe.final_path(etc.to_str().unwrap(), AT_START);
 
     let expected = fs::canonicalize(&etc).unwrap();

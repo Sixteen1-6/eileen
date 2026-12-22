@@ -6,24 +6,32 @@
 //!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
 //!   their crates' own.
 //! - **Platform.** On Linux, [`platform`] starts `eileen-shell-linux`'s `LinuxPlatform` before
-//!   anything else, so the shell component and the servers' path probe share the process's one
-//!   D-Bus bridge; on any other OS it holds nothing.
+//!   anything is made, so the shell component and the servers' path probe share the process's
+//!   one D-Bus bridge; on any other OS it holds nothing.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
-//!   probe, no session origins yet, and the machine's owner pipe. They are made first, since
-//!   the harness registers its sessions in their registry.
-//! - **Harness.** [`harness::component`]: its configuration from this machine and the
-//!   registry as its [`endpoints::Endpoints`], with no brain until the brain's models are
-//!   resolved at start.
-//! - **Local time.** The PC's offsets from UTC for this year and the next come from the shell
-//!   crate's zone reader, `eileen-shell-win`'s on Windows and `eileen-shell-linux`'s
-//!   (`/etc/localtime`) on Linux; when it cannot read them, the core speaks UTC and a
-//!   `local_time.unread` warning says so. On any other OS the core speaks UTC.
+//!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
+//!   They are made first, since the harness registers its sessions in their registry.
+//! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
+//!   the stubs a run's flags put in place of the sound card, the speech models and the claude
+//!   CLI. Their files are made last, by [`Routes::make`].
+//! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
+//!   for the audio component, or neither where the OS has no pipes for Eileen.
+//! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
+//!   `routing` (the brain's slots and the model names), and the registry as its
+//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
+//!   read one `routing`.
+//! - **Local time.** On Windows, macOS and Linux the offsets from UTC for this year and the next
+//!   come from the zone reader of `eileen-shell-win`, `eileen-shell-mac` or `eileen-shell-linux`
+//!   (`/etc/localtime`); when it cannot read them the core speaks UTC and a `local_time.unread`
+//!   warning says so. On any other OS the core speaks UTC.
 
 use std::path::Path;
 
 use eileen_audio::AudioConfig;
+use eileen_contracts::config::RoutingConfig;
 use eileen_core::{CoreConfig, CorePorts, LocalTime};
+use eileen_harness::Doing;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
@@ -32,33 +40,56 @@ use eileen_runtime::sessions::Sessions;
 
 pub mod endpoints;
 pub mod harness;
+pub mod routes;
 mod servers;
+pub mod speech;
 
+use routes::stub::Stub;
+use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
+use speech::Speech;
 
-/// Everything a run with these arguments runs: the [`platform`], the runtime's servers, then
-/// the core of [`core()`] with the models of [`models`] over the servers' session registry, all
-/// made and none started.
+/// Everything a run with these arguments runs: its test routes, the [`platform`], the runtime's
+/// servers and the speech process's pipe, then the core of [`core()`] with the models of [`models`] over the
+/// servers' session registry and the core's `routing`, all made and none started.
 ///
 /// # Errors
 ///
-/// A part that could not be made, named: Linux's D-Bus bridge, a server's port or pipe, Eileen's
-/// own executable, or the OS's random generator.
+/// A part that could not be made, named: a test route, Linux's D-Bus bridge, a server's port or
+/// pipe, the speech pipe, Eileen's own executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
+    let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let platform = platform(root.data_dir)?;
-    let made = servers(root, server_parts(root, &platform))?;
-    let mut wired = core(&platform, models(args, root, made.sessions));
+    let (parts, doing) = server_parts(root, &platform);
+    let made = servers(root, parts)?;
+    let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
+    // Last of all that can fail here: a run refused for a port or a pipe makes no file, and
+    // changes none that the Eileen holding the owner's pipe reads.
+    routes.make()?;
+    let Routes { sound, stub, .. } = routes;
+    let config = core_config();
+    let models = models(args, root, made.sessions, &config.config.routing, &doing, stub);
+    let mut wired = core(&platform, config, models, speech, sound);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
-/// `--replay-models`, otherwise the harness over `sessions`.
+/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// records in `doing` what each session is on and starts `stub` in place of `claude` when there
+/// is one.
 #[must_use]
-pub fn models(args: &RunArgs, root: &Root<'_>, sessions: Sessions) -> Box<dyn Component> {
+pub fn models(
+    args: &RunArgs,
+    root: &Root<'_>,
+    sessions: Sessions,
+    routing: &RoutingConfig,
+    doing: &Doing,
+    stub: Option<Stub>,
+) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions),
+        None => harness::component(root, sessions, routing, doing, stub),
     }
 }
 
@@ -97,12 +128,24 @@ pub const fn platform(_data_dir: &Path) -> Result<Platform, CliError> {
     Ok(Platform)
 }
 
-/// The core's configuration and ports and the components of [`components`] around `models` on
-/// `platform`, which need no part of the machine but the zone reader.
+/// The core's configuration: the defaults until settings load, in the PC's time zone, which
+/// needs no part of the machine but the zone reader.
 #[must_use]
-pub fn core(platform: &Platform, models: Box<dyn Component>) -> Wired {
-    let config = CoreConfig { local_time: local_time(), ..CoreConfig::default() };
-    Wired { config, ports: ports(), components: components(platform, models) }
+pub fn core_config() -> CoreConfig {
+    CoreConfig { local_time: local_time(), ..CoreConfig::default() }
+}
+
+/// The core with `config`, its ports and the components of [`components`] around `models`,
+/// `speech` and `sound`, the shell on `platform`.
+#[must_use]
+pub fn core(
+    platform: &Platform,
+    config: CoreConfig,
+    models: Box<dyn Component>,
+    speech: Speech,
+    sound: Sound,
+) -> Wired {
+    Wired { config, ports: ports(), components: components(platform, models, speech, sound) }
 }
 
 /// The core's pure parts.
@@ -116,14 +159,20 @@ pub fn ports() -> CorePorts {
     }
 }
 
-/// The components of every run, `models` first, the shell on `platform`.
+/// The components of every run, `models` first, with the audio component over `speech`'s
+/// connections and the two ends of `sound`, and the shell on `platform`.
 #[must_use]
-pub fn components(platform: &Platform, models: Box<dyn Component>) -> Vec<Box<dyn Component>> {
-    let mut components = vec![
-        models,
-        eileen_audio::component(&AudioConfig::default()),
-        eileen_learn::component(&LearnConfig),
-    ];
+pub fn components(
+    platform: &Platform,
+    models: Box<dyn Component>,
+    speech: Speech,
+    sound: Sound,
+) -> Vec<Box<dyn Component>> {
+    let Sound { capture, playback } = sound;
+    let audio = AudioConfig { speech: speech.transport, capture, playback };
+    let mut components =
+        vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
+    components.extend(speech.sidecars);
     components.extend(platform_components(platform));
     components
 }
@@ -152,21 +201,25 @@ fn platform_components(platform: &Platform) -> Vec<Box<dyn Component>> {
     vec![eileen_shell_linux::component(&config)]
 }
 
-/// None: section 3.1 gives `eileen-cli` no shell crate for this OS.
+/// None: no shell component runs on any other OS yet.
 #[cfg(not(any(windows, target_os = "linux")))]
 const fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     Vec::new()
 }
 
-/// The PC's offsets from UTC from the start of this year to the end of the next, read from the
-/// system's time zone.
-#[cfg(windows)]
+/// The local offsets from UTC from the start of this year to the end of the next, as the OS's
+/// zone reader gives them.
+#[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn local_time() -> LocalTime {
     use eileen_core::LocalOffset;
+    #[cfg(target_os = "macos")]
+    use eileen_shell_mac::zone;
+    #[cfg(windows)]
+    use eileen_shell_win::zone;
     use eileen_stdx::clock::Clock as _;
 
     let year = eileen_stdx::clock::system().wall().date().y;
-    match eileen_shell_win::zone::local_offsets(year) {
+    match zone::local_offsets(year) {
         Ok(zone) => LocalTime {
             initial_offset_min: zone.initial_min,
             changes: zone
@@ -198,8 +251,9 @@ fn local_time_under(root: &eileen_shell_linux::SysRoot, year: u16) -> LocalTime 
     local_time_of(eileen_shell_linux::zone::local_offsets_under(root, year))
 }
 
-/// What Linux's zone reader read, as the core takes it and as the Windows form converts
-/// Windows' reader: the same offsets, or UTC and a `local_time.unread` warning when it read none.
+/// What Linux's zone reader read, as the core takes it and as the Windows and macOS form
+/// converts their readers': the same offsets, or UTC and a `local_time.unread` warning when it
+/// read none.
 #[cfg(target_os = "linux")]
 fn local_time_of(
     read: Result<eileen_shell_linux::zone::ZoneOffsets, eileen_shell_linux::zone::ZoneError>,
@@ -222,8 +276,8 @@ fn local_time_of(
     }
 }
 
-/// UTC: section 3.1 gives `eileen-cli` no zone reader for this OS.
-#[cfg(not(any(windows, target_os = "linux")))]
+/// UTC: no zone reader is wired for this OS.
+#[cfg(not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 fn local_time() -> LocalTime {
     LocalTime::default()
 }

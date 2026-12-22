@@ -659,9 +659,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the last two on worker threads as the runtime runs, each with the registry's `open` and
   `close` calls checked. Left for later: the core's own use of these commands (it sends `Turn`
   and `Interrupt` to the primary, and `Start` after a crash once `wp1/brain-recovery` merges);
-  a core recycle must stop stamping turns with the instance it recycles; the core does not yet
-  write `[addressee: unsure]`, which the prompt names (it shows the part of a reply after
-  `---hud---` since `wp1/hud-part`); and `eileen-cli` building `BrainSetup` from `routing` with
+  a core recycle must stop stamping turns with the instance it recycles (the core shows the part of
+  a reply after `---hud---` since `wp1/hud-part`, and writes the `[addressee: unsure]` the prompt
+  names since `wp1/brain-ignore`); and `eileen-cli` building `BrainSetup` from `routing` with
   `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
   and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
   a queued interrupt with no turn running could be dropped instead.
@@ -731,9 +731,59 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Claude driver starts each session's process with it,
   so the run's hook server and dispatcher, which check a caller against the registry, take the
   session's calls and its shim's as the session's own; the entry goes when the process does.
-  `None` (the default) enters nothing, as for the stub drivers and the model probes, which
-  serve no session. The runtime passes the run's registry in `wp2/run-brain`. Test:
+  `None` (the default) enters nothing, as for the stub drivers; the model probes, which serve no
+  session, enter with no key. The runtime passes the run's registry in `wp2/run-brain`. Test:
   `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`.
+- `wp3/session-doing` (feature, a part of W1 order item 13): the harness records what each
+  session is doing, so the dispatcher can give each tool call its origin. `HarnessConfig` gains
+  `doing`, a `Doing`, whose clones are one record and whose `origin(session)` answers with the
+  brain's turn and its authority or the worker's job. `BrainCmd::Turn`'s authority, which the
+  component dropped, now reaches the brain's task. The record changes just before each line is
+  written (a turn, an interrupt, a bind), and on the `TurnDone` the task reads, a cancel, a stop
+  and the task's end. From an interrupt on a brain has no origin until every turn sent before it
+  has ended, so a call left from an interrupted ambient turn is refused, not taken for the
+  addressed turn sent after it. A worker keeps its job through an interrupt.
+  Prior art read: OpenAI Codex (`openai/codex` at `f3db1713`): `codex-rs/core/src/mcp_tool_call.rs`
+  (`build_mcp_tool_call_request_meta`) puts the call's id and the turn's own metadata
+  (`turn_metadata.rs`) in each MCP request's `_meta`, which it can because its loop makes the
+  call. Taken: the turn is fixed by whoever ran it, never asked of the server's side. Better
+  here: the Claude CLI makes Eileen's calls and says nothing of the turn, so the harness, which
+  wrote the turn, keeps the record in Eileen's own process, and nothing on the pipe can claim a
+  turn. Known limit: a call an interrupted turn sent just before its `result` can still be read
+  from the pipe after that `result`, and is then taken for the next turn's. The CLI closes that
+  gap itself: its `tools/call` carries `_meta["claudecode/toolUseId"]` (recorded in
+  `docs/research/fixtures/wp3-approval/mcp-approve.json`), the id of the `tool_use` block the
+  harness read in one turn. `wp3/late-calls` checks it. Tests: `doing::tests`,
+  `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
+  and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
+- `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
+  poll sees its commands close, stops its process and used to report an `Exited`, which the core
+  would read as a crash. Now it tells the core nothing once its slot has gone with no stop
+  ordered. CI's `windows-test` found it on #674, as an input after the last one read in
+  `it::component_brain::a_brain_that_dies_mid_answer_exits_once_and_waits_for_the_core_to_restart_it`.
+  Test: `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`.
+- `wp3/late-calls` (feature, a part of W1 order item 13, after `amend/call-tool-use-id`): closes
+  the gap `wp3/session-doing` left. The brain's driver gives `Doing` the id of each `tool_use`
+  block as it reads it, with the turn it is reading; the shim's bridge passes on the id the CLI
+  put on the `tools/call` (`CallMeta::tool_use_id`), and `Origins::origin` takes it. A call
+  whose id belongs to an ended turn has no origin, so "no, leave it" said over
+  `jobs_control cancel` no longer cancels the job in the new turn's name, as far as the two
+  assumptions below hold. The CLI writes a
+  call's block before its turn's `result`, so an ended turn's ids are known by the time the next
+  turn has an origin; an id not read yet is the current turn's, and nothing waits. The newest
+  256 ids are kept for each brain. **Not recorded yet**, for the owner-run check of acceptance 3:
+  that the CLI puts the id on every call (the one recorded is the `approve` call's, CLI
+  2.1.304), and that an interrupted turn keeps that order. With no id, a late call
+  counts as the current turn's, as before. A block that comes after its turn's `result` is still
+  known as no later turn's when it is read between turns; once the next turn was sent, it ends the
+  brain, which the core starts again. Better than waiting for the block, which would delay
+  every call that overtakes it, and than Codex's stamped turn id, which needs the loop that makes
+  the call to be one's own. A call with no id is still taken for the current turn's: refusing it
+  would stop every tool if a CLI version dropped the id. Tests: `doing::tests`,
+  `brain::tests::a_call_read_between_turns_is_not_the_next_ones`,
+  `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
+  `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
+  and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
 
 ## Surprises
 

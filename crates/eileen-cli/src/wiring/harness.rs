@@ -8,8 +8,18 @@
 //!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and
 //!   the process's environment, from which each session's is built. A part that cannot be
 //!   found is left empty, which the harness refuses at a session's start, and a
-//!   `harness.unset` warning names it: the rest of Eileen still runs. No brain yet: the
-//!   brain's models are resolved at start in the next part.
+//!   `harness.unset` warning names it: the rest of Eileen still runs.
+//! - **The stub.** With `--stub-harness` the executable is [`Stub`]'s, no `claude` is looked for,
+//!   and the registry's endpoints hand each session the script.
+//! - **Jobs.** The run's registry of jobs, which the servers check callers against: each
+//!   session's process enters it under the session's key, so its hooks and its shim are taken
+//!   as that session's.
+//! - **Brain and models.** From the same `routing` the core runs with: the brain's slots
+//!   (`routing.brain`, and `routing.fallback_brain` when it differs), the names each session's
+//!   model is resolved through (`routing.models`), and the located CLI's version, under which
+//!   the harness keeps what it resolved when the install layout records one (for the run only
+//!   otherwise). The harness resolves a name when the first session naming it starts, so
+//!   nothing here waits on the CLI.
 //! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
 //!   paths and the data folder's); a `paths.partial` warning names the variables it could not
 //!   use and counts the folders it could not resolve. Elsewhere the lists are empty until
@@ -20,34 +30,55 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eileen_harness::HarnessConfig;
-use eileen_harness::locate::{LocateEnv, locate_claude};
+use eileen_contracts::config::{BackendChoice, RoutingConfig};
+use eileen_harness::locate::{ClaudeVersion, LocateEnv, locate_claude};
 use eileen_harness::session::HostEnv;
+use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig, SessionEndpoints};
 use eileen_runtime::Component;
 use eileen_runtime::cli::{Root, shim_path};
 use eileen_runtime::paths::wide::RunWide;
 use eileen_runtime::sessions::Sessions;
+use eileen_supervisor::ipc::Jobs;
 use eileen_trace::names;
 
 use super::endpoints::Endpoints;
+use super::routes::stub::{Scripted, Stub};
 
-/// The harness over `sessions`, for the run `root` describes.
+/// The harness over `sessions`, for the run `root` describes, with the core's `routing`,
+/// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
+/// one.
 #[must_use]
-pub fn component(root: &Root<'_>, sessions: Sessions) -> Box<dyn Component> {
+pub fn component(
+    root: &Root<'_>,
+    sessions: Sessions,
+    routing: &RoutingConfig,
+    doing: &Doing,
+    stub: Option<Stub>,
+) -> Box<dyn Component> {
     let (data_dir, wide) = run_wide(root);
-    let cfg = config(PathBuf::from(&data_dir), std::env::vars_os());
-    let endpoints = Arc::new(Endpoints::new(sessions, data_dir, wide));
+    let folder = PathBuf::from(&data_dir);
+    let cfg = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
+    let endpoints = Endpoints::new(sessions, data_dir, wide);
+    let endpoints: Arc<dyn SessionEndpoints> = match stub {
+        Some(stub) => Arc::new(Scripted { endpoints, stub }),
+        None => Arc::new(endpoints),
+    };
     eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
 }
 
 /// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
-/// holds it, in the environment `vars`.
+/// holds it, in the environment `vars`, with the core's `routing`, the run's `jobs`, the record
+/// `doing` the dispatcher reads, and `stub` in place of `claude` when there is one.
 #[must_use]
 pub fn config(
     data_dir: PathBuf,
     vars: impl IntoIterator<Item = (OsString, OsString)>,
+    routing: &RoutingConfig,
+    jobs: &Jobs,
+    doing: &Doing,
+    stub: Option<&Stub>,
 ) -> HarnessConfig {
-    let vars: Vec<(String, String)> = vars
+    let mut vars: Vec<(String, String)> = vars
         .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect();
@@ -55,15 +86,48 @@ pub fn config(
         tracing::warn!(name: names::HARNESS_UNSET, part = "shim", error = %error);
         PathBuf::new()
     });
-    let claude_exe = match locate_claude(&locate_env(&vars)) {
-        Ok(install) => install.exe,
-        Err(error) => {
-            tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
-            PathBuf::new()
-        }
+    let (claude_exe, claude_version) = if let Some(stub) = stub {
+        vars.push(stub.var());
+        (stub.exe().to_path_buf(), None)
+    } else {
+        claude(&vars)
     };
     let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
-    HarnessConfig { data_dir, shim_exe, claude_exe, host, ..HarnessConfig::default() }
+    HarnessConfig {
+        data_dir,
+        shim_exe,
+        claude_exe,
+        host,
+        jobs: Some(jobs.clone()),
+        doing: doing.clone(),
+        brain: Some(brain(routing)),
+        models: routing.models.clone(),
+        claude_version,
+        ..HarnessConfig::default()
+    }
+}
+
+/// The located `claude` and its version; an empty path, with a warning, when there is none.
+fn claude(vars: &[(String, String)]) -> (PathBuf, Option<ClaudeVersion>) {
+    match locate_claude(&locate_env(vars)) {
+        Ok(install) => (install.exe, install.version),
+        Err(error) => {
+            tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
+            (PathBuf::new(), None)
+        }
+    }
+}
+
+/// The brain's slots: `routing.brain` for the primary and its spare, and
+/// `routing.fallback_brain` for the fallback only when it differs, as section 2.3 keeps one.
+#[must_use]
+pub fn brain(routing: &RoutingConfig) -> BrainSetup {
+    let model =
+        |choice: &BackendChoice| BrainModel { route: choice.backend, model: choice.model.clone() };
+    BrainSetup {
+        primary: model(&routing.brain),
+        fallback: (routing.fallback_brain != routing.brain).then(|| model(&routing.fallback_brain)),
+    }
 }
 
 /// Where to look for the CLI: the process's `PATH`, `%APPDATA%` and profile.

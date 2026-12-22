@@ -7,12 +7,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
+use eileen_cli::wiring::routes::Sound;
+use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
+use eileen_contracts::config::{BackendChoice, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::SessionId;
+use eileen_contracts::jobs::Route;
 #[cfg(target_os = "linux")]
 use eileen_core::LocalOffset;
 use eileen_core::{CoreConfig, LocalTime};
+use eileen_harness::{BrainModel, BrainSetup, Doing};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
@@ -21,11 +26,8 @@ use eileen_trace::Redactor;
 
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
-    &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
-    &["run", "--stub-harness", "s.ndjson", "--replay-models", "models", "--muted", "--no-hud"],
     &["run", "--console", "--test-harness"],
-    &["run", "--muted"],
-    &["run", "--replay-models", "models"],
+    &["run", "--replay-models", "models", "--muted", "--no-hud"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -120,6 +122,10 @@ const COMMANDS: &[&[&str]] = &[
 const BUILT: &[&[&str]] = &[
     &["run"],
     &["run", "--data-dir", "d", "--no-hud"],
+    &["run", "--muted", "--console"],
+    &["run", "--audio-source", "wav:in.wav", "--audio-sink", "capture:out.wav"],
+    &["run", "--data-dir", "d", "--audio-source", "wav:in.wav", "--stub-speech", "said.txt"],
+    &["run", "--data-dir", "d", "--stub-harness", "script.ndjson"],
     &["doctor", "claude"],
     &["doctor", "machine"],
     &["incident", "show"],
@@ -149,20 +155,55 @@ fn every_command_of_section_3_5_says_not_built_yet() {
 }
 
 #[test]
+fn a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording() {
+    let recording = ["--audio-source", "wav:in.wav"];
+    let folder = ["--data-dir", "d"];
+    let speech = ["--stub-speech", "said.txt"];
+    let harness = ["--stub-harness", "script.ndjson"];
+    let refused = [
+        // Beside a live microphone, any noise would speak the script's next line.
+        [speech, folder].concat(),
+        // In the user's own folder, a scripted conversation would become one of theirs.
+        [speech, recording].concat(),
+        harness.to_vec(),
+        // Two stand-ins for one part.
+        [harness, folder, ["--replay-models", "models"]].concat(),
+    ];
+    for flags in refused {
+        let parsed = Cli::try_parse_from(["eileen", "run"].into_iter().chain(flags.clone()));
+        assert!(parsed.is_err(), "{flags:?} is refused");
+    }
+}
+
+#[test]
 fn an_unknown_command_is_refused() {
     assert!(Cli::try_parse_from(["eileen", "dance"]).is_err(), "no such command");
 }
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
-    let wired = wiring::core(&platform(), eileen_harness::unwired());
+    let platform = platform();
+    let wired = wiring::core(
+        &platform,
+        wiring::core_config(),
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    );
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> = wiring::components(&platform(), eileen_harness::unwired())
-        .iter()
-        .map(|component| component.name())
-        .collect();
+    let alone: Vec<&str> = wiring::components(
+        &platform,
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    )
+    .iter()
+    .map(|component| component.name())
+    .collect();
     assert_eq!(names, alone);
-    if cfg!(not(any(windows, target_os = "linux"))) {
+    let zone_reader =
+        cfg!(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
+    if !zone_reader {
         assert_eq!(wired.config.local_time, LocalTime::default(), "UTC with no zone reader");
     }
     assert_eq!(
@@ -173,17 +214,23 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
     with_root(|root| {
-        let parts = wiring::server_parts(root, &platform());
+        let (parts, _doing) = wiring::server_parts(root, &platform);
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
     });
 }
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = wiring::components(&platform(), eileen_harness::unwired())
-        .iter()
-        .map(|component| component.name())
-        .collect::<Vec<_>>();
+    let platform = platform();
+    let names = wiring::components(
+        &platform,
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    )
+    .iter()
+    .map(|component| component.name())
+    .collect::<Vec<_>>();
     let mut expected = vec!["harness", "audio", "learn"];
     // Each OS with a shell crate starts its shell: `eileen-shell-win`'s on Windows,
     // `eileen-shell-linux`'s on Linux.
@@ -197,7 +244,8 @@ fn eileen_run_wires_every_component() {
     with_root(|root| {
         let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
-        let replay = wiring::models(&replay, root, sessions);
+        let routing = RoutingConfig::default();
+        let replay = wiring::models(&replay, root, sessions, &routing, &Doing::default(), None);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }
@@ -210,7 +258,8 @@ fn eileen_run_claims_each_effect_family_once() {
     let responder = eileen_replay::responder(Path::new("models"));
     for models in [eileen_harness::unwired(), responder] {
         let mut claimed = BTreeMap::new();
-        for component in wiring::components(&platform, models) {
+        let components = wiring::components(&platform, models, Speech::default(), Sound::default());
+        for component in components {
             let name = component.name();
             for family in component.accepts() {
                 let first = claimed.insert(*family, name);
@@ -232,15 +281,16 @@ fn platform() -> wiring::Platform {
 }
 
 /// On Linux the core's local time is what `eileen-shell-linux`'s zone reader reads from
-/// `/etc/localtime` for this year and the next, as `wire` gives it through `core`. On a UTC host,
-/// such as CI's, the reader's answer is UTC's too, so this tells them apart only on another
-/// zone; `wiring`'s unit test `local_time_reads_the_roots_localtime` checks the reader is called.
+/// `/etc/localtime` for this year and the next, as `wire` gives it through `core_config`. On a
+/// UTC host, such as CI's, the reader's answer is UTC's too, so this tells them apart only on
+/// another zone; `wiring`'s unit test `local_time_reads_the_roots_localtime` checks the reader
+/// is called.
 #[cfg(target_os = "linux")]
 #[test]
 fn eileen_run_gives_the_core_the_linux_zones_offsets() {
     let year = || eileen_stdx::clock::system().wall().date().y;
     let before = year();
-    let local = wiring::core(&platform(), eileen_harness::unwired()).config.local_time;
+    let local = wiring::core_config().local_time;
     let after = year();
     // A year that turned while the core was wired leaves the offsets of either year.
     if local != linux_local_time(before) {
@@ -270,10 +320,23 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     let data = std::env::temp_dir().join("eileen-data");
     let vars = [("PATH", ""), ("EILEEN_TEST_VAR", "1")]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-    let config = wiring::harness::config(data.clone(), vars);
+    // Not the defaults, so a config built from anything but this routing fails.
+    let mut routing = RoutingConfig::default();
+    routing.brain.model = "mid".to_owned();
+    routing.models.insert("tiny".to_owned(), "claude-tiny-1".to_owned());
+    let jobs = Jobs::new();
+    let doing = Doing::default();
+    let config = wiring::harness::config(data.clone(), vars, &routing, &jobs, &doing, None);
+    assert_eq!(config.doing, doing, "the record the dispatcher reads, not another one");
+    assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
-    assert!(config.brain.is_none(), "no brain until its models are resolved at start");
+    let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+    let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };
+    assert_eq!(config.brain, Some(expected), "the core's brain");
+    assert_eq!(config.models.get("tiny").map(String::as_str), Some("claude-tiny-1"));
+    assert_eq!(config.models, routing.models, "the names sessions are resolved through");
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    assert_eq!(config.claude_version, None, "no version without a CLI");
     let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
     if cfg!(any(windows, target_os = "linux")) {
         assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
@@ -282,6 +345,23 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     }
     assert!(config.host.vars.iter().any(|(name, _)| name == "EILEEN_TEST_VAR"));
     assert_eq!(config.host.names_ignore_case, cfg!(windows));
+}
+
+#[test]
+fn the_brain_is_the_routings_and_a_fallback_only_when_it_differs() {
+    let mut routing = RoutingConfig::default();
+    let fast = BrainModel { route: Route::Claude, model: "fast".to_owned() };
+    let same = wiring::harness::brain(&routing);
+    assert_eq!(same, BrainSetup { primary: fast.clone(), fallback: None }, "the defaults");
+    routing.fallback_brain.model = "claude-haiku-5-5".to_owned();
+    let other = BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() };
+    let differs = wiring::harness::brain(&routing);
+    let expected = BrainSetup { primary: fast.clone(), fallback: Some(other) };
+    assert_eq!(differs, expected, "its own model");
+    routing.fallback_brain = BackendChoice { backend: Route::Codex, model: "fast".to_owned() };
+    let codex = BrainModel { route: Route::Codex, model: "fast".to_owned() };
+    let route = wiring::harness::brain(&routing);
+    assert_eq!(route, BrainSetup { primary: fast, fallback: Some(codex) }, "its own route");
 }
 
 /// A run's root over the data folder `data`.
