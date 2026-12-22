@@ -5,7 +5,7 @@ use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::harness::SessionToken;
@@ -14,8 +14,10 @@ use eileen_supervisor::{Child, ChildSpec, SupervisorError, spawn};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-/// The speech process's name, for its manifest and for logs.
-pub(super) const BINARY: &str = "eileen-speech";
+use super::Shared;
+
+/// The speech process's name: its executable's, beside Eileen's own, its manifest's and the logs'.
+pub(crate) const BINARY: &str = "eileen-speech";
 
 /// The variable that carries the process's token.
 const TOKEN: &str = "EILEEN_SPEECH_TOKEN";
@@ -93,9 +95,9 @@ pub(super) struct Running {
 
 impl Running {
     /// Starts a process that proves itself with `token`.
-    pub(super) fn start(launch: Arc<dyn Launch>, token: SessionToken) -> Self {
+    pub(super) fn start(shared: Arc<Shared>, token: SessionToken) -> Self {
         let (kill, killed) = oneshot::channel();
-        let task = eileen_rt::task::spawn("speech.process", own(launch, token, killed));
+        let task = eileen_rt::task::spawn("speech.process", own(shared, token, killed));
         Self { task, kill: Some(kill) }
     }
 
@@ -106,17 +108,18 @@ impl Running {
 }
 
 async fn own(
-    launch: Arc<dyn Launch>,
+    shared: Arc<Shared>,
     token: SessionToken,
     mut killed: oneshot::Receiver<()>,
 ) -> Option<i32> {
-    let mut process = match launch.launch(&token) {
-        Ok(process) => process,
-        Err(SupervisorError::Spawn { source, .. }) => {
-            tracing::warn!(error = %source, "the speech process could not be started");
-            return None;
-        }
-    };
+    // What the process prints comes into this process's log. A full redactor counts the token
+    // it refuses, and the process still runs: it keeps the token out of its own lines.
+    let _secret = shared.setup.redactor.add_literal(token.expose());
+    // The OS's error alone: the supervisor's own names the path, which can hold the user's name.
+    let launched =
+        shared.setup.launch.launch(&token).map_err(|SupervisorError::Spawn { source, .. }| source);
+    let mut process =
+        shared.starts.lock().unwrap_or_else(PoisonError::into_inner).check(launched)?;
     let ended = tokio::select! {
         ended = process.wait() => Some(ended),
         _ = &mut killed => None,
