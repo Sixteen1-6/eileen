@@ -26,7 +26,7 @@ const STOP_WAIT_NS: u64 = 100 * NS_PER_MS;
 /// interrupts it just as it would a reply that had already started. A "go on" asked during a
 /// call keeps to the HUD even if the call ends before the stop report.
 pub(crate) enum AfterStop {
-    Brain(Live),
+    Brain(Box<Live>),
     Say { turn: TurnId, cause: SpeakCause, text: String },
     GoOn { turn: TurnId, during_call: bool },
 }
@@ -220,7 +220,7 @@ impl Core {
         if let Some(next) = self.after_stop.take() {
             let turn = next.turn();
             match next {
-                AfterStop::Brain(live) => self.start_brain_turn(cx, live),
+                AfterStop::Brain(live) => self.start_brain_turn(cx, *live),
                 AfterStop::Say { cause, text, .. } => {
                     self.say(cx, Owner::turn(turn), cause, &text);
                 }

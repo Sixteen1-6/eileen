@@ -1,8 +1,8 @@
 # Eileen
 
-An open-source, voice-first AI layer for Windows 11, with Linux following. The always-on core is Rust, models run through each vendor's own signed-in CLI on the plan you already have, and the license is MIT.
+An open-source, voice-first AI layer for Windows 11 and macOS, with Linux following. The always-on core is Rust, models run through each vendor's own signed-in CLI on the plan you already have, and the license is MIT.
 
-> **Eileen does not run yet.** Work package 0, the foundation, is being built: the CI, the cross-process contracts, the base crates and every other crate as a documented stub. `eileen --version` runs, and every other command says it is not built yet. Nothing listens, speaks or acts. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
+> **Eileen does not hold a live conversation yet.** `eileen run` starts the core, and nothing listens or speaks through real devices so far. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
 
 ## What v0.1 will do
 
@@ -85,9 +85,9 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 | Layer | Project | License |
 |---|---|---|
-| Speech runtime | sherpa-onnx; ONNX Runtime through `ort` | Apache-2.0; MIT |
+| Speech runtime | ONNX Runtime through `ort` | MIT |
 | Hearing | Silero VAD, Nemotron streaming ASR (default), Parakeet v3 (selectable), Smart Turn | MIT; NVIDIA Open Model License; CC-BY-4.0; BSD-2-Clause |
-| Voices | Kokoro (default); Pocket TTS by Kyutai (default cloner, through sherpa-onnx); Chatterbox-Turbo (per voice, through `ort`) | Apache-2.0; code MIT, weights CC-BY-4.0; MIT |
+| Voices | Kokoro (default); Pocket TTS by Kyutai (default cloner); Chatterbox-Turbo (per voice) | Apache-2.0; code MIT, weights CC-BY-4.0; MIT |
 | Echo cancellation | sonora (WebRTC AEC3 in Rust) | BSD-3-Clause |
 | Faces | YuNet, for the video-editor benchmark | MIT |
 | MCP | rmcp, the official Rust SDK | Apache-2.0 |
@@ -99,19 +99,13 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 ## Status
 
-Updated 2026-10-25. **Eileen does not run yet**, and no feature work package (WP1 to WP9) has landed.
+**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. No desktop or app work starts until it passes on the owner's PC.
 
-- **WP0 phase A**, in order: the CI bootstrap (#13, 2026-10-21), which retired the old Python scaffold; the contracts (#15, 2026-10-21); the six base crates (#73 and #75, 2026-10-25); the stubs (#96, 2026-10-25), which add the remaining crates under `crates/` as 30 documented stubs, 40 crates in all; the `cargo xtask` commands on the build guard and the simulator's skeleton (#98, 2026-10-25); then the guidance pull request that adds this README. Phase B adds the rest of the 30 repository checks, `tools/repo-tools`, the code map and the nightly, weekly and release workflows.
-- **CI.** Hygiene (formatting, cargo-deny, cargo-machete) runs on every pull request. Clippy with warnings denied and the tests run on Linux and Windows, and the docs build on Linux, unless a pull request changes only docs or scenarios. `main` requires the aggregate `all-green` check and `pr-meta`.
-- **Linux, WP10.** The first backends are on `main` in `eileen-shell-linux` and `eileen-apps-linux`, with shared D-Bus helpers in `eileen-dbus-linux`: machine facts, notifications, global shortcuts, session, power, opening files, recent files and media sessions, over D-Bus, the kernel's `/proc` and `/sys` files and XDG files. The D-Bus clients are tested in CI against fake services and the rest over fixture files, not yet on a real Ubuntu desktop, and no running binary uses them.
-- **First live build: slice S1.** The real microphone and speakers, a mute key and tray, a console view, one fast-path command, one interruption, one brain answer and one Claude job, with latencies recorded. No desktop or app work starts until it passes on the owner's PC.
-- **Specification.** [docs/BUILD.md](docs/BUILD.md) has eleven work packages, WP0 to WP10 (WP10 is Linux). It was revised after five reviews and four verification rounds, applied the owner's answers in full on 2026-10-21, and has been amended through decision D79 on 2026-10-25. The research is in [docs/research/](docs/research/).
-
-Each work package records its progress in its living file in [docs/wp/](docs/wp/), which is more current than the status column in [docs/ROADMAP.md](docs/ROADMAP.md).
+[docs/CONTEXT.md](docs/CONTEXT.md) says what works today, what was decided lately and what comes next, and is kept current. Each work package records its details in [docs/wp/](docs/wp/), which is more current than the status column in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Windows first, Linux following
 
-v0.1 targets Windows 11 and is tested there. Everything that touches the operating system sits behind traits in `eileen-platform`, so a port adds `-linux` crates instead of changing the core, and every platform-neutral crate has built and passed its tests on Linux in CI on every pull request that changes code since the Rust workspace began (#13, 2026-10-21). Linux is WP10, with Ubuntu 26.04 LTS (GNOME on Wayland) as the reference desktop. On Wayland, input and screen capture need your consent through the desktop portals, and a few Windows behaviours, such as background input to a named window, degrade. The roadmap lists Linux as a v0.2 target; whether slice S1 on Linux ships with v0.1 or v0.2 is the owner's call. macOS is not planned for v0.1 or v0.2. The plan is [docs/LINUX.md](docs/LINUX.md).
+v0.1 targets Windows 11 and is tested there. Everything that touches the operating system sits behind traits in `eileen-platform`, so a port adds `-linux` crates instead of changing the core, and every platform-neutral crate has built and passed its tests on Linux in CI on every pull request that changes code since the Rust workspace began (#13, 2026-10-21). Linux is WP10, with Ubuntu 26.04 LTS (GNOME on Wayland) as the reference desktop. On Wayland, input and screen capture need your consent through the desktop portals, and a few Windows behaviours, such as background input to a named window, degrade. The roadmap lists Linux as a v0.2 target; whether slice S1 on Linux ships with v0.1 or v0.2 is the owner's call. macOS is a v0.1 platform beside Windows 11 since 2026-12-12 (decision D90), built as `-mac` crates (WP13). The Linux plan is [docs/LINUX.md](docs/LINUX.md).
 
 ## After v0.1
 
@@ -131,6 +125,7 @@ The product is Eileen, chosen by the owner on 2026-10-11, and the choice is fina
 
 ## Docs
 
+- [docs/CONTEXT.md](docs/CONTEXT.md): where Eileen stands today, kept current
 - [ARCHITECTURE.md](ARCHITECTURE.md): the map, the processes, the invariants and the boundaries
 - [docs/BUILD.md](docs/BUILD.md): the v0.1 specification, contracts and work packages
 - [docs/wp/](docs/wp/): the living file of each work package, WP0 to WP10
