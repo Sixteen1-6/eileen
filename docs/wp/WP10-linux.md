@@ -1351,9 +1351,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   that.", since #295's model probe refuses a `claude` there. Each run prints #729's four console
   lines in order, the time answered by the core and the script's first line by the brain, and at
   SIGINT exits 0 with nothing on stderr, leaving none of its pipes' sockets and lock files (the
-  entries new in the runtime folder's `eileen` folder since the start, in the forms
-  `sessions_pipe`, `speech::pipe_name` and `OWNER_PIPE` give, since a run mints its session id),
-  its `eileen-speech` child reaped (the test's process is a child subreaper, so a child the run
+  entries new in the runtime folder's `eileen` folder since the start that are the
+  `sessions_pipe` and `speech::pipe_name` of the session its `eileen-speech` child's `--pipe`
+  names, or `OWNER_PIPE`, since a run mints its session id; in the it case nothing at all), its
+  `eileen-speech` child reaped (the test's process is a child subreaper, so a child the run
   left unreaped would come to it rather than to init) and the time in its capture. Both failed
   with `eileen-supervisor`'s Linux `ipc` server leaving its socket at drop, each naming the
   speech, sessions' and owner's sockets, the session case in a user namespace with a
@@ -1362,10 +1363,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and the desktop lane runs only `-linux` crates and `linux_session` tests. A missing program
   fails under `CI` and in the lane and skips elsewhere; one older than the test binary is named on
   stdout and fails nothing, since in one build cargo can link the test binary after the programs,
-  as it did on this machine. It adds `eileen-audio` to the crate's Linux dev-dependencies, for
-  `WavClip`. It advances BUILD.md 6.12 acceptance 3: the real binaries' stub conversation in a
-  logind session over the `/run/user` fallback, with a clean stop. Once #457 merges, the run has
-  the shell on the session bus, which a follow-up checks as `linux_session::run`'s `on_bus` does.
+  as it did on this machine, so a local run of this crate alone tests the programs built last. It
+  adds `eileen-audio` to the crate's Linux dev-dependencies, for `WavClip`. It advances BUILD.md
+  6.12 acceptance 3: the real binaries' stub conversation in a logind session over the
+  `/run/user` fallback, with a clean stop. Once #457 merges, the run has the shell on the session
+  bus, which a follow-up checks as `linux_session::run`'s `on_bus` does.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
