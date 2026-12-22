@@ -143,7 +143,10 @@ fn nothing_else_is_outside_until_this_process_adopts_orphans() {
     let me = facts(std::process::id(), &jobs).unwrap();
     assert!(!me.in_any_job, "this process itself is in none of its jobs, whatever it adopts");
     assert!(is_unknown(parent, &jobs), "what started it could be a job's orphan, for all it knows");
-    adopt_orphans().unwrap();
+    let nowhere = adopt_orphans();
+    assert!(matches!(nowhere, Err(IpcError::Os { .. })), "no runtime to reap on: {nowhere:?}");
+    assert!(is_unknown(parent, &jobs), "so nothing is adopted either");
+    current_thread().block_on(async { adopt_orphans() }).unwrap();
     let found = facts(parent, &jobs).unwrap();
     assert!(!found.in_any_job && found.jobs.is_empty(), "and now it is outside");
 }

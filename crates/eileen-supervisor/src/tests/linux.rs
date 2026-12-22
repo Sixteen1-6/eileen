@@ -21,6 +21,7 @@ use super::{TempDir, current_thread, helper, hold_block, lock_file, read_ready, 
 use crate::child::CLAUDE_SESSION_NICER_BY;
 use crate::{ChildClass, ChildSpec, spawn};
 
+mod orphans;
 mod tree;
 
 /// The longest a test waits for a kill to land.

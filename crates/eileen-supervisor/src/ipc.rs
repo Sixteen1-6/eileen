@@ -504,18 +504,22 @@ impl Peer {
 }
 
 /// Has this process adopt what its descendants orphan, so that [`Peer::facts`] can say that a
-/// process is outside every job. Call it once, as the process that holds the [`Jobs`] starts and
-/// before its first child: what was orphaned before the call has gone to the user's service
-/// manager, and passes for a process outside.
+/// process is outside every job, and reap each orphan once it exits. Call it once, inside the
+/// process's tokio runtime, as the process that holds the [`Jobs`] starts and before its first
+/// child: what was orphaned before the call has gone to the user's service manager, and passes for
+/// a process outside.
 ///
 /// On Linux it makes the process a child subreaper (`PR_SET_CHILD_SUBREAPER`), which holds for
-/// the whole process and to its end, and which its children do not inherit. An orphan that exits
-/// then stays this process's zombie until it is reaped or this process ends, and nothing here
-/// reaps it. On every other OS it does nothing: a Job Object keeps its orphans on Windows.
+/// the whole process and to its end, and which its children do not inherit. A task of the runtime
+/// then reaps each orphan that exits, for as long as the runtime runs, and no child that this
+/// process started: neither one of [`crate::spawn`]'s, whose exit its own waiter reads, nor one
+/// still in this process's session, as the guard is. The runtime needs I/O and time, without which
+/// tokio panics. On every other OS it does nothing: a Job Object keeps its orphans on Windows.
 ///
 /// # Errors
 ///
-/// [`IpcError::Os`] when the kernel refuses, which Linux since 3.4 does not.
+/// [`IpcError::Os`] on Linux outside a tokio runtime, and when the kernel refuses, which Linux
+/// since 3.4 does not.
 #[cfg_attr(
     not(target_os = "linux"),
     expect(
