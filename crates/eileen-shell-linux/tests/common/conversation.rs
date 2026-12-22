@@ -29,6 +29,8 @@
 //!   `OWNER_PIPE` name, each socket with its lock file. It finds the run's `eileen-speech` child in
 //!   `/proc`, with its start time. Then SIGINT: the run must exit 0 with nothing on stderr, none of
 //!   those files left and that process ended and reaped, and its capture must hold the spoken time.
+//!   The test's process is a child subreaper, so a child the run leaves unreaped as it exits comes
+//!   to the test, which never reaps it, rather than to init, which could reap it before the check.
 //! - **A guard**, made before the run so that it drops after, removes the files it found however
 //!   the test ends short of being killed, or, before it found them, the entries new since the
 //!   start in a session pipe's form, whose names hold the run's random session id. It never
@@ -49,7 +51,7 @@ use eileen_contracts::ids::SessionId;
 use eileen_runtime::cli::{OWNER_PIPE, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::{Child, ChildSpec, spawn};
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader, Lines};
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::time::timeout;
@@ -164,6 +166,8 @@ impl Folder {
     /// Starts the folder's `eileen run` with the stubs, from an environment of nothing but its
     /// home and `envs`.
     pub(super) fn starts(&self, envs: &[(&str, &OsStr)]) -> Run {
+        // What the run leaves unreaped comes here (the module doc).
+        set_child_subreaper(Some(getpid())).unwrap();
         let arg = |form: &str, name| format!("{form}{}", self.file(name).display());
         let mut spec = ChildSpec::new("test.eileen", self.file("bin").join("eileen"))
             .args(["run", "--no-hud", "--console", "--data-dir"])
@@ -277,7 +281,8 @@ pub(super) struct Process {
 }
 
 impl Process {
-    /// Expects the process gone and reaped: no process with its id, or one that started later.
+    /// Expects the process gone and reaped by the run: no process with its id, or one that started
+    /// later.
     pub(super) fn is_gone(self) {
         if let Some(stat) = Stat::of(self.pid) {
             assert_ne!(
