@@ -49,6 +49,7 @@ eileen-replay = { path = "crates/eileen-replay" }
 eileen-rt = { path = "crates/eileen-rt" }
 eileen-runtime = { path = "crates/eileen-runtime" }
 eileen-scenarios = { path = "crates/eileen-scenarios" }
+eileen-shell-linux = { path = "crates/eileen-shell-linux" }
 eileen-shell-mac = { path = "crates/eileen-shell-mac" }
 eileen-shell-win = { path = "crates/eileen-shell-win" }
 eileen-shim = { path = "crates/eileen-shim" }
