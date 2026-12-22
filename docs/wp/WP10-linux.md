@@ -1473,6 +1473,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
+- `wp10/supervisor-tree-kill` (amendment): on Linux a drop or a `start_kill` of a child that still
+  runs ends what runs below it in any session or process group, not its own group alone, so a
+  cancel of a Claude session ends the Bash command its worker runs. It is choice 4 (a) of
+  `wp10/jobs-by-parents-proposal`'s record, the kill alone, brought forward from choice 5's item 3
+  for the owner's yes or no. `eileen-supervisor`'s `linux::tree` stops the child and each process
+  below it with `SIGSTOP` through a pidfd, from the top down, reads a process's children only once
+  all its threads have stopped, takes a number from that list only when its `stat`, read once its
+  pidfd is open, names the process above it, and kills them all, the last found first, once a look
+  at stopped processes finds no more. It waits in `poll`, 1 ms at a time and 50 ms in all, on the
+  thread that kills; when a process has not stopped by then it looks below that one as it stands,
+  logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes count as
+  stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
+  parent, with `linux_proc_stat`'s invariants, and rustix's `event` feature joins the crate's
+  Linux dependencies. Its eight tests start their processes with a plain spawn, as
+  `peer-own-session` is started, never through `spawn`, whose parent-death signal would hide a
+  miss (`eileen-supervisor::tests::linux::tree`,
+  `dropping_the_child_ends_what_runs_below_it_in_other_sessions` and
+  `a_kill_ends_what_runs_below_the_child_in_other_sessions` among them, which fail on `main`), and
+  `tests::linux::a_child_dies_with_the_process_that_spawned_it` kills its stand-in core through a
+  pidfd now, since `start_kill` would end the core's child itself. It narrows the Still open
+  bullet on the supervisor and the cgroup scope's Planned one, corrects point 44, adds the walk's
+  cost to Measured, and changes LINUX.md section 5's Supervision and `Jobs` bullets. It advances
+  BUILD.md 6.12 acceptance 3, one Claude job, whose cancel now ends the command it runs. A process
+  whose parent has exited is still missed, as is all of it when the CLI exits by itself.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2133,10 +2157,11 @@ Planned, not yet opened:
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
-  crash or leaves its group, and sets a Claude session's CPU weight. A routine cancel needs it
-  too, not only one after a crash or against a process that leaves: the claude CLI starts each
-  Bash command in a session of its own (point 44, `wp10/measure-cli-bash-session`), so until
-  the scope a cancel leaves a worker's commands running. It also gives each `Jobs`
+  crash or is no longer below it, and sets a Claude session's CPU weight. A cancel ends the
+  command a worker runs without it (`wp10/supervisor-tree-kill`), though the claude CLI starts
+  each in a session of its own (point 44, `wp10/measure-cli-bash-session`); what a finished
+  command left in the background, and what runs when the CLI exits by itself, run on until the
+  scope. It also gives each `Jobs`
   entry its scope: the job memory limit and `memory_limit_hit`, and `in_any_job` for a daemon
   that left its session by accident and a member that outlived its leader. It does not hold a
   process that leaves on purpose: a same-user process moves itself out of a user scope with one
@@ -2144,7 +2169,7 @@ Planned, not yet opened:
   Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
   sandbox, with or without the scope. The proposed record "On Linux, a caller's job is the one
   its proven parents reach, with the core as subreaper" (Decisions to record) would take
-  `in_any_job` off the scope and end at a cancel what runs below a worker before it, leaving the
+  `in_any_job` off the scope and end what a finished command left at the run's stop, leaving the
   scope what a crash leaves, the memory limit and the CPU weight.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
@@ -2358,9 +2383,10 @@ the user's later changes, on 2026-12-13. Still open:
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
-- The supervisor (#106, #115, #118): the cgroup scope (Planned above), without which a cancel
-  of a Claude session leaves its Bash commands running, since the CLI starts each in a session
-  of its own (point 44), and idle I/O priority for
+- The supervisor (#106, #115, #118, `wp10/supervisor-tree-kill`): the cgroup scope (Planned
+  above), without which a cancel of a Claude session leaves what a finished Bash command had
+  started in the background, whose parent has exited, and the CLI's own exit leaves a command
+  that runs, since the CLI starts each in a session of its own (point 44); and idle I/O priority for
   Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
   amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
@@ -2831,10 +2857,11 @@ below).
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
-    26.04), a cancel that reaches a Claude job's Bash commands and endpoints that refuse
-    them, which wait for the cgroup scope, since the CLI starts each command in a session of
-    its own (point 44; the hooks themselves come from the CLI's own process, Measured, and not
-    yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
+    26.04), endpoints that refuse a Claude job's Bash commands, which wait for the owner's
+    answer on jobs by proven parents (Decisions to record), since the CLI starts each command in
+    a session of its own (point 44; a cancel ends the one that runs since
+    `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet; the hooks themselves
+    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
@@ -3910,11 +3937,13 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     registry), so every command a worker runs, and all it starts, is outside the worker's job from
     its start, where a Windows worker's Job Object, which "never allows breakaway" (section 2.12's
     Jobs bullet, `docs/BUILD.md:1107`), holds them.
-    Until the cgroup scope (Planned) two things follow. A cancel
-    misses them: the supervisor kills the CLI's process group (`start_kill` and `try_wait`,
-    `crates/eileen-supervisor/src/linux.rs:158-167`), so a command that runs at the cancel runs on
-    with its children, and what a command left in the background outlives the session, after the
-    CLI's own exit too; a kill of every process in the CLI's session misses them as well. And they
+    Two things follow. The kill of the CLI's process group misses them, as a kill of every process
+    in its session would. So since `wp10/supervisor-tree-kill` the cancel of a CLI that still runs
+    first ends everything below it (`start_kill`, `crates/eileen-supervisor/src/linux.rs`, through
+    its `tree` module), the command that runs and its children among them. Until the cgroup scope
+    (Planned) two kinds run on: what a finished command left in the background, whose parent has
+    exited, and, when the CLI exits by itself, the command that runs then too, since the exit gives
+    it another parent before `wait` or `try_wait` sees it. And they
     pass the "outside every Eileen job" check of the state, control, `say` and `handoff` endpoints
     and of the session role (section 2.12's `session` role and loopback bullets under "Who is
     calling", `docs/BUILD.md:1097-1098`; `other_caller`,
@@ -3926,15 +3955,17 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     holds alone. A `SIGTERM` to the CLI ends a command that is running with it, but not a process a
     finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
     acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
-    session and not a cgroup; and that section 2.12's Linux bullet under "Where the checks run"
+    session and not a cgroup, which the proposed record "On Linux, a caller's job is the one its
+    proven parents reach" answers (Decisions to record); and that section 2.12's Linux bullet under "Where the checks run"
     (`docs/BUILD.md:1108`) says a worker's commands are outside its job until then. Asked of WP3: a
     session's stop that asks the
     CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
-    command ends on Linux before the scope; and the Bash tool's session among what the
+    command ends with a CLI that would exit by itself (the harness waits for its exit once its
+    stdout has closed, and kills only past that wait); and the Bash tool's session among what the
     credential-free CLI drift job checks (section 4.6, which already installs the CLI from npm),
     against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
-    its session would change this point. Until then a cancel of a Linux worker leaves its commands
-    running, and its commands pass the endpoints' check.
+    its session would change this point. Until then a worker's CLI that exits by itself leaves its
+    commands running, and its commands pass the endpoints' check.
 
 For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's start on macOS
 (`wp10/record-after-s1-ci`):
@@ -4717,7 +4748,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   24.04, 2026-11-10), so the scope catches daemons and processes that leave by accident, not
   one that leaves on purpose.
 - Consequences: `child.rs`'s module doc names the gap. BUILD.md section 4.7's invariant 8 holds on
-  Linux for descendants that stay in the group until the scope lands. The same scope sets a
+  Linux for descendants that stay in the group, and since `wp10/supervisor-tree-kill` for all that
+  is below a child when it is killed, until the scope lands. The same scope sets a
   Claude session's CPU weight, which a nice value cannot under autogroup (LINUX.md section 5).
 - Source: #106, on `main` as 7bded52; #115; `crates/eileen-supervisor/src/child.rs`; LINUX.md
   section 5.
@@ -5865,6 +5897,9 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `kernel/exit.c:670-677` at v6.8), so the core finds the others only by listing.
      - (d) Nothing before the scope. Cost: point 44's first consequence stays whole.
      - Recommended: (a), with the ends at the run's stop.
+     - Built ahead of the rest: `wp10/supervisor-tree-kill`, an amendment the owner reviews,
+       brings (a)'s kill without the ends at the run's stop, which need choice 3's reaper, and
+       without the `Supervised` set of choice 5's item 3, which only that reaper reads.
   5. **The order of the pieces and their tests.**
      1. The owner answers choices 1 to 4.
      2. WP10, a feature under D86, under about 500 lines of logic: the walk in `ipc/linux/` (a
@@ -5910,7 +5945,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   answers. The subreaper that the walk needs also hands the core what a cancel leaves, which is
   why choice 4 can close most of point 44's first consequence before the scope.
 - Consequences: Until the owner answers, LINUX.md section 5's rule stands: a worker's Bash
-  commands are outside its job, and a cancel leaves them running. On yes, rows (c) and (d) flip.
+  commands are outside its job. A cancel ends the one that runs since `wp10/supervisor-tree-kill`
+  (choice 4). On yes, rows (c) and (d) flip.
   A child the core spawned that is not yet in the registry is unknown for that moment, as on
   macOS (lineage.rs:147-148 there). A member that a leader leaves behind is unknown from the
   leader's exit, where the session rule kept it in the job until the leader was reaped
