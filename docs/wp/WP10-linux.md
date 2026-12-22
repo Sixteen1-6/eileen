@@ -1278,11 +1278,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
   `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
   6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
-  4.7's table lists it once #205 carries its row. It supersedes the owner's unfinished branch
-  `wp10/fuzz-recent-xbel` (b4d718a5, 2026-12-12, no pull request). Two of that branch's seeds have
-  no counterpart in `fuzz/corpus/recent_xbel/`, whose 13 seeds are all UTF-8 and under 4096 bytes:
-  `invalid-utf8`, which is not UTF-8, and `huge-attribute`, 4096 bytes, at the replay's cap. Taking
-  both into the corpus is a WP10 follow-up.
+  4.7's table lists it once #205 carries its row.
 - `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
   folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
   no sign-in or network, starts each Bash command's shell as its own child in a session and process
@@ -1473,6 +1469,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
+- `wp10/record-nits-w28` (docs): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
+  done and moved here, so that line again says only what its own pull request brought. The
+  `recent_xbel` corpus gains the two seeds of the owner's unfinished branch
+  `wp10/fuzz-recent-xbel` (b4d718a5, 2026-12-12, no pull request), which #715's target
+  supersedes, that had no counterpart in it: `invalid-utf8`, whose `href` holds a byte that is
+  not UTF-8, and `huge-attribute`, one `href` of nearly all its 4096 bytes, the replay's cap. The
+  corpus is 15 seeds, and `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays` now
+  fails when the reader refuses a file that is not UTF-8 with anything but its fixed problem, or
+  refuses a tag for its length with a problem that is not on the entry's list. The doc of
+  `eileen-shell-linux`'s `tests/it/main.rs` and the comments of its `Cargo.toml` name the tests
+  of `wp10/run-callers-table` and `wp10/s1-conversation-session`. It advances BUILD.md 6.12
+  acceptance 4 by those two seeds, and the item stays partial.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2899,7 +2907,7 @@ below).
     `linux_proc_stat` and `linux_sock_diag` (#486, 9 and 5,
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
-    (`wp10/recent-xbel-fuzz`, 13 seeds and one regression,
+    (`wp10/recent-xbel-fuzz`, 15 seeds with `wp10/record-nits-w28`'s two, and one regression,
     `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
     has built yet; it runs under property tests on any bytes and on its seeds mutated
     (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
