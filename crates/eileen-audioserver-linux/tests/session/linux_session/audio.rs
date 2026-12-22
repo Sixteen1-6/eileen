@@ -67,7 +67,6 @@ fn moved(troubles: &Troubles) -> (Duration, Vec<Trouble>) {
 
 /// A record stream that has started, and what it records.
 struct Ear {
-    /// Dropped first: the callbacks' channels outlive it.
     stream: RecordStream,
     audio: Receiver<(Duration, Vec<f32>)>,
     troubles: Troubles,
@@ -154,7 +153,6 @@ fn peak<'s>(samples: impl Iterator<Item = &'s f32>, rate: f64) -> f64 {
 
 /// A playback stream that plays the tone.
 struct Voice {
-    /// Dropped first: the callbacks' channels outlive it.
     _stream: PlaybackStream,
     /// When the first fill was asked for, and its samples.
     first_fill: Receiver<(Duration, usize)>,
@@ -244,25 +242,35 @@ fn a_tone_into_the_microphone_feed_comes_in_on_the_default_source() {
 #[test]
 fn a_dropped_record_stream_is_gone_from_the_server() {
     let Some(session) = Session::find() else { return };
-    let before = session.source_outputs();
+    let others = session.source_outputs();
     let mut quickest = Duration::MAX;
     for _ in 0..5 {
         let mut ear = Ear::open(MICROPHONE);
         ear.hears_nothing();
-        let ours: Vec<_> =
-            session.source_outputs().into_iter().filter(|index| !before.contains(index)).collect();
-        assert_eq!(ours.len(), 1, "the server lists the open stream: {ours:?}, beside {before:?}");
+        let mut ours = session.source_outputs();
+        ours.retain(|index| !others.contains(index));
+        assert_eq!(ours.len(), 1, "the open stream, beside the {others:?} there were: {ours:?}");
         let start = now();
         drop(ear.stream);
         quickest = quickest.min(now() - start);
+        // Asked once, with no second try: the drop has returned.
         let left = session.source_outputs();
-        println!("ours {ours:?} left {left:?} {quickest:?}");
-        assert!(!left.contains(&ours[0]), "the stream {ours:?} is still among {left:?}");
+        assert!(!left.contains(&ours[0]), "{ours:?} records on after its drop: {left:?}");
     }
-    measured(&format!("quickest {} us", quickest.as_micros()));
-    assert!(quickest < STOP_WITHIN);
+    let line = format!(
+        "The server answered a dropped record stream's delete in {} us, the quickest of five.",
+        quickest.as_micros()
+    );
+    measured(&line);
+    // The end of its connection ends a stream too, but only after the drop has waited this long
+    // for an answer to the delete. A busy runner can make one answer late, not all five.
+    assert!(quickest < STOP_WITHIN, "no answer to a delete within {STOP_WITHIN:?}: {line}");
 }
 
+/// Both streams the voice loop has on the speakers follow a new default sink on `pipewire-pulse`,
+/// and hear of it: the one that plays, which names no sink, and the echo reference, which names the
+/// old default's monitor. The second is `WirePlumber`'s doing (its `linking.follow-default-target`,
+/// on by default); under `PulseAudio` a stream on a named monitor stays there and hears nothing.
 #[test]
 fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
     let Some(session) = Session::find() else { return };
@@ -272,20 +280,21 @@ fn a_new_default_sink_moves_the_speakers_and_the_echo_reference() {
     let voice = Voice::play(None);
     reference.hears_the_tone(&peaks);
 
-    let back = DefaultBack(&session);
+    let _back = DefaultBack(&session);
     let asked = now();
     session.set_default_sink(second.name).unwrap();
     let (voice_at, voice_heard) = moved(&voice.troubles);
     let (reference_at, reference_heard) = moved(&reference.troubles);
-    let mut ear = Ear::open(monitor_of(&session, second.name));
-    ear.hears_the_tone(&peaks);
-    reference.starts_afresh();
-    reference.hears_the_tone(&peaks);
     measured(&format!(
         "A new default sink moved the speakers' stream in {} ms, which heard {voice_heard:?}, and \
-         the stream on the old one's monitor in {} ms, which heard {reference_heard:?}.",
+         the echo reference, on the old one's monitor by name, in {} ms, which heard \
+         {reference_heard:?}.",
         (voice_at - asked).as_millis(),
         (reference_at - asked).as_millis(),
     ));
-    drop(back);
+
+    // The tone comes out of the new default sink, and the reference records it there.
+    Ear::open(monitor_of(&session, second.name)).hears_the_tone(&peaks);
+    reference.starts_afresh();
+    reference.hears_the_tone(&peaks);
 }

@@ -38,8 +38,8 @@ const DEADLINE: Deadline = Deadline::after(WAIT);
 /// The session's audio server, with a connection of the test's own to it.
 struct Session {
     server: AudioServer,
-    /// The socket, as `pactl` takes it.
-    address: String,
+    /// `pactl`'s option that names the same server.
+    option: String,
     /// What `pactl` runs in.
     runtime: tokio::runtime::Runtime,
 }
@@ -73,20 +73,20 @@ impl Session {
             ));
         }
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        Ok(Self { server, address: format!("--server=unix:{}", socket.display()), runtime })
+        Ok(Self { server, option: format!("--server=unix:{}", socket.display()), runtime })
     }
 
     /// What `pactl` with `arguments` prints, or why it failed.
     fn pactl(&self, arguments: &[&str]) -> Result<String, String> {
         let mut spec = ChildSpec::new("test.pactl", "pactl")
-            .args([self.address.as_str()].iter().chain(arguments).copied())
+            .args([self.option.as_str()].iter().chain(arguments).copied())
             .envs([("LC_ALL", "C")]);
         spec.class = ChildClass::Tool;
         let run = async {
             let mut child = spawn(&spec).map_err(|error| error.to_string())?;
+            let mut stdout = child.take_stdout().ok_or("pactl has no stdout")?;
             let mut said = String::new();
-            let stdout = child.take_stdout().ok_or("pactl has no stdout")?;
-            { stdout }.read_to_string(&mut said).await.map_err(|error| error.to_string())?;
+            stdout.read_to_string(&mut said).await.map_err(|error| error.to_string())?;
             let status = child.wait().await.map_err(|error| error.to_string())?;
             if status.success() {
                 Ok(said)
