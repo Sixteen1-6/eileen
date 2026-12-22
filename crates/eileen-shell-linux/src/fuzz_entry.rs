@@ -65,6 +65,9 @@ const NO_GLOBS: &str = "__NOGLOBS__";
 /// The group whose keys a desktop entry's target is read from.
 const ENTRY_GROUP: &str = "Desktop Entry";
 
+/// The keys of that group `handler` reads from a default application's entry.
+const APPLICATION_KEYS: [&str; 4] = ["Type", "Exec", "TryExec", "Hidden"];
+
 /// `/proc/self/mountinfo` text. Its mounts are bounded by the input: no more of them than it
 /// has lines, and no more text than it holds. Resolving a field's escapes never makes it longer,
 /// and only a backslash and three octal digits make an escape. And the kernel's escaping
@@ -306,8 +309,8 @@ fn uevent_reads_back(data: &[u8], event: Uevent<'_>) -> Result<(), &'static str>
 /// shared-mime-info's database and an extension, as the path probe's `handler` reads them: the
 /// input's parts, split at each NUL, are the extension and then each data folder's `globs2`,
 /// `aliases` and `subclasses` files in turn, the most important folder first. The extension's
-/// types are at least one, sorted and each once, and each type is a MIME type a `globs2` line
-/// names. A glob of a `*` and plain text matches exactly the names that end in that text,
+/// types are at least one, sorted and each once, and each `Some` type (a `None` is a reading no
+/// glob matches) is a MIME type a `globs2` line names. A glob of a `*` and plain text matches exactly the names that end in that text,
 /// without ASCII case unless its `cs` flag says otherwise. Each type the input names has a
 /// canonical type that is itself or the one an `aliases` line makes it, read in one step as
 /// `GLib` reads it, so it is idempotent but where a line makes a canonical type an alias too.
@@ -417,12 +420,16 @@ fn lineage_holds(
 /// file (where the probe refuses one that is not UTF-8, the bytes are decoded lossily, above),
 /// and as `handler` reads a default application's. The target is no longer than the entry and
 /// holds no NUL. A `Link` names its `URL` with the string escapes resolved, and a `file:` URL
-/// the path plain percent-decoding gives, absolute, from a URL with no query, fragment or
-/// escaped `/` or NUL. An `Application` names the first argument of its `Exec` as the
-/// launcher's reader splits it, when that reader takes the line. Nothing else names a target.
-/// An entry whose group is written twice, or its `Type`, or the `URL` or `Exec` its type reads,
-/// names none. `handler`'s reading of an application names the program the target names, and
-/// holds no NUL. A reading that fails refuses the entry, never with an OS or I/O error.
+/// the path plain percent-decoding gives, absolute, from a URL of no other host than
+/// `localhost` and with no query, fragment or escaped `/` or NUL. An `Application` names the
+/// first argument of its `Exec` as the launcher's reader splits it, when that reader takes the
+/// line, and never a relative program with a `/`. Nothing else names a target, and nothing
+/// whose `Type`, `URL` or `Exec` starts with a space `GLib` keeps. An entry whose group is
+/// written twice, or its `Type`, or the `URL` or `Exec` its type reads, names none; and one
+/// whose group, `Type`, `Exec`, `TryExec` or `Hidden` is gives `handler` no application.
+/// `handler`'s reading of an application names the program the target names, holds no NUL and
+/// no relative `TryExec` with a `/`. A reading that fails refuses the entry, never with an OS
+/// or I/O error.
 pub fn linux_desktop_target(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data);
     let (named, app) = (entry::target(&text), entry::application(&text));
@@ -438,8 +445,10 @@ pub fn linux_desktop_target(data: &[u8]) -> Result<(), &'static str> {
         let held = [Some(&app.command), app.try_exec.as_ref()];
         if program != Some(app.program.as_str())
             || held.into_iter().flatten().any(|value| value.contains('\0'))
+            || app.try_exec.as_deref().is_some_and(relative)
         {
-            return Err("handler's application names another program than the target, or a NUL");
+            return Err("handler's application names another program than the target, a NUL \
+                        or a relative TryExec");
         }
     }
     let Some(file) = keyfile::parse(&text) else {
@@ -448,8 +457,12 @@ pub fn linux_desktop_target(data: &[u8]) -> Result<(), &'static str> {
             Err(_) => Ok(()),
         };
     };
-    if written_twice(&file) && named.is_ok() {
+    if written_twice(&file, target_keys(&file)) && named.is_ok() {
         return Err("an entry whose group or a key its target needs is written twice was read");
+    }
+    if matches!(app, Ok(Some(_))) && written_twice(&file, &APPLICATION_KEYS) {
+        return Err("an entry whose group or a key handler reads is written twice gave an \
+                    application");
     }
     let Ok(Some(target)) = named else { return Ok(()) };
     if target.contains('\0') || target.len() > text.len() {
@@ -459,8 +472,17 @@ pub fn linux_desktop_target(data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// The check that `target`, which the entry `file` names, is what the key its `Type` reads
-/// stores.
+/// stores, read from no value that starts with a space `GLib` keeps (the parser trimmed the
+/// ASCII blanks it trims).
 fn target_is_stored(file: &KeyFile, target: &str) -> Result<(), &'static str> {
+    let spaced = |key: &&str| {
+        entry_values(file, key).first().is_some_and(|raw| raw.starts_with(char::is_whitespace))
+    };
+    if target_keys(file).iter().any(spaced) {
+        return Err(
+            "an entry whose Type, URL or Exec starts with a space GLib keeps named a target",
+        );
+    }
     let value = |key| entry_values(file, key).first().map(|raw| keyfile::unescape(raw));
     match entry_values(file, "Type").as_slice() {
         ["Link"] => {
@@ -472,6 +494,9 @@ fn target_is_stored(file: &KeyFile, target: &str) -> Result<(), &'static str> {
                 _ if url == target => Ok(()),
                 _ => Err("a link names other than its URL as stored"),
             }
+        }
+        ["Application"] if relative(target) => {
+            Err("an application names a relative program with a slash")
         }
         ["Application"] => match keyfile::exec_args(&value("Exec").unwrap_or_default()) {
             Ok(args) if args.first().map(|arg| arg.text.as_str()) != Some(target) => {
@@ -495,7 +520,13 @@ fn file_target_holds(rest: &str, target: &str) -> Result<(), &'static str> {
                     path, or one that is not absolute");
     }
     let path = match rest.strip_prefix("//") {
-        Some(named) => named.find('/').map_or("", |at| named.split_at(at).1),
+        Some(named) => {
+            let (host, path) = named.split_at(named.find('/').unwrap_or(named.len()));
+            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                return Err("a file URL of another host than localhost named a path");
+            }
+            path
+        }
         None => rest,
     };
     if percent_decoded(path).as_deref() != Some(target) {
@@ -518,18 +549,26 @@ fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Whether `file` writes its `Desktop Entry` group twice, or in it the `Type`, or the `URL` of
-/// a `Link` or the `Exec` of an `Application`: the keys `shortcut_target` reads.
-fn written_twice(file: &KeyFile) -> bool {
-    if file.groups.iter().filter(|(name, _)| name == ENTRY_GROUP).count() > 1 {
-        return true;
-    }
+/// Whether `file` writes its `Desktop Entry` group twice, or in it any of `keys`.
+fn written_twice(file: &KeyFile, keys: &[&str]) -> bool {
+    file.groups.iter().filter(|(name, _)| name == ENTRY_GROUP).count() > 1
+        || keys.iter().any(|key| entry_values(file, key).len() > 1)
+}
+
+/// The keys `shortcut_target` reads from `file`: the `Type`, and the `URL` of a `Link` or the
+/// `Exec` of an `Application`.
+fn target_keys(file: &KeyFile) -> &'static [&'static str] {
     match entry_values(file, "Type").as_slice() {
-        [_, _, ..] => true,
-        ["Link"] => entry_values(file, "URL").len() > 1,
-        ["Application"] => entry_values(file, "Exec").len() > 1,
-        _ => false,
+        ["Link"] => &["Type", "URL"],
+        ["Application"] => &["Type", "Exec"],
+        _ => &["Type"],
     }
+}
+
+/// Whether `program` is a relative path with a `/`, which a launcher runs from a folder the
+/// answer cannot name.
+fn relative(program: &str) -> bool {
+    program.contains('/') && !program.starts_with('/')
 }
 
 /// The values, as written, of the unlocalized `key` lines of `file`'s first `Desktop Entry`
