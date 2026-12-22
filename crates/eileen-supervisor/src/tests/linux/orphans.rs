@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
 
 use eileen_stdx::clock::{self, Clock as _};
+use process_wrap::tokio::CommandWrap;
 use rustix::process::{getpid, kill_process, set_child_subreaper};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::runtime::Builder;
@@ -19,7 +20,9 @@ use tokio::time::timeout;
 use super::super::EXITS_WITHIN;
 use super::*;
 use crate::ipc::adopt_orphans;
-use crate::linux::orphans::{REST, Supervised, listed, scanned, supervised, sweep, sweep_at};
+use crate::linux::orphans::{
+    REST, Supervised, listed, scanned, supervise, supervised, sweep, sweep_at,
+};
 use crate::{Child, SupervisorError};
 
 /// How many rounds the test of the children's statuses runs, and how many children of each kind a
@@ -203,6 +206,31 @@ fn every_status_reaches_its_waiter_while_orphans_are_reaped() {
             }
         }
         assert!(comes(no_child_is_left).await, "no zombie is left of any of them");
+    });
+}
+
+/// Makes a fork last until its child has exited, as when its program cannot be started, and a
+/// sweep come before it ends. The wait in it only gives a sweep that did not wait for the fork the
+/// time to find the child: whatever the time is, one that waits never takes it.
+#[test]
+fn a_sweep_during_a_fork_leaves_its_child() {
+    let (done, swept) = sync_channel(1);
+    current_thread().block_on(async {
+        let mut command = crate::child::base_command(
+            &ChildSpec::new("test.sh", "/bin/sh").args(["-c", "exit 9"]),
+        );
+        crate::ffi::own_session_killed_with_parent(&mut command, 0);
+        let mut wrap = CommandWrap::from(tokio::process::Command::from(command));
+        let fork = || {
+            let child = wrap.spawn()?;
+            has_exited(child.id().unwrap());
+            eileen_stdx::thread::spawn_named("test.sweep", move || done.send(sweep()).unwrap())?;
+            let _none_yet = swept.recv_timeout(Duration::from_millis(200));
+            Ok(child)
+        };
+        let mut child = supervise(fork).unwrap();
+        let status = child.wait().await.expect("the sweep left the child its status");
+        assert_eq!(status.code(), Some(9), "its own status");
     });
 }
 

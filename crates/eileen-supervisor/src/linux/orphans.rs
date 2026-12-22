@@ -84,7 +84,7 @@ pub(crate) fn supervised() -> MutexGuard<'static, Supervised> {
 /// Runs `fork`, which starts a supervised child, and holds that child in the set until it is
 /// reaped. The set is locked from before the fork, which also covers a child whose program
 /// cannot be started: the standard library waits for that one before `fork` returns.
-pub(super) fn supervise(
+pub(crate) fn supervise(
     fork: impl FnOnce() -> io::Result<Box<dyn ChildWrapper>>,
 ) -> io::Result<Box<dyn ChildWrapper>> {
     let mut supervised = supervised();
