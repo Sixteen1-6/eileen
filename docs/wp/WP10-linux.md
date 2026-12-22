@@ -1441,12 +1441,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the watch with the error that says why, which stays the answer. Nothing is polled, and dropping
   the watch closes its connection, which ends the subscription. The codec gains `SUBSCRIBE` and
   `SUBSCRIBE_EVENT`, and `audioserver_packet`'s entry the event's decoder, with three seeds more
-  (38). Against the fake server, `eileen-audioserver-linux::it::defaults` (eight tests); against a
+  (38). Against the fake server, `eileen-audioserver-linux::it::defaults` (nine tests); against a
   PulseAudio 16.1 and a `pipewire-pulse` 1.0.5 of the measurement's own, each with two null sinks,
   each new default told once by its name (Measured). It advances BUILD.md 6.12 acceptance 3 by what
   an open echo reference needs to follow a new default sink on PulseAudio, and acceptance 4 by the
-  decoder under the tenth target, not yet fuzzed. The host that opens the loopback again on it comes
-  with `wp10/audio-linux-streams`' streams.
+  decoder under the tenth target, not yet fuzzed. Nothing takes the watch yet: opening the loopback
+  again on a change is left to the Linux host in `eileen-audio`, a later amendment, which is to open
+  `wp10/audio-linux-streams`' streams.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2525,9 +2526,10 @@ Not started yet:
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
   microphone use elsewhere in `eileen-desktop-linux`, which wait for the amendment
   `wp10/audioserver-crate-row`, whose merge answers the audio-server proposal (Decisions to
-  record), and then for the crate's lists and events, after its codec and handshake
-  (`wp10/audioserver-client`) and its server information and devices by name
-  (`wp10/audioserver-defaults`), on which the default endpoints come next;
+  record), and then for the crate's lists and its devices' events, after its codec and handshake
+  (`wp10/audioserver-client`), its server information and devices by name
+  (`wp10/audioserver-defaults`), on which the default endpoints come next, and the server's own
+  event, a change of a default device (`wp10/audioserver-subscribe`);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -2806,7 +2808,8 @@ below).
     handshake: the default sink and source, and the default sink's monitor by name, against a
     fake server, `eileen-audioserver-linux::it::info`, eleven tests),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
-    echo reference needs to follow it, `eileen-audioserver-linux::it::defaults`, eight tests),
+    echo reference needs to follow it on PulseAudio, `eileen-audioserver-linux::it::defaults`, nine
+    tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
