@@ -27,8 +27,9 @@
 //!   `eileen_supervisor::spawn` from an empty environment holding only a home of its own and what
 //!   the case gives. Its answers are e2e.rs's four console lines, in order, each within [`HANG`].
 //! - **The brain** is the run's `eileen-stub-harness` child, found in `/proc` as its speech
-//!   process is. It is a job of the run's, which on Linux is the session its process leads
-//!   (LINUX.md section 5), so it must lead one of its own.
+//!   process is. It is a job of the run's, which on Linux is its process and all that descends from
+//!   it by living parents (LINUX.md section 5). The supervisor starts every child as the leader of
+//!   a session of its own, so it must lead one.
 //! - **The pipes.** While the run serves, a connection to each dispatcher pipe that ends without a
 //!   hello must be closed, as `eileen_run.rs` expects of the test's own copy of the wiring. It
 //!   shows the pipe served, not a caller refused: the dispatcher checks a caller after its hello.
@@ -284,7 +285,7 @@ impl Run {
     }
 
     /// The run's `eileen-stub-harness` children, the brain's process among them. Expects each to
-    /// lead a session of its own, which is its job (the module doc).
+    /// lead a session of its own, as every child of the supervisor's does (the module doc).
     pub(super) fn brains(&self) -> Vec<Process> {
         let brains = self.children(BRAIN);
         for Process { pid, leader, .. } in &brains {
