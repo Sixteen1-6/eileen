@@ -1558,6 +1558,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   comments of its `Cargo.toml` name the tests of `wp10/run-callers-table`,
   `wp10/s1-conversation-session` and `wp10/zone-oracle`. It advances BUILD.md 6.12 acceptance 4 by
   those two seeds, and the item stays partial.
+- `wp10/proc-text-not-utf8` (fix): one name that is not UTF-8 no longer hides a file of `/proc` from
+  `eileen-shell-linux`. The kernel cuts a process's name at 15 bytes, which can fall inside a
+  character, and `LinuxSystemMemory` left such a process out: it was never the largest, and what it
+  had started left Eileen's tree. A mount point is any bytes, and one that is not UTF-8 left the
+  disk of a data folder on btrfs unknown. Both files are now read with U+FFFD for such bytes
+  (`SysRoot::read_lossy`), and the disk's lookup replaces the data folder's path the same way, so a
+  folder whose own name is not UTF-8 keeps the answer of the mount it is on. A replaced mount point
+  is no path, so the disk is unknown where the mount point found holds U+FFFD, which may be another
+  folder's. The path probe's mount table keeps its own split and refusal. Tests:
+  `eileen-shell-linux::it::memory::a_process_whose_name_the_kernel_cut_inside_a_character_can_be_the_largest`,
+  `eileen-shell-linux::it::memory::what_a_process_with_a_cut_name_started_stays_in_eileens_tree`,
+  `eileen-shell-linux::it::machines::a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known`,
+  `eileen-shell-linux::it::machines::a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk`
+  and, for the refusals,
+  `eileen-shell-linux::it::machines::a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk`
+  and `eileen-shell-linux::it::machines::a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it`.
+  It advances none of BUILD.md 6.12's acceptance items.
 - `wp10/atspi-hidden-text` (fix): `Atspi::text` (#87) refused a password field by its role alone,
   and GTK 4.14, Ubuntu 24.04's, gives `password text` to `GtkPasswordEntry` alone. A libadwaita
   password row, or an entry made invisible, is a `text` whose `GetText` answers what was typed, so
