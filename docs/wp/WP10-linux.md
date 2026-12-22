@@ -1511,17 +1511,25 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   started no later. The walk ends in a job, at a registered leader still unreaped; outside, at a
   process older than the core, at PID 1 or at one with no parent in the PID namespace; and unknown,
   an error that every caller check refuses, at the core, at an unproven link or past 256 processes.
+  A caller in a PID namespace below the core's is never outside, only in a job or unknown: the
+  kernel gives an orphan there to that namespace's own PID 1 and not to the core, so a member that
+  entered a container of the user's with `nsenter` could orphan a process to a parent outside (seen
+  on this machine with `unshare -Urpf` and a scratch test, not committed, since Ubuntu's runners
+  restrict user namespaces; without the check `Peer::facts` said outside, with it unknown). The cost
+  is that a caller inside such a container is refused.
   A parent may be another user's (`sudo`, `sshd`); only the caller itself is held to `Peer::open`'s
   checks. `ipc::adopt_orphans` makes a process the child subreaper of what it starts, and where it
   was not called nothing but the process itself is shown to be outside. `run_callers`' rows (c) and
   (d) flip to MACOS.md section 6's answers, with the test's run making that call
   (`eileen-shell-linux::it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents`).
-  Three tests have new names: `run_callers`' (`..._as_linux_jobs_by_session_do`),
+  Four tests have new names: `run_callers`' (`..._as_linux_jobs_by_session_do`),
   `run_admission`'s `the_same_hook_from_a_child_in_no_registry_is_refused`
-  (`..._from_outside_every_job_is_refused`) and the supervisor's
+  (`..._from_outside_every_job_is_refused`), and the supervisor's
   `a_descendant_that_leaves_its_session_is_still_in_its_job`
-  (`a_grandchild_is_in_its_job_until_it_leaves_the_session`).
-  Ten tests of the walk over tables (`eileen-supervisor::ipc::linux::lineage::tests`) and seven
+  (`a_grandchild_is_in_its_job_until_it_leaves_the_session`) and
+  `what_a_reaped_child_left_behind_is_unknown`
+  (`a_session_whose_leader_is_reaped_matches_no_job`).
+  Eleven tests of the walk over tables (`eileen-supervisor::ipc::linux::lineage::tests`) and seven
   against real processes (`eileen-supervisor::tests::jobs::linux`), with the start check and the
   second read of the link each taken out in turn and seen to fail one. A `stat` line of a process
   reaped as it is read names parent 0 and session -1 (`do_task_stat`, `fs/proc/array.c` at v6.18),
@@ -3917,10 +3925,18 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     `/proc/<pid>` folder and the hooks' port's owner from sock_diag, and a caller's job is that
     of the first registered child its chain of proven parents reaches. The core is the subreaper of
     what it starts, so an orphan of a job is the core's child in no registry, unknown and refused,
-    never outside. On an OS other than Windows and
-    Linux every call answers `Unsupported`, so no build there accepts a caller it could not
-    check." Until then section 2.12 describes a Linux build that refuses every caller, which
-    `main` has not been since #463.
+    never outside, and so is a caller of another PID namespace, a container's, in no job. On an
+    OS other than Windows and Linux every call answers `Unsupported`, so no build there accepts a
+    caller it could not check." Section 3.1's paragraph on the `ipc` module says the same of Linux
+    (`docs/BUILD.md:1370`, "On Linux each constructor and call answers `IpcError::Unsupported`
+    until WP10 builds the forms") and names the cgroup scope among those forms. Asked for that
+    sentence, in the same amendment: "On Linux the same names hold the forms of
+    [LINUX.md](LINUX.md) section 5 (sockets under `$XDG_RUNTIME_DIR/eileen/`, `SO_PEERCRED`, the
+    caller's `/proc/<pid>` folder with its `exe`, its job by its chain of proven parents, and
+    sock_diag), which the Linux lane builds and tests. On an OS other than Windows and Linux each
+    constructor and call answers `IpcError::Unsupported`, so no build there accepts a caller it
+    could not check." Until then section 2.12 describes a Linux build that refuses every caller,
+    which `main` has not been since #463.
 42. **The run-wide lists in Linux's layout** (WP2). #648's `RunWide::read` lists the toolchain,
     credential and browser folders as Windows lays them out and leaves "Linux's names" to WP10
     (`crates/eileen-runtime/src/paths/wide.rs:9-10`), and `eileen-cli` gives Linux an empty
@@ -5979,9 +5995,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      - Drafted ahead of the answer: `wp10/jobs-by-parents-walk`, on `wp10/supervisor-tree-kill`,
        has 2's walk, `facts` by it, the subreaper call and 5's rows, without the reaper. Where it
        goes further than choice 1's text, the core's own process is outside whatever the setting,
-       and a parent is opened whosever process it is. It merges only after the owner's yes, 3's set
-       and the reaper, and 4's call, without which `eileen run` would refuse every caller from
-       outside its jobs.
+       a parent is opened whosever process it is, and a caller in a PID namespace below the core's
+       that its chain places in no job is unknown, not outside. It merges only after the owner's
+       yes, 3's set and the reaper, and 4's call, without which `eileen run` would refuse every
+       caller from outside its jobs.
 - Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
   first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
   is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
@@ -6392,8 +6409,10 @@ Measured so far, each where it is recorded:
   | 256 links, refused at the bound | 8.4 ms | 8.5 to 8.6 ms | 13.3 ms |
 
   So a link costs about 33 us, and the bound under 14 ms, within the loopback server's `read_within`
-  and the dispatcher's 5 s. Not yet verified: a release build, a machine under more load, and the
-  real claude CLI's shim and Bash commands as callers.
+  and the dispatcher's 5 s. These ran before the check of the caller's PID namespace, which only a
+  walk that leaves the run makes: one run of 1000 calls each way, with `Peer::open` in the time, had
+  a median of 67 us with it and 61 us without. Not yet verified: a release build, a machine under
+  more load, and the real claude CLI's shim and Bash commands as callers.
 
 Not yet verified:
 
