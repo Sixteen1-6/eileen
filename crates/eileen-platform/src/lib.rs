@@ -30,10 +30,9 @@
 //! - One machine hash derivation for every OS, pinned by a golden vector
 //!   (`it::machine::the_golden_vector_is_stable`, run on Windows and Linux).
 //! - A shipped binary never enables `fake` (check 15 reads the feature lists).
-//! - A path probe opens only a path on its OS's allow-list: on Windows a drive or volume path,
-//!   on Linux an absolute one outside `/sys`, `/dev` and `/proc` but a process's folder.
-//!   [`PathForm::allow_listed`] is the one definition, and `FakePathProbe` refuses by its form's
-//!   whatever answer a test set
+//! - A path probe opens only a path on its OS's allow-list (defined by [`PathForm::allow_listed`]
+//!   alone): on Windows a drive or volume path, on Linux an absolute one outside `/sys`, `/dev`
+//!   and `/proc` but a process's folder. `FakePathProbe` refuses by its form's whatever a test set
 //!   (`it::paths::a_pipe_a_device_and_every_unc_spelling_are_off_the_allow_list`,
 //!   `it::paths::linux_kernel_folders_are_off_linuxs_allow_list`,
 //!   `it::paths::a_linux_fake_applies_linuxs_form_whatever_is_set` and the unit test
@@ -53,10 +52,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-platform`.
-//! - Layers: unit tests for each fake and of the chord grammar, integration tests for
-//!   [`machine`] with a temporary root and for the fixture machines through
-//!   `machine\facts.toml`'s format, and table tests of the two path rules, Windows' and
-//!   Linux's rows each on every OS.
+//! - Layers: unit tests for each fake and of the chord grammar, integration tests for [`machine`]
+//!   with a temporary root and for the fixture machines through `machine\facts.toml`'s format,
+//!   and table tests of the two path rules, Windows' and Linux's rows each on every OS.
 //! - A bug here starts as a fleet result whose machine hash changed between runs.
 //!
 //! # Traps
