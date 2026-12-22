@@ -43,7 +43,7 @@ use eileen_contracts::harness::{
 use eileen_contracts::ids::{
     Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
-use eileen_contracts::jobs::{Cost, JobKind, Toolset};
+use eileen_contracts::jobs::{Cost, JobKind, Toolset, TurnAuthority};
 use eileen_contracts::ports::InputSink;
 use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
@@ -51,6 +51,7 @@ use tokio::task::JoinHandle;
 
 use super::model_ids::ModelIds;
 use super::{MAX_COMMANDS, MAX_SESSIONS, RETRY_EVERY};
+use crate::doing::Entry;
 use crate::session::endpoints::{SessionEndpoints, StartError, run_brain};
 use crate::session::session_grounds;
 use crate::{AnyBrain, BrainBackend as _, BrainModel, DriverError, HarnessConfig};
@@ -106,7 +107,7 @@ impl Slot {
 
 /// What a process's task carries out, in order.
 enum Command {
-    Turn { turn: TurnId, message: String, ctx: TraceCtx },
+    Turn { turn: TurnId, message: String, authority: TurnAuthority, ctx: TraceCtx },
     Interrupt,
 }
 
@@ -144,9 +145,9 @@ impl Brains {
         }
         self.ending.retain(|task| !task.is_finished());
         match command {
-            // The dispatcher holds each turn's authority; the process needs none of it.
-            BrainCmd::Turn { slot, turn, message, authority: _ } => {
-                if !self.send(slot, Command::Turn { turn, message, ctx }) {
+            // The authority is for the record of what the process is doing, not for the process.
+            BrainCmd::Turn { slot, turn, message, authority } => {
+                if !self.send(slot, Command::Turn { turn, message, authority, ctx }) {
                     self.refuse(failed(turn, 0), ctx);
                 }
             }
@@ -207,7 +208,9 @@ impl Brains {
         for (_, Slot { commands, stop, which, task }) in slots {
             task.abort();
             tasks.push(task);
-            held.push((commands, stop, which));
+            // Its commands go last: a task in the middle of a poll sees them close, and by then
+            // `shut_down` tells it why.
+            held.push((stop, which, commands));
         }
         for task in ending {
             task.abort();
@@ -283,7 +286,8 @@ struct Process {
 }
 
 /// One process from its spawn to its `Exited`, which goes after its endpoints are closed and
-/// after every turn still queued for it has ended.
+/// after every turn still queued for it has ended. A task still running as the component stops
+/// says nothing.
 async fn run(shared: Shared, process: Process) {
     let Process { instance, mut spec, model, mut commands, stop, which } = process;
     let code = match crate::brain_for(model.route, &shared.cfg) {
@@ -314,6 +318,10 @@ async fn run(shared: Shared, process: Process) {
             None
         }
     };
+    // The core has stopped listening: an exit now would be read as a crash.
+    if shut_down(&stop) {
+        return;
+    }
     // Closed first, so a command sent once the core has the `Exited` finds the slot empty.
     commands.close();
     while let Ok(command) = commands.try_recv() {
@@ -323,6 +331,13 @@ async fn run(shared: Shared, process: Process) {
     }
     let exited = BrainEvent::Exited { which: *which.borrow(), instance, code };
     shared.out.deliver(exited, TraceCtx::default()).await;
+}
+
+/// Whether the component is stopping: the slot has gone with no stop ordered. A slot the core
+/// stops or replaces sets the flag before it goes, and one whose process ended goes only once
+/// its commands are closed, so [`run`] asks this before it closes them.
+fn shut_down(stop: &watch::Receiver<bool>) -> bool {
+    stop.has_changed().is_err() && !*stop.borrow()
 }
 
 /// What a process's task lends [`spawned`].
@@ -344,8 +359,14 @@ async fn spawned(
     let Held { commands, stop, which, instance } = held;
     let ready = AtomicBool::new(false);
     let mut stopping = stop.clone();
-    let driving =
-        Driving { commands, stop: stop.clone(), which: which.clone(), instance, out: &shared.out };
+    let driving = Driving {
+        commands,
+        stop: stop.clone(),
+        which: which.clone(),
+        instance,
+        doing: shared.cfg.doing.enter(spec.session),
+        out: &shared.out,
+    };
     let (ready_ref, redactor) = (&ready, &shared.redactor);
     let start_which = *which.borrow();
     // The brain moves into the spawn, so it is dropped, killing its process, before
@@ -371,13 +392,15 @@ struct Driving<'a> {
     stop: watch::Receiver<bool>,
     which: watch::Receiver<BrainSlot>,
     instance: u32,
+    /// The turn it is in, for the origin of its tool calls.
+    doing: Entry,
     out: &'a Out,
 }
 
 /// A ready process, until it exits: its commands go in, its events go to the core, all but its
 /// `Exited`, whose code it gives.
 async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>, DriverError> {
-    let Driving { commands, mut stop, mut which, instance, out } = driving;
+    let Driving { commands, mut stop, mut which, instance, doing, out } = driving;
     let mut contexts: VecDeque<(TurnId, TraceCtx)> = VecDeque::with_capacity(TURN_CONTEXTS);
     // The route and model its `Ready` named, once it was sent, for a promotion's `Ready`.
     let mut announced = None;
@@ -389,6 +412,7 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
             biased;
             _set = stop_set(&mut stop), if !stopping => {
                 stopping = true;
+                doing.idle();
                 brain.stop().await;
             }
             changed = which.changed(), if slot_held => match changed {
@@ -407,19 +431,24 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
                 // The component is stopping.
                 None => {
                     stopping = true;
+                    doing.idle();
                     brain.stop().await;
                 }
-                Some(Command::Turn { turn, message, ctx }) => {
+                Some(Command::Turn { turn, message, authority, ctx }) => {
                     if contexts.len() == TURN_CONTEXTS {
                         contexts.pop_front();
                     }
                     contexts.push_back((turn, ctx));
+                    // Before the line is written, since a call can follow it at once.
+                    doing.turn(turn, authority);
                     if let Err(error) = brain.turn(turn, message).await {
+                        doing.ended(turn);
                         tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
                         out.deliver(failed(turn, instance), ctx).await;
                     }
                 }
                 Some(Command::Interrupt) => {
+                    doing.interrupted();
                     if let Err(error) = brain.interrupt().await {
                         tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
                     }
@@ -438,6 +467,9 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<Option<i32>
                     }
                     Some(event @ (BrainEvent::TextDelta { turn, .. }
                     | BrainEvent::TurnDone { turn, .. })) => {
+                        if matches!(event, BrainEvent::TurnDone { .. }) {
+                            doing.ended(turn);
+                        }
                         let ctx = contexts.iter().find(|(id, _)| *id == turn).map(|(_, ctx)| *ctx);
                         (event, ctx)
                     }

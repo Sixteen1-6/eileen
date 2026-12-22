@@ -96,7 +96,7 @@ table in docs/BUILD.md section 4b.3 is the list.
 | Errors | Typed error enums in libraries; no `unwrap`, `expect` or `panic!` outside tests |
 | Unsafe | Only in a crate's private `ffi` module, one operation per block, each with a safety comment |
 | Cross-process types | Only `eileen-contracts` types cross a process, pipe, file or socket |
-| Platform code | Windows code in `-win` crates and Windows target tables; neutral crates build and test on Linux |
+| Platform code | Each OS's code in its `-win`, `-mac` or `-linux` crates and its own target tables; neutral crates build and test on Linux |
 | Tests | nextest; unit tests beside the code, one `tests/it` binary per crate, the simulator for core behaviour, insta snapshots, fuzz targets for untrusted parsers |
 
 ## Writing style for docs
