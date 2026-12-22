@@ -278,6 +278,7 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
     let expected = SinkInfo {
         index: 4,
         name: "RDPSink".to_owned(),
+        description: Some("a description".to_owned()),
         monitor_source_name: Some("RDPSink.monitor".to_owned()),
         sample_spec: STEREO,
         channel_map: vec![1, 2],
@@ -288,6 +289,7 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
     let expected = SourceInfo {
         index: 5,
         name: "RDPSink.monitor".to_owned(),
+        description: Some("a description".to_owned()),
         monitor_of_sink: Some(4),
         sample_spec: STEREO,
     };
@@ -305,6 +307,29 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
         ],
         "each by name"
     );
+}
+
+#[test]
+fn a_device_with_a_null_or_empty_description_has_none() {
+    let server = FakeServer::start(|client| {
+        shake_hands(client);
+        let (_, sink, _) = client.read();
+        let mut reply = device(4, "RDPSink", (5, Some("RDPSink.monitor")));
+        reply[2] = text("");
+        client.reply(sink, &reply);
+        let (_, source, _) = client.read();
+        let mut reply = device(6, "RDPSource", (NO_INDEX, None));
+        reply[2] = Value::String(None);
+        client.reply(source, &reply);
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    let sink = audio.sink_by_name("RDPSink", DEADLINE).unwrap();
+    assert_eq!(sink.description, None, "an empty description describes nothing");
+    let source = audio.source_by_name("RDPSource", DEADLINE).unwrap();
+    assert_eq!(source.description, None, "nor does the null string");
+    assert_eq!(source.name, "RDPSource", "and the fields after it read as before");
+    drop(audio);
+    server.finish();
 }
 
 #[test]

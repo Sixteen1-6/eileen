@@ -15,8 +15,9 @@
 //! default; an empty one, as `pipewire-pulse` gives before it has the graph; or the name that
 //! stands for whatever is default, as `pipewire-pulse` gives when it has no such device
 //! (`@DEFAULT_SINK@`, `@DEFAULT_SOURCE@`, `@DEFAULT_MONITOR@`), which no device can have, since
-//! `@` is not in a valid name (`pa_namereg_is_valid_name`). No name the server sends goes into an
-//! error.
+//! `@` is not in a valid name (`pa_namereg_is_valid_name`). A device's description, the name its
+//! user sees, is `None` when it is the null string or an empty one. No name or description the
+//! server sends goes into an error.
 
 use eileen_platform::Deadline;
 
@@ -52,6 +53,9 @@ pub struct SinkInfo {
     pub index: u32,
     /// Its name.
     pub name: String,
+    /// Its description, the name its user sees ("USB Headset"), which may carry the user's
+    /// name; `None` when the server gives none or an empty one.
+    pub description: Option<String>,
     /// The name of the source that records what it plays: the reference echo cancellation
     /// needs, as WASAPI's loopback is on Windows.
     pub monitor_source_name: Option<String>,
@@ -68,6 +72,8 @@ pub struct SourceInfo {
     pub index: u32,
     /// Its name.
     pub name: String,
+    /// Its description, as a sink's is ([`SinkInfo::description`]).
+    pub description: Option<String>,
     /// The index of the sink it monitors, for a sink's monitor; `None` for a microphone or
     /// another source that records from outside the server.
     pub monitor_of_sink: Option<u32>,
@@ -131,33 +137,47 @@ pub(crate) fn server_info(reply: &mut Reader<'_>) -> Result<ServerInfo, TagError
 
 /// Reads `GET_SINK_INFO`'s reply as far as the monitor source's name.
 pub(crate) fn sink_info(reply: &mut Reader<'_>) -> Result<SinkInfo, TagError> {
-    let (index, name, sample_spec, channel_map) = device(reply)?;
+    let Device { index, name, description, sample_spec, channel_map } = device(reply)?;
     // The monitor source's index, which `pipewire-pulse` gives as the sink's own.
     reply.u32()?;
     let monitor_source_name = named(reply.string()?);
-    Ok(SinkInfo { index, name, monitor_source_name, sample_spec, channel_map })
+    Ok(SinkInfo { index, name, description, monitor_source_name, sample_spec, channel_map })
 }
 
 /// Reads `GET_SOURCE_INFO`'s reply as far as the index of the sink it monitors.
 pub(crate) fn source_info(reply: &mut Reader<'_>) -> Result<SourceInfo, TagError> {
-    let (index, name, sample_spec, _channel_map) = device(reply)?;
+    let Device { index, name, description, sample_spec, .. } = device(reply)?;
     let monitor_of_sink = Some(reply.u32()?).filter(|&sink| sink != NO_INDEX);
-    Ok(SourceInfo { index, name, monitor_of_sink, sample_spec })
+    Ok(SourceInfo { index, name, description, monitor_of_sink, sample_spec })
 }
 
-/// The fields a sink's reply and a source's begin with, read as far as the mute: the index, the
-/// name, the sample spec and the channel map, with the description, the owner module, the volume
-/// and the mute between them skipped.
-fn device(reply: &mut Reader<'_>) -> Result<(u32, String, SampleSpec, Vec<u8>), TagError> {
+/// The fields a sink's reply and a source's begin with.
+struct Device {
+    index: u32,
+    name: String,
+    description: Option<String>,
+    sample_spec: SampleSpec,
+    channel_map: Vec<u8>,
+}
+
+/// Reads the fields a sink's reply and a source's begin with, as far as the mute: the index, the
+/// name, the description, the sample spec and the channel map, with the owner module, the volume
+/// and the mute after them skipped.
+fn device(reply: &mut Reader<'_>) -> Result<Device, TagError> {
     let index = reply.u32()?;
     let name = reply.string()?.ok_or(TagError::Missing("a device's name"))?;
-    reply.string()?;
+    let description = described(reply.string()?);
     let sample_spec = reply.sample_spec()?;
     let channel_map = reply.channel_map()?;
     reply.u32()?;
     reply.cvolume()?;
     reply.boolean()?;
-    Ok((index, name, sample_spec, channel_map))
+    Ok(Device { index, name, description, sample_spec, channel_map })
+}
+
+/// The description `description`, or `None` for an empty one, which describes nothing.
+pub(crate) fn described(description: Option<String>) -> Option<String> {
+    description.filter(|description| !description.is_empty())
 }
 
 /// The name `name`, or `None` where it names no device (the module's doc).
