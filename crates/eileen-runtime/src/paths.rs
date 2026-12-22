@@ -46,8 +46,8 @@
 //! Linux's form has one root, `/`, and `/` alone separates: a backslash, a colon, a newline and
 //! a trailing dot are part of a name, so `/home/u/job\x` is a folder beside `/home/u/job`, and
 //! `C:\x` is a relative path, `Unknown`. Only the `.git` flag still reads a backslash as a
-//! separator there, as git's `is_ntfs_dotgit` does on every OS, since a flag only makes a path
-//! stricter. On top of the rules above:
+//! separator there, as git does on every OS when it checks a path for its index (`verify_path`
+//! in its `read-cache.c`), since a flag only makes a path stricter. On top of the rules above:
 //!
 //! - A path in a process's folder of `/proc` (`/proc/<pid>`, `self`, `thread-self`) is
 //!   `Credential` whatever the scope: its `environ` holds a session's tokens, and its `root`,
