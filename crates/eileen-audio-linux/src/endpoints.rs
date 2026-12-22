@@ -5,7 +5,8 @@
 //! - `register_audio_thread`: [`RealtimeKit::promote`] for the calling thread, on the system bus.
 //! - `set_communications_ducking`: nothing to do to opt out, and nothing to opt back into.
 //! - `default_capture`: the audio server's default source, where it is a microphone;
-//!   `default_render_loopback`: the default sink's monitor, a source too. The next section says how.
+//!   `default_render_loopback`: the default sink's monitor, a source too. The next section says
+//!   how.
 //! - `endpoints` and `watch_endpoints`: the trait's `Unavailable`. They wait for the client's
 //!   requests for the server's sink and source lists, and for its events (`SUBSCRIBE`).
 //!

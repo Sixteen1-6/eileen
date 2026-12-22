@@ -54,7 +54,7 @@
 //!
 //! - Registration blocks its caller for a few system-bus round trips, and on first use for
 //!   rtkit's D-Bus activation: register once per thread, before its first period.
-//! - An open loopback may stay on its old sink after a new default, and nothing says so (`streams`).
+//! - An open loopback may stay on its sink after a new default, and nothing says so (`streams`).
 //! - The `RLIMIT_RTTIME` bound is process-wide and permanent, processes started after it inherit
 //!   it, and a real-time thread that runs `RTTimeUSecMax` without blocking kills the process.
 //! - rtkit refuses calls past its per-user limits (25 threads; 25 calls in 20 s), a revert

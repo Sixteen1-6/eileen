@@ -4287,7 +4287,7 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   attaches its uid to every write whatever the server's timing.
 - With no microphone, the default source is what the speakers play (`wp10/audio-linux-streams`).
   PulseAudio 17.0 takes the best of all its sources and only ranks a sink's monitor below the
-  others, or above one whose port is unplugged (`compare_sources` in `pulsecore/core.c`), so a
+  others, and above one with nothing plugged in (`compare_sources` in `pulsecore/core.c`), so a
   machine with speakers has a default source, and a record stream that names no source gets it
   (`pa_namereg_get` in `namereg.c`). WirePlumber counts sinks among the candidates for the default
   audio source too (0.4.17's `modules/module-default-nodes.c`, 0.5.8's
