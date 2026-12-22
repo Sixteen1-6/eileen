@@ -427,13 +427,13 @@ impl LinuxShell {
         let (asks, taken) = mpsc::channel(ASKS);
         *held = Some(asks.clone());
         drop(held);
-        let LinuxShellSettings { notifier, deadline, .. } = &self.settings;
+        let LinuxShellSettings { notifier, deadline, portal_retry_after, .. } = &self.settings;
         let entry = &notifier.desktop_entry;
         let app_id = entry.strip_suffix(".desktop").unwrap_or(entry).to_owned();
         let system = || -> Arc<dyn Clock> { Arc::new(*eileen_stdx::clock::system()) };
         let clock = self.clock.clone().unwrap_or_else(system);
-        let (sink, deadline) = (self.sink(), *deadline);
-        (asks, Some(Holder { asks: taken, deadline, app_id, sink, clock }))
+        let (sink, deadline, retry_after) = (self.sink(), *deadline, portal_retry_after.clone());
+        (asks, Some(Holder { asks: taken, deadline, retry_after, app_id, sink, clock }))
     }
 
     /// The tray holder's asks, and, when there is no holder yet or the last has ended, a new one

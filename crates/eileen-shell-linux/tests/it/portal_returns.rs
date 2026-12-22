@@ -16,7 +16,9 @@ use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 use eileen_dbus_linux::testing::{PrivateBus, round_trip};
-use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, Names, OwnerChanges, name_owner, owner_changes};
+use eileen_dbus_linux::{
+    Bridge, Buses, DEFAULT_DEADLINE, Names, OwnerChanges, name_owner, owner_changes,
+};
 use eileen_platform::{Deadline, ShellHost};
 use eileen_shell_linux::{
     COMPONENT_STOP_WAIT, DbusError, LinuxShell, LinuxShellEvent, LinuxShellSettings, ShellConfig,
@@ -50,6 +52,7 @@ const fn dies_after(answered: usize) -> Modes {
 /// drop in order, the bus last.
 struct Rig {
     shell: LinuxShell,
+    bridge: Bridge,
     events: mpsc::Receiver<LinuxShellEvent>,
     first: zbus::Connection,
     /// The first portal's one bind.
@@ -72,12 +75,12 @@ impl Rig {
         let settings =
             LinuxShellSettings { portal_retry_after: waits.to_vec(), ..settings(deadline, None) };
         let bridge = Bridge::on_private_bus(&bus).unwrap();
-        let shell = LinuxShell::new(bridge, settings).with_events(sink);
+        let shell = LinuxShell::new(bridge.clone(), settings).with_events(sink);
         shell.register_hotkey("ctrl+alt+m", 1).unwrap();
         let bind = bind_of(&mut reports, 1);
         assert!(matches!(answer_of(&mut events), LinuxShellEvent::ShortcutsBound(_)), "bound");
         let observer = fakes.runtime.block_on(bus.connect());
-        Self { shell, events, first, bind, observer, fakes, bus }
+        Self { shell, bridge, events, first, bind, observer, fakes, bus }
     }
 
     /// The next portal on the bus, answering as `modes` say, and what it reports.
@@ -113,18 +116,20 @@ impl Rig {
         self.fakes.runtime.block_on(owner_changes(&self.observer, Names::Name(name))).unwrap()
     }
 
-    /// Lets the holder take what the bus has sent it, and send what that has it send, since each
-    /// call to its connection follows both on the bus; and checks that it has not ended.
+    /// Lets the holder take what the bus has sent it, and what comes of that, and checks that it
+    /// has not ended: a job on the bridge's thread, the holder's own, asks the bus a few times
+    /// who owns the holder's connection.
     fn settle(&self) {
-        let (peer, holder) = ("org.freedesktop.DBus.Peer", self.bind.caller.as_str());
-        let owner = self.fakes.runtime.block_on(async {
-            for _ in 0..3 {
-                // An error means the holder has left the bus, as the owner then shows.
-                let _ignored =
-                    self.observer.call_method(Some(holder), "/", Some(peer), "Ping", &()).await;
+        let holder = self.bind.caller.clone();
+        let ask = |buses: Buses| async move {
+            let session = buses.session().await?;
+            let mut owner = None;
+            for _ in 0..4 {
+                owner = name_owner(&session, &holder).await?;
             }
-            name_owner(&self.observer, holder).await.unwrap()
-        });
+            Ok(owner)
+        };
+        let owner = self.bridge.call("the holder's owner", DEFAULT_DEADLINE, ask).unwrap();
         assert!(owner.is_some(), "the holder has ended, and with it every shortcut");
     }
 

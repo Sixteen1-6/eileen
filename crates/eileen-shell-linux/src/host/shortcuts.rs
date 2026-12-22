@@ -41,6 +41,8 @@ pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
 /// 500 ms delay (`org.gnome.desktop.peripherals.keyboard`), so a held key stays one press.
 pub const PRESS_GAP: Duration = Duration::from_millis(600);
 
+use retries::Retries;
+
 pub use retries::PORTAL_RETRY_AFTER;
 
 /// How many asks wait for the holder, at most.
@@ -88,7 +90,8 @@ pub enum LinuxShellEvent {
     /// The desktop bound none: the user dismissed its dialog or the portal refused, both of
     /// which GNOME answers with 2 ("refused or cancelled"), no answer came within
     /// [`CONSENT_WAIT`], a new session could not open, or the portal left the bus
-    /// (`Unavailable`), which its name's next owner binds again. A changed set is bound in a new
+    /// (`Unavailable`) or a new session's calls unanswered (`DeadlineExceeded`), after either of
+    /// which the holder binds the set again once a portal answers. A changed set is bound in a new
     /// session once the one before has closed, so the shortcuts bound before are off while its
     /// dialog waits. Once the desktop refuses the changed set, the holder binds the set it had
     /// again, which GNOME answers from what it stored, without a dialog, and the new shortcut
@@ -193,6 +196,8 @@ pub(super) struct Holder {
     pub(super) asks: mpsc::Receiver<Ask>,
     /// The shell's deadline, which bounds connecting, and opening each session.
     pub(super) deadline: Deadline,
+    /// How long it waits before each session it opens by itself ([`PORTAL_RETRY_AFTER`]).
+    pub(super) retry_after: Vec<Duration>,
     /// The app ID the portal's host registry is given.
     pub(super) app_id: String,
     pub(super) sink: Option<EventSink>,
@@ -222,11 +227,13 @@ pub(super) async fn put(
 /// registry's call is the connection's first, it follows the portal's name and its backends' and
 /// opens a session and serves it, and a new one each time a set must be bound again, the name
 /// has a new owner, or a backend loses its owner. The old one is closed first, when its portal
-/// still owns the name, so that its grabs stand in no new one's way. It ends when the shell's
-/// end of the asks drops, when the portal ends the session, or when a session cannot open,
-/// which every ask then waiting is answered with; the next ask starts a new holder.
+/// still owns the name, so that its grabs stand in no new one's way. While the portal is gone or
+/// leaves its calls unanswered, it waits for the next, as [`Holding::without_portal`] says. It
+/// ends when the shell's end of the asks drops, when the portal ends the session, when the
+/// portal refuses a new one, or when the first cannot open, which every ask then waiting is
+/// answered with; the next ask starts a new holder.
 async fn hold(buses: Buses, holder: Holder) {
-    let Holder { asks, deadline, app_id, sink, clock } = holder;
+    let Holder { asks, deadline, retry_after, app_id, sink, clock } = holder;
     // A connect gives up on its own only at its method timeout, so the holder bounds its own by
     // the deadline, as the keep-awake holder does.
     let until = Instant::now().checked_add(deadline.budget());
@@ -244,8 +251,10 @@ async fn hold(buses: Buses, holder: Holder) {
         Ok(backends) => backends,
         Err(error) => return refuse(asks, &error),
     };
-    let wanted = Wanted::default();
-    Holding { conn, app_id, deadline, asks, owners, backends, sink, clock, wanted }.run().await;
+    let (retries, wanted) = (Retries::new(retry_after), Wanted::default());
+    let holding =
+        Holding { conn, app_id, deadline, retries, asks, owners, backends, sink, clock, wanted };
+    holding.run().await;
 }
 
 /// A started holder: its connection, the asks, the owner changes of the portal and its backends,
@@ -256,6 +265,8 @@ struct Holding {
     app_id: String,
     /// The shell's deadline, which bounds opening each session.
     deadline: Deadline,
+    /// The opens since the desktop last answered a bind, and the waits between them.
+    retries: Retries,
     asks: mpsc::Receiver<Ask>,
     /// The owner changes of the portal's name, from before the first session.
     owners: OwnerChanges,
@@ -311,7 +322,10 @@ impl Holding {
                     }
                 }
                 // The session went with its portal: a `Close` would only reach the new one.
-                Ok(Next::Moved(rebind)) => Opening { opened: self.open().await, rebind, ask: None },
+                Ok(Next::Moved(rebind)) => match self.reopen(rebind).await {
+                    Ok(next) => next,
+                    Err(ended) => return refuse(self.asks, &ended),
+                },
                 Ok(Next::Lost(rebind)) => {
                     let off = DbusError::Unavailable { what: SESSION };
                     self.report(LinuxShellEvent::ShortcutsRefused(off));
@@ -337,14 +351,21 @@ impl Holding {
         Ok((session, events))
     }
 
-    /// A new session on the same portal, which binds `rebind`. When the portal's name has no
-    /// owner by then, as when the portal went at the same time as its backend and the holder
-    /// heard the backend's change first, it waits for the name's next owner as after `Lost`,
-    /// once the sink hears the shortcuts are off; so which change it heard first does not
-    /// decide whether the holder ends. `Err` ends the holder.
+    /// [`Self::open`] for a holder that has served a session, counted in its [`Retries`].
+    async fn open_again(&mut self) -> Result<(ShortcutsSession, ShortcutEvents), DbusError> {
+        let opened = self.open().await;
+        self.retries.opened(!matches!(opened, Err(DbusError::Unavailable { .. })));
+        opened
+    }
+
+    /// A new session at once, which binds `rebind`. When no portal answers ([`unanswered`]), as
+    /// when the portal went at the same time as its backend and the holder heard the backend's
+    /// change first, or went in the middle of the open, the sink hears that the shortcuts are
+    /// off and the holder waits as after `Lost`; so neither which change it heard first nor when
+    /// the portal went decides whether the holder ends. `Err` ends the holder.
     async fn reopen(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
-        match self.open().await {
-            Err(error @ DbusError::Unavailable { .. }) => {
+        match self.open_again().await {
+            Err(error) if unanswered(&error) => {
                 if rebind.is_some() {
                     self.report(LinuxShellEvent::ShortcutsRefused(error));
                 }
@@ -361,35 +382,60 @@ impl Holding {
         }
     }
 
-    /// Waits while no portal owns its name for the name's next owner, whose new session binds
-    /// `rebind`, or for an ask. Its call opens a session at once, which lets the bus start the
-    /// portal where it can, and that session binds the whole set with the ask's shortcut. An
-    /// ask whose open still finds no portal is answered so (`Unavailable`), its shortcut not
-    /// taken, and the holder waits on. `Err` ends the holder.
+    /// Waits, once the portal has gone or has left an open unanswered, for the first of: the
+    /// next wait of its [`Retries`], the name's next owner, or an ask. Each opens a session at
+    /// once, whose call lets the bus start the portal where it can, and the session binds
+    /// `rebind`, or for an ask the whole set with the ask's shortcut. An open that no portal
+    /// answers either has the holder wait on, the ask answered so and its shortcut not taken.
+    /// The waits come to an end, and so do the opens on new owners once enough portals have
+    /// died of them ([`Retries::welcomes_an_owner`]); an ask is always opened for. `Err` ends
+    /// the holder.
     async fn without_portal(&mut self, rebind: Option<Rebind>) -> Result<Opening, DbusError> {
+        let after = |wait: Option<Duration>| wait.and_then(|wait| Instant::now().checked_add(wait));
+        let mut open_at = after(self.retries.wait());
         loop {
-            tokio::select! {
-                ask = self.asks.recv() => {
-                    let ask = ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?;
-                    match self.open().await {
-                        Err(error @ DbusError::Unavailable { .. }) => {
-                            let _ignored = ask.answer.send(Err(error));
-                        }
-                        opened => {
-                            return Ok(Opening { opened, rebind: Some(Rebind::Whole), ask: Some(ask) });
-                        }
-                    }
-                }
+            let ask = tokio::select! {
+                ask = self.asks.recv() => Some(ask.ok_or_else(|| ended(HOLDER, SHELL_GONE))?),
                 change = self.owners.next() => {
                     let change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
-                    if change.new.is_some() {
-                        return Ok(Opening { opened: self.open().await, rebind, ask: None });
+                    if !self.owned_since(change).await || !self.retries.welcomes_an_owner() {
+                        continue;
                     }
+                    None
                 }
                 // Passed over: no session is open, and the next opens on the backend of then.
                 change = self.backends.next() => {
                     let _change = change.ok_or_else(|| ended(HOLDER, CONNECTION_GONE))?;
+                    continue;
                 }
+                () = tokio::time::sleep_until(open_at.unwrap_or_else(Instant::now)),
+                    if open_at.is_some() => None,
+            };
+            match self.open_again().await {
+                Err(error) if unanswered(&error) => {
+                    if let Some(ask) = ask {
+                        let _ignored = ask.answer.send(Err(error));
+                    }
+                    open_at = after(self.retries.wait());
+                }
+                opened => {
+                    let rebind = if ask.is_some() { Some(Rebind::Whole) } else { rebind };
+                    return Ok(Opening { opened, rebind, ask });
+                }
+            }
+        }
+    }
+
+    /// Whether the portal's name has an owner after `change` and every change queued behind it:
+    /// an open takes seconds when no portal answers, and an owner that came and went meanwhile
+    /// is none to open on.
+    async fn owned_since(&mut self, change: OwnerChange) -> bool {
+        let mut latest = change;
+        loop {
+            tokio::select! {
+                biased;
+                Some(change) = self.owners.next() => latest = change,
+                () = std::future::ready(()) => return latest.new.is_some(),
             }
         }
     }
@@ -456,6 +502,9 @@ impl Holding {
                     }
                 }, if binding.is_some() => {
                     binding = None;
+                    if !answer.as_ref().is_err_and(unanswered) {
+                        self.retries.answered();
+                    }
                     if let Some(next) = turn.answered(&mut self.wanted, list, answer, &report) {
                         return Ok(next);
                     }
@@ -723,6 +772,13 @@ fn hotkeys(bound: Vec<BoundShortcut>) -> Vec<BoundHotkey> {
 /// which a call would read as a desktop without the portal's `GlobalShortcuts`.
 fn ended(what: &'static str, detail: &str) -> DbusError {
     DbusError::Io { what, detail: detail.to_owned() }
+}
+
+/// Whether `error` says that no portal answered, so that another try may be: none was there, or
+/// the one there left the call without an answer, as one that dies in it does (the bus's
+/// `NoReply`, or a `Response` that never comes) and one still starting. Any other is an answer.
+const fn unanswered(error: &DbusError) -> bool {
+    matches!(error, DbusError::Unavailable { .. } | DbusError::DeadlineExceeded { .. })
 }
 
 /// Ends the holder: it takes no ask any more, and each one still waiting is answered `error`.
