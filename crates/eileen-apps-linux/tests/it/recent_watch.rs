@@ -274,6 +274,24 @@ fn an_empty_list_after_one_that_cannot_be_read_reports_the_first_file_added_to_i
 }
 
 #[test]
+fn a_list_that_cannot_be_read_after_one_that_could_changes_nothing() {
+    let home = Home::new();
+    let share = home.share();
+    let old = ("/home/sam/Documents/old.txt", "2026-12-01T10:00:00Z");
+    replace(&share, &[old]);
+    let (_watch, reports) = home.watch();
+    break_the_list(&home);
+    // Until the broken list is read, the next one may replace it unseen.
+    until_the_watch_waits_for_events();
+    replace(&share, &[old, ("/home/sam/Documents/new.txt", "2026-12-02T10:00:00Z")]);
+    assert_eq!(
+        next(&reports),
+        "/home/sam/Documents/new.txt",
+        "the file added since the last list that could be read"
+    );
+}
+
+#[test]
 fn a_list_missing_as_the_watch_starts_reports_its_first_file() {
     let home = Home::new();
     let (_watch, reports) = home.watch();
