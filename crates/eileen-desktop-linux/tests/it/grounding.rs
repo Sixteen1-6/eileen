@@ -6,7 +6,8 @@
 //! `a_window_names_its_apps_own_process` serves that one from a copy of this binary under
 //! another name, which runs the same test in a process of its own: there, [`OTHER_BUS`] makes
 //! the test serve the app instead of checking it (`processes`). Focused fields that hide their
-//! text without the role of a password field are in `hidden`.
+//! text without the role of a password field are in `hidden`, and where the search for the focus
+//! ends in `search`.
 
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ use crate::fake::{
 
 mod hidden;
 mod processes;
+mod search;
 use processes::{OTHER_BUS, OTHER_EXE, OtherProcess, serve_until_killed, this_process};
 
 /// AT-SPI2's role numbers the tests use, written out.
@@ -719,7 +721,7 @@ fn what_wayland_withholds_is_unavailable() {
     assert_eq!(
         desktop.mic_in_use_elsewhere(),
         Err(unavailable("microphone use elsewhere")),
-        "PipeWire's, in another crate"
+        "no client of the audio server yet"
     );
     let changes = desktop.subscribe(Box::new(|_change| {}));
     assert_eq!(changes.unwrap_err(), unavailable("desktop changes"), "AT-SPI's events come later");

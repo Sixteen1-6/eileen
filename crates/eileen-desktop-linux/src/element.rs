@@ -12,13 +12,13 @@ use eileen_dbus_linux::DbusError;
 use eileen_platform::TreeLimits;
 use tokio::time::{Instant, timeout_at};
 
-use crate::atspi::{Accessible, Atspi, Interfaces, Role, State, Walk, WalkNode};
+use crate::atspi::{Accessible, Atspi, Interfaces, Role, State};
 use crate::toplevel::{toplevels, window_id};
 
 /// What a focus search's errors name, and `Grounding::focused_element`'s.
 pub(crate) const FOCUS: &str = "focused element";
-/// The longest a focus search reads, whatever its deadline: a walk within its limits ends long
-/// before.
+/// The longest a focus search reads, or a field is asked, whatever its deadline: a walk within its
+/// limits ends long before.
 const LONGEST_SEARCH: Duration = Duration::from_secs(3_600);
 /// The roles of a text field, which can hide its text without the role of a password field.
 const TEXT_FIELDS: [Role; 2] = [Role::TEXT, Role::ENTRY];
@@ -52,13 +52,14 @@ pub(crate) fn role_name(role: Role) -> &'static str {
 /// its box in its window (all zero without `Component`) and its interfaces' short names. Any
 /// failure to read the automation id leaves it out: an app that predates `AccessibleId` answers
 /// `UnknownProperty` (libdbus) or `InvalidArgs` (`GDBus`), and the id is only a hint. Whether it
-/// is a password field is [`is_password`]'s, asked last and until `until`.
+/// is a password field is [`is_password`]'s, asked first and until `until`.
 pub(crate) async fn element_info(
     atspi: &Atspi,
     element: &Accessible,
     window: WindowRef,
     until: Instant,
 ) -> Result<ElementInfo, DbusError> {
+    let is_password = is_password(atspi, element, until).await;
     let rect = if element.interfaces.contains(Interfaces::COMPONENT) {
         atspi.extents(&element.object).await?
     } else {
@@ -70,7 +71,7 @@ pub(crate) async fn element_info(
         automation_id: atspi.accessible_id(&element.object).await.ok().flatten(),
         rect,
         patterns: element.interfaces.short_names().map(str::to_owned).collect(),
-        is_password: is_password(atspi, element, until).await,
+        is_password,
         window,
     })
 }
@@ -79,8 +80,8 @@ pub(crate) async fn element_info(
 /// that serves `Text`, by hiding its text ([`Atspi::hides_its_text`]). No other object is asked,
 /// so reading many elements costs those questions for their text fields alone.
 ///
-/// The questions end at `until`, the deadline of the walk that found the element. One that fails,
-/// or that `until` cuts off, leaves unknown whether the text is hidden, and the element counts as
+/// The questions end at `until`, which is the caller's to leave them time by. One that fails, or
+/// that `until` cuts off, leaves unknown whether the text is hidden, and the element counts as
 /// a password field, since what reads this keeps away from one. An empty field hides nothing, nor
 /// does one whose user shows its text, so neither is known without the role.
 async fn is_password(atspi: &Atspi, element: &Accessible, until: Instant) -> bool {
@@ -94,9 +95,10 @@ async fn is_password(atspi: &Atspi, element: &Accessible, until: Instant) -> boo
     !matches!(hides, Ok(Ok(false)))
 }
 
-/// The focused element of the foreground window, with that window: the walk of the window's
-/// tree within `limits`, which starts no read once `until` has passed, and in it the first
-/// `FOCUSED` object, breadth first, then its `FOCUSED` child while it has one.
+/// The focused element of the foreground window, with that window: the first `FOCUSED` object of
+/// the window's tree, breadth first, then its first `FOCUSED` child while it has one. The walk
+/// that finds it stays within `limits`, starts no read once `until` has passed, and ends there:
+/// what comes after the focus in the tree is not read.
 ///
 /// - `None` when no window is active, or when the whole tree was read and nothing in it is
 ///   focused.
@@ -111,38 +113,36 @@ pub(crate) async fn focus(
     let found = toplevels(atspi).await?;
     let Some(front) = found.front(FOCUS)? else { return Ok(None) };
     let window = WindowRef { hwnd: window_id(&front.window.object), pid: front.pid };
-    let walk = atspi.walk(&front.window.object, limits, until).await?;
-    match deepest_focus(&walk) {
-        Some(node) => Ok(Some((node.accessible.clone(), window))),
+    let focused = |object: &Accessible| object.states.contains(State::FOCUSED);
+    let (walk, found) = atspi.walk_to(&front.window.object, limits, until, focused).await?;
+    match found.and_then(|found| walk.nodes.into_iter().nth(found)) {
+        Some(node) => Ok(Some((node.accessible, window))),
         None if walk.truncated => Err(DbusError::DeadlineExceeded { call: FOCUS }),
         None => Ok(None),
     }
 }
 
-/// How long a focus search within a call's `budget` reads, and asks whether what it found hides
-/// its text: four fifths of it, which leaves the rest for the read under way when the walk ends,
-/// at most one call timeout, and the element's other reads; at most [`LONGEST_SEARCH`].
+/// How long a focus search within a call's `budget` reads: four fifths of it, which leaves the
+/// rest for the read under way when the walk ends, at most one call timeout, and what is asked of
+/// the element it found; at most [`LONGEST_SEARCH`].
 pub(crate) fn search_budget(budget: Duration) -> Duration {
     (budget.saturating_mul(4) / 5).min(LONGEST_SEARCH)
 }
 
-/// The first `FOCUSED` node of `walk`, then its first `FOCUSED` child while it has one.
-fn deepest_focus(walk: &Walk) -> Option<&WalkNode> {
-    let focused = |node: &WalkNode| node.accessible.states.contains(State::FOCUSED);
-    let mut at = walk.nodes.iter().position(focused)?;
-    while let Some(child) = walk.nodes.iter().position(|node| {
-        node.parent.is_some_and(|parent| usize::try_from(parent) == Ok(at)) && focused(node)
-    }) {
-        at = child;
-    }
-    walk.nodes.get(at)
+/// How long an element found with `left` of its call's budget is asked whether it hides its text:
+/// half of it, so an app that answers at once is heard however long the search took, and one that
+/// does not leaves the other half for the element's other reads; at most [`LONGEST_SEARCH`].
+pub(crate) fn question_budget(left: Duration) -> Duration {
+    (left / 2).min(LONGEST_SEARCH)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use super::{LONGEST_SEARCH, ROLE_NAMES, Role, TEXT_FIELDS, role_name, search_budget};
+    use super::{
+        LONGEST_SEARCH, ROLE_NAMES, Role, TEXT_FIELDS, question_budget, role_name, search_budget,
+    };
 
     #[test]
     fn a_focus_search_reads_for_four_fifths_of_its_deadline() {
@@ -150,6 +150,18 @@ mod tests {
         assert_eq!(search_budget(millis(5_500)), millis(4_400), "the default deadline's");
         assert_eq!(search_budget(millis(100)), millis(80), "a short one's");
         assert_eq!(search_budget(Duration::MAX), LONGEST_SEARCH, "never past the longest");
+    }
+
+    #[test]
+    fn a_field_is_asked_for_half_of_what_is_left() {
+        let millis = Duration::from_millis;
+        assert_eq!(
+            question_budget(millis(1_100)),
+            millis(550),
+            "the default deadline's last fifth"
+        );
+        assert_eq!(question_budget(Duration::ZERO), Duration::ZERO, "none left");
+        assert_eq!(question_budget(Duration::MAX), LONGEST_SEARCH, "never past the longest");
     }
 
     #[test]

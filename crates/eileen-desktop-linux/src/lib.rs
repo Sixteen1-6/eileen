@@ -35,7 +35,7 @@
 //! - Every call is bounded: on the accessibility bus by its connection's call timeout, the
 //!   connect's handshake and `Hello` too; a walk by its `TreeLimits` and its budget, checked
 //!   between reads; and a trait call by its deadline on the bridge (`eileen-dbus-linux`'s model).
-//!   The one timer ends what `is_password` asks at the walk's budget: an answer cut off is true.
+//!   The one timer ends what `is_password` asks at half the time left: an answer cut off is true.
 //! - Unix sockets only (`bus_at_within`): no launcher's answer runs a program or leaves the PC.
 //!
 //! # Boundaries

@@ -220,6 +220,8 @@ pub(crate) struct Node {
     /// The box `Component.GetExtents` answers in window coordinates, `(x, y, width, height)`;
     /// `None` serves no `Component`.
     pub(crate) extents: Option<(i32, i32, i32, i32)>,
+    /// How long `GetExtents` waits before it answers, on tokio's clock.
+    pub(crate) slow_extents: Duration,
     /// `AccessibleId`; `None` answers `UnknownProperty`, as an app that predates it does through
     /// libdbus, as atk-bridge does.
     pub(crate) accessible_id: Option<String>,
@@ -426,12 +428,16 @@ impl Text {
 /// A fake object's `org.a11y.atspi.Component`, which gives its box in window coordinates alone,
 /// as an app on Wayland gives the only box that means anything there. The box is one `(iiii)`
 /// argument, as at-spi2-core's `GetExtents` answers it.
-struct Component((i32, i32, i32, i32));
+struct Component {
+    extents: (i32, i32, i32, i32),
+    wait: Duration,
+}
 
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Component {
-    fn get_extents(&self, coord_type: u32) -> Result<((i32, i32, i32, i32),), Failure> {
-        if coord_type == WINDOW_COORDS { Ok((self.0,)) } else { Err(Failure(INVALID_ARGS)) }
+    async fn get_extents(&self, coord_type: u32) -> Result<((i32, i32, i32, i32),), Failure> {
+        tokio::time::sleep(self.wait).await;
+        if coord_type == WINDOW_COORDS { Ok((self.extents,)) } else { Err(Failure(INVALID_ARGS)) }
     }
 }
 
@@ -505,10 +511,8 @@ impl App {
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }
         if let Some(extents) = node.extents {
-            assert!(
-                server.at(path, Component(extents)).await.unwrap().is_none(),
-                "Component at {path}"
-            );
+            let component = Component { extents, wait: node.slow_extents };
+            assert!(server.at(path, component).await.unwrap().is_none(), "Component at {path}");
             node.interfaces.push("org.a11y.atspi.Component".to_owned());
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");

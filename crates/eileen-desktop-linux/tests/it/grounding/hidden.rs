@@ -125,12 +125,12 @@ fn a_field_that_cannot_say_whether_it_hides_its_text_is_a_password_field() {
 
 #[test]
 fn a_field_that_says_too_late_whether_it_hides_its_text_is_a_password_field() {
-    // Four fifths of the deadline are 800 ms, room for the search on a loaded runner, and leave
-    // 200 ms for the answer. The call timeout, past the deadline, never ends the question.
+    // The search takes a few milliseconds of the second, so the question gets about 500 ms, room
+    // on a loaded runner, and the answer the rest. The call timeout never ends the question.
     let (mut world, calls) = focused(Node { silent_string: true, ..field(TEXT, "hello") });
     let patient = LinuxDesktopSettings { call_timeout: Duration::from_secs(5), ..settings() };
     let element = world.desktop(patient).focused_element(Deadline::after(Duration::from_secs(1)));
     let element = element.expect("within the deadline").expect("the focused field");
-    assert!(element.is_password, "whether it hides its text is not known in the search's time");
+    assert!(element.is_password, "whether it hides its text is not known in its time");
     assert_eq!(count(&calls.text_uses), 2, "its count, and what it displays, never answered");
 }

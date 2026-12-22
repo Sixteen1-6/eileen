@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use crate::LinuxDesktop;
 use crate::atspi::Interfaces;
-use crate::element::{FOCUS, element_info, focus, search_budget};
+use crate::element::{FOCUS, element_info, focus, question_budget, search_budget};
 
 /// The most characters of a selection kept, as `Selection::text` allows.
 const SELECTION_CHARS: usize = 4_000;
@@ -97,23 +97,26 @@ impl Grounding for LinuxDesktop {
 
     /// The focused element of the foreground window, its box in that window. `None` when no
     /// window is active, or nothing in the window's whole tree is focused. A search the settings'
-    /// focus limits or four fifths of `deadline` cut short is `DeadlineExceeded`: the focus is
-    /// unknown, not absent. So is the focus while an app's windows cannot be read, since the
-    /// front window is then unknown ([`Self::foreground`]).
+    /// focus limits or four fifths of `deadline` cut short before it found one is
+    /// `DeadlineExceeded`: the focus is unknown, not absent. So is the focus while an app's windows
+    /// cannot be read, since the front window is then unknown ([`Self::foreground`]).
     ///
     /// `is_password` is true for the role `password text`, and for a text field (`text` or
     /// `entry`) that hides its text, as a libadwaita password row does, whose role is `text`: it
     /// displays a mask, or nothing, for what it holds. It is true too when the field's app does
-    /// not say within those four fifths. An empty field reads as any other, and so does a password
-    /// row whose user shows its text; an app that does not serve `GetStringAtOffset`, as Qt before
-    /// 6.5, is known by the role alone.
+    /// not say within half of what the search left of `deadline`. An empty field reads as any
+    /// other, and so does a password row whose user shows its text; an app that does not serve
+    /// `GetStringAtOffset`, as Qt before 6.5, is known by the role alone.
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
         let limits = self.settings().focus_limits;
         self.on_bus(FOCUS, deadline, move |atspi| async move {
-            let until = Instant::now() + search_budget(deadline.budget());
+            let (started, budget) = (Instant::now(), deadline.budget());
+            let until = started + search_budget(budget);
             let Some((element, window)) = focus(&atspi, limits, until).await? else {
                 return Ok(None);
             };
+            let left = budget.saturating_sub(started.elapsed());
+            let until = Instant::now() + question_budget(left);
             Ok(Some(element_info(&atspi, &element, window, until).await?))
         })
     }
@@ -172,8 +175,9 @@ impl Grounding for LinuxDesktop {
         Err(PlatformError::Unavailable { what: PRESENTATION })
     }
 
-    /// `Unavailable`: `PipeWire`'s capture streams tell it, which `eileen-audio-linux`, not
-    /// built yet, will read.
+    /// `Unavailable`: the audio server knows which apps capture from the microphone, and no client
+    /// of it is built yet. WP10's record proposes one for this crate and `eileen-audio-linux` to
+    /// share ("The audio-server client on Linux").
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
         Err(PlatformError::Unavailable { what: MIC })
     }
