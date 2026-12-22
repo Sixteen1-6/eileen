@@ -4101,7 +4101,8 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     (point 40), and setup now does the same on Linux. The rule is written twice, since BUILD.md 3.1
     gives `eileen-speech` neither `eileen-runtime` nor `eileen-shell-linux` (its `eileen-speech`
     row); `eileen-speech::it::process::setup_and_eileen_run_take_the_same_data_folder` starts both
-    programs and fails when either moves alone. What stays open:
+    programs and fails when either moves alone, in a run over the whole workspace as CI's is (a run
+    of `eileen-speech`'s tests alone does not build `eileen` again). What stays open:
     - **macOS** (WP13). `eileen run` takes the XDG folder there too, since #649's rule is for every
       OS but Windows, and setup still reads `LOCALAPPDATA` after `EILEEN_DATA_DIR` there, which a
       Mac does not set, so it stops. Asked of WP13: the folder on macOS. Then one function can
@@ -4109,8 +4110,10 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     - **`eileen run --data-dir`** (WP2, WP4). The speech process looks for no model yet, since it
       runs with `--stub` alone (point 28), and nothing tells it the run's folder: it gets the
       pipe's name, its token, the core's process id and the run's environment
-      (`crates/eileen-runtime/src/speech/process.rs:66-76`). The day it loads its models, a run
-      with `--data-dir` and no `EILEEN_DATA_DIR` has to hand it the folder.
+      (`crates/eileen-runtime/src/speech/process.rs:66-76`). The day it loads its models, every
+      run with `--data-dir` has to hand it the folder, whether or not `EILEEN_DATA_DIR` is set: the
+      run takes the flag before the variable (`crates/eileen-runtime/src/cli/run.rs:113-116`), and
+      the process inherits only the variable, which may name another folder.
 46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
     `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
     Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
