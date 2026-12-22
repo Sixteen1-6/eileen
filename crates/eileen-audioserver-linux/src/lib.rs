@@ -47,8 +47,9 @@
 //! - Layers: unit tests of the codec and the socket's path; property tests over the fuzz corpus;
 //!   integration tests in `tests/it/` against a fake server on a Unix socket in a folder of each
 //!   test's own, which a guard removes: the handshake, the requests and the streams (`handshake`,
-//!   `info`, `record`, `playback`), with what a server can do wrong. A bug starts as a fake
-//!   server's script.
+//!   `info`, `record`, `playback`), with what a server can do wrong; and session tests in
+//!   `tests/session/` against `pipewire-pulse` on null sinks, in the Linux desktop lane alone. A bug
+//!   starts as a fake server's script.
 //!
 //! # Traps
 //!
@@ -59,6 +60,9 @@
 //! - A frame over the cap ends the connection: the stream would be out of step after it.
 //! - A playback stream's first request is its creation reply's `missing`, and no `REQUEST` comes
 //!   until those bytes are written: a client that waits for one never plays.
+//! - On `pipewire-pulse` a move is [`Trouble::Suspended`], then [`Trouble::Moved`], with no need to
+//!   open the stream again, and `WirePlumber` moves a record stream that names the default sink's
+//!   monitor with the default. Under `PulseAudio` that one stays and hears nothing.
 //! - Each connection has its own thread: the requests' one, which a process keeps one of, and one
 //!   per stream, so a callback never waits behind a request, nor a request behind audio.
 //!

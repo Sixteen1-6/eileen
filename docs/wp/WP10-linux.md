@@ -1465,6 +1465,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   It advances no acceptance item by itself: it gives the lane the server that the audio-server
   client's session tests need, toward BUILD.md 6.12 acceptance 3's fast-path command and
   barge-in, and narrows the Not yet verified bullet on `pipewire-pulse`.
+- `wp10/audio-session-tests` (feature, stacked on `wp10/audioserver-playback`, with
+  `wp10/lane-pulse-server` merged in): `eileen-audioserver-linux`'s first tests against a real
+  server, five in `tests/session/linux_session/audio.rs`, which the desktop lane runs on its
+  `pipewire-pulse` and two null sinks. The handshake is let in with its cookie of zeros, and another
+  client, `pactl`, lists Eileen under its name; a 1 kHz tone that `PlaybackStream` plays on the
+  default sink comes out of that sink's monitor on a `RecordStream`, and one played into the
+  microphone feed comes in on a `RecordStream` that names no source, the microphone's path, each for
+  half a second with no gap at its level on each channel (one Goertzel bin); a record stream that
+  dropped is no longer among the server's source outputs, and the server answered its delete within
+  the drop's 50 ms; and when `pactl` makes a third null sink the default, the speakers' stream and
+  the echo reference, a record stream on the old default's monitor by name, both hear `Moved` and go
+  on with the new sink (Surprises). Guards set the default back and unload the sink. A test looks at
+  the server's defaults before it plays or records anything: where they are not the lane's null
+  sinks it skips, saying why, and in the lane it fails. Each writes what it measured to the run's
+  step summary. No product code changes. It advances BUILD.md 6.12 acceptance 3 by the first proof
+  that audio moves both ways through Eileen's own client on Ubuntu 26.04's server, and narrows the
+  Not yet verified bullets on `pipewire-pulse` and the playback stream.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2823,7 +2840,9 @@ below).
     `wp10/audioserver-client` (the client's codec and handshake against a fake server,
     `eileen-audioserver-linux::it::handshake`), `wp10/audioserver-defaults` (requests after the
     handshake: the default sink and source, and the default sink's monitor by name, against a
-    fake server, `eileen-audioserver-linux::it::info`, eleven tests),
+    fake server, `eileen-audioserver-linux::it::info`, eleven tests), `wp10/audio-session-tests`
+    (the client's streams on the desktop lane's `pipewire-pulse`, with a tone played and recorded,
+    `eileen-audioserver-linux::session::linux_session::audio`, five tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4277,6 +4296,21 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
   source on a machine without a microphone records Eileen's own speech. Whether the audio-server
   client takes a monitor as a microphone is its own to decide; the desktop lane names its default
   source itself, so its tests do not depend on that choice.
+- Under WirePlumber, a record stream that names the default sink's monitor does not stay on it. The
+  echo reference is one, and by its name it would stay on the old sink when the default changes. On
+  Ubuntu 26.04's `pipewire-pulse` 1.6.2 and WirePlumber 0.5.13 it follows the new default and hears
+  `Moved`, as the speakers' stream does, while one on the monitor of a sink that is not the default
+  stays (`wp10/audio-session-tests`, Measured). WirePlumber does it: once a stream is linked to the
+  target it names and that target is the default, it drops the name (`checkFollowDefault` in
+  `scripts/lib/linking-utils.lua`; the setting is `linking.follow-default-target`, on by default).
+  PulseAudio 17.0 moves only the playback stream: there the named one hears nothing and records the
+  old sink's silence. So `SUBSCRIBE` for the default sink is what tells the echo reference of the
+  change on PulseAudio, and with `pipewire-pulse` a reader of both would hear of one change twice.
+- On `pipewire-pulse` a move is two troubles: `Suspended`, as the stream's old link goes, then
+  `Moved`, and the audio goes on by itself. A `Suspended` can come alone too: a record stream whose
+  own sink became the default heard one in one run of two, and recorded on. So on Linux `Suspended`
+  is no reason to open a stream again, which would open it twice for each move
+  (`wp10/audio-session-tests`, Measured).
 
 ## Decisions to record
 
@@ -4997,8 +5031,9 @@ also updates `docs/PLAYBOOK.md` or says why not (BUILD.md section 4b.3, check 30
   reads none
   (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
   `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused 21 of
-  900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
-  `pipewire-pulse` lets it in so is to measure on 26.04; a server that does not would need the
+  900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). `pipewire-pulse`
+  1.6.2, Ubuntu 26.04's, reads the cookie's length alone and lets it in
+  (`wp10/audio-session-tests`, Measured); a server that lets it in neither way would need the
   user's cookie as libpulse reads it (`PULSE_COOKIE`, then `~/.config/pulse/cookie`), which the
   client does not read. A desktop with neither `pipewire-pulse` nor PulseAudio has no default
   endpoints, as one without rtkit has no real-time threads.
@@ -5904,6 +5939,27 @@ Measured so far, each where it is recorded:
   `default.audio.source` stayed on the speakers' sink got `eileen-microphone`; one that wrote
   nothing in those 5 s and took the monitor later kept the monitor, where the script before the
   review took the remap for it, saying nothing.
+- For `wp10/audio-session-tests`, on this WSL2 machine on 2026-12-22, with the lane's own versions
+  of the servers: Ubuntu 26.04.1's packages (`pipewire` and `pipewire-pulse` 1.6.2-1ubuntu1.3,
+  WirePlumber 0.5.13-1ubuntu1.1, `pactl` 17.0) unpacked under the worktree's `target/scratch/`, run
+  in a user namespace on a `dbus-run-session` bus with `session.sh`'s two null sinks and the feed's
+  monitor as the default source, no real-time scheduling, and no real device. The five session tests
+  passed there, 20 runs of each, 8 of them with the servers and the tests held to two CPUs beside
+  two busy loops. `AUTH` with the cookie of zeros was let in: 1.6.2's `do_command_auth` reads the
+  cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms on the busy CPUs) at version 35.
+  The tone's first sound reached the default sink's monitor 10.7 ms after the first fill (8.9 to
+  16.2 ms) and the default source, at 16 kHz mono, after 7.1 ms (10.5 to 20.2 ms), then stood at its
+  level, 0.2500 and 0.1250 on the two channels and their mean, 0.1875, in mono. A record stream's
+  delete was answered in 0.5 to 0.9 ms, and the stream was gone. With the delete left out, the end
+  of the connection had the server drop the stream as well, by the time `pactl` asked, but the drop
+  took its whole 50 ms. A new default sink moved both streams within 9 to 12 ms of the call to
+  `pactl` (38 to 134 ms), each hearing `Suspended`, then `Moved`, in every run, whatever else was
+  open; a record stream on a third sink's monitor heard nothing and stayed. In scratch tests that
+  were not kept: a playback stream's first request was 736 frames (15.3 ms), then 256 frames about
+  every 5.3 ms; a fill held for 300 ms brought `Underflow`, then `Started`; and 200 record buffers
+  of 10 ms came 5.3 or 10.7 ms apart, never two at once. PulseAudio 17.0, from the same packages and
+  with the same null sinks, passed the other four tests, but on it the echo reference heard nothing
+  of the new default sink and then recorded silence, while the speakers' stream moved.
 
 Not yet verified:
 
@@ -5937,14 +5993,17 @@ Not yet verified:
   gives real devices, that its source outputs include native PipeWire clients' capture, and
   whether it gives a stream that declares no `media.role` one.
   The desktop lane runs it since `wp10/lane-pulse-server` (#689), whose run's summary gives
-  its version (1.6.2), socket and default sink and source (the feed's monitor); the rest waits
-  for the client's session tests.
+  its version (1.6.2), socket and default sink and source (the feed's monitor). Since
+  `wp10/audio-session-tests` it answers the handshake there, without checking the cookie, the
+  server's information, a sink by name and both streams; the lists, the events and the setters
+  wait for the client's own commands for them.
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
   PulseAudio's ALSA source and `pipewire-pulse`'s give its 10 ms buffers every 10 ms rather than
   a source's buffer at a time, which WSLg's monitor source, pacing itself, cannot show.
-- A playback stream on real speakers (`wp10/audioserver-playback`): what target length and
-  request sizes `pipewire-pulse` 1.4 on 26.04 answers for the 20 ms asked with latency adjusting,
-  and that a fill held past its request brings `Underflow`, then `Started` again.
+- A playback stream on real speakers (`wp10/audioserver-playback`): what request sizes
+  `pipewire-pulse` on 26.04 answers for the 20 ms asked with latency adjusting when a real
+  device paces the sink. On a null sink they are measured, and so are `Underflow` and `Started`
+  after a late fill (`wp10/audio-session-tests`, Measured).
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
