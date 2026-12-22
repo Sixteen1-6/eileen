@@ -3819,8 +3819,10 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
 
     Applied to `main` at 9fad1925 and then taken out again, the test failed on Linux without the
     fix (`left: None`, `right: Some("/data/eileen")`) and passed with it, the existing test passing
-    too, and clippy passed on `eileen-speech`. Should the fix land before
-    #649, the state folder's two names take the data folder's.
+    too, and clippy passed on `eileen-speech`. Should the fix land before #649, it takes `main`'s
+    rule instead: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS, Linux included,
+    else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable taken when set
+    and not empty, with no absolute-path filter (`incident.rs:58-72`).
 46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
     `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
     Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
