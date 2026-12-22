@@ -1340,10 +1340,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and a `-linux` crate's `tests/session/` alone. Those tests run their crate's `src/` and include
   files from its `tests/common/` and `tests/conformance/` by `#[path]`
   (`crates/eileen-shell-linux/tests/session/linux_session/run.rs:20-23`,
-  `crates/eileen-apps-linux/tests/session/linux_session.rs:27-41`), so a change to a backend
-  alone reached the session only at the next scheduled run: 45 of WP10's 85 pull requests merged
-  from 2026-12-01 to 2026-12-22 were such changes, #696's primed machine probe among them, with
-  no lane run on its branch. BUILD.md section 4.6's lane row, section 4b.3's workflow row and
+  `crates/eileen-apps-linux/tests/session/linux_session.rs:27-41`), and the lane runs the
+  crates' own tests in the session too, so a change to a backend alone reached the session only
+  at the next scheduled run. Of WP10's 85 pull requests merged from 2026-12-01 to 2026-12-22, 45
+  changed a `-linux` crate and not its `tests/session/`, #696's primed machine probe among them,
+  with no lane run on its branch. BUILD.md section 4.6's lane row, section 4b.3's workflow row and
   the revision log, the workflow's header comment and LINUX.md section 6's row say so. The
   other packages' three modules are for the owner to keep or drop apart from the rest: 18 of the
   owner's 194 pull requests in those weeks changed one, and each such pull request gets a run
