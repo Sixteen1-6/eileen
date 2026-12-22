@@ -672,7 +672,9 @@ async fn a_password_fields_selection_is_refused_without_asking_for_it() {
     let selected = atspi.selection(&app.object("/plain"), 100).await.unwrap();
     let selected = selected.as_ref().map(|text| text.get().as_str());
     assert_eq!(selected, Some("Ada"), "a plain field's");
-    assert_eq!(count(&plain.text_uses), 3, "its count, its first range and its text");
+    let what =
+        "its count, its first two characters as displayed, its ranges, the first and its text";
+    assert_eq!(count(&plain.text_uses), 6, "{what}");
     assert_eq!(*plain.text_reads.lock().unwrap(), [(5, 8)], "the range it said");
 }
 

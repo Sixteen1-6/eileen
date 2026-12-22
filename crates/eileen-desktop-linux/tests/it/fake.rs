@@ -233,6 +233,8 @@ pub(crate) struct Node {
     pub(crate) shown: Option<String>,
     /// `GetStringAtOffset` answers this error name.
     pub(crate) string_error: Option<&'static str>,
+    /// `GetStringAtOffset` never answers.
+    pub(crate) silent_string: bool,
     /// What `CharacterCount` answers, one a read, before the text's own length: `None` fails
     /// that read.
     pub(crate) counts: Vec<Option<i32>>,
@@ -381,12 +383,15 @@ impl Text {
 
     /// Asked for the character at an offset within its text, or for the first line. The end of a
     /// paragraph displays nothing, as in GTK's text view.
-    fn get_string_at_offset(
+    async fn get_string_at_offset(
         &self,
         offset: i32,
         granularity: u32,
     ) -> Result<(String, i32, i32), Failure> {
         let text = self.text();
+        if self.0.silent_string {
+            std::future::pending::<()>().await;
+        }
         let shown = self.0.shown.as_deref().unwrap_or(text);
         if let Some(name) = self.0.string_error {
             return Err(Failure(name));

@@ -5,7 +5,8 @@
 //! one is a connection of the test's own process, so its windows' process is the test binary;
 //! `a_window_names_its_apps_own_process` serves that one from a copy of this binary under
 //! another name, which runs the same test in a process of its own: there, [`OTHER_BUS`] makes
-//! the test serve the app instead of checking it (`processes`).
+//! the test serve the app instead of checking it (`processes`). Focused fields that hide their
+//! text without the role of a password field are in `hidden`.
 
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::fake::{
     Reference, SHOWING, Session, count, registry, words,
 };
 
+mod hidden;
 mod processes;
 use processes::{OTHER_BUS, OTHER_EXE, OtherProcess, serve_until_killed, this_process};
 
@@ -158,22 +160,25 @@ fn summary(windows: &[WindowInfo]) -> Vec<(i64, &str, u32, bool, Rect)> {
         .collect()
 }
 
-/// A world whose active window's focused text field holds `text` with `selections`, and the
-/// field's calls. The field's `AccessibleId` is empty, and its `GetText` gives its whole text for
-/// any range, so the bound a test sees is the client's own.
-fn focused_text(text: String, selections: Vec<(i32, i32)>) -> (World, Calls) {
+/// A world whose active window's one child is `field`, which has the focus, and its calls.
+fn focused(field: Node) -> (World, Calls) {
     let mut world = World::new();
-    let (states, accessible_id) = (words(&[SHOWING, FOCUSED]), Some(String::new()));
-    let text = Some(text);
-    let any_range = true;
-    let field =
-        Node { role: TEXT, states, text, selections, accessible_id, any_range, ..Node::default() };
+    let field = Node { states: words(&[SHOWING, FOCUSED]), ..field };
     let calls = field.calls.clone();
     world.app(|app| {
-        let editor = window(FRAME, "Editor", &[ACTIVE], app.references(&["/letter"]));
-        vec![root(app, &["/editor"]), ("/editor", editor), ("/letter", field)]
+        let front = window(FRAME, "Front", &[ACTIVE], app.references(&["/field"]));
+        vec![root(app, &["/front"]), ("/front", front), ("/field", field)]
     });
     (world, calls)
+}
+
+/// A world whose focused text field holds `text` with `selections`, and its calls. The field's
+/// `AccessibleId` is empty, and its `GetText` gives its whole text for any range, so the bound a
+/// test sees is the client's own.
+fn focused_text(text: String, selections: Vec<(i32, i32)>) -> (World, Calls) {
+    let (text, accessible_id) = (Some(text), Some(String::new()));
+    let any_range = true;
+    focused(Node { role: TEXT, text, selections, accessible_id, any_range, ..Node::default() })
 }
 
 #[test]
@@ -452,13 +457,8 @@ fn the_focused_element_is_found_in_the_foreground_window() {
 
 #[test]
 fn an_automation_id_a_gdbus_app_lacks_is_none() {
-    let mut world = World::new();
-    world.app(|app| {
-        let states = words(&[SHOWING, FOCUSED]);
-        let field = Node { role: TEXT, states, id_invalid_args: true, ..Node::default() };
-        let front = window(FRAME, "Front", &[ACTIVE], app.references(&["/field"]));
-        vec![root(app, &["/front"]), ("/front", front), ("/field", field)]
-    });
+    let (mut world, _calls) =
+        focused(Node { role: TEXT, id_invalid_args: true, ..Node::default() });
     let element = world.desktop(settings()).focused_element(Deadline::UIA).unwrap().unwrap();
     assert_eq!(
         (element.control_type.as_str(), element.automation_id),
@@ -495,19 +495,9 @@ fn a_focus_search_cut_short_is_unknown_not_none() {
 
 #[test]
 fn a_focused_password_field_says_so_and_its_selection_is_never_read() {
-    let mut world = World::new();
-    let field = Node {
-        role: PASSWORD_TEXT,
-        states: words(&[SHOWING, FOCUSED]),
-        text: Some("hunter2".to_owned()),
-        selections: vec![(0, 7)],
-        ..Node::default()
-    };
-    let calls = field.calls.clone();
-    world.app(|app| {
-        let login = window(DIALOG, "Sign in", &[ACTIVE], app.references(&["/password"]));
-        vec![root(app, &["/login"]), ("/login", login), ("/password", field)]
-    });
+    let (text, selections) = (Some("hunter2".to_owned()), vec![(0, 7)]);
+    let (mut world, calls) =
+        focused(Node { role: PASSWORD_TEXT, text, selections, ..Node::default() });
     let desktop = world.desktop(settings());
     let element = desktop.focused_element(Deadline::UIA).unwrap().unwrap();
     assert_eq!(

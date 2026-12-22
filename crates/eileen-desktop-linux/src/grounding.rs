@@ -13,10 +13,11 @@ use eileen_contracts::desktop::{
 };
 use eileen_dbus_linux::DbusError;
 use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
+use tokio::time::Instant;
 
 use crate::LinuxDesktop;
 use crate::atspi::Interfaces;
-use crate::element::{FOCUS, element_info, focus};
+use crate::element::{FOCUS, element_info, focus, search_budget};
 
 /// The most characters of a selection kept, as `Selection::text` allows.
 const SELECTION_CHARS: usize = 4_000;
@@ -99,13 +100,21 @@ impl Grounding for LinuxDesktop {
     /// focus limits or four fifths of `deadline` cut short is `DeadlineExceeded`: the focus is
     /// unknown, not absent. So is the focus while an app's windows cannot be read, since the
     /// front window is then unknown ([`Self::foreground`]).
+    ///
+    /// `is_password` is true for the role `password text`, and for a text field (`text` or
+    /// `entry`) that hides its text, as a libadwaita password row does, whose role is `text`: it
+    /// displays a mask, or nothing, for what it holds. It is true too when the field's app does
+    /// not say within those four fifths. An empty field reads as any other, and so does a password
+    /// row whose user shows its text; an app that does not serve `GetStringAtOffset`, as Qt before
+    /// 6.5, is known by the role alone.
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
         let limits = self.settings().focus_limits;
         self.on_bus(FOCUS, deadline, move |atspi| async move {
-            let Some((element, window)) = focus(&atspi, limits, deadline.budget()).await? else {
+            let until = Instant::now() + search_budget(deadline.budget());
+            let Some((element, window)) = focus(&atspi, limits, until).await? else {
                 return Ok(None);
             };
-            Ok(Some(element_info(&atspi, &element, window).await?))
+            Ok(Some(element_info(&atspi, &element, window, until).await?))
         })
     }
 
@@ -122,7 +131,7 @@ impl Grounding for LinuxDesktop {
     /// with the same `DeadlineExceeded` when the focus is unknown: its `Text`'s first selected
     /// range, at most 4,000 characters, as `SelectionSource::TextPattern`. `None` without a
     /// focused element, for one without `Text` or with nothing selected, and for a password
-    /// field, whose text the client refuses to read.
+    /// field, by its role or because it hides its text, whose text the client refuses to read.
     ///
     /// The clipboard is not read yet: with `allow_clipboard`, a selection the `Text` route does
     /// not find is `Unavailable { what: "clipboard" }`, never `None`. On Wayland a client reads
@@ -136,7 +145,8 @@ impl Grounding for LinuxDesktop {
     ) -> Result<Option<Selection>, PlatformError> {
         let limits = self.settings().focus_limits;
         let selected = self.on_bus(SELECTION, deadline, move |atspi| async move {
-            let Some((element, _window)) = focus(&atspi, limits, deadline.budget()).await? else {
+            let until = Instant::now() + search_budget(deadline.budget());
+            let Some((element, _window)) = focus(&atspi, limits, until).await? else {
                 return Ok(None);
             };
             if !element.interfaces.contains(Interfaces::TEXT) {

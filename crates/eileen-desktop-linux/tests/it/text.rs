@@ -1,8 +1,10 @@
 //! `Atspi::text` against fake fields: what refuses a field that hides its text (its mask, or
 //! nothing displayed), what does not (a visible text that starts with a mask character, an app
 //! that does not say what it displays), and how much is asked for: no more than the text's count,
-//! again when it shrinks, and as much as the caller allows when the count is unknown. The refusal
-//! by role is `atspi::password_text_is_refused_without_asking_for_it`.
+//! again when it shrinks, and as much as the caller allows when the count is unknown. Then
+//! `Atspi::selection`, which refuses the same fields. The refusals by role are
+//! `atspi::password_text_is_refused_without_asking_for_it` and
+//! `atspi::a_password_fields_selection_is_refused_without_asking_for_it`.
 
 use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use eileen_desktop_linux::{Atspi, DbusError};
@@ -240,5 +242,63 @@ async fn a_text_whose_length_is_unknown_is_read() {
         let read = atspi.text(&app.object(path), 100).await.unwrap();
         assert_eq!(read.get(), "hello", "{path}: the text");
         assert_eq!(*calls.text_reads.lock().unwrap(), [(0, 100)], "{path}: as much as asked for");
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_fields_selection_is_refused_without_asking_for_it() {
+    let a11y = PrivateBus::start();
+    let app = App::start(&a11y).await;
+    let client = a11y.connect().await;
+    let atspi = Atspi::new(&client);
+    for (path, text, shown) in [
+        ("/masked", "hunter2", "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}"),
+        ("/typed", "hunter2", "h******"),
+        ("/all_masks", "****", "****"),
+        ("/blank", "hunter2", ""),
+    ] {
+        app.add(path, Node { selections: vec![(0, 4)], ..field_showing(text, shown) }).await;
+        let mut calls = zbus::MessageStream::from(app.connection());
+        assert_eq!(
+            atspi.selection(&app.object(path), 100).await,
+            Err(refused()),
+            "{path}: a selection in a field that hides its text"
+        );
+        round_trip(&client, Some(&app.name())).await;
+        let asked = members(&mut calls);
+        let of_it = ["GetNSelections", "GetSelection", "GetText"];
+        assert!(
+            !asked.iter().any(|member| of_it.contains(&member.as_str())),
+            "{path}: neither the selected text nor its place is asked for: {asked:?}"
+        );
+    }
+    let late = Node { string_error: Some(NO_REPLY), selections: vec![(0, 4)], ..field("hunter2") };
+    let late = app.add("/late", late).await;
+    assert_eq!(
+        atspi.selection(&app.object("/late"), 100).await,
+        Err(DbusError::DeadlineExceeded { call: "accessible text" }),
+        "whether it hides its text is unknown"
+    );
+    assert_eq!(*late.text_reads.lock().unwrap(), [], "so its selection is not asked for");
+}
+
+#[tokio::test]
+async fn a_selection_in_a_visible_text_is_read() {
+    let a11y = PrivateBus::start();
+    let app = App::start(&a11y).await;
+    let atspi = Atspi::new(&a11y.connect().await);
+    let bullets = "\u{2022} milk\n\u{2022} eggs";
+    let unserved = Some(UNKNOWN_OBJECT);
+    for (path, node, selected) in [
+        ("/bullets", field(bullets), Some("\u{2022} milk")),
+        ("/qt", Node { string_error: unserved, ..field(bullets) }, Some("\u{2022} milk")),
+        ("/uncounted", Node { counts: vec![None], ..field(bullets) }, Some("\u{2022} milk")),
+        ("/empty", field(""), None),
+    ] {
+        let node = Node { any_range: false, selections: vec![(0, 6)], ..node };
+        app.add(path, node).await;
+        let read = atspi.selection(&app.object(path), 100).await.unwrap();
+        let read = read.as_ref().map(|text| text.get().as_str());
+        assert_eq!(read, selected, "{path}: it displays what it holds, or does not say");
     }
 }

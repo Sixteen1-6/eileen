@@ -10,7 +10,7 @@ use std::time::Duration;
 use eileen_contracts::desktop::{ElementInfo, Rect, WindowRef};
 use eileen_dbus_linux::DbusError;
 use eileen_platform::TreeLimits;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 use crate::atspi::{Accessible, Atspi, Interfaces, Role, State, Walk, WalkNode};
 use crate::toplevel::{toplevels, window_id};
@@ -20,6 +20,8 @@ pub(crate) const FOCUS: &str = "focused element";
 /// The longest a focus search reads, whatever its deadline: a walk within its limits ends long
 /// before.
 const LONGEST_SEARCH: Duration = Duration::from_secs(3_600);
+/// The roles of a text field, which can hide its text without the role of a password field.
+const TEXT_FIELDS: [Role; 2] = [Role::TEXT, Role::ENTRY];
 
 /// `atspi_role_get_name` of each role at-spi2-core 2.52 defines, from 0 to 129, in order.
 const ROLE_NAMES: &str = "invalid,accelerator label,alert,animation,arrow,calendar,canvas,\
@@ -49,11 +51,13 @@ pub(crate) fn role_name(role: Role) -> &'static str {
 /// `element` as `Grounding` gives it, in `window`: its role's name, its name, its automation id,
 /// its box in its window (all zero without `Component`) and its interfaces' short names. Any
 /// failure to read the automation id leaves it out: an app that predates `AccessibleId` answers
-/// `UnknownProperty` (libdbus) or `InvalidArgs` (`GDBus`), and the id is only a hint.
+/// `UnknownProperty` (libdbus) or `InvalidArgs` (`GDBus`), and the id is only a hint. Whether it
+/// is a password field is [`is_password`]'s, asked last and until `until`.
 pub(crate) async fn element_info(
     atspi: &Atspi,
     element: &Accessible,
     window: WindowRef,
+    until: Instant,
 ) -> Result<ElementInfo, DbusError> {
     let rect = if element.interfaces.contains(Interfaces::COMPONENT) {
         atspi.extents(&element.object).await?
@@ -66,26 +70,44 @@ pub(crate) async fn element_info(
         automation_id: atspi.accessible_id(&element.object).await.ok().flatten(),
         rect,
         patterns: element.interfaces.short_names().map(str::to_owned).collect(),
-        is_password: element.role == Role::PASSWORD_TEXT,
+        is_password: is_password(atspi, element, until).await,
         window,
     })
 }
 
+/// Whether `element` is a password field: by its role, or, for a text field ([`TEXT_FIELDS`])
+/// that serves `Text`, by hiding its text ([`Atspi::hides_its_text`]). No other object is asked,
+/// so reading many elements costs those questions for their text fields alone.
+///
+/// The questions end at `until`, the deadline of the walk that found the element. One that fails,
+/// or that `until` cuts off, leaves unknown whether the text is hidden, and the element counts as
+/// a password field, since what reads this keeps away from one. An empty field hides nothing, nor
+/// does one whose user shows its text, so neither is known without the role.
+async fn is_password(atspi: &Atspi, element: &Accessible, until: Instant) -> bool {
+    if element.role == Role::PASSWORD_TEXT {
+        return true;
+    }
+    if !TEXT_FIELDS.contains(&element.role) || !element.interfaces.contains(Interfaces::TEXT) {
+        return false;
+    }
+    let hides = timeout_at(until, atspi.hides_its_text(&element.object)).await;
+    !matches!(hides, Ok(Ok(false)))
+}
+
 /// The focused element of the foreground window, with that window: the walk of the window's
-/// tree within `limits`, which starts no read once four fifths of `budget` have passed, and in
-/// it the first `FOCUSED` object, breadth first, then its `FOCUSED` child while it has one.
+/// tree within `limits`, which starts no read once `until` has passed, and in it the first
+/// `FOCUSED` object, breadth first, then its `FOCUSED` child while it has one.
 ///
 /// - `None` when no window is active, or when the whole tree was read and nothing in it is
 ///   focused.
-/// - A walk cut short, by its limits, its budget or a failed read, that found nothing focused is
+/// - A walk cut short, by its limits, `until` or a failed read, that found nothing focused is
 ///   [`DbusError::DeadlineExceeded`]: the focus is unknown, not absent. So is a listing that
 ///   left an app unread, since the front window may be that app's.
 pub(crate) async fn focus(
     atspi: &Atspi,
     limits: TreeLimits,
-    budget: Duration,
+    until: Instant,
 ) -> Result<Option<(Accessible, WindowRef)>, DbusError> {
-    let until = Instant::now() + search_budget(budget);
     let found = toplevels(atspi).await?;
     let Some(front) = found.front(FOCUS)? else { return Ok(None) };
     let window = WindowRef { hwnd: window_id(&front.window.object), pid: front.pid };
@@ -97,10 +119,10 @@ pub(crate) async fn focus(
     }
 }
 
-/// How long a focus search within a call's `budget` reads: four fifths of it, which leaves the
-/// rest for the read under way when it ends, at most one call timeout, and the element's own
-/// reads; at most [`LONGEST_SEARCH`].
-fn search_budget(budget: Duration) -> Duration {
+/// How long a focus search within a call's `budget` reads, and asks whether what it found hides
+/// its text: four fifths of it, which leaves the rest for the read under way when the walk ends,
+/// at most one call timeout, and the element's other reads; at most [`LONGEST_SEARCH`].
+pub(crate) fn search_budget(budget: Duration) -> Duration {
     (budget.saturating_mul(4) / 5).min(LONGEST_SEARCH)
 }
 
@@ -120,7 +142,7 @@ fn deepest_focus(walk: &Walk) -> Option<&WalkNode> {
 mod tests {
     use std::time::Duration;
 
-    use super::{LONGEST_SEARCH, ROLE_NAMES, Role, role_name, search_budget};
+    use super::{LONGEST_SEARCH, ROLE_NAMES, Role, TEXT_FIELDS, role_name, search_budget};
 
     #[test]
     fn a_focus_search_reads_for_four_fifths_of_its_deadline() {
@@ -134,6 +156,7 @@ mod tests {
     fn control_types_are_at_spi_role_names() {
         assert_eq!(ROLE_NAMES.split(',').count(), 130, "roles 0 to 129");
         assert_eq!(role_name(Role(40)), "password text", "ATSPI_ROLE_PASSWORD_TEXT");
+        assert_eq!(TEXT_FIELDS.map(role_name), ["text", "entry"], "a text field's roles");
         assert_eq!(role_name(Role(23)), "frame", "ATSPI_ROLE_FRAME");
         assert_eq!(role_name(Role(0)), "invalid", "the first");
         assert_eq!(role_name(Role(129)), "push button menu", "the last");

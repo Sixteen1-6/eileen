@@ -225,13 +225,9 @@ impl Atspi {
         // A text that shrinks after its count is read can answer with nothing: it is read once
         // more, count and check included, as what it displays may have changed too.
         for _ in 0..2 {
-            let count = text.character_count().await.ok();
-            let count = count.and_then(|count| usize::try_from(count).ok());
+            let count = self.displayed_count(object, &text).await?;
             if count == Some(0) {
                 break;
-            }
-            if self.hides_text(object, count).await? {
-                return Err(refused());
             }
             let end = count.map_or(max_chars, |count| count.min(max_chars));
             let end = i32::try_from(end).unwrap_or(i32::MAX);
@@ -245,8 +241,9 @@ impl Atspi {
 
     /// The selected text of `object`: its first selected range (`GetNSelections`,
     /// `GetSelection(0)`), at most `max_chars` characters of it from its start, sanitized.
-    /// `None` when nothing is selected. A field of role `password text` is refused, before any
-    /// `Text` call.
+    /// `None` when nothing is selected. A password field is refused as [`Self::text`] refuses it,
+    /// by its role before any `Text` call, and by what it displays before the selection is asked
+    /// for.
     pub async fn selection(
         &self,
         object: &ObjectRef,
@@ -254,6 +251,9 @@ impl Atspi {
     ) -> Result<Option<Untrusted<String>>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
         let text = self.text_of(object).await?;
+        if self.displayed_count(object, &text).await? == Some(0) {
+            return Ok(None);
+        }
         if text.get_n_selections().await.map_err(failed)? < 1 {
             return Ok(None);
         }
@@ -313,6 +313,31 @@ impl Atspi {
             return Err(refused());
         }
         proxies::of(&self.conn, object).await.map_err(failed)
+    }
+
+    /// How many characters `text`, which is `object`'s, holds, `None` when its app does not say,
+    /// once it is no hidden text: one that [`Self::hides_text`] finds is refused.
+    async fn displayed_count(
+        &self,
+        object: &ObjectRef,
+        text: &TextProxy<'_>,
+    ) -> Result<Option<usize>, DbusError> {
+        let count = text.character_count().await.ok();
+        let count = count.and_then(|count| usize::try_from(count).ok());
+        if count != Some(0) && self.hides_text(object, count).await? {
+            return Err(refused());
+        }
+        Ok(count)
+    }
+
+    /// Whether `object`, which serves `Text`, hides what it holds, as [`Self::hides_text`] finds
+    /// it: what [`Self::text`] refuses beside the role. An empty text hides nothing. Any failure is
+    /// the answer's, that of `CharacterCount` too, without which a read of the text goes on.
+    pub(crate) async fn hides_its_text(&self, object: &ObjectRef) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let count = text.character_count().await.map_err(failed)?;
+        Ok(count != 0 && self.hides_text(object, usize::try_from(count).ok()).await?)
     }
 
     /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
