@@ -1575,6 +1575,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::machines::a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk`
   and `eileen-shell-linux::it::machines::a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it`.
   It advances none of BUILD.md 6.12's acceptance items.
+- `wp10/progress-linux` (amendment of WP0's `docs/progress/`): slice S1's steps counted for Linux
+  beside Windows' count, the same 39, each merged on Linux only when every branch Linux needs for
+  it is (`S1_LINUX` in `build_data.py`, written to `s1_linux.json`): 24 on Linux and 32 on Windows
+  at 45fc4614. A branch named there that no pull request has is planned: `wp10/speech-engines-linux`
+  and `wp10/speech-setup-data-dir` are new names, for points 28 and 45. `status.json` has WP10's four
+  acceptance items judged again from the records below. It advances none of them.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
