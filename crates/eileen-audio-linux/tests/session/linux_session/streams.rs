@@ -1,8 +1,8 @@
 //! The default devices' streams on the session's `pipewire-pulse`: that the microphone hears what
 //! plays into it, that the loopback hears what the speakers play, that the speakers ask for their
 //! audio once they start and leave nothing on the server when they drop, and that a default source
-//! which is a sink's monitor is no microphone. Every tone goes into a null sink, so only its monitor
-//! hears it.
+//! which is a sink's monitor is no microphone. Every tone goes into a null sink, so only its
+//! monitor hears it.
 
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 

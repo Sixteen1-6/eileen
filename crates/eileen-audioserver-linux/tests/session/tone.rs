@@ -1,8 +1,8 @@
 //! The tone the session tests play and how they know it again: its level and its phase in each
 //! window of a tenth of a second. The level alone would not show lost audio, since what is left
 //! joins up; the phase does, as the tone has no whole number of cycles in a buffer. The test here
-//! runs on made samples, with no server, in every lane. `eileen-audio-linux`'s session tests include
-//! this file too.
+//! runs on made samples, with no server, in every lane. `eileen-audio-linux`'s session tests
+//! include this file too.
 
 /// The tone, 1010 Hz: 101 cycles in a window, so it falls in the middle of the window's Goertzel
 /// bin, but 10.1 in a record buffer of 10 ms, so one to nine lost buffers each move its phase by a

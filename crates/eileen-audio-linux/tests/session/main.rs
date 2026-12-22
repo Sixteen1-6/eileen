@@ -12,8 +12,8 @@
 //! Windows PC this binary is empty (BUILD.md section 4.7). `lane` and `tone` are files of
 //! `eileen-audioserver-linux`'s session tests, included by `#[path]`: they need no more of that
 //! crate than its public API, which this one builds on. They sit under its `tests/session/`, whose
-//! changes start the lane. Linux only, as the crate is. The modules are `cfg(test)`, so clippy holds
-//! them to the test rules, as in `tests/it`.
+//! changes start the lane. Linux only, as the crate is. The modules are `cfg(test)`, so clippy
+//! holds them to the test rules, as in `tests/it`.
 
 #![cfg(target_os = "linux")]
 

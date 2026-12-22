@@ -121,8 +121,8 @@ impl Session {
             .map_err(|error| error.to_string())?
     }
 
-    /// The indexes of the server's streams of one `kind`, as `pactl` names it: `source-outputs`, its
-    /// clients' record streams, or `sink-inputs`, their playback streams.
+    /// The indexes of the server's streams of one `kind`, as `pactl` names it: `source-outputs`,
+    /// its clients' record streams, or `sink-inputs`, their playback streams.
     pub(crate) fn streams(&self, kind: &str) -> Vec<String> {
         let list = self.pactl(&["list", "short", kind]).unwrap();
         list.lines().filter_map(|line| line.split('\t').next()).map(str::to_owned).collect()
@@ -238,8 +238,8 @@ impl Ear {
         assert_eq!(self.sound_at, None, "nothing plays yet, but the tone is {window:?}");
     }
 
-    /// Listens until [`STEADY`] windows in a row hold the tone at `peaks`, one for each channel, with
-    /// no gap. Panics with what every window held when they do not come in time.
+    /// Listens until [`STEADY`] windows in a row hold the tone at `peaks`, one for each channel,
+    /// with no gap. Panics with what every window held when they do not come in time.
     pub(crate) fn hears_the_tone(&mut self, peaks: &[f64]) {
         let until = now() + WAIT;
         let mut heard = Vec::new();
