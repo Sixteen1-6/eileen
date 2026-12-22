@@ -1736,12 +1736,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it gives the lane the server and the microphone that the audio-server client's session tests need,
   toward BUILD.md 6.12 acceptance 3's fast-path command and barge-in, and narrows the Not yet
   verified bullet on `pipewire-pulse`.
-- `wp10/audio-session-tests` (feature, stacked on `wp10/audioserver-playback`, with
-  `wp10/lane-pulse-server` merged in): `eileen-audioserver-linux`'s first tests against a real
-  server, five in `tests/session/linux_session/audio.rs`, which the desktop lane runs on its
-  `pipewire-pulse` and two null sinks. The handshake is let in with its cookie of zeros, and another
-  client, `pactl`, lists Eileen under its name; a 1010 Hz tone that `PlaybackStream` plays on the
-  default sink comes out of that sink's monitor on a `RecordStream`, and one played into the
+- `wp10/audio-session-tests` (feature, stacked on `wp10/audio-linux-streams`, with
+  `wp10/lane-pulse-server` merged in): the first tests of `eileen-audioserver-linux` and of
+  `eileen-audio-linux`'s streams against a real server, which the desktop lane runs on its
+  `pipewire-pulse` and two null sinks. Five are the client's, in
+  `tests/session/linux_session/audio.rs`. The handshake is let in with its cookie of zeros, and
+  another client, `pactl`, lists Eileen under its name; a 1010 Hz tone that `PlaybackStream` plays
+  on the default sink comes out of that sink's monitor on a `RecordStream`, and one played into the
   microphone feed comes in on a `RecordStream` that names no source, the microphone's path, each for
   half a second with no gap at its level on each channel (one Goertzel bin, whose phase from one
   window to the next shows lost audio; `tone::a_gap_ends_a_steady_tone` holds that on made samples
@@ -1750,12 +1751,20 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `it::record::a_dropped_stream_is_deleted_before_its_connection_closes` shows); and when `pactl`
   makes a third null sink the default, the speakers' stream and the echo reference, a record stream
   on the old default's monitor by name, both hear `Moved` and go on with the new sink (Surprises).
-  Guards set the default back and unload the sink. A test looks at the server's defaults before it
-  plays or records anything: where they are not the lane's null sinks it skips, saying why, and in
-  the lane it fails. Each writes what it measured to the run's step summary. No product code
-  changes. It advances BUILD.md 6.12 acceptance 3 by the first proof that audio moves both ways
-  through Eileen's own client on Ubuntu 26.04's server, and narrows the Not yet verified bullets on
-  `pipewire-pulse` and the playback stream.
+  Four are in `eileen-audio-linux`'s `tests/session/linux_session/streams.rs`, on the default
+  devices as an audio host opens them: `CaptureStream::microphone` hears the tone played into the
+  feed, `CaptureStream::loopback` hears the one that `RenderStream::speakers` plays, the speakers
+  ask for no audio before their start and leave no stream on the server when they drop, and with the
+  default source set to a sink's monitor the microphone is `NotFound`. Both crates' tests include
+  the same `lane.rs`, the session, its guards and an ear for the tone, by `#[path]`, with
+  `eileen-supervisor` a dev-dependency of each to start `pactl`. Guards set the default sink and
+  source back and unload a sink, a panicking test's included. A test looks at the server's defaults
+  before it plays or records anything: where they are not the lane's speakers and its remapped
+  microphone it skips, saying why, and in the lane it fails. Each writes what it measured to the
+  run's step summary. No product code changes. It advances BUILD.md 6.12 acceptance 3 by the first
+  proof that audio moves both ways through Eileen's own client on Ubuntu 26.04's server, by the
+  microphone, the loopback and the speakers a host is to open, and narrows the Not yet verified
+  bullets on `pipewire-pulse`, the playback stream and the default devices' streams.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3168,7 +3177,9 @@ below).
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`), `wp10/audio-session-tests` (the
     client's streams on the desktop lane's `pipewire-pulse`, with a tone played and recorded,
-    `eileen-audioserver-linux::session::linux_session::audio`, five tests),
+    `eileen-audioserver-linux::session::linux_session::audio`, five tests, and the default
+    microphone, loopback and speakers there, `eileen-audio-linux::session::linux_session::streams`,
+    four tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4818,9 +4829,9 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   into a monitor between that check and the stream's creation is not seen. Read in the sources, and
   the default source of a server with no microphone seen on both (Measured); an unplugged one is not
   (Not yet verified).
-- An open loopback stays on the old sink when the default sink changes, while there is a microphone,
-  and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the streams of the
-  old default to the new one: a new default sink takes the old sink's inputs
+- On PulseAudio, an open loopback stays on the old sink when the default sink changes, while there
+  is a microphone, and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the
+  streams of the old default to the new one: a new default sink takes the old sink's inputs
   (`pa_sink_move_streams_to_default_sink` in `pulsecore/sink.c`), and a new default source the old
   source's outputs (`pa_source_move_streams_to_default_source` in `source.c`), which a monitor is
   not while there is a microphone. Naming the monitor does not hold the stream there: that function
@@ -4837,7 +4848,9 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   when its monitor is the default source, there being no microphone, and another source takes over,
   the new default sink's monitor or a microphone just plugged in, with the loopback's own sink still
   there. So a loopback that has moved hands on no more audio, and the user's own voice never passes
-  for what the speakers play. Read in the sources, not seen on a server (Not yet verified).
+  for what the speakers play. Read in the sources; that a new default sink leaves the stream on the
+  old one, in silence and with no word, is seen on PulseAudio 17.0 too (`wp10/audio-session-tests`,
+  Measured), and the two moves are not (Not yet verified).
 - With no output device, the default sink is a placeholder that plays into nothing
   (`wp10/audio-linux-streams`). PulseAudio 17.0's `default.pa` loads `module-always-sink`, which
   holds a null sink, `auto_null`, "Dummy Output", while there is no other sink but a filter's, and
@@ -6887,6 +6900,18 @@ Measured so far, each where it is recorded:
   with no gap, in tests of 0.7 s; the quickest of five drops returned within its 50 ms; and both
   streams heard `Moved` and went on with the new sink, in a test of 1.7 s. The run's latencies are
   in its step summary, which neither its log nor GitHub's API gives, so they are still to copy here.
+- For `eileen-audio-linux`'s four tests in `wp10/audio-session-tests`, on the same machine and day,
+  with `session.sh`'s audio lines as `wp10/lane-pulse-server` has them now, so the default source is
+  the remapped `eileen-microphone`: on Ubuntu 26.04's versions, in a root of their own as above,
+  both crates' nine tests passed 20 runs, 10 of them with the servers and the tests held to two CPUs
+  beside two busy loops, and on Ubuntu 24.04's (`pipewire-pulse` 1.0.5, WirePlumber 0.4.17) 4 runs.
+  On 26.04's, `CaptureStream::loopback` had the first sound of what `RenderStream::speakers` plays
+  7.1 to 11.7 ms after its first fill (9.1 to 17.2 ms on the busy CPUs) and
+  `CaptureStream::microphone` that of a tone into its feed after 10.0 to 11.9 ms (6.6 to 23.9 ms),
+  each at 0.1875 in 48 kHz mono; the speakers' first fill, 736 frames, came within 0.1 ms of the
+  start, and their drop returned in 0.4 to 0.8 ms. With the default source set to the monitor of a
+  null sink of the test's own, the microphone's open was `NotFound`, and with the lane's source back
+  it opened. All of that is local; the desktop lane runs the same tests.
 
 Not yet verified:
 
@@ -6921,8 +6946,8 @@ Not yet verified:
   real devices, that its source outputs include native PipeWire clients' capture, and whether it
   gives a stream that declares no `media.role` one. The desktop lane runs it since
   `wp10/lane-pulse-server` (#689), whose run's summary gives its version (1.6.2), socket and default
-  sink and source. In the lane's run 51037374055, on null sinks, it answers the
-  handshake without checking the cookie, the server's information, a sink by name and both streams
+  sink and source. In the lane's run 51037374055, on null sinks, it answers the handshake without
+  checking the cookie, the server's information, a sink by name and both streams
   (`wp10/audio-session-tests`, Measured); the lists, the events and the setters wait for the
   client's own commands for them.
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
@@ -6933,9 +6958,10 @@ Not yet verified:
   device paces the sink. On a null sink they are measured, and so are `Underflow` and `Started`
   after a late fill (`wp10/audio-session-tests`, Measured).
 - The default devices' streams on a real desktop (`wp10/audio-linux-streams`): what an open
-  loopback hears once the default sink changes, and once its sink goes, on `pipewire-pulse` and on
-  PulseAudio (Surprises has what PulseAudio's sources say; on this machine it would take a change
-  of the user's own default, or a recording of their microphone); and what a machine whose only
+  loopback hears once its sink goes, on `pipewire-pulse` and on PulseAudio (Surprises has what
+  PulseAudio's sources say), where a new default sink is measured on null sinks, by the client's
+  record stream on the monitor's name, which the loopback is: `Moved` on `pipewire-pulse`, nothing
+  on PulseAudio 17.0 (`wp10/audio-session-tests`, Measured); and what a machine whose only
   microphone is unplugged while it records gives as its default source, the speakers' monitor by
   the sources of both servers (Surprises), as a server that has had none gives (Measured), which the
   microphone's open is to answer with `NotFound`.

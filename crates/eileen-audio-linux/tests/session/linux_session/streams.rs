@@ -123,10 +123,10 @@ fn the_speakers_fill_once_started_and_their_drop_leaves_no_stream() {
         assert!(waited < WAIT, "{open:?} is still on the server {waited:?} after its drop");
     }
     measured(&format!(
-        "`RenderStream::speakers` filled {} frames {:.1} ms after its start was asked for, and was \
+        "`RenderStream::speakers` filled {} frames {} us after its start was asked for, and was \
          gone from the server after its drop, which took {} us.",
         first.frames,
-        first.at.saturating_sub(started).as_secs_f64() * 1000.0,
+        first.at.saturating_sub(started).as_micros(),
         took.as_micros(),
     ));
 }

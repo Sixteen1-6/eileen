@@ -45,10 +45,10 @@
 //!
 //! - Fast command: `cargo nextest run -p eileen-audio-linux`.
 //! - Layers: unit and property tests for the limits, the bound and the promoter's hand-over;
-//!   `tests/it/` against a fake `RealtimeKit` on the private bus, which serves its calls in order,
-//!   checks the caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of each thread, and a fake
-//!   audio server on a Unix socket; the `AudioEndpoints` suite (`tests/conformance/`) on both. Live
-//!   tests read a thread's policy. WSL2 has no `RealtimeKit`; desktops check `chrt -p`.
+//!   `tests/it/` against a fake `RealtimeKit` on the private bus, which serves in order, checks the
+//!   caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of each thread, and a fake audio server;
+//!   the `AudioEndpoints` suite (`tests/conformance/`) on both; the streams on the desktop lane's
+//!   (`tests/session/`). Live tests read a thread's policy. WSL2 has no rtkit: see `chrt -p`.
 //!
 //! # Traps
 //!
