@@ -3,16 +3,19 @@
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
 # crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats), `linux_tzif`, `linux_uevent` and `thumbnail_text`, which WP10 adds for
-# `/etc/localtime`, the kernel's uevent messages and the thumbnail cache's PNG text (section 4.7's
-# table lists none of them yet), `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
+# parser of its formats), `linux_tzif`, `linux_uevent`, `thumbnail_text` and `recent_xbel`, which
+# WP10 adds for `/etc/localtime`, the kernel's uevent messages, the thumbnail cache's PNG text and
+# the recent files' `recently-used.xbel` (section 4.7's table lists none of them yet),
+# `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
 # Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
 # section 4.7's table lists neither yet), `key_chord`, which WP5 adds for the chord text of
 # `desktop_press_keys` (section 4.7's table does not list it yet), and `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
-# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet), and
+# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet),
 # `audioserver_packet`, which WP10 adds for the audio-server client's packets in
-# `eileen-audioserver-linux` (section 4.7's table lists it). Each target
+# `eileen-audioserver-linux` (section 4.7's table lists it), and `download_head`, which WP4 adds
+# for the answers to `eileen-speech setup`'s downloads (section 4.7's table does not list it
+# yet). Each target
 # calls `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's
 # table names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that
 # crate's corpus replay test runs the same function on every OS (on Linux only for the Linux
@@ -118,6 +121,13 @@ bench = false
 [[bin]]
 name = "dispatch_line"
 path = "fuzz_targets/dispatch_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "download_head"
+path = "fuzz_targets/download_head.rs"
 test = false
 doc = false
 bench = false
@@ -244,6 +254,13 @@ bench = false
 [[bin]]
 name = "mesh_hosts"
 path = "fuzz_targets/mesh_hosts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recent_xbel"
+path = "fuzz_targets/recent_xbel.rs"
 test = false
 doc = false
 bench = false
