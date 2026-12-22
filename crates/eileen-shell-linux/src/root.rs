@@ -45,9 +45,9 @@ impl SysRoot {
     /// process's `status`, whose name the kernel cuts at 15 bytes, which can fall inside a
     /// character, and `mountinfo`, whose mount points are any bytes.
     ///
-    /// A replaced name may be shown, but it is not a path. A UTF-8 path never lies under a mount
-    /// point that is not UTF-8, so its own mount's point is kept as written; the data folder's
-    /// disk is looked up for such a path alone, and never through a mount point holding U+FFFD.
+    /// A replaced name may be shown, but it is not a path: two names can be replaced by the same
+    /// text. So the lookup of the data folder's disk replaces the folder's path the same way, which
+    /// keeps its own mount a match, and takes no answer from a mount point that holds U+FFFD.
     pub(crate) fn read_lossy(&self, rel: &str) -> io::Result<String> {
         std::fs::read(self.path(rel)).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }

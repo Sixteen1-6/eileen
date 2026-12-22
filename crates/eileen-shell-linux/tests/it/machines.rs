@@ -238,6 +238,18 @@ fn a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk() {
 }
 
 #[test]
+fn a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk() {
+    // The home folder has a Latin-1 name, but the mount above it, /home, is UTF-8.
+    let at = || OsStr::from_bytes(b"/home/j\xf6rg/.local/share/eileen");
+    let alone = facts("amd-desktop-btrfs", "amd_latin1_home", volume(at(), 0, 41));
+    let beside = facts_beside_a_latin1_mount("amd_latin1_home_and_mount", at());
+    for (facts, table) in [(alone, "a UTF-8 mount table"), (beside, "one that is not UTF-8")] {
+        assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, in {table}");
+        assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown in {table}");
+    }
+}
+
+#[test]
 fn a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it() {
     // A folder on the root's disk whose name does hold U+FFFD, which replaces the mount's byte.
     let facts = facts_beside_a_latin1_mount("amd_u_fffd_data", "/srv/m\u{fffd}dia/eileen");
