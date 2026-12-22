@@ -257,14 +257,14 @@ fn a_dropped_record_stream_is_gone_from_the_server() {
         let left = session.source_outputs();
         assert!(!left.contains(&ours[0]), "{ours:?} records on after its drop: {left:?}");
     }
-    let line = format!(
-        "The server answered a dropped record stream's delete in {} us, the quickest of five.",
-        quickest.as_micros()
-    );
-    measured(&line);
     // The end of its connection ends a stream too, but only after the drop has waited this long
     // for an answer to the delete. A busy runner can make one answer late, not all five.
-    assert!(quickest < STOP_WITHIN, "no answer to a delete within {STOP_WITHIN:?}: {line}");
+    let quickest_us = quickest.as_micros();
+    assert!(quickest < STOP_WITHIN, "no delete answered: the quickest drop took {quickest_us} us");
+    measured(&format!(
+        "The server answered a dropped record stream's delete in {quickest_us} us, the quickest of \
+         five."
+    ));
 }
 
 /// Both streams the voice loop has on the speakers follow a new default sink on `pipewire-pulse`,
