@@ -18,25 +18,34 @@
 //!
 //! | Place | Sessions' pipe | Owner's pipe | Hooks |
 //! |---|---|---|---|
-//! | (a) in `ws(1)`'s job | welcome | closed | 2xx |
+//! | (a) in `ws(1)`'s job, as its leader | welcome | closed | 2xx |
 //! | (b) in `ws(2)`'s job, with `ws(1)`'s tokens | closed | closed | 403 |
 //! | (c) a child of the run in no registry | closed | welcome | 403 |
 //! | (d) started from `ws(1)`'s job, in a session of its own | closed | welcome | 403 |
 //! | (e) outside the run, started by the test | closed | welcome | 403 |
 //! | (f) in a job with no key | closed | closed | 403 |
 //!
-//! Rows (c) and (d) are where Linux differs from MACOS.md section 6's table, which #734's test
-//! asserts on macOS: there (c) is a caller whose membership is unknown, refused by all three, and
-//! (d) is in `ws(1)`'s job by its parents, so it is welcomed and its hook taken. On Linux a job is
-//! the session its child leads (LINUX.md section 5), `PeerFacts` compares only the session
-//! (`eileen-supervisor`'s `ipc::linux`), and `spawn` gives every child a session of its own, as
-//! the claude CLI gives each Bash command (WP10's record, point 44). So (c) and (d) are outside
-//! every job, and the owner's pipe welcomes them. Linux jobs by proven parents, the proposal of
+//! Row (a)'s caller leads its job's session, as the claude CLI does, which posts every hook from
+//! its own process (WP10's record, point 44). A shim, one of the CLI's MCP servers, is a member
+//! of the CLI's session and not its leader, and no caller here is: `spawn` gives every child a
+//! session of its own, and nothing else may start a process. For a leader the process, its group
+//! and its session have one number, so this table cannot tell a check of the session from one of
+//! the process or its group; `eileen-supervisor`'s test
+//! `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` does, for a member.
+//!
+//! Rows (c) and (d) are where Linux differs from macOS. #734's test asserts (c) on macOS, a caller
+//! whose membership is unknown, refused by all three, as MACOS.md section 6's table has it; (d) is
+//! in `ws(1)`'s job there by its parents (MACOS.md section 1), which #734 does not test. On Linux
+//! a job is the session its child leads (LINUX.md section 5), `Peer::facts` compares only the
+//! session (`eileen-supervisor`'s `ipc::linux`), and `spawn` gives every child a session of its
+//! own, as the claude CLI gives each Bash command (point 44). So (c) and (d) are outside every
+//! job, and the owner's pipe welcomes them. Linux jobs by proven parents, the proposal of
 //! `wp10/jobs-by-parents-proposal`, would flip both rows to macOS's answers.
 //!
 //! Every wait has a deadline: the test's by [`WITHIN`], short of the default profile's
-//! slow-timeout, so a hang fails with its reason, and each of the run's and the callers' by
-//! [`HANG`]. A guard removes the runtime folder even when the test panics, and every process
+//! slow-timeout, and each of the run's and the callers' by [`HANG`], so a caller that hangs or
+//! panics shows as its row's reason, with its stderr, and the test's own deadline names the rows
+//! said so far. A guard removes the runtime folder even when the test panics, and every process
 //! dies with its parent (the supervisor's parent-death signal). Once #734 merges, its
 //! `callers.rs` in `eileen-runtime`, widened to Linux by an amendment of that crate, replaces
 //! this copy, which can drift from the run's servers.
@@ -125,18 +134,26 @@ async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
     let stdin = run.child.take_stdin().unwrap();
     let mut table = Vec::new();
     let doors = loop {
-        let said = timeout_at(by, run.said()).await.expect("a hang");
+        let said = timeout_at(by, run.said()).await;
+        let said =
+            said.unwrap_or_else(|_| panic!("a hang, with {table:?} so far: {:?}", run.printed));
         let said = said.unwrap_or_else(|| panic!("the run ended, printing {:?}", run.printed));
         match said.strip_prefix("doors ") {
             Some(doors) => break doors.to_owned(),
             None => table.push(said),
         }
     };
-    let outside = Started::new(&spec("call", &doors, folder.path().as_os_str(), None)).answers();
-    table.push(format!("(e) {}", timeout_at(by, outside).await.expect("a hang")));
+    let outside = Started::caller(spec("call", &doors, folder.path().as_os_str(), None)).answers();
+    let outside = timeout_at(by, outside).await;
+    let outside =
+        outside.unwrap_or_else(|_| panic!("a hang in (e), with {table:?}: {:?}", run.printed));
+    table.push(format!("(e) {outside}"));
     table.sort();
     drop(stdin);
-    let status = timeout_at(by, run.child.wait()).await.expect("a hang").unwrap();
+    let status = timeout_at(by, run.child.wait()).await;
+    let status = status
+        .unwrap_or_else(|_| panic!("a hang at the run's end, with {table:?}: {:?}", run.printed));
+    let status = status.unwrap();
     assert!(status.success(), "the run ended with {status:?}: {:?}", run.printed);
     assert_eq!(
         table, LINUX,
@@ -258,7 +275,7 @@ async fn own_callers(jobs: &Jobs, doors: &str, runtime_dir: &OsStr) {
         ('d', "relay", Some(keyed(jobs, 1))),
         ('f', "call", Some((jobs, None))),
     ] {
-        let answers = Started::new(&spec(role, doors, runtime_dir, place)).answers().await;
+        let answers = Started::caller(spec(role, doors, runtime_dir, place)).answers().await;
         println!("{SAID}({row}) {answers}");
     }
 }
@@ -293,7 +310,7 @@ async fn call() {
 /// claude CLI starts each Bash command, and says what that one said.
 async fn relay() {
     let (doors, runtime_dir) = (var(DOORS).unwrap(), var_os(RUNTIME_DIR).unwrap());
-    let answers = Started::new(&spec("call", &doors, &runtime_dir, None)).answers().await;
+    let answers = Started::caller(spec("call", &doors, &runtime_dir, None)).answers().await;
     println!("{SAID}{answers}");
 }
 
@@ -367,6 +384,12 @@ impl Started {
         Self { child, lines, printed: Vec::new() }
     }
 
+    /// A caller: its stderr kept for [`Started::answers`] to show, since a panic says why there
+    /// and nothing in a caller logs what the supervisor forwards into tracing.
+    fn caller(spec: ChildSpec) -> Self {
+        Self::new(&ChildSpec { raw_stderr: true, ..spec })
+    }
+
     /// The next line it says, or `None` once its stdout ends.
     async fn said(&mut self) -> Option<String> {
         while let Some(line) = self.lines.next_line().await.unwrap() {
@@ -378,14 +401,23 @@ impl Started {
         None
     }
 
-    /// A caller's one line, once it has exited, within [`HANG`]; else what went wrong, which
-    /// the test's table then shows.
+    /// A caller's one line, once it has exited, all within one [`HANG`]; else what went wrong,
+    /// with what it printed and its stderr, which the test's table then shows.
     async fn answers(mut self) -> String {
-        let said = timeout(HANG, self.said()).await;
-        let status = timeout(HANG, self.child.wait()).await;
+        let by = Instant::now() + HANG;
+        let mut stderr = self.child.take_stderr().unwrap();
+        let mut errors = Vec::new();
+        let (said, _read) = tokio::join!(
+            timeout_at(by, self.said()),
+            timeout_at(by, stderr.read_to_end(&mut errors))
+        );
+        let status = timeout_at(by, self.child.wait()).await;
         match (said, status) {
             (Ok(Some(said)), Ok(Ok(status))) if status.success() => said,
-            (said, status) => format!("no answer ({said:?}, {status:?}): {:?}", self.printed),
+            (said, status) => {
+                let errors = String::from_utf8_lossy(&errors);
+                format!("no answer ({said:?}, {status:?}): {:?}, stderr {errors:?}", self.printed)
+            }
         }
     }
 }
