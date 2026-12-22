@@ -10,7 +10,7 @@
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `sherpa-onnx` and `ort` under the Windows target table.
+//!   them, through `ort` on Windows and Linux x64 and `sherpa-onnx` on Windows (target tables).
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
 //!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
@@ -30,8 +30,8 @@
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
-//!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
+//! - At start it checks that the ONNX Runtime it opened sits beside this binary and is 1.28.2 (by
+//!   its commit, all its build text names), or exits saying why (acceptance 9; `onnx::library`).
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -49,11 +49,11 @@
 //!
 //! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-audio-win`, `sherpa-onnx` and `ort` under the Windows target table.
+//!   `eileen-trace`; `eileen-audio-win` and `sherpa-onnx` under the Windows target table; `ort`
+//!   there and, as `load-dynamic`, which no build links or downloads, under Linux x64's.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
 //!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
-//!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
-//!   target table (check 15).
+//!   or `-linux` crate, or on those three outside their target tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
@@ -96,7 +96,7 @@ mod mel;
 mod models;
 mod nemo_mel;
 mod nemotron;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 mod onnx;
 mod outbox;
 mod phonemes;

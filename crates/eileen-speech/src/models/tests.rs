@@ -25,7 +25,7 @@ fn abc() -> Model {
 }
 
 /// What reading [`abc`] gives when its file holds `content`, or when there is none.
-fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
+pub(crate) fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
     static READS: AtomicU32 = AtomicU32::new(0);
     let nth = READS.fetch_add(1, Ordering::Relaxed);
     let models = std::env::temp_dir().join(format!("eileen-models-{}-{nth}", std::process::id()));

@@ -1,0 +1,106 @@
+//! Opens the one ONNX Runtime an install ships, on Linux x64 (BUILD.md section 4.1, decisions D98
+//! and D100), before anything else of `ort` runs.
+//!
+//! Left to itself, `ort` opens a library on its first call: the one `ORT_DYLIB_PATH` names, else
+//! `libonnxruntime.so` by that bare name, which the loader looks for in `LD_LIBRARY_PATH`, its own
+//! cache and the system's folders. Ubuntu 26.04 can have an older ONNX Runtime there. So [`open`]
+//! hands `ort` a full path or nothing at all.
+//!
+//! Two habits of `ort` 2.0.0-rc.13 shape this file:
+//!
+//! - It panics when a call finds no library, and making an `ort::Error` is such a call. So what
+//!   goes wrong before one is open has errors of its own here.
+//! - It cannot try twice. Its `OnceLock` (`src/util/once_lock_std.rs`) counts a failed load as
+//!   done, so the next `init_from` answers `Ok` and every call after it reads a library handle
+//!   nobody wrote. So [`open`] asks once in the life of the process, and keeps the answer.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::{env, io};
+
+use ort::environment::Environment;
+
+use super::COMMIT;
+
+/// The library's file name in an install, beside this program.
+const LIBRARY: &str = "libonnxruntime.so.1.28.2";
+
+/// The variable by which `cargo xtask` names the copy `fetch-native` checked. A release never
+/// reads it, so that nobody picks the code it runs by setting a variable.
+const NAMED: &str = "ORT_DYLIB_PATH";
+
+/// Why ONNX Runtime is not there to run a model.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LibraryError {
+    #[error("ONNX Runtime belongs beside this program, whose own path is not known: {0}")]
+    NoProgram(io::Error),
+    #[error("{NAMED} has to be a full path, and is `{0}`")]
+    NotFull(PathBuf),
+    #[error(
+        "ONNX Runtime is missing: there is no file {0} (`cargo xtask fetch-native` fetches it \
+         for a development build)"
+    )]
+    Missing(PathBuf),
+    #[error("ONNX Runtime did not open: {0}")]
+    NotOpened(#[from] ort::LoadDynamicError),
+    #[error("{path} is not the ONNX Runtime 1.28.2 that Eileen ships, but another build: {build}")]
+    OtherBuild { path: PathBuf, build: String },
+    #[error("ONNX Runtime did not start: {0}")]
+    NotStarted(ort::Error),
+}
+
+/// Opens the library and makes ONNX Runtime's environment for the whole process, with its reports
+/// to its makers turned off. After the first call, only answers what that one did.
+///
+/// # Errors
+///
+/// When the library is missing, does not open or is another build than the one Eileen ships.
+pub(crate) fn open() -> Result<(), &'static LibraryError> {
+    once(|| {
+        let named = if cfg!(debug_assertions) { env::var_os(NAMED) } else { None };
+        let program = env::current_exe().map_err(LibraryError::NoProgram)?;
+        library(named, program.with_file_name(LIBRARY))
+    })
+}
+
+/// Starts ONNX Runtime from the library `find` gives, the first time only.
+fn once(find: impl FnOnce() -> Result<PathBuf, LibraryError>) -> Result<(), &'static LibraryError> {
+    static STARTED: OnceLock<Result<(), LibraryError>> = OnceLock::new();
+    STARTED.get_or_init(|| start(find()?)).as_ref().copied()
+}
+
+/// The library to open: the file `named`, else the one `beside` this program. The loader gets no
+/// path that is not full, because it searches for one without a folder.
+fn library(named: Option<OsString>, beside: PathBuf) -> Result<PathBuf, LibraryError> {
+    let named = named.filter(|path| !path.is_empty()).map(PathBuf::from);
+    let path = named.unwrap_or(beside);
+    if !path.is_absolute() {
+        Err(LibraryError::NotFull(path))
+    } else if path.is_file() {
+        Ok(path)
+    } else {
+        Err(LibraryError::Missing(path))
+    }
+}
+
+fn start(path: PathBuf) -> Result<(), LibraryError> {
+    let environment = ort::init_from(&path)?;
+    let build = ort::info();
+    if !shipped(build) {
+        return Err(LibraryError::OtherBuild { path, build: build.to_owned() });
+    }
+    // It answers false when an environment was made before, which nothing else here does.
+    let _: bool = environment.with_telemetry(false).commit();
+    // `commit` only keeps the options; this makes the environment with them.
+    Environment::current().map(drop).map_err(LibraryError::NotStarted)
+}
+
+/// Whether ONNX Runtime's build text is that of the library Eileen ships. It names no version,
+/// only the commit it was built from.
+fn shipped(build: &str) -> bool {
+    build.contains(COMMIT)
+}
+
+#[cfg(test)]
+mod tests;

@@ -214,7 +214,7 @@ fn a_model_that_cannot_score_silence_is_refused_at_the_start() {
 
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
 /// -p eileen-speech silero::tests::owner_pc::`.
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) mod owner_pc {
     use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 
