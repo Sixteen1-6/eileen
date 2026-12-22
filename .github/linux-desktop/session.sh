@@ -359,9 +359,11 @@ services() {
   start pipewire-pulse pipewire-pulse
   await "the PulseAudio socket (pipewire-pulse)" test -S "$XDG_RUNTIME_DIR/pulse/native"
   await "the microphone feed among the PulseAudio sources (pipewire-pulse)" feed_listed
-  # The module also takes a master that is not there, so the feed is checked first.
+  # The module also takes a master that is not there, so the feed is checked first. The source always
+  # processes: otherwise, when a recording ends while the feed plays, it keeps its last buffer and
+  # the next recording begins with that old sound.
   if ! said="$(pulse load-module module-remap-source source_name="$microphone" \
-    master="$feed" 2>&1)"; then
+    master="$feed" source_properties=node.always-process=true 2>&1)"; then
     echo "session.sh: pipewire-pulse cannot remap $microphone from $feed: $said" >&2
     exit 1
   fi

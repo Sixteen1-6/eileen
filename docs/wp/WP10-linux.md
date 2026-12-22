@@ -1579,7 +1579,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   lane installs `pipewire-pulse` and `pulseaudio-utils` (for `pactl`), starts `pipewire-pulse` after
   WirePlumber, and gives the session a second null sink, `eileen-mic-feed`, below the speakers'
   `priority.session`. The session's microphone, `eileen-microphone`, is a source that
-  `module-remap-source` makes from the feed's monitor, and `pactl` makes it the default source: the
+  `module-remap-source` makes from the feed's monitor, always processing so that no recording begins
+  with the one before's last sound (Surprises), and `pactl` makes it the default source: the
   microphone of #790 and #802 refuses a source that is a sink's monitor, by design, so a lane whose
   default source is one could never test it. The step fails when the socket, the feed's monitor, a
   microphone that is no sink's monitor, or that microphone as the default source does not come
@@ -4596,6 +4597,16 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   can win over a real source too: with 1000 as the speakers' `priority.session` and none on that
   remapped source, WirePlumber 0.4.17 left their monitor the default until `pactl` named the source
   (Measured).
+- A source that `module-remap-source` makes can replay old sound. When its recorder stops while its
+  master still plays, the module's loopback goes idle with its last buffer, and the next recording
+  begins with it, at full level: one quantum, 2,048 frames for streams of 50 ms latency and 256 for
+  10 ms. It was still there after 1 s and gone after 8 s, most likely because WirePlumber had
+  suspended the idle source by then; the master's monitor, recorded directly, never had it. So a
+  test that expects silence before its tone fails after one that recorded a tone, as #793's
+  `a_dropped_record_stream_is_gone_from_the_server` did after its microphone test. The desktop lane
+  makes the source with `node.always-process=true`, which drains the buffer
+  (`wp10/lane-pulse-server`, Measured). What stays is the loopback's own delay: a recorder that
+  opens within one quantum of the tone's end can still hear that quantum.
 
 ## Decisions to record
 
@@ -6469,7 +6480,15 @@ Measured so far, each where it is recorded:
   and 0.125, and the same tone on `eileen-null-sink` left the default source at 0. #793's five
   session tests of the audio-server client, built before this change, passed on that session.
   Without the remap, the `set-default-source`, the feed or `pipewire-pulse`, the step ended at the
-  check for each.
+  check for each. The replay in Surprises, the same day, with those versions and with Ubuntu 26.04's
+  (PipeWire 1.6.2-1ubuntu1.3, WirePlumber 0.5.13-1ubuntu1.1, in a root of their own): the default
+  source recorded during a tone, the tone stopped 0.3 s after that recording, and the source recorded
+  again 0 to 0.5 s later. Without `node.always-process`, 51 of the 60 second recordings began with
+  the tone on 26.04's versions and 22 of 60 on 24.04's; with it, none of 60 on either. On 26.04's,
+  #793's microphone test and then its dropped-stream test failed 6 of 8 times without it and 0 of 8
+  with it, and its suite, five times over in one session, failed 4 times and then none. With 50 ms
+  of latency and no wait after the tone, 6 of 12 recordings still began with a quantum of it on
+  26.04's versions and 2 of 12 on 24.04's; after 50 ms, none of 12.
 
 Not yet verified:
 
