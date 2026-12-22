@@ -156,12 +156,23 @@ pub(super) fn playback_reply(
 }
 
 /// What the client sent: a packet, or audio.
-#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Sent {
     /// A packet's command, tag and values.
     Packet(u32, u32, Vec<Value>),
     /// Audio for the stream on a channel.
     Audio(u32, Vec<u8>),
+}
+
+impl std::fmt::Debug for Sent {
+    /// Audio by its length alone, so a failure's message stays short.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Packet(command, tag, values) => {
+                f.debug_tuple("Packet").field(command).field(tag).field(values).finish()
+            }
+            Self::Audio(channel, bytes) => write!(f, "Audio({channel}, {} bytes)", bytes.len()),
+        }
+    }
 }
 
 /// The client's end, as the script sees it.
