@@ -59,7 +59,8 @@ eileen-runtime.workspace = true
 # (tests/common/eileen_run.rs), and so does the real `eileen` of the stub conversation
 # (tests/common/conversation.rs); and the run's job registry, which the hooks endpoint's client,
 # started the same way, enters (tests/it/run_admission.rs), as do the callers that
-# tests/it/run_callers.rs places in a job, and the pipes its callers connect to.
+# tests/it/run_callers.rs places in a job, and the pipes its callers connect to; and the machine's
+# own `zdump` and `date`, which the time zone's tests start through `spawn` (tests/it/zone.rs).
 eileen-supervisor.workspace = true
 # The capture layer, to see what the probe logs.
 eileen-trace = { workspace = true, features = ["testing"] }
