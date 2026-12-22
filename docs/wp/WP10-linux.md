@@ -6582,6 +6582,23 @@ Measured so far, each where it is recorded:
   walk that leaves the run makes: one run of 1000 calls each way, with `Peer::open` in the time, had
   a median of 67 us with it and 61 us without. Not yet verified: a release build, a machine under
   more load, and the real claude CLI's shim and Bash commands as callers.
+- For `wp10/run-adopts-orphans`, on the same machine on 2026-12-22, at load averages of 9 to 10: how
+  long one sweep of the reaper takes, the whole of `sweep`, on the thread of the blocking pool it
+  holds, in a test build (no optimisation), with a scratch test, not committed. The supervised
+  children were `/bin/sleep`, each orphan a shell that had exited; three runs of 200 sweeps, 20 with
+  20 orphans, with the range of the three medians:
+
+  | Supervised children | Orphans it reaps | Median | Most |
+  |---|---|---|---|
+  | 2, as a run with its speech process and its brain | none | 0.08 to 0.17 ms | 4.6 ms |
+  | 2 | 1 | 0.15 to 0.24 ms | 0.76 ms |
+  | 20 | none | 0.43 to 0.78 ms | 7.3 ms |
+  | 100 | none | 2.0 to 3.4 ms | 10.1 ms |
+  | 100 | 20 | 2.7 to 4.2 ms | 4.8 ms |
+
+  So with sweeps at least 20 ms apart the reaper takes under 1% of one core with a run's children
+  even while they exit without end. Not yet verified: a release build, and a run with the real claude
+  CLI.
 
 Not yet verified:
 
