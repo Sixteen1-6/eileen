@@ -5944,7 +5944,7 @@ Measured so far, each where it is recorded:
   WirePlumber 0.5.13-1ubuntu1.1, `pactl` 17.0) unpacked under the worktree's `target/scratch/`, run
   in a user namespace on a `dbus-run-session` bus with `session.sh`'s two null sinks and the feed's
   monitor as the default source, no real-time scheduling, and no real device. The five session tests
-  passed there, 20 runs of each, 8 of them with the servers and the tests held to two CPUs beside
+  passed there, 28 runs of each, 8 of them with the servers and the tests held to two CPUs beside
   two busy loops. `AUTH` with the cookie of zeros was let in: 1.6.2's `do_command_auth` reads the
   cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms on the busy CPUs) at version 35.
   The tone's first sound reached the default sink's monitor 10.7 ms after the first fill (8.9 to
