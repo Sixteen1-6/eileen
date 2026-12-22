@@ -1334,6 +1334,22 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
   `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
   acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
+- `wp10/lane-triggers` (amendment): the Linux desktop lane runs on pull requests that change a
+  `-linux` crate, `.config/nextest.toml`, or `eileen-supervisor`'s `ipc`, `eileen-runtime`'s
+  `cli` or `eileen-cli`'s `wiring` module, besides the lane itself, where it ran for the lane
+  and a `-linux` crate's `tests/session/` alone. Those tests run their crate's `src/` and include
+  files from its `tests/common/` and `tests/conformance/` by `#[path]`
+  (`crates/eileen-shell-linux/tests/session/linux_session/run.rs:20-23`,
+  `crates/eileen-apps-linux/tests/session/linux_session.rs:27-41`), so a change to a backend
+  alone reached the session only at the next scheduled run: 45 of WP10's 85 pull requests merged
+  from 2026-12-01 to 2026-12-22 were such changes, #696's primed machine probe among them, with
+  no lane run on its branch. BUILD.md section 4.6's lane row, section 4b.3's workflow row and
+  the revision log, the workflow's header comment and LINUX.md section 6's row say so. The
+  other packages' three modules are for the owner to keep or drop apart from the rest: 18 of the
+  owner's 194 pull requests in those weeks changed one, and each such pull request gets a run
+  of 4 to 8 minutes on each push and one on its merge queue draft, not a required check. It
+  advances acceptance 2 and 3 only in that their session evidence now follows the code on a
+  pull request; it adds no evidence to either.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
