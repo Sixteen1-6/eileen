@@ -298,9 +298,14 @@ mod tests {
         assert_eq!(table.place(431, &[leader]), Place::Outside, "started from outside a container");
         table.exits(410);
         assert_eq!(table.place(411, &[leader]), Place::Outside, "an orphan of the terminal's");
-        // Where `/proc` hides other users' processes, PID 1 is named and cannot be opened.
+        // Where `/proc` hides other users' processes, they are named and cannot be opened: PID 1,
+        // and the `login` that started the terminal.
         table.processes.remove(&INIT);
-        assert_eq!(table.place(420, &[leader]), Place::Outside, "started by PID 1, not shown");
+        table.processes.get_mut(&TERMINAL).unwrap().parent = 300;
+        table.forks(TERMINAL, 440);
+        for pid in [420, TERMINAL, 440] {
+            assert_eq!(table.place(pid, &[leader]), Place::Outside, "process {pid}, below them");
+        }
     }
 
     #[test]
