@@ -1675,9 +1675,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   pick it, the five names left out, the runtime folder in the shim's own `env`, `PATH` kept), merged
   under the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an
   owner decision, and open to the owner's word.
-- #94 (`wp10/desktop-grounding`, draft) serves `Grounding` through the AT-SPI2 client. Tests on
-  two private buses cover window listings, focus, selection and refusal to read password fields.
-  The test process launcher awaits the owner decision on #113.
+- `wp10/desktop-grounding`, #94 (feature): `LinuxDesktop` in `eileen-desktop-linux` serves four of
+  `Grounding`'s ten methods through the AT-SPI2 client (#87): `windows`, `foreground`,
+  `focused_element` and `selection`. The other six answer `Unavailable`, each method's doc saying
+  why. `Atspi::selection` and `ElementInfo::is_password` know a password field as `Atspi::text`
+  does (`wp10/atspi-hidden-text`, above): by the role `password text`, or by its text being hidden.
+  `is_password` asks only an element that serves `Text` under the role `text` or `entry`, three
+  calls more, which end at the focus search's deadline; a question that fails or comes late makes it
+  true and leaves the element answered. A password row whose user shows its text displays what it
+  holds, so on GTK 4.14 it reads as any other text field, and so does an empty one; an app that does
+  not say what it displays is known by the role alone. Tests, on two private buses:
+  `eileen-desktop-linux::it::grounding`, 24, five of them in its `hidden` module, and, for the
+  client's selection, `eileen-desktop-linux::it::text::a_hidden_fields_selection_is_refused_without_asking_for_it`
+  and `eileen-desktop-linux::it::text::a_selection_in_a_visible_text_is_read`. The app that one test
+  runs in a process of its own starts through `eileen_supervisor::spawn`, a dev-dependency as in
+  `eileen-shell-linux`, which section 3.1's table of product dependencies does not limit, so
+  `lint-repo` reports nothing in this crate. Nothing in the product calls `Grounding` on Linux yet.
+  It advances BUILD.md 6.12 acceptance 3 by a piece of phase L2, and the item stays open.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2210,11 +2224,12 @@ merged, merged after it in that order (their lines above).
     (head 7bef753), and #112 took that head and did the same (head 613eca4), free of conflicts
     with it. #94 then merged `main` at defe70c7, keeping #524's `LinuxInput` alongside
     `Grounding` in the crate's `src/lib.rs` and both suites in `tests/it/main.rs`, and again at
-    70644508 (#644), 9fad1925 and 7d71866d, where only this record's Progress list conflicted. Each
-    stays a draft for the two `lint-repo` check 14 problems of #94's test, which
-    starts a copy of the test binary with `Command::new` (`tests/it/grounding/processes.rs`); they
-    are to take the supervisor route too, which the amendment #113 (merged since, its line above)
-    opened for the private bus, and #112 retargets to `main` once #94 merges.
+    70644508 (#644), 9fad1925 and 7d71866d, where only this record's Progress list conflicted, and
+    on 2026-12-22 at 17307a7c, keeping #805's hidden-text rule and its tests beside its own reads,
+    and at c3f4623b. Each was a draft then for the two `lint-repo` check 14 problems of #94's test,
+    which started a copy of the test binary with `Command::new`
+    (`tests/it/grounding/processes.rs`). That test starts it through `eileen_supervisor::spawn`
+    now, so #94 waits for nothing, and #112 retargets to `main` once #94 merges.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
@@ -2255,7 +2270,7 @@ merged, merged after it in that order (their lines above).
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
     request, not yet opened, then clears the two check 14 problems at
-    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same route.
+    `crates/eileen-dbus-linux/src/testing.rs`; #94's two took the same route (its line above).
   - #512 (`wp10/brain-env-unix`, ready then, merged since, its line above): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
@@ -2490,8 +2505,8 @@ the user's later changes, on 2026-12-13. Still open:
   above).
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
-  `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
-  test binary are to start through `eileen_supervisor::spawn`. BUILD.md section 3.1 allows the
+  `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) is to start through
+  `eileen_supervisor::spawn`, as #94's copy of its test binary does. BUILD.md section 3.1 allows the
   private bus that dependency since #113; the code is not written yet (Planned, above).
 - The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
   fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
@@ -2548,6 +2563,11 @@ the user's later changes, on 2026-12-13. Still open:
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
+- `Grounding` (#94): monitors, points, presentation state, microphone use and change events are
+  `Unavailable`, and so is the clipboard, for a selection the `Text` interface does not give. A
+  password field without the role `password text` is not known as one while it is empty, while its
+  user shows its text, or where its app does not say what it displays (Qt before 6.5); and the rule
+  has met the fakes alone, not a libadwaita password row on a real accessibility bus.
 - The idle time (`wp10/desktop-input-idle`): `LinuxInput::user_idle_ms` reads GNOME's idle
   monitor alone, so it is `Unavailable` on KDE Plasma, wlroots compositors and weston, the
   desktop lane's session among them, where only CI's fake on the private bus checks it; Mutter
@@ -3060,7 +3080,8 @@ below).
     yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
-  - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
+  - Advanced by: #94 (`Grounding` on AT-SPI2, tested against fakes on two private buses,
+    `eileen-desktop-linux::it::grounding`, 24 tests) and the draft #112 (`Automation` on it),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
@@ -5024,7 +5045,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   of those 15 s, and by 800 ms only after; this client keeps 800 ms from the start, so a read
   right after an app starts can time out where a screen reader waits. Whether the trait adapters
   give the first reads of a just-launched app a longer bound, within `eileen-dbus-linux`'s
-  deadline model, is still open: draft #94 keeps `CALL_TIMEOUT`.
+  deadline model, is still open: `Grounding` (#94) keeps `CALL_TIMEOUT`.
 - Source: #87, on `main` as 4729302; libatspi 2.52's data, its `set_timeout` and its enum
   tables, and at-spi2-core 2.52's introspection.
 
