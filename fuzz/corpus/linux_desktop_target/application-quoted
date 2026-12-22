@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Quoted
+Exec="/opt/My App/run" --flag %f
