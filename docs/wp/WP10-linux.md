@@ -1571,6 +1571,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`eileen-cli::it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`). It advances
   BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps `eileen.db`, logs, learning and `run/` in
   the folder that WP10's `default_data_dir` names.
+- `wp10/speech-setup-data-dir` (amendment of WP4's `eileen-speech`, on `wp10/data-dir-linux`): on
+  Linux `eileen-speech setup` finds the data folder `eileen run` takes, `$XDG_DATA_HOME/eileen`,
+  else `~/.local/share/eileen`, after `EILEEN_DATA_DIR`, where it read `LOCALAPPDATA`, which Linux
+  does not set, and stopped. So the models it fetches are in the `models` folder of the run's own
+  data, made with the modes the umask gives and followed through a link, as the run's folders are
+  (`eileen-speech::setup::tests::the_data_folder_follows_section_2_15_on_each_os`,
+  `eileen-speech::setup::tests::on_linux_the_models_go_where_the_run_keeps_its_data`). The rule is
+  written a second time, since section 3.1 gives `eileen-speech` neither crate that holds it, so a
+  test starts both programs in nine environments and holds them to one folder
+  (`eileen-speech::it::process::setup_and_eileen_run_take_the_same_data_folder`). Windows' and
+  macOS' answers are as they were. It fixes point 45 of Findings for other packages, on Linux, and
+  advances none of BUILD.md 6.12's acceptance items: no Linux build runs a model yet (point 28).
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -4079,66 +4091,26 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
 For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's start on macOS
 (`wp10/record-after-s1-ci`):
 
-45. **`eileen-speech setup` finds no data folder off Windows** (WP4). `data_folder` reads
-    `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` (`crates/eileen-speech/src/setup.rs:98-102`),
-    and with neither, setup fails with `NoDataFolder` before it fetches anything (:51-52, :81),
-    asking for `EILEEN_DATA_DIR` set "to the one Eileen starts with". Linux sets neither, and
-    `eileen run` there takes `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with
-    `LOCALAPPDATA` read on Windows alone (`data_dirs`,
-    `crates/eileen-runtime/src/cli/incident.rs:60-77`), since #649 (point 40), which leaves
-    `eileen-speech` as it is. So a Linux user must find the run's folder and name it. That costs
-    nothing yet, since no Linux build of the speech process runs a model (point 28), but the day the
-    speech process reads its models from the folder it needs the run's rule. The rule is written
-    twice, since BUILD.md 3.1 gives `eileen-speech` no dependency on `eileen-runtime`
-    (its `eileen-speech` row). Asked of WP4, so that the two rules agree again: `data_folder` finds
-    the folder as the run does,
-
-    ```rust
-    /// Eileen's data folder (BUILD.md section 2.15), as `eileen run` finds it: `EILEEN_DATA_DIR`,
-    /// else `%LOCALAPPDATA%\eileen` on Windows, else `$XDG_DATA_HOME/eileen` when that variable is an
-    /// absolute path, else `$HOME/.local/share/eileen` when `HOME` is one.
-    fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-        let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        if let Some(dir) = set("EILEEN_DATA_DIR") {
-            return Some(dir);
-        }
-        if cfg!(windows) {
-            return Some(set("LOCALAPPDATA")?.join("eileen"));
-        }
-        let absolute = |name| set(name).filter(|base| base.is_absolute());
-        let data = absolute("XDG_DATA_HOME").map(|data| data.join("eileen"));
-        data.or_else(|| Some(absolute("HOME")?.join(".local/share/eileen")))
-    }
-    ```
-
-    with a unit test beside the one at `setup/tests.rs:200-211`, whose second `assert_eq!` then
-    holds on Windows alone (`#[cfg(windows)]` above it):
-
-    ```rust
-    /// Off Windows, the folder `eileen run` takes (`cli::incident::data_dir` in `eileen-runtime`).
-    #[cfg(not(windows))]
-    #[test]
-    fn off_windows_the_data_folder_is_the_runs() {
-        let with = |set: &'static [(&str, &str)]| {
-            data_folder(|name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| value.into()))
-        };
-        let share = Some(PathBuf::from("/home/sam/.local/share/eileen"));
-        assert_eq!(
-            with(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/sam")]),
-            Some("/data/eileen".into())
-        );
-        assert_eq!(with(&[("XDG_DATA_HOME", "data"), ("HOME", "/home/sam")]), share);
-        assert_eq!(with(&[("LOCALAPPDATA", "/local"), ("HOME", "/home/sam")]), share);
-        assert_eq!(with(&[("HOME", "home")]), None);
-    }
-    ```
-
-    Applied to `main` at 9fad1925 and then taken out again, the test failed on Linux without the
-    fix (`left: None`, `right: Some("/data/eileen")`) and passed with it, the existing test passing
-    too, and clippy passed on `eileen-speech`. Should the fix land before #649, it takes the rule
-    `main` had until then instead: `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` on every OS,
-    Linux included, else `$XDG_STATE_HOME/eileen`, else `$HOME/.local/state/eileen`, each variable
-    taken when set and not empty, with no absolute-path filter (`incident.rs:58-72` at 9fad1925).
+45. **`eileen-speech setup` finds no data folder off Windows** (WP4, WP2, WP13). Fixed on Linux by
+    `wp10/speech-setup-data-dir`, an amendment of WP4's crate (Progress). `data_folder` read
+    `EILEEN_DATA_DIR`, else `LOCALAPPDATA`'s `eileen` (`crates/eileen-speech/src/setup.rs:98-102`
+    at 9fad1925), and with neither, as on Linux, setup failed with `NoDataFolder` before it fetched
+    anything, asking for `EILEEN_DATA_DIR` set "to the one Eileen starts with". `eileen run` there
+    takes `$XDG_DATA_HOME/eileen`, else `~/.local/share/eileen`, with `LOCALAPPDATA` read on
+    Windows alone (`data_dirs`, `crates/eileen-runtime/src/cli/incident.rs:60-77`), since #649
+    (point 40), and setup now does the same on Linux. The rule is written twice, since BUILD.md 3.1
+    gives `eileen-speech` neither `eileen-runtime` nor `eileen-shell-linux` (its `eileen-speech`
+    row); `eileen-speech::it::process::setup_and_eileen_run_take_the_same_data_folder` starts both
+    programs and fails when either moves alone. What stays open:
+    - **macOS** (WP13). `eileen run` takes the XDG folder there too, since #649's rule is for every
+      OS but Windows, and setup still reads `LOCALAPPDATA` after `EILEEN_DATA_DIR` there, which a
+      Mac does not set, so it stops. Asked of WP13: the folder on macOS. Then one function can
+      serve both programs on every OS, from `eileen-stdx`, which both use already.
+    - **`eileen run --data-dir`** (WP2, WP4). The speech process looks for no model yet, since it
+      runs with `--stub` alone (point 28), and nothing tells it the run's folder: it gets the
+      pipe's name, its token, the core's process id and the run's environment
+      (`crates/eileen-runtime/src/speech/process.rs:66-76`). The day it loads its models, a run
+      with `--data-dir` and no `EILEEN_DATA_DIR` has to hand it the folder.
 46. **One `TZif` parser for every Unix** (WP13, WP0). WP13's record asks that WP10 and WP13 share
     `eileen-shell-linux`'s `zone/tzif.rs` and `zone/rule.rs` from a neutral crate, so that the
     Mac's reader reads `/etc/localtime` itself, with no `TZ` and no silent UTC
