@@ -93,6 +93,9 @@ async fn setup_and_eileen_run_take_the_same_data_folder() {
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    /// The environment, and the data folder it gives under the root.
+    type Case = (&'static [(&'static str, &'static str)], Option<&'static str>);
+
     struct Root(PathBuf);
     impl Drop for Root {
         fn drop(&mut self) {
@@ -110,7 +113,7 @@ async fn setup_and_eileen_run_take_the_same_data_folder() {
     let root = std::env::temp_dir().join(format!("eileen-setup-folder-{}", std::process::id()));
     let root = Root(root);
     // `@` stands for the root, where both programs start.
-    let cases: [(&[(&str, &str)], Option<&str>); 9] = [
+    let cases: [Case; 9] = [
         (&[("EILEEN_DATA_DIR", "@/own"), ("XDG_DATA_HOME", "@/x"), ("HOME", "@/h")], Some("own")),
         (&[("EILEEN_DATA_DIR", "own"), ("HOME", "@/h")], Some("own")),
         (&[("EILEEN_DATA_DIR", ""), ("XDG_DATA_HOME", "@/x"), ("HOME", "@/h")], Some("x/eileen")),

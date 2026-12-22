@@ -299,7 +299,7 @@ async fn on_linux_the_models_go_where_the_run_keeps_its_data() {
         fs::create_dir_all(&elsewhere).unwrap();
         let usual = mode(&elsewhere);
         if linked {
-            fs::create_dir(&base).unwrap();
+            fs::create_dir_all(&base).unwrap();
             fs::set_permissions(&elsewhere, PermissionsExt::from_mode(0o700)).unwrap();
             symlink(&elsewhere, &data).unwrap();
         }
