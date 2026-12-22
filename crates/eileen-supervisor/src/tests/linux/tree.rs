@@ -12,6 +12,7 @@ use std::process::ChildStdout;
 use std::sync::mpsc::sync_channel;
 
 use eileen_trace::{names, test_support};
+use rustix::process::getpgid;
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
@@ -42,6 +43,14 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
             waitid(WaitId::Pid(pid(exited)), options).unwrap();
             say_ready(&exited.to_string());
+        }
+        // A child with a process in its group that is not below it: the one that started it, the
+        // child's own, has exited.
+        "tree-left-in-group" => {
+            let (exits, out) = plain(&helper("parent-exits", dir), Stdio::piped());
+            let left = heard_ready(out.unwrap());
+            waitid(WaitId::Pid(pid(exits)), WaitIdOptions::EXITED).unwrap();
+            say_ready(left.trim());
         }
         // A child with a process below it, in a session of its own, that keeps starting others.
         "tree-forks" => {
@@ -77,11 +86,16 @@ fn chain(dir: &Path) -> String {
     let depth: usize = std::env::var(DEPTH_ENV).unwrap().parse().unwrap();
     let Some(rest) = depth.checked_sub(1) else { return String::new() };
     let (id, out) = plain(&deep("tree-below", rest, dir), Stdio::piped());
-    let mut lines = BufReader::new(out.unwrap()).lines();
+    format!("{id}{}", heard_ready(out.unwrap()))
+}
+
+/// What a helper says after `ready` on its stdout `out`.
+fn heard_ready(out: ChildStdout) -> String {
+    let mut lines = BufReader::new(out).lines();
     loop {
         let line = lines.next().expect("the process below ended without ready").unwrap();
-        if let Some(further) = line.trim_end().strip_prefix("ready") {
-            return format!("{id}{further}");
+        if let Some(said) = line.trim_end().strip_prefix("ready") {
+            return said.to_owned();
         }
     }
 }
@@ -177,6 +191,25 @@ fn a_kill_ends_what_runs_below_the_child_in_other_sessions() {
         assert!(below[1].1.ends().await, "and its child");
         let status = timeout(KILL_LANDS, child.wait()).await.expect("killed").unwrap();
         assert_eq!(status.signal(), Some(9), "and the child, by SIGKILL: {status:?}");
+    });
+    drop(block);
+}
+
+/// The walk does not find this one, whose parent has exited, so only the kill of the group that
+/// follows the walk ends it.
+#[test]
+fn a_kill_ends_what_an_exited_parent_left_in_the_childs_group() {
+    let dir = TempDir::new("kill-left");
+    let block = hold_block(&dir.0);
+    current_thread().block_on(async {
+        let mut child = spawn(&helper("tree-left-in-group", &dir.0)).unwrap();
+        let (said, _stdout) = timeout(KILL_LANDS, read_ready(&mut child)).await.unwrap();
+        let (leader, left) = (child.id().unwrap(), said.parse().unwrap());
+        let watched = Watched::open(left);
+        assert_ne!(stat_of(left).parent, leader, "it is not below the child");
+        assert_eq!(getpgid(Some(pid(left))).unwrap(), pid(leader), "but in the child's group");
+        child.start_kill().unwrap();
+        assert!(watched.ends().await, "the kill of the group ended it");
     });
     drop(block);
 }

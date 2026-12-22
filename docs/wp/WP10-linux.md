@@ -1486,7 +1486,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   as it stands, logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes
   count as stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
   parent, with `linux_proc_stat`'s invariants, and rustix's `event` feature joins the crate's
-  Linux dependencies. Its eight tests start their processes with a plain spawn, as
+  Linux dependencies. Its nine tests start their processes with a plain spawn, as
   `peer-own-session` is started, never through `spawn`, whose parent-death signal would hide a
   miss (`eileen-supervisor::tests::linux::tree`,
   `dropping_the_child_ends_what_runs_below_it_in_other_sessions` and
