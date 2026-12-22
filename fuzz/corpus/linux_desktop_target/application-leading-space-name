@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Space
+Exec= firefox %u
