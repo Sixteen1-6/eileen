@@ -1561,17 +1561,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/atspi-hidden-text` (fix): `Atspi::text` (#87) refused a password field by its role alone,
   and GTK 4.14, Ubuntu 24.04's, gives `password text` to `GtkPasswordEntry` alone. A libadwaita
   password row, or an entry made invisible, is a `text` whose `GetText` answers what was typed, so
-  the client would have returned it. It now also refuses a field that displays a mask for what it
-  holds, or nothing, before it asks for the text: GTK answers `GetStringAtOffset` from what a field
+  the client would have returned it. It now also refuses a field that displays a mask, or nothing,
+  for what it holds, before it asks for the text: GTK answers `GetStringAtOffset` from what a field
   displays and `GetCharacterAtOffset` from what it holds. An app that does not serve
-  `GetStringAtOffset` (Qt 6.4, Ubuntu 24.04's, answers `UnknownObject`) keeps the role rule alone,
-  and so does a mask character that GTK would not choose itself. The same method answered an empty
-  text whenever Firefox or a Qt text editor held fewer characters than asked for, since both give
-  nothing for a range that ends past their text: it now asks for no more than `CharacterCount`, and
-  once more when the text shrank in between. Nothing in the product calls it yet; the drafts #94
-  and #112 do. The tests are `eileen-desktop-linux::it::text`, on the fake; what the toolkits
-  answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and Firefox's
-  `accessible/atk`), not from a live desktop.
+  `GetStringAtOffset` (Qt 6.4, Ubuntu 24.04's, answers `UnknownObject`), or that displays a mask
+  character GTK would not choose itself, is still known by its role alone. The same method answered
+  an empty text whenever Firefox or a Qt text editor held fewer characters than asked for, since
+  both give nothing for a range that ends past their text: it now asks for no more than
+  `CharacterCount`, and once more when the text shrank in between. Nothing in the product calls it
+  yet; the drafts #94 and #112 do. The tests are `eileen-desktop-linux::it::text`, on the fake; what
+  the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and Firefox's
+  `accessible/atk`), not from a live desktop. The fake app now waits for its object server to
+  listen, since zbus drops a call that comes before, and its caller then waits for good.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
