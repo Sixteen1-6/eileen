@@ -1755,6 +1755,21 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   in the tests. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word. Whether Windows needs the same
   is WP2's call.
+- `wp10/claude-locator-linux` (amendment to WP3's `eileen-harness` and one function of WP2's
+  `eileen-cli`): on Unix the search for `claude` goes on after `PATH` and `~/.local/bin` to the
+  `bin/` of the npm prefix `NPM_CONFIG_PREFIX` names and to nvm's node versions, so a run started
+  at sign-in finds an npm `claude` its `PATH` lacks. In nvm's folder (`NVM_DIR`, else `~/.nvm`)
+  the version `alias/default` leads to comes first, then the others from the newest, eight in all.
+  A variable counts only when it names an absolute folder, and a `claude` found there that a user
+  other than this one and root could change is passed over and named. A missing CLI names the
+  native installer off Windows, in the run's `harness.unset` warning and in `eileen doctor claude`.
+  It closes point 31 of Findings for other packages, which gives npm's measured global layout and
+  two leads it leaves to WP3. It advances BUILD.md 6.12 acceptance 3, the brain answer and the
+  Claude job, by one install more that they start from; nothing is checked on Ubuntu 26.04. The
+  choices are WP10's: these folders after `~/.local/bin`, so no answer the search gave changes;
+  nvm's default before its newest; and the check of who can change what is found. Merged under the
+  owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
+  decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3975,37 +3990,46 @@ off Windows and Linux; it could read "Off Windows and Linux".
     check and the execute bit to match. Until then a worker on Linux runs with the `PATH` of the
     process that started Eileen, which for a desktop autostart lacks what only `~/.bashrc` adds
     [inferred], and `eileen doctor` on Linux names a registry.
-31. **Where the locator looks for npm's `claude` on Linux** (WP3). `search_dirs`
-    (`crates/eileen-harness/src/locate.rs:198-211`) walks the worker's `PATH`, then npm's global
-    folder under `%APPDATA%`, on Windows alone, then `~/.local/bin`, the native installer's. On
-    Linux npm links `claude` into its prefix's `bin/`: under nvm a folder such as
-    `~/.nvm/versions/node/<version>/bin`, which nvm adds to `PATH` from `~/.bashrc`, and with a
-    user prefix the `bin/` under it [inferred]. The search adds neither, so a `claude` there that
-    is off the `PATH` Eileen started with (point 30) is `NotFound`. And the one Unix npm test,
-    `an_npm_link_on_unix_resolves_to_the_package_binary` (`locate/tests.rs:348-367`), links to
-    `@anthropic-ai/claude-code/bin/claude.exe`, Windows' name, which a local npm install on Linux
-    uses too (measured below, with `npm install --prefix`; a global install's `<prefix>/bin/claude`
-    link is not measured), and a target ending in `.js` is refused as `ShimWithoutBinary`
-    (`locate.rs:241-243`). Asked of WP3: npm's prefix among the Linux search folders, as
-    `%APPDATA%\npm` is on Windows, or a `NotFound` report that names the native installer as the
-    Linux route; and the test's layout checked against a global Linux npm install. Until then
-    the native installer's `~/.local/bin/claude` is the one Linux install found off
-    `PATH`. To measure on a desktop, with each install. WP10's own machine (WSL2 Ubuntu
-    24.04) has no claude CLI Eileen can use, measured on 2026-12-20: none is on `PATH`, there
-    is no `~/.local/bin/claude`, and the one binary is the desktop app's managed copy under
-    `~/.claude/remote/ccd-cli/`, where the locator does not look and which it would refuse by name
-    (`refuse_by_name`, `locate.rs:300-304`), as the model probe refuses anything under a `.claude`
-    folder (`models.rs:287`, #295). So an L2 brain or job run there first needs a native install
-    in `~/.local/bin`, which `search_dirs` finds, a download that waits for Ayham's approval;
-    `wp10/measure-cli-mcp-session` ran the managed copy by hand, with scratch folders, for its
-    measurement alone (Measured, and not yet verified). `wp10/measure-cli-bash-session` ran the
-    npm package 2.1.353 instead, installed in a scratch folder with `npm install --prefix`,
-    not globally, for its measurement alone: there npm's link, `node_modules/.bin/claude`,
-    leads to `@anthropic-ai/claude-code/bin/claude.exe` on Linux too, the test's name,
-    which the package ships as a shell script that prints how to finish the install and
-    exits 126, until its install script, `install.cjs`, hard-links the native executable of
-    `@anthropic-ai/claude-code-linux-x64` over it (the script's own text says npm 12 and later skip
-    install scripts by default).
+31. **Where the locator looks for npm's `claude` on Linux** (WP3). Closed by
+    `wp10/claude-locator-linux`. The search (`crates/eileen-harness/src/locate.rs`) walked the
+    worker's `PATH`, then npm's global folder under `%APPDATA%`, on Windows alone, then
+    `~/.local/bin`, the native installer's, so a `claude` npm had linked into a folder off the
+    `PATH` Eileen started with (point 30) was `NotFound`. On Unix it now goes on to the `bin/` of
+    the prefix `NPM_CONFIG_PREFIX` names and to nvm's node versions (`locate/unix.rs`), and
+    `NotFound` names the native installer there.
+
+    Measured on 2026-12-22 on WP10's machine (WSL2 Ubuntu 24.04, npm 11.21.3, node 26.15.0, nvm
+    0.40.3), offline, in scratch folders, with a made-up package whose `bin` field is the CLI's
+    (`"claude": "bin/claude.exe"`), not with the CLI: `npm install -g` makes the link
+    `<prefix>/bin/claude`, to `../lib/node_modules/<package>/bin/claude.exe`, the layout of the
+    test `an_npm_link_on_unix_resolves_to_the_package_binary`, with `--prefix` and with
+    `NPM_CONFIG_PREFIX` alike. npm takes that variable in any case (the search reads it in capitals
+    and in small letters), counts a relative value from the current folder and `~/` from the home
+    folder (the search takes neither), and with no variable uses the folder above node's `bin/`:
+    under nvm the node version's own, for a system node one whose `bin/` is on every `PATH`. Under
+    umask 002 npm leaves all of it writable to the user's group, so the search accepts a group of
+    the owner's own number, as Ubuntu gives each user.
+
+    Not found still: a prefix set only in `~/.npmrc`, which Eileen never opens, since it can hold
+    npm's tokens; an nvm in `$XDG_CONFIG_HOME/nvm`, its installer's default where that variable is
+    set, unless `NVM_DIR` names it; and other version managers' folders. For these the native
+    installer's `~/.local/bin/claude` is the route.
+
+    Two leads for WP3, on `PATH` as off it. The package ships `bin/claude.exe` as a shell script
+    that prints how to finish the install and exits 126, until its install script,
+    `install.cjs`, hard-links the native executable of `@anthropic-ai/claude-code-linux-x64` over
+    it (`wp10/measure-cli-bash-session`, with 2.1.353), and the script's own text says npm 12 and
+    later skip install scripts by default: the locator takes that placeholder for the binary. And
+    only `eileen doctor claude` holds the version found to the D77 floor
+    (`VersionCheck::of`, `cli/doctor.rs`); `eileen run` starts an older one.
+
+    WP10's own machine has no claude CLI Eileen can use, measured on 2026-12-20 and still so on
+    2026-12-22: none is on `PATH`, under nvm or in `~/.local/bin`, and the one binary is the
+    desktop app's managed copy under `~/.claude/remote/ccd-cli/`, where the locator does not look
+    and which it would refuse by name (`refuse_by_name`), as the model probe refuses anything under
+    a `.claude` folder (`models.rs`, #295). So an L2 brain or job run there first needs an install,
+    a download that waits for Ayham's approval; `wp10/measure-cli-mcp-session` ran the managed copy
+    by hand, with scratch folders, for its measurement alone (Measured, and not yet verified).
 32. **Dictation's focus checks have no Linux source** (WP5, WP0). The owner's draft #240
     (`wp5/dictation-insertion`, at 5c2085d) checks focus again before each insertion attempt
     through `eileen-desktop`'s `Focus` (`insertion.rs`): `SecureDesktop` and `ExcludedWindow`
@@ -5940,9 +5964,9 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `~/.cargo`), `$RUSTUP_HOME/toolchains` (else `~/.rustup`), npm's global modules at
        `$NPM_CONFIG_PREFIX/lib/node_modules` (a Unix prefix keeps them under `lib/`, where Windows'
        keeps them at the prefix, wide.rs:260 [inferred]) and uv's cache (`$UV_CACHE_DIR`, else the
-       cache base's `uv` [inferred]). npm's default prefix (apt's Node, nvm) waits for point 31's
-       measurement. Not LINUX.md:272's `~/.cargo` whole, which holds `credentials.toml`, nor `/usr`
-       or `/opt`, which would read every file in them at tier 0 with no `private_read`.
+       cache base's `uv` [inferred]). npm's default prefix, the folder above node's
+       `bin/` (under nvm the version's own, point 31), is not listed. Not LINUX.md:272's
+       `~/.cargo` whole, which holds `credentials.toml`, nor `/usr` or `/opt`, which would read every file in them at tier 0 with no `private_read`.
      - Never read: `finals` reaches each listed path through the walk's `O_PATH` opens, which read
        no file's contents (LINUX.md:244), and `RunWide`'s `Debug` shows counts alone
        (wide.rs:65-76), so no listed path is read or logged.
@@ -6695,7 +6719,8 @@ Not yet verified:
   when the folder exists (both read in this machine's `/etc/skel` on 2026-12-18), so nvm's
   folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that LINUX.md section 11's
   rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh Ubuntu desktop has no
-  `cc`; where npm's `claude` link lies, and what it leads to, under nvm and under a user prefix;
+  `cc`; that the search finds the real CLI npm installed under nvm and under a user prefix, since
+  its layout is measured with a made-up package alone (point 31);
   that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
   view gives its selection over AT-SPI2.
 - WP10's eight Linux fuzz targets, built and fuzzed once outside CI, on `main` at f8499449 on
