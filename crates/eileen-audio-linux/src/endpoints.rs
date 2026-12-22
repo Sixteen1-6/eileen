@@ -1,13 +1,38 @@
 //! [`LinuxAudioEndpoints`]: `eileen-platform`'s `AudioEndpoints` on Linux (BUILD.md section 3.4;
-//! docs/LINUX.md section 4), on `eileen-dbus-linux`'s [`Bridge`]. It is thin: the behaviour is
-//! [`RealtimeKit`]'s.
+//! docs/LINUX.md section 4), on `eileen-dbus-linux`'s [`Bridge`] and `eileen-audioserver-linux`'s
+//! [`AudioServer`]. It is thin: the behaviour is [`RealtimeKit`]'s and the audio server's.
 //!
 //! - `register_audio_thread`: [`RealtimeKit::promote`] for the calling thread, on the system bus.
+//!   [`LinuxAudioEndpoints::register_thread`] is the same for any thread of this process, named by
+//!   its kernel id, which the trait has no method for.
 //! - `set_communications_ducking`: nothing to do to opt out, and nothing to opt back into.
-//! - `default_capture` and `default_render_loopback`: `Unavailable`, since `PipeWire`'s graph is
-//!   not on D-Bus. They wait for phase L2's audio-server client, the owner's choice: the
-//!   `pipewire` binding, which BUILD.md section 4.1 does not pin and which builds against
-//!   libpipewire, or a client of the `PulseAudio` protocol that `pipewire-pulse` serves.
+//! - `default_capture`: the audio server's default source, where it is a microphone;
+//!   `default_render_loopback`: the default sink's monitor, a source too. The next section says
+//!   how.
+//! - `endpoints` and `watch_endpoints`: the trait's `Unavailable`. They wait for the client's
+//!   requests for the server's sink and source lists, and for its events (`SUBSCRIBE`).
+//!
+//! # The default endpoints
+//!
+//! Each reads the server's defaults, then the device by name: the default source, or the default
+//! sink and then its monitor source. It answers the source's name as the endpoint's id, its
+//! description, else its name, as the friendly name, and its sample spec's rate and channels as
+//! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`.
+//! So does a default source that is a sink's monitor, the one a server falls back to on a machine
+//! with no microphone, since it hears what the speakers play, and a default sink that is the
+//! server's placeholder, `auto_null`, the one it holds while there is no output device, since
+//! nothing is heard there. The category is not read: `PipeWire` and `PulseAudio` have one default
+//! source and no communications endpoint, as Windows has.
+//!
+//! The endpoints keep one [`AudioServer`], since each connection is a thread and a handshake. It
+//! is made on a call's first use, at the socket [`LinuxAudioEndpoints::with_audio_server`] names,
+//! else at the one the environment names ([`AudioServer::connect`]). A call's connect and its
+//! requests share the settings' deadline, each taking what is left of it, in real time. A request
+//! that finds the connection ended (the server restarted, say: [`AudioServer::is_closed`]) drops
+//! it, and a call whose kept connection had ended so connects again and asks once more, within
+//! what is left. An `Io` the server answers with a code, on a live connection, is the call's
+//! answer. No server answers `Unavailable` and a passed deadline `DeadlineExceeded`, as the
+//! client's errors map. None of it is D-Bus, so none of it runs on the bridge's thread.
 //!
 //! # The registration
 //!
@@ -42,30 +67,56 @@
 //! handle, when it is the last, drops on the bridge's own thread, which then ends on its own. A
 //! ticket is not `Send`, and registering a thread that rtkit would be asked about is refused on the
 //! bridge's own thread, so no ticket that reverts is ever dropped there.
+//!
+//! # A thread registered by another
+//!
+//! An audio client's stream runs its callbacks on a thread of the client's own, which has a period
+//! to keep and should not wait for a bus. So the thread that opened the stream registers that
+//! thread, by the id the client tells, before the stream plays, and nothing runs on the audio
+//! thread itself. The ticket stays with the thread that registered, since it is not `Send`, and
+//! drops there: the revert names the audio thread by its id, so it needs nothing of it.
+//!
+//! Drop the ticket before the stream, or right after it. When the thread has ended first, both
+//! reads of it fail, the revert goes out as after any failed read, and rtkit, which looks the
+//! thread up in `/proc/<pid>/task`, answers that it is not there and changes nothing. When the
+//! kernel has given its id to a new thread of this process since, the reads find that thread as it
+//! runs, not as the promotion left the old one, and leave it as it is. They cannot tell apart a new
+//! thread that runs just as the old one was left, as one registered in its turn does; for that, the
+//! kernel, which gives ids in order, has to come round to the same one while the old ticket lives.
 
 use std::fmt;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use eileen_audioserver_linux::{AudioServer, AudioServerError, SourceInfo};
+use eileen_contracts::ids::{MonoTime, Personal};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE, METHOD_TIMEOUT};
 use eileen_platform::{
     AudioEndpoints, Deadline, EndpointInfo, PlatformError, StreamCategory, ThreadTicket,
 };
+use eileen_stdx::clock::{self, Clock};
 use tokio::sync::oneshot;
 
 use crate::{DbusError, Promoted, Promotion, RealtimeKit, RealtimePolicy, Scheduling, ThreadId};
 
 /// How long dropping a ticket waits for the revert, at most. rtkit answers in milliseconds, and
-/// a drop should not stall the audio thread for a call's whole deadline; past it, the promoter
-/// task reverts on its own, since it keeps the bridge until it has.
+/// a drop should not stall its thread, often the audio thread itself, for a call's whole deadline;
+/// past it, the promoter task reverts on its own, since it keeps the bridge until it has.
 pub const REVERT_WAIT: Duration = Duration::from_secs(1);
 
 /// What the calls' errors name.
 const REGISTER: &str = "audio thread registration";
 const REVERT: &str = "audio thread revert";
 const CAPTURE: &str = "default capture endpoint";
+const RENDER: &str = "default render endpoint";
 const LOOPBACK: &str = "default render loopback";
 const DUCKING: &str = "communications ducking";
+
+/// The sink a server holds while it has no other, so that it always has a default one: `PulseAudio`
+/// 17.0's `module-always-sink` and `PipeWire` 1.4.0's `module-fallback-sink` both name it so. It
+/// takes audio as a device does, and plays it into nothing.
+const PLACEHOLDER: &str = "auto_null";
 
 /// The detail of a registration whose promoter task ended without answering: it panicked, or
 /// the bridge stopped.
@@ -110,8 +161,8 @@ impl fmt::Debug for Reads {
 /// What a [`LinuxAudioEndpoints`] needs besides its bridge, given by the composition root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinuxAudioSettings {
-    /// How long a registration may take: `DEFAULT_DEADLINE`, as for any trait method that takes
-    /// none, unless a caller, such as a test, sets a shorter one.
+    /// How long a registration, or a default endpoint's read, may take: `DEFAULT_DEADLINE`, as for
+    /// any trait method that takes none, unless a caller, such as a test, sets a shorter one.
     pub deadline: Deadline,
     /// What a registration asks `RealtimeKit` for.
     pub policy: RealtimePolicy,
@@ -123,20 +174,59 @@ impl Default for LinuxAudioSettings {
     }
 }
 
-/// `AudioEndpoints` on Linux, over a [`Bridge`]; the module's doc says what each method does.
+/// `AudioEndpoints` on Linux, over a [`Bridge`] and the audio server; the module's doc says what
+/// each method does.
 #[derive(Debug)]
 pub struct LinuxAudioEndpoints {
     bridge: Bridge,
     settings: LinuxAudioSettings,
     reads: Reads,
+    audio: KeptServer,
 }
 
 impl LinuxAudioEndpoints {
-    /// Endpoints on `bridge`, a clone of the process's one bridge, as `settings` say. It calls
-    /// nothing yet.
+    /// Endpoints on `bridge`, a clone of the process's one bridge, as `settings` say, and on the
+    /// audio server the environment names. It calls nothing yet.
     #[must_use]
     pub fn new(bridge: Bridge, settings: LinuxAudioSettings) -> Self {
-        Self { bridge, settings, reads: Reads::live() }
+        Self { bridge, settings, reads: Reads::live(), audio: KeptServer::at(None) }
+    }
+
+    /// These endpoints, on the audio server listening at `socket` instead of the one the
+    /// environment names: for tests, whose fake server has a socket of its own, and for a caller
+    /// that knows the session's. A path, so it is no field of the settings, which are `Copy`.
+    #[must_use]
+    pub fn with_audio_server(mut self, socket: impl Into<PathBuf>) -> Self {
+        self.audio = KeptServer::at(Some(socket.into()));
+        self
+    }
+
+    /// Registers `thread`, any thread of this process ([`ThreadId::of_this_process`]), as
+    /// `register_audio_thread` registers the calling one: [`RealtimeKit::promote`], reverted when
+    /// the ticket drops unless something else changed the thread since, and nothing at all for a
+    /// thread already real-time. The ticket's task says what the thread got. It blocks the caller,
+    /// never `thread`, and the ticket stays with the caller; the module's doc says when to drop it,
+    /// and what a thread that ends first means. A thread that has ended already is an error, before
+    /// any call to rtkit.
+    pub fn register_thread(&self, thread: ThreadId) -> Result<ThreadTicket, PlatformError> {
+        let nice = (self.reads.nice)(thread)?;
+        let scheduling = (self.reads.scheduling)(thread).ok();
+        if scheduling.is_some_and(Scheduling::is_realtime) {
+            return Ok(ThreadTicket::new(Promotion::Unchanged { nice }.task(), || {}));
+        }
+        let policy = self.settings.policy;
+        let (bridge, reads) = (self.bridge.clone(), self.reads.clone());
+        let job = move |buses| async move {
+            let (answer, answered) = oneshot::channel();
+            let now = (thread, nice, scheduling);
+            drop(tokio::task::spawn_local(promoter(bridge, buses, now, reads, policy, answer)));
+            // Cancelled, the job drops `answered`, which makes the promoter revert what it got.
+            answered.await.unwrap_or_else(|_gone| {
+                Err(PlatformError::Io { what: REGISTER, detail: PROMOTER_GONE.to_owned() })
+            })
+        };
+        let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
+        Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
     }
 
     /// These endpoints, with each registration, and its revert, reading its thread's policy
@@ -167,16 +257,22 @@ impl LinuxAudioEndpoints {
 }
 
 impl AudioEndpoints for LinuxAudioEndpoints {
-    /// `Unavailable`: the default source is `PipeWire`'s, whose graph is not on D-Bus. Phase L2's
-    /// audio-server client brings it, with the crate the owner chooses for it.
+    /// The audio server's default source, where it is a microphone, whatever `category` is: the
+    /// server has one default source, and no communications endpoint of its own (the module's doc).
     fn default_capture(&self, _category: StreamCategory) -> Result<EndpointInfo, PlatformError> {
-        Err(PlatformError::Unavailable { what: CAPTURE })
+        self.audio.ask(self.settings.deadline, |server, budget| {
+            Ok(endpoint(default_microphone(server, budget)?))
+        })
     }
 
-    /// `Unavailable`: the far-end reference is the default sink's monitor, in `PipeWire`'s graph,
-    /// which is not on D-Bus. Phase L2's audio-server client brings it.
+    /// The default sink's monitor, the source that records what the sink plays: the far-end
+    /// reference echo cancellation needs, as WASAPI's loopback is on Windows. A server with no
+    /// output device has none, though its placeholder has a monitor (the module's doc).
     fn default_render_loopback(&self) -> Result<EndpointInfo, PlatformError> {
-        Err(PlatformError::Unavailable { what: LOOPBACK })
+        self.audio.ask(self.settings.deadline, |server, budget| {
+            let monitor = default_monitor(server, budget)?;
+            Ok(endpoint(server.source_by_name(&monitor, budget.left())?))
+        })
     }
 
     /// Opting out needs nothing: `WirePlumber` ducks other streams only for a stream that
@@ -192,25 +288,161 @@ impl AudioEndpoints for LinuxAudioEndpoints {
     /// something else changed the thread since, and nothing at all for a thread already
     /// real-time; the module's doc says how. The ticket's task says which the thread got.
     fn register_audio_thread(&self) -> Result<ThreadTicket, PlatformError> {
-        let thread = ThreadId::current();
-        let nice = (self.reads.nice)(thread)?;
-        let scheduling = (self.reads.scheduling)(thread).ok();
-        if scheduling.is_some_and(Scheduling::is_realtime) {
-            return Ok(ThreadTicket::new(Promotion::Unchanged { nice }.task(), || {}));
+        self.register_thread(ThreadId::current())
+    }
+}
+
+/// `server`'s default source, within `budget`: `NotFound` when there is none, or it is a sink's
+/// monitor (the module's doc). The microphone's stream asks it too (`streams.rs`).
+pub(crate) fn default_microphone(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<SourceInfo, AudioServerError> {
+    let source = server.server_info(budget.left())?.default_source;
+    let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
+    let source = server.source_by_name(&source, budget.left())?;
+    if source.monitor_of_sink.is_some() {
+        return Err(AudioServerError::NotFound { what: CAPTURE });
+    }
+    Ok(source)
+}
+
+/// The name of `server`'s default sink, within `budget`: `NotFound` when there is none, or it is
+/// the server's placeholder (the module's doc). The speakers' stream asks it (`streams.rs`).
+pub(crate) fn default_speakers(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    default_sink(server, budget, RENDER)
+}
+
+/// The name of the source that records what `server`'s default sink plays, its monitor, within
+/// `budget`: `NotFound` when there is no such sink, it is the server's placeholder, or it has no
+/// monitor. The loopback's stream opens on it too (`streams.rs`).
+pub(crate) fn default_monitor(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    let sink = default_sink(server, budget, LOOPBACK)?;
+    let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
+    monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })
+}
+
+/// The name of `server`'s default sink, or `NotFound` of `what` when no device is behind it.
+fn default_sink(
+    server: &AudioServer,
+    budget: &Budget,
+    what: &'static str,
+) -> Result<String, AudioServerError> {
+    let sink = server.server_info(budget.left())?.default_sink;
+    sink.filter(|name| name != PLACEHOLDER).ok_or(AudioServerError::NotFound { what })
+}
+
+/// The endpoint `source` is: its name as the id, its description, else its name, as the friendly
+/// name, and its sample spec's rate and channels as the mix format.
+fn endpoint(source: SourceInfo) -> EndpointInfo {
+    let SourceInfo { name, description, sample_spec, .. } = source;
+    let friendly = description.unwrap_or_else(|| name.clone());
+    EndpointInfo {
+        id: name,
+        name: Personal::new(friendly),
+        sample_rate_hz: sample_spec.rate,
+        channels: u16::from(sample_spec.channels),
+    }
+}
+
+/// The connection to the audio server that the endpoints keep, at `socket` or, with none, where
+/// the environment says, made on first use and dropped once a request finds it has ended (the
+/// module's doc).
+#[derive(Debug)]
+struct KeptServer {
+    socket: Option<PathBuf>,
+    server: Mutex<Option<Arc<AudioServer>>>,
+}
+
+impl KeptServer {
+    /// No connection yet, to the server at `socket`, or the environment's.
+    const fn at(socket: Option<PathBuf>) -> Self {
+        Self { socket, server: Mutex::new(None) }
+    }
+
+    /// `ask` within `deadline`, the connect's included, on the kept connection, or once more on
+    /// a new one when the kept one has ended.
+    fn ask<T>(
+        &self,
+        deadline: Deadline,
+        ask: impl Fn(&AudioServer, &Budget) -> Result<T, AudioServerError>,
+    ) -> Result<T, PlatformError> {
+        let budget = Budget::start(deadline);
+        let (server, new) = self.server(&budget)?;
+        match self.asked(&server, &budget, &ask) {
+            // An `Io` that the server answered with a code, on a connection that lives on, is
+            // the call's answer.
+            Err(AudioServerError::Io { .. }) if !new && server.is_closed() => {
+                let (server, _new) = self.server(&budget)?;
+                Ok(self.asked(&server, &budget, &ask)?)
+            }
+            answer => Ok(answer?),
         }
-        let policy = self.settings.policy;
-        let (bridge, reads) = (self.bridge.clone(), self.reads.clone());
-        let job = move |buses| async move {
-            let (answer, answered) = oneshot::channel();
-            let now = (thread, nice, scheduling);
-            drop(tokio::task::spawn_local(promoter(bridge, buses, now, reads, policy, answer)));
-            // Cancelled, the job drops `answered`, which makes the promoter revert what it got.
-            answered.await.unwrap_or_else(|_gone| {
-                Err(PlatformError::Io { what: REGISTER, detail: PROMOTER_GONE.to_owned() })
-            })
-        };
-        let (promotion, revert) = self.bridge.call(REGISTER, self.settings.deadline, job)?;
-        Ok(reverted_on_drop(self.bridge.clone(), promotion, revert))
+    }
+
+    /// `ask` on `server`, which is no longer kept once its connection has ended.
+    fn asked<T>(
+        &self,
+        server: &Arc<AudioServer>,
+        budget: &Budget,
+        ask: &impl Fn(&AudioServer, &Budget) -> Result<T, AudioServerError>,
+    ) -> Result<T, AudioServerError> {
+        let answer = ask(server, budget);
+        if server.is_closed() {
+            let ended = self.lock().take_if(|kept| Arc::ptr_eq(kept, server));
+            // Outside the lock: the last handle's drop joins the connection's thread.
+            drop(ended);
+        }
+        answer
+    }
+
+    /// The kept connection, or a new one, kept from now on, within what is left of `budget`;
+    /// `true` with a new one. A call that connects while another does keeps the later one, and
+    /// the earlier closes once its calls are done with it.
+    fn server(&self, budget: &Budget) -> Result<(Arc<AudioServer>, bool), AudioServerError> {
+        let kept = self.lock().clone();
+        if let Some(server) = kept {
+            return Ok((server, false));
+        }
+        let server = Arc::new(match &self.socket {
+            Some(socket) => AudioServer::connect_to(socket, budget.left())?,
+            None => AudioServer::connect(budget.left())?,
+        });
+        let earlier = self.lock().replace(Arc::clone(&server));
+        drop(earlier);
+        Ok((server, true))
+    }
+
+    /// The kept connection's place, held for a moment at a time; a panic while it was held leaves
+    /// nothing half done.
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<AudioServer>>> {
+        self.server.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What is left of a call's deadline, which its connect and its requests share. In real time,
+/// as the client waits, whatever clock a tokio runtime around the call keeps.
+pub(crate) struct Budget {
+    started: MonoTime,
+    deadline: Deadline,
+}
+
+impl Budget {
+    /// A budget of `deadline` from now.
+    pub(crate) fn start(deadline: Deadline) -> Self {
+        Self { started: clock::system().mono(), deadline }
+    }
+
+    /// The deadline of the next step: what is left, at least nothing.
+    pub(crate) fn left(&self) -> Deadline {
+        let spent = Duration::from_nanos(clock::system().mono().0.saturating_sub(self.started.0));
+        Deadline::after(self.deadline.budget().saturating_sub(spent))
     }
 }
 

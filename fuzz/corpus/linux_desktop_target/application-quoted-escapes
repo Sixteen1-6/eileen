@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Escapes
+Exec="/opt/a\\\\b\\$c\\`d\\"e" --flag

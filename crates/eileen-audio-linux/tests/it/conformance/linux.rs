@@ -5,9 +5,9 @@
 //! level, until a revert puts it back at its own. The registrations read each thread as the fake
 //! schedules it, as `it::endpoints` explains, since without privilege its calls change no thread.
 //!
-//! `LinuxAudioEndpoints` reads no endpoint until phase L2's audio-server client: the endpoint
-//! methods answer `Unavailable`, so their cases are unchecked here, and the stage has no audio
-//! server whose endpoints it could change.
+//! The default endpoints come from the fake audio server (`it::audio_server`), with the USB
+//! headset's microphone and speakers as its defaults. `LinuxAudioEndpoints` does not list the
+//! endpoints or watch them yet, so those cases are unchecked here.
 
 use eileen_audio_linux::LinuxAudioEndpoints;
 use eileen_dbus_linux::DEFAULT_DEADLINE;
@@ -15,28 +15,26 @@ use eileen_dbus_linux::testing::PrivateBus;
 
 use super::suite::{self, AudioStage, Held};
 use super::verdict::{Lacks, Verdict};
+use crate::audio_server::{FakeAudioServer, HEADSET};
 use crate::endpoints::{Fakes, as_the_fake_schedules, endpoints_on};
 use crate::rtkit::{DEFAULTS, FakeRtkit, this_thread};
 
-/// Why `LinuxAudioEndpoints` answers `Unavailable` for the default endpoints.
-const NO_ENDPOINTS: &str = "the default endpoints: LinuxAudioEndpoints reads PipeWire's graph \
-                            only with phase L2's audio-server client";
-
 /// Why it answers `Unavailable` for the endpoint list and its changes, the trait's defaults.
 const NO_LISTING: &str = "the endpoint list and its changes: LinuxAudioEndpoints has neither \
-                          until phase L2's audio-server client";
+                          until the audio-server client asks for the lists and subscribes";
 
 /// What the stage lacks to change an endpoint.
-const NO_AUDIO_SERVER: &str = "an audio server: the private bus has no PipeWire graph whose \
-                               endpoints could change";
+const NO_CHANGES: &str = "a change of endpoints: the fake audio server's devices never change";
 
-/// `LinuxAudioEndpoints` on a bridge to a private bus where the fake rtkit runs. Fields drop in
-/// order: the bridge, then the fake's runtime and connection, then the bus.
+/// `LinuxAudioEndpoints` on a bridge to a private bus where the fake rtkit runs, and on the fake
+/// audio server. Fields drop in order: the endpoints with their bridge and connection, then the
+/// fake rtkit's runtime and connection, the bus and the fake audio server.
 struct OnTheBus {
     endpoints: LinuxAudioEndpoints,
     fake: FakeRtkit,
     _fakes: Fakes,
     _bus: PrivateBus,
+    _audio: FakeAudioServer,
 }
 
 impl OnTheBus {
@@ -47,8 +45,10 @@ impl OnTheBus {
         // a full channel never holds a call up.
         drop(reports);
         let fakes = Fakes::serve(&bus, fake.clone());
-        let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
-        Self { endpoints, fake, _fakes: fakes, _bus: bus }
+        let audio = FakeAudioServer::answering(HEADSET);
+        let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).with_audio_server(audio.socket());
+        let endpoints = as_the_fake_schedules(endpoints, &fake);
+        Self { endpoints, fake, _fakes: fakes, _bus: bus, _audio: audio }
     }
 }
 
@@ -66,15 +66,11 @@ impl AudioStage for OnTheBus {
     }
 
     fn endpoint_changes(&mut self) -> Result<(), Lacks> {
-        Err(Lacks(NO_AUDIO_SERVER))
+        Err(Lacks(NO_CHANGES))
     }
 
     fn unserved(&self, method: &str) -> Option<Lacks> {
-        match method {
-            "default_capture" | "default_render_loopback" => Some(Lacks(NO_ENDPOINTS)),
-            "endpoints" | "watch_endpoints" => Some(Lacks(NO_LISTING)),
-            _ => None,
-        }
+        matches!(method, "endpoints" | "watch_endpoints").then_some(Lacks(NO_LISTING))
     }
 }
 
@@ -111,14 +107,14 @@ fn opting_back_into_ducking_answers_ok_or_unavailable() {
 #[test]
 fn default_capture_gives_an_endpoint_with_a_mix_format() {
     let verdict = suite::default_capture_gives_an_endpoint_with_a_mix_format(&mut OnTheBus::new());
-    assert_eq!(verdict, Verdict::Unchecked(NO_ENDPOINTS), "Unavailable until L2");
+    assert_eq!(verdict, Verdict::Kept, "the headset's microphone, for both categories");
 }
 
 #[test]
 fn default_render_loopback_gives_an_endpoint_with_a_mix_format() {
     let mut stage = OnTheBus::new();
     let verdict = suite::default_render_loopback_gives_an_endpoint_with_a_mix_format(&mut stage);
-    assert_eq!(verdict, Verdict::Unchecked(NO_ENDPOINTS), "Unavailable until L2");
+    assert_eq!(verdict, Verdict::Kept, "the monitor of the headset's speakers");
 }
 
 #[test]
