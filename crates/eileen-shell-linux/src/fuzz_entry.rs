@@ -434,13 +434,14 @@ fn lineage_holds(
 /// the input's parts, split at each NUL, are a MIME type, an `aliases` file, and then each a
 /// `mimeapps.list`, `defaults.list` or `mimeinfo.cache` (where the probe refuses one that is not
 /// UTF-8, the bytes are decoded lossily, above). A file reads with keys of a MIME type's
-/// characters alone, each line but the blank ones and the comments as the group or the key and
-/// value it writes, so a malformed line refuses the file; it reads as a desktop entry too exactly when each of its
-/// keys may be one's, with the same groups; and written again from its groups it reads back the
-/// same. Each group `handler` reads gives each key once, with its last line's list. The desktop
-/// file IDs listed for the type, or for the type it is an alias of, are ones a line of that type
-/// or of an alias of it lists. And a default for the type, written after all that a file says,
-/// leaves the file readable, is what the key then lists, and is listed for the type in its order.
+/// characters alone, each line but the blank ones and the comments as the group, or the key and
+/// value, it writes, so a malformed line refuses the file. It reads as a desktop entry too, with
+/// the same groups, exactly when each of its keys may be one's; and written again from its groups
+/// it reads back the same. Each group `handler` reads gives each key once, with its last line's
+/// list. The desktop file IDs listed for the type, or for the type it is an alias of, are ones a
+/// line of that type or of an alias of it lists. And a default for the type, written after all
+/// that a file says, leaves the file readable, is what the key then lists, and is listed for the
+/// type in its order.
 pub fn linux_mimeapps(data: &[u8]) -> Result<(), &'static str> {
     let text = String::from_utf8_lossy(data);
     let mut parts = text.split(MIME_PART);
