@@ -169,12 +169,19 @@
 //! # Inputs
 //!
 //! [`LinuxShell::with_inputs`] turns the shell's events into the core's inputs on the bridge's
-//! thread, with [`mute_input`]: a press of [`MUTE_HOTKEY`] and a choice of the tray's
-//! [`MUTE_ITEM`], the ids `eileen-shell-win` uses, each give `SetMute(true)`, and no event gives
-//! an input that unmutes, approves or denies. Neither names a device (Traps), and the owner's
-//! Windows shell lets a press or a click nothing vouches for mute and never unmute
-//! (`WinShell::start`): stopping the microphone is always safe. Unmute, approve and deny wait for
-//! the device rule's Linux form, which the owner decides.
+//! thread: a choice of the tray's [`MUTE_ITEM`] gives `SetMute(true)`, since any program can make
+//! one, and a press of [`MUTE_HOTKEY`] gives `ToggleMute` when it may unmute and `SetMute(true)`
+//! otherwise. No event approves or denies. Only the portal's `Activated`, from
+//! the connection that answered the session's `CreateSession`, is a press (BUILD.md section 2.9).
+//! Every doubt leaves the microphone off, so a press unmutes only when:
+//!
+//! - `set_tray` was last told that the core is muted, and no press has toggled since. A root that
+//!   does not follow the core never says so, and nothing says so of a mute still on its way;
+//! - the portal's times say it is a new press made just now ([`LinuxShellEvent::Hotkey`]'s `made`),
+//!   which the first of a session, a replay, one read over a second late, and a press up to 2.5 s
+//!   after one whose release never came, which may be a held key's repeat, cannot show;
+//! - it was not made before a mute no press asked for, or within a second after: the user may have
+//!   meant to mute. Their next press unmutes, as `eileen-shell-win`'s `doubt.rs` has it.
 //!
 //! # Traps
 //!
@@ -194,17 +201,17 @@
 //! - The events sink and each `watch_input` sink run on the bridge's thread: one that blocks
 //!   stalls every call, and one that calls the shell is refused.
 //! - A hotkey's press names no device, and injected input (libei through the `RemoteDesktop`
-//!   portal) fires it as a keyboard does, so it cannot meet the rule that the approve, deny and
-//!   unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and 2.9): the
-//!   shell maps the mute hotkey's press to a mute alone ("Inputs"), and
-//!   [`LinuxShellEvent::Hotkey`] says what a root must not map it to, until the owner decides.
+//!   portal, a uinput device) fires it as a keyboard does, so whatever drives the desktop's
+//!   keyboard can unmute, and so can a program that takes the portal's name on the session bus or
+//!   its backend's, which both let another take: the session it then answers is its own.
+//!   Approve and deny stay voice only ([`LinuxShellEvent::Hotkey`]).
 //! - A hotkey held on a desktop whose key repeat delay is longer than [`PRESS_GAP`] is a press
 //!   again at its first repeat, and so is one whose first repeat reaches the holder that late:
 //!   presses are timed when the holder reads `Activated`, not by the signal's own time, so a
 //!   portal, bus daemon or sink slowed by load lengthens the gap as a longer delay would. A
 //!   press within [`PRESS_GAP`] of the last `Activated` of one whose `Deactivated` GNOME dropped
-//!   is none. For the mute hotkey none of these changes anything: the first press has muted
-//!   already.
+//!   is none. So the mute hotkey's unmute rests on the signal's own time ("Inputs"), and a repeat
+//!   taken for a press only ever mutes.
 //! - `PhysicalActivity` may not come from a physical device. Mutter counts input from virtual
 //!   devices as activity, the `RemoteDesktop` portal's and libei's among them, and passes over
 //!   only Clutter's own synthetic events (mutter 46's `src/core/events.c`), so another app's
@@ -237,7 +244,7 @@ mod tray;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Toast, UserInput};
@@ -254,10 +261,11 @@ use crate::{
     DbusError, LinuxPowerRequest, Notifier, NotifierSettings, SessionLock, TraySettings,
     set_run_at_sign_in, trigger_of_chord, trigger_of_key,
 };
+use mute::Unmuting;
 use shortcuts::{ASKS, Ask, EDGES, EventSink, Holder, put};
 
 pub use activity::ACTIVITY_PAUSE;
-pub use mute::{MUTE_HOTKEY, MUTE_ITEM, mute_input};
+pub use mute::{MUTE_HOTKEY, MUTE_ITEM};
 pub use shortcuts::{
     BoundHotkey, CONSENT_WAIT, LinuxShellEvent, PRESS_GAP, SETTLE, ShortcutId, ShortcutNames,
 };
@@ -332,8 +340,11 @@ pub struct LinuxShell {
     tray: Mutex<Option<mpsc::Sender<tray::Ask>>>,
     /// Where the shell's own events go; with none, they are dropped.
     events: Option<EventSink>,
-    /// Where the inputs [`mute_input`] makes of those events go; with none, none are made.
+    /// Where the inputs [`Unmuting`] makes of those events go; with none, none are made.
     inputs: Option<Arc<dyn Fn(UserInput) + Send + Sync>>,
+    /// What settles whether a press of the mute hotkey unmutes, which both holders' events and
+    /// `set_tray` tell of.
+    unmuting: Arc<Mutex<Unmuting>>,
     /// What the hotkeys' presses are timed by; `eileen_stdx`'s system clock when `None`.
     clock: Option<Arc<dyn Clock>>,
 }
@@ -353,7 +364,7 @@ impl LinuxShell {
     /// A shell on `bridge`, a clone of the process's one bridge, as `settings` say. It calls
     /// nothing yet.
     #[must_use]
-    pub const fn new(bridge: Bridge, settings: LinuxShellSettings) -> Self {
+    pub fn new(bridge: Bridge, settings: LinuxShellSettings) -> Self {
         Self {
             bridge,
             settings,
@@ -361,6 +372,7 @@ impl LinuxShell {
             tray: Mutex::new(None),
             events: None,
             inputs: None,
+            unmuting: Arc::default(),
             clock: None,
         }
     }
@@ -376,11 +388,11 @@ impl LinuxShell {
     }
 
     /// The shell, with `on_input` for what the user asks of the core through it: `SetMute(true)`
-    /// for each press of [`MUTE_HOTKEY`] and each choice of the tray's [`MUTE_ITEM`], as
-    /// [`mute_input`] makes them, and never an input that unmutes, approves or denies (the
-    /// module's doc, "Inputs"). Each event reaches `on_input` before the sink of
-    /// [`Self::with_events`] when the shell has both. It runs on the bridge's thread too, so it
-    /// must not block, nor call the shell.
+    /// for each choice of the tray's [`MUTE_ITEM`] and each press of [`MUTE_HOTKEY`], but
+    /// `ToggleMute` for a press that may unmute the core, which `set_tray` was last told is muted
+    /// (the module's doc, "Inputs"), and never one that approves or denies. Each event reaches
+    /// `on_input` before the sink of [`Self::with_events`] when the shell has both. It runs on the
+    /// bridge's thread too, so it must not block, nor call the shell.
     #[must_use]
     pub fn with_inputs(mut self, on_input: Arc<dyn Fn(UserInput) + Send + Sync>) -> Self {
         self.inputs = Some(on_input);
@@ -397,18 +409,26 @@ impl LinuxShell {
     }
 
     /// The one sink the holders report to: each event reaches the inputs sink first, as the
-    /// input [`mute_input`] makes of it, if any, then the events sink. `None` with neither.
+    /// input [`Unmuting`] makes of it, if any, then the events sink. `None` with neither.
     fn sink(&self) -> Option<EventSink> {
         let Some(on_input) = self.inputs.clone() else { return self.events.clone() };
-        let events = self.events.clone();
+        let (events, unmuting, clock) =
+            (self.events.clone(), Arc::clone(&self.unmuting), self.clock());
         Some(EventSink(Arc::new(move |event| {
-            if let Some(input) = mute_input(&event) {
+            // Let go before the sink runs, which may take a lock of its own.
+            let input = settling(&unmuting).settle(&event, clock.mono());
+            if let Some(input) = input {
                 on_input(input);
             }
             if let Some(EventSink(events)) = &events {
                 events(event);
             }
         })))
+    }
+
+    /// What times the hotkeys' presses and the mutes.
+    fn clock(&self) -> Arc<dyn Clock> {
+        self.clock.clone().unwrap_or_else(|| Arc::new(*eileen_stdx::clock::system()))
     }
 
     /// The shortcuts holder's asks, and, when there is no holder yet or the last has ended, a
@@ -424,9 +444,7 @@ impl LinuxShell {
         let LinuxShellSettings { notifier, deadline, .. } = &self.settings;
         let entry = &notifier.desktop_entry;
         let app_id = entry.strip_suffix(".desktop").unwrap_or(entry).to_owned();
-        let system = || -> Arc<dyn Clock> { Arc::new(*eileen_stdx::clock::system()) };
-        let clock = self.clock.clone().unwrap_or_else(system);
-        let (sink, deadline) = (self.sink(), *deadline);
+        let (sink, deadline, clock) = (self.sink(), *deadline, self.clock());
         (asks, Some(Holder { asks: taken, deadline, app_id, sink, clock }))
     }
 
@@ -460,8 +478,10 @@ impl ShellHost for LinuxShell {
     }
 
     /// Shows `state` as Eileen's `StatusNotifierItem`, through the tray holder; the module's doc
-    /// says how. `Unavailable` while no watcher has the item.
+    /// says how. `Unavailable` while no watcher has the item. Whatever the answer, `state.muted` is
+    /// what the mute hotkey takes the core for (the module's doc, "Inputs").
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
+        settling(&self.unmuting).shown(state.muted, self.clock().mono());
         // The call starts here, on the caller's thread, as `keep_awake`'s does.
         let by = tray::answer_by(Instant::now(), self.settings.deadline);
         let (asks, holder) = self.tray();
@@ -545,6 +565,11 @@ impl ShellHost for LinuxShell {
             Ok(SessionLock::new(&buses.system().await?).session_locked().await?)
         })
     }
+}
+
+/// The lock on `unmuting`, which nothing holds for longer than one event.
+fn settling(unmuting: &Mutex<Unmuting>) -> MutexGuard<'_, Unmuting> {
+    unmuting.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How long the holder's connects may take, which `eileen-dbus-linux` bounds only by the method

@@ -16,8 +16,8 @@
 //!   ([`set_run_at_sign_in`]), logind's lock state ([`SessionLock`]), keeping the session awake
 //!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the portal's shortcuts
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's
-//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, and the
-//!   mute hotkey's and tray's mutes; [`LinuxPlatform`], the root's pieces on one [`Bridge`].
+//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, the tray's
+//!   mute, the hotkey's mute and unmute; [`LinuxPlatform`], the root's pieces on one [`Bridge`].
 //!
 //! # Does not own
 //!
@@ -114,13 +114,13 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{SIGN_IN_ARGUMENTS, default_autostart_dir, set_run_at_sign_in};
-pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component, component_with_clock};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::{Bridge, DbusError};
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
-    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames, mute_input,
+    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use kit::LinuxPlatform;

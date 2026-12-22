@@ -320,7 +320,7 @@ fn notify(title: &str) -> Envelope<Effect> {
 }
 
 /// The core's snapshot with the microphone `mic` and nothing else to show.
-fn hud(mic: MicState) -> Envelope<Effect> {
+pub(super) fn hud(mic: MicState) -> Envelope<Effect> {
     let layout = HudLayout {
         corner: Corner::default(),
         scale_pct: 100,

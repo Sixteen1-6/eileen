@@ -3,6 +3,8 @@
 //! "Hotkeys and the dictation key"), with what the settings name them by, and the shell's events,
 //! the tray's choices among them.
 
+mod times;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
@@ -22,6 +24,7 @@ use zbus::names::UniqueName;
 
 use crate::shortcuts::{BACKEND_NAMESPACE, BACKENDS, PORTAL};
 use crate::{BoundShortcut, DbusError, Shortcut, ShortcutEvent, ShortcutEvents, ShortcutsSession};
+use times::Times;
 
 /// How long the set waits after a change for the next one before it is bound, so that the
 /// calls Eileen makes as it starts bind together, in one dialog.
@@ -69,14 +72,21 @@ pub enum LinuxShellEvent {
     /// A press names no device. The portal does not say whether a keyboard sent the chord
     /// (xdg-desktop-portal-gnome drops the device gnome-shell names), and input injected through
     /// libei, as the `RemoteDesktop` portal hands it to Eileen's desktop server or any app the
-    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve,
-    /// deny and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and
-    /// 2.9, and `UserInput`'s doc in `eileen-contracts`). The shell itself maps a press of
-    /// [`MUTE_HOTKEY`](super::MUTE_HOTKEY) to `SetMute(true)` alone, as the owner's Windows rule
-    /// lets a press nothing vouches for mute ([`mute_input`](super::mute_input)), and a root must
-    /// not map one to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner
-    /// decides how Linux meets it.
-    Hotkey(u32),
+    /// user granted it, fires the shortcut too. So on Linux a press counts as the user's for
+    /// unmute alone (BUILD.md section 2.9). The shell itself makes that input of one of
+    /// [`MUTE_HOTKEY`](super::MUTE_HOTKEY), with every doubt left a mute
+    /// ([`LinuxShell::with_inputs`](super::LinuxShell::with_inputs)), so a root must not map one to
+    /// `ToggleMute` or an unmuting `SetMute`, and never to `Approve` or `Deny`, which stay voice
+    /// only.
+    Hotkey {
+        /// The ID `register_hotkey` was given.
+        id: u32,
+        /// When the press was made, by the shell's clock, where the portal's times vouch that it
+        /// is a new press made just now; `None` where they cannot, as for the session's first, a
+        /// replay, one read over a second late, and what may be a held key's repeat (the module
+        /// `times` says how). One with `None` must never unmute.
+        made: Option<MonoTime>,
+    },
     /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
     /// whole list each time the portal's `ShortcutsChanged` changes it, as when the user changes
     /// a trigger in the desktop's settings. The latest replaces any before.
@@ -98,8 +108,8 @@ pub enum LinuxShellEvent {
     /// rule that the shell emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from
     /// the tray only when the click came from a device (BUILD.md section 3.3, beside
     /// `UserInput`). The shell itself maps a choice of [`MUTE_ITEM`](super::MUTE_ITEM) to
-    /// `SetMute(true)` alone ([`mute_input`](super::mute_input)), and a root must not map one to
-    /// them until the owner decides how Linux meets it.
+    /// `SetMute(true)` alone ([`LinuxShell::with_inputs`](super::LinuxShell::with_inputs)), and a
+    /// root must never map one to them.
     TrayChoice(String),
 }
 
@@ -601,6 +611,8 @@ struct Wanted {
     /// The hotkeys that went down in this session and have not come up, each with the time of
     /// its latest `Activated`.
     hotkeys_down: BTreeMap<u32, MonoTime>,
+    /// What the hotkeys' `Activated` in this session have said of when their presses were made.
+    times: Times,
     /// The set the desktop bound last, which a refused change of it binds again.
     accepted: Vec<Shortcut>,
     /// What the desktop has bound in this session, each with its trigger, as the sink last
@@ -641,8 +653,8 @@ impl Wanted {
         report: &impl Fn(LinuxShellEvent),
     ) -> Result<(), DbusError> {
         let (id, down) = match event.ok_or_else(|| ended(SESSION, "its signals ended"))? {
-            ShortcutEvent::Activated(id) => (id, true),
-            ShortcutEvent::Deactivated(id) => (id, false),
+            ShortcutEvent::Activated(id, time) => (id, Some(time)),
+            ShortcutEvent::Deactivated(id) => (id, None),
             ShortcutEvent::Changed(list) => {
                 self.changed(hotkeys(list), report);
                 return Ok(());
@@ -651,29 +663,38 @@ impl Wanted {
         };
         match ShortcutId::of(&id) {
             Some(ShortcutId::Hotkey(number)) => self.hotkey(number, down, at, report),
-            Some(ShortcutId::Dictation) if self.dictation_down != down => {
-                self.dictation_down = down;
-                self.send(if down { KeyEdge::Down } else { KeyEdge::Up });
+            Some(ShortcutId::Dictation) if self.dictation_down != down.is_some() => {
+                self.dictation_down = down.is_some();
+                self.send(if self.dictation_down { KeyEdge::Down } else { KeyEdge::Up });
             }
             Some(ShortcutId::Dictation) | None => {}
         }
         Ok(())
     }
 
-    /// Takes hotkey `number`'s edge at `at`, reporting a press. An `Activated` is one when the
+    /// Takes hotkey `number`'s edge at `at`, reporting a press; `down` is the time its `Activated`
+    /// gives, `None` for its `Deactivated`. An `Activated` is a press when the
     /// hotkey was up, or when no `Activated` came for it in the last [`PRESS_GAP`]: GNOME sends
     /// no `Deactivated` for a key let go after one of its chord's modifiers, which would
     /// otherwise leave the hotkey down, and every later press of it unheard, for the session's
     /// life. A held key's repeats keep the latest `Activated` fresh, so they are no press.
-    fn hotkey(&mut self, number: u32, down: bool, at: MonoTime, report: &impl Fn(LinuxShellEvent)) {
-        if !down {
+    fn hotkey(
+        &mut self,
+        number: u32,
+        down: Option<u64>,
+        at: MonoTime,
+        report: &impl Fn(LinuxShellEvent),
+    ) {
+        let Some(time) = down else {
             self.hotkeys_down.remove(&number);
             return;
-        }
+        };
         let since = |before: MonoTime| Duration::from_nanos(at.0.saturating_sub(before.0));
         let before = self.hotkeys_down.insert(number, at);
+        // A repeat's time counts too: the next press is told from it.
+        let made = self.times.activated(time, at, before.is_none());
         if before.is_none_or(|before| since(before) >= PRESS_GAP) {
-            report(LinuxShellEvent::Hotkey(number));
+            report(LinuxShellEvent::Hotkey { id: number, made });
         }
     }
 
@@ -697,6 +718,7 @@ impl Wanted {
             self.send(KeyEdge::Up);
         }
         self.hotkeys_down.clear();
+        self.times = Times::default();
         self.bound = None;
     }
 

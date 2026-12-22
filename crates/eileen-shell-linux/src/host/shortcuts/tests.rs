@@ -157,18 +157,47 @@ fn a_hotkey_whose_release_never_came_is_pressed_again_once_its_signals_pause() {
     let mut wanted = Wanted { listeners: vec![edges], ..Wanted::default() };
     let at = |ms: u64| MonoTime(ms * 1_000_000);
     let mut send = |event: ShortcutEvent, ms: u64| wanted.hand_on(Some(event), at(ms), &report);
-    let activated = |id: &str| ShortcutEvent::Activated(id.to_owned());
+    let activated = |id: &str, ms| ShortcutEvent::Activated(id.to_owned(), ms);
     // No `Deactivated` between: a press, repeats each less than the gap after the one before,
     // and an `Activated` the whole gap after the last.
     for ms in [0, 500, 1_099, 1_699] {
-        send(activated("hotkey-1"), ms).unwrap();
-        send(activated("dictation"), ms).unwrap();
+        send(activated("hotkey-1", ms), ms).unwrap();
+        send(activated("dictation", ms), ms).unwrap();
     }
-    let press = LinuxShellEvent::Hotkey(1);
+    let press = LinuxShellEvent::Hotkey { id: 1, made: None };
     assert_eq!(*reported.borrow(), [press.clone(), press], "at 0 and 1699 ms alone");
     assert_eq!(heard.try_recv().ok(), Some(ShellInputEvent::DictationKey(KeyEdge::Down)));
     assert!(heard.try_recv().is_err(), "the dictation key went down once, its edges as before");
     send(ShortcutEvent::Deactivated("hotkey-1".to_owned()), 1_700).unwrap();
-    send(activated("hotkey-1"), 1_701).unwrap();
+    send(activated("hotkey-1", 1_701), 1_701).unwrap();
     assert_eq!(reported.borrow().len(), 3, "a release makes the next Activated a press at once");
+}
+
+#[test]
+fn a_press_is_vouched_for_once_its_session_has_heard_another_and_the_key_was_let_go() {
+    let reported = RefCell::new(Vec::new());
+    let report = |event| reported.borrow_mut().push(event);
+    let mut wanted = Wanted::default();
+    let send = |wanted: &mut Wanted, down: bool, ms: u64| {
+        let id = "hotkey-1".to_owned();
+        let event =
+            if down { ShortcutEvent::Activated(id, ms) } else { ShortcutEvent::Deactivated(id) };
+        wanted.hand_on(Some(event), MonoTime(ms * 1_000_000), &report).unwrap();
+        // What the event was reported as, if at all.
+        reported.borrow_mut().pop()
+    };
+    let press = |made: Option<u64>| {
+        let made = made.map(|ms| MonoTime(ms * 1_000_000));
+        Some(LinuxShellEvent::Hotkey { id: 1, made })
+    };
+    assert_eq!(send(&mut wanted, true, 0), press(None), "the session's first");
+    // GNOME's longest delay before a held key's first repeat, which is past the press's gap.
+    assert_eq!(send(&mut wanted, true, 2_000), press(None), "a repeat, or a press");
+    assert_eq!(send(&mut wanted, true, 2_030), None, "and the next repeat");
+    assert_eq!(send(&mut wanted, false, 2_040), None, "let go");
+    assert_eq!(send(&mut wanted, true, 2_041), press(Some(2_041)), "a new press, for certain");
+    wanted.session_ended();
+    assert_eq!(send(&mut wanted, true, 9_000), press(None), "the next session's first");
+    assert_eq!(send(&mut wanted, false, 9_001), None, "let go");
+    assert_eq!(send(&mut wanted, true, 9_002), press(Some(9_002)), "and its second");
 }

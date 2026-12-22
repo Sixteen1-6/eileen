@@ -92,7 +92,11 @@ fn hotkeys_and_the_dictation_key_are_bound_together_and_report_presses() {
         fakes.runtime.block_on(press(&portal, &bind.caller, member, &bind.session, id));
     };
     pressed("Activated", "hotkey-1");
-    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "the hotkey's press");
+    assert_eq!(
+        events.blocking_recv(),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
+        "the hotkey's press"
+    );
     pressed("Activated", "dictation");
     pressed("Deactivated", "dictation");
     let down = Some(ShellInputEvent::DictationKey(KeyEdge::Down));
@@ -109,7 +113,7 @@ pub(super) fn presses(
     let mut presses = Vec::new();
     while presses.len() < count {
         let event = events.blocking_recv().unwrap();
-        if let LinuxShellEvent::Hotkey(_) = event {
+        if let LinuxShellEvent::Hotkey { .. } = event {
             presses.push(event);
         }
     }
@@ -173,7 +177,11 @@ fn a_held_key_is_one_press_and_one_release_though_the_desktop_repeats_it() {
     }
     assert_eq!(
         presses(&mut events, 3),
-        [LinuxShellEvent::Hotkey(1), LinuxShellEvent::Hotkey(2), LinuxShellEvent::Hotkey(1)],
+        [
+            LinuxShellEvent::Hotkey { id: 1, made: None },
+            LinuxShellEvent::Hotkey { id: 2, made: None },
+            LinuxShellEvent::Hotkey { id: 1, made: None }
+        ],
         "one press for a hotkey held down, none for a release, and one for the next press"
     );
 }
@@ -268,7 +276,11 @@ fn a_refused_rebind_binds_what_the_desktop_had_again_and_the_next_call_asks_agai
     reply(&again, 0);
     assert_eq!(bound(&mut events).collect::<Vec<_>>(), [ShortcutId::Hotkey(1)], "and bound");
     fakes.runtime.block_on(press(&portal, &again.caller, "Activated", &again.session, "hotkey-1"));
-    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "so mute works again");
+    assert_eq!(
+        events.blocking_recv(),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
+        "so mute works again"
+    );
     shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
     let asked = bind_of(&mut reports, 2);
     assert_ne!(asked.session, again.session, "the next call asks for the new one again");
@@ -415,7 +427,7 @@ fn a_portal_that_restarts_gets_the_set_bound_again_and_its_keys_reach_the_sink()
     send(&fakes, &second_portal, &again, "Activated", "hotkey-1");
     assert_eq!(
         events.blocking_recv(),
-        Some(LinuxShellEvent::Hotkey(1)),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
         "a press from the new one"
     );
     send(&fakes, &second_portal, &again, "Activated", "dictation");
@@ -466,7 +478,7 @@ fn a_portal_replaced_in_place_gets_the_set_bound_again_without_the_shortcuts_goi
     send("Activated", "hotkey-1");
     assert_eq!(
         events.blocking_recv(),
-        Some(LinuxShellEvent::Hotkey(1)),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
         "a press from the new one"
     );
     send("Activated", "dictation");
@@ -585,7 +597,11 @@ fn a_backend_replaced_in_place_gets_its_dead_session_closed_and_the_set_bound_ag
         "bound again, with no refusal before it"
     );
     key(&fakes, &portal, &again, "Activated", "hotkey-1");
-    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "a press in the new one");
+    assert_eq!(
+        events.blocking_recv(),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
+        "a press in the new one"
+    );
     key(&fakes, &portal, &again, "Activated", "dictation");
     assert_eq!(input.blocking_recv(), down, "and the dictation key, to the same watch");
 }
@@ -617,7 +633,11 @@ fn a_backend_that_exits_gets_its_dead_session_closed_and_the_set_bound_again() {
     // on a desktop, and a fake here.
     let _next = fakes.owner(&bus, KDE_BACKEND, RequestNameFlags::empty());
     key(&fakes, &portal, &again, "Activated", "hotkey-1");
-    assert_eq!(events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "a press in the new one");
+    assert_eq!(
+        events.blocking_recv(),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
+        "a press in the new one"
+    );
 }
 
 #[test]
@@ -690,7 +710,7 @@ fn a_trigger_the_user_changes_reaches_the_sink_and_another_sessions_change_is_pa
     );
     assert_eq!(
         events.blocking_recv(),
-        Some(LinuxShellEvent::Hotkey(1)),
+        Some(LinuxShellEvent::Hotkey { id: 1, made: None }),
         "a change that says what the sink heard already is not reported again"
     );
 }
