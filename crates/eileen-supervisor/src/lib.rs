@@ -6,7 +6,7 @@
 //! # Owns
 //!
 //! - The one `Command::new` for every child of the running product, and how it is wrapped (on
-//!   Linux, LINUX.md section 5: own session, parent-death signal, group kills).
+//!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
 //! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles.
 //! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`ipc`] (pipes).
 //!
@@ -25,8 +25,8 @@
 //!   (`tests::hostile_stderr_keeps_forwarding_with_lines_cut`).
 //! - On Linux a child leads its own session, and its whole group dies before the reap: on drop,
 //!   on `wait`, on a `try_wait` that reaps (which forgets the pid), and with the process that
-//!   spawned it, from any thread; a Claude session runs ten nice steps below its forking thread
-//!   and in the idle I/O class (a test of `tests::linux` for each).
+//!   spawned it, from any thread; a drop or a kill ends first what runs below it in any session.
+//!   A Claude session runs ten nice steps down and in the idle I/O class (`tests::linux` for each).
 //! - The detached spawn outlives its parent (on Windows) and is reaped once it exits (on Unix):
 //!   `tests::the_guard_spawn_outlives_its_parent` and `tests::linux::the_guard_spawn_is_reaped`.
 //! - A failing child restarts at most `max_restarts` times per window
@@ -55,10 +55,10 @@
 //!
 //! # Traps
 //!
-//! - A [`Child`] kills its tree when dropped (its Job Object, or on Unix its process group,
-//!   which a descendant can leave, or outlive in a crash): keep it while the child should live.
-//! - On Linux [`Child::wait`] kills what is left of the group once the child exits, where
-//!   Windows waits for the whole job; a set-user-ID program loses its parent-death signal.
+//! - A [`Child`] kills its tree when dropped (its Job Object, on Unix its process group, on Linux
+//!   up to 256 processes below it, holding the thread 100 ms at most): keep it while needed.
+//! - On Linux [`Child::wait`] kills what is left of the group once the child exits; descendants in
+//!   others outlive that, or a crash. A set-user-ID program loses its parent-death signal.
 //! - [`spawn`] needs a tokio runtime with I/O (process driver, stderr task, Linux pidfd): with
 //!   none it fails before the child starts, without I/O it panics or fails after (see [`spawn`]).
 //!   A [`ChildSpec::raw_stderr`] caller must read stderr.

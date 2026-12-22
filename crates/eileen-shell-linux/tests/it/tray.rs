@@ -215,7 +215,7 @@ impl Node {
 /// connection, and the watchers being served.
 pub(super) struct Rig {
     pub(super) runtime: Runtime,
-    host: Option<zbus::Connection>,
+    pub(super) host: Option<zbus::Connection>,
     watchers: Vec<zbus::Connection>,
     pub(super) bus: PrivateBus,
 }
@@ -312,7 +312,7 @@ impl Rig {
         let properties = Some(PROPERTIES);
         let asked = (interface, name);
         let get = self.host().call_method(Some(item), path, properties, "Get", &asked);
-        let reply = self.runtime.block_on(get).unwrap();
+        let reply = self.runtime.block_on(get).expect("the item's property");
         reply.body().deserialize().unwrap()
     }
 
@@ -333,7 +333,7 @@ impl Rig {
     /// The menu's revision and the node `parent` of its layout, `depth` levels of children down.
     pub(super) fn layout(&self, item: &str, parent: i32, depth: i32) -> (u32, Node) {
         let reply = self.menu_call(item, "GetLayout", &(parent, depth, Vec::<String>::new()));
-        let (revision, node): (u32, Layout) = reply.unwrap().body().deserialize().unwrap();
+        let (revision, node): (u32, Layout) = reply.expect("layout").body().deserialize().unwrap();
         let value = zbus::Variant::from(node);
         (revision, Node::of(value.try_into_owned().unwrap()))
     }

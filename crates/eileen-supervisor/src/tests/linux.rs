@@ -22,6 +22,8 @@ use crate::child::CLAUDE_SESSION_NICER_BY;
 use crate::ffi::IDLE_IO_PRIORITY;
 use crate::{ChildClass, ChildSpec, spawn};
 
+mod tree;
+
 /// The longest a test waits for a kill to land.
 const KILL_LANDS: Duration = Duration::from_secs(10);
 
@@ -54,7 +56,7 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
             std::io::stdin().read_line(&mut line).unwrap();
             say_ready(line.trim());
         }
-        other => panic!("unknown helper {other}"),
+        other => tree::helper_entry(other, dir),
     }
 }
 
@@ -168,9 +170,9 @@ fn a_child_dies_with_the_process_that_spawned_it() {
         let mut core = spawn(&helper("core", &dir.0)).unwrap();
         let (said, _stdout) = read_ready(&mut core).await;
         let child = Watched::open(said.parse().unwrap());
-        // SIGKILL, so nothing in the stand-in core runs: no destructor, no unwinding. The
-        // child leads a session of its own, so this group kill does not reach it.
-        core.start_kill().unwrap();
+        // SIGKILL to the stand-in core alone, so nothing in it runs: no destructor, no
+        // unwinding. `start_kill` would end what runs below it too.
+        pidfd_send_signal(&Watched::open(core.id().unwrap()).0, Signal::KILL).unwrap();
         core.wait().await.unwrap();
         assert!(child.ends().await, "the parent-death signal killed the core's child");
     });
