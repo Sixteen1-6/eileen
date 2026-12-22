@@ -1473,6 +1473,66 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
+- `wp10/zone-oracle` (feature, tests only): #202's zone reader held against glibc's `zdump` and the
+  machine's `date`.
+  `eileen-shell-linux::it::zone::every_installed_zone_reads_as_zdump_has_it` reads every zone file
+  under `/usr/share/zoneinfo` but `right/`'s over the two years from 2026, 2037 and 2040, and each
+  first offset and change must be what `zdump -i` prints: on Ubuntu 24.04 (tzdata 2026c, glibc
+  2.39) all 447 agree, in 0.8 s. Until now the installed zones were only parsed, and values
+  checked for the eight fixture zones. With the footer's rule ignored it names 125 zones, from
+  2037 and from 2040: every zone that keeps daylight saving time but `Asia/Gaza` and
+  `Asia/Hebron`, whose tables run to 2086, so no window reaches their footer's rule. With a
+  change's negative time dropped it names `America/Nuuk` and `America/Scoresbysund`. It skips,
+  saying so, without `zdump` or tzdata, and fails there in CI.
+  `eileen-shell-linux::it::zone::this_machine_agrees_with_date_now`, as the Mac's reader is
+  tested, holds the offset now against `date +%z`: GNU's, with glibc's reading, on Ubuntu 24.04,
+  and the Rust coreutils' on 26.04 (`coreutils-from-uutils`). No code outside tests changes.
+  It advances BUILD.md 6.12 acceptance 3's fast-path command, the time, which Linux speaks in UTC
+  until #457 reads the zone.
+- `wp10/s1-brain-and-doors` (feature): the brain's process and an outside caller in slice S1's stub
+  conversation with the real `eileen`, in both of its tests
+  (`eileen-shell-linux::it::run_stop::e2e` and
+  `eileen-shell-linux::session::linux_session::conversation`, through
+  `tests/common/conversation.rs`), which followed the speech process alone. Each finds the run's
+  `eileen-stub-harness` child (`eileen-stub-har` in `/proc`, where a name has 15 bytes) once the
+  run has answered, and expects it to lead a session of its own, which is its job on Linux. The
+  test's process, in none of the run's jobs, then opens the sessions' pipe and the owner's and ends
+  each connection without a hello, which the dispatcher must close saying nothing, and posts the
+  brain's `Stop` hook, its URL from the brain's `claude-settings.json` and its session and token
+  from the brain's environment: 403 with the brain's own token and 401 for the same bytes with
+  another. After SIGINT the run still exits 0 with nothing on stderr, and the brain must have
+  ended. It need not be reaped, as the speech process must: the harness kills it and does not wait
+  for its exit, and on one contended CPU 2 of 13 repeats left it a zombie (Findings for other
+  packages, point 49). Each check failed when its part broke: the brain started in the run's own
+  session; each pipe bound and not served; every caller taken as the session's own (200 for 403);
+  any token taken (403 for 401); and a brain with no kill, no parent-death signal and no end at a
+  closed stdin, which ran on after its run. With the kill alone skipped the tests still pass, since
+  the kernel's parent-death signal ends the brain with the run. The pipes' check shows them served
+  and no more, since the dispatcher checks a caller only after its hello: what it answers an
+  outsider that says one is `wp10/run-callers-table`'s, on servers a test makes. It advances
+  BUILD.md 6.12 acceptance 3: the brain runs as a job, and its hook is refused from outside it, in
+  the real run and in the desktop lane's logind session.
+- `wp10/audio-thread-by-id` (feature): `LinuxAudioEndpoints::register_thread` registers any thread
+  of this process with RealtimeKit by its id, and `register_audio_thread` is that for the calling
+  thread, with the same promotion, deadline, ticket and revert. The audio-server client (#779, #782)
+  runs a stream's callbacks on a thread of its own and tells its `thread_id`, so the thread that
+  opens a stream can now register that thread before it plays, with nothing done on it.
+  `ThreadId::of_this_process` answers `NotFound` for an id that `/proc/self/task` does not list
+  (another process's, an ended thread's, 0), before any call to rtkit. The ticket stays with the
+  thread that registered. Nine tests, on the fake RealtimeKit and on live ids: another thread
+  promoted, or raised by the fallback, and reverted by its id
+  (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`),
+  ids refused with no call
+  (`eileen-audio-linux::it::endpoints::an_id_no_thread_of_this_process_has_is_refused_with_no_call`),
+  a thread left alone when it is real-time already, by its own policy and not the caller's
+  (`eileen-audio-linux::it::endpoints::a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is`),
+  and a ticket whose thread ended first, or whose id a new thread has. Read first: PipeWire 1.4.0's
+  `module-rt.c` registers a thread for its opener by the id the thread told at its start, as here,
+  but takes one it does not know for the calling thread; Mozilla's `audio_thread_priority` 0.38.0
+  promotes a thread by id, another process's too, and demotes it through its `pthread_t`, which
+  takes `unsafe` and a thread that still lives. Neither checks the id first, or reads the thread
+  again before it puts it back. It advances BUILD.md 6.12 acceptance 3's hearing and speaking by
+  that one piece: nothing calls it yet, and which process lowers its `RLIMIT_RTTIME` first is WP4's.
 - `wp10/fuzz-mimeapps` (feature): the fuzz target `linux_mimeapps`, WP10's twelfth, in
   `eileen-shell-linux`, over the key file parser's MIME-type mode and the groups and IDs
   `handler` reads from `mimeapps.list`, `defaults.list` and `mimeinfo.cache`, which apps,
@@ -2371,7 +2431,12 @@ the user's later changes, on 2026-12-13. Still open:
   real-time thread that something else takes off real-time at a negative nice level (another
   library's `MakeThreadHighPriority(thread, -5)`, say) is left there, and rtkit 0.14, which keeps
   any thread at a negative nice level, keeps the ticket's grant, so a resume after a suspend makes
-  it real-time again with no ticket: no rtkit call forgets it without setting its nice level. Its
+  it real-time again with no ticket: no rtkit call forgets it without setting its nice level; and,
+  for a thread registered by its id (`wp10/audio-thread-by-id`), a ticket kept past its thread's end
+  cannot tell a new thread that has the same id and runs just as the promotion left the old one,
+  as one registered in its turn does, and would revert it: the kernel gives ids in order, so they
+  would have to come round while the old ticket lives, and the thread's start time (field 22 of
+  its `stat`) would tell them apart. Its
   `AudioEndpoints` suite (`wp10/audio-endpoints-suite`) runs against the fake rtkit alone: the
   desktop lane's `APT_PACKAGES` (`.github/workflows/linux-desktop.yml`) hold no `rtkit`, so a stage
   against the real daemon waits for an amendment of WP0's `.github/` that adds it, by #83's route.
@@ -2806,7 +2871,10 @@ below).
     Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
-    31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
+    31dca73). Since `wp10/audio-thread-by-id`, `register_thread` registers
+    another thread by its id in the same way, against the same fake
+    (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`,
+    in `logic-linux`). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
     transport, the server check both clients make (#596, #600, #603) and the shim (#576) run in
     `logic-linux` too, over real sockets and processes
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
@@ -2889,12 +2957,19 @@ below).
     line, stopped at SIGINT with no pipe file left and its speech process reaped, from a runtime
     folder of the test's own and, in the desktop lane's logind session, from `/run/user/<euid>`,
     `eileen-shell-linux::it::run_stop::e2e` and
-    `eileen-shell-linux::session::linux_session::conversation`, one test each) and
+    `eileen-shell-linux::session::linux_session::conversation`, one test each),
+    `wp10/s1-brain-and-doors` (in those two tests, the brain's process leads a session of its own
+    and ends with the run, and the test's process, outside every job of the run, has its silent
+    connections to the dispatcher's two pipes closed and the brain's `Stop` hook refused, 403 with
+    the brain's token and 401 with another),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
     `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
-    differ from macOS's, point 44), none of which makes the slice pass.
+    differ from macOS's, point 44) and `wp10/zone-oracle` (for the fast path's "what time is it",
+    the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
+    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), none of which
+    makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -3505,8 +3580,11 @@ paths is under #443, above, and the build guard under Still open.
     RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
-    yet in its `Cargo.toml`. Nothing calls either yet, so until then no thread runs without its
-    priority.
+    yet in its `Cargo.toml`; or, for a stream whose callbacks run on a thread of the audio-server
+    client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from the thread that
+    opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME` first stays
+    WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread runs
+    without its priority.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
@@ -4037,7 +4115,10 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     or in a crate of its own, takes an amendment of section 3.1. Asked of WP0 and WP13: which home;
     WP10 then moves the two files with their unit tests, the fixtures of `tests/fixtures/zoneinfo/`
     (Ubuntu 24.04's tzdata 2026c, fat and slim files) and the fuzz target with its corpus, in that
-    amendment's pull request. Until then WP10 keeps the byte API and its fixtures as they are.
+    amendment's pull request. Until then WP10 keeps the byte API and its fixtures as they are. The
+    evidence a shared parser should carry with it: `wp10/zone-oracle`'s sweep, in which the two
+    files give all 447 zones Ubuntu 24.04 installs the offsets glibc's `zdump` does, from the table
+    and from the footer's rule (`eileen-shell-linux::it::zone::every_installed_zone_reads_as_zdump_has_it`).
 47. **What of Linux's path form carries to macOS** (WP13). #516 (open) gives `eileen-platform`
     Linux's two rules of form as `PathForm::Linux` and leaves macOS on Windows' form
     (`PathForm::NATIVE`, "macOS's is WP13's to propose"), and the proposed record "The runtime's
@@ -4084,6 +4165,23 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
     the moments the amendment chooses. Asked of the owner and WP2: the input and its section 3.3.3
     text, with each OS's signal; WP10 then builds Linux's watch in `eileen-shell-linux`, tested
     against a fake timedated on the private bus.
+
+For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brain-and-doors`):
+
+49. **`eileen run` can exit before its brain has** (WP3; every OS [inferred], seen on Linux). At
+    shutdown the harness aborts each session's task, which drops its driver and so kills its
+    process, and then waits for the tasks alone (`crates/eileen-harness/src/component.rs`:141-163),
+    not for the process's exit, as `Ending::finish` does when a session ends while the run goes on
+    (`crates/eileen-harness/src/worker/claude.rs`). On Linux the dropped child goes to tokio's
+    orphan queue, which reaps it only while the runtime still runs. In slice S1's stub conversation
+    the brain was reaped in 25 of 25 repeats on an idle 12-core machine, and left a zombie (state Z)
+    in 2 of 13 on one CPU shared with three busy loops (WSL2, 2026-12-22). Init reaps it, so nothing
+    stays, but a run started at once after another could meet a brain that is still ending
+    [inferred]. The fix proposed: at shutdown, await each killed process's exit within
+    `STOP_DEADLINE`, as the speech process's owner does
+    (`crates/eileen-runtime/src/speech/process.rs`, `own`). Then `tests/common/conversation.rs`
+    can hold the brain to the speech process's check, gone and reaped, where its `FIXME` names this
+    point.
 
 ## Surprises
 
@@ -4169,7 +4267,9 @@ For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's
   `RTTimeUSecMax`, with an `AccessDenied` that cannot be told from polkit's. rtkit 0.14 keeps a
   record of each thread's priority, which `MakeThreadHighPriority` leaves, and makes recorded
   threads real-time again after a suspend; rtkit 0.13 answers `Get` but not `GetAll`, so zbus's
-  property cache cannot be used (#80, #90).
+  property cache cannot be used (#80, #90). Both take a thread id of 0 for the caller's main thread,
+  and answer an id that is no thread of the caller's with `org.freedesktop.DBus.Error.Failed`,
+  before the rate limit counts the call (`lookup_client`, `wp10/audio-thread-by-id`).
 - Neither std nor rustix 1.1.6 has `sched_getscheduler` or `sched_getparam`, so a crate with no
   unsafe code reads a thread's policy from procfs: fields 40 (`rt_priority`) and 41 (`policy`) of
   `/proc/self/task/<tid>/stat`, counted after the last `)`, since a thread's name may hold spaces
@@ -4792,9 +4892,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads register once each, before their first period, and end with
-  their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that real-time comes only
-  through RealtimeKit, under "Do not change without a decision record".
+  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
+  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
+  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
   2fda2e9.
@@ -6307,7 +6408,8 @@ Not yet verified:
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
   (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87); and a thread
-  registered with RealtimeKit, with `chrt -p` (#90), and one made `SCHED_FIFO` before it
+  registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
+  (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
