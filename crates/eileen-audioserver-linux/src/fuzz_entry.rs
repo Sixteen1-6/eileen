@@ -6,6 +6,7 @@
 //! one; it never panics. The cargo-fuzz target, `fuzz/fuzz_targets/audioserver_packet.rs`, turns an
 //! `Err` into a failure. The crate builds only on Linux, so the corpus replays only there.
 
+use crate::defaults;
 use crate::info::{self, NO_INDEX};
 use crate::packet::{self, DESCRIPTOR, Frame, MAX_FRAME};
 use crate::playback::{self, Heard, PLAYBACK_EVENTS};
@@ -20,9 +21,9 @@ use crate::tagstruct::{Reader, Value, Writer};
 /// end; a packet's command and tag are its first two values; and the decoders of the server's
 /// information and a device's, run over the body after them, take each field they keep from
 /// its place, as the values read one by one have it, and so do the decoders of a record stream's
-/// creation and events and a playback stream's creation, requests and events; and an audio frame
-/// decodes to one sample for each four of its bytes, each the little-endian float of them, bit for
-/// bit.
+/// creation and events and a playback stream's creation, requests and events; the event of the
+/// server's own change is told of no other packet; and an audio frame decodes to one sample for
+/// each four of its bytes, each the little-endian float of them, bit for bit.
 pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
     values_write_back(data)?;
     let mut rest = data;
@@ -54,6 +55,7 @@ pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
                 decoders_agree(&message.body)?;
                 record_agrees(message.command, &message.body)?;
                 playback_agrees(message.command, &message.body)?;
+                server_change_agrees(message.command, &message.body)?;
             }
         }
         rest = next;
@@ -182,4 +184,17 @@ fn playback_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> 
         return Err("a playback stream's request or event takes a field from another place");
     }
     Ok(())
+}
+
+/// Checks that a packet of command `command` and body `body` is taken for a change of the server's
+/// own facility exactly when it is an event whose first value says so, by its facility, the low
+/// four bits, and its type, the next two.
+fn server_change_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
+    let due = command == packet::SUBSCRIBE_EVENT
+        && matches!(body.clone().value(), Ok(Value::U32(event)) if event % 16 == 7 && event / 16 % 4 == 1);
+    if defaults::server_changed(command, &mut body.clone()) == due {
+        Ok(())
+    } else {
+        Err("the server's change is told of another packet, or missed")
+    }
 }
