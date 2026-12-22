@@ -17,6 +17,8 @@ unsafe = "ffi"
 # dependencies.
 [target.'cfg(windows)'.dependencies]
 eileen-platform.workspace = true
+# MMCSS for the audio threads.
+windows.workspace = true
 
 [lints]
 workspace = true
