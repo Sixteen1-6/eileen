@@ -125,6 +125,16 @@ impl Script {
     }
 }
 
+/// Waits for what the watch tells next, and holds it to come when it is there, not when the
+/// deadline runs out, since a reader that nothing woke would still find it then.
+fn told(watch: &mut DefaultsWatch) -> Result<Option<Defaults>, AudioServerError> {
+    let started = clock::system().mono().0;
+    let told = watch.changed(DEADLINE);
+    let waited = Duration::from_nanos(clock::system().mono().0 - started);
+    assert!(waited < DEADLINE.budget() / 2, "woken, not timed out: {waited:?} for {told:?}");
+    told
+}
+
 /// The end of a watch whose server hung up.
 fn assert_ended(end: &Result<Option<Defaults>, AudioServerError>, case: &str) {
     assert!(
@@ -154,7 +164,7 @@ fn a_new_default_sink_is_reported_once_with_its_new_name() {
     let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
     assert_eq!(watch.defaults(), &defaults(SPEAKERS, MICROPHONE), "the defaults at the open");
     let headset = defaults(HEADSET, MICROPHONE);
-    assert_eq!(watch.changed(DEADLINE), Ok(Some(headset.clone())), "the new sink, by name");
+    assert_eq!(told(&mut watch), Ok(Some(headset.clone())), "the new sink, by name");
     assert_eq!(watch.defaults(), &headset, "which the reader knows from then on");
     script.reached();
     assert_eq!(watch.changed(NOW), Ok(None), "once, though the server said it twice");
@@ -182,7 +192,7 @@ fn a_server_change_that_renames_no_default_reports_nothing() {
     assert_eq!(watch.changed(NOW), Ok(None), "the same two names again");
     script.resume();
     let source = defaults(SPEAKERS, HEADSET_MICROPHONE);
-    assert_eq!(watch.changed(DEADLINE), Ok(Some(source)), "then a new source, the sink kept");
+    assert_eq!(told(&mut watch), Ok(Some(source)), "then a new source, the sink kept");
     drop(watch);
     assert!(server.finish(), "and the connection closed");
 }
@@ -237,7 +247,31 @@ fn a_change_before_the_answer_is_asked_for_again() {
     });
     let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
     let headset = defaults(HEADSET, MICROPHONE);
-    assert_eq!(watch.changed(DEADLINE), Ok(Some(headset)), "the names from after the change");
+    assert_eq!(told(&mut watch), Ok(Some(headset)), "the names from after the change");
+    drop(watch);
+    assert!(server.finish(), "and asked no more");
+}
+
+/// The same while the watch is opening: it opens with the older names, and no event comes after to
+/// correct them.
+#[test]
+fn a_change_before_the_first_answer_is_asked_for_again() {
+    let server = FakeServer::start(|client| {
+        client.shake_hands();
+        let (command, tag, _) = client.read();
+        assert_eq!(command, SUBSCRIBE, "subscribed before the first request");
+        client.reply(tag, &[]);
+        let tag = asked(client);
+        change(client);
+        answer(client, tag, SPEAKERS, MICROPHONE);
+        let tag = asked(client);
+        answer(client, tag, HEADSET, MICROPHONE);
+        client.hung_up()
+    });
+    let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
+    assert_eq!(watch.defaults(), &defaults(SPEAKERS, MICROPHONE), "the first answer's names");
+    let headset = defaults(HEADSET, MICROPHONE);
+    assert_eq!(told(&mut watch), Ok(Some(headset)), "then those from after the change");
     drop(watch);
     assert!(server.finish(), "and asked no more");
 }
@@ -269,7 +303,7 @@ fn other_events_and_frames_are_skipped() {
     });
     let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
     let headset = defaults(HEADSET, MICROPHONE);
-    assert_eq!(watch.changed(DEADLINE), Ok(Some(headset)), "the server's own change, past them");
+    assert_eq!(told(&mut watch), Ok(Some(headset)), "the server's own change, past them");
     drop(watch);
     assert_eq!(server.finish(), None, "asked for once, and none of the others brought a request");
 }
@@ -283,13 +317,10 @@ fn the_connections_end_ends_the_watch() {
         answer(client, tag, HEADSET, MICROPHONE);
     });
     let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
-    let started = clock::system().mono().0;
     let headset = defaults(HEADSET, MICROPHONE);
-    assert_eq!(watch.changed(DEADLINE), Ok(Some(headset)), "a change before the end is told");
-    assert_ended(&watch.changed(DEADLINE), "then the end, typed");
-    assert_ended(&watch.changed(DEADLINE), "which stays the answer");
-    let waited = Duration::from_nanos(clock::system().mono().0 - started);
-    assert!(waited < DEADLINE.budget() / 2, "at once, not at the deadline: {waited:?}");
+    assert_eq!(told(&mut watch), Ok(Some(headset)), "a change before the end is told");
+    assert_ended(&told(&mut watch), "then the end, typed");
+    assert_ended(&told(&mut watch), "which stays the answer");
     server.finish();
 
     let server = FakeServer::start(|client| {
@@ -299,7 +330,7 @@ fn the_connections_end_ends_the_watch() {
         client.hung_up()
     });
     let mut watch = DefaultsWatch::open_at(server.socket(), DEADLINE).unwrap();
-    let refused = watch.changed(DEADLINE).unwrap_err();
+    let refused = told(&mut watch).unwrap_err();
     let what = "the audio server's default devices";
     assert!(
         matches!(&refused, AudioServerError::Invalid { what: of, .. } if *of == what),
