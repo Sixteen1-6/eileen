@@ -3,6 +3,8 @@
 //! "Hotkeys and the dictation key"), with what the settings name them by, and the shell's events,
 //! the tray's choices among them.
 
+mod retries;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
@@ -38,6 +40,8 @@ pub const CONSENT_WAIT: Duration = Duration::from_secs(300);
 /// modifiers. GNOME repeats `Activated` while a key is held, by default every 30 ms after a
 /// 500 ms delay (`org.gnome.desktop.peripherals.keyboard`), so a held key stays one press.
 pub const PRESS_GAP: Duration = Duration::from_millis(600);
+
+pub use retries::PORTAL_RETRY_AFTER;
 
 /// How many asks wait for the holder, at most.
 pub(super) const ASKS: usize = 8;

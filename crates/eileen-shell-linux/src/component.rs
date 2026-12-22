@@ -106,7 +106,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     LinuxShell, LinuxShellSettings, MUTE_HOTKEY, MUTE_ITEM, Notifier, NotifierSettings,
-    ShortcutNames, TraySettings,
+    PORTAL_RETRY_AFTER, ShortcutNames, TraySettings,
 };
 
 /// How long the component's end waits for its thread to end, at most. The call under way
@@ -152,6 +152,10 @@ pub struct ShellConfig {
     /// `ctrl+alt+m` by default (`HotkeysConfig`). `None`, as for a mute left unbound, registers
     /// no hotkey.
     pub mute_chord: Option<String>,
+    /// How long the component waits before each later try of the mute hotkey, while no portal
+    /// answers for it (the module's doc): 2, 10, 30 and 120 seconds by default, and after the
+    /// last try the run goes on without the hotkey.
+    pub hotkey_retry_after: Vec<Duration>,
     /// What the desktop's dialog shows beside the mute hotkey: "Mute microphone" by default.
     pub shortcut_names: ShortcutNames,
     /// The tray's icons, and how often its item is registered again with a watcher that refused
@@ -171,6 +175,7 @@ impl Default for ShellConfig {
             notifier: NotifierSettings::default(),
             deadline: DEFAULT_DEADLINE,
             mute_chord: HotkeysConfig::default().mute,
+            hotkey_retry_after: [2, 10, 30, 120].map(Duration::from_secs).to_vec(),
             shortcut_names: ShortcutNames { hotkeys, ..ShortcutNames::default() },
             tray: TraySettings::default(),
             follow_hud: false,
@@ -352,6 +357,7 @@ fn serve(
         arguments: Vec::new(),
         deadline,
         shortcut_names,
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray,
     };
     let shell = LinuxShell::new(bridge.clone(), settings).with_inputs(mute_sink(mutes));

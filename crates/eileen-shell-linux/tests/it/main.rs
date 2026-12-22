@@ -65,6 +65,8 @@ mod notifications;
 #[cfg(test)]
 mod paths;
 #[cfg(test)]
+mod portal_returns;
+#[cfg(test)]
 mod run_admission;
 #[cfg(test)]
 mod run_callers;

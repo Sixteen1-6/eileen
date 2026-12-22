@@ -5,13 +5,14 @@
 //! `pub(super)` for the shell's tests.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::testing::{PrivateBus, nothing_ready, round_trip, serve};
 use eileen_shell_linux::{BoundShortcut, DbusError, Shortcut, ShortcutEvent, ShortcutsSession};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Header;
@@ -46,20 +47,33 @@ pub(super) enum Mode {
     Later,
 }
 
-/// How the fake answers `CreateSession` and `BindShortcuts`, and whether it leaves the bus as a
-/// session closes.
+/// When the fake leaves the bus by itself, as a portal that stops or crashes does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaves {
+    Never,
+    /// As a session closes: it gives up the portal's name before it answers the `Close`, so that
+    /// the caller's next call finds no portal.
+    AtClose,
+    /// In `Register`, unanswered: its connection closes, as in the two below.
+    AtRegister,
+    /// In the `CreateSession` that comes after this many others, unanswered.
+    AtCreate(usize),
+    /// Once it has replied to that `CreateSession` with the request's handle, no `Response` sent.
+    AfterCreate(usize),
+}
+
+/// How the fake answers `CreateSession` and `BindShortcuts`, and when it leaves the bus.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Modes {
     pub(super) create: Mode,
     pub(super) bind: Mode,
-    /// Whether a session's `Close` gives up the portal's name before it is answered, so that the
-    /// caller's next call finds no portal.
-    pub(super) leaves: bool,
+    pub(super) leaves: Leaves,
 }
 
 impl Modes {
     /// Every request granted.
-    pub(super) const GRANT: Self = Self { create: Mode::Grant, bind: Mode::Grant, leaves: false };
+    pub(super) const GRANT: Self =
+        Self { create: Mode::Grant, bind: Mode::Grant, leaves: Leaves::Never };
 }
 
 /// A shortcut as a bind lists it: its ID, description and preferred trigger.
@@ -102,13 +116,25 @@ pub(super) struct FakeShortcuts {
     reports: mpsc::Sender<Report>,
     /// The callers that have made a call, and the sessions that have had a bind.
     seen: Arc<Mutex<(BTreeSet<String>, BTreeSet<String>)>>,
+    /// How many `CreateSession` calls have come.
+    creates: Arc<AtomicUsize>,
+    /// Set, or gone, once `CreateSession` may be answered.
+    open: watch::Receiver<bool>,
 }
 
 impl FakeShortcuts {
     /// A portal that answers as `modes` say, and what it reports.
     pub(super) fn new(modes: Modes) -> (Self, mpsc::Receiver<Report>) {
         let (reports, received) = mpsc::channel(64);
-        (Self { modes, reports, seen: Arc::default() }, received)
+        // Its sender goes at once, so nothing holds an answer.
+        let (_gone, open) = watch::channel(false);
+        (Self { modes, reports, seen: Arc::default(), creates: Arc::default(), open }, received)
+    }
+
+    /// The portal, reporting each `CreateSession` as it comes and answering none until `open` is
+    /// set: a portal still starting.
+    pub(super) fn held_until(self, open: watch::Receiver<bool>) -> Self {
+        Self { open, ..self }
     }
 
     /// The caller of the call `header` carries, and whether it had made no call before.
@@ -137,10 +163,18 @@ impl FakeShortcuts {
         let request = handle("request", &caller, &text(&options, "handle_token").unwrap());
         let session = handle("session", &caller, &text(&options, "session_handle_token").unwrap());
         self.serve_request(conn, &request).await;
-        let leaves = self.modes.leaves;
+        let leaves = self.modes.leaves == Leaves::AtClose;
         let closer = Closer { path: session.clone(), reports: self.reports.clone(), leaves };
         conn.object_server().at(&session, FakeSession(closer)).await?;
         let _ignored = self.reports.send(Report::Created(session.clone())).await;
+        let _open = self.open.clone().wait_for(|&open| open).await.is_ok();
+        let before = self.creates.fetch_add(1, Ordering::Relaxed);
+        if self.modes.leaves == Leaves::AfterCreate(before) {
+            conn.reply(&header, &request).await.unwrap();
+            leave(conn).await;
+        } else if self.modes.leaves == Leaves::AtCreate(before) {
+            leave(conn).await;
+        }
         // A string, as xdg-desktop-portal sends it: the documented erratum.
         let results = HashMap::from([("session_handle", Variant::from(session.to_string()))]);
         answer(conn, &caller, &request, self.modes.create, results).await;
@@ -196,12 +230,23 @@ impl FakeRegistry {
         app_id: &str,
         options: HashMap<String, OwnedVariant>,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
     ) {
         let (_caller, first) = self.0.caller(&header);
         let options = options.into_keys().collect();
         let report = Report::Registered { app_id: app_id.to_owned(), options, first };
         let _ignored = self.0.reports.send(report).await;
+        if self.0.modes.leaves == Leaves::AtRegister {
+            leave(conn).await;
+        }
     }
+}
+
+/// Closes `conn`, the portal's, from one of its calls, which goes unanswered: the bus takes the
+/// portal's name from it and answers the caller `NoReply`, as for a portal that crashes.
+async fn leave(conn: &zbus::Connection) {
+    conn.clone().close().await.unwrap();
+    std::future::pending::<()>().await;
 }
 
 /// A request or session object's report of its `Close`.
@@ -209,7 +254,7 @@ impl FakeRegistry {
 struct Closer {
     path: OwnedObjectPath,
     reports: mpsc::Sender<Report>,
-    /// Whether a session's `Close` gives up the portal's name first ([`Modes::leaves`]).
+    /// Whether a session's `Close` gives up the portal's name first ([`Leaves::AtClose`]).
     leaves: bool,
 }
 

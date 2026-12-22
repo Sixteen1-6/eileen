@@ -259,7 +259,8 @@ use shortcuts::{ASKS, Ask, EDGES, EventSink, Holder, put};
 pub use activity::ACTIVITY_PAUSE;
 pub use mute::{MUTE_HOTKEY, MUTE_ITEM, mute_input};
 pub use shortcuts::{
-    BoundHotkey, CONSENT_WAIT, LinuxShellEvent, PRESS_GAP, SETTLE, ShortcutId, ShortcutNames,
+    BoundHotkey, CONSENT_WAIT, LinuxShellEvent, PORTAL_RETRY_AFTER, PRESS_GAP, SETTLE, ShortcutId,
+    ShortcutNames,
 };
 
 /// How long dropping a `PowerRequest` waits for its holds to end, at most. A desktop that answers
@@ -318,6 +319,11 @@ pub struct LinuxShellSettings {
     /// Eileen by `notifier`'s desktop entry, whose desktop file the portal's host registry asks
     /// for.
     pub shortcut_names: ShortcutNames,
+    /// How long the shortcuts holder waits before each session it opens by itself while the
+    /// portal is gone or leaves its calls unanswered (the module's doc, "Hotkeys and the
+    /// dictation key"): [`PORTAL_RETRY_AFTER`], unless a caller, such as a test, gives others.
+    /// After the last it opens none until a portal comes or a call asks.
+    pub portal_retry_after: Vec<Duration>,
     /// The tray's icons. The tray names Eileen by `notifier`'s desktop entry.
     pub tray: TraySettings,
 }
