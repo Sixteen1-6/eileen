@@ -1,15 +1,16 @@
 //! The `RealtimeKit` client against a fake rtkit on the private bus. Like rtkit, the fake refuses
 //! `MakeThreadRealtime` past its maximum priority, or unless the caller's hard `RLIMIT_RTTIME` is
-//! at most its `RTTimeUSecMax`, which it reads in the test's own process. It keeps rtkit 0.14's
-//! record of each thread: the real-time priority it last granted, which `MakeThreadHighPriority`
-//! leaves, forgotten at the start of a later call once the thread is neither real-time nor at a
-//! negative nice level, and made real-time again by [`FakeRtkit::resume`], as 0.14 does after a
-//! suspend. And like rtkit, whose one thread serves every call in turn and waits for polkit inside
-//! a call, the fake serves its methods in order: a call it holds keeps every later one waiting.
-//! zbus answers `Properties.GetAll` for it, which rtkit 0.13 does not, so the fake counts the
-//! reads that come that way. Its grants are `SCHED_RR`, rtkit's default, or `SCHED_FIFO` in its
-//! FIFO mode ([`FakeRtkit::fifo`]), as rtkit-daemon grants when started with
-//! `--scheduling-policy=FIFO`, which none of rtkit's properties reports.
+//! at most its `RTTimeUSecMax`, which it reads in the test's own process, and fails either call for
+//! a thread that is not one of that process's now. It keeps rtkit 0.14's record of each thread: the
+//! real-time priority it last granted, which `MakeThreadHighPriority` leaves, forgotten at the
+//! start of a later call once the thread is neither real-time nor at a negative nice level, and
+//! made real-time again by [`FakeRtkit::resume`], as 0.14 does after a suspend. And like rtkit,
+//! whose one thread serves every call in turn and waits for polkit inside a call, the fake serves
+//! its methods in order: a call it holds keeps every later one waiting. zbus answers
+//! `Properties.GetAll` for it, which rtkit 0.13 does not, so the fake counts the reads that come
+//! that way. Its grants are `SCHED_RR`, rtkit's default, or `SCHED_FIFO` in its FIFO mode
+//! ([`FakeRtkit::fifo`]), as rtkit-daemon grants when started with `--scheduling-policy=FIFO`,
+//! which none of rtkit's properties reports.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
@@ -248,6 +249,16 @@ fn refused() -> zbus::fdo::Error {
     zbus::fdo::Error::AccessDenied("Operation not permitted".to_owned())
 }
 
+/// Whether `thread` is one of the caller's, this process's, now: rtkit's `lookup_client` reads its
+/// start time in `/proc/<pid>/task`, takes 0 for the main thread, and fails with
+/// `org.freedesktop.DBus.Error.Failed` when the thread is not there.
+fn looked_up(thread: u64) -> zbus::fdo::Result<()> {
+    if thread == 0 || std::fs::exists(format!("/proc/self/task/{thread}")).unwrap() {
+        return Ok(());
+    }
+    Err(zbus::fdo::Error::Failed("No such file or directory".to_owned()))
+}
+
 /// Served in order (`spawn = false`): each call ends before the next begins, as in rtkit.
 #[zbus::interface(name = "org.freedesktop.RealtimeKit1", spawn = false)]
 impl FakeRtkit {
@@ -255,6 +266,7 @@ impl FakeRtkit {
     async fn make_thread_realtime(&self, thread: u64, priority: u32) -> zbus::fdo::Result<()> {
         self.collect();
         let _ignored = self.calls.send(Call::Realtime(thread, priority)).await;
+        looked_up(thread)?;
         if let Some(Gate::Realtime(gate)) = &self.gate {
             gate.notified().await;
         }
@@ -282,6 +294,7 @@ impl FakeRtkit {
     ) -> zbus::fdo::Result<()> {
         self.collect();
         let _ignored = self.calls.send(Call::HighPriority(thread, nice_level)).await;
+        looked_up(thread)?;
         if let Some(Gate::HighPriority(gate)) = &self.gate {
             gate.notified().await;
         }
