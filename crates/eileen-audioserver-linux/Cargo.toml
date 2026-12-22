@@ -31,6 +31,8 @@ tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 proptest.workspace = true
+# Paused time, for the bound on the answer a defaults watch waits for (src/defaults.rs).
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
