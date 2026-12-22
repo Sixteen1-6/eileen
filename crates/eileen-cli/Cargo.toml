@@ -22,6 +22,9 @@ doc = false
 clap.workspace = true
 eileen-audio.workspace = true
 eileen-config.workspace = true
+eileen-contracts.workspace = true
+eileen-core.workspace = true
+eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
@@ -29,14 +32,34 @@ eileen-record.workspace = true
 eileen-replay.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
+eileen-skills.workspace = true
+eileen-supervisor.workspace = true
+eileen-trace.workspace = true
+# Checks that each line of a stub's script is one, at the start of a run.
+serde_json.workspace = true
 thiserror.workspace = true
+# The speech connections' byte halves and the deadline of each wait for one.
+tokio.workspace = true
+tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
+eileen-stdx.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eileen-shell-mac.workspace = true
+eileen-stdx.workspace = true
 
 [dev-dependencies]
-eileen-supervisor.workspace = true
-tokio.workspace = true
+eileen-rt.workspace = true
+eileen-stdx.workspace = true
+eileen-trace = { workspace = true, features = ["testing"] }
+# The speech transport's deadlines run on a paused clock in its unit tests.
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# rustix's process feature gives kill, which stops a run as Ctrl+C does.
+rustix = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

@@ -1,22 +1,31 @@
 //! The shell component as `eileen run` starts it: `component` on a bridge to the private bus,
 //! driven through a `ComponentCtx` of the test's own (effects it sends, a shutdown it triggers,
-//! an input sink that counts), against a notification server that answers each toast by its
-//! title. A toast is shown, refused, or held past its deadline; while one is held, a full queue
-//! drops toasts without holding the component; without a session bus the component takes every
-//! toast and runs until shutdown; and at shutdown, or once the source
-//! closes, it ends with `Ok`, its bridge's connection leaving the bus. The component runs on the
-//! test's thread, inside the fakes' runtime or one of the test's own, in real time, since its own
-//! thread and the bridge's wait in real time.
+//! an input sink that keeps what it takes and can refuse), against a notification server that
+//! answers each toast by its title, and the `GlobalShortcuts` portal fake and the tray watcher
+//! fake of `shortcuts` and `tray`. A toast is shown, refused, or held past its deadline; while
+//! one is held, a full queue drops toasts without holding the component; without a session bus
+//! the component takes every toast and runs until shutdown; at start it binds the mute hotkey
+//! and shows the tray, each without the other's service, and each one's mute reaches the core
+//! once, after a refusal too, while one never taken is offered on a timer until shutdown; with
+//! `follow_hud` alone it claims the HUD's snapshots, and the tray shows their mute, the first
+//! snapshot's from the start and the latest alone after a held toast, while a snapshot that
+//! leaves the mute as it was draws nothing and costs no toast; and at shutdown, or once the
+//! source closes, it ends with `Ok`, its bridge's connection leaving the bus. The component runs
+//! inside the fakes' runtime or one of the test's own, on the test's thread or, while the test
+//! plays the desktop, on a thread of its own, in real time, since its own thread and the
+//! bridge's wait in real time. Its context's parts, the mute and the tray's reads are `pub(super)`
+//! for the modules that run a component of their own or read the tray, as `core_mute` does.
 
 use std::collections::HashMap;
 use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast};
+use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
+use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
@@ -24,20 +33,29 @@ use eileen_contracts::ports::{
 use eileen_dbus_linux::testing::{PrivateBus, SilentBus};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, METHOD_TIMEOUT, Names, owner_changes};
 use eileen_platform::Deadline;
-use eileen_shell_linux::{COMPONENT_STOP_WAIT, NotifierSettings, ShellConfig, component};
+use eileen_shell_linux::{
+    COMPONENT_STOP_WAIT, NotifierSettings, ShellConfig, TraySettings, component,
+};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use zbus::message::Header;
-use zbus::{OwnedVariant, Variant};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::keep_awake::left;
 use crate::notifications::{NAME, PATH};
 use crate::shell_host::Fakes;
+use crate::shell_shortcuts::bind_of;
+use crate::shortcuts::{FakeShortcuts, Mode, Modes, Report, listed, press, respond};
+use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
 /// The title the fake refuses.
 const REFUSED: &str = "Refused";
 /// The title the fake never answers.
 const SILENT: &str = "Silent";
+/// The title the fake answers once the test lets it.
+const HELD: &str = "Held";
+/// The tray's tooltip while the core's snapshots say muted.
+pub(super) const MUTED: &str = "Microphone off";
 /// A title the fake shows, and every toast's body.
 const SHOWN: &str = "Build finished";
 const BODY: &str = "All 12 tests passed";
@@ -49,6 +67,9 @@ const ICON: &str = "eileen-tray";
 const BOUND: Deadline = Deadline::after(Duration::from_secs(1));
 /// A deadline no toast reaches within a test: nextest ends the test first.
 const NEVER: Deadline = Deadline::after(Duration::from_secs(600));
+
+/// The item's `ToolTip` as a host reads it, `(sa(iiay)ss)`: its icon, pixmaps, title and text.
+type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
 /// One `Notify` as the fake received it.
 #[derive(Debug, Clone)]
@@ -65,16 +86,20 @@ struct Asked {
 }
 
 /// A notification server that reports each `Notify` as it comes and answers it by the toast's
-/// title: [`REFUSED`] with an error, [`SILENT`] never, any other with an id. Every method takes
-/// `&self`, so a call that never ends holds no other back.
+/// title: [`REFUSED`] with an error, [`SILENT`] never, [`HELD`] once the test lets it, any other
+/// with an id. Every method takes `&self`, so a call that never ends holds no other back.
 struct Desktop {
     asked: mpsc::Sender<Asked>,
+    /// True, or dropped, once the test lets [`HELD`] be answered.
+    released: watch::Receiver<bool>,
 }
 
 impl Desktop {
-    fn new() -> (Self, mpsc::Receiver<Asked>) {
+    /// A server, what it is asked, and the switch that lets it answer [`HELD`].
+    fn new() -> (Self, mpsc::Receiver<Asked>, watch::Sender<bool>) {
         let (asked, reports) = mpsc::channel(8);
-        (Self { asked }, reports)
+        let (release, released) = watch::channel(false);
+        (Self { asked, released }, reports, release)
     }
 }
 
@@ -119,13 +144,17 @@ impl Desktop {
         match answer.as_str() {
             REFUSED => Err(zbus::fdo::Error::Failed("not now".to_owned())),
             SILENT => pending().await,
+            HELD => {
+                let _released = self.released.clone().wait_for(|&released| released).await.is_ok();
+                Ok(1)
+            }
             _ => Ok(1),
         }
     }
 }
 
 /// The effects the test sends, as the runtime's queue hands them over.
-struct Effects(mpsc::Receiver<Envelope<Effect>>);
+pub(super) struct Effects(pub(super) mpsc::Receiver<Envelope<Effect>>);
 
 impl EffectSource for Effects {
     fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
@@ -134,7 +163,7 @@ impl EffectSource for Effects {
 }
 
 /// The run's shutdown, once the test sets it.
-struct Shutdown(watch::Receiver<bool>);
+pub(super) struct Shutdown(pub(super) watch::Receiver<bool>);
 
 impl ShutdownSignal for Shutdown {
     fn wait(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
@@ -148,19 +177,47 @@ impl ShutdownSignal for Shutdown {
     }
 }
 
-/// Counts what the component sends the core, which should be nothing.
-#[derive(Clone, Default)]
-struct Inputs(Arc<AtomicUsize>);
+/// The core's input queue as the component sees it: it keeps when each input was offered,
+/// refuses the first `refusals` with `Backpressure`, and passes on what it takes.
+#[derive(Clone)]
+pub(super) struct Inputs {
+    offered: Arc<watch::Sender<Vec<Instant>>>,
+    refusals: usize,
+    taken: mpsc::Sender<Input>,
+}
 
 impl Inputs {
-    fn count(&self) -> usize {
-        self.0.load(Ordering::SeqCst)
+    /// A queue that refuses the first `refusals` inputs, and what it takes.
+    pub(super) fn refusing(refusals: usize) -> (Self, mpsc::Receiver<Input>) {
+        let (taken, received) = mpsc::channel(16);
+        let offered = Arc::new(watch::Sender::new(Vec::new()));
+        (Self { offered, refusals, taken }, received)
+    }
+
+    /// How many inputs the component has offered, taken or not.
+    pub(super) fn count(&self) -> usize {
+        self.offered.borrow().len()
+    }
+
+    /// When each of the first `offers` inputs was offered, once that many have been.
+    pub(super) async fn offered(&self, offers: usize) -> Vec<Instant> {
+        let mut offered = self.offered.subscribe();
+        let times = offered.wait_for(|times| times.len() >= offers).await.unwrap();
+        times[..offers].to_vec()
     }
 }
 
 impl InputSink for Inputs {
-    fn send(&self, _input: Envelope<Input>) -> Result<(), Backpressure> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+    fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
+        let mut before = 0;
+        self.offered.send_modify(|times| {
+            before = times.len();
+            times.push(Instant::now());
+        });
+        if before < self.refusals {
+            return Err(Backpressure { capacity: 1 });
+        }
+        let _ignored = self.taken.try_send(input.body);
         Ok(())
     }
 }
@@ -173,16 +230,21 @@ struct Started {
     inputs: Inputs,
 }
 
-/// The component of `config`, started. The test's copy of the config, and so of its bridge, is
-/// dropped first: the component holds the bridge's last handle.
+/// The component of `config`, started, with a queue that takes every input.
 fn start(config: ShellConfig) -> Started {
-    let shell = component(&config);
+    start_with(config, Inputs::refusing(0).0)
+}
+
+/// The component of `config`, started, sending to `inputs`. The test's copy of the config, and
+/// so of its bridge, is dropped first: the component holds the bridge's last handle.
+fn start_with(config: ShellConfig, inputs: Inputs) -> Started {
+    let (shell, follows) = (component(&config), config.follow_hud);
     drop(config);
     assert_eq!(shell.name(), "shell", "named as Windows' shell component is");
-    assert_eq!(shell.accepts(), [EffectFamily::Notify], "toasts, and nothing else");
+    let claims = &[EffectFamily::Notify, EffectFamily::Hud][..=usize::from(follows)];
+    assert_eq!(shell.accepts(), claims, "toasts, and the HUD's snapshots as the config says");
     let (effects, source) = mpsc::channel(1);
     let (shutdown, signal) = watch::channel(false);
-    let inputs = Inputs::default();
     let ctx = ComponentCtx {
         inputs: Box::new(inputs.clone()),
         effects: Box::new(Effects(source)),
@@ -193,16 +255,60 @@ fn start(config: ShellConfig) -> Started {
     Started { run: shell.start(ctx), effects, shutdown, inputs }
 }
 
+/// A component running on a thread of the test's own, inside a runtime of that thread's, so that
+/// the test's thread can play the desktop meanwhile with the rig's blocking calls.
+struct Running {
+    run: JoinHandle<Result<(), ComponentError>>,
+    effects: mpsc::Sender<Envelope<Effect>>,
+    shutdown: watch::Sender<bool>,
+    inputs: Inputs,
+    /// What the core's queue took.
+    taken: mpsc::Receiver<Input>,
+}
+
+impl Running {
+    /// The component of `config`, running, its queue refusing the first `refusals` inputs.
+    fn start(config: ShellConfig, refusals: usize) -> Self {
+        let (inputs, taken) = Inputs::refusing(refusals);
+        let Started { run, effects, shutdown, inputs } = start_with(config, inputs);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let run = eileen_stdx::thread::spawn_named("component-run", move || runtime.block_on(run));
+        Self { run: run.unwrap(), effects, shutdown, inputs, taken }
+    }
+
+    /// Shows a toast through the component and waits until `asked` has it, which answers its
+    /// title.
+    fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
+        self.effects.blocking_send(notify(SHOWN)).unwrap();
+        asked.blocking_recv().unwrap().summary
+    }
+
+    /// Shuts the component down, and answers how it ended, how many inputs it offered and every
+    /// input the queue took.
+    fn end(self) -> (Result<(), ComponentError>, usize, Vec<Input>) {
+        let Self { run, effects: _effects, shutdown, inputs, mut taken } = self;
+        shutdown.send(true).unwrap();
+        let outcome = run.join().unwrap();
+        (outcome, inputs.count(), std::iter::from_fn(|| taken.try_recv().ok()).collect())
+    }
+}
+
 /// A config on a bridge to `bus`, with `deadline`.
 fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
     let notifier =
         NotifierSettings { desktop_entry: DESKTOP_ENTRY.to_owned(), app_icon: ICON.to_owned() };
-    ShellConfig { bridge: Some(Bridge::on_private_bus(bus).unwrap()), notifier, deadline }
+    let bridge = Some(Bridge::on_private_bus(bus).unwrap());
+    ShellConfig { bridge, notifier, deadline, ..ShellConfig::default() }
+}
+
+/// The one input the mute hotkey and the tray's mute item ask for.
+pub(super) fn muted() -> Input {
+    Input::User(UserInput::SetMute(true))
 }
 
 /// A notification server on `bus`, served by `fakes`, and what it is asked.
 fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
-    let (desktop, asked) = Desktop::new();
+    let (desktop, asked, _release) = Desktop::new();
     fakes.serve(bus, NAME, PATH, desktop);
     asked
 }
@@ -210,13 +316,54 @@ fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
 /// The effect of a toast titled `title`, as the core sends it.
 fn notify(title: &str) -> Envelope<Effect> {
     let toast = Toast { title: title.to_owned(), body: BODY.to_owned(), job: None };
-    Envelope {
-        seq: 0,
-        at: WallTime(0),
-        mono: MonoTime(0),
-        ctx: TraceCtx::default(),
-        body: Effect::Notify(toast),
-    }
+    effect(Effect::Notify(toast))
+}
+
+/// The core's snapshot with the microphone `mic` and nothing else to show.
+fn hud(mic: MicState) -> Envelope<Effect> {
+    let layout = HudLayout {
+        corner: Corner::default(),
+        scale_pct: 100,
+        opacity_pct: 100,
+        show_transcript: true,
+        high_contrast: false,
+    };
+    let state = HudState {
+        v: 1,
+        layout,
+        mic,
+        conversation: None,
+        heard: None,
+        speaking: None,
+        jobs: Vec::new(),
+        approvals: Vec::new(),
+        intent: None,
+        input_lock: None,
+        lease: None,
+        watch: None,
+        panel: None,
+        suggestions: Vec::new(),
+        first_run: None,
+        indicators: Indicators::default(),
+    };
+    effect(Effect::Hud(Box::new(state)))
+}
+
+/// `body` as the core sends an effect, for the driver to have stamped.
+fn effect(body: Effect) -> Envelope<Effect> {
+    Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body }
+}
+
+/// A config on a bridge to `bus`, with `deadline`, whose component follows the HUD's snapshots.
+pub(super) fn following(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
+    ShellConfig { follow_hud: true, ..config_on(bus, deadline) }
+}
+
+/// The icon and the tooltip's text the tray item `item` shows, as a host reads them.
+pub(super) fn shown(rig: &Rig, item: &str) -> (String, String) {
+    let icon = String::try_from(rig.property(item, ITEM_PATH, ITEM, "IconName")).unwrap();
+    let tooltip = rig.property(item, ITEM_PATH, ITEM, "ToolTip");
+    (icon, ToolTip::try_from(tooltip).unwrap().3)
 }
 
 /// How many threads the process has now.
@@ -427,4 +574,227 @@ fn a_full_queue_drops_toasts_and_shutdown_still_ends_the_component() {
     );
     assert_eq!(inputs.count(), 0, "dropped toasts tell the core nothing");
     drop(effects);
+}
+
+#[test]
+fn the_start_binds_the_mute_hotkey_and_each_press_mutes_once_without_a_tray() {
+    let bus = PrivateBus::start();
+    let mut fakes = Fakes::new();
+    let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
+    let portal = fakes.shortcuts(&bus, fake);
+    let mut asked = desktop_on(&bus, &mut fakes);
+    let mut running = Running::start(config_on(&bus, DEFAULT_DEADLINE), 0);
+    let bind = bind_of(&mut reports, 1);
+    let mute = listed(&[("hotkey-1", Some("Mute microphone"), Some("CTRL+ALT+m"))]);
+    assert_eq!(bind.shortcuts, mute, "the configuration's default chord, as the mute hotkey");
+    let send = |member: &str| {
+        fakes.runtime.block_on(press(&portal, &bind.caller, member, &bind.session, "hotkey-1"));
+    };
+    send("Activated");
+    assert_eq!(running.taken.blocking_recv(), Some(muted()), "the press, as a mute");
+    send("Deactivated");
+    send("Activated");
+    assert_eq!(running.taken.blocking_recv(), Some(muted()), "the next press, as a mute");
+    assert_eq!(running.toast(&mut asked), SHOWN, "toasts still show, with no tray");
+    let (outcome, offered, more) = running.end();
+    assert_eq!(outcome, Ok(()), "a desktop without a tray watcher fails nothing");
+    assert_eq!((offered, more), (2, vec![]), "one mute for each press, and nothing else");
+}
+
+#[test]
+fn the_start_shows_the_tray_whose_mute_item_mutes_once_without_a_portal() {
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
+    let mut running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), 0);
+    let Registration { service: item, icon, .. } = rig.registered(&mut registrations);
+    let on = TraySettings::default().icon;
+    assert_eq!(icon, Some(on), "the microphone on, as the core starts");
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    assert_eq!(root.labels(), ["Mute microphone"], "one item, the mute");
+    let mute = &root.children[0];
+    assert_eq!(mute.check, None, "with no check mark, which no effect could keep true");
+    // The root's events, a host's `opened` among them, choose nothing.
+    rig.menu_event(&item, 0, "opened").unwrap();
+    rig.menu_event(&item, mute.id, "clicked").unwrap();
+    assert_eq!(running.taken.blocking_recv(), Some(muted()), "the choice, as a mute");
+    assert_eq!(running.toast(&mut asked), SHOWN, "toasts still show, with no portal");
+    let (outcome, offered, more) = running.end();
+    assert_eq!(outcome, Ok(()), "a desktop without the shortcuts portal fails nothing");
+    assert_eq!((offered, more), (1, vec![]), "one mute for the one choice, and nothing else");
+}
+
+#[test]
+fn a_mute_the_core_refuses_is_offered_again_until_it_is_taken() {
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
+    let mut running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), 1);
+    let Registration { service: item, .. } = rig.registered(&mut registrations);
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    assert_eq!(root.children.len(), 1, "the mute item alone");
+    rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
+    assert_eq!(running.taken.blocking_recv(), Some(muted()), "the mute, once the queue had room");
+    assert_eq!(running.toast(&mut asked), SHOWN, "the component went on meanwhile");
+    let (outcome, offered, more) = running.end();
+    assert_eq!(outcome, Ok(()), "a full queue fails nothing");
+    assert_eq!((offered, more), (2, vec![]), "refused once, then taken, and nothing else");
+}
+
+/// A queue that never takes the mute: the component offers it again only after each
+/// [`RETRY`]'s wait, goes on with its toasts meanwhile, and still ends at once at shutdown. A
+/// loop that offered again without a wait would never yield, so the toast and the shutdown would
+/// never be seen, and nextest would end the test.
+#[test]
+fn a_mute_the_core_always_refuses_is_offered_every_20_ms_until_shutdown() {
+    /// The component's wait between two offers.
+    const RETRY: Duration = Duration::from_millis(20);
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
+    let running = Running::start(config_on(&rig.bus, DEFAULT_DEADLINE), usize::MAX);
+    let Registration { service: item, .. } = rig.registered(&mut registrations);
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    rig.menu_event(&item, root.children[0].id, "clicked").unwrap();
+    let offers = fakes.runtime.block_on(running.inputs.offered(3));
+    for pair in offers.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap >= RETRY, "each offer waited for the retry's timer: {gap:?}");
+    }
+    assert_eq!(running.toast(&mut asked), SHOWN, "the component went on while it retried");
+    let shut_down = Instant::now();
+    let (outcome, offered, taken) = running.end();
+    let ending = shut_down.elapsed();
+    assert_eq!(outcome, Ok(()), "a queue that stays full fails nothing");
+    assert!(ending < COMPONENT_STOP_WAIT, "shutdown ended the retries at once: {ending:?}");
+    assert!(offered >= 3, "offered again and again: {offered}");
+    assert_eq!(taken, vec![], "and never taken");
+}
+
+#[test]
+fn by_default_the_component_claims_toasts_alone() {
+    let config = ShellConfig::default();
+    assert!(!config.follow_hud, "the HUD's snapshots are left to a HUD unless a root asks");
+    assert_eq!(component(&config).accepts(), [EffectFamily::Notify], "toasts alone");
+    let following = ShellConfig { follow_hud: true, ..config };
+    let claims = [EffectFamily::Notify, EffectFamily::Hud];
+    assert_eq!(component(&following).accepts(), claims, "toasts, and the HUD's snapshots");
+}
+
+/// Each snapshot's mute shows on the tray, and one that leaves it as it was, as a new `Hearing`
+/// level does, draws nothing: the thread takes its jobs in order and reads the mute before each,
+/// so once the toast sent after those snapshots is shown, any redraw they caused has happened.
+#[test]
+fn the_tray_shows_each_snapshots_mute_and_a_new_level_draws_nothing() {
+    let mut rig = Rig::new();
+    // The test's streams drop inside the runtime's context, a panicking test's included.
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let mut asked = desktop_on(&rig.bus, &mut fakes);
+    let running = Running::start(following(&rig.bus, DEFAULT_DEADLINE), 0);
+    let Registration { service: item, icon, .. } = rig.registered(&mut registrations);
+    let TraySettings { icon: on, muted_icon, .. } = TraySettings::default();
+    assert_eq!(icon, Some(on.clone()), "the microphone on, before any snapshot");
+    let mut icons = rig.signals(&item, ITEM_PATH, ITEM, "NewIcon");
+    let mut tooltips = rig.signals(&item, ITEM_PATH, ITEM, "NewToolTip");
+    let send = |mic| running.effects.blocking_send(hud(mic)).unwrap();
+    send(MicState::Muted);
+    rig.runtime.block_on(async { (icons.next().await, tooltips.next().await) });
+    assert_eq!(shown(&rig, &item), (muted_icon, MUTED.to_owned()), "muted, as the snapshot says");
+    let (_revision, root) = rig.layout(&item, 0, -1);
+    assert_eq!(root.labels(), ["Mute microphone"], "the mute item alone, as at start");
+    send(MicState::Listening);
+    rig.runtime.block_on(async { (icons.next().await, tooltips.next().await) });
+    assert_eq!(shown(&rig, &item), (on, String::new()), "the microphone on again");
+    for level_pct in [10, 40, 70] {
+        send(MicState::Hearing { level_pct });
+    }
+    assert_eq!(running.toast(&mut asked), SHOWN, "the toast after the levels");
+    assert!(rig.nothing_more(&mut icons, &item), "a new level is no new icon");
+    assert!(rig.nothing_more(&mut tooltips, &item), "nor a new tooltip");
+    let (outcome, offered, taken) = running.end();
+    assert_eq!(outcome, Ok(()), "following the HUD fails nothing");
+    assert_eq!((offered, taken), (0, vec![]), "a snapshot asks the core for nothing");
+}
+
+/// The thread waits in the hotkey's call, which comes before the tray, until the test has the
+/// portal make its session; meanwhile the component takes the core's first snapshot, muted, as
+/// a core restarted muted sends it, so the first icon a host reads is the muted one.
+#[test]
+fn a_first_snapshot_that_is_muted_shows_the_tray_muted_from_the_start() {
+    let mut rig = Rig::new();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let (fake, mut reports) = FakeShortcuts::new(Modes { create: Mode::Later, ..Modes::GRANT });
+    let portal = fakes.shortcuts(&rig.bus, fake);
+    let running = Running::start(following(&rig.bus, NEVER), 0);
+    let session = loop {
+        if let Some(Report::Created(session)) = reports.blocking_recv() {
+            break session;
+        }
+    };
+    // The effects channel holds one, so the third send waits until the component has taken the
+    // second, after it handled the first.
+    for _ in 0..3 {
+        running.effects.blocking_send(hud(MicState::Muted)).unwrap();
+    }
+    fakes.runtime.block_on(grant(&portal, &session));
+    let Registration { service: item, icon, .. } = rig.registered(&mut registrations);
+    let TraySettings { muted_icon, .. } = TraySettings::default();
+    assert_eq!(icon, Some(muted_icon.clone()), "the tray's first draw is muted");
+    assert_eq!(shown(&rig, &item), (muted_icon, MUTED.to_owned()), "with its tooltip");
+    let (outcome, offered, taken) = running.end();
+    assert_eq!(outcome, Ok(()), "a muted start fails nothing");
+    assert_eq!((offered, taken), (0, vec![]), "and asks the core for nothing");
+}
+
+/// While a toast holds the thread, the component takes 40 snapshots that leave the mute as it
+/// was, more than the queue of 16 holds, then three that change it, then a toast. None of the
+/// 40 takes room, so the toast is shown once the hold ends, and the tray draws only the latest
+/// mute: one new icon, the microphone on between never drawn.
+#[test]
+fn a_held_thread_shows_only_the_latest_mute_and_unchanged_snapshots_cost_no_toast() {
+    let mut rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let (desktop, mut asked, release) = Desktop::new();
+    fakes.serve(&rig.bus, NAME, PATH, desktop);
+    let running = Running::start(following(&rig.bus, DEFAULT_DEADLINE), 0);
+    let Registration { service: item, .. } = rig.registered(&mut registrations);
+    let mut icons = rig.signals(&item, ITEM_PATH, ITEM, "NewIcon");
+    let send = |effect| running.effects.blocking_send(effect).unwrap();
+    send(notify(HELD));
+    assert_eq!(asked.blocking_recv().unwrap().summary, HELD, "the thread is held from here");
+    let levels = (0..40).map(|level_pct| MicState::Hearing { level_pct });
+    let mics = levels.chain([MicState::Muted, MicState::Listening, MicState::Muted]);
+    mics.for_each(|mic| send(hud(mic)));
+    send(notify(SHOWN));
+    // Two more that change nothing: once the second is sent, all before it have been handled.
+    (0..2).for_each(|_| send(hud(MicState::Muted)));
+    release.send(true).unwrap();
+    assert_eq!(asked.blocking_recv().unwrap().summary, SHOWN, "the toast had its room");
+    rig.runtime.block_on(icons.next()).unwrap();
+    let TraySettings { muted_icon, .. } = TraySettings::default();
+    assert_eq!(shown(&rig, &item), (muted_icon, MUTED.to_owned()), "the latest, muted");
+    assert!(rig.nothing_more(&mut icons, &item), "drawn once: the change between never was");
+    let (outcome, offered, taken) = running.end();
+    assert_eq!(outcome, Ok(()), "a held thread fails nothing");
+    assert_eq!((offered, taken), (0, vec![]), "and the snapshots ask the core for nothing");
+}
+
+/// Grants the `CreateSession` that made `session`, from the portal's connection: the fake names
+/// the request and the session from the caller's unique name, `:1.42` as `1_42`, and one token.
+async fn grant(portal: &zbus::Connection, session: &OwnedObjectPath) {
+    let path = session.as_str();
+    let request = OwnedObjectPath::try_from(path.replacen("/session/", "/request/", 1)).unwrap();
+    let caller = format!(":{}", path.rsplit('/').nth(1).unwrap().replace('_', "."));
+    let results = HashMap::from([("session_handle", Variant::from(path))]);
+    respond(portal, &caller, &request, 0, results).await;
 }

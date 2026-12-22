@@ -4,28 +4,39 @@
 //! only for the turn in flight and from the instance it was sent to. A reply Eileen cannot say
 //! aloud, because of a call, mute, a speech outage or the speech process making no clause
 //! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
-//! speaks it goes on there from what the user had not heard.
+//! speaks it goes on there from what the user had not heard. A primary process that exits is
+//! started again after a backoff step, or at once for the next turn (`life`).
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
 //! turn carries forward an unanswered request, it takes the weaker authority of the two, so an
 //! `eileen say` request never rides on a later spoken turn's authority (section 2.12). Words
 //! heard on a call go to the brain once and are never carried forward (section 2.8).
+//!
+//! A turn the addressee gate was unsure of is marked `[addressee: unsure]`, and the brain may
+//! answer it `---ignore---`: `unsure` keeps its reply and its words back until that is clear.
 
 use eileen_contracts::bus::{CancelSource, SpeakCause};
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::ids::{JobId, SpeakId, TurnId};
+use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
 use crate::clauses::Cutter;
 use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
-use crate::{Core, Cx, turn_ctx};
+use crate::{Core, Cx, TimerKind, turn_ctx};
+
+mod life;
+mod unsure;
+
+use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn fails before she said anything.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
+/// The least time between two changes a streaming reply makes to the HUD's panel, ns.
+const PANEL_EVERY_NS: u64 = 100_000_000;
 
 /// The brain as the core sees it.
 #[derive(Debug, Default)]
@@ -33,6 +44,8 @@ pub(crate) struct Brain {
     /// The primary instance, from its `Ready`.
     instance: Option<u32>,
     live: Option<Live>,
+    /// Whether the primary process runs, and its restarts.
+    life: life::Life,
 }
 
 /// The core keeps no words from a call, even for a job override or a replacement turn. A call
@@ -54,6 +67,11 @@ pub(crate) struct Live {
     /// Who a cancel or reroute the turn asks for is recorded as; `None` refuses it.
     by: Option<CancelSource>,
     transcript: Transcript,
+    /// The part of the transcript that is for Eileen if the turn is, which may then reach the bus
+    /// and a job's row: not the unsure words merged into it. `None` for a call.
+    known: Option<String>,
+    /// Whether the turn was for Eileen.
+    addressee: Addressee,
     /// The depth the user's words set, an L1 override such as "think hard about this".
     depth: Option<Depth>,
     /// The job just announced when the user spoke, even if the brain answers later.
@@ -65,12 +83,22 @@ pub(crate) struct Live {
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
+    /// The reply's screen part is on the HUD's panel.
+    on_panel: bool,
+    /// When the reply last changed the panel.
+    panel_at: Option<MonoTime>,
+    /// The HUD's count of deep answers when the turn started: one shown since keeps the panel.
+    answers_at_start: u64,
 }
 
 impl Brain {
-    /// The turn in flight and the authority the core sent it with.
+    /// The turn in flight and the authority the core sent it with; none once the brain said the
+    /// turn was not for Eileen, so it can start or change nothing after that.
     pub(crate) fn live_turn(&self) -> Option<(TurnId, TurnAuthority)> {
-        self.live.as_ref().map(|live| (live.turn, live.authority))
+        self.live
+            .as_ref()
+            .filter(|live| live.addressee != Addressee::NotEileen)
+            .map(|live| (live.turn, live.authority))
     }
 
     /// Who a cancel asked for by the turn in flight is recorded as, from its source; `None` when
@@ -86,12 +114,9 @@ impl Brain {
         })
     }
 
-    /// The user's words the turn in flight holds, for an override it passes on.
+    /// The user's words the turn in flight may pass on with an override: those for Eileen.
     pub(crate) fn live_words(&self) -> Option<&str> {
-        match &self.live.as_ref()?.transcript {
-            Transcript::Words(words) => Some(words),
-            Transcript::DuringCall { .. } => None,
-        }
+        self.live.as_ref()?.known.as_deref()
     }
 
     /// The depth the user's words set for the turn in flight (its L1 override), which a
@@ -111,7 +136,7 @@ impl Core {
     /// call, even if the call has ended.
     pub(crate) fn brain_during_call(&self) -> bool {
         let waiting = match &self.after_stop {
-            Some(AfterStop::Brain(live)) => Some(live),
+            Some(AfterStop::Brain(live)) => Some(live.as_ref()),
             _ => None,
         };
         self.brain
@@ -122,22 +147,41 @@ impl Core {
     }
 
     /// Sends `turn` to the primary brain, with the depth the user's words set, if any. A turn
-    /// still in flight is interrupted, and when it had not answered yet and kept its transcript
-    /// the new turn holds both utterances, with the weaker authority, either one's depth, the
-    /// job the first utterance referred to, and the newer one's cancel source if both had one.
+    /// still in flight is interrupted, and when it had not answered or acted yet and kept its
+    /// transcript the new turn holds both utterances, with the weaker authority, either one's
+    /// depth, the job the first utterance referred to, and the newer one's cancel source if both
+    /// had one. A turn that acted is not sent again, since its request could start its job twice.
+    /// It is marked unsure only when every utterance in it was, since an ignored reply would
+    /// drop the request that was surely for Eileen; unsure words that join one stay off the bus.
     pub(crate) fn send_brain_turn(
         &mut self,
         cx: &mut Cx<'_>,
         routed: Routed<'_>,
         depth: Option<Depth>,
     ) {
-        let Routed { turn, text, authority, during_call, by } = routed;
-        let unanswered = self.interrupt_reply(cx).filter(|old| old.speak.is_none() && !old.on_hud);
+        let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
+        let unanswered = self
+            .interrupt_reply(cx)
+            .filter(|old| old.speak.is_none() && !old.on_hud && !old.on_panel)
+            .filter(|old| match old.addressee {
+                Addressee::Unsure { .. } => true,
+                Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
+                Addressee::NotEileen => false,
+            });
         // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
+        let mut known = text.to_owned();
         let (words, authority, by, depth, announced) = if let Some(old) = unanswered
             && let Transcript::Words(first) = old.transcript
         {
+            let was_unsure = matches!(old.addressee, Addressee::Unsure { .. });
+            if let Some(sure) = old.known.filter(|_| !was_unsure) {
+                known = if unsure { sure } else { format!("{sure} {text}") };
+                if unsure {
+                    unsure = false;
+                    self.engaged(cx.now, turn, old.authority.max(authority));
+                }
+            }
             (
                 format!("{first} {text}"),
                 old.authority.max(authority),
@@ -164,15 +208,24 @@ impl Core {
             } else {
                 Transcript::Words(words)
             },
+            known: (!during_call).then_some(known),
+            addressee: if unsure {
+                Addressee::Unsure { held: Vec::new() }
+            } else {
+                Addressee::Sure { acted: false }
+            },
             depth,
             announced,
             cutter: Cutter::default(),
             speak: None,
             silenced: false,
             on_hud: false,
+            on_panel: false,
+            panel_at: None,
+            answers_at_start: self.hud.answers(),
         };
         if self.turns.waiting_for_stop() {
-            self.after_stop = Some(AfterStop::Brain(next));
+            self.after_stop = Some(AfterStop::Brain(Box::new(next)));
         } else {
             self.start_brain_turn(cx, next);
         }
@@ -181,14 +234,16 @@ impl Core {
     /// Only now is the prefix final and the turn allowed to receive text or request a job.
     pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
         let heard = self.turns.take_heard();
+        let unsure = matches!(next.addressee, Addressee::Unsure { .. });
         let message = match &mut next.transcript {
-            Transcript::Words(words) => self.message(words, heard.as_deref()),
+            Transcript::Words(words) => self.message(words, heard.as_deref(), unsure),
             // Sent once, then forgotten.
             Transcript::DuringCall { unsent } => {
-                self.message(&unsent.take().unwrap_or_default(), heard.as_deref())
+                self.message(&unsent.take().unwrap_or_default(), heard.as_deref(), unsure)
             }
         };
         let Live { turn, authority, .. } = next;
+        self.primary_for_turn(cx);
         let turn_cmd = BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, authority };
         cx.push(turn_ctx(turn), Effect::Brain(turn_cmd));
         self.spans.open_brain(turn);
@@ -196,13 +251,16 @@ impl Core {
         self.brain.live = Some(next);
     }
 
-    /// An unsent turn can still be merged, but has no brain process to interrupt.
-    pub(crate) fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
+    /// Takes the reply in flight, for the turn that replaces it; one replaced by no turn goes
+    /// through [`Core::drop_reply`]. An unsent turn can still be merged, but has no brain
+    /// process to interrupt.
+    #[must_use = "an unsure turn may not go without a trace"]
+    fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
         if let Some(waiting) = self.after_stop.take() {
             self.spans.close_turn_if_done(waiting.turn());
             if let AfterStop::Brain(old) = waiting {
                 self.turns.thought(old.turn);
-                return Some(old);
+                return Some(*old);
             }
             return None;
         }
@@ -211,6 +269,7 @@ impl Core {
 
     /// Interrupts the turn already sent to the brain. A request waiting for a stop report
     /// is a newer one and keeps its place.
+    #[must_use = "an unsure turn may not go without a trace"]
     pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
         let old = self.brain.live.take()?;
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
@@ -221,8 +280,9 @@ impl Core {
     }
 
     /// The turn's message: the `[assistant]` block from settings, then `[heard]` with the
-    /// transcript and, after a barge-in, the exact prefix the user heard.
-    fn message(&self, transcript: &str, heard: Option<&str>) -> String {
+    /// transcript and, after a barge-in, the exact prefix the user heard, and the mark of a turn
+    /// the addressee gate passed on a score.
+    fn message(&self, transcript: &str, heard: Option<&str>, unsure: bool) -> String {
         let assistant = &self.config.config.assistant;
         let mut first = format!(
             "[assistant] name {}; verbosity {}; humor {}",
@@ -239,6 +299,9 @@ impl Core {
         if let Some(heard) = heard {
             lines.push(format!("        [interrupted] they heard: \"{heard}\""));
         }
+        if unsure {
+            lines.push("        [addressee: unsure]".to_owned());
+        }
         lines.join("\n")
     }
 
@@ -248,12 +311,16 @@ impl Core {
             BrainEvent::Ready { which, instance, .. } => {
                 if which == BrainSlot::Primary {
                     self.brain.instance = Some(instance);
+                    self.primary_ready(cx);
                 }
             }
             BrainEvent::TextDelta { instance, turn, text } => {
                 if self.accepts(instance, turn) {
                     let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
-                    self.reply(cx, clauses.unwrap_or_default(), false);
+                    if let Some(clauses) = self.for_eileen(cx, clauses.unwrap_or_default(), false) {
+                        self.reply(cx, clauses, false);
+                        self.show_screen(cx, false);
+                    }
                 }
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
@@ -262,8 +329,14 @@ impl Core {
                 }
             }
             BrainEvent::Exited { which, instance, .. } => {
-                if which == BrainSlot::Primary && self.brain.instance == Some(instance) {
+                // Before its `Ready` the core does not know the primary's instance, so any
+                // primary exit then is the starting process's.
+                if which == BrainSlot::Primary
+                    && !self.brain.life.down()
+                    && self.brain.instance.is_none_or(|primary| primary == instance)
+                {
                     self.brain.instance = None;
+                    self.primary_exited(cx);
                 }
                 let turn = self.brain.live.as_ref().map(|live| live.turn);
                 if let Some(turn) = turn
@@ -288,19 +361,67 @@ impl Core {
         true
     }
 
-    /// The turn ended: the last clause is spoken and the reply closed.
+    /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not
+    /// for Eileen, which gets no apology either. A turn that failed with nothing said gets one,
+    /// and so does a turn surely for Eileen that was only told `---ignore---`, unless it acted.
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, is_error: bool) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
-        let answered =
-            self.brain.live.as_ref().is_some_and(|live| live.speak.is_some() || live.on_hud);
-        let mut clauses: Vec<String> = rest.into_iter().collect();
-        if is_error && !answered && clauses.is_empty() {
-            clauses.push(NO_ANSWER.to_owned());
+        if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
+            // The reply first, as on each delta: it is what finds a stopped reply.
+            self.reply(cx, clauses, true);
+            self.show_screen(cx, true);
         }
-        self.reply(cx, clauses, true);
+        self.unsure_unanswered(cx);
+        self.timers.cancel(cx, TimerKind::Panel);
+        let (answered, refused) = self.brain.live.as_ref().map_or((false, false), |live| {
+            let idle = live.addressee == (Addressee::Sure { acted: false });
+            (live.speak.is_some() || live.on_hud || live.on_panel, idle && live.cutter.ignored())
+        });
+        if (is_error || refused) && !answered {
+            self.reply(cx, vec![NO_ANSWER.to_owned()], true);
+        }
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
+    }
+
+    /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
+    /// panel (BUILD.md section 2.3, "Turn output"): its whole lines while it streams, at most
+    /// once every [`PANEL_EVERY_NS`], so a run of short lines does not resend the panel each
+    /// time, and all of it at the end (`all`); a line held back that way is shown by the panel
+    /// timer once that time has passed, so a reply that stalls (a tool call mid-reply) still
+    /// shows it. Its first lines replace any panel shown before the turn started and any notice
+    /// still to be spoken about one. A deep answer shown since the turn started, or a panel
+    /// closed or taken after the reply's first lines, stays so, and a stopped reply, like its
+    /// speech, shows no more.
+    pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, all: bool) {
+        let now = cx.now;
+        let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
+        let taken = if live.on_panel {
+            !self.hud.shows_reply_of(live.turn)
+        } else {
+            self.hud.answers() != live.answers_at_start
+        };
+        if taken {
+            return;
+        }
+        if let Some(at) = live.panel_at
+            && now.0.saturating_sub(at.0) < PANEL_EVERY_NS
+            && !all
+        {
+            // Nothing when no line is waiting: the timer finds none and does nothing.
+            let due = MonoTime(at.0.saturating_add(PANEL_EVERY_NS));
+            self.timers.set(cx, TimerKind::Panel, due);
+            return;
+        }
+        let Some(text) = live.cutter.screen(all) else { return };
+        let first = !live.on_panel;
+        live.on_panel = true;
+        live.panel_at = Some(now);
+        self.hud.show_reply_part(live.turn, text);
+        if first {
+            self.announcements.panel_notice(None);
+        }
     }
 
     /// Speaks clauses of the reply: the first starts its utterance, the rest are added to it.

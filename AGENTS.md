@@ -4,8 +4,18 @@ Eileen is a voice-first AI layer for Windows 11, with Linux following. The alway
 and models run through each vendor's own signed-in CLI. Every coding tool reads this file, and
 `CLAUDE.md` imports it.
 
+## First rule: research, then build the better design
+
+- The owner's top priority. Before you design or rework a part, read how the strongest open-source
+  projects solve it, in their code: modules, limits, failures, tests, ways of working.
+- Build on the best of it, not from scratch. It is a starting point, never a limit: when a better
+  design makes more sense, choose it. Pick what is logical and makes Eileen beat the competition.
+- Record what you read, took and did better in the `docs/wp/` file. Start in `docs/research/`; the
+  full rule is in [CONTRIBUTING.md](CONTRIBUTING.md), "Designing a part".
+
 ## Read first
 
+- [docs/CONTEXT.md](docs/CONTEXT.md): where Eileen stands; its end says how to keep it so.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the map, the processes, the invariants and the boundaries.
 - [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md): what the owner asked for. Binding.
 - [docs/BUILD.md](docs/BUILD.md) section 0, then your work package in section 6 and every section
@@ -59,7 +69,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    reach an effect or a snapshot is a `BTreeMap` or an `IndexMap`.
 10. Only `eileen-contracts` types cross a process, pipe, file or socket. Only `eileen-mcp` knows
     rmcp; only `eileen-harness` knows vendor CLI flags.
-11. Native libraries appear only under the Windows target tables BUILD.md section 4.1 allows, and
+11. Native libraries appear only under the Windows and macOS tables BUILD.md section 4.1 allows, and
     the `-win` crates are `#![cfg(windows)]`, so the neutral crates build and test on Linux.
 12. Docs, comments and messages are plain and editorial: no em or en dashes, no marketing words.
 
@@ -69,15 +79,14 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
   runs cargo at below-normal priority in a kill-on-close Job Object, jobs scaled to free memory.
 - Run guarded builds and test runs in the background and wait for them; a cold build can outlast
   a 10-minute foreground tool call. Never leave one orphaned.
-- Exclusive work takes both slots (`--exclusive`): release builds (the owner's), anything that loads speech
+- Exclusive work takes every slot (`--exclusive`): release builds (the owner's), anything that loads speech
   models, soaks, benchmarks, tests with Resolve or Premiere running, and more than one real
   Claude session. No local fat-LTO builds, no `cargo install` from source, no `cargo clean`.
 - Desktop tests take `desktop.lock` through `cargo xtask` and touch only windows and devices the
   test created or the owner agreed to. Two desktop packages never run at once.
 - Inner loop on `-p <crate>`; build only the binary you need. No language server during build
   work: its background `cargo check` compiles outside the slots.
-- Do not start a long build, simulation, soak or benchmark at the end of a session, and stop every
-  process you started before you finish.
+- Session's end: start no long build, simulation, soak or benchmark; stop every process you started.
 - A target folder per worktree, deleted when its branch merges. Keep every open pull request up to
   date with `main` (merge `main` in); branch protection requires it.
 
@@ -90,14 +99,9 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 4. Run the crate's tests, then `cargo xtask pre-push`.
 5. One topic per branch (`wp<n>/<topic>`) and pull request, logic changes under about 500 lines,
    a draft pull request from the first push.
-6. The description follows `.github/PULL_REQUEST_TEMPLATE.md`: `## Evidence` first, then
-   `## Type` with one line `type: <value>` (feature, fix, refactor, docs, scenario, amendment or
-   deps), then the template's other headings. Evidence is prose plus at most one each of the
-   field lines `tests:`, `scenarios:`, `numbers:`, `replay:`, `incident:`, `owner-run:` and
-   `override:`. Every test listed exists at the head, as `<package>::<module>::<fn>` (an
-   integration test as `<package>::it::<module>::<fn>`). A feature, fix or refactor lists at
-   least one test or scenario, and a fix adds a regression. The title is an imperative squash
-   subject under 72 characters. `cargo xtask pr-meta` checks all of it.
+6. The description follows `.github/PULL_REQUEST_TEMPLATE.md`, whose comments give the grammar that
+   `cargo xtask pr-meta` checks: `## Evidence` first, at least one test or scenario for a feature,
+   fix or refactor, a regression for a fix, and an imperative title under 72 characters.
 7. Merge only when `all-green` and `pr-meta` pass; merges are squashed.
 8. A change to `docs/BUILD.md`, `docs/DECISIONS.md` or `docs/OWNER-DIRECTION.md`, to another
    package's merged files, or to the root manifest's feature lists is a separate `amendment` pull
@@ -124,7 +128,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 
 ## Code review rules
 
-- Check the change against the crate's invariants and these rules.
+- Check the change against the crate's invariants and these rules, a new design by the first rule.
 - Flag unbounded queues, cross-process waits without a deadline, new cross-crate `pub` items or
   dependencies, tests at the wrong layer or missing, unexplained snapshot changes, untrusted text
   reaching a permission decision, the clock or randomness in core logic, a vendor credential
@@ -136,12 +140,8 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 
 ## The checks
 
-CI runs fmt, clippy with warnings denied on Windows and Linux, nextest on both, doc tests, docs
-with warnings denied, cargo-deny, cargo-machete and `pr-meta`; `all-green` must pass. `cargo xtask
-lint-repo` runs checks 1, 2, 4, 6, 10, 14 and 16: crate docs, guidance files, the xtask commands
-they name, house style, where `unsafe` lives, the credential and spawn boundary, and the test
-rules. All thirty checks are in BUILD.md section 4b.3; WP0 phase B generates the registry into
-`docs/reference/checks.md` and CONTRIBUTING.md.
+CI's `all-green` must pass. `cargo xtask lint-repo` runs the fast repository checks; each failure
+names its check and the fix. BUILD.md section 4b.3 lists all thirty.
 
 ## Changing guidance files
 

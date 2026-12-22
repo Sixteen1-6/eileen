@@ -4,9 +4,8 @@
 //! files, the CLI's location, `eileen doctor claude`, the single-session [`ClaudeWorker`] and
 //! [`ClaudeBrain`], the session endpoints' lifecycle ([`session::endpoints`]), the model
 //! aliases resolved per CLI version ([`models`]), the event shape comparison ([`contract`]),
-//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions
-//! ([`component()`]) are built. The component's brain slots, the pool and the benchmark are
-//! still to come.
+//! coding jobs' worktrees and snapshots ([`git`]) and the component's worker sessions and brain
+//! slots ([`component()`]) are built. The pool and the benchmark are still to come.
 //!
 //! # Owns
 //!
@@ -25,7 +24,9 @@
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
-//!   id each model alias names under that version, kept in `run/models.json` ([`models`]).
+//!   id each model alias names under that version, from the CLI's own model list or a one-turn
+//!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
+//!   CLI version, or for the run only when the version is unknown ([`models`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
@@ -60,12 +61,29 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
-//! - `--model` carries only a full id: `session_files` refuses any other model text, the probe
-//!   takes the id from its first `system/init` and kills the process there, and
-//!   `run/models.json` counts only for the CLI version it was written under
-//!   (`models::tests`, `eileen-stub-harness::it::models`).
-//! - A session's endpoints are opened before each spawn with the role `shim_role` gives, into
-//!   a copy of its spec; a refused `open` spawns and closes nothing, and `close` follows every
+//! - `--model` carries only a full id: `session_files` refuses any other model text; the
+//!   component resolves a session's model name in that session's task, before its spawn, one
+//!   resolution at a time and only for that session's alias, while a name already resolved
+//!   never waits; a stop or a cancel ends the wait, and a model it cannot resolve ends the
+//!   session with an exit and no endpoints; the model list keeps only pairs one row names,
+//!   whose alias and full id pass their checks, and reads nothing else of the `initialize`
+//!   reply; the one-turn probe takes the id from its
+//!   first `system/init` and kills the process there; and `run/models.json` counts only for the
+//!   CLI version it was written under (`models::tests`, `component::model_ids::tests`,
+//!   `eileen-stub-harness::it::models`, `it::component`, `it::component_brain`).
+//! - A session's process enters the run's registry of jobs (`HarnessConfig::jobs`) under the
+//!   session's own key while it lives, so the hook server and the dispatcher take its calls
+//!   and its children's as that session's (`eileen-stub-harness::it::worker`, the session
+//!   that enters the run's jobs under its key).
+//! - What each session is doing is on record ([`Doing`]) from just before its turn or job is
+//!   written to its process: a brain's turn until its end is read, a worker's job until it is
+//!   cancelled or its process ends. From an interrupt on, a brain has no origin until every
+//!   turn sent before it has ended, so a call left over from an interrupted turn is refused
+//!   until then, and after that by its own id where the CLI sent one that the brain's driver
+//!   read (`doing::tests`, `eileen-stub-harness::it::component` and `it::component_brain`).
+//! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
+//!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
+//!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
 //!   end of a process whose `open` succeeded (`session::endpoints` and its tests). The
 //!   component runs each worker session the core starts on a task of its own and gives the
 //!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
@@ -209,8 +227,8 @@
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
-//!   not seen, a recycle's failed cancel, and a start that ended before any spawn (a worker's
-//!   or a brain instance's, under its `ws_` id). Neither carries CLI text or a path
+//!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
+//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
@@ -227,6 +245,7 @@ mod brain;
 pub mod cli;
 pub mod component;
 pub mod contract;
+mod doing;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod git;
@@ -236,20 +255,24 @@ pub mod session;
 pub mod stream;
 mod worker;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::locate::ClaudeVersion;
 pub use brain::{
     AnyBrain, BrainBackend, BrainBenchResult, BrainSuite, ClaudeBrain, CodexBrain, DeepSeekBrain,
     LocalBrain, brain_benchmark, brain_for,
 };
-use eileen_contracts::config::{ApprovalsConfig, McpConfig};
+pub use doing::Doing;
+use eileen_contracts::config::{ApprovalsConfig, McpConfig, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
+use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
-pub use session::endpoints::{EndpointError, SessionEndpoints};
+pub use session::endpoints::{EndpointError, SessionEndpoints, SessionGrounds};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
@@ -265,8 +288,8 @@ pub const SUBAGENT_TOOLS: [&str; 3] = ["Task", "Agent", "Workflow"];
 /// worker's cold start under load took 30 to 111 s (section 0).
 pub const INIT_DEADLINE: Duration = Duration::from_secs(120);
 
-/// What the harness reads at start. WP3 adds the rest of its fields (the model aliases, the
-/// pool sizes) as it builds the drivers.
+/// What the harness reads at start. WP3 adds the rest of its fields (the pool sizes) as it
+/// builds the drivers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessConfig {
     /// Eileen's data folder; each session's files go under `run/<session>/` in it.
@@ -286,9 +309,48 @@ pub struct HarnessConfig {
     /// What the runtime read from the user's machine, from which each session's environment is
     /// built (section 2.12).
     pub host: session::HostEnv,
+    /// The run's registry of jobs, which each session's process enters under its own key
+    /// (`JobKey::Session`) for as long as it lives, so the run's hook server and dispatcher
+    /// know it and its children as that session's (section 3.1, decision D86). `None` for the
+    /// stub drivers and tools that serve no session.
+    pub jobs: Option<Jobs>,
+    /// Where the component records what each session is doing: the turn a brain is in, the job
+    /// a worker has. The composition root answers the dispatcher from a clone of it, which asks
+    /// for the origin of each session's tool calls (section 2.12).
+    pub doing: Doing,
     /// How long a session may take from its spawn to being ready for its job
     /// ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
+    /// The brain the component keeps; `None` serves no brain effect, as for the stub drivers.
+    pub brain: Option<BrainSetup>,
+    /// `routing.models`: Eileen's model names to vendor aliases or full ids, through which the
+    /// component resolves the model each session's start names ([`models::full_id`]).
+    pub models: BTreeMap<String, String>,
+    /// The installed CLI's version, under which resolved aliases are kept in
+    /// [`models::MODELS_FILE`]; `None` when the runtime could not tell, and then they are
+    /// resolved for the run only.
+    pub claude_version: Option<ClaudeVersion>,
+}
+
+/// The brain the harness component keeps (sections 2.3 and 3.3.8). Each slot's model is a name
+/// from `routing.models` or a full id, which the component resolves when the slot's process
+/// starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrainSetup {
+    /// `routing.brain`: the primary's, and the spare's, which runs the same route.
+    pub primary: BrainModel,
+    /// `routing.fallback_brain`, only when it differs from the primary: the `Fallback` slot
+    /// starts nothing without it.
+    pub fallback: Option<BrainModel>,
+}
+
+/// One brain slot's route and model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrainModel {
+    /// The route, which [`brain_for`] builds.
+    pub route: Route,
+    /// A name from `routing.models` (`fast`) or a full id.
+    pub model: String,
 }
 
 /// A config with no data folder, no shim and no CLI, for the stub drivers. `session::session_files`
@@ -303,7 +365,12 @@ impl Default for HarnessConfig {
             mcp: McpConfig::default(),
             claude_exe: PathBuf::new(),
             host: session::HostEnv::default(),
+            jobs: None,
+            doing: Doing::default(),
             init_deadline: INIT_DEADLINE,
+            brain: None,
+            models: RoutingConfig::default().models,
+            claude_version: None,
         }
     }
 }
@@ -418,10 +485,10 @@ pub enum DriverError {
     WriteDeadline,
 }
 
-/// The harness component (section 3.3.15): the worker sessions the core starts, each opening
-/// its endpoints through `endpoints` before every spawn and registering its tokens with
-/// `redactor`, the process's own, while it lives. The brain's slots are not built yet. The
-/// core's `Jobs` joins the arguments with `wp2/supervisor-callers`, which adds the registry.
+/// The harness component (section 3.3.15): the worker sessions the core starts and the brain's
+/// slots `cfg.brain` sets, each process opening its endpoints through `endpoints` before every
+/// spawn and registering its tokens with `redactor`, the process's own, while it lives, and
+/// entering the run's registry of jobs (`cfg.jobs`) under its own key.
 #[must_use]
 pub fn component(
     cfg: &HarnessConfig,
@@ -431,9 +498,8 @@ pub fn component(
     Box::new(component::HarnessComponent::new(cfg.clone(), endpoints, redactor))
 }
 
-/// The harness for a runtime that has no session registry to give [`component()`] yet: it
-/// accepts the brain and worker families and does nothing. `eileen-cli` wires it until
-/// `wp2/s1-live` passes the registry and the process's redactor.
+/// A harness that accepts the brain and worker families and does nothing, for a test that
+/// wires components without a session registry to give [`component()`].
 #[must_use]
 pub fn unwired() -> Box<dyn Component> {
     Box::new(IdleComponent::new("harness", &[EffectFamily::Brain, EffectFamily::Worker]))

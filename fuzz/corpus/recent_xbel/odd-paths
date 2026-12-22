@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Entries that GTK and KIO do not write, for the rules that keep or skip them. -->
+<!DOCTYPE xbel>
+<xbel version="1.0"
+      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"
+      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">
+  <bookmark added="2026-10-05T10:00:00Z" modified="2026-10-05T10:00:00Z" visited="2026-10-05T10:00:00Z"/>
+  <bookmark href="file://nas.local/home/sam/odd/remote.txt" modified="2026-10-05T11:00:00Z"/>
+  <bookmark href="file:///home/sam/odd/bad%2Fescape.txt" modified="2026-10-05T12:00:00Z"/>
+  <bookmark href="file:///home/sam/odd/latin1-r%E9sum%E9.txt" modified="2026-10-05T13:00:00Z"/>
+  <bookmark href="file://localhost/home/sam/odd/twice.txt" modified="2026-10-05T14:00:00Z">
+    <info>
+      <metadata owner="http://freedesktop.org">
+        <bookmark:applications>
+          <bookmark:application name="Zeroth" exec="zeroth %u" modified="2026-10-05T14:00:00Z" count="1"/>
+        </bookmark:applications>
+      </metadata>
+    </info>
+  </bookmark>
+  <bookmark href="file:///home/sam/odd/twice.txt" modified="2026-10-06T10:00:00Z">
+    <info>
+      <metadata owner="http://freedesktop.org">
+        <bookmark:applications>
+          <bookmark:application name="First" exec="first %u" modified="2026-10-06T10:00:00Z" count="1"/>
+        </bookmark:applications>
+      </metadata>
+    </info>
+  </bookmark>
+  <bookmark href="file:///home/sam/odd/foreign.txt" modified="2026-10-08T10:00:00Z">
+    <info>
+      <metadata owner="http://example.org/another-owner">
+        <mime:mime-type type="text/plain"/>
+        <bookmark:applications>
+          <bookmark:application name="Foreign" exec="foreign %u" modified="2026-10-20T10:00:00Z" count="1"/>
+        </bookmark:applications>
+      </metadata>
+    </info>
+  </bookmark>
+  <bookmark href="file:///home/sam/odd/twice.txt" modified="2026-10-07T10:00:00Z">
+    <info>
+      <metadata owner="http://freedesktop.org">
+        <bookmark:applications>
+          <bookmark:application name="Second" exec="second %u" modified="2026-10-07T10:00:00Z" count="1"/>
+        </bookmark:applications>
+      </metadata>
+    </info>
+  </bookmark>
+  <bookmark href="file:///home/sam/odd/no-info.txt" modified="2026-10-10T08:00:00Z">
+    <!-- Metadata outside info does not count. -->
+    <metadata owner="http://freedesktop.org">
+      <mime:mime-type type="text/plain"/>
+      <bookmark:applications>
+        <bookmark:application name="Outside Info" exec="outside %u" modified="2026-10-21T10:00:00Z" count="1"/>
+      </bookmark:applications>
+    </metadata>
+  </bookmark>
+  <folder>
+    <title>Old bookmarks</title>
+    <bookmark href="file:///home/sam/odd/in-a-folder.txt" modified="2026-10-13T10:00:00Z"/>
+  </folder>
+  <separator/>
+  <bookmark href="file:///home/sam/odd/empty-element.txt" modified="2026-10-12T10:00:00Z"/>
+</xbel>

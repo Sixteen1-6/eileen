@@ -33,14 +33,33 @@ tracing.workspace = true
 zbus = { workspace = true, features = ["proxy", "service"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# The core the shell component's mutes reach in tests/it/core_mute.rs, with the stand-in ports of
+# tests/common/core_ports.rs, and the core of `eileen run` in tests/common/eileen_run.rs.
+eileen-core.workspace = true
 eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 # WP0's fixture machines, which the integration tests read as Linux trees
 # (tests/it/fixture_shapes.rs), and the trait's fake, which the ShellHost conformance suite runs
 # on too (tests/it/conformance/fake.rs).
 eileen-platform = { workspace = true, features = ["fake"] }
+# The driver that runs that core with the shell component and the tests' own components, as
+# `eileen run` does (tests/it/core_mute.rs), the run's hooks endpoint with its session registry
+# (tests/it/run_admission.rs), and `eileen run` itself, its `cli::run` and servers, in the helpers
+# of tests/it/run_stop.rs and tests/session/linux_session/run.rs.
+eileen-runtime.workspace = true
+# The desktop lane's test of where the core's sockets are found
+# (tests/session/linux_session/runtime_dir.rs): the `ipc` module's server and client, run in this
+# test binary started again through `spawn`, from an environment of the test's own, since a test
+# may not unset a variable of its own process; the helpers that run `eileen run` start so too
+# (tests/common/eileen_run.rs); and the run's job registry, which the hooks endpoint's client,
+# started the same way, enters (tests/it/run_admission.rs).
+eileen-supervisor.workspace = true
 # The capture layer, to see what the probe logs.
 eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+# rustix's process feature gives geteuid, which names that test's folder in /run/user, and
+# kill_process and getppid: the SIGINT the run's tests send, and the test the helper names its
+# owner's pipe for.
+rustix = { workspace = true, features = ["process"] }
 # ExposeSecret, through which the SecretStore suite reads back the values it stores.
 secrecy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,10 +1,10 @@
 //! Tests of the `ipc` module's Linux forms against real Unix sockets. Each test serves from a
 //! runtime folder of its own, a temporary folder in place of `$XDG_RUNTIME_DIR`, so no test
 //! depends on the session it runs in or meets another test's socket. The helper children, this
-//! test binary run again, get that folder as `XDG_RUNTIME_DIR` and use the public calls. Every
-//! wait has a bound, and nothing sleeps.
+//! test binary run again, get that folder as `XDG_RUNTIME_DIR` and use the public calls; one
+//! that would fall back to `/run/user/<euid>` only names the folder and connects there, so no
+//! test makes anything there. Every wait has a bound, and nothing sleeps.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
@@ -22,7 +22,7 @@ use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, read_ready, say_ready,
 };
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
-use crate::spawn;
+use crate::{ChildSpec, spawn};
 
 /// The helpers' variable for the socket's name.
 const PIPE_ENV: &str = "EILEEN_SV_PIPE";
@@ -66,6 +66,7 @@ fn outcome<T>(result: &Result<T, IpcError>) -> String {
     match result {
         Ok(_) => "ok".to_owned(),
         Err(IpcError::NextInstance { .. }) => "next-instance".to_owned(),
+        Err(IpcError::NoServer { .. }) => "no-server".to_owned(),
         Err(IpcError::Os { call, .. }) => (*call).to_owned(),
         Err(other) => format!("{other:?}"),
     }
@@ -82,6 +83,16 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
                 let server = PipeServer::bind(&name);
                 let client = PipeConn::connect(&name);
                 say_ready(&format!("{} {}", outcome(&server), outcome(&client)));
+            }
+            // Says which runtime folder `bind` and `connect` would use and what a connect to a
+            // name of its own answers there. It binds nothing, and a connect makes nothing, so
+            // no test makes anything in the real `/run/user`.
+            "pipe-folder" => {
+                let folder = crate::ipc::linux::runtime_dir();
+                let own =
+                    format!("fallback-{}-{}", std::process::id(), Moment::now().as_filetime());
+                let client = PipeConn::connect(&own);
+                say_ready(&format!("{} {}", folder.display(), outcome(&client)));
             }
             "pipe-out-of-fds" => helper_out_of_fds(dir).await,
             other => panic!("unknown helper {other}"),
@@ -300,6 +311,17 @@ fn bind_and_connect_outside_a_runtime_are_errors() {
 }
 
 #[test]
+fn a_client_is_told_who_serves_it() {
+    let runtime = TempDir::new("ipc-facts");
+    current_thread().block_on(async {
+        let mut server = PipeServer::bind_in(&runtime.0, NAME, None).unwrap();
+        let client = PipeConn::connect_in(&runtime.0, NAME).unwrap();
+        let _served = soon("accept", server.accept()).await.unwrap();
+        super::assert_names_this_process(&client);
+    });
+}
+
+#[test]
 fn a_connection_names_the_process_at_each_end() {
     let runtime = TempDir::new("ipc-pids");
     current_thread().block_on(async {
@@ -378,6 +400,13 @@ fn connect_tells_a_missing_server_from_a_busy_one() {
         let missing =
             |name| matches!(PipeConn::connect_in(&runtime.0, name), Err(IpcError::NoServer { .. }));
         assert!(missing(NAME), "no server has made the folder");
+        // A runtime folder that does not exist can hold no server, as at `bind`, so the client
+        // hears of it as an error, not as a core that has not started yet.
+        let gone = runtime.0.join("gone");
+        assert!(
+            matches!(PipeConn::connect_in(&gone, NAME), Err(IpcError::Os { call: "open", .. })),
+            "a missing runtime folder"
+        );
         let path = make_folder(&runtime).join(NAME);
         assert!(missing(NAME), "the folder holds no socket of that name");
         drop(UnixListener::bind(&path).unwrap());
@@ -494,25 +523,43 @@ fn a_client_that_left_before_the_accept_does_not_stop_the_server() {
     });
 }
 
+/// Runs the helper `spec` and answers what it said, once it has exited with success.
+async fn helper_says(spec: &ChildSpec) -> String {
+    let mut child = spawn(spec).unwrap();
+    let (said, _lines) = soon("the helper's report", read_ready(&mut child)).await;
+    let status = soon("the helper's exit", child.wait()).await.unwrap();
+    assert!(status.success(), "{status:?}");
+    said
+}
+
 #[test]
 fn bind_and_connect_find_the_folder_through_xdg_runtime_dir() {
     let runtime = TempDir::new("ipc-env");
+    let own = format!("/run/user/{}", rustix::process::geteuid().as_raw());
+    // A connect there to a name no core serves finds no server where the folder exists, as in
+    // a logind session, and answers a missing folder as an error, as on WSL without systemd.
+    let answer = if Path::new(&own).is_dir() { "no-server" } else { "open" };
+    let fallback = format!("{own} {answer}");
     current_thread().block_on(async {
-        let cases = [
-            (runtime.0.as_os_str(), "ok ok"),
-            (OsStr::new(""), "getenv getenv"),
-            (OsStr::new("relative/run"), "getenv getenv"),
-        ];
-        for (value, expected) in cases {
-            let spec = helper("pipe-env", &runtime.0).envs([("XDG_RUNTIME_DIR", value)]);
-            let mut child = spawn(&spec).unwrap();
-            let (said, _lines) = soon("the helper's report", read_ready(&mut child)).await;
-            assert_eq!(said, expected, "with XDG_RUNTIME_DIR set to {value:?}");
-            let status = soon("the helper's exit", child.wait()).await.unwrap();
-            assert!(status.success(), "{status:?}");
-        }
+        let spec = helper("pipe-env", &runtime.0).envs([("XDG_RUNTIME_DIR", &runtime.0)]);
+        assert_eq!(helper_says(&spec).await, "ok ok", "a server and a client in that folder");
         assert!(folder(&runtime).is_dir(), "the helper served from the folder the variable named");
         assert!(!folder(&runtime).join(NAME).exists(), "and removed its socket's file as it left");
+
+        let named = helper("pipe-folder", &runtime.0).envs([("XDG_RUNTIME_DIR", &runtime.0)]);
+        let said = helper_says(&named).await;
+        assert_eq!(said, format!("{} no-server", runtime.0.display()), "the one it names");
+        // Without an absolute path the folder is the user's own under /run/user, where these
+        // helpers make nothing, and `connect` looks there too.
+        for value in ["", "relative/run"] {
+            let spec = helper("pipe-folder", &runtime.0).envs([("XDG_RUNTIME_DIR", value)]);
+            assert_eq!(helper_says(&spec).await, fallback, "with XDG_RUNTIME_DIR set to {value:?}");
+        }
+        // An environment that holds only the helper's own variables, as a session given no
+        // XDG_RUNTIME_DIR has.
+        let mut unset = helper("pipe-folder", &runtime.0);
+        unset.env_clear = true;
+        assert_eq!(helper_says(&unset).await, fallback, "with no XDG_RUNTIME_DIR at all");
     });
 }
 

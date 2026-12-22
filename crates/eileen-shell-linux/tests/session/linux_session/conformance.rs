@@ -111,7 +111,7 @@ impl RealServices {
         // The shell writes the entry in the session's own autostart folder, as Eileen's would.
         let folder = default_autostart_dir();
         let settings = LinuxShellSettings { autostart_dir: folder.clone(), ..settings() };
-        let autostart = folder.map(|folder| EntryBack::new(&folder, &settings.program));
+        let autostart = folder.map(|folder| EntryBack::new(&folder, &settings));
         let shell = LinuxShell::new(Bridge::start().unwrap(), settings);
         let (lock_asks, hinted) = (0, false);
         Self { shell, session, path, notifies, locks, lock_asks, inhibitors, hinted, autostart }
@@ -266,7 +266,8 @@ impl ShellStage for RealServices {
 /// Best effort: a test that nextest's slow-timeout ends is killed, guard and all.
 struct EntryBack {
     entry: PathBuf,
-    /// The line of an entry that starts the shell's program.
+    /// The `Exec` line of an entry that starts the shell's program with its arguments, each word
+    /// in double quotes, as the shell writes a word that needs no escape.
     exec: String,
     found: Option<Vec<u8>>,
     /// The folders that were missing, the autostart folder first, which a write makes.
@@ -274,8 +275,9 @@ struct EntryBack {
 }
 
 impl EntryBack {
-    /// A guard on the entry in `folder` that starts `program`.
-    fn new(folder: &Path, program: &Path) -> Self {
+    /// A guard on the entry in `folder` that starts the program of `settings` with their
+    /// arguments, `run` for Eileen's.
+    fn new(folder: &Path, settings: &LinuxShellSettings) -> Self {
         let entry = folder.join("eileen.desktop");
         let found = match fs::read(&entry) {
             Ok(text) => Some(text),
@@ -283,12 +285,15 @@ impl EntryBack {
             Err(error) => panic!("the autostart entry could not be read: {error}"),
         };
         let missing = folder.ancestors().take_while(|dir| !dir.exists()).map(Path::to_owned);
-        let exec = format!("Exec=\"{}\"", program.display());
+        let program = std::iter::once(settings.program.display().to_string());
+        let words = program.chain(settings.arguments.iter().cloned());
+        let quoted: Vec<String> = words.map(|word| format!("\"{word}\"")).collect();
+        let exec = format!("Exec={}", quoted.join(" "));
         Self { entry, exec, found, missing: missing.collect() }
     }
 
     /// Whether the folder holds an entry that a session's autostart reads, and that starts the
-    /// shell's program.
+    /// shell's program with its arguments.
     fn starts_eileen(&self) -> bool {
         match fs::read_to_string(&self.entry) {
             Ok(entry) => entry.lines().any(|line| line == self.exec),

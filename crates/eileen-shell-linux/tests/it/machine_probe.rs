@@ -111,19 +111,22 @@ fn a_power_file_that_never_answers_holds_the_load_only_to_its_deadline() {
     let status = root.join("sys/class/power_supply/BAT0/status");
     let text = hold(&status);
     let probe = LinuxMachineProbe::new(SysRoot::at(&root), data_dir("held_load"));
+    // 200 ticks past the counters the probe primed, 100 of them busy, which a held call that
+    // read `/proc/stat` would keep as its baseline.
+    let stat = root.join("proc/stat");
+    std::fs::write(&stat, "cpu  4805 356 584 3799 23 0 23 0 0 0\n").unwrap();
     let held = Err(PlatformError::DeadlineExceeded { call: "MachineProbe::load" });
     assert_eq!(probe.load_within(SHORT), held, "the call answers at its deadline");
     assert_eq!(probe.load_within(SHORT), held, "and the next, which waits for the same read");
-    // As many idle ticks again: 30% busy since boot, and none since the fixture's 60%.
-    let stat = root.join("proc/stat");
-    let busy_since_boot = std::fs::read_to_string(&stat).unwrap().replacen(" 3699 ", " 13089 ", 1);
-    std::fs::write(&stat, busy_since_boot).unwrap();
+    // 800 ticks more, 150 of them busy: 25% since the primed counters (250 of 1,000), where a
+    // baseline the held calls kept would give 19% (150 of 800), and since boot 57%.
+    std::fs::write(&stat, "cpu  4955 356 584 4449 23 0 23 0 0 0\n").unwrap();
     release(&status, &text);
     let on_battery_saver = PowerState { has_battery: true, on_battery: true, battery_saver: true };
     assert_eq!(
         probe.load_within(LONG),
-        Ok((30, on_battery_saver)),
-        "a read anew, and the share since boot, which the held calls left"
+        Ok((25, on_battery_saver)),
+        "a read anew, and the share since the probe was made, which the held calls left"
     );
 }
 
@@ -308,6 +311,9 @@ fn watch_reports_each_change_through_the_bridge_until_its_subscription_drops() {
 /// What the facts name when the profiles daemon did not answer within half their deadline.
 const SAVER_LATE: &str = "battery saver: the system bus or the power-profiles daemon did not \
                           answer in time; taken from the files";
+/// Each call's deadline when the daemon never answers: it waits out its half, and the files get
+/// the other 1.5 s. With 1 s, a loaded runner's files once took longer than their 500 ms.
+const PAST_THE_HALF: Deadline = Deadline::after(Duration::from_secs(3));
 
 /// A probe of the laptop fixture's tree, built afresh for the test `test`, on `bridge`.
 fn bridged(test: &str, bridge: Bridge) -> (LinuxMachineProbe, PathBuf) {
@@ -387,12 +393,11 @@ fn a_profiles_daemon_that_does_not_answer_leaves_battery_saver_to_the_files() {
     let bus = PrivateBus::start();
     let _daemons = Daemons::hung(&bus);
     let (probe, _root) = bridged("probe_saver_hung", Bridge::on_private_bus(&bus).unwrap());
-    // Half of it for the daemon, which never answers, and the rest for the files.
-    let deadline = Deadline::after(Duration::from_secs(1));
-    let facts = probe.facts(deadline).unwrap();
+    // Half of each call's deadline for the daemon, which never answers, and the rest for the files.
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
     assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
     assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
-    let (_, loaded) = probe.load_within(deadline).unwrap();
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
     assert!(loaded.battery_saver, "the load's from the files too");
 }
 
@@ -421,10 +426,9 @@ fn a_system_bus_that_hangs_leaves_battery_saver_to_the_files() {
     let silent = SilentBus::start();
     let bridge = Bridge::on_addresses(silent.address(), silent.address()).unwrap();
     let (probe, _root) = bridged("probe_saver_silent_bus", bridge);
-    let deadline = Deadline::after(Duration::from_secs(1));
-    let facts = probe.facts(deadline).unwrap();
+    let facts = probe.facts(PAST_THE_HALF).unwrap();
     assert!(facts.power.battery_saver, "the fixture's files: the low-power platform profile");
     assert!(facts.degraded.contains(&SAVER_LATE.to_owned()), "named: {:?}", facts.degraded);
-    let (_, loaded) = probe.load_within(deadline).unwrap();
+    let (_, loaded) = probe.load_within(PAST_THE_HALF).unwrap();
     assert!(loaded.battery_saver, "the load's from the files too");
 }
