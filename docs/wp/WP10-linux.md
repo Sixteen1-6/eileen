@@ -1665,8 +1665,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   The daemon now dies with a test process that is killed, where it ran on before, and it leads a
   process group of its own: a program the bus started, which outlived the bus, dies with it while
   it stays in that group, but nextest's kill of a test's group no longer reaches one (the two
-  tests that start one start a program that ends by itself). A run of the five D-Bus crates' tests
-  starts 540 daemons and takes as long as it did. The tests are
+  tests that start one start a program that ends by itself). The five D-Bus crates' 1244 tests
+  start 540 daemons and take as long as they did. The tests are
   `eileen-dbus-linux::testing::daemon::tests`. It closes the check 14 bullet under Still open and
   advances none of BUILD.md 6.12's acceptance items.
 
