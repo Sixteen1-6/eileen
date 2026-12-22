@@ -648,7 +648,7 @@ fn a_window_names_its_apps_own_process() {
     }
     let mut world = World::new();
     world.app(|app| vec![root(app, &["/here"]), ("/here", window(FRAME, "Here", &[], vec![]))]);
-    let other = OtherProcess::start(&world.a11y);
+    let other = world.runtime.block_on(OtherProcess::start(&world.a11y));
     world.roots.push((other.name.clone(), ROOT.try_into().unwrap()));
     let own = LinuxDesktopSettings { own_processes: vec![OTHER_EXE.to_owned()], ..settings() };
     let desktop = world.desktop(own);

@@ -48,8 +48,8 @@
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
 //! - Layers: unit tests of the tables, the window id and process names; integration tests in
 //!   `tests/it/` of the client, `LinuxInput` with a fake idle monitor and `Grounding` on
-//!   two private buses, one app in its own process. The client's walk tests run in paused
-//!   time. Grounding tests use real deadlines and call timeouts of 100 ms to 480 ms.
+//!   two private buses, one app in its own process, started by `eileen-supervisor`. The walk's
+//!   tests run in paused time; `Grounding`'s real deadlines and call timeouts are 100 ms to 1 s.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
