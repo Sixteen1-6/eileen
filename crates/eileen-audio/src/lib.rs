@@ -149,13 +149,13 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   takes their errors and losses, and a server that is not there; unit tests for the capture
+//!   takes their errors and losses, their prebuffer and a server that is not there; unit tests for the capture
 //!   framing (`capture::tests`, a buffer that ends inside a device frame among them, and the
 //!   callback inside `allocation_counter::measure`), the DSP, the ring's rules and the memory
 //!   transport (paused tokio time), loom for the ring's shared atomics (`RUSTFLAGS="--cfg loom"`,
 //!   with `--lib ring::concurrency`; no CI lane runs it yet, section 4.6 plans one; without the
-//!   flag the same models run once on a real thread), the test sources and sinks under paused tokio time
-//!   (`wav::tests`, `room::tests`: a WAV round trip, the pacing, the read and capture limits, the
+//!   flag the same models run once on a real thread), the test sources and sinks under paused
+//!   tokio time (`wav::tests`, `room::tests`: a WAV round trip, the pacing, the read and capture limits, the
 //!   room's delay and attenuation on an impulse, its loopback, and a room stopped and started
 //!   again), playback over a `CaptureSink` under paused tokio time (`playback::tests`: each
 //!   command, compared bit for bit with the interpolator over the whole clause), echo cancellation

@@ -9,12 +9,18 @@
 //! through the same conversion to 16 kHz as a WASAPI endpoint's; the server fits the speakers'
 //! 48 kHz stereo to their device.
 //!
+//! The server asks for a playback stream's prebuffer before its sink runs, which can be seconds
+//! later (2 s on a null sink just loaded, on `PulseAudio` 17.0), and for more only as the sink
+//! plays. So the prebuffer, some 15 ms, is silence of the host's own and not the component's: a
+//! device is counted once it plays, a slow one is not taken for a quiet one and opened again, and
+//! one that never plays takes nothing of a reply.
+//!
 //! The callbacks run on a thread of the stream's own, at normal priority. Real time comes from
 //! `RealtimeKit`, over a D-Bus bridge that nothing gives the component yet.
 
-use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::{io, mem};
 
 use eileen_audio_linux::{CaptureStream, Lost, RenderStream};
 use eileen_platform::{Deadline, PlatformError};
@@ -127,14 +133,26 @@ fn capture(
     open(ANSWER_WITHIN, on_audio, reporting(trouble)).map_err(refused)
 }
 
-/// Opens a playback stream with `open`, which `feed` fills.
+/// Opens a playback stream with `open`, which `feed` fills after its prebuffer.
 fn render(
-    mut feed: Feed<RenderCallback>,
+    feed: Feed<RenderCallback>,
     open: impl FnOnce(Deadline, OnFill, OnLost) -> Result<RenderStream, PlatformError>,
 ) -> Result<RenderStream, AudioError> {
     let trouble = feed.trouble();
-    let on_fill = Box::new(move |out: &mut [f32]| feed.fill(out));
-    open(ANSWER_WITHIN, on_fill, reporting(trouble)).map_err(refused)
+    open(ANSWER_WITHIN, filling(feed), reporting(trouble)).map_err(refused)
+}
+
+/// The callback that fills a playback stream: its first buffer, the prebuffer, with silence, and
+/// each after it from `feed` (the module's doc).
+fn filling(mut feed: Feed<RenderCallback>) -> OnFill {
+    let mut plays = false;
+    Box::new(move |out| {
+        if mem::replace(&mut plays, true) {
+            feed.fill(out);
+        } else {
+            out.fill(0.0);
+        }
+    })
 }
 
 /// The callback that tells the device thread why its stream has to be opened again. It runs on
@@ -214,6 +232,22 @@ mod tests {
                 RenderStream::speakers_at(&socket, within, on_fill, on_lost)
             })
         });
+    }
+
+    #[test]
+    fn the_prebuffer_is_silence_and_the_device_counts_from_the_buffer_after_it() {
+        let voice: RenderCallback = Box::new(|out, _| out.fill(0.5));
+        let (home, run) = (Arc::new(Mutex::new(Some(voice))), Arc::new(Run::default()));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let trouble = Arc::new(Trouble::new(thread::current()));
+        let mut on_fill = filling(Feed::take(&home, &run, &clock, &trouble).unwrap());
+        for (played, buffers, devices) in [([0.0; 4], 0, 0), ([0.5; 4], 1, 1), ([0.5; 4], 2, 1)] {
+            // What an earlier buffer left, which a fill has to set.
+            let mut out = [0.9; 4];
+            on_fill(&mut out);
+            assert_eq!(out.map(f32::to_bits), played.map(f32::to_bits), "{buffers}: {out:?}");
+            assert_eq!((run.buffers(), run.devices()), (buffers, devices));
+        }
     }
 
     #[test]
