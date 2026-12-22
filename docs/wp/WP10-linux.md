@@ -1707,6 +1707,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   checks Linux's invariants too, with thirteen seeds. It advances acceptance 3 by the classes slice
   S1's Claude job needs, and closes none: `place` and `RunWide` still read Windows' form, so a
   Linux path is `Unknown` in a run until the next part.
+- `wp10/path-places-linux` (amendment to WP2's `eileen-runtime` and `eileen-cli` and BUILD.md
+  section 2.12, on `wp10/path-classes-linux`): that next part, by the same proposed record.
+  `place`'s `Grounds` carry a `PathForm`, and in Linux's `qualify` keeps an absolute path and joins
+  any other with `/`, the allow-list is the form's, `//host/share` is no share, a variable's name
+  keeps its case with `~` as `HOME` alone, a `HEAD` that is a link counts as git counts it, and a
+  desktop entry's target is placed as a `.lnk` file's is on Windows. `RunWide` reads Linux's layout
+  (`paths/wide/linux.rs`: `HOME`, the XDG base folders, nono's Linux groups, the snap and Flatpak
+  browsers), through the servers' probe, and `eileen-cli` registers a Linux session with its
+  environment as spelled and its own folders as final paths (`RunWide::place_job`), but for one the
+  probe cannot read, one in Eileen's data folder and one that would turn the home into the job's.
+  The end that matters, a worker's `Write` into its own folder reaching the core as one it passes
+  and a `Write` or `Read` anywhere else refused, holds from the hook the CLI posts to the real
+  core's answer, over real files with `LinuxPathProbe` (`eileen-shell-linux::it::path_places`), and
+  over the fake on every OS (`eileen-runtime`'s `paths::place::tests::linux` and
+  `loopback::server::tests`). Windows' verdicts are unchanged, and Windows still registers a
+  session's folders as written. It advances acceptance 3, and closes none: no job by the real
+  claude CLI has run on Linux.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2169,9 +2186,10 @@ leads, and what would close each, the last three since the owner's merges in the
   saw a device click, or a device hold the hotkey's modifiers (#586, #590); on Linux each press
   and choice mutes, and nothing unmutes until the owner's device rule has a Linux form (Findings
   for other packages, point 35), which #644 proposes (Decisions to record).
-- Path classes. The runtime's `place` reads Windows' grammar, so every Linux path is `Unknown`,
-  whatever `LinuxPathProbe` answers (#443, above). `classify` takes Linux's form since
-  `wp10/path-classes-linux`, on #516; `place` and the run-wide lists follow.
+- Path classes, closed on the runtime's side: `classify` takes Linux's form since
+  `wp10/path-classes-linux`, on #516, and `place`, the run-wide lists and the session's own folders
+  since `wp10/path-places-linux`. Until then every Linux path was `Unknown`, whatever
+  `LinuxPathProbe` answered (#443, above).
 - The brain's environment, closed by #512. `brain_base` took Windows' sixteen names on every host,
   so a brain on Linux had no `HOME`, under which the claude CLI keeps its sign-in (point 21); it
   now takes the Unix list where variable names keep their case. No signed-in CLI has run under
@@ -2180,12 +2198,12 @@ leads, and what would close each, the last three since the owner's merges in the
   `NoProbe` elsewhere (`crates/eileen-cli/src/wiring/servers.rs:41-49`), so on Linux every path
   a worker's tool names is `Unknown` before the classifier reads it: `LinuxPathProbe` given to
   the servers off Windows, which #665's `LinuxPlatform::path_probe` is for, in #457's Linux arm
-  (Still open). The path classes' lead above holds even then.
+  (Still open).
 - The run-wide lists. Since #657 the run reads #648's toolchain, credential and browser folders
   once at start on Windows, through `WinPathProbe`
-  (`crates/eileen-cli/src/wiring/harness.rs:155-171`), and gives Linux none (`:180-184`): a Unix
-  layout of `RunWide::read` from WP2 (point 42), read through `LinuxPathProbe` in the same Linux
-  arm once the classifier reads Linux's paths (Still open).
+  (`crates/eileen-cli/src/wiring/harness.rs:155-171`), and gave Linux none until
+  `wp10/path-places-linux`, whose Linux layout both read through the probe the servers have
+  (point 42).
 - The zone reader in the run. Since #634 the core speaks the PC's local time on Windows, and
   since #756 on macOS (`crates/eileen-cli/src/wiring.rs:144-170`), and UTC on Linux (`:172-176`),
   though #202's reader is built: #457 (open), which makes the call.
@@ -2478,12 +2496,10 @@ the user's later changes, on 2026-12-13. Still open:
   recorded `mountinfo` line, not a real automount; what one read at a time on each mount costs a
   burst of walks on a cold local disk is not measured; the probe is not wired: nothing composes a
   `PathProbe` on Linux yet, and BUILD.md 3.4 has `eileen-cli` hand the runtime one that answers
-  `Unavailable` until the runtime's placement and the composition take this one; that placement
-  reads Windows' grammar, so even a wired probe leaves every Linux path `Unknown`, and its Linux
-  form, with the facts of this probe it would lean on and the suite's cases to add for them, is
-  proposed under Decisions to record ("The runtime's path classes on Linux",
-  `wp10/propose-unix-classifier`), where the classes' own form is built
-  (`wp10/path-classes-linux`); a real FUSE mount, an
+  `Unavailable` until the composition takes this one (#457); the runtime reads its answers since
+  `wp10/path-classes-linux` and `wp10/path-places-linux`, by the proposed record "The runtime's path
+  classes on Linux" (Decisions to record), whose cases for the suite, on the facts of this probe
+  they lean on, are still to add; a real FUSE mount, an
   automount point and a network mount are tested only as recorded `mountinfo` lines; and two
   points stay inferred: that `fusermount3` sets `user_id` to its caller's id, and that the claude
   CLI's file tools read `..` by name.
@@ -2513,20 +2529,22 @@ the user's later changes, on 2026-12-13. Still open:
   one, nor is a job folder that is itself a tier 3 folder under its short name; and Linux's
   invariants in the `windows_path` fuzz target have run over its corpus and the tables' names, not
   in a fuzz run.
+- From `wp10/path-places-linux`: `eileen-cli` still names Eileen's data folder alone, so
+  `$XDG_RUNTIME_DIR/eileen` and the machine root `$XDG_STATE_HOME/eileen` are `Elsewhere`, which the
+  core does not pass, and not `EileenData`; the Windows user's folders under WSL
+  (`/mnt/c/Users/<name>`) are `Elsewhere` too, since nothing in Linux's environment names that
+  user; npm reads `npm_config_prefix` in lower case as well [inferred], and only
+  `NPM_CONFIG_PREFIX` is read, so a prefix set that way is asked about; on WSLg and an ostree
+  system every existing file of a job has a second name that is `Elsewhere` (point 10), so a
+  worker's `Read` or `Edit` of one is refused there, and a `Write` of a new file passes; a desktop
+  entry that opens a URL or runs a bare program name has that text placed as a name in the entry's
+  folder (point 11); and Windows still registers a job folder behind a junction as written, where
+  the proposed record's choice 5 would register its final path on both.
 - The run's path probe (`wp10/record-owner-merges-1221`): since #641 `eileen run` gives its
   servers `NoProbe` off Windows (`crates/eileen-cli/src/wiring/servers.rs:41-49`), so a Linux run
   places every path a worker's tool names as `Unknown`, tier 2 and HUD only, before the
   classifier reads it. #665's `LinuxPlatform::path_probe` is the probe to pass, in #457's Linux
-  arm (open), and it changes no class until the runtime's `place` reads Linux's paths, as
-  `classify` does since `wp10/path-classes-linux` (#443, above).
-- The run-wide lists on Linux (`wp10/record-owner-merges-1221`): since #657 `eileen-cli` gives
-  Linux an empty `RunWide` (`crates/eileen-cli/src/wiring/harness.rs:180-184`), so a Linux run
-  has no `Toolchain`, `Credential` or `BrowserProfile` folder. The layout is WP2's, in
-  `paths/wide.rs` (point 42), with LINUX.md section 5's lists as its data; `eileen-cli`'s Linux
-  arm then reads it through `LinuxPathProbe`, as its Windows arm reads Windows' through
-  `WinPathProbe`. It must come with the classifier's Linux paths: before them `full` refuses
-  every Linux path, and a Linux folder in a scope makes every path tier 3 (`tier_three`, #443,
-  above).
+  arm (open); the runtime reads its answers since `wp10/path-places-linux`.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
   `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
@@ -3432,7 +3450,9 @@ for:
     gives (`.lnk` and `.url` on Windows, `.desktop` on Linux), and the answer can say whether it
     is a path (a `.lnk`'s target, a `file://` URL decoded), a URL (taken as a `.url` is) or a
     command line (an `Exec`, which sets `runs_code` and is never classified as a path). The
-    classifier never asks it about a symbolic link, which `final_path` already follows.
+    classifier never asks it about a symbolic link, which `final_path` already follows. Since
+    `wp10/path-places-linux` `place` asks it about a `.desktop` file in Linux's form and places the
+    one string it gets, which can only make a call stricter; the typed answer is still open.
 12. **The null device as a redirection target.** On Linux every path in `/dev` is `Refused`,
     so `Unknown`, and redirections are path positions, so `2>/dev/null` and `>/dev/null`, in a
     large share of the CLI's Bash commands, make each such command tier 2, HUD only; Windows'
@@ -3470,11 +3490,8 @@ the fake either form (`FakePathProbe::new(PathForm::Linux)`), and has BUILD.md 3
 strings as the OS writes them (on Linux absolute from `/`, section 2.12), with `full_path` on Linux
 keeping `..`, which `LinuxPathProbe`'s `final_path` applies on its walk. `classify` takes a form too
 since `wp10/path-classes-linux`: Linux's has the one root `/`, compares names as written where a match can lower a tier and in any case for tier 3, and the
-`paths::tests::linux` rows hold it on every OS. What stays is the move of `place`, which #686
-proposes ("The runtime's path classes on Linux", Decisions to record), since it still calls the
-two free functions, which keep Windows' form on every OS, and reads Windows' grammar itself: `qualify` gives a rooted path the base's drive and joins a relative
-one with a backslash, `read_two_ways` and `is_verbatim` read `\\?\`, `share_of` reads `//host/share`
-as a share where Linux reads `/host/share`, and a shortcut's folder is split at a backslash. And
+`paths::tests::linux` rows hold it on every OS. `place`, whose move #686 proposed ("The runtime's
+path classes on Linux", Decisions to record), takes the form since `wp10/path-places-linux`. And
 `final_path`'s answer for a process's folder of `/proc` is the root with its components missing,
 which may exist, so the classifier classes that answer by the path alone, as `Credential`.
 
@@ -4192,7 +4209,8 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     `Credential` or `BrowserProfile` folder, which costs nothing yet, since every Linux path is
     `Unknown` before it is classified. The proposed record "The runtime's path classes on Linux"
     (Decisions to record, its choice 7) makes the same ask with lists of its own, after nono's
-    Linux groups, for the owner to settle with it.
+    Linux groups, for the owner to settle with it. Built by `wp10/path-places-linux` in
+    `paths/wide/linux.rs`, with both lists, WP10's choice, open to the owner's word.
 43. **No test reaches the dispatcher through the harness** (WP3, WP2). The stub CLI that the
     harness's integration tests start in place of `claude` "ignores other arguments"
     (`crates/eileen-stub-harness/src/lib.rs:8`), `--mcp-config` among them, so it never starts
@@ -5650,7 +5668,15 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 - Status: proposed (by the assistant, for the owner and WP2 to accept, change or strike). Each
   of its eight choices ends in a recommendation the owner can answer yes or no. Built in part by
   `wp10/path-classes-linux`: choices 1 (a) and 2 (a) in the classifier, choice 4's rule for a
-  process's folder, choice 6's `data_dirs` and choice 8's fuzz invariants. The choice
+  process's folder, choice 6's `data_dirs` and choice 8's fuzz invariants; and by
+  `wp10/path-places-linux`: choices 1 (a), 4 and 6 in `place`, choice 3 (a), with the form in
+  place of the harness's flag, choice 5 (i) in Linux's form alone, since Windows' verdicts were
+  not to change, and choice 7's lists. That part goes past the text below in three places, each
+  stricter: a session's folder in Eileen's data folder, or whose final path is the root or holds
+  the home, keeps its written form; a `HEAD` that is a link counts though its target does not
+  exist; and a desktop entry's target is placed. Still open: choice 4's checked conversions, whose
+  gap the classifier closes by refusing U+FFFD; the runtime folder and the machine root in
+  `data_dirs` (6); and choice 8's cases for the probe's suite. The choice
   is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word. For `/proc` that part
   follows the Decision line below and not the wider words of choices 4 (i) and 8, so it is less
