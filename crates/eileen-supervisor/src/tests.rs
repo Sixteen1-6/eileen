@@ -164,7 +164,9 @@ fn helper_entry() {
             write_pids(&dir, &guard.pid.to_string());
         }
         #[cfg(target_os = "linux")]
-        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice") => {
+        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "tree"
+        | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
+        | "tree-forks-below") => {
             linux::helper_entry(name, &dir);
         }
         // Blocks until released, then exits with 259, which is STILL_ACTIVE.
