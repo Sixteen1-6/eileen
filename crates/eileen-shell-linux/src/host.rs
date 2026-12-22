@@ -109,7 +109,8 @@
 //!   none does not count against the owner that comes in the end. A call still opens one, and the
 //!   waits start over once a call's shortcut is taken or a session has lasted as long as the
 //!   longest wait after its bind's answer. A session that ends sooner may have ended because of
-//!   the bind, so it counts like one never bound. A portal that answers with a refusal ends the holder.
+//!   the bind, so it counts like one never bound. A portal that answers with a refusal ends the
+//!   holder.
 //! - It follows GNOME's and KDE's backend names too (`org.freedesktop.impl.portal.desktop`'s
 //!   `gnome` and `kde`). The portal keeps a session whose backend restarted, dead, and tells no
 //!   one, so when either name loses its owner, whether another takes it or none does, the

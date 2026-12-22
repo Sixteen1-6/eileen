@@ -342,6 +342,35 @@ fn a_portal_that_dies_after_every_bind_is_opened_once_more_than_there_are_waits(
     rig.assert_not_asked(&mut reports);
 }
 
+/// Each portal is replaced in place just after its bind. With one wait two of them are opened on,
+/// and a call for a shortcut starts the count over.
+#[test]
+fn a_portal_replaced_after_every_bind_is_opened_on_no_more_than_one_that_dies() {
+    let mut rig = Rig::new(PrivateBus::start(), Modes::GRANT, DEFAULT_DEADLINE, &[NEVER]);
+    let replaced = |rig: &mut Rig| {
+        let (fake, reports) = FakeShortcuts::new(Modes::GRANT);
+        let flags = RequestNameFlags::ALLOW_REPLACEMENT
+            | RequestNameFlags::REPLACE_EXISTING
+            | RequestNameFlags::DO_NOT_QUEUE;
+        (rig.fakes.shortcuts_with(&rig.bus, fake, flags), reports)
+    };
+    let (_second, mut reports) = replaced(&mut rig);
+    bind_of(&mut reports, 1);
+    assert!(matches!(answer_of(&mut rig.events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    let (_third, mut reports) = replaced(&mut rig);
+    bind_of(&mut reports, 1);
+    assert!(matches!(answer_of(&mut rig.events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    rig.shell.register_hotkey("ctrl+alt+shift+b", 2).unwrap();
+    bind_of(&mut reports, 2);
+    assert!(matches!(answer_of(&mut rig.events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    let (_fourth, mut reports) = replaced(&mut rig);
+    bind_of(&mut reports, 2);
+    assert!(matches!(answer_of(&mut rig.events), LinuxShellEvent::ShortcutsBound(_)), "bound");
+    let (_fifth, mut reports) = replaced(&mut rig);
+    rig.assert_off();
+    rig.assert_not_asked(&mut reports);
+}
+
 #[test]
 fn a_portal_whose_sessions_last_is_opened_on_however_often_it_restarts() {
     let mut rig = Rig::new(PrivateBus::start(), Modes::GRANT, DEFAULT_DEADLINE, &[SOON]);
