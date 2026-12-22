@@ -1811,6 +1811,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   found when the wait, the 256 processes or the descriptors run out. Merged under the owner's word of
   2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open to the
   owner's word. The proposal's other choices stay proposed.
+- `wp10/idle-io-priority`, #197 (amendment): WP0's `eileen-supervisor` and BUILD.md section 4.1,
+  a Claude session in the idle I/O class on Linux through `ioprio_set`, with `libc` 0.2.190 as a
+  workspace dependency. The choice is WP10's, merged under the owner's word of 2026-12-20 that an
+  amendment may merge once its checks pass; not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2375,11 +2379,10 @@ merged, merged after it in that order (their lines above).
     6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which named a type zbus 6 no
     longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; it was
     stacked on #203 until #203 merged.
-  - #197 (`wp10/idle-io-priority`, ready, into `main`, free of conflicts with it): section 4.1
-    with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in the
-    idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the supervisor's
-    Still open point below; it builds on `main` at 31dca73 (head ed320fc, whose CI run 50321167657
-    passed), with #456's and #463's Linux `ipc` forms.
+  - #197 (`wp10/idle-io-priority`, ready then, merged since, its line above): section 4.1
+    with `libc` 0.2.190 in the root manifest, so that a `ClaudeSession` child on Linux runs in
+    the idle I/O class (`ioprio_set` before exec in `eileen-supervisor`), part of the
+    supervisor's Still open point below.
   - #113 (`wp10/private-bus-spawn-route`, a draft then, merged since, its line above): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
@@ -2440,14 +2443,14 @@ Planned, not yet opened:
 - What decision D86 gives WP10, in BUILD.md section 6.4's W1 order, now that #456 and #463 put the
   Linux forms of `eileen-supervisor`'s `ipc` module on `main` (items 3 and 4, on the types of
   #213, #438 and #439) and #486 the fuzz targets of their two parsers:
-  - the rest of the `ipc` work on Linux: an amendment of BUILD.md section 4.1 that pins `libc` for
-    the one `getsockopt` of `SO_PEERPIDFD` in the supervisor's `ffi` module, unless a rustix
-    release that wraps it comes first (until then `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s
-    process id and checks the start time, which leaves a window from the client's connect to the
-    accept, plus a clock tick); the token files of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`,
-    which the runtime makes, the rest of `run/` staying under the data folder (point 29 of
-    Findings for other packages); and L1's measurement of `tcp_client_pid`'s walk. The fuzz
-    targets' rows are #205's (open, above);
+  - the rest of the `ipc` work on Linux: the one `getsockopt` of `SO_PEERPIDFD` in the
+    supervisor's `ffi` module, with the `libc` that BUILD.md section 4.1 pins since #197
+    (`wp10/idle-io-priority`), unless a rustix release that wraps it comes first (until then
+    `Peer` opens `/proc/<pid>` by `SO_PEERCRED`'s process id and checks the start time, which
+    leaves a window from the client's connect to the accept, plus a clock tick); the token files
+    of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`, which the runtime makes, the rest of `run/`
+    staying under the data folder (point 29 of Findings for other packages); and L1's measurement
+    of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open, above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -2704,23 +2707,25 @@ the user's later changes, on 2026-12-13. Still open:
 - The supervisor (#106, #115, #118, `wp10/supervisor-tree-kill`): the cgroup scope (Planned
   above), without which a cancel of a Claude session leaves what a finished Bash command had
   started in the background, whose parent has exited, and the CLI's own exit leaves a command
-  that runs, since the CLI starts each in a session of its own (point 44); and idle I/O priority for
-  Claude sessions and builds, which needs an `ioprio_set` call (LINUX.md section 5): the
-  amendment #197 for Claude sessions (open, above), and one for builds (Planned above).
+  that runs, since the CLI starts each in a session of its own (point 44). A Claude session runs in
+  the idle I/O class (#197, `wp10/idle-io-priority`), but builds under `cargo xtask` do not: WP0's
+  build guard (#108) could run cargo through `ionice -c 3` beside `nice -n 10`, skipped where
+  `ionice` is absent, with a test in xtask's style, an amendment (Planned above; LINUX.md section
+  5).
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
-  peer's pidfd (`SO_PEERPIDFD`), which waits for `libc` (Planned above), so until then a process
-  that took the peer's number between its connect and `since`, or within the tick after, passes;
-  the rows of BUILD.md section 4.7's table for `linux_proc_stat` and `linux_sock_diag`, the fuzz
-  targets of the `stat` and `sock_diag` parsers that #486 added, which the amendment #205 adds
-  (Findings for other packages, point 15); the sockets' folder from the runtime's data directory,
-  an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
-  for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
-  the inotify watch on the folder that LINUX.md section 5 proposes. A caller's job is its
-  session, so the run's servers take a child of the run in no registry, and a process a job
-  started in a session of its own, as outside every job, where macOS refuses the first as unknown
-  and counts the second in its job: rows (c) and (d) of `wp10/run-callers-table`'s table
-  (`eileen-shell-linux::it::run_callers`), point 44's gap, which jobs by proven parents would
-  close (the proposed record of that name, Decisions to record).
+  peer's pidfd (`SO_PEERPIDFD`), which waits for its `getsockopt` (Planned above), so until then
+  a process that took the peer's number between its connect and `since`, or within the tick
+  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
+  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that #486 added,
+  which the amendment #205 adds (Findings for other packages, point 15); the sockets' folder from
+  the runtime's data directory, an error of its own for an unsafe folder, and the clock a
+  `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
+  `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that LINUX.md
+  section 5 proposes. A caller's job is its session, so the run's servers take a child of the run in
+  no registry, and a process a job started in a session of its own, as outside every job, where
+  macOS refuses the first as unknown and counts the second in its job: rows (c) and (d) of
+  `wp10/run-callers-table`'s table (`eileen-shell-linux::it::run_callers`), point 44's gap, which
+  jobs by proven parents would close (the proposed record of that name, Decisions to record).
 - The twelve Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
   `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
@@ -3753,12 +3758,12 @@ extension says; the probe refuses an extension whose possible types open differe
 section 5, would state both.
 
 For WP2 and WP0, from building the caller checks on Linux (`wp10/ipc-linux-callers`, D86) on
-#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, which
-needs `libc` (Planned), a process that took the number between the client's connect and
-`since`, or within the tick after, passes on Linux. Point 5 is built as it asks: two processes
-that hold one socket give `None` when the walk can read both, and a holder that is not
-dumpable, whose descriptors the kernel gives to root, is not counted
-(`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
+#438's interface. Point 1 stands: `Peer::open` takes a number, so without `SO_PEERPIDFD`, whose
+`getsockopt` is not written yet (Planned; #197 pins the `libc` it needs), a process that took
+the number between the client's connect and `since`, or within the tick after, passes on Linux.
+Point 5 is built as it asks: two processes that hold one socket give `None` when the walk can
+read both, and a holder that is not dumpable, whose descriptors the kernel gives to root, is not
+counted (`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
 `PeerFacts.jobs`' doc: on Linux a member can leave its job's session, though none can join
 one. Three more:
 
@@ -3971,7 +3976,7 @@ Windows target tables only, or else a stream path through the audio-server clien
     (`crates/eileen-speech/src/cli.rs`), and slice S1's first live run uses that stand-in on
     both OSes. What the missing models block on Linux is real recognition and Kokoro's voice,
     which S1-L's acceptance (acceptance 3) needs: section 6.4's S1 live answers the fast path
-    through `SpeechCmd::Speak`, its latency including Kokoro's first clause (BUILD.md:4421), on
+    through `SpeechCmd::Speak`, its latency including Kokoro's first clause (BUILD.md:4514), on
     the real microphone and speakers. A Linux build would pin, in `fetch-native`'s table with
     each size and SHA256: sherpa-onnx 1.13.8's Linux x64 shared build without espeak-ng, which
     WP4's `native.yml` would build beside the Windows one, since section 2.8's reason ("No GPL
@@ -4651,7 +4656,8 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   (2026-12-20).
 - rustix 1.1.6, the workspace's since #214 (1.1.5 before), wraps `SO_PEERCRED` but not
   `SO_PEERPIDFD` (Linux 6.5), so the one call that gives a peer's pidfd from its socket needs
-  `libc`, which BUILD.md section 4.1 does not pin (Planned).
+  `libc`, which BUILD.md section 4.1 did not pin until #197 (`wp10/idle-io-priority`) took it
+  for `ioprio_set` (Planned).
 - WSLg mounts the distribution's own root file system a second time, read-only, at
   `/mnt/wslg/distro` (same device, root `/`), so every file under `/home` has a second name
   there. A bind-mount rule by mount root (field 4 of `mountinfo` other than `/`) misses it, and
@@ -5728,7 +5734,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   on `UserInput` (:1832 and :1833) and section 3.3.4's `ApprovalSource` (`HudClick` and `Hotkey`,
   :1943 and :1944), which say "Raw Input"; section 3.3.6's wire (:2054), for `physical` on Linux;
   section 2.6 (:575), whose stop on physical input has no device source on Linux (point 20);
-  and section 7's risk on telling "a device from a program" (:4822); with a line in the revision
+  and section 7's risk on telling "a device from a program" (:4838); with a line in the revision
   log. The docs of `physical` and `UserInput` in `eileen-contracts` are WP0's, and
   `wp10/device-rule-linux`'s Suggested guidance changes give them. Then in `eileen-shell-linux`
   `mute_input` (`src/host/mute.rs`, #625) turns the mute hotkey's counted press into
@@ -5740,7 +5746,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   by a GNOME Shell extension (LINUX.md section 3's first option) would send its clicks over
   D-Bus, where a sender check like the portal's could apply [inferred].
 - Source: `wp10/device-rule-linux`; BUILD.md sections 2.5 (:541), 2.6 (:575), 2.9 (:792 and
-  :794), 3.3.3 (:1832), 3.3.4 (:1943 and :1944), 3.3.6 (:2054) and 7 (:4822), and the revision
+  :794), 3.3.3 (:1832), 3.3.4 (:1943 and :1944), 3.3.6 (:2054) and 7 (:4838), and the revision
   log's entries for #587 and #591; `eileen-shell-win`'s
   `click.rs`, `hotkey.rs` and `doubt.rs` (#586, #590); `eileen-shell-linux`'s `src/shortcuts.rs`,
   `src/tray.rs` and `src/host/mute.rs`; `crates/eileen-contracts/src/hud.rs`; LINUX.md sections
@@ -5763,7 +5769,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   `eileen-runtime`'s `paths.rs`, `paths/place.rs` and `paths/wide.rs` and `eileen-cli`'s
   `wiring/endpoints.rs` and `wiring/harness.rs` (both crates WP2's, line 13 of each `Cargo.toml`).
 - Needs: S1's Claude job ("create a file called hello dot txt containing hi in the scratch repo",
-  LINUX.md:386) passes the core only when every `PathFact` of the worker's `Write` is `JobFolder`
+  LINUX.md:387) passes the core only when every `PathFact` of the worker's `Write` is `JobFolder`
   or `JobTemp` with no git component (`crates/eileen-core/src/worker.rs:286-292`); anything else
   is no allow, the CLI then raises `PermissionRequest`, and the core denies that as the tripwire
   (:312-317). On `main` at 9e3775a9 every Linux path is `Unknown`, each step reading Windows'
@@ -5827,14 +5833,14 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        (:324). The broad match of the tier 3 lists (credentials, browser profiles, Eileen's data)
        keeps its key in both forms: cut at a colon, trailing dots and spaces off, Unicode's simple
        case folding (:372-391). Cost: on a mount that folds case (WSL's `/mnt/<drive>`, FAT and
-       exFAT, ext4 folders with casefolding; LINUX.md:274) a path spelled in another case than
+       exFAT, ext4 folders with casefolding; LINUX.md:273) a path spelled in another case than
        the job folder is `Elsewhere`, asked, never lower; and a Linux name that folds to a
        credential's (`~/.SSH`, `~/.ssh:x`) is tier 3, a cost only for such names. No trait change.
      - (b) ASCII case ignored in the strict match, as on Windows. Cost: on ext4 `/home/u/JOB` is
        another folder, so a worker's `Write` of `/home/u/JOB/x` beside the job folder
        `/home/u/job` would be `JobFolder`, tier 1, outside the job.
      - (c) Exact in every match. Cost: on WSL `/mnt/c/Users/<name>/.SSH/id_ed25519` reaches the
-       Windows user's key, which LINUX.md:275 makes `Credential`, and it would read as
+       Windows user's key, which LINUX.md:274 makes `Credential`, and it would read as
        `Elsewhere`, tier 2; so would a casefolded ext4 folder's.
      - (d) The probe says whether the final path's mount or folder folds case, and each match
        follows it. Exact, but a new field or method of WP0's `PathProbe`, and a fact
@@ -5842,7 +5848,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      - `.git` keeps its rule in both forms (`is_dotgit`, paths.rs:212-229: any ASCII case,
        trailing dots and spaces, NTFS short names). It only flags a path, so a write there takes
        at least tier 2, HUD only: strict on ext4, exact on the mounts above. This replaces
-       LINUX.md:274's rule, which applies the spellings by file system (as :247 does `GIT~<n>`):
+       LINUX.md:273's rule, which applies the spellings by file system (as :246 does `GIT~<n>`):
        the OS-wide rule is a superset of it, costs only a flag, and needs no per-mount fact the
        probe does not read. Git does the same,
        `core.protectNTFS` being on by default on every OS in its source (`environment.c` lines
@@ -5876,7 +5882,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        place.rs:218; `/dev/null` among them, whose cost for shell redirections point 12 of
        Findings for other packages weighs, for the owner.
      - A process's folder passes and comes back unopened as the root with its components missing
-       (walk.rs:21-22; LINUX.md:245), to be classed `Credential` by the path alone (LINUX.md:270),
+       (walk.rs:21-22; LINUX.md:244), to be classed `Credential` by the path alone (LINUX.md:269),
        since a session's tokens live in its environment. Options: (i) a fixed rule of Linux's form
        in `tier_three` (paths.rs:114-134): a final path under `/proc` is `Credential`, whatever
        the scope; (ii) `/proc` as an entry of Linux's run-wide credentials. With (ii) a scope built
@@ -5907,11 +5913,11 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      - The facts. `final_path` walks each link, answers the kernel's name for the deepest part
        reached (walk.rs:394-400), refuses a `..` that removes a link by name, which the kernel and
        Node read differently (walk.rs:12-15), and refuses a FUSE mount a user made, a network
-       mount of this machine and an automount point (LINUX.md:245, :248-249). `link_names`
+       mount of this machine and an automount point (LINUX.md:244, :247-248). `link_names`
        answers every name a file or a folder has across the mounts of its file system, bind
        mounts and WSLg's `/mnt/wslg/distro` among them, and `Refused` for a file that is not a
        folder and has more than one hard link (`crates/eileen-shell-linux/src/paths.rs:14-16`;
-       LINUX.md:246, :250-251).
+       LINUX.md:245, :249-250).
      - The job's folders as final paths. The classifier compares final paths with entries that
        "should be final paths themselves" (paths.rs:32), which `RunWide::finals` and `data_folder`
        make of the run-wide lists and the data folder (wide.rs:282-328), but the job's folders,
@@ -5926,7 +5932,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      - Second names. `place` classes each other name of an existing file (place.rs:235-251), and
        the core passes only when every one is the job's (worker.rs:289-292). Under WSLg every file
        under the home has a second name under `/mnt/wslg/distro` that is `Elsewhere`
-       (LINUX.md:251), so there every `Read` and `Edit` of an existing job file is asked, and a
+       (LINUX.md:250), so there every `Read` and `Edit` of an existing job file is asked, and a
        `Write` of a new one is not (other names are read only when nothing is missing,
        place.rs:235). Options: (i) the strictest class across names, as section 2.12 has it
        ("takes the strictest class", BUILD.md:1018); (ii) point 10's rule, an amendment of section
@@ -5953,7 +5959,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `wiring/harness.rs:98` does on Windows), in place of the written path off Windows
        (:116-120). But one `data_dir` (paths.rs:64-65; endpoints.rs:52) no longer holds all of
        Eileen's data on Linux: the sockets and the token files `run/bus.json` and
-       `run/session.json` sit under `$XDG_RUNTIME_DIR/eileen` (LINUX.md:226-227, :269), and #649
+       `run/session.json` sit under `$XDG_RUNTIME_DIR/eileen` (LINUX.md:225-226, :268), and #649
        keeps the machine-wide files at the build guard's root, `$XDG_STATE_HOME/eileen`, where
        Windows keeps them under `%LOCALAPPDATA%\eileen` (section 2.15, "machine-wide",
        BUILD.md:1202). Section 2.12's class table makes the token files `EileenData`, tier 3
@@ -5991,7 +5997,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `.credentials`, `.secrets`, `.keys`, `.bunfig.toml` and the config base's
        `bun/bunfig.toml`; KDE's wallet files under the data base's `kwalletd` [inferred]; and the
        moved folders of wide.rs:124-138, with `PASSWORD_STORE_DIR`. Under WSL the Windows user's
-       folders (LINUX.md:275) need that user's profile, which Linux cannot name without Windows'
+       folders (LINUX.md:274) need that user's profile, which Linux cannot name without Windows'
        interop: left out, and said so in the layout's doc.
      - `BrowserProfile`: nono's Linux group (the config base's `google-chrome`, `chromium`,
        `microsoft-edge`, `BraveSoftware`, `vivaldi` and `opera`, and `~/.mozilla/firefox`), with
@@ -6000,7 +6006,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `User Data` and Linux's apart [inferred]; Ubuntu's snaps (`~/snap/firefox`,
        `~/snap/chromium`) [inferred]; and Flatpak's by app ID (`~/.var/app/org.mozilla.firefox`,
        `com.google.Chrome`, `org.chromium.Chromium`, `com.brave.Browser`, `com.microsoft.Edge`)
-       [inferred]. LINUX.md:271's whole `~/.var/app` would put every Flatpak app's data at tier 3.
+       [inferred]. LINUX.md:270's whole `~/.var/app` would put every Flatpak app's data at tier 3.
      - `~/.config` and `~/.cache` themselves are no list. Each holds settings or caches beside the
        entries above, and what no list names stays `Elsewhere`, as `%APPDATA%` does on Windows.
        Listing either whole as `Credential` would make every settings read tier 3, never asked,
@@ -6012,10 +6018,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        `$NPM_CONFIG_PREFIX/lib/node_modules` (a Unix prefix keeps them under `lib/`, where Windows'
        keeps them at the prefix, wide.rs:260 [inferred]) and uv's cache (`$UV_CACHE_DIR`, else the
        cache base's `uv` [inferred]). npm's default prefix (apt's Node, nvm) waits for point 31's
-       measurement. Not LINUX.md:272's `~/.cargo` whole, which holds `credentials.toml`, nor `/usr`
+       measurement. Not LINUX.md:271's `~/.cargo` whole, which holds `credentials.toml`, nor `/usr`
        or `/opt`, which would read every file in them at tier 0 with no `private_read`.
      - Never read: `finals` reaches each listed path through the walk's `O_PATH` opens, which read
-       no file's contents (LINUX.md:244), and `RunWide`'s `Debug` shows counts alone
+       no file's contents (LINUX.md:243), and `RunWide`'s `Debug` shows counts alone
        (wide.rs:65-76), so no listed path is read or logged.
      - Recommended: the Unix layout in `wide.rs` with these lists, read in `eileen-cli`'s Linux arm
        through `LinuxPathProbe`'s `finals`, as Windows' is (`wiring/harness.rs:91-107`).
@@ -6074,8 +6080,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   follows git's own choice to apply its NTFS rule on every OS.
 - Consequences: Until the owner answers, every Linux path stays `Unknown` and S1-L's Claude job
   is refused at its first `Write`; nothing else on Linux changes. On yes, WP2's three pieces come
-  in the order of 8, each with its tests, and LINUX.md section 5's class lists (:269-272) and
-  its by-file-system `.git` and `GIT~<n>` rules (:247, :274) follow by WP10. Windows keeps its
+  in the order of 8, each with its tests, and LINUX.md section 5's class lists (:268-271) and
+  its by-file-system `.git` and `GIT~<n>` rules (:246, :273) follow by WP10. Windows keeps its
   behaviour (its form is today's grammar, its strict match still ignores ASCII case, its
   environment stays upper-cased) but for choice 4's checked conversions and choice 5's final
   paths at registration, which apply on both OSes. Linux keeps three costs:
@@ -6105,7 +6111,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 - Amends: BUILD.md section 2.12's Linux bullet under "Where the checks run" (BUILD.md:1108),
   which also still says that every call of the module answers `Unsupported` (point 41); section
   3.1's `ipc` paragraph, which names the cgroup scope among the module's Linux forms (:1370);
-  LINUX.md section 5's `Jobs` bullet (LINUX.md:187-190), and for a cancel its Supervision
+  LINUX.md section 5's `Jobs` bullet (LINUX.md:188-191), and for a cancel its Supervision
   bullet's "is not reached" (:155) and the record above "What outlives a supervised child in a
   crash is the cgroup scope's"; and the job half of the record above "On Linux, the ipc sockets
   and token files live under XDG_RUNTIME_DIR, and a job is a session until the cgroup scope". The
@@ -6115,7 +6121,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   was; and one call at `eileen run`'s start in `eileen-runtime`, which is WP2's
   (`crates/eileen-runtime/Cargo.toml:13`).
 - Needs:
-  - A Linux job is the session its child leads (LINUX.md:187), and `Peer::facts` compares
+  - A Linux job is the session its child leads (LINUX.md:188), and `Peer::facts` compares
     sessions alone (`crates/eileen-supervisor/src/ipc/linux/callers.rs:112-127`, through
     `Leader::holds_session`, `ipc/jobs.rs:44-73`), so a process that calls `setsid` is in no
     job: `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` asserts it
@@ -6126,7 +6132,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
     from its start, and a cancel, which kills the CLI's process group
     (`crates/eileen-supervisor/src/linux.rs:156-180` at 4f858ed0), leaves it running.
   - The cgroup scope does not hold a process that moves itself: under systemd the cgroups a move
-    needs belong to the user (LINUX.md:190).
+    needs belong to the user (LINUX.md:191).
   - macOS has the same process model and no Job Objects. The owner's #734
     (`origin/wp13/supervisor-jobs`, 8287bc41) places a caller by its proven parents
     (`crates/eileen-supervisor/src/ipc/macos/lineage.rs:1-35` there), where leaving a session or
@@ -6186,7 +6192,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
          (loopback/server.rs:470-475), which bounds the caller's wait, not the task, which runs
          on to its end.
      - (ii) The cgroup scope's membership. Cost: a process of the user can write itself into a
-       scope and out of one (LINUX.md:190), so membership proves neither in nor out, and the scope
+       scope and out of one (LINUX.md:191), so membership proves neither in nor out, and the scope
        keeps only the kill, the memory limit and the CPU weight, which it keeps under (i) too.
      - (iii) The session, as now. Cost: point 44 stays whole. Every Bash command passes the
        endpoints' check, and rows (c) and (d) stay apart from MACOS.md section 6's table
@@ -6229,10 +6235,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
        - The skip set is every child the supervisor spawned, not the registry's entries, since
          two kinds of supervised child are the core's and in no registry. One is spawned with no
          registry: `ChildSpec::new` defaults to `jobs: None`
-         (`crates/eileen-supervisor/src/child.rs:151`), and the harness's git calls run that way
+         (`crates/eileen-supervisor/src/child.rs:162`), and the harness's git calls run that way
          in the core (`crates/eileen-harness/src/git.rs:401-404`). The other is a registered
          child whose `Child` dropped: its entry leaves at once (`ipc/jobs.rs:178-189`,
-         child.rs:382-385), and tokio puts the child in its orphan queue and reaps it later by
+         child.rs:394-398), and tokio puts the child in its orphan queue and reaps it later by
          its id (tokio 1.53.3's `src/process/unix/pidfd_reaper.rs:203-209`). Both lead a session
          of their own (linux.rs:3-5), so the session test skips neither. Reaping one would take
          its exit status from the harness's wait, which would get `ECHILD`, or from tokio's
@@ -6297,7 +6303,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
          everything below it, and what a finished command left behind ends when the run stops,
          no longer after it. A crash of the core still leaves both to the user's service manager
          (the record "What outlives a supervised child in a crash is the cgroup scope's").
-         BUILD.md 4.7's invariant 8, "killed children leave no descendants" (BUILD.md:3874), then
+         BUILD.md 4.7's invariant 8, "killed children leave no descendants" (BUILD.md:3890), then
          holds on Linux for what is below a leader at its kill.
        - Cost: a walk and a bounded wait per level at each cancel. A process the user cannot
          signal (set-user-ID) is not stopped, and one in uninterruptible sleep stops only when it
@@ -6356,7 +6362,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   walk, and the cgroup scope stays planned for what a crash leaves, the memory limit and the CPU
   weight. S1-L's Claude job does not wait for the scope.
 - Why: Point 44 makes the session rule wrong for every Bash command, not only for a process that
-  leaves on purpose, and the scope cannot hold a process that moves itself (LINUX.md:190). A
+  leaves on purpose, and the scope cannot hold a process that moves itself (LINUX.md:191). A
   process cannot change its parent but by that parent's exit, and with the core as subreaper
   that exit hands it to the core, where it is unknown and refused, never outside. The owner chose
   the same rule for macOS, so both Unix OSes would give MACOS.md section 6's table the same
@@ -6371,11 +6377,11 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   (jobs.rs:60-72): it fails closed. The guard, the one child outside every job (detached.rs:1-2),
   is the core's child in no registry and so unknown, which changes nothing, since it reaches the
   core only over its own local socket (BUILD.md:333) and no caller check reads that. A process
-  started through the user's service manager or D-Bus activation stays outside, as LINUX.md:188
+  started through the user's service manager or D-Bus activation stays outside, as LINUX.md:189
   says now and as on Windows through the shell, WMI or the Task Scheduler (BUILD.md:1107), so
   BUILD.md section 7's open risk stays open until v0.2's sandbox. When the scope comes it keeps
   the kill on a crash, the memory limit with `memory_limit_hit` and the CPU weight, and no caller
-  check reads it: LINUX.md:189's `in_any_job` by scope goes.
+  check reads it: LINUX.md:190's `in_any_job` by scope goes.
 - Source: point 44 (#687) and its measurement under Measured, and not yet verified; #775's
   `run_callers.rs`, read at 4a2d97c6; on `main` at dd08ab9a, `crates/eileen-supervisor/src/`'s
   `ipc/jobs.rs`, `ipc/linux/callers.rs`, `ipc/linux/stat.rs`, `linux.rs`, `detached.rs` and
