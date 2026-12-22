@@ -297,19 +297,19 @@ mod tests {
     fn serve(mut client: UnixStream, heard: &SyncSender<Request>) {
         client.set_read_timeout(Some(ANSWER_WITHIN.budget())).unwrap();
         let word = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
-        let mut head = [0; 20];
-        while client.read_exact(&mut head).is_ok() {
-            assert_eq!(word(&head[4..8]), NONE, "a packet, and no audio");
-            let mut payload = vec![0; usize::try_from(word(&head[..4])).unwrap()];
+        let mut descriptor = [0; 20];
+        while client.read_exact(&mut descriptor).is_ok() {
+            assert_eq!(word(&descriptor[4..8]), NONE, "a packet, and no audio");
+            let mut payload = vec![0; usize::try_from(word(&descriptor[..4])).unwrap()];
             client.read_exact(&mut payload).unwrap();
             // The command and the tag, a tagged number each, then the values.
             let command = word(&payload[1..5]);
             heard.send((command, payload[10..].to_vec())).unwrap();
             let reply = [number(REPLY), payload[5..10].to_vec(), answer(command)].concat();
             let words = [u32::try_from(reply.len()).unwrap(), NONE, 0, 0, 0];
-            let head = words.map(u32::to_be_bytes).concat();
+            let descriptor = words.map(u32::to_be_bytes).concat();
             // Unread by a client that has closed.
-            let _ignored = client.write_all(&[head, reply].concat());
+            let _ignored = client.write_all(&[descriptor, reply].concat());
         }
     }
 
