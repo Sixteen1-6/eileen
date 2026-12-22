@@ -400,7 +400,11 @@ fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
         ],
         "it asked for no events (SUBSCRIBE), which alone would tell it"
     );
-    assert_eq!(values(first, CREATE_RECORD_STREAM)[3], Value::String(Some(MONITOR.to_owned())));
+    assert_eq!(
+        values(first, CREATE_RECORD_STREAM)[3],
+        Value::String(Some(MONITOR.to_owned())),
+        "it recorded the headset's monitor by its name"
+    );
     assert_eq!(
         values(second, CREATE_RECORD_STREAM)[3],
         Value::String(Some(DISPLAY_MONITOR.to_owned())),
