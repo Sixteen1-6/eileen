@@ -1675,27 +1675,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   not yet read from a real PipeWire, and acceptance 4 by one more field under the thirteenth
   target, not yet fuzzed. The endpoint list and its watch come next.
 - `wp10/audio-linux-streams` (feature, stacked on `wp10/audio-endpoints-defaults`):
-  `eileen-audio-linux` gives an audio host the default devices as streams, with none of the client's types in a signature, since BUILD.md section 3.1
-  lets `eileen-audio` take this crate and not `eileen-audioserver-linux`. `CaptureStream` opens
-  the microphone, a record stream with no source named, or the loopback, a record stream on the
-  default sink's monitor, by the lookups `default_capture` and `default_render_loopback` make, now
-  shared; both in 48 kHz mono, so the conversion to 16 kHz stays `eileen-audio`'s, measured against
-  section 6.6's bar. A default source that is a sink's monitor, the one a server falls back to with
-  no microphone, is `NotFound` for the stream, and now for `default_capture` too.
-  `RenderStream` opens the speakers as `PlaybackSpec::SPEAKERS` has them. Each open is corked and
-  within one deadline for all it asks, `start` uncorks it apart, `thread_id` gives its audio
-  thread's kernel id, and errors are `PlatformError`'s. `Lost` has the three reasons
+  `eileen-audio-linux` gives an audio host the default devices as streams, with none of the client's
+  types in a signature, since BUILD.md section 3.1 lets `eileen-audio` take this crate and not
+  `eileen-audioserver-linux`. `CaptureStream` opens the microphone, a record stream with no source
+  named, or the loopback, a record stream on the default sink's monitor, by the lookups
+  `default_capture` and `default_render_loopback` make, now shared; both in 48 kHz mono, so the
+  conversion to 16 kHz stays `eileen-audio`'s, measured against section 6.6's bar. A default source
+  that is a sink's monitor, the one a server falls back to with no microphone, is `NotFound` for the
+  stream, and now for `default_capture` too. `RenderStream` opens the speakers as
+  `PlaybackSpec::SPEAKERS` has them. A default sink that is the server's placeholder, `auto_null`,
+  the one it holds with no output device, is `NotFound` for the speakers, the loopback and now
+  `default_render_loopback`, since it plays into nothing and a reply there would pass for played.
+  Each open is corked and within one deadline for all it asks, `start` uncorks it apart, `thread_id`
+  gives its audio thread's kernel id, and errors are `PlatformError`'s. `Lost` has the three reasons
   `eileen-audio`'s host reports: `Changed` for a move, `Gone` for a kill and `Failed` for the
   connection's end; a suspension, a start and an underflow report nothing. A capture stream that has
   moved hands on no more audio, since PulseAudio can move a loopback to the microphone and a
-  microphone to a monitor; an open loopback is mostly not told of a new default sink (both in
-  Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`, extended to
-  streams, `eileen-audio-linux::it::streams` (twelve tests) and one more in
-  `it::endpoints::defaults`;
+  microphone to a monitor; an open loopback is mostly not told of a new default sink (all three in
+  Surprises). Against the fake audio server of `wp10/audio-endpoints-defaults`, extended to streams,
+  `eileen-audio-linux::it::streams` (fifteen tests) and two more in `it::endpoints::defaults`;
   against WSLg's PulseAudio 17.0, the loopback on a null sink of the test's own and silence on the
-  default sink (Measured). It advances BUILD.md 6.12 acceptance 3 by what `eileen-audio`'s
-  Linux host is to open, which nothing opens yet. That host, in `eileen-audio`, comes next, as an
-  amendment, and `SUBSCRIBE` in the client, for the loopback.
+  default sink; and against a PulseAudio 16.1 and a `pipewire-pulse` 1.0.5 of the test's own, with
+  no device, the placeholder refused (Measured). It advances BUILD.md 6.12 acceptance 3 by what
+  `eileen-audio`'s Linux host is to open, which nothing opens yet. That host, in `eileen-audio`,
+  comes next, as an amendment, and `SUBSCRIBE` in the client, for the loopback.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3103,8 +3106,9 @@ below).
     eleven new tests in `eileen-audio-linux::it::endpoints::defaults`, and two cases of the
     `AudioEndpoints` suite), `wp10/audio-linux-streams` (the default microphone, loopback and
     speakers as streams a host opens and starts apart, against the same fake server,
-    `eileen-audio-linux::it::streams`, twelve tests, and
-    `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone`),
+    `eileen-audio-linux::it::streams`, fifteen tests, and
+    `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
+    `a_servers_placeholder_sink_is_no_loopback_endpoint`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4751,8 +4755,9 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   user's, so `default_capture` and `CaptureStream::microphone` answer `NotFound` for a default
   source that monitors a sink (`SourceInfo::monitor_of_sink`), and a microphone that has moved
   hands on no more audio, so its host opens it again and the check runs again. A default that turns
-  into a monitor between that check and the stream's creation is not seen. Read in the sources, not
-  seen on a server (Not yet verified).
+  into a monitor between that check and the stream's creation is not seen. Read in the sources, and
+  the default source of a server with no microphone seen on both (Measured); an unplugged one is not
+  (Not yet verified).
 - An open loopback stays on the old sink when the default sink changes, while there is a microphone,
   and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the streams of the
   old default to the new one: a new default sink takes the old sink's inputs
@@ -4773,6 +4778,18 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   the new default sink's monitor or a microphone just plugged in, with the loopback's own sink still
   there. So a loopback that has moved hands on no more audio, and the user's own voice never passes
   for what the speakers play. Read in the sources, not seen on a server (Not yet verified).
+- With no output device, the default sink is a placeholder that plays into nothing
+  (`wp10/audio-linux-streams`). PulseAudio 17.0's `default.pa` loads `module-always-sink`, which
+  holds a null sink, `auto_null`, "Dummy Output", while there is no other sink but a filter's, and
+  `pipewire-pulse` 1.4.0's own configuration loads one that does the same with PipeWire's
+  `module-fallback-sink`, by the same name. A playback stream opens there, or is moved there when
+  the last device goes, and its buffers are taken as a device takes them, so a host would count it
+  as working and a reply as played. So the speakers' open looks the default sink up first, within
+  its one deadline, and it and the loopback's lookup answer `NotFound` for a default sink of that
+  name, as where there is none. A stream moved there reports `Changed`, and its host's next open is
+  refused; with no stream left for the server to move back, a device that returns is found by the
+  host's next try. The name alone tells: a null sink of the user's own by another name counts as
+  speakers, and so does a filter over the placeholder. Seen on both servers (Measured).
 
 ## Decisions to record
 
@@ -6691,6 +6708,19 @@ Measured so far, each where it is recorded:
   2.3 ms, nothing filled in the 300 ms before `start`, half a millisecond for `start`, then a first
   fill of 1440 samples at once and 102 and 101 fills in the second after it. No loss was reported,
   and each drop returned in under a millisecond.
+- For the placeholder sink of `wp10/audio-linux-streams`, on the same machine and day, in a scratch
+  test that was not kept, on two servers of its own with no device at all: PulseAudio 16.1 and
+  `pipewire-pulse` 1.0.5 with WirePlumber 0.4.17, from Ubuntu 24.04's packages, unpacked in a
+  scratch folder, not installed, each with a socket and a home folder of its own and its hardware
+  modules off. WSLg's server was not used, no cookie file of the user's was read, and only silence was played. On
+  each: the default sink was `auto_null` and the default source `auto_null.monitor`. Before the
+  lookup, the speakers opened there, in 0.9 and 16 ms, and filled buffers, 95 of them in half a
+  second on `pipewire-pulse`, and the loopback opened too. With it, each answered `NotFound`, in 0.6
+  to 1.6 ms. With a null sink loaded as the device, which took the default over with its monitor as
+  the default source, the speakers opened in 1.6 ms on PulseAudio and 7.8 ms on `pipewire-pulse`,
+  lookup and all, and filled 203 and 563 buffers in three seconds, the loopback recorded, and the
+  microphone was `NotFound` still. With that sink unloaded, the open speakers heard `Changed`,
+  `auto_null` was back, and the next open was `NotFound`.
 
 Not yet verified:
 
@@ -6733,9 +6763,9 @@ Not yet verified:
 - The default devices' streams on a real desktop (`wp10/audio-linux-streams`): what an open
   loopback hears once the default sink changes, and once its sink goes, on `pipewire-pulse` and on
   PulseAudio (Surprises has what PulseAudio's sources say; on this machine it would take a change
-  of the user's own default, or a recording of their microphone); and what a machine with no
-  microphone, and one whose only microphone is unplugged while it records, gives as its default
-  source, the speakers' monitor by the sources of both servers (Surprises), which the
+  of the user's own default, or a recording of their microphone); and what a machine whose only
+  microphone is unplugged while it records gives as its default source, the speakers' monitor by
+  the sources of both servers (Surprises), as a server that has had none gives (Measured), which the
   microphone's open is to answer with `NotFound`.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
