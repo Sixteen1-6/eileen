@@ -1596,9 +1596,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/progress-linux` (amendment of WP0's `docs/progress/`): slice S1's steps counted for Linux
   beside Windows' count, the same 39, each merged on Linux only when every branch Linux needs for
   it is (`S1_LINUX` in `build_data.py`, written to `s1_linux.json`): 24 on Linux and 32 on Windows
-  at 45fc4614. A branch named there that no pull request has is planned: `wp10/speech-engines-linux`
-  and `wp10/speech-setup-data-dir` are new names, for points 28 and 45. `status.json` has WP10's four
-  acceptance items judged again from the records below. It advances none of them.
+  at 45fc4614. Six WP10 branches named there have no pull request yet: `wp10/run-adopts-orphans`
+  (`eileen run` adopts and reaps what its jobs orphan, which point 44's answer in #801 needs first),
+  `wp10/path-classes-linux` (Linux's path grammar in the runtime's path classes),
+  `wp10/path-places-linux` (Linux's credential, browser and toolchain folders for those classes),
+  `wp10/portal-press-unmutes` (the proposed device rule, point 35; not started),
+  `wp10/speech-engines-linux` (point 28) and `wp10/speech-setup-data-dir` (point 45).
+  `status.json` has WP10's four acceptance items judged again from the records below. It advances
+  none of them.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1659,8 +1664,9 @@ plans:
 - `docs/progress/` (#255 and #256, as b918b73 and ad0201d): a report that scores each package
   against BUILD.md section 6's acceptance items, judged from its `docs/wp/` file: an item is
   done when that file records it as passing with the pull request or CI run that shows it. Its
-  baseline (`status.json`, judged at 85b12f6) has WP10's acceptance 1 and 4 partial and 2 and 3
-  open. The Acceptance records below are what it reads.
+  baseline (`status.json`, judged at 85b12f6) had WP10's acceptance 1 and 4 partial and 2 and 3
+  open; `wp10/progress-linux` judged them again at 45fc4614. The Acceptance records below are what
+  it reads.
 - #258 (as f7a54c4, on 2026-12-13): pull requests merge into `main` through Mergify's merge
   queue (`.mergify.yml`). One that is not a draft enters it once `all-green` and `pr-meta` pass
   and it has the `automerge` label; the queue tests it on top of `main` and the pull requests
@@ -2707,8 +2713,8 @@ Not started yet:
 BUILD.md section 6.12's four acceptance items, each with what passes on `main` today and its
 evidence, what is still missing, and the open pull requests that advance it. An item counts as
 passing only when `main` shows it, and none does yet in full. `docs/progress/` reads this section
-(#255): its baseline, judged at 85b12f6, has items 1 and 4 partial and items 2 and 3 open, which
-is where they still stand on 2026-12-17, but for item 2, partial since #299 merged that day.
+(#255): its `status.json` has the four judged on 2026-12-22 at 45fc4614, items 1, 2 and 4 partial
+and item 3 open.
 
 The CI evidence is `main`'s run 50107321285 at 973a0b2 (2026-12-17): `logic-linux` passed 3262 of
 3262 tests on the `ubuntu-26.04` image, version 20261129.15.1, 986 of them the `-linux` crates'

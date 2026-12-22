@@ -68,7 +68,8 @@ S1_FIXED = [
 # The same steps on Linux (WP10), by the step's branch: SHARED when the branch is neutral code or a
 # plan that Linux uses as it is, else every branch Linux needs for what the step gives Windows, in
 # merge order. Wiring into `eileen run` is asked of Linux where main has it for Windows. A name no
-# pull request has is a planned one. The note says why, for the page.
+# pull request has is a planned one. The note says why, for the page; on a step with branches of its
+# own it tells what is missing, so the page shows it only until they have all merged.
 SHARED = ()
 S1_LINUX = {
     "wp1/minimal-core": (SHARED, "The core is neutral code."),
@@ -102,8 +103,9 @@ S1_LINUX = {
     "wp2/shell-tray": (
         ("wp10/shell-tray", "wp10/shell-shortcuts-holder", "wp10/shell-mute-inputs",
          "wp10/shell-component-mute", "wp10/portal-press-unmutes"),
-        "Linux's tray and hotkey mute, and nothing unmutes but a restart. The proposed rule lets the "
-        "hotkey unmute on Ubuntu 26.04; the tray would stay mute-only, and 24.04 gains nothing."),
+        "Both systems' tray and hotkey are built, and eileen run starts neither yet. Linux's can mute "
+        "but not unmute. The proposed rule lets the hotkey unmute on Ubuntu 26.04; the tray would "
+        "stay mute-only, and 24.04 gains nothing."),
     "wp2/s1-live": (
         ("wp2/s1-live", "wp10/cli-wire-shell-linux"),
         "On Linux this also needs every Linux branch of the steps it is built from. If it wires the "
@@ -390,7 +392,9 @@ def main():
             held = max(needs, key=lambda p: (p["date"], p["pr"]))
         row.update({k: held[k] for k in ("state", "pr", "date", "url")})
         row["needs"] = [{k: p[k] for k in ("branch", "state", "pr")} for p in needs]
-        row["note"] = S1_LINUX[r["branch"]][1]
+        own, row["note"] = S1_LINUX[r["branch"]]
+        if own and row["state"] == "merged":
+            row["note"] = "Every branch Linux needs for this step has merged."
         # A step that closes others does not count over a part of theirs nobody has judged.
         parts = [b for b in unjudged if r["branch"] == "wp2/s1-live" or b.startswith(r["branch"] + "-")]
         if row["state"] == "merged" and parts:

@@ -49,8 +49,8 @@ python3 -I docs/progress/build_data.py --repo . --out /path/to/output
 ```
 
 It prints one line, for example `main 45fc4614; 453 merged, 58 open; acceptance 20.5/140 (14.6%);
-slice S1 32/39 steps merged, on Linux 24/39`. A failed `git` or `gh` call stops it with
-that tool's message, before it writes anything. Pass `--status <file>` to read judgments from somewhere else.
+slice S1 32/39 steps merged, on Linux 24/39`. A failed `git` or `gh` call stops it with that tool's
+message, before it writes anything. Pass `--status <file>` to read judgments from somewhere else.
 
 ## Refreshing the page
 
@@ -64,9 +64,11 @@ the script's `PACKAGES` and `S1_FIXED` tables change with them.
 `S1_LINUX` in the script names, for each step's branch, the branches Linux needs (or `SHARED`) and
 a short note; `S1_LINUX_AFTER` names the steps whose needs a closing step takes on. The states come
 from the pull requests, so a branch that opens or merges under the name the table has needs no
-edit. Edit the table when:
+edit for its state. A note on a step with branches of its own tells what Linux lacks; once they have
+all merged the script puts a plain line in its place. Edit the table when:
 
 - a planned branch opens under another name, or its work splits: put the real names in its place;
 - a step turns out to need more or less on Linux: change its branches and its note together;
+- some of a step's branches merge and its note no longer tells what is left: rewrite the note;
 - the audio or speech series gains a part. Until the table names it, the part is `not judged` and
   does not count on Linux, and the script says so on stderr. So does the series' last step.
