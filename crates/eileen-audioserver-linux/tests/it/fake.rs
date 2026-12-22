@@ -1,7 +1,8 @@
 //! A fake audio server: a Unix socket in a folder of the test's own under the temporary folder,
 //! which a guard removes, a failing test included, and a named thread that accepts one client
 //! and runs the test's script on it with blocking reads and writes, each read bounded. A script
-//! can shake hands, serve a record stream's creation, and send audio and events.
+//! can shake hands, serve a record or playback stream's creation, send audio and events, and read
+//! the client's audio.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -11,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_audioserver_linux::packet::{self, CREATE_RECORD_STREAM, DESCRIPTOR, ERROR, Frame};
-use eileen_audioserver_linux::packet::{NO_TAG, REPLY};
+use eileen_audioserver_linux::packet::{CREATE_PLAYBACK_STREAM, NO_TAG, REPLY};
 use eileen_audioserver_linux::tagstruct::{SampleSpec, Value, Writer};
 
 /// How long a script's read waits for the client, at most, so a client that neither writes nor
@@ -122,6 +123,47 @@ pub(super) fn record_reply(
     ]
 }
 
+/// What `PulseAudio` 17.0 writes after a playback stream's sink state at version 35: the
+/// configured sink latency, 5 ms, then the stream's format, as after a record stream's source.
+const AFTER_THE_SINK: &[u8] = b"U\x00\x00\x00\x00\x00\x00\x13\x88fB\x01PN";
+
+/// `CREATE_PLAYBACK_STREAM`'s reply at version 35 as far as the sink's state, as `PulseAudio`
+/// 17.0 writes it: the stream on `channel`, its first request `missing`, its target length
+/// `tlength`, and its sample spec and channel map.
+pub(super) fn playback_reply(
+    channel: u32,
+    missing: u32,
+    tlength: u32,
+    spec: SampleSpec,
+    map: &[u8],
+) -> Vec<Value> {
+    vec![
+        Value::U32(channel),
+        // The sink input's index, the request, and the buffer: 4 MiB at most, the target, a
+        // prebuffer of the target less the minimum request, and a minimum request of a quarter.
+        Value::U32(52),
+        Value::U32(missing),
+        Value::U32(4 * 1024 * 1024),
+        Value::U32(tlength),
+        Value::U32(tlength - tlength / 4),
+        Value::U32(tlength / 4),
+        Value::SampleSpec(spec),
+        Value::ChannelMap(map.to_vec()),
+        Value::U32(0),
+        Value::String(Some("alsa_output.pci-0000_00_1f.3.analog-stereo".to_owned())),
+        Value::Bool(false),
+    ]
+}
+
+/// What the client sent: a packet, or audio.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// A packet's command, tag and values.
+    Packet(u32, u32, Vec<Value>),
+    /// Audio for the stream on a channel.
+    Audio(u32, Vec<u8>),
+}
+
 /// The client's end, as the script sees it.
 pub(super) struct Client(UnixStream);
 
@@ -146,6 +188,40 @@ impl Client {
         values
     }
 
+    /// Answers the client's `CREATE_PLAYBACK_STREAM` with the stream on `channel`, the first
+    /// request `missing` and the target length `tlength`, at the sample spec and channel map it
+    /// asked for, and gives what it asked.
+    pub(super) fn create_playback(
+        &mut self,
+        channel: u32,
+        missing: u32,
+        tlength: u32,
+    ) -> Vec<Value> {
+        let (command, tag, values) = self.read();
+        assert_eq!(command, CREATE_PLAYBACK_STREAM, "the stream is created after the handshake");
+        let [Value::SampleSpec(spec), Value::ChannelMap(map), ..] = values.as_slice() else {
+            panic!("a sample spec and a channel map first: {values:?}")
+        };
+        let reply = playback_reply(channel, missing, tlength, *spec, map);
+        self.reply_then(tag, &reply, AFTER_THE_SINK);
+        values
+    }
+
+    /// Reads the client's audio frames for the stream on `channel` until they hold `total`
+    /// bytes, none past it, and gives each frame's bytes.
+    pub(super) fn audio_until(&mut self, channel: u32, total: usize) -> Vec<Vec<u8>> {
+        let mut frames: Vec<Vec<u8>> = Vec::new();
+        while frames.iter().map(Vec::len).sum::<usize>() < total {
+            match self.next_or_end() {
+                Some(Sent::Audio(of, bytes)) if of == channel => frames.push(bytes),
+                other => panic!("audio of the stream was due, not {other:?}"),
+            }
+        }
+        let sizes: Vec<usize> = frames.iter().map(Vec::len).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), total, "{total} bytes, in frames of {sizes:?}");
+        frames
+    }
+
     /// Sends `bytes` as the audio of the stream on `channel`, in one frame.
     pub(super) fn audio(&mut self, channel: u32, bytes: &[u8]) {
         let length = u32::try_from(bytes.len()).unwrap();
@@ -167,21 +243,32 @@ impl Client {
 
     /// The next packet the client sent, or `None` when it closes its end first.
     pub(super) fn read_or_end(&mut self) -> Option<(u32, u32, Vec<Value>)> {
+        match self.next_or_end()? {
+            Sent::Packet(command, tag, values) => Some((command, tag, values)),
+            audio @ Sent::Audio(..) => panic!("a packet was due, not {audio:?}"),
+        }
+    }
+
+    /// The next frame the client sent, or `None` when it closes its end first.
+    pub(super) fn next_or_end(&mut self) -> Option<Sent> {
         let mut head = [0; DESCRIPTOR];
         match self.0.read_exact(&mut head) {
             Err(error) if error.kind() == ErrorKind::UnexpectedEof => return None,
             ended => ended.unwrap(),
         }
         let frame = packet::descriptor(head).unwrap();
-        assert!(matches!(frame, Frame::Packet { .. }), "the client sends packets: {frame:?}");
         let mut payload = vec![0; usize::try_from(frame.length()).unwrap()];
         self.0.read_exact(&mut payload).unwrap();
+        if let Frame::Audio { channel, .. } = frame {
+            assert_eq!(head[8..], [0; 12], "audio with no offset and no flags");
+            return Some(Sent::Audio(channel, payload));
+        }
         let mut message = packet::message(&payload).unwrap();
         let values = std::iter::from_fn(|| {
             (!message.body.rest().is_empty()).then(|| message.body.value().unwrap())
         })
         .collect();
-        Some((message.command, message.tag, values))
+        Some(Sent::Packet(message.command, message.tag, values))
     }
 
     /// Sends `bytes` as they are.
