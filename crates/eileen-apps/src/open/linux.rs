@@ -364,16 +364,14 @@ mod tests {
         }
     }
 
-    /// A file or app name in some case: up to three parts from the tables and from ordinary
-    /// names, with the endings Windows drops.
+    /// A file or app name in some case: one to three parts from the tables and from ordinary
+    /// names, with an ending Windows drops, a version or a desktop entry's suffix.
     fn name() -> impl Strategy<Value = String> {
-        let mut parts = vec!["notes", "txt", "org", "gnome", "TextEditor", "python3", "12", ""];
-        for table in [RUNS_CODE_EXTENSIONS, INTERPRETERS, WINDOWS_EXTENSIONS, WINDOWS_INTERPRETERS]
-        {
-            parts.extend(table);
-        }
-        let part = proptest::sample::select(parts);
-        let end = proptest::sample::select(vec!["", "", "", ".", " ", "5.38", ".desktop"]);
+        let table = [RUNS_CODE_EXTENSIONS, INTERPRETERS, WINDOWS_EXTENSIONS, WINDOWS_INTERPRETERS];
+        let listed = proptest::sample::select(table.concat());
+        let ordinary = proptest::sample::select(vec!["notes", "txt", "org", "python3", "12", ""]);
+        let part = prop_oneof![2 => listed, 1 => ordinary];
+        let end = proptest::sample::select(vec!["", ".", " ", "5.38", ".desktop"]);
         (proptest::collection::vec(part, 1..4), end, any::<bool>()).prop_map(
             |(parts, end, upper)| {
                 let name = parts.join(".") + end;
@@ -382,34 +380,41 @@ mod tests {
         )
     }
 
-    /// A name alone, or in a Linux or a Windows folder.
+    /// An ordinary document half the time, so that the app or a fact decides; else a name alone,
+    /// or in a Linux or a Windows folder.
     fn path() -> impl Strategy<Value = String> {
-        (proptest::sample::select(vec!["", "/home/me/", r"C:\d\"]), name())
-            .prop_map(|(folder, name)| format!("{folder}{name}"))
+        let folder = proptest::sample::select(vec!["", "/home/me/", r"C:\d\"]);
+        let named = (folder, name()).prop_map(|(folder, name)| format!("{folder}{name}"));
+        prop_oneof![Just(DOC.to_owned()), named]
     }
 
+    /// Up to three facts, most of them for the path and of a class that opens at tier 1.
     fn facts() -> impl Strategy<Value = Vec<PathFact>> {
-        let class = proptest::sample::select(vec![
-            PathClass::JobFolder,
-            PathClass::Elsewhere,
-            PathClass::Credential,
-            PathClass::EileenData,
-            PathClass::Unknown,
-        ]);
+        let class = prop_oneof![
+            4 => Just(PathClass::Elsewhere),
+            1 => Just(PathClass::JobFolder),
+            1 => Just(PathClass::Credential),
+            1 => Just(PathClass::Unknown),
+        ];
         let one = (class, path(), proptest::bool::weighted(0.1), proptest::bool::weighted(0.9))
             .prop_map(|(class, canonical, runs_code, for_path)| PathFact {
                 arg: if for_path { "path" } else { "with_app" }.to_owned(),
                 runs_code,
                 ..fact(class, &canonical)
             });
-        proptest::collection::vec(one, 0..3)
+        proptest::collection::vec(one, 0..4)
     }
 
     proptest! {
+        // The names that decide are few among all; these many take about 0.1 s.
+        #![proptest_config(ProptestConfig::with_cases(8192))]
+
         #[test]
         fn no_linux_entry_lowers_a_tier(
             path in path(),
-            with_app in proptest::option::of(path()),
+            with_app in proptest::option::of(
+                (proptest::sample::select(vec!["", "/usr/bin/"]), name()).prop_map(|(a, b)| a.to_owned() + &b)
+            ),
             facts in facts(),
         ) {
             let before = windows_alone(&path, with_app.as_deref(), &facts);
