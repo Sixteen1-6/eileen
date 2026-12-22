@@ -1,0 +1,18 @@
+//! The session tests of `eileen-audioserver-linux`: the crate against a real audio server, the
+//! `pipewire-pulse` of the Linux desktop lane's session, which `.github/linux-desktop/session.sh`
+//! makes with two null sinks: Eileen's speakers, and a microphone feed whose monitor is the default
+//! source. They play a tone, record the default source and change the default sink, so they are for
+//! that session alone: each looks first for the lane's own null sinks as the server's defaults and
+//! does nothing where it does not find them, so on a developer's own desktop no tone is heard and
+//! no microphone is opened.
+//!
+//! The lane's workflow, `.github/workflows/linux-desktop.yml`, runs them inside that session with
+//! nextest's `linux-session` profile. Every other profile's default filter leaves out
+//! `linux_session` modules, except the `owner` profile's `all()`, which takes them: on the owner's
+//! Windows PC this binary is empty (BUILD.md section 4.7). Linux only, as the crate is. The module
+//! is `cfg(test)`, so clippy holds it to the test rules, as in `tests/it`.
+
+#![cfg(target_os = "linux")]
+
+#[cfg(test)]
+mod linux_session;
