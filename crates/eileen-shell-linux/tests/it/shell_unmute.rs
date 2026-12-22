@@ -18,6 +18,7 @@ use eileen_contracts::core_io::{Effect, Input, UserInput};
 use eileen_contracts::hud::MicState;
 use eileen_contracts::ids::{Envelope, SessionId};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
+use eileen_dbus_linux::testing::round_trip;
 use eileen_dbus_linux::{DEFAULT_DEADLINE, Signals};
 use eileen_shell_linux::{ShellConfig, component_with_clock};
 use eileen_stdx::clock::{Clock, ManualClock};
@@ -32,6 +33,8 @@ use crate::shortcuts::{
 };
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
+/// The portal's name, whose owner answers a round trip.
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
 /// The mute hotkey's id as the portal knows it.
 const HOTKEY: &str = "hotkey-1";
 /// The base of the portal's times, which the shell is not told.
@@ -121,6 +124,12 @@ impl Desk {
         self.rig.runtime.block_on(press_at(sender, caller, member, session, HOTKEY, time));
     }
 
+    /// Waits until the bus has passed on everything `sender` sent, so that what the portal sends
+    /// from here on reaches the shell after it.
+    fn reached(&self, sender: &zbus::Connection) {
+        self.rig.runtime.block_on(round_trip(sender, Some(PORTAL)));
+    }
+
     /// Presses the hotkey, held from here, its signal saying `time`, and answers what it asked.
     fn holds(&mut self, time: u64) -> Input {
         self.sends(&self.portal, &self.bind.session, "Activated", time);
@@ -192,19 +201,22 @@ fn a_press_unmutes_a_core_shown_muted_and_a_forged_one_does_nothing() {
     assert_eq!(desk.presses(), muted(), "the core's mute is not shown yet");
     desk.core_is(MicState::Muted);
     desk.passes(100);
-    // Any program on the session bus can send the shell a signal that says what the portal's
-    // does, and the portal serves other sessions. The menu's layout is a round trip from the same
-    // connection, so the shell has the forged press before the portal's.
-    desk.sends(desk.rig.host(), &desk.bind.session, "Activated", desk.time());
-    let _layout = desk.rig.layout(&desk.item, 0, -1);
-    let theirs = OwnedObjectPath::try_from(format!("{PORTAL_PATH}/session/1_999/other"));
-    desk.sends(&desk.portal, &theirs.unwrap(), "Activated", desk.time());
-    assert_eq!(desk.presses(), toggle(), "the portal's press unmutes, the first that did");
+    // Any program on the session bus can send the shell signals that say what the portal's do,
+    // and the portal serves other sessions. Taken for the hotkey's, either would ask to unmute.
+    let theirs = OwnedObjectPath::try_from(format!("{PORTAL_PATH}/session/1_999/other")).unwrap();
+    for member in ["Activated", "Deactivated"] {
+        desk.sends(desk.rig.host(), &desk.bind.session, member, desk.time());
+        desk.sends(&desk.portal, &theirs, member, desk.time());
+    }
+    desk.reached(desk.rig.host());
+    assert_eq!(desk.chooses_mute(), muted(), "the next input is the tray's, so they asked nothing");
+    desk.passes(1_000);
+    assert_eq!(desk.presses(), toggle(), "the portal's press unmutes");
     desk.core_is(MicState::Listening);
     assert_eq!(desk.presses(), muted(), "the microphone is on, so the next press mutes again");
     let (outcome, offered, more) = desk.end();
     assert_eq!(outcome, Ok(()), "the component ends well");
-    assert_eq!((offered, more), (4, vec![]), "nothing of the forged press or the other session's");
+    assert_eq!((offered, more), (5, vec![]), "nothing for the forged press or the other session's");
 }
 
 #[test]
@@ -285,8 +297,11 @@ fn a_new_sessions_first_press_only_mutes_and_a_closed_sessions_asks_nothing() {
     let bind = bind_of(&mut desk.reports, 1);
     let old = (std::mem::replace(&mut desk.portal, next), std::mem::replace(&mut desk.bind, bind));
     let (old_portal, old_bind) = &old;
-    desk.sends(old_portal, &old_bind.session, "Activated", desk.time());
-    desk.sends(old_portal, &desk.bind.session, "Activated", desk.time());
+    for member in ["Activated", "Deactivated"] {
+        desk.sends(old_portal, &old_bind.session, member, desk.time());
+        desk.sends(old_portal, &desk.bind.session, member, desk.time());
+    }
+    desk.reached(old_portal);
     assert_eq!(desk.presses(), muted(), "the key may be held since before the session");
     desk.passes(10);
     assert_eq!(desk.presses(), toggle(), "the new session's second press");
