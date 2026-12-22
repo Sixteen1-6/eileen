@@ -1,7 +1,7 @@
 //! The Darwin calls the shell makes, all in libSystem: `sysctlbyname` for sizes, swap and the
 //! processor, `host_statistics64` for the VM counters, `host_statistics` for the CPU ticks,
-//! `statfs` for a volume, libproc for the process list and `gethostuuid` for the platform UUID.
-//! Each becomes a safe function that answers `PlatformError`.
+//! `statfs` for a volume, libproc for the process list, `gethostuuid` for the platform UUID and
+//! `localtime_r` for the local time. Each becomes a safe function that answers `PlatformError`.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
@@ -28,8 +28,8 @@ struct Timespec {
     nanoseconds: i64,
 }
 
-// From mach/mach_init.h, mach/mach_host.h, mach/mach_port.h, sys/sysctl.h, libproc.h and
-// unistd.h. Mach port names and counts are 32-bit even on a 64-bit host.
+// From mach/mach_init.h, mach/mach_host.h, mach/mach_port.h, sys/sysctl.h, libproc.h, unistd.h
+// and time.h. Mach port names and counts are 32-bit even on a 64-bit host.
 unsafe extern "C" {
     fn mach_host_self() -> u32;
     static mach_task_self_: u32;
@@ -47,6 +47,18 @@ unsafe extern "C" {
     fn gethostuuid(id: *mut u8, wait: *const Timespec) -> i32;
     fn proc_listallpids(buffer: *mut c_void, buffer_size: i32) -> i32;
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
+    fn localtime_r(clock: *const i64, result: *mut LocalTm) -> *mut LocalTm;
+}
+
+/// `struct tm` in `_time.h`.
+#[repr(C)]
+struct LocalTm {
+    /// Second, minute, hour, day, month, year, weekday, day of the year and whether daylight
+    /// time is in force.
+    fields: [i32; 9],
+    /// `tm_gmtoff`: seconds east of UTC.
+    utc_offset: i64,
+    zone: *const c_char,
 }
 
 /// `struct statfs` in sys/mount.h with 64-bit inodes, the only layout on arm64 (where the
@@ -476,6 +488,24 @@ pub(crate) fn platform_uuid(wait: Duration) -> Result<[u8; 16], PlatformError> {
     Err(error)
 }
 
+/// The seconds east of UTC in force at `at`, seconds since the Unix epoch, in the zone of the
+/// `TZ` variable or, without one, the system's. libSystem answers UTC for a zone it cannot read.
+pub(crate) fn utc_offset_seconds(at: i64) -> Result<i64, PlatformError> {
+    let mut local = std::mem::MaybeUninit::<LocalTm>::zeroed();
+    // SAFETY: at is a readable time_t and local is writable for one struct tm, both for the
+    // whole call, which keeps neither. Threads may call it at once: Apple's Libc guards the zone
+    // with a lock of its own. Libc before 1725 (macOS 26) reads TZ with no lock, so no thread may
+    // change the environment meanwhile: none does, since clippy.toml bans set_var and remove_var.
+    let filled = unsafe { localtime_r(&raw const at, local.as_mut_ptr()) };
+    if filled.is_null() {
+        return Err(os_error("localtime_r"));
+    }
+    // SAFETY: localtime_r returned its result, so it filled the whole struct; zeroed memory is
+    // valid for every field in any case.
+    let local = unsafe { local.assume_init() };
+    Ok(local.utc_offset)
+}
+
 #[cfg(test)]
 mod tests {
     use std::mem::offset_of;
@@ -504,6 +534,17 @@ mod tests {
         assert_eq!(offset_of!(super::ProcTaskAllInfo, task), 136, "ptinfo");
         assert_eq!(super::c_text(b"Safari\0\0junk"), "Safari", "up to the first NUL");
         assert_eq!(super::c_text(b"full"), "full", "no NUL at all");
+    }
+
+    #[test]
+    fn the_local_time_has_struct_tms_layout() {
+        assert_eq!(size_of::<super::LocalTm>(), 56, "struct tm bytes");
+        assert_eq!(offset_of!(super::LocalTm, utc_offset), 40, "tm_gmtoff");
+        assert_eq!(offset_of!(super::LocalTm, zone), 48, "tm_zone");
+        assert!(
+            super::utc_offset_seconds(1 << 60).is_err(),
+            "a year past an int has no local time"
+        );
     }
 
     #[test]

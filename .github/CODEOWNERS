@@ -18,3 +18,4 @@
 /fuzz/corpus/thumbnail_text/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_proc_stat/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_sock_diag/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/recent_xbel/ @Sixteen1-6 @ayhamyousef

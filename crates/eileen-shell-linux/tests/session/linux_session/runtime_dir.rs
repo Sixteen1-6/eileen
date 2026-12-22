@@ -133,7 +133,7 @@ fn pipe_name(what: &str) -> String {
 /// `/run/user/<euid>`, where a client with no `XDG_RUNTIME_DIR` looks, or `None`, saying why,
 /// where it is missing or is not the user's own folder with mode 0700. logind makes it for the
 /// user of each session it registers, so in one (`XDG_SESSION_ID` set) its lack fails the test.
-fn run_user() -> Option<PathBuf> {
+pub(super) fn run_user() -> Option<PathBuf> {
     let euid = rustix::process::geteuid().as_raw();
     let folder = PathBuf::from(format!("/run/user/{euid}"));
     let lack = match fs::symlink_metadata(&folder) {
@@ -228,14 +228,14 @@ impl Helper {
 /// test made it and nothing else is in it. A server removes both as it ends, but not one the test
 /// kills. A run the slow-timeout kills can leave them. Make it before the server, so that it drops
 /// after.
-struct Leftovers {
+pub(super) struct Leftovers {
     eileen: PathBuf,
     name: String,
     made: bool,
 }
 
 impl Leftovers {
-    fn new(runtime_dir: &Path, name: &str) -> Self {
+    pub(super) fn new(runtime_dir: &Path, name: &str) -> Self {
         let eileen = runtime_dir.join("eileen");
         let made = fs::symlink_metadata(&eileen).is_err();
         Self { eileen, name: name.to_owned(), made }

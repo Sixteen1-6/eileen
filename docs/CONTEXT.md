@@ -4,7 +4,7 @@ The one page to read before picking up work on Eileen: what it is, what works, w
 lately and what comes next. It changes after every batch of merges and every owner decision; the
 last section says how. Where it disagrees with a file it links to, that file wins.
 
-**Updated 2026-12-21**, just after #674 merged.
+**Updated 2026-12-21**, just after #729 merged.
 
 ## What Eileen is
 
@@ -20,22 +20,24 @@ reading how the strongest open-source projects solve it, then takes the better d
 ## What works today
 
 **Eileen does not hold a live conversation yet.** `eileen run` starts the core and stops on
-Ctrl+C. The pieces of the first conversation are built and tested one by one and are being joined.
+Ctrl+C. The pieces of the first conversation are being joined: CI now runs one from a recording,
+with scripted stand-ins for the speech models and for Claude (#729).
 
 That first conversation is **slice S1**: the real microphone and speakers, a mute key, one command
-that needs no model, one interruption, one answer from the brain and one Claude job. 25 of the 31
-steps that [docs/progress](progress/README.md) counts are merged as of 2026-12-21. No desktop or app
-work starts until S1 passes on the owner's PC.
+that needs no model, one interruption, one answer from the brain and one Claude job. 31 of the 39
+steps that [docs/progress](progress/README.md) counts are merged as of 2026-12-21; the count grows
+as parts open. No desktop or app work starts until S1 passes on the owner's PC.
 
 | Part of S1 | State |
 |---|---|
-| Core: turn-taking, interruptions, jobs, restarting a crashed brain | On `main`, tested in the simulator |
+| Core: turn-taking, interruptions, jobs, restarting a crashed brain, words that were not meant for Eileen | On `main`, tested in the simulator |
 | Runtime: the driver loop, the hooks endpoint, the dispatcher's pipes | On `main`, started by `eileen run` |
-| Tray, mute hotkey (only a real press unmutes) | On `main` |
-| Claude: the brain's slots, a worker job, model names, each session's folders and tokens | On `main`; giving its tool calls their permissions is in review |
-| Microphone and speakers: the real device streams | Not built; mixing, echo cancellation and playback are tested on recorded sound |
-| Speech process: its pipe, turn detection's rules, a stand-in for the voice models | On `main`; not started by `eileen run` yet |
-| Speech engines: voice activity, recognition, end of turn, Eileen's voice | Voice activity is built and in review; the others are not built |
+| Tray, mute hotkey (only a real press unmutes) | Built and tested on `main`; `eileen run` does not start them yet, which is being built |
+| Claude: the brain's slots, a worker job, model names, each session's folders and tokens | On `main`; each tool call gets the permissions of the turn or job that made it, and one from a turn that has ended is refused |
+| Microphone and speakers: the real device streams | On `main` for Windows (#724), not run on a device yet and not handed to `eileen run` yet; mixing, echo cancellation and playback are tested on recorded sound |
+| Speech process: its pipe, turn detection's rules, a stand-in for the voice models | On `main`, started by `eileen run` and started again after a crash |
+| Speech engines: voice activity, recognition, end of turn, Eileen's voice | Voice activity and end of turn are on `main` for Windows, not run with their real models yet; recognition has its sound features and its decoding on `main`, and the model behind them is still to come; the voice is being built |
+| Speech models: one command that fetches and checks them | On `main` (`eileen-speech setup`); the whole download has not been run |
 | Live run on the owner's PC | Not yet |
 
 ## Decisions that steer the work now
@@ -51,6 +53,7 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - **Mesh is Eileen's own Rust node and link** (D96, 2026-12-13), so Claude on one computer can
   drive coding agents on another.
 - **macOS is a v0.1 platform** (D90, 2026-12-12).
+- **Every speech engine runs through `ort`** (D98, 2026-12-21), on Windows and macOS.
 - **Voice engines register by name** (D94), so a new voice model needs no change to the core.
 
 ## Merged lately
@@ -66,38 +69,71 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
   Eileen" (#609) and "go on" (#606) work in the core; the core sends the part of a reply meant for the
   screen to the HUD (#618), whose own process is not built.
 - **2026-12-20, tools.** A small bridge of Eileen's own carries a Claude session's tool calls to
-  the core (#570, #575, #576, #579). Every such call is refused until `wp2/run-origins` merges.
+  the core (#570, #575, #576, #579).
 - **2026-12-20, Linux.** The shell component's tray, mute and hotkeys send inputs for the core,
   and a sign-in entry can start `eileen run` (#625, #629, #661, #665, #666). `eileen run` does
   not start that component yet (#457).
-- **2026-12-21.** `eileen run` gives the harness the brain and model names of the settings (#674).
+- **2026-12-21, joining the pieces.** `eileen run` gives the harness the brain and model names of
+  the settings (#674) and starts the speech process (#701). The harness records which turn or job
+  each Claude session is on (#691), and the dispatcher reads that record, so Claude's tool calls
+  are no longer refused (#699). A brain stopped during shutdown is not reported as a crash (#692).
+- **2026-12-21, the first speech engine.** Silero voice activity for Windows, through `ort`, with
+  its model checked by size and digest before it loads (#705, #706).
+- **2026-12-21, tool calls and interruptions.** A tool call carries the CLI's own id for it (#697),
+  and the harness refuses one whose turn has ended (#722), so talking over Eileen cannot leave an
+  old request running. When the brain says a sentence was not for it, the core keeps the words
+  greyed for 30 s and a click runs them (#708, #746); the HUD that shows them is not built.
+- **2026-12-21, the speech parts.** The engine that hears when a turn has ended (#725), the
+  features the recognizer listens to, matched against NeMo's own (#740), its decoding with a
+  confidence for each turn (#741), and `eileen-speech setup`, which downloads the models, checks
+  each file and goes on after an interruption (#726). Every engine runs through `ort` (#739).
+- **2026-12-21, a whole conversation in CI.** `eileen run` plays a recording, tells the time by
+  itself, answers a question through a scripted Claude and writes what it said to a file (#729).
+  Flags open these routes for one run only, never for the everyday data folder.
+- **2026-12-21, sound and the Mac.** The real microphone and speaker streams for Windows (#724).
+  macOS is supported from 15.4, the first version where a caller's job can be proven (#737).
 
 ## In review or being built
 
-- #691: a record of which turn or job each Claude session is on. Next, the dispatcher reads it, so
-  a tool call gets the permissions of the turn that made it (`wp2/run-origins`).
-- #692: a brain stopped during shutdown is no longer reported as a crash.
-- `amend/call-tool-use-id`, then `wp3/late-calls`: a tool call that arrives after the user
-  interrupted it is refused by its own id.
-- `wp2/run-speech`: `eileen run` starts the speech process.
-- `wp1/brain-ignore`: what the core does when the brain says a sentence was not meant for it, or
-  that it is not sure.
-- `wp4/s1-speech-vad`: the first speech engine, Silero voice activity, for Windows.
+- #743, `wp2/shell-win-component`: `eileen run` starts the Windows tray and the mute hotkey.
+- #744, `wp4/s1-speech-seams`: the joints that let slow engines run beside listening. On top of it:
+  the recognizer's thread, the voice's thread, and the order of what is sent to the core.
+- #735, `wp4/s1-speech-phonemes`: turning a reply's text into the sounds the voice model reads.
+- `wp4/s1-speech-native`: one ONNX Runtime for Windows and macOS, opened by its full path.
+- `wp1/clause-cut`: cutting a reply where a person would pause.
+- #733 and #734: Eileen's own sockets and caller checks on macOS. Without them `eileen run` on a
+  Mac serves neither the speech process nor Claude's tool calls.
+- `wp13/audio-devices` and `wp13/local-time`: the Mac's microphone, speakers and time zone.
+
+**The design for recognition and the voice** was chosen on 2026-12-21 from three independent ones
+and then attacked by a critic. Each slow engine gets a thread of its own, so a slow or hung model
+never blocks listening, the heartbeat or "stop". Every engine runs through one library, `ort`, on
+Windows and macOS, and sherpa-onnx is dropped (D98, which replaces that part of D24 and D58). The
+reason is that the core uses a confidence to decide when to doubt what it heard, and sherpa-onnx's
+Rust interface gives none for streaming recognition.
 
 ## Next
 
 1. Merge the list above.
-2. Run a whole conversation in CI against stand-ins for Claude and the voice models.
-3. Build the real microphone and speaker streams for Windows.
-4. Finish the speech engines for Windows: recognition, end of turn, a voice, and the command that
-   downloads their models.
-5. Run slice S1 live on the owner's PC and record its timings.
-6. Mesh, which the owner put ahead of every package not yet started (2026-12-12), then the feature
+2. Finish recognition and Eileen's voice, then join them into a speech process that runs without
+   its stand-in.
+3. Hand the real microphone and speakers to `eileen run`, and make the console say what is
+   happening: loading, ready, muted, heard but not addressed, or a part that failed.
+4. A first talk on the owner's PC with headphones. On open speakers Eileen would hear herself
+   until echo cancellation is connected to the real devices.
+5. Connect echo cancellation, then interrupting by voice. That completes S1; record its timings.
+6. The same conversation on a Mac (WP13).
+7. Mesh, which the owner put ahead of every package not yet started (2026-12-12), then the feature
    waves of [BUILD.md](BUILD.md) section 6: the desktop and apps, learning, the HUD, dictation and
    handing tasks to screen-driving models.
 
 ## Open questions for the owner
 
+- May the four speech models (about 1 GB unpacked) be downloaded to a development machine, so that
+  the engines are tested against them before the live run? Asked 2026-12-21.
+- S1 asks for a Claude job that writes a file "in the scratch repo", but a job works in its run's own
+  hidden folder. Which folder should Eileen's first jobs write to? Recommended: one folder named in
+  the settings.
 - "Trust and receipts only" while away: for handed-off models only, as D97 applies it, or for
   Eileen's own Claude workers too?
 
