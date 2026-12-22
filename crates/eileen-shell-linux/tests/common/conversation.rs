@@ -26,14 +26,27 @@
 //!   `tests/harness-scripts/brain-two-turns.ndjson` for `claude`, started through
 //!   `eileen_supervisor::spawn` from an empty environment holding only a home of its own and what
 //!   the case gives. Its answers are e2e.rs's four console lines, in order, each within [`HANG`].
+//! - **The brain** is the run's `eileen-stub-harness` child, found in `/proc` as its speech
+//!   process is. It is a job of the run's, which on Linux is the session its process leads
+//!   (LINUX.md section 5), so it must lead one of its own.
+//! - **An outsider.** The test's process is in none of the run's jobs. While the run serves, a
+//!   connection of the test's to each dispatcher pipe that ends without a hello must be closed,
+//!   as `eileen_run.rs` expects of the test's own copy of the wiring, and the brain's `Stop` hook,
+//!   posted by the test, refused: 403 with the brain's own token, since the caller is outside its
+//!   job, then 401 for the same bytes with only the token changed. The endpoint checks the host,
+//!   the session header, the token and the caller in that order, so the first answer shows that
+//!   the token alone earns the second. The URL comes from the settings file the brain's command
+//!   line names, in the run's data folder, and the session and the token from its environment.
+//!   The token is this run's own, dead once it stops, and nothing prints it. What each place a
+//!   caller can stand is answered, the job's own among them, is `run_callers`' table in `tests/it`.
 //! - **The stop.** A run mints its session id, so the test cannot name its pipes in advance: it
 //!   finds the run's `eileen-speech` child in `/proc`, with its start time and the session its
 //!   `--pipe` names. It lists the runtime folder's `eileen` folder before the start, and again
 //!   once the run has answered, and takes the entries new since then that are that session's
 //!   `sessions_pipe` or `speech::pipe_name`, or `OWNER_PIPE`, each socket with its lock file. Then
 //!   SIGINT: the run must exit 0 with nothing on stderr, none of those files left (in the it case,
-//!   whose runtime folder is its own, nothing at all in the `eileen` folder) and that process
-//!   ended and reaped, and its capture must hold the spoken time.
+//!   whose runtime folder is its own, nothing at all in the `eileen` folder), that process and
+//!   the brain's ended and reaped, and its capture must hold the spoken time.
 //!   The test's process is a child subreaper, so a child the run leaves unreaped as it exits comes
 //!   to the test, which never reaps it, rather than to init, which could reap it before the check.
 //! - **A guard**, made before the run so that it drops after, removes the files it found however
@@ -47,18 +60,22 @@ use std::collections::BTreeMap;
 use std::env::{current_exe, temp_dir, var_os};
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{DirEntryExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::id;
 use std::time::Duration;
 
 use eileen_audio::{StreamFormat, WavClip};
+use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::SessionId;
 use eileen_runtime::cli::{OWNER_PIPE, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
+use tokio::net::{TcpStream, UnixStream};
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::time::timeout;
 
@@ -73,8 +90,14 @@ const HEARD: [&str; 2] = ["Eileen, what time is it?", "Eileen, when is my next m
 /// The first answer of the brain's script.
 const BRAIN_SAYS: &str = "It is half past three.";
 const SCRIPT: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
-/// The name of the speech process's executable, which its `comm` is.
+/// The `comm` of the speech process, its executable's name.
 const SPEECH: &str = "eileen-speech";
+/// The `comm` of the brain, `eileen-stub-harness`, of which Linux keeps 15 bytes.
+const BRAIN: &str = "eileen-stub-har";
+/// What starts the URL of each hook in a session's settings file.
+const HOOKS: &str = "http://127.0.0.1:";
+/// A `Stop` hook's body. Every answer here comes before the endpoint reads one.
+const STOP: &str = r#"{"hook_event_name":"Stop","stop_hook_active":false}"#;
 /// What ends a lock file's name.
 const LOCK: &str = ".lock";
 
@@ -251,23 +274,37 @@ impl Run {
         said
     }
 
-    /// The run's `eileen-speech` children, each with its start time and the session its `--pipe`
-    /// names: the processes whose parent is the run and whose `comm` is the program's name.
+    /// The run's `eileen-speech` children, each with the session its `--pipe` names.
     pub(super) fn speech(&self) -> Vec<Process> {
+        self.children(SPEECH)
+    }
+
+    /// The run's `eileen-stub-harness` children, the brain's process among them. Expects each to
+    /// lead a session of its own, which is its job (the module doc).
+    pub(super) fn brains(&self) -> Vec<Process> {
+        let brains = self.children(BRAIN);
+        for Process { pid, leader, .. } in &brains {
+            assert_eq!(leader, pid, "{BRAIN} {pid} is in the session {leader} leads, not its own");
+        }
+        brains
+    }
+
+    /// The processes whose parent is the run and whose `comm` is `comm`: one at least.
+    fn children(&self, comm: &'static str) -> Vec<Process> {
         let mut found = Vec::new();
         for entry in fs::read_dir("/proc").unwrap() {
             let name = entry.unwrap().file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else { continue };
             // A process can end between the listing and the read.
             if let Some(stat) = Stat::of(pid)
-                && stat.comm == SPEECH
+                && stat.comm == comm
                 && stat.parent == self.pid
             {
-                let session = piped(pid).as_deref().and_then(session_of);
-                found.push(Process { pid, start: stat.start, session });
+                let session = argument(pid, "--pipe").as_deref().and_then(session_of);
+                found.push(Process { comm, pid, start: stat.start, leader: stat.leader, session });
             }
         }
-        assert!(!found.is_empty(), "the run {} has no {SPEECH} child", self.pid);
+        assert!(!found.is_empty(), "the run {} has no {comm} child", self.pid);
         found
     }
 
@@ -286,8 +323,11 @@ impl Run {
 /// A process, by its id and its start time, which tells it from a later one with the same id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Process {
+    comm: &'static str,
     pid: u32,
     start: u64,
+    /// The process that leads the kernel's session it is in.
+    leader: u32,
     /// The session of the pipe it was given, or `None` where its command line names none.
     session: Option<SessionId>,
 }
@@ -299,20 +339,99 @@ impl Process {
         if let Some(stat) = Stat::of(self.pid) {
             assert_ne!(
                 stat.start, self.start,
-                "{SPEECH} {} is left, state {}",
-                self.pid, stat.state
+                "{} {} is left, state {}",
+                self.comm, self.pid, stat.state
             );
         }
     }
+
+    /// Expects the run to refuse this brain's `Stop` hook from the test's process, which is outside
+    /// the brain's job: 403 with the brain's own token, then 401 with another (the module doc).
+    pub(super) async fn refuses_an_outsiders_hook(&self, folder: &Folder) {
+        let hook = StopHook::of(self.pid, folder);
+        let token = hook.token.expose();
+        // Of the same length, so that nothing else in the request changes.
+        let first = if token.starts_with('0') { '1' } else { '0' };
+        let other: String = std::iter::once(first).chain(token.chars().skip(1)).collect();
+        let answers = [hook.post(token).await, hook.post(&other).await];
+        assert_eq!(
+            answers,
+            ["403", "401"],
+            "an outsider's Stop hook at {}/{}, with the brain's token and with another",
+            hook.host,
+            hook.path
+        );
+    }
 }
 
-/// The argument after `--pipe` on the process `pid`'s command line, which the run gives its
-/// speech process (`eileen-runtime`'s `speech::process`), or `None`.
-fn piped(pid: u32) -> Option<String> {
+/// A brain's `Stop` hook, as its CLI would find it.
+struct StopHook {
+    /// The endpoint's own address, which the request's `Host` must be.
+    host: String,
+    path: String,
+    session: String,
+    token: SessionToken,
+}
+
+impl StopHook {
+    /// The hook of the brain `pid`: its URL in the settings file the command line names, which must
+    /// be in `folder`'s data folder, and the session and the token in the environment.
+    fn of(pid: u32, folder: &Folder) -> Self {
+        let named = argument(pid, "--settings").unwrap();
+        let settings = fs::canonicalize(&named).unwrap();
+        let data = fs::canonicalize(folder.file("data")).unwrap();
+        assert!(settings.starts_with(&data), "{named} is not in {}", data.display());
+        let text = fs::read_to_string(&settings).unwrap();
+        // By its text, since this crate has no JSON reader: the URL is one string, with nothing
+        // to escape.
+        let url = text.split('"').find(|text| text.starts_with(HOOKS) && text.ends_with("/stop"));
+        let url = url.unwrap_or_else(|| panic!("{named} has no Stop hook: {text}"));
+        let (host, path) = url.trim_start_matches("http://").split_once('/').unwrap();
+        let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+        // A failure names the variable alone: the environment holds the brain's tokens.
+        let var = |name: &str| {
+            let mut vars = environ.split(|byte| *byte == 0);
+            let value = vars.find_map(|var| var.strip_prefix(name.as_bytes())?.strip_prefix(b"="));
+            let value = value.and_then(|value| std::str::from_utf8(value).ok());
+            value.unwrap_or_else(|| panic!("the brain {pid} has no {name}")).to_owned()
+        };
+        Self {
+            host: host.to_owned(),
+            path: path.to_owned(),
+            session: var("EILEEN_SESSION_ID"),
+            token: SessionToken::new(var("EILEEN_HOOK_TOKEN")),
+        }
+    }
+
+    /// Posts the hook with `token` on a connection of its own, and answers its status code.
+    async fn post(&self, token: &str) -> String {
+        let Self { host, path, session, .. } = self;
+        let request = format!(
+            "POST /{path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+             X-Eileen-Session: {session}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{STOP}",
+            STOP.len()
+        );
+        let answer = async {
+            let mut conn = TcpStream::connect(host).await?;
+            conn.write_all(request.as_bytes()).await?;
+            let mut answer = String::new();
+            conn.read_to_string(&mut answer).await?;
+            io::Result::Ok(answer)
+        };
+        let answer = timeout(HANG, answer).await;
+        let answer = answer.unwrap_or_else(|_| panic!("{host} did not answer in {HANG:?}"));
+        let answer = answer.unwrap_or_else(|error| panic!("{host} did not answer: {error}"));
+        answer.split(' ').nth(1).unwrap_or(&answer).to_owned()
+    }
+}
+
+/// The argument after `flag` on the process `pid`'s command line, or `None`.
+fn argument(pid: u32, flag: &str) -> Option<String> {
     let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let mut args = line.split(|byte| *byte == 0).skip_while(|arg| *arg != b"--pipe");
-    let pipe = args.nth(1)?;
-    String::from_utf8(pipe.to_vec()).ok()
+    let mut args = line.split(|byte| *byte == 0).skip_while(|arg| *arg != flag.as_bytes());
+    let value = args.nth(1)?;
+    String::from_utf8(value.to_vec()).ok()
 }
 
 /// What `/proc/<pid>/stat` says of a process.
@@ -320,6 +439,8 @@ struct Stat {
     comm: String,
     state: String,
     parent: u32,
+    /// The kernel's session it is in, by its leader's id.
+    leader: u32,
     /// When it started, in clock ticks since boot.
     start: u64,
 }
@@ -331,14 +452,16 @@ impl Stat {
         // The name, in parentheses, can hold spaces and parentheses itself.
         let (head, rest) = text.rsplit_once(") ")?;
         let comm = head.split_once(" (")?.1.to_owned();
-        // The fields after the name, from the third: the state, the parent's id, and the start
-        // time 19 fields on.
+        // The fields after the name, from the third: the state, the parent's id, the session two
+        // fields on, and the start time 16 after that.
         let fields: Vec<&str> = rest.split_whitespace().collect();
-        let (state, parent, start) = (fields.first()?, fields.get(1)?, fields.get(19)?);
+        let (state, parent) = (fields.first()?, fields.get(1)?);
+        let (leader, start) = (fields.get(3)?, fields.get(19)?);
         Some(Self {
             comm,
             state: (*state).to_owned(),
             parent: parent.parse().ok()?,
+            leader: leader.parse().ok()?,
             start: start.parse().ok()?,
         })
     }
@@ -374,8 +497,7 @@ impl Sockets {
     /// all left in the folder.
     pub(super) fn found(&mut self, own: bool, speech: &[Process]) {
         self.own = own;
-        let session = speech.iter().find_map(|process| process.session);
-        let session = session.unwrap_or_else(|| panic!("no {SPEECH} names a pipe: {speech:?}"));
+        let session = given(speech);
         let ours = |name: &String| match pipe_of(name) {
             Some(Pipe::Session(of)) => of == session,
             Some(Pipe::Owner) => true,
@@ -395,6 +517,29 @@ impl Sockets {
                     self.eileen.display()
                 );
             }
+        }
+    }
+
+    /// Expects the run to close a connection of this process's to each of its dispatcher's pipes, the
+    /// one of the session that `speech` was given and the owner's, that ends without a hello, and to
+    /// say nothing on it. A pipe that is bound and not served would leave it open.
+    pub(super) async fn close_a_silent_caller(&self, speech: &[Process]) {
+        // Through the folder's descriptor, as `ipc` does, since the path can be longer than a
+        // socket address holds.
+        let folder = fs::File::open(&self.eileen).unwrap();
+        for pipe in [sessions_pipe(given(speech)), OWNER_PIPE.to_owned()] {
+            let socket = format!("/proc/self/fd/{}/{pipe}", folder.as_raw_fd());
+            let heard = async {
+                let mut conn = UnixStream::connect(&socket).await?;
+                conn.shutdown().await?;
+                let mut heard = Vec::new();
+                conn.read_to_end(&mut heard).await?;
+                io::Result::Ok(heard)
+            };
+            let heard = timeout(HANG, heard).await;
+            let heard = heard.unwrap_or_else(|_| panic!("{pipe} left it open for {HANG:?}"));
+            let heard = heard.unwrap_or_else(|error| panic!("{pipe} did not close it: {error}"));
+            assert!(heard.is_empty(), "{pipe} said {}", String::from_utf8_lossy(&heard));
         }
     }
 
@@ -434,6 +579,12 @@ impl Drop for Sockets {
             let _gone = fs::remove_dir(&self.eileen);
         }
     }
+}
+
+/// The session whose pipe the run's speech process, of `speech`, was given: the run's own.
+fn given(speech: &[Process]) -> SessionId {
+    let session = speech.iter().find_map(|process| process.session);
+    session.unwrap_or_else(|| panic!("no {SPEECH} names a pipe: {speech:?}"))
 }
 
 /// The entries of `eileen`, by name, with their inode numbers: none when it is missing.
