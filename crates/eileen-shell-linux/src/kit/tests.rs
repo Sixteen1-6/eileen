@@ -16,8 +16,8 @@ use eileen_platform::{Deadline, FileHandler, PlatformError, ShellHost};
 
 use super::LinuxPlatform;
 use crate::{
-    LinuxPathProbe, LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS,
-    ShellConfig, ShortcutNames, SysRoot, TraySettings, XdgFolders,
+    LinuxPathProbe, LinuxShell, LinuxShellSettings, NotifierSettings, PORTAL_RETRY_AFTER,
+    SIGN_IN_ARGUMENTS, ShellConfig, ShortcutNames, SysRoot, TraySettings, XdgFolders,
 };
 
 /// A deadline no call here comes near.
@@ -138,6 +138,7 @@ fn settings() -> LinuxShellSettings {
         arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray: TraySettings::default(),
     }
 }
