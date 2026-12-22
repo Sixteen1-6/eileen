@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
-use eileen_audioserver_linux::{AudioServer, socket_path};
+use eileen_audioserver_linux::{AudioServer, AudioServerError, socket_path};
 use eileen_platform::Deadline;
 use eileen_stdx::clock::{self, Clock as _};
 use eileen_supervisor::watch::with_deadline;
@@ -165,10 +165,20 @@ pub(crate) struct NullSink<'s> {
 }
 
 impl<'s> NullSink<'s> {
+    /// Loads the sink, and waits until the session's own connection sees it. `pipewire-pulse` keeps
+    /// a view of the sinks for each client, so `pactl` can have its answer before that one has it.
     pub(crate) fn load(session: &'s Session, name: &'static str) -> Self {
         let named = format!("sink_name={name}");
         let module = session.pactl(&["load-module", "module-null-sink", &named]).unwrap();
-        Self { session, name, module: module.trim().to_owned() }
+        // Made first, so that a panic below unloads it too.
+        let made = Self { session, name, module: module.trim().to_owned() };
+        let until = now() + WAIT;
+        // A round trip each time, which paces the loop.
+        while let Err(error) = session.server.sink_by_name(name, DEADLINE) {
+            let waiting = matches!(error, AudioServerError::NotFound { .. }) && now() < until;
+            assert!(waiting, "{name} is loaded, but not on the server: {error}");
+        }
+        made
     }
 }
 
