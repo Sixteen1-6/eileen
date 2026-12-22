@@ -181,6 +181,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_mimeapps"
+path = "fuzz_targets/linux_mimeapps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_mountinfo"
 path = "fuzz_targets/linux_mountinfo.rs"
 test = false
