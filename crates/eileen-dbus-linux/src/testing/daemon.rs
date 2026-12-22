@@ -5,11 +5,12 @@
 //! forwards the child's stderr and tells when it has exited. A test may have no runtime, block
 //! the one it has, or pause its time, so the daemon's thread runs one that no test sees.
 //!
-//! The daemon leads a session and a process group of its own, so what the bus activated is in
-//! that group, not in the test's: it is killed with the daemon when the bus drops, unless it has
-//! left the group. A test process that is killed takes the daemon with it (the supervisor's
-//! parent-death signal, which follows the supervisor's own fork thread, never the thread that
-//! started the bus), but nothing that the daemon activated.
+//! The daemon leads a session and a process group of its own, not the test's. A program the bus
+//! starts is in that group, so the drop of the bus kills it with the daemon; one that has left the
+//! group dies only where the supervisor's kill of any child reaches so far. A test process that is
+//! killed takes the daemon with it, by the supervisor's parent-death signal, which follows the
+//! supervisor's own fork thread and never the thread that started the bus. It takes no program
+//! the bus started, and nor does nextest, which kills the test's own group.
 
 use std::convert::Infallible;
 use std::path::Path;
