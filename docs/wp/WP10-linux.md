@@ -3048,6 +3048,9 @@ below).
     `wp10/audioserver-record` (a record stream from the default source or a named one, such as a
     sink's monitor, deleted on its drop, against a fake server,
     `eileen-audioserver-linux::it::record`, eleven tests),
+    `wp10/audioserver-playback` (a playback stream to the default sink or a named one, filled as
+    the server asks and deleted on its drop, against a fake server,
+    `eileen-audioserver-linux::it::playback`, eight tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
