@@ -12,9 +12,11 @@
 //! - In a job: the chain reaches a job's leader.
 //! - Outside every job: the chain leaves the run, at a process older than this one, since
 //!   everything in a job was started after it, at PID 1, or at a process with no parent in this
-//!   PID namespace. This process itself is outside too.
+//!   PID namespace, and the process is in this one's own PID namespace. This process itself is
+//!   outside too.
 //! - Anything else is unknown, and refused: this process's own child that no registry holds, or
-//!   not yet, a link that is not proven, and a chain past [`MOST_PARENTS`].
+//!   not yet, a link that is not proven, a chain past [`MOST_PARENTS`], and a process in another
+//!   PID namespace, as a container's, that the chain does not place in a job.
 //!
 //! # What a descendant can and cannot do
 //!
@@ -25,6 +27,14 @@
 //! process adopts them ([`adopt_orphans`]), and a job's orphan is its child that no registry
 //! holds: unknown, never outside. Where that is not set, nothing whose chain leaves the run is
 //! shown to be outside, so a process that forgets the call refuses such callers and admits none.
+//!
+//! The kernel looks for that ancestor only in the PID namespace of the parent that exits, and else
+//! takes the namespace's own PID 1 (`find_new_reaper` in `kernel/exit.c`). So a member that enters
+//! a PID namespace made outside the job (`nsenter` into the user's rootless container) could orphan
+//! a process there to a parent outside. That process is in another PID namespace than this one,
+//! which a process never leaves for one above it, so it is unknown, as is every process a container
+//! holds. A member in a PID namespace made inside its job, as a sandbox's, is in the job by its
+//! chain.
 //!
 //! It can have a process outside the job start something for it: the user's service manager
 //! (`systemd-run --user`), D-Bus activation, or a `tmux` or `ssh` server already running. What
@@ -67,6 +77,8 @@ trait Kernel {
     fn stat(&self, process: &Self::Process) -> Option<Stat>;
     /// Whether the process that has the id `pid` is `leader`'s child, still unreaped.
     fn leads(&self, leader: &Self::Leader, pid: u32) -> bool;
+    /// Whether it is in this process's own PID namespace, and not in one below it.
+    fn shares_namespace(&self, process: &Self::Process) -> bool;
     /// Whether this process adopts what its descendants orphan.
     fn adopts_orphans(&self) -> bool;
 }
@@ -88,6 +100,10 @@ impl Kernel for Linux {
 
     fn leads(&self, leader: &Arc<Leader>, pid: u32) -> bool {
         leader.holds_id(pid)
+    }
+
+    fn shares_namespace(&self, process: &Peer) -> bool {
+        process.shares_pid_namespace()
     }
 
     fn adopts_orphans(&self) -> bool {
@@ -156,8 +172,10 @@ fn place<K: Kernel>(
             return Place::Unknown;
         }
         if child.start < us.start || id <= INIT {
-            // Without the adoption a job's orphan would come here too.
-            return if kernel.adopts_orphans() { Place::Outside } else { Place::Unknown };
+            // Without the adoption a job's orphan would come here too, and with it one orphaned in
+            // another PID namespace.
+            let shown = kernel.adopts_orphans() && kernel.shares_namespace(peer);
+            return if shown { Place::Outside } else { Place::Unknown };
         }
         let Some(parent) = kernel.open(id) else { return Place::Unknown };
         // Read again now that the parent is open: if it had exited, another would be named.
@@ -182,12 +200,14 @@ mod tests {
     const CORE: u32 = 500;
     const TERMINAL: u32 = 400;
 
-    /// One process: the number no other gets, its parent's id now and its start.
+    /// One process: the number no other gets, its parent's id now, its start, and the PID
+    /// namespace it is in, by the id of that namespace's own PID 1 ([`INIT`] for the core's).
     #[derive(Clone, Copy)]
     struct Process {
         number: u64,
         parent: u32,
         start: u64,
+        namespace: u32,
     }
 
     /// Processes by id. Each fork is a tick after the one before.
@@ -221,6 +241,10 @@ mod tests {
             self.open(pid) == Some(leader.0)
         }
 
+        fn shares_namespace(&self, process: &u64) -> bool {
+            self.processes.values().any(|p| p.number == *process && p.namespace == INIT)
+        }
+
         fn adopts_orphans(&self) -> bool {
             self.adopts
         }
@@ -229,7 +253,7 @@ mod tests {
     impl Table {
         /// PID 1, a terminal it started, and the core, which adopts orphans.
         fn new() -> Self {
-            let init = Process { number: 1, parent: 0, start: 1 };
+            let init = Process { number: 1, parent: 0, start: 1, namespace: INIT };
             let mut table =
                 Self { processes: BTreeMap::from([(INIT, init)]), next: 100, adopts: true };
             table.forks(INIT, TERMINAL);
@@ -237,22 +261,31 @@ mod tests {
             table
         }
 
-        /// `parent` forks `pid`.
+        /// `parent` forks `pid`, in its own PID namespace.
         fn forks(&mut self, parent: u32, pid: u32) -> Leader {
+            let namespace = self.processes.get(&parent).map_or(INIT, |p| p.namespace);
+            self.forks_into(namespace, parent, pid)
+        }
+
+        /// `parent` forks `pid` into the PID namespace whose PID 1 is `namespace`, which is `pid`
+        /// for a new one.
+        fn forks_into(&mut self, namespace: u32, parent: u32, pid: u32) -> Leader {
             self.next += 1;
-            let process = Process { number: self.next, parent, start: self.next };
+            let process = Process { number: self.next, parent, start: self.next, namespace };
             self.processes.insert(pid, process);
             Leader(process.number)
         }
 
-        /// `pid` exits and is reaped, and its children go to the core when it adopts orphans and
-        /// `pid` descends from it, else to PID 1.
+        /// `pid` exits and is reaped. Its children go to its PID namespace's own PID 1 when it is
+        /// not in the core's, and else to the core when it adopts orphans and `pid` descends from
+        /// it, or to PID 1.
         fn exits(&mut self, pid: u32) {
-            let mut above = self.processes.remove(&pid).unwrap().parent;
+            let Process { parent: mut above, namespace, .. } = self.processes.remove(&pid).unwrap();
             while ![0, INIT, CORE].contains(&above) {
                 above = self.processes[&above].parent;
             }
-            let reaper = if above == CORE && self.adopts { CORE } else { INIT };
+            let adopted = namespace == INIT && above == CORE && self.adopts;
+            let reaper = if adopted { CORE } else { namespace };
             for process in self.processes.values_mut().filter(|p| p.parent == pid) {
                 process.parent = reaper;
             }
@@ -351,6 +384,31 @@ mod tests {
     }
 
     #[test]
+    fn a_member_that_orphans_itself_in_a_container_is_unknown() {
+        let mut table = Table::new();
+        // A container's PID 1, started by the terminal before the core.
+        table.forks_into(450, TERMINAL, 450);
+        table.processes.get_mut(&450).unwrap().start = table.processes[&TERMINAL].start;
+        let leader = table.forks(CORE, 600);
+        table.forks(600, 601);
+        table.forks_into(450, 601, 602);
+        table.forks(602, 603);
+        assert_eq!(table.place(603, &[leader]), Place::In(0), "its chain is still the job's");
+        table.exits(602);
+        assert_eq!(table.processes[&603].parent, 450, "the core does not adopt it from there");
+        for pid in [603, 450] {
+            assert_eq!(table.place(pid, &[leader]), Place::Unknown, "process {pid}");
+        }
+        // A sandbox with a PID namespace of its own, inside the job.
+        table.forks_into(610, 601, 610);
+        table.forks(610, 611);
+        assert_eq!(table.place(611, &[leader]), Place::In(0), "a sandboxed command is in its job");
+        table.forks(611, 612);
+        table.exits(611);
+        assert_eq!(table.place(612, &[leader]), Place::In(0), "and so is what it orphans there");
+    }
+
+    #[test]
     fn a_process_that_took_a_reaped_leaders_id_is_not_in_its_job() {
         let mut table = Table::new();
         let leader = table.forks(CORE, 600);
@@ -392,6 +450,10 @@ mod tests {
 
         fn leads(&self, leader: &Leader, pid: u32) -> bool {
             self.now().leads(leader, pid)
+        }
+
+        fn shares_namespace(&self, process: &u64) -> bool {
+            self.now().shares_namespace(process)
         }
 
         fn adopts_orphans(&self) -> bool {

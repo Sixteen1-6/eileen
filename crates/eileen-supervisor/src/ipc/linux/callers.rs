@@ -79,6 +79,14 @@ impl Peer {
         self.read_stat().map(|(stat, _owner)| stat)
     }
 
+    /// Whether it is in this process's own PID namespace. `false` too when that cannot be read:
+    /// the process is gone, or is one whose `exe` could not be read either.
+    pub(super) fn shares_pid_namespace(&self) -> bool {
+        let ours = rustix::fs::readlink("/proc/self/ns/pid", Vec::new());
+        let its = rustix::fs::readlinkat(&self.folder, "ns/pid", Vec::new());
+        ours.is_ok() && ours == its
+    }
+
     /// Its `stat` and the user id that owns the file.
     fn read_stat(&self) -> Result<(Stat, u32), IpcError> {
         let gone = |source| IpcError::PeerGone { pid: self.pid, source };

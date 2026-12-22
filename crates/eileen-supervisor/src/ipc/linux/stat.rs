@@ -3,11 +3,11 @@
 //! the kill of what runs below a child (`crate::linux::tree`) its state, field 3, and its parent.
 //! Its session, field 6, says whether the line is whole: the kernel writes a process reaped while
 //! its line is read with parent 0 and session -1, which is refused here, since a parent of 0 would
-//! say that nothing in this PID namespace started it. A thread's own file (`/proc/<pid>/task/<tid>/stat`) has the same form. The second
-//! field is the process's name in parentheses, which the process sets itself and which can hold
-//! spaces and `)`, so the fields are counted after the last `)`. The parser takes any bytes and
-//! answers `None` for text it cannot read, never a panic. Its fuzz target is `linux_proc_stat`
-//! (`crate::fuzz_entry`).
+//! say that nothing in this PID namespace started it. A thread's own file
+//! (`/proc/<pid>/task/<tid>/stat`) has the same form. The second field is the process's name in
+//! parentheses, which the process sets itself and which can hold spaces and `)`, so the fields are
+//! counted after the last `)`. The parser takes any bytes and answers `None` for text it cannot
+//! read, never a panic. Its fuzz target is `linux_proc_stat` (`crate::fuzz_entry`).
 
 /// What this crate reads of a process's `stat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

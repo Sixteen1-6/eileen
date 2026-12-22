@@ -487,9 +487,10 @@ impl Peer {
     /// (`IsProcessInJob` against each job `jobs` holds now). On Linux a job is its child and what
     /// descends from it: the process is in the job of the first child, not yet reaped, that its
     /// chain of parents reaches. An error when that chain shows neither a job nor a way out of
-    /// them: a process whose parent has exited, a child of this process that `jobs` does not
-    /// hold, and, unless this process called [`adopt_orphans`], any process outside but this one
-    /// itself. A caller check refuses all of these.
+    /// them: a process that a job orphaned and what descends from it, a child of this process that
+    /// `jobs` does not hold, a process of another PID namespace (a container's) in no job, and,
+    /// unless this process called [`adopt_orphans`], any process outside but this one itself. A
+    /// caller check refuses all of these.
     #[cfg_attr(
         not(any(windows, target_os = "linux")),
         expect(
