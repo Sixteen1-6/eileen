@@ -1278,7 +1278,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
   `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
   6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
-  4.7's table lists it once #205 carries its row.
+  4.7's table lists it once #205 carries its row. It supersedes the owner's unfinished branch
+  `wp10/fuzz-recent-xbel` (b4d718a5, 2026-12-12, no pull request). Two of that branch's seeds have
+  no counterpart in `fuzz/corpus/recent_xbel/`, whose 13 seeds are all UTF-8 and under 4096 bytes:
+  `invalid-utf8`, which is not UTF-8, and `huge-attribute`, 4096 bytes, at the replay's cap. Taking
+  both into the corpus is a WP10 follow-up.
 - `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
   folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
   no sign-in or network, starts each Bash command's shell as its own child in a session and process
