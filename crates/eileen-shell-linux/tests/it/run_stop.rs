@@ -105,7 +105,7 @@ mod e2e {
         let runtime_dir = folder.file("run");
         let mut sockets = Sockets::before(&runtime_dir);
         let mut run = folder.starts(&envs(&runtime_dir, &rig.bus));
-        let bind = within(&rig, "the bind of the mute hotkey", bound(&mut reports));
+        let bind = within(&rig, "bind of the mute hotkey", bound(&mut reports));
         let mute = [("hotkey-1", Some("Mute microphone"), Some("CTRL+ALT+m"))];
         assert_eq!(bind.shortcuts, listed(&mute), "the default mute chord alone");
         let mut tray = Tray::registered(&rig, &mut registrations);

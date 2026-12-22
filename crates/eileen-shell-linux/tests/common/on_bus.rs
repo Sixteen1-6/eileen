@@ -44,7 +44,7 @@ pub(super) async fn on_bus(bus: &zbus::Connection, pid: u32, by: Instant) {
         panic!("the test's connection to the bus ended");
     };
     let found = timeout_at(by, found).await;
-    found.unwrap_or_else(|_| panic!("no connection of the process {pid} on the bus in {within:?}"));
+    found.unwrap_or_else(|_| panic!("no connection of the process {pid} on the bus in {within:.0?}"));
 }
 
 /// Whether the connection `name` is a process's own, `pid`'s. A connection that has left, or a
