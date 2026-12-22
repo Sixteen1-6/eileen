@@ -22,7 +22,9 @@
 //! `bind` and `connect`, which keeps other users' processes from every socket and from a folder
 //! of their own in its place. A process of the user can still remove a socket's file and bind
 //! its own at the name, so there too every client checks the server first. A child's job is the
-//! session it leads, which a member can leave (`setsid`), where a Job Object forbids that.
+//! child and what descends from it by living parents, which a member cannot leave alone; what a
+//! member orphans is unknown and refused, once the process that spawns has called
+//! [`adopt_orphans`].
 //!
 //! # Invariants
 //!
@@ -64,9 +66,11 @@
 //!   (`tests::callers::linux::a_peer_that_ends_is_gone_from_its_descriptor`), and its image is
 //!   named only while the path holds the file it runs
 //!   (`tests::callers::linux::an_image_removed_or_replaced_since_the_start_is_not_named`). A
-//!   process is in a job while it is in the session of a child that is not yet reaped
-//!   (`tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session`,
-//!   `tests::jobs::linux::a_session_whose_leader_is_reaped_matches_no_job`), a loopback
+//!   process is in the job of the unreaped child it descends from, whatever its session
+//!   (`tests::jobs::linux::a_descendant_that_leaves_its_session_is_still_in_its_job`,
+//!   `tests::jobs::linux::what_a_reaped_child_left_behind_is_unknown`), and outside every job
+//!   only where this process adopts orphans
+//!   (`tests::jobs::linux::nothing_else_is_outside_until_this_process_adopts_orphans`), a loopback
 //!   connection's owner is named only when one process holds its socket
 //!   (`tests::callers::linux::the_owner_of_a_loopback_connection_is_named`), and a token file is
 //!   replaced whole by one of mode 0600
@@ -99,6 +103,8 @@
 //!   in different folders: however often it retries, the client gets [`IpcError::NoServer`]
 //!   where `/run/user/<euid>` exists, and [`IpcError::Os`] (`open`) where it does not, so
 //!   whoever starts a client of such a server hands it the variable.
+//! - On Linux a process that never called [`adopt_orphans`] refuses every caller from outside
+//!   its jobs, since [`Peer::facts`] cannot tell one from a job's orphan.
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
 //!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
@@ -478,9 +484,12 @@ impl Peer {
     }
 
     /// Its image, the keys of the registry's jobs it is in, and whether it is in any of them
-    /// (`IsProcessInJob` against each job `jobs` holds now). On Linux a job is the session its
-    /// child leads: the process is in it when its session is the child's and the child is not
-    /// yet reaped, since a reaped child's number can lead a new session.
+    /// (`IsProcessInJob` against each job `jobs` holds now). On Linux a job is its child and what
+    /// descends from it: the process is in the job of the first child, not yet reaped, that its
+    /// chain of parents reaches. An error when that chain shows neither a job nor a way out of
+    /// them: a process whose parent has exited, a child of this process that `jobs` does not
+    /// hold, and, unless this process called [`adopt_orphans`], any process outside but this one
+    /// itself. A caller check refuses all of these.
     #[cfg_attr(
         not(any(windows, target_os = "linux")),
         expect(
@@ -491,6 +500,33 @@ impl Peer {
     pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
         self.inner.facts(jobs)
     }
+}
+
+/// Has this process adopt what its descendants orphan, so that [`Peer::facts`] can say that a
+/// process is outside every job. Call it once, as the process that holds the [`Jobs`] starts and
+/// before its first child: what was orphaned before the call has gone to the user's service
+/// manager, and passes for a process outside.
+///
+/// On Linux it makes the process a child subreaper (`PR_SET_CHILD_SUBREAPER`), which holds for
+/// the whole process and to its end, and which its children do not inherit. An orphan that exits
+/// then stays this process's zombie until it is reaped or this process ends, and nothing here
+/// reaps it. On every other OS it does nothing: a Job Object keeps its orphans on Windows.
+///
+/// # Errors
+///
+/// [`IpcError::Os`] when the kernel refuses, which Linux since 3.4 does not.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        clippy::missing_const_for_fn,
+        clippy::unnecessary_wraps,
+        reason = "it could be const, and answer nothing, only where it does nothing"
+    )
+)]
+pub fn adopt_orphans() -> Result<(), IpcError> {
+    #[cfg(target_os = "linux")]
+    sys::adopt_orphans()?;
+    Ok(())
 }
 
 /// The process that owns the client end of a loopback TCP connection: `local` is the

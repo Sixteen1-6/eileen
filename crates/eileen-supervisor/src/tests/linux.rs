@@ -82,6 +82,16 @@ impl Watched {
         Self(pidfd_open(pid(id), PidfdFlags::empty()).unwrap())
     }
 
+    /// Opens `id`, a process that blocks and that `parent` started or adopted, as its `stat` must
+    /// say once the pidfd is open, so the guard kills no other process that took the number.
+    pub(in crate::tests) fn child_of(parent: u32, id: u32) -> Self {
+        let pidfd = pidfd_open(pid(id), PidfdFlags::empty()).unwrap();
+        let line = std::fs::read(format!("/proc/{id}/stat")).unwrap();
+        let named = crate::ipc::linux::stat::parse(&line).unwrap().parent;
+        assert_eq!(named, parent, "process {id} is the child of the one that has it");
+        Self(pidfd)
+    }
+
     /// Whether it ends within [`KILL_LANDS`]: a pidfd turns readable when its process exits.
     pub(in crate::tests) async fn ends(&self) -> bool {
         let pidfd = crate::ffi::watch_pidfd(self.0.try_clone().unwrap()).unwrap();

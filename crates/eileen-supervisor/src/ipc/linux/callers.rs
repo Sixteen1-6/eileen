@@ -18,7 +18,7 @@ use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
 use super::stat::{self, Stat};
-use super::{Moment, os};
+use super::{Moment, lineage, os};
 use crate::ipc::{IpcError, Jobs, PeerFacts};
 
 /// The most of a `stat` the checks read: the kernel's line is a few hundred bytes, and the
@@ -36,16 +36,13 @@ pub(in crate::ipc) struct Peer {
 }
 
 impl Peer {
-    /// Opens `/proc/<pid>` and refuses the process when it is not the user's, not dumpable, or
-    /// its main thread has exited (a zombie among them), or when it started after `since`. The
+    /// [`Peer::hold`], and refuses the process when it is not the user's, not dumpable, or its
+    /// main thread has exited (a zombie among them), or when it started after `since`. The
     /// kernel gives the files in the folder of a process that is not dumpable, or whose leader
     /// has no memory map, to root, though the folder itself stays its user's, so the owner of
     /// its `stat` says all three.
     pub(in crate::ipc) fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let folder = rustix::fs::open(format!("/proc/{pid}"), flags, Mode::empty())
-            .map_err(|errno| IpcError::PeerGone { pid, source: errno.into() })?;
-        let peer = Self { pid, folder };
+        let peer = Self::hold(pid)?;
         let (stat, owner) = peer.read_stat()?;
         if owner != rustix::process::geteuid().as_raw() {
             return Err(IpcError::PeerGone {
@@ -63,8 +60,22 @@ impl Peer {
         Ok(peer)
     }
 
+    /// Opens `/proc/<pid>`, whosever process it is, as a process's parents can be another user's
+    /// (`lineage`).
+    pub(super) fn hold(pid: u32) -> Result<Self, IpcError> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let folder = rustix::fs::open(format!("/proc/{pid}"), flags, Mode::empty())
+            .map_err(|errno| IpcError::PeerGone { pid, source: errno.into() })?;
+        Ok(Self { pid, folder })
+    }
+
+    /// Its process id.
+    pub(super) const fn pid(&self) -> u32 {
+        self.pid
+    }
+
     /// Its `stat`, read through the folder: [`IpcError::PeerGone`] once the process is reaped.
-    fn stat(&self) -> Result<Stat, IpcError> {
+    pub(super) fn stat(&self) -> Result<Stat, IpcError> {
         self.read_stat().map(|(stat, _owner)| stat)
     }
 
@@ -106,24 +117,14 @@ impl Peer {
         Ok((running.is_ok() && running == named).then_some(path))
     }
 
-    /// Its image, the keys of the jobs whose session it is in, and whether it is in any. The
-    /// session is read before each job's leader is checked, so a session number taken by a new
-    /// process after its leader was reaped matches no job.
+    /// Its image and the key of the job it descends from (`lineage`). The registry is read
+    /// before the process's parents, so a child that enters meanwhile is unknown, not outside.
     pub(in crate::ipc) fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
         let image = self.image()?;
-        let session = self.stat()?.session;
-        let mut keys = Vec::new();
-        let mut in_any_job = false;
-        for (key, leader) in jobs.snapshot() {
-            let inside = leader.holds_session(session);
-            in_any_job |= inside;
-            if inside && let Some(key) = key {
-                keys.push(key);
-            }
-        }
-        keys.sort_unstable();
-        keys.dedup();
-        Ok(PeerFacts { image, jobs: keys, in_any_job })
+        let (keys, leaders): (Vec<_>, Vec<_>) = jobs.snapshot().into_iter().unzip();
+        let found = lineage::leader_of(self, &leaders)?;
+        let key = found.and_then(|leader| keys.get(leader).copied().flatten());
+        Ok(PeerFacts { image, jobs: Vec::from_iter(key), in_any_job: found.is_some() })
     }
 }
 

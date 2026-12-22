@@ -16,7 +16,7 @@
 //! `try_wait` cannot: they act once the leader has exited, and by then the kernel has given its
 //! children to another process, so nothing says any more that they were its own.
 //!
-//! A child spawned with a registry enters it with its session ([`enter`]): its own pid, and a
+//! A child spawned with a registry enters it as its job's leader ([`enter`]): its pid, and a
 //! second pidfd of it, through which a caller check tells an unreaped leader from a reaped one.
 
 use std::future::Future;
@@ -45,9 +45,9 @@ pub(crate) fn spawn(wrap: CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
     Ok(Box::new(GroupChild::new(inner)?))
 }
 
-/// Enters `inner`, just spawned, in `spec`'s registry when it names one, under `spec`'s key,
-/// with the session it leads: its pid, which is the session's id, and a pidfd of it. When the
-/// pidfd cannot be opened the whole group is killed, as [`GroupChild::new`] does.
+/// Enters `inner`, just spawned, in `spec`'s registry when it names one, under `spec`'s key, as
+/// the leader of its job: its pid and a pidfd of it. When the pidfd cannot be opened the whole
+/// group is killed, as [`GroupChild::new`] does.
 pub(crate) fn enter(
     spec: &crate::ChildSpec,
     inner: &mut dyn ChildWrapper,

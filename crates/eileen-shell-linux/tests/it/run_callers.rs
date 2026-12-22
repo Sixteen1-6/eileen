@@ -8,7 +8,9 @@
 //! test binary, which every caller runs, so each refusal below is the caller's place alone.
 //!
 //! The test starts this binary again as the run, a plain test that builds its runtime itself.
-//! The run opens `ws(1)` and `ws(2)` as workers and starts every other process through
+//! The run first adopts what its descendants orphan (`eileen_supervisor::ipc::adopt_orphans`),
+//! without which it could not say that row (e)'s caller is outside and would refuse it. It opens
+//! `ws(1)` and `ws(2)` as workers and starts every other process through
 //! `eileen_supervisor::spawn`, each this binary run again from an empty environment: first a
 //! process in each session's job under its key, as a session's CLI is, which holds the job until
 //! the run ends, so every caller is checked while both jobs are live, then its callers. A caller
@@ -20,27 +22,23 @@
 //! |---|---|---|---|
 //! | (a) in `ws(1)`'s job, as its leader | welcome | closed | 2xx |
 //! | (b) in `ws(2)`'s job, with `ws(1)`'s tokens | closed | closed | 403 |
-//! | (c) a child of the run in no registry | closed | welcome | 403 |
-//! | (d) started from `ws(1)`'s job, in a session of its own | closed | welcome | 403 |
+//! | (c) a child of the run in no registry | closed | closed | 403 |
+//! | (d) started from `ws(1)`'s job, in a session of its own | welcome | closed | 2xx |
 //! | (e) outside the run, started by the test | closed | welcome | 403 |
 //! | (f) in a job with no key | closed | closed | 403 |
 //!
-//! Row (a)'s caller leads its job's session, as the claude CLI does, which posts every hook from
-//! its own process (WP10's record, point 44). A shim, one of the CLI's MCP servers, is a member
-//! of the CLI's session and not its leader, and no caller here is: `spawn` gives every child a
-//! session of its own, and nothing else may start a process. For a leader the process, its group
-//! and its session have one number, so this table cannot tell a check of the session from one of
-//! the process or its group; `eileen-supervisor`'s test
-//! `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` does, for a member.
+//! Row (a)'s caller leads its job, as the claude CLI does, which posts every hook from its own
+//! process (WP10's record, point 44). Row (d)'s is below the leader and in a session of its own, as
+//! `spawn` gives every child and the claude CLI gives each Bash command: it is in `ws(1)`'s job by
+//! its parents, so `ws(1)`'s own endpoints take it and the owner's pipe does not, as on Windows,
+//! whose Job Objects hold it. A shim, one of the CLI's MCP servers, is below the leader too, in its
+//! session, which no caller here is, since nothing else may start a process; `eileen-supervisor`'s
+//! `tests::jobs::linux::a_descendant_that_leaves_its_session_is_still_in_its_job` has both.
 //!
-//! Rows (c) and (d) are where Linux differs from macOS. #734's test asserts (c) on macOS, a caller
-//! whose membership is unknown, refused by all three, as MACOS.md section 6's table has it; (d) is
-//! in `ws(1)`'s job there by its parents (MACOS.md section 1), which #734 does not test. On Linux
-//! a job is the session its child leads (LINUX.md section 5), `Peer::facts` compares only the
-//! session (`eileen-supervisor`'s `ipc::linux`), and `spawn` gives every child a session of its
-//! own, as the claude CLI gives each Bash command (point 44). So (c) and (d) are outside every
-//! job, and the owner's pipe welcomes them. Linux jobs by proven parents, the proposal of
-//! `wp10/jobs-by-parents-proposal`, would flip both rows to macOS's answers.
+//! The rows are MACOS.md section 6's: a job is what descends from its leader by living parents
+//! (LINUX.md section 5). Row (c)'s caller is the run's own child, which no job's leader is above, so
+//! which job it is in cannot be shown and all three refuse it. `eileen run` does not adopt orphans
+//! yet (WP2's call at its start), so until it does, it also refuses row (e)'s callers.
 //!
 //! Every wait has a deadline: the test's by [`WITHIN`], short of the default profile's
 //! slow-timeout, and each of the run's and the callers' by [`HANG`], so a caller that hangs or
@@ -70,7 +68,7 @@ use eileen_runtime::paths::place::Grounds;
 use eileen_runtime::pipes::{Image, OsPipe};
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::SystemClock;
-use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, PipeServer};
+use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, PipeServer, adopt_orphans};
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpStream;
@@ -111,13 +109,13 @@ const BODY: &str = concat!(
     r#""last_assistant_message":"Done: the tests passed."}"#,
 );
 
-/// Linux's table, a row a place: what the sessions' pipe, the owner's pipe and the hooks
+/// The table, a row a place: what the sessions' pipe, the owner's pipe and the hooks
 /// endpoint answered a caller there, as the module's doc lists them.
 const LINUX: [&str; 6] = [
     "(a) welcome closed 2xx",
     "(b) closed closed 403",
-    "(c) closed welcome 403",
-    "(d) closed welcome 403",
+    "(c) closed closed 403",
+    "(d) welcome closed 2xx",
     "(e) closed welcome 403",
     "(f) closed closed 403",
 ];
@@ -127,7 +125,7 @@ fn ws(n: u128) -> WorkerSessionId {
 }
 
 #[tokio::test]
-async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
+async fn each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents() {
     let by = Instant::now() + WITHIN;
     let folder = Folder::new();
     let mut run = Started::new(&spec("run", "", folder.path().as_os_str(), None));
@@ -157,8 +155,8 @@ async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
     assert!(status.success(), "the run ended with {status:?}: {:?}", run.printed);
     assert_eq!(
         table, LINUX,
-        "Linux's callers, jobs by session; rows (c) and (d) differ from MACOS.md section 6's, \
-         where (c) is unknown, so refused everywhere, and (d) is in its job by its parents"
+        "a caller in no registry is unknown, so refused everywhere, and one that a job started is \
+         in that job in whatever session it is"
     );
 }
 
@@ -182,10 +180,11 @@ fn helper() {
     }
 }
 
-/// The run: starts the three servers and a process in each session's job, as a session's CLI
-/// is, says how its own callers fared, then what a caller needs, and serves until the test
-/// closes its stdin.
+/// The run: adopts orphans, starts the three servers and a process in each session's job, as a
+/// session's CLI is, says how its own callers fared, then what a caller needs, and serves until
+/// the test closes its stdin.
 async fn serve() {
+    adopt_orphans().unwrap();
     let jobs = Jobs::new();
     let runtime_dir = var_os(RUNTIME_DIR).unwrap();
     let (servers, doors) = servers(&jobs);

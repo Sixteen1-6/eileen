@@ -2,8 +2,8 @@
 //! `eileen/` in the user's runtime folder ([`runtime_dir`]), over tokio's `UnixListener` and
 //! `UnixStream`, with the folder and the socket made through rustix's safe calls. No unsafe
 //! code. The caller checks are in `callers` ([`Peer`] on a `/proc/<pid>` descriptor,
-//! [`write_user_only`]) and `diag` ([`tcp_client_pid`] through `sock_diag`), over the parser of
-//! `/proc/<pid>/stat` in `stat`. Both parse untrusted input, so the whole crate sees `stat` and
+//! [`write_user_only`]), `lineage` (the job a process descends from) and `diag`
+//! ([`tcp_client_pid`] through `sock_diag`), over the parser of `/proc/<pid>/stat` in `stat`. Both parse untrusted input, so the whole crate sees `stat` and
 //! `diag`: `crate::fuzz_entry` calls their parsers for the fuzz targets `linux_proc_stat` and
 //! `linux_sock_diag`.
 //!
@@ -38,12 +38,14 @@ use super::{Connection, IpcError, Moment, pipe_path};
 
 mod callers;
 pub(crate) mod diag;
+mod lineage;
 pub(crate) mod stat;
 
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};
 pub(super) use diag::tcp_client_pid;
+pub(super) use lineage::adopt_orphans;
 
 /// The folder in the user's runtime folder ([`runtime_dir`]) that holds Eileen's sockets.
 const FOLDER: &str = "eileen";
