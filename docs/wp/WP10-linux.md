@@ -1658,6 +1658,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the state folder, `LOCALAPPDATA` ignored off Windows, a relative `HOME` giving no folder, and one
   folder in v0.1. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
   checks pass; not an owner decision, and open to the owner's word.
+- `wp10/brain-env-unix`, #512 (amendment to WP3's `eileen-harness` and BUILD.md section 2.12): a
+  session with no shell (the brain, the librarian, the model-alias probe) on a host whose variable
+  names keep their case, Linux and macOS, starts with `BRAIN_ALLOWLIST_UNIX`: `HOME`, under which
+  the claude CLI keeps its sign-in, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TMPDIR`, the
+  four XDG base folders and `PATH`, and never `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+  `DISPLAY`, `WAYLAND_DISPLAY` or `SSH_AUTH_SOCK`. The `eileen` shim alone gets the host's
+  `XDG_RUNTIME_DIR`, as text, in its own `env` in every session's MCP config, so it finds the
+  dispatcher's socket where the core bound it, WSLg's `/mnt/wslg/runtime-dir` included.
+  `HostEnv::names_ignore_case` picks the list, so both are tested on every OS, Windows' unchanged
+  (`eileen-harness::session::tests::brain_env`), and the owner-run
+  `eileen-harness::it::real_claude::the_cli_is_signed_in_under_the_brains_allowlist` asks `claude
+  auth status`, by its exit code, in the brain's environment, and has not been run yet. It advances
+  acceptance 3 (L2's one brain answer) by the brain's environment and its shim's folder; it closes
+  none. The five choices are WP10's (a list per host with `HOME` first, the host's rule for names to
+  pick it, the five names left out, the runtime folder in the shim's own `env`, `PATH` kept), merged
+  under the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an
+  owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -1873,7 +1890,7 @@ WP10's work; each item says what it changes for Linux:
   `cfg(any(windows, target_os = "linux"))`:
   `eileen-shim::it::core::the_shim_connects_its_session_to_the_core` passed in `logic-linux` in
   `main`'s run 50681040075 at 9c12b35). Nothing starts the dispatcher on either OS yet. One gap
-  was Linux's: the MCP config gives the shim `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID` alone
+  was Linux's: the MCP config gave the shim `EILEEN_SHIM_TOKEN` and `EILEEN_CORE_PID` alone
   (`crates/eileen-harness/src/session.rs`, `mcp_config`), and `ipc`'s Linux form found its
   folder only through `XDG_RUNTIME_DIR` (`ipc/linux.rs`, `runtime_dir`), which a brain's CLI
   does not hold, since its environment comes from an allowlist without it. So a brain's shim on
@@ -1884,8 +1901,8 @@ WP10's work; each item says what it changes for Linux:
   `/run/user/<euid>`, so a brain's shim finds a core in a logind session. That fallback covers
   only a session whose runtime folder is `/run/user/<euid>`, not WSLg's
   `/mnt/wslg/runtime-dir` (measured on 2026-12-20 on WSL2 Ubuntu 24.04, where
-  `/run/user/1000` does not exist); the rest needs `mcp_config` to pass the core's folder to
-  the shim, through #512 or a WP3 amendment.
+  `/run/user/1000` does not exist); for the rest `mcp_config` passes the core's folder to the
+  shim since #512 (above).
 - #584 (`wp2/shell-local-time`, as 562f730): Windows' zone reader,
   `eileen_shell_win::zone::local_offsets(year)`, in the shape the Linux reader already had
   (#202): the same signature and a `ZoneOffsets` of the same shape (`initial_min` and
@@ -1940,8 +1957,8 @@ WP10's work; each item says what it changes for Linux:
 - #614 and #183 (`wp3/component-brain` and `wp4/s1-audio-commands`, as 0799a37 and 9c12b35):
   the brain in the harness component, and the audio component playing the speech process's
   sound into `AudioConfig::playback`, with duck, pause, resume and stop. Both are neutral, and
-  their tests run in `logic-linux`. A brain's environment is still `brain_base`'s, from
-  Windows' list on every host, so a brain on Linux still starts with no `HOME` until #512
+  their tests run in `logic-linux`. A brain's environment stayed `brain_base`'s, from
+  Windows' list on every host, so a brain on Linux started with no `HOME` until #512
   (point 21), and `eileen-cli` still gives `eileen run` `eileen_harness::unwired()` on both OSes.
   The playback tests play into a WAV file; neither OS has a device stream yet, since `cpal`
   stays unused under `eileen-audio`'s Windows target table.
@@ -2042,9 +2059,9 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   list does not resolve
   (`eileen-harness::component::model_ids::tests::a_name_resolves_from_the_file_of_the_installed_cli_without_a_probe`).
   Both probes start the CLI in the brain's environment: `probe_env` is built on `brain_base`
-  (`crates/eileen-harness/src/session/env.rs:264-269`), so on Linux the model probe starts, as
-  the brain does, with `PATH` and Eileen's own variables and no `HOME`, under which the claude
-  CLI keeps its sign-in (point 21, which names the probe already; #512, open).
+  (`crates/eileen-harness/src/session/env.rs`), so on Linux the model probe started, as the
+  brain did, with `PATH` and Eileen's own variables and no `HOME`, under which the claude CLI
+  keeps its sign-in, until #512 gave both the Unix list (point 21, which names the probe too).
 - #670 (`wp2/jobs-debug`, as 67178bf): the run's registry of jobs prints none of its entries in
   debug output, so no session's id or job handle, on Linux a session id and a pidfd, reaches a
   log (`eileen-supervisor::tests::jobs::the_registry_prints_none_of_its_entries`).
@@ -2123,8 +2140,10 @@ leads, and what would close each, the last three since the owner's merges in the
 - Path classes. The runtime's `place` and `classify` read Windows' grammar, so every Linux path
   is `Unknown`, whatever `LinuxPathProbe` answers (#443, above): #516 (open), then WP2's Linux
   classes.
-- The brain's environment. `brain_base` takes Windows' sixteen names on every host, so a brain on
-  Linux has no `HOME`, under which the claude CLI keeps its sign-in (point 21): #512 (open).
+- The brain's environment, closed by #512. `brain_base` took Windows' sixteen names on every host,
+  so a brain on Linux had no `HOME`, under which the claude CLI keeps its sign-in (point 21); it
+  now takes the Unix list where variable names keep their case. No signed-in CLI has run under
+  that list yet.
 - The run's path probe. Since #641 `eileen run` gives its servers `WinPathProbe` on Windows and
   `NoProbe` elsewhere (`crates/eileen-cli/src/wiring/servers.rs:41-49`), so on Linux every path
   a worker's tool names is `Unknown` before the classifier reads it: `LinuxPathProbe` given to
@@ -2233,11 +2252,10 @@ merged, merged after it in that order (their lines above).
     the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
     request, not yet opened, then clears the two check 14 problems at
     `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same route.
-  - #512 (`wp10/brain-env-unix`, ready, into `main`, free of conflicts with it): section 2.12
+  - #512 (`wp10/brain-env-unix`, ready then, merged since, its line above): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
-    other packages, point 21); it builds on `main` at 31dca73 (head 4f4e03e, whose CI run
-    50314515348 passed).
+    other packages, point 21).
   - #516 (`wp10/path-rules-linux`, ready, into `main`, free of conflicts with it): sections
     2.12 and 3.4 and WP0's `eileen-platform`, `PathForm`, the two rules of form in
     Windows' form and in Linux's (an absolute path from `/` with no NUL, allow-listed outside
@@ -3083,11 +3101,13 @@ below).
     `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
     differ from macOS's, point 44), `wp10/zone-oracle` (for the fast path's "what time is it",
     the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
-    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more) and #649
+    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), #649
     (merged: a Linux `eileen run` keeps its data in `$XDG_DATA_HOME/eileen`, else
     `~/.local/share/eileen`, the folder `default_data_dir` names,
-    `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`), none
-    of which makes the slice pass.
+    `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`) and
+    #512 (merged: a brain on Linux starts with `HOME` and its shim with the core's runtime folder,
+    `eileen-harness::session::tests::brain_env`, four tests; its owner-run check against a
+    signed-in CLI has not been run), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -3672,23 +3692,27 @@ From reading where Linux lags in other packages' neutral crates, on `main` at 37
 then. Points 19 and 20, above, are #510's and #514's; the runtime's placing and classing of
 paths is under #443, above, and the build guard under Still open.
 
-21. **The brain's allowlist names Windows' variables alone** (WP3). `BRAIN_ALLOWLIST`
-    (`eileen-harness`'s `session/env.rs`), the variables section 2.12 lets a session with no
-    shell keep (the brain, the librarian, the model-alias probe), holds `SystemRoot`,
-    `USERPROFILE`, `APPDATA` and thirteen more of Windows' names, of which a Linux session has
-    only `PATH`, so a brain there starts with no `HOME`. The claude CLI keeps its sign-in under
-    `$HOME/.claude` on Linux, so L2's one brain answer (acceptance 3) cannot rest on that
+21. **The brain's allowlist named Windows' variables alone** (WP3). Resolved by
+    `wp10/brain-env-unix`, the amendment #512 (merged; its choices are WP10's and open to the
+    owner's word, Progress). On `main` at 37c1f94 `BRAIN_ALLOWLIST` (`eileen-harness`'s
+    `session/env.rs`), the variables section 2.12 lets a session with no shell keep (the brain, the
+    librarian, the model-alias probe), was the one list on every host: it holds `SystemRoot`,
+    `USERPROFILE`, `APPDATA` and thirteen more of Windows' names, of which a Linux session has only
+    `PATH`, so a brain there started with no `HOME`. The claude CLI keeps its sign-in under
+    `$HOME/.claude` on Linux, so L2's one brain answer (acceptance 3) could not rest on that
     session: whether the CLI then finds the home folder from the account's passwd entry is not
-    measured. Asked of WP3 and the owner: a list for hosts whose variable names keep their case,
-    which the amendment #512 (`wp10/brain-env-unix`, open, above) proposes with section 2.12's
-    text. Until it merges, a brain on Linux gets `PATH` and Eileen's own variables alone. The
-    CLI passes its MCP servers the environment it has, not a default set (Measured, and not yet
-    verified, `wp10/measure-cli-mcp-session`), so under #512's list, which lacks
-    `XDG_RUNTIME_DIR`, the brain's shim gets none: its `ipc` calls then take the fallback to
-    `/run/user/<euid>` that `wp10/ipc-runtime-dir-fallback` gives, which reaches the core only
-    where the core's folder is that one, which under WSLg it is not (`/mnt/wslg/runtime-dir`,
-    with no `/run/user/1000`, so `Os` (`open`) at `connect`; Surprises). A literal `XDG_RUNTIME_DIR`
-    in the `eileen` server's `env` (`session.rs`, `mcp_config`) would reach it everywhere.
+    measured. #512 gives hosts whose variable names keep their case a list of their own,
+    `BRAIN_ALLOWLIST_UNIX`, with section 2.12's text, and writes the host's `XDG_RUNTIME_DIR` into
+    the `eileen` shim's own `env` in the MCP config, which answers the item WP2's record gives WP10
+    (`docs/wp/WP2-runtime.md:389`). Its owner-run test, which asks a signed-in CLI under that list,
+    has not been run yet. The CLI passes its MCP servers the environment it has, not a default set
+    (Measured, and not yet verified, `wp10/measure-cli-mcp-session`), so under #512's list alone,
+    which lacks `XDG_RUNTIME_DIR`, the brain's shim would get none: its `ipc` calls would then take
+    the fallback to `/run/user/<euid>` that `wp10/ipc-runtime-dir-fallback` gives, which reaches the
+    core only where the core's folder is that one, which under WSLg it is not
+    (`/mnt/wslg/runtime-dir`, with no `/run/user/1000`, so `Os` (`open`) at `connect`; Surprises).
+    The literal `XDG_RUNTIME_DIR` #512 writes in the `eileen` server's `env` (`session.rs`,
+    `mcp_config`) reaches it everywhere.
 22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
     `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
