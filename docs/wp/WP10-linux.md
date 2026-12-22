@@ -1588,8 +1588,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   whenever Firefox or a Qt text editor held fewer characters than asked for, since both give nothing
   for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
   more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
-  (`set_value`'s read back); #94's `Atspi::selection` and `is_password` still go by the role
-  alone, and take `Atspi::hides_text` next. The tests are `eileen-desktop-linux::it::text`, on the
+  (`set_value`'s read back); #94's `Atspi::selection` and `is_password` went by the role
+  alone then, and take the rule since (its line below). The tests are `eileen-desktop-linux::it::text`, on the
   fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
   Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
   to listen, since zbus drops a call that comes before, and its caller then waits for good.
@@ -1760,13 +1760,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `focused_element` and `selection`. The other six answer `Unavailable`, each method's doc saying
   why. `Atspi::selection` and `ElementInfo::is_password` know a password field as `Atspi::text`
   does (`wp10/atspi-hidden-text`, above): by the role `password text`, or by its text being hidden.
-  `is_password` asks only an element that serves `Text` under the role `text` or `entry`, three
-  calls more, which end at the focus search's deadline; a question that fails or comes late makes it
-  true and leaves the element answered. A password row whose user shows its text displays what it
-  holds, so on GTK 4.14 it reads as any other text field, and so does an empty one; an app that does
-  not say what it displays is known by the role alone. Tests, on two private buses:
-  `eileen-desktop-linux::it::grounding`, 24, five of them in its `hidden` module, and, for the
-  client's selection, `eileen-desktop-linux::it::text::a_hidden_fields_selection_is_refused_without_asking_for_it`
+  `is_password` asks only an element that serves `Text` under the role `text` or `entry`: three
+  calls more for an ordinary text, at most six. They end at half of what the focus search left of the
+  call's deadline, and the search ends at the focus, so a field in a window whose tree is slow is
+  still asked; a question that fails or comes late makes it true and leaves the element answered. A
+  password row whose user shows its text displays what it holds, so on GTK 4.14 it reads as any other
+  text field, and so does an empty one; an app that does not say what it displays is known by the
+  role alone. Tests, on two private buses: `eileen-desktop-linux::it::grounding`, 28, five of them in
+  its `hidden` module and four in `search`, and, for the client's selection, `eileen-desktop-linux::it::text::a_hidden_fields_selection_is_refused_without_asking_for_it`
   and `eileen-desktop-linux::it::text::a_selection_in_a_visible_text_is_read`. The app that one test
   runs in a process of its own starts through `eileen_supervisor::spawn`, a dev-dependency as in
   `eileen-shell-linux`, which section 3.1's table of product dependencies does not limit, so
@@ -2303,8 +2304,8 @@ merged, merged after it in that order (their lines above).
     `Grounding` in the crate's `src/lib.rs` and both suites in `tests/it/main.rs`, and again at
     70644508 (#644), 9fad1925 and 7d71866d, where only this record's Progress list conflicted, and
     on 2026-12-22 at 17307a7c, keeping #805's hidden-text rule and its tests beside its own reads,
-    and at c3f4623b and 8b2c9df6. Each was a draft then for the two `lint-repo` check 14 problems of #94's test,
-    which started a copy of the test binary with `Command::new`
+    and at c3f4623b, 8b2c9df6 and 817c21e9. Each was a draft then for the two `lint-repo` check 14
+    problems of #94's test, which started a copy of the test binary with `Command::new`
     (`tests/it/grounding/processes.rs`). That test starts it through `eileen_supervisor::spawn`
     now, so #94 waits for nothing, and #112 retargets to `main` once #94 merges.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
@@ -3151,7 +3152,7 @@ below).
     attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: #94 (`Grounding` on AT-SPI2, tested against fakes on two private buses,
-    `eileen-desktop-linux::it::grounding`, 24 tests) and the draft #112 (`Automation` on it),
+    `eileen-desktop-linux::it::grounding`, 28 tests) and the draft #112 (`Automation` on it),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
@@ -5413,7 +5414,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   defaults. In the desktop process (`eileen-desktop-linux`): `SystemVolume`, the default sink's
   volume and mute; and `Grounding::mic_in_use_elsewhere`, another client's capture from a source
   that is not a monitor, which #94 answers `Unavailable` with a doc that names
-  `eileen-audio-linux` as its reader. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
+  this record. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
   need capture, playback and monitor streams on Linux (`crates/eileen-audio/src/stream.rs`),
   whose production streams are cpal's, under its Windows target table alone.
 - Options, each held to section 2.1's rule 2 (every call to another process has a deadline) and
