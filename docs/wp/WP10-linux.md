@@ -1480,11 +1480,13 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   opens a stream can now register that thread before it plays, with nothing done on it.
   `ThreadId::of_this_process` answers `NotFound` for an id that `/proc/self/task` does not list
   (another process's, an ended thread's, 0), before any call to rtkit. The ticket stays with the
-  thread that registered. Seven tests, on the fake RealtimeKit and on live ids: another thread
+  thread that registered. Nine tests, on the fake RealtimeKit and on live ids: another thread
   promoted, or raised by the fallback, and reverted by its id
   (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`),
   ids refused with no call
   (`eileen-audio-linux::it::endpoints::an_id_no_thread_of_this_process_has_is_refused_with_no_call`),
+  a thread left alone when it is real-time already, by its own policy and not the caller's
+  (`eileen-audio-linux::it::endpoints::a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is`),
   and a ticket whose thread ended first, or whose id a new thread has. Read first: PipeWire 1.4.0's
   `module-rt.c` registers a thread for its opener by the id the thread told at its start, as here,
   but takes one it does not know for the calling thread; Mozilla's `audio_thread_priority` 0.38.0
@@ -2797,8 +2799,7 @@ below).
     shell (#457), no devices and no models. Beside them on `main` are pieces of the slice, each
     tested in `logic-linux` (run 50107321285) and none composed into a process yet:
     `register_audio_thread` through RealtimeKit (#90,
-    #123, #198, #477), and the same for another thread by its id (`wp10/audio-thread-by-id`);
-    the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
+    #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
     #449), for the Claude job's path classes, a shortcut's target among them, over real trees and
     recorded `mountinfo` lines (`eileen-shell-linux::it::paths`, among them
@@ -2813,7 +2814,10 @@ below).
     Advanced by). The `AudioEndpoints` suite
     checks `register_audio_thread` too, since #527 merged on 2026-12-18 as 1b7e926
     (`eileen-audio-linux::it::conformance::linux`, ten tests, in `main`'s run 50312908705 at
-    31dca73). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
+    31dca73). Since `wp10/audio-thread-by-id`, `register_thread` registers
+    another thread by its id in the same way, against the same fake
+    (`eileen-audio-linux::it::endpoints::register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it`,
+    in `logic-linux`). Since 2026-12-20 the owner's speech process on its stand-in, the core's speech
     transport, the server check both clients make (#596, #600, #603) and the shim (#576) run in
     `logic-linux` too, over real sockets and processes
     (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
