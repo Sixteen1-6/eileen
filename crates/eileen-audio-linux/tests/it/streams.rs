@@ -471,45 +471,59 @@ fn an_open_loopback_hears_nothing_of_a_new_default_sink() {
 }
 
 /// Opens a stream with `open` on a server that takes most of the deadline to let the first
-/// connection in, the lookup's, and never answers what comes on the second, `creating` the stream:
-/// it gives up at the one deadline, with what the lookup left of it, not after a whole one more.
+/// connection in, the lookup's, answers `answered` of its requests, and nothing after them on it
+/// or on the second connection, the stream's: the open gives up on `call`, the first request with
+/// no answer, at the one deadline, with what was left of it, not after a whole one more.
 fn assert_one_deadline<T: std::fmt::Debug>(
-    creating: &'static str,
+    answered: usize,
+    call: &'static str,
     open: impl FnOnce(&FakeAudioServer, Deadline) -> Result<T, PlatformError>,
 ) {
     let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
     let server = FakeAudioServer::start(move |client, n| {
         if n == 0 {
             client.shake_hands_after(Some(late));
-            client.serve(HEADSET, usize::MAX);
+            client.serve(HEADSET, answered);
         } else {
             client.shake_hands();
-            while client.read().is_some() {}
         }
+        while client.read().is_some() {}
     });
     let started = clock::system().mono().0;
     let answer = open(&server, Deadline::after(shared));
     let waited = Duration::from_nanos(clock::system().mono().0 - started);
-    let late_open = PlatformError::DeadlineExceeded { call: creating };
-    assert_eq!(answer.unwrap_err(), late_open, "the stream's creation");
+    assert_eq!(answer.unwrap_err(), PlatformError::DeadlineExceeded { call }, "unanswered");
     assert!(
         waited >= shared && waited < shared + late * 2 / 3,
-        "{creating}: one deadline for the lookup and the creation together: {waited:?}"
+        "{call}: one deadline for all the open asks: {waited:?}"
     );
 }
 
+/// The lookup's first request, which every open makes.
+const DEFAULTS: &str = "the audio server's information";
+
 #[test]
 fn one_deadline_bounds_all_a_capture_stream_asks() {
-    for of in [Capture::Microphone, Capture::Loopback] {
-        assert_one_deadline("opening a record stream on the audio server", |server, deadline| {
-            capture(server, of, deadline).0
-        });
+    let creation = "opening a record stream on the audio server";
+    let cases = [
+        (Capture::Microphone, 0, DEFAULTS),
+        (Capture::Microphone, 1, "the audio server's source"),
+        (Capture::Microphone, 2, creation),
+        (Capture::Loopback, 0, DEFAULTS),
+        (Capture::Loopback, 1, "the audio server's sink"),
+        (Capture::Loopback, 2, creation),
+    ];
+    for (of, answered, call) in cases {
+        assert_one_deadline(answered, call, |server, deadline| capture(server, of, deadline).0);
     }
 }
 
 #[test]
 fn one_deadline_bounds_all_the_speakers_ask() {
-    assert_one_deadline("opening a playback stream on the audio server", |server, deadline| {
-        RenderStream::speakers_at(server.socket(), deadline, |_: &mut [f32]| {}, |_| {})
-    });
+    let creation = "opening a playback stream on the audio server";
+    for (answered, call) in [(0, DEFAULTS), (1, creation)] {
+        assert_one_deadline(answered, call, |server, deadline| {
+            RenderStream::speakers_at(server.socket(), deadline, |_: &mut [f32]| {}, |_| {})
+        });
+    }
 }
