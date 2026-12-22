@@ -14,6 +14,7 @@
 //!   done, so the next `init_from` answers `Ok` and every call after it reads a library handle
 //!   nobody wrote. So [`open`] asks once in the life of the process, and keeps the answer.
 
+use std::error::Error as _;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -42,12 +43,18 @@ pub(crate) enum LibraryError {
          for a development build)"
     )]
     Missing(PathBuf),
-    #[error("ONNX Runtime did not open: {0}")]
+    #[error("ONNX Runtime did not open: {0}{why}", why = loader(.0))]
     NotOpened(#[from] ort::LoadDynamicError),
     #[error("{path} is not the ONNX Runtime 1.28.2 that Eileen ships, but another build: {build}")]
     OtherBuild { path: PathBuf, build: String },
     #[error("ONNX Runtime did not start: {0}")]
     NotStarted(ort::Error),
+}
+
+/// Why the loader refused the file, in its own words, which `ort` leaves out of its message.
+fn loader(error: &ort::LoadDynamicError) -> String {
+    let ort::LoadDynamicError::Dlopen { error, .. } = error else { return String::new() };
+    error.source().map(|why| format!(" ({why})")).unwrap_or_default()
 }
 
 /// Opens the library and makes ONNX Runtime's environment for the whole process, with its reports
@@ -86,20 +93,21 @@ fn library(named: Option<OsString>, beside: PathBuf) -> Result<PathBuf, LibraryE
 
 fn start(path: PathBuf) -> Result<(), LibraryError> {
     let environment = ort::init_from(&path)?;
-    let build = ort::info();
-    if !shipped(build) {
-        return Err(LibraryError::OtherBuild { path, build: build.to_owned() });
-    }
+    shipped(path, ort::info())?;
     // It answers false when an environment was made before, which nothing else here does.
     let _: bool = environment.with_telemetry(false).commit();
     // `commit` only keeps the options; this makes the environment with them.
     Environment::current().map(drop).map_err(LibraryError::NotStarted)
 }
 
-/// Whether ONNX Runtime's build text is that of the library Eileen ships. It names no version,
-/// only the commit it was built from.
-fn shipped(build: &str) -> bool {
-    build.contains(COMMIT)
+/// Refuses the library at `path` unless its build text is that of the one Eileen ships. The text
+/// names no version, only the commit it was built from.
+fn shipped(path: PathBuf, build: &str) -> Result<(), LibraryError> {
+    if build.contains(COMMIT) {
+        Ok(())
+    } else {
+        Err(LibraryError::OtherBuild { path, build: build.to_owned() })
+    }
 }
 
 #[cfg(test)]

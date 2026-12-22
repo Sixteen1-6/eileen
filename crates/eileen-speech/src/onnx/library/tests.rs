@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::{env, fs, process};
+use std::{env, fs};
 
 use super::{LIBRARY, LibraryError, NAMED, library, once, shipped};
 use crate::models::tests::read;
@@ -65,14 +65,13 @@ fn a_library_that_is_not_onnx_runtime_is_refused_with_its_path() {
 /// that nobody wrote.
 #[test]
 fn a_library_that_did_not_open_is_never_tried_again() {
-    let text = env::temp_dir().join(format!("eileen-no-library-{}", process::id()));
-    fs::write(&text, "not a library").unwrap();
-    let first = once(|| Ok(text.clone()));
-    let second = once(|| Ok(text.clone()));
-    fs::remove_file(&text).unwrap();
-    for refused in [first.unwrap_err(), second.unwrap_err()] {
+    let text = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    for _ in 0..2 {
+        let refused = once(|| Ok(text.into())).unwrap_err();
         assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
-        assert!(refused.to_string().contains(text.to_str().unwrap()), "{refused}");
+        let said = refused.to_string();
+        // The second part is the loader's own reason.
+        assert!(said.contains(text) && said.contains("invalid ELF header"), "{said}");
     }
     let model = session(&read(Some(b"abc")).unwrap(), 1, &["input"], &["output"]);
     assert!(matches!(model, Err(LoadError::Library(LibraryError::NotOpened(_)))), "{model:?}");
@@ -83,15 +82,16 @@ fn only_the_commit_eileen_ships_is_the_right_build() {
     let text = |branch: &str, commit: &str| {
         format!("ORT Build Info: git-branch={branch}, git-commit-id={commit}, build type=Release")
     };
+    let path = Path::new("/lib/ort.so");
     // What the library's own bytes hold.
-    assert!(shipped(&text("HEAD", "33ca962823, fp8-kv-cache=1")));
+    shipped(path.into(), &text("HEAD", "33ca962823, fp8-kv-cache=1")).unwrap();
     for (branch, commit) in [("HEAD", "a83fc4d58c"), ("33ca962823", "a83fc4d58c"), ("HEAD", "")] {
-        assert!(!shipped(&text(branch, commit)), "{branch} {commit}");
+        let build = text(branch, commit);
+        let refused = shipped(path.into(), &build).unwrap_err();
+        assert!(matches!(refused, LibraryError::OtherBuild { .. }), "{refused}");
+        let said = refused.to_string();
+        assert!(said.contains("/lib/ort.so") && said.contains(&build), "{said}");
     }
-    let build = text("HEAD", "a83fc4d58c");
-    let other = LibraryError::OtherBuild { path: "/lib/ort.so".into(), build: build.clone() };
-    let said = other.to_string();
-    assert!(said.contains("/lib/ort.so") && said.contains(&build), "{said}");
 }
 
 /// Reaching `ort` with no library open would panic, or open whichever one the loader finds.

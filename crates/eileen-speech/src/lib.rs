@@ -30,8 +30,8 @@
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - At start it checks that the ONNX Runtime it opened sits beside this binary and is 1.28.2 (by
-//!   its commit, all its build text names), or exits saying why (acceptance 9; `onnx::library`).
+//! - On Linux x64 `onnx::library` opens ONNX Runtime by its full path (beside this binary; a debug
+//!   build may name another), and only 1.28.2's commit. Acceptance 9's check at start comes later.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).

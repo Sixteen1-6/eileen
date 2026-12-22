@@ -76,7 +76,8 @@ pub(crate) fn values<'a>(outputs: &'a SessionOutputs<'_>, name: &str) -> ort::Re
     Ok(output.try_extract_tensor::<f32>()?.1)
 }
 
-/// The model `name` of the list and its file on this PC, for a test that runs it.
+/// The model `name` of the list and its file on this PC, for a test that runs it. The file is in
+/// `models` of the folder `EILEEN_DATA_DIR` names, else of Windows' own data folder.
 #[cfg(test)]
 pub(crate) fn on_this_pc(name: &str) -> (crate::models::Model, Checked) {
     use std::path::PathBuf;
@@ -90,7 +91,7 @@ pub(crate) fn on_this_pc(name: &str) -> (crate::models::Model, Checked) {
     let data = std::env::var_os("EILEEN_DATA_DIR")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("eileen")))
-        .unwrap();
+        .expect("set EILEEN_DATA_DIR to the folder whose `models` folder holds the model");
     let model = crate::models::listed(name).unwrap();
     let file = model.read(&data.join("models")).unwrap();
     (model, file)
