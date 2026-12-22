@@ -214,15 +214,25 @@ fn no_name_or_link_in_an_archive_leads_out_of_the_native_folder() {
 }
 
 #[test]
-fn a_library_cut_short_is_unpacked_again_without_a_download() {
+fn a_library_cut_short_or_replaced_by_a_link_is_unpacked_again_without_a_download() {
     let machine = Machine::new(fill, &[]);
     assert_eq!(machine.fetch(Some(&machine.archive), false).0, ExitCode::SUCCESS);
     let path = machine.root().join(LIBRARY);
-    fs::write(&path, "the lib").unwrap();
-    assert_eq!(machine.library.env(&machine.root()), None);
-    let (ended, said) = machine.fetch(None, false);
-    assert_eq!(ended, ExitCode::SUCCESS, "{said}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), BYTES);
+    machine.scratch.write("elsewhere", BYTES);
+    let elsewhere = machine.scratch.path().join("elsewhere");
+    let cut = || fs::write(&path, "the lib").unwrap();
+    let link = || {
+        fs::remove_file(&path).unwrap();
+        symlink(&elsewhere, &path).unwrap();
+    };
+    for damage in [&cut as &dyn Fn(), &link] {
+        damage();
+        assert_eq!(machine.library.env(&machine.root()), None);
+        let (ended, said) = machine.fetch(None, false);
+        assert_eq!(ended, ExitCode::SUCCESS, "{said}");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        assert_eq!(fs::read_to_string(&path).unwrap(), BYTES);
+    }
 }
 
 #[test]
