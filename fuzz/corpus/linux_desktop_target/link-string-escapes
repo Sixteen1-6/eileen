@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Link
+Name=Escapes
+URL=file:///home/sam/a\sb\\c\td

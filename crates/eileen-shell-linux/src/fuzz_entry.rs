@@ -2,9 +2,13 @@
 //! (`/proc/self/mountinfo`, whose mount points, roots, FUSE sources and options users choose: a USB
 //! stick's label names its folder, and the path probe reads a FUSE mount's `user_id`),
 //! `linux_proc_status` (`/proc/<pid>/status`, whose process names users choose), `linux_tzif`
-//! (`/etc/localtime`, which timedated, a package or an administrator writes) and `linux_uevent`
+//! (`/etc/localtime`, which timedated, a package or an administrator writes), `linux_uevent`
 //! (a message from the kernel's uevent socket, which a privileged process can also send to,
-//! and whose fields carry names a device or its driver chose). The seed corpora
+//! and whose fields carry names a device or its driver chose), `linux_mime_database`
+//! (shared-mime-info's `globs2`, `aliases` and `subclasses` files, which packages and the user
+//! write, and an extension, into the path probe's `handler`) and `linux_desktop_target` (a
+//! desktop entry, which apps and users write, into the path probe's `shortcut_target` and
+//! `handler`). The seed corpora
 //! under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics. The test and the cargo-fuzz targets turn an `Err`
@@ -14,9 +18,15 @@
 //! The cargo-fuzz targets themselves are `fuzz/fuzz_targets/<target>.rs`. This crate builds only
 //! on Linux, so its corpora replay only there, which is where fuzzing runs.
 
+use std::collections::BTreeSet;
+
 use eileen_contracts::ids::WallTime;
+use eileen_dbus_linux::keyfile::{self, KeyFile};
+use eileen_platform::PlatformError;
 
 use crate::disk::{Mount, parse_mountinfo, unescape};
+use crate::paths::entry;
+use crate::paths::mime::{Database, Line, is_mime_type, line};
 use crate::pressure::{Status, parse_status};
 use crate::uevent::{MAX_MESSAGE, Uevent, write_uevent};
 use crate::zone::{ZoneOffsets, offsets_of, window, write_tzif};
@@ -40,6 +50,23 @@ const MANGLE_ESCAPES: &[(char, &str)] =
 
 /// The device the `linux_uevent` input names a field of: a USB device, as the kernel names one.
 const USB_DEVICE: &[u8] = b"/devices/pci0000:00/0000:00:14.0/usb1/1-1";
+
+/// What separates the parts of a `linux_mime_database` input: NUL, which no extension `handler`
+/// takes and no line of the database's files needs.
+const MIME_PART: char = '\0';
+
+/// The files of one data folder in a `linux_mime_database` input: `globs2`, `aliases` and
+/// `subclasses`, in that order.
+const MIME_FILES: usize = 3;
+
+/// The pattern by which a `globs2` line deletes its type's globs, which is no glob.
+const NO_GLOBS: &str = "__NOGLOBS__";
+
+/// The group whose keys a desktop entry's target is read from.
+const ENTRY_GROUP: &str = "Desktop Entry";
+
+/// The keys of that group `handler` reads from a default application's entry.
+const APPLICATION_KEYS: [&str; 4] = ["Type", "Exec", "TryExec", "Hidden"];
 
 /// `/proc/self/mountinfo` text. Its mounts are bounded by the input: no more of them than it
 /// has lines, and no more text than it holds. Resolving a field's escapes never makes it longer,
@@ -277,4 +304,277 @@ fn uevent_reads_back(data: &[u8], event: Uevent<'_>) -> Result<(), &'static str>
         }
         _ => Err("a uevent written as the kernel writes it read back different"),
     }
+}
+
+/// shared-mime-info's database and an extension, as the path probe's `handler` reads them: the
+/// input's parts, split at each NUL, are the extension and then each data folder's `globs2`,
+/// `aliases` and `subclasses` files in turn, the most important folder first. The extension's
+/// types are at least one, sorted and each once, and each `Some` type (a `None` is a reading no
+/// glob matches) is a MIME type a `globs2` line names. A glob of a `*` and plain text matches exactly the names that end in that text,
+/// without ASCII case unless its `cs` flag says otherwise. Each type the input names has a
+/// canonical type that is itself or the one an `aliases` line makes it, read in one step as
+/// `GLib` reads it, so it is idempotent but where a line makes a canonical type an alias too.
+/// And its lineage ends, starts at its canonical type, names each type once and names only the
+/// canonical types of the parents `subclasses` lines give.
+pub fn linux_mime_database(data: &[u8]) -> Result<(), &'static str> {
+    let text = String::from_utf8_lossy(data);
+    let mut parts = text.split(MIME_PART);
+    let extension = parts.next().unwrap_or_default();
+    let files: Vec<&str> = parts.collect();
+    let mut database = Database::default();
+    for folder in files.chunks(MIME_FILES) {
+        database.add(folder.first().copied(), folder.get(1).copied(), folder.get(2).copied());
+    }
+    let lines = |kind: usize| files.iter().skip(kind).step_by(MIME_FILES).flat_map(|f| f.lines());
+    let types = database.types_of(extension);
+    mime_types_hold(&types, lines(0))?;
+    literal_globs_hold(extension, lines(0))?;
+    let pairs = |kind: usize| lines(kind).filter_map(|line| line.split_once(' '));
+    let aliases: BTreeSet<(&str, &str)> = pairs(1).collect();
+    let parents: BTreeSet<&str> = pairs(2).map(|(_, parent)| database.canonical(parent)).collect();
+    let mut named: BTreeSet<&str> = types.iter().flatten().map(String::as_str).collect();
+    named.insert(extension);
+    named.extend(pairs(1).chain(pairs(2)).flat_map(|(first, second)| [first, second]));
+    for mime in named {
+        lineage_holds(&database, mime, &aliases, &parents)?;
+    }
+    Ok(())
+}
+
+/// The checks of `types`, an extension's types, against the `globs2` lines `globs`.
+fn mime_types_hold<'t>(
+    types: &[Option<String>],
+    globs: impl Iterator<Item = &'t str>,
+) -> Result<(), &'static str> {
+    if types.is_empty() || !types.windows(2).all(|pair| matches!(pair, [a, b] if a < b)) {
+        return Err("an extension's types are none, or not sorted and each once");
+    }
+    let globbed: BTreeSet<&str> = globs
+        .filter_map(|text| {
+            let mut fields = text.split(':').skip(1);
+            let (mime, pattern) = (fields.next()?, fields.next()?);
+            (!pattern.is_empty() && pattern != NO_GLOBS).then_some(mime)
+        })
+        .collect();
+    if types.iter().flatten().any(|mime| !is_mime_type(mime) || !globbed.contains(mime.as_str())) {
+        return Err("an extension's type is no MIME type, or no globs2 line's");
+    }
+    Ok(())
+}
+
+/// The check of each glob of the `globs2` lines `globs` that is a `*` and plain text, against
+/// the extension and the extension with that text after it, each as written and in either
+/// ASCII case: it decides a name exactly when the name ends in its text, ASCII case aside
+/// unless its `cs` flag is set.
+fn literal_globs_hold<'t>(
+    extension: &str,
+    globs: impl Iterator<Item = &'t str>,
+) -> Result<(), &'static str> {
+    for read in globs.filter_map(line) {
+        let Line::Glob(glob) = read else { continue };
+        let Some(text) = glob.suffix() else { continue };
+        for base in [extension.to_owned(), format!("{extension}{text}")] {
+            for name in [base.to_ascii_lowercase(), base.to_ascii_uppercase(), base] {
+                let ends = if glob.case_sensitive {
+                    name.ends_with(text)
+                } else {
+                    name.to_ascii_lowercase().ends_with(&text.to_ascii_lowercase())
+                };
+                if glob.decides(&name) != ends {
+                    return Err("a glob of a star and plain text does not match exactly the \
+                                names that end in its text, in the case its flag says");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The checks of `mime`'s canonical type and lineage in `database`, against the pairs of the
+/// input's `aliases` lines and the canonical types of its `subclasses` lines' parents.
+fn lineage_holds(
+    database: &Database,
+    mime: &str,
+    aliases: &BTreeSet<(&str, &str)>,
+    parents: &BTreeSet<&str>,
+) -> Result<(), &'static str> {
+    let canonical = database.canonical(mime);
+    if canonical != mime && !aliases.contains(&(mime, canonical)) {
+        return Err("a type's canonical type is neither itself nor what an aliases line makes it");
+    }
+    let lineage = database.lineage(mime);
+    if lineage.first().map(String::as_str) != Some(canonical) {
+        return Err("a lineage does not start at its type's canonical type");
+    }
+    let distinct: BTreeSet<&str> = lineage.iter().map(String::as_str).collect();
+    if distinct.len() != lineage.len() {
+        return Err("a lineage names a type twice");
+    }
+    if lineage.iter().skip(1).any(|parent| !parents.contains(parent.as_str())) {
+        return Err("a lineage names a type that no subclasses line makes a parent");
+    }
+    Ok(())
+}
+
+/// A desktop entry, as the path probe's `shortcut_target` reads one once the walk has read the
+/// file (where the probe refuses one that is not UTF-8, the bytes are decoded lossily, above),
+/// and as `handler` reads a default application's. The target is no longer than the entry and
+/// holds no NUL. A `Link` names its `URL` with the string escapes resolved, and a `file:` URL
+/// the path plain percent-decoding gives, absolute, from a URL of no other host than
+/// `localhost` and with no query, fragment or escaped `/` or NUL. An `Application` names the
+/// first argument of its `Exec` as the launcher's reader splits it, when that reader takes the
+/// line, and never a relative program with a `/`. Nothing else names a target, and nothing
+/// whose `Type`, `URL` or `Exec` starts with a space `GLib` keeps. An entry whose group is
+/// written twice, or its `Type`, or the `URL` or `Exec` its type reads, names none; and one
+/// whose group, `Type`, `Exec`, `TryExec` or `Hidden` is gives `handler` no application.
+/// `handler`'s reading of an application names the program the target names, holds no NUL and
+/// no relative `TryExec` with a `/`. A reading that fails refuses the entry, never with an OS
+/// or I/O error.
+pub fn linux_desktop_target(data: &[u8]) -> Result<(), &'static str> {
+    let text = String::from_utf8_lossy(data);
+    let (named, app) = (entry::target(&text), entry::application(&text));
+    let refusals = [named.as_ref().err(), app.as_ref().err()];
+    let refusal = |error: &PlatformError| {
+        matches!(error, PlatformError::Refused { what: "desktop entry", .. })
+    };
+    if !refusals.into_iter().flatten().all(refusal) {
+        return Err("a desktop entry's reading failed otherwise than by refusing the entry");
+    }
+    if let Ok(Some(app)) = &app {
+        let program = named.as_ref().ok().and_then(Option::as_deref);
+        let held = [Some(&app.command), app.try_exec.as_ref()];
+        if program != Some(app.program.as_str())
+            || held.into_iter().flatten().any(|value| value.contains('\0'))
+            || app.try_exec.as_deref().is_some_and(relative)
+        {
+            return Err("handler's application names another program than the target, a NUL \
+                        or a relative TryExec");
+        }
+    }
+    let Some(file) = keyfile::parse(&text) else {
+        return match named {
+            Ok(_) => Err("a file that is no key file named a target"),
+            Err(_) => Ok(()),
+        };
+    };
+    if written_twice(&file, target_keys(&file)) && named.is_ok() {
+        return Err("an entry whose group or a key its target needs is written twice was read");
+    }
+    if matches!(app, Ok(Some(_))) && written_twice(&file, &APPLICATION_KEYS) {
+        return Err("an entry whose group or a key handler reads is written twice gave an \
+                    application");
+    }
+    let Ok(Some(target)) = named else { return Ok(()) };
+    if target.contains('\0') || target.len() > text.len() {
+        return Err("a target holds a NUL or is longer than its entry");
+    }
+    target_is_stored(&file, &target)
+}
+
+/// The check that `target`, which the entry `file` names, is what the key its `Type` reads
+/// stores, read from no value that starts with a space `GLib` keeps (the parser trimmed the
+/// ASCII blanks it trims).
+fn target_is_stored(file: &KeyFile, target: &str) -> Result<(), &'static str> {
+    let spaced = |key: &&str| {
+        entry_values(file, key).first().is_some_and(|raw| raw.starts_with(char::is_whitespace))
+    };
+    if target_keys(file).iter().any(spaced) {
+        return Err(
+            "an entry whose Type, URL or Exec starts with a space GLib keeps named a target",
+        );
+    }
+    let value = |key| entry_values(file, key).first().map(|raw| keyfile::unescape(raw));
+    match entry_values(file, "Type").as_slice() {
+        ["Link"] => {
+            let url = value("URL").unwrap_or_default();
+            match url.split_once(':') {
+                Some((scheme, rest)) if scheme.eq_ignore_ascii_case("file") => {
+                    file_target_holds(rest, target)
+                }
+                _ if url == target => Ok(()),
+                _ => Err("a link names other than its URL as stored"),
+            }
+        }
+        ["Application"] if relative(target) => {
+            Err("an application names a relative program with a slash")
+        }
+        ["Application"] => match keyfile::exec_args(&value("Exec").unwrap_or_default()) {
+            Ok(args) if args.first().map(|arg| arg.text.as_str()) != Some(target) => {
+                Err("an application names other than the first argument of its Exec")
+            }
+            _ => Ok(()),
+        },
+        _ => Err("an entry that is neither a link nor an application named a target"),
+    }
+}
+
+/// The checks of `target`, named by a `file:` URL whose text after its scheme is `rest`.
+fn file_target_holds(rest: &str, target: &str) -> Result<(), &'static str> {
+    let escapes = rest.to_ascii_lowercase();
+    if !target.starts_with('/')
+        || rest.contains(['?', '#'])
+        || escapes.contains("%2f")
+        || escapes.contains("%00")
+    {
+        return Err("a file URL with a query, a fragment or an escaped slash or NUL named a \
+                    path, or one that is not absolute");
+    }
+    let path = match rest.strip_prefix("//") {
+        Some(named) => {
+            let (host, path) = named.split_at(named.find('/').unwrap_or(named.len()));
+            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                return Err("a file URL of another host than localhost named a path");
+            }
+            path
+        }
+        None => rest,
+    };
+    if percent_decoded(path).as_deref() != Some(target) {
+        return Err("a file URL names other than the path plain percent-decoding gives");
+    }
+    Ok(())
+}
+
+/// `text` with each `%` and the two hex digits after it decoded to their byte, read as UTF-8;
+/// `None` where a `%` has no two hex digits after it, or the bytes are not UTF-8.
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut pieces = text.split('%');
+    let mut bytes = pieces.next().unwrap_or_default().as_bytes().to_vec();
+    for piece in pieces {
+        let digits =
+            piece.get(..2).filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        bytes.push(u8::from_str_radix(digits, 16).ok()?);
+        bytes.extend_from_slice(piece.get(2..)?.as_bytes());
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Whether `file` writes its `Desktop Entry` group twice, or in it any of `keys`.
+fn written_twice(file: &KeyFile, keys: &[&str]) -> bool {
+    file.groups.iter().filter(|(name, _)| name == ENTRY_GROUP).count() > 1
+        || keys.iter().any(|key| entry_values(file, key).len() > 1)
+}
+
+/// The keys `shortcut_target` reads from `file`: the `Type`, and the `URL` of a `Link` or the
+/// `Exec` of an `Application`.
+fn target_keys(file: &KeyFile) -> &'static [&'static str] {
+    match entry_values(file, "Type").as_slice() {
+        ["Link"] => &["Type", "URL"],
+        ["Application"] => &["Type", "Exec"],
+        _ => &["Type"],
+    }
+}
+
+/// Whether `program` is a relative path with a `/`, which a launcher runs from a folder the
+/// answer cannot name.
+fn relative(program: &str) -> bool {
+    program.contains('/') && !program.starts_with('/')
+}
+
+/// The values, as written, of the unlocalized `key` lines of `file`'s first `Desktop Entry`
+/// group.
+fn entry_values<'f>(file: &'f KeyFile, key: &str) -> Vec<&'f str> {
+    let lines = file.group(ENTRY_GROUP).unwrap_or_default();
+    let unlocalized = lines.iter().filter(|line| line.key == key && line.locale.is_none());
+    unlocalized.map(|line| line.raw.as_str()).collect()
 }
