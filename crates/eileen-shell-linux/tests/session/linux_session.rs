@@ -41,6 +41,8 @@ mod keep_awake;
 mod lock;
 mod machine;
 mod notifications;
+#[path = "../common/on_bus.rs"]
+mod on_bus;
 mod power;
 mod run;
 mod runtime_dir;
