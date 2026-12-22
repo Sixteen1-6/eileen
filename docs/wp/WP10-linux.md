@@ -1606,6 +1606,26 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   and `eileen-apps-linux::it::recent_watch::a_list_empty_as_the_watch_starts_reports_its_first_file`.
   It adds what this costs to the watch's bullet under Still open, and advances none of BUILD.md
   6.12's acceptance items.
+- `wp10/shortcuts-portal-returns` (fix): the mute hotkey was lost until the next run in three ways,
+  found by reading and shown by tests that failed first. The shortcuts holder (#107, #199) ended
+  when a portal died in the middle of the session it opened after a restart, with or without a
+  reply, or came and went as the app registered. A portal that crashed stayed gone, since its unit
+  (xdg-desktop-portal 1.18.4 to 1.20.3) is `Type=dbus` with no `Restart=` and only a call to its
+  name has the bus start it, which nothing made. And the shell component registered the hotkey once
+  and dropped the answer, so a portal late at sign-in cost it for the run. The holder now keeps the
+  set through all of them, and through a portal that dies in the bind: with no portal, or none that
+  answers, it reports `ShortcutsRefused` and opens again on the name's next owner, on a call, or by
+  itself after each of `PORTAL_RETRY_AFTER` (2 s, 10 s, 30 s, 2 min, 10 min). After a crash the
+  first wait comes both before and after the first open, so it opens six times: after 2 s, 2 s,
+  10 s, 30 s, 2 min and 10 min. The waits start over once a session has lasted as long as the
+  longest of them, or a call asks for a shortcut, not at a bind's answer. So a portal that dies at
+  every session, or just after every bind, is opened at most once more than there are waits, and
+  one whose backend goes after every bind too, so that Eileen does not crash it without end. The
+  component's task has the thread try the hotkey again after 2 s, 10 s, 30 s and 2 min
+  (`ShellConfig::hotkey_retry_after`). A refusal still ends the holder and the tries.
+  `PrivateBus::start_activating` has the private bus start a program for one name. The tests are
+  `eileen-shell-linux::it::portal_returns`; no real portal has been killed under it yet. It
+  advances BUILD.md 6.12 acceptance 3 for the mute hotkey of S1-L, and the item stays open.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2423,8 +2443,10 @@ the user's later changes, on 2026-12-13. Still open:
   portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
   which the holder does not see, since it follows only those two backends' names beside
   `org.freedesktop.portal.Desktop`; a check of a backend's restart on a real desktop, where the
-  new session's call is to start a backend that has gone again (read in the sources; the
-  private bus starts nothing).
+  new session's call is to start a backend that has gone again (read in the sources), and of a
+  portal's crash there, which the holder's own call is to end (`wp10/shortcuts-portal-returns`; on
+  the private bus a stand-in program is started for the portal's name). Its waits are chosen, not
+  measured.
 - Physical activity (`wp10/shell-physical-activity`): no source is chosen for a desktop without
   GNOME's idle monitor, KDE Plasma's, a wlroots compositor's or weston's, where `watch_input`
   reports the dictation key alone; on Ubuntu 24.04's GNOME 46, whose idle monitor is there,
@@ -2461,8 +2483,11 @@ the user's later changes, on 2026-12-13. Still open:
   bus that comes up later waits for the next run; it reads
   the server's capabilities for every toast, as `LinuxShell::toast` does; a toast that finds
   its queue of 16 full, while a server holds each toast to its deadline, is dropped unlogged; it
-  registers the mute hotkey once, at start, so a shortcuts session the portal closes leaves the
-  hotkey off until the next run, and drops the hotkey's and the tray's answers unlogged; and its
+  does not register the mute hotkey again once the desktop has taken it, so a shortcuts session the
+  portal closes, or a portal that goes soon after each bind until the holder opens no more, leaves
+  the hotkey off until the next run, each later try of a hotkey no portal
+  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), and the
+  hotkey's and the tray's answers go unlogged; and its
   tray's icon keeps the microphone-on state shown at start unless a root sets `follow_hud`, which
   has it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34).
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
