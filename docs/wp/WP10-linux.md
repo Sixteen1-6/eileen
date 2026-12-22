@@ -3688,7 +3688,7 @@ Windows target tables only, or else a stream path through the audio-server clien
     (`crates/eileen-speech/src/cli.rs`), and slice S1's first live run uses that stand-in on
     both OSes. What the missing models block on Linux is real recognition and Kokoro's voice,
     which S1-L's acceptance (acceptance 3) needs: section 6.4's S1 live answers the fast path
-    through `SpeechCmd::Speak`, its latency including Kokoro's first clause (BUILD.md:4421), on
+    through `SpeechCmd::Speak`, its latency including Kokoro's first clause (BUILD.md:4504), on
     the real microphone and speakers. A Linux build would pin, in `fetch-native`'s table with
     each size and SHA256: sherpa-onnx 1.13.8's Linux x64 shared build without espeak-ng, which
     WP4's `native.yml` would build beside the Windows one, since section 2.8's reason ("No GPL
@@ -5986,7 +5986,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
          everything below it, and what a finished command left behind ends when the run stops,
          no longer after it. A crash of the core still leaves both to the user's service manager
          (the record "What outlives a supervised child in a crash is the cgroup scope's").
-         BUILD.md 4.7's invariant 8, "killed children leave no descendants" (BUILD.md:3874), then
+         BUILD.md 4.7's invariant 8, "killed children leave no descendants" (BUILD.md:3880), then
          holds on Linux for what is below a leader at its kill.
        - Cost: a walk and a bounded wait per level at each cancel. A process the user cannot
          signal (set-user-ID) is not stopped, and one in uninterruptible sleep stops only when it
