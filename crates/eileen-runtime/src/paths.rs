@@ -58,6 +58,12 @@
 //! - A path or a scope entry that holds U+FFFD is refused as one that is not full: it is what a
 //!   lossy conversion leaves for bytes that are not UTF-8, so it can name another file than the
 //!   one it was made from. A file whose name really holds that character is refused with it.
+//! - A path that would lie in a tier 3 folder, a git directory or the snapshot if an 8.3 short
+//!   name in it (`SSH~1`) stood for that folder's own name is `Unknown`, unless tier 3 holds it
+//!   already. A FAT or a Windows drive opens a file by its short name on Linux too, and the
+//!   kernel keeps that name in the final path, where Windows expands it. A name of that shape in
+//!   the scope's folder counts the same way, and a folder no deeper than the job folder that
+//!   holds the path is left out, so a job folder with such a name still works.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
 //! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. [`wide`] reads the
@@ -139,7 +145,11 @@ pub fn classify(path: Located<'_>, scope: &PathScope, form: PathForm) -> Classif
         match tier_three(&at, scope, form, unclear) {
             Some(class) => class,
             None if unclear => PathClass::Unknown,
-            None => class_in(&at, git_component, scope, form),
+            None => match class_in(&at, git_component, scope, form) {
+                class if !short_name_hides(&at, scope, form) => class,
+                PathClass::SkillSnapshot | PathClass::EileenData => PathClass::EileenData,
+                _ => PathClass::Unknown,
+            },
         }
     };
     Classified { class, git_component }
@@ -223,6 +233,23 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm)
     }
 }
 
+/// Whether an 8.3 short name keeps a clear path from matching a folder that makes it stricter:
+/// in Linux's form alone, since Windows' final path has the long names (see the module doc).
+fn short_name_hides(at: &Parsed, scope: &PathScope, form: PathForm) -> bool {
+    if form == PathForm::Windows {
+        return false;
+    }
+    let held = depth(at, &scope.job_folders, form).max(depth(at, &scope.job_temp, form));
+    [&scope.credentials, &scope.browser_profiles, &scope.git_dirs]
+        .into_iter()
+        .flatten()
+        .chain(&scope.snapshot)
+        .chain(scope.data())
+        .map(|folder| Parsed::new(folder, form))
+        .filter(|folder| held.is_none_or(|held| folder.parts.len() > held))
+        .any(|folder| at.within(&folder, Match::Short) && !at.within(&folder, Match::Broad))
+}
+
 /// The data folders of a scope that names none: one entry that is no path.
 const NO_DATA: &[String] = &[String::new()];
 
@@ -256,19 +283,21 @@ impl PathScope {
 /// `JobFolder` or `JobTemp` for a path inside the job's folders: the folder that holds it most
 /// closely decides, so a temporary folder inside the worktree is `JobTemp`.
 fn job_class(at: &Parsed, scope: &PathScope, form: PathForm) -> PathClass {
-    let depth = |folders: &[String]| {
-        folders
-            .iter()
-            .map(|folder| Parsed::new(folder, form))
-            .filter(|folder| at.within(folder, Match::Strict))
-            .map(|folder| folder.parts.len())
-            .max()
-    };
-    match (depth(&scope.job_folders), depth(&scope.job_temp)) {
+    match (depth(at, &scope.job_folders, form), depth(at, &scope.job_temp, form)) {
         (Some(folder), Some(temp)) if folder > temp => PathClass::JobFolder,
         (_, Some(_)) => PathClass::JobTemp,
         _ => PathClass::JobFolder,
     }
+}
+
+/// The components of the deepest of `folders` that holds `at` by a strict match.
+fn depth(at: &Parsed, folders: &[String], form: PathForm) -> Option<usize> {
+    folders
+        .iter()
+        .map(|folder| Parsed::new(folder, form))
+        .filter(|folder| at.within(folder, Match::Strict))
+        .map(|folder| folder.parts.len())
+        .max()
 }
 
 /// Whether any component of `path` is `.git` by [`is_dotgit`], split at both separators in
@@ -296,6 +325,20 @@ pub fn is_dotgit(component: &str) -> bool {
     numbered && short
 }
 
+/// Whether `name` has the shape of an 8.3 short name: at most eight characters that end in `~`
+/// and digits, then at most one extension of up to three, with the tail [`broad_key`] cuts.
+fn is_short_name(name: &str) -> bool {
+    let name = name.split(':').next().unwrap_or(name).trim_end_matches(['.', ' ']);
+    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
+    let numbered = stem.rsplit_once('~').is_some_and(|(_, number)| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    numbered
+        && stem.chars().count() <= 8
+        && extension.chars().count() <= 3
+        && !extension.contains('.')
+}
+
 /// How a path matches a folder (see the module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Match {
@@ -304,6 +347,8 @@ enum Match {
     Strict,
     /// A drive, share or Unix path, its components equal by [`broad_key`].
     Broad,
+    /// As [`Self::Broad`], with a component of either path that [`is_short_name`] equal to any.
+    Short,
 }
 
 /// What a path starts from.
@@ -410,7 +455,7 @@ impl Parsed {
             (
                 Root::Share { host, share },
                 Root::Share { host: their_host, share: their_share },
-                Match::Broad,
+                Match::Broad | Match::Short,
             ) => {
                 broad_key(host) == broad_key(their_host)
                     && broad_key(share) == broad_key(their_share)
@@ -421,6 +466,9 @@ impl Parsed {
             Match::Strict if self.root == Root::Unix => ours == theirs,
             Match::Strict => ours.eq_ignore_ascii_case(theirs),
             Match::Broad => broad_key(ours) == broad_key(theirs),
+            Match::Short => {
+                is_short_name(ours) || is_short_name(theirs) || broad_key(ours) == broad_key(theirs)
+            }
         };
         roots
             && !self.dotted

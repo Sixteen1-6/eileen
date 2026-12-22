@@ -161,6 +161,74 @@ fn names_match_exactly_below_tier_3_and_in_any_case_in_it() {
 }
 
 #[test]
+fn an_8_3_short_name_never_hides_a_stricter_folder() {
+    let mut nested = scope();
+    nested
+        .credentials
+        .extend(["/home/u/job/.ssh", "/mnt/c/Users/longname/job/.netrc"].map(str::to_owned));
+    nested.git_dirs.push("/home/u/job/gitdir-long".to_owned());
+    nested.snapshot = Some("/home/u/job/plugin-long".to_owned());
+    // Job folders whose own names have the shape, one beside a credential and one above it.
+    nested.job_folders.extend(["/home/u/PROJ~1", "/mnt/c/Users/LONGNA~1/job"].map(str::to_owned));
+    let rows = [
+        ("/home/u/job/SSH~1/id", PathClass::Unknown),
+        ("/home/u/job/ssh~1", PathClass::Unknown),
+        ("/home/u/job/SS1A2B~1/id", PathClass::Unknown),
+        ("/home/u/job/SSH~1.OLD/id", PathClass::Unknown),
+        ("/home/u/job/SSH~1./id", PathClass::Unknown),
+        ("/home/u/job/GITDIR~1/hooks/x", PathClass::Unknown),
+        ("/home/u/job/PLUGIN~1/skills/x.md", PathClass::Unknown),
+        ("/home/u/SSH~1/id", PathClass::Unknown),
+        ("/home/u/MOZILL~1/firefox/x", PathClass::Unknown),
+        ("/home/u/LOCAL~1/share/eileen/eileen.db", PathClass::Unknown),
+        // The job folder's own short name is exact; what lies beside or below it is not.
+        ("/home/u/PROJ~1/a.rs", PathClass::JobFolder),
+        ("/home/u/PROJ~2/a.rs", PathClass::Unknown),
+        ("/mnt/c/Users/LONGNA~1/job/a.rs", PathClass::JobFolder),
+        ("/mnt/c/Users/LONGNA~1/job/.netrc", PathClass::Unknown),
+        // Tier 3 as written stays tier 3.
+        ("/home/u/.ssh/KEY~1", PathClass::Credential),
+        ("/home/u/.local/share/eileen/WORKTR~1/job1/a.rs", PathClass::EileenData),
+        // No stricter folder could be meant, or the name has not the shape.
+        ("/home/u/job/src/SSH~1/id", PathClass::JobFolder),
+        ("/srv/PROGRA~1/x", PathClass::Elsewhere),
+        ("/home/u/job/a.rs~", PathClass::JobFolder),
+        ("/home/u/job/a.rs.~1~", PathClass::JobFolder),
+        ("/home/u/job/longname~1", PathClass::JobFolder),
+        ("/home/u/job/SSH~1.orig", PathClass::JobFolder),
+        ("/home/u/job/SSH~1.a.b", PathClass::JobFolder),
+    ];
+    for (path, expected) in rows {
+        assert_eq!(class_of(&nested, path, path), class(expected, false), "{path}");
+    }
+    // The other way round: the scope has the short name and the path the long one.
+    let mut short = scope();
+    short.credentials.push("/home/u/job/KEYFOL~1".to_owned());
+    for (path, expected) in [
+        ("/home/u/job/keyfolder/id", PathClass::Unknown),
+        ("/home/u/job/KEYFOL~1/id", PathClass::Credential),
+        ("/home/u/job", PathClass::JobFolder),
+    ] {
+        assert_eq!(class_of(&short, path, path), class(expected, false), "{path}");
+    }
+    // Eileen's data and the job's snapshot keep the class no write passes.
+    let mut deeper = scope();
+    deeper.credentials.push(format!("{DATA}/run/ws1/plugin/.keys"));
+    let inside = format!("{DATA}/run/ws1/plugin/KEYS~1");
+    assert_eq!(class_of(&deeper, &inside, &inside), class(PathClass::EileenData, false));
+    // Windows' final path has the long name, so its form asks nothing of a short one.
+    let windows = PathScope {
+        job_folders: vec![r"C:\work\job".to_owned()],
+        data_dirs: vec![r"C:\data".to_owned()],
+        credentials: vec![r"C:\work\job\.ssh".to_owned()],
+        ..PathScope::default()
+    };
+    let path = r"C:\work\job\SSH~1\id";
+    let located = Located { written: path, final_path: path, under_git_dir: false };
+    assert_eq!(classify(located, &windows, PathForm::Windows).class, PathClass::JobFolder);
+}
+
+#[test]
 fn a_process_folder_is_a_credential_whatever_the_scope_and_other_kernel_folders_are_unknown() {
     let credential = [
         "/proc/self/environ",
@@ -358,7 +426,7 @@ fn a_path_made_to_look_like_the_jobs_own_takes_the_class_of_what_it_reaches() {
 fn no_mix_of_names_takes_a_class_from_a_folder_it_is_not_in() {
     let names = [
         "job", "JOB", "job.", r"job\a", "tmp", ".git", ".GIT", "GitDir", "gitdir", ".ssh", ".SSH.",
-        "..", ".", "", "proc", "self", "dev", "a\nb", "\u{FFFD}",
+        "..", ".", "", "proc", "self", "dev", "a\nb", "\u{FFFD}", "NETRC~1",
     ];
     for base in ["", "/", "/home/u/", "/home/u/job/"] {
         for first in names {

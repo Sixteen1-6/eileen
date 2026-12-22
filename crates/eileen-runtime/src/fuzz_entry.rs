@@ -250,6 +250,12 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
         if matches!(names.first(), Some(&("dev" | "proc" | "sys"))) {
             return Err("a path in a kernel folder took a class below tier 3");
         }
+        if let ["home", "u", "job", name, ..] = names.as_slice()
+            && name.len() <= 8
+            && name.split_once('~').is_some_and(|(_, number)| number.parse::<u32>().is_ok())
+        {
+            return Err("a short name hid the credential file in the job's folder");
+        }
     }
     if absolute
         && matches!(names.as_slice(), ["proc", "self" | "thread-self" | "1", ..])
@@ -535,6 +541,7 @@ mod tests {
             ("linux-case-credential", PathClass::Credential, false),
             ("linux-dotgit-case", PathClass::GitInternals, true),
             ("linux-dotdot", PathClass::Credential, false),
+            ("linux-short-name", PathClass::Unknown, false),
             ("linux-not-utf8", PathClass::Unknown, false),
             ("linux-proc-self-root", PathClass::Credential, false),
             ("linux-dev-fd", PathClass::Unknown, false),
