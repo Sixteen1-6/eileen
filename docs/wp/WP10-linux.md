@@ -1538,9 +1538,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the run binds the default mute chord alone, gives its four answers, and hears one press. In
   `eileen-shell-linux::it::run_stop::e2e::the_trays_mute_item_mutes_eileen_as_soon_as_it_registers`
   the test chooses the mute item as soon as the tray registers it and waits for no answer, so that
-  case takes 1 s and not 13. Each waits for the tray item's `NewIcon` and `NewToolTip`, reads the muted icon
-  and "Microphone off", which the run draws only from the core's snapshot, and stops the run at
-  SIGINT with the stop checks of `wp10/s1-conversation-session` and `wp10/s1-brain-and-doors`. The
+  case takes 1 s and not 13. Each waits for the tray item's `NewIcon` and `NewToolTip`, reads the
+  muted icon and "Microphone off", which the run draws only from the core's snapshot, and stops
+  the run at SIGINT with the stop checks of `wp10/s1-conversation-session` and `wp10/s1-brain-and-doors`. The
   harness and the core start the brain and the speech process with the run, so the early stop has
   both to end: the test waits for each to have its command line first. `tests/common/on_bus.rs` is
   `eileen_run.rs`'s wait for a process's connection to a bus, now shared: both of the
