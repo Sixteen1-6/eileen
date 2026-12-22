@@ -230,7 +230,7 @@ impl Component for Shell {
 async fn run(config: ShellConfig, ctx: ComponentCtx) -> Result<(), ComponentError> {
     let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
     let (mutes, mut pending) = mpsc::channel(1);
-    let (missed, mut misses) = mpsc::channel(1);
+    let (missed, mut unbound) = mpsc::channel(1);
     let (follow_hud, waits) = (config.follow_hud, config.hotkey_retry_after.clone());
     let thread = ShellThread::start(config, mutes, missed);
     tokio::select! {
@@ -238,7 +238,7 @@ async fn run(config: ShellConfig, ctx: ComponentCtx) -> Result<(), ComponentErro
         () = shutdown.wait() => {}
         () = take_effects(&mut *effects, &thread, follow_hud) => {}
         () = send_mutes(&*inputs, &mut pending) => {}
-        () = retry_hotkey(&thread.queue, &waits, &mut misses) => {}
+        () = retry_hotkey(&thread.queue, &waits, &mut unbound) => {}
     }
     thread.end().await;
     Ok(())
