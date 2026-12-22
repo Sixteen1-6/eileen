@@ -17,7 +17,7 @@
 //! into a buffer allocated at the open, as large as the fragment the server answered (at most a
 //! second), decoded into a second one, and handed to the callback, so nothing on the way
 //! allocates. Neither server sends a larger frame: `PulseAudio` cuts each chunk at the fragment
-//! (`native_connection_send_memblock`), and so does `pipewire-pulse` (`do_read_stream`), each in
+//! (`native_connection_send_memblock`), and so does `pipewire-pulse` (`do_process_done`), each in
 //! whole sample frames. A frame over that cap, or one of a partial sample frame, ends the stream,
 //! as one over the codec's cap ends a connection. Another channel's frames are dropped. The
 //! server's events for the stream go to the trouble callback ([`Trouble`]), and so does the end.
