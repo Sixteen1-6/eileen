@@ -254,12 +254,13 @@ fn an_id_no_thread_of_this_process_has_is_refused_with_no_call() {
         ("0, which rtkit takes for the main thread", 0),
     ];
     for (whose, id) in cases {
+        let refused = register(&endpoints, id).unwrap_err();
+        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "{whose}: not a limit's read");
         assert_eq!(
-            register(&endpoints, id).unwrap_err(),
+            refused,
             PlatformError::NotFound { what: "a thread of this process" },
             "{whose}"
         );
-        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "{whose}: not a limit's read");
     }
 }
 
