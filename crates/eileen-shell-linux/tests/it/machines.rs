@@ -1,7 +1,9 @@
 //! The probe over each fixture machine: every fact, and which facts it names as degraded.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use eileen_contracts::connectors::Platform;
@@ -18,14 +20,8 @@ use crate::tree;
 /// The data folder every fixture measures: under a home folder, as on a real install.
 const DATA: &str = "/home/sam/.local/share/eileen";
 
-fn volume(at: &str, major: u32, minor: u32) -> Volume {
-    Volume {
-        at: Personal::new(PathBuf::from(at)),
-        major,
-        minor,
-        free_mb: 200_000,
-        total_mb: 950_000,
-    }
+fn volume(at: impl Into<PathBuf>, major: u32, minor: u32) -> Volume {
+    Volume { at: Personal::new(at.into()), major, minor, free_mb: 200_000, total_mb: 950_000 }
 }
 
 fn facts(fixture: &str, test: &str, volume: Volume) -> MachineFacts {
@@ -205,6 +201,42 @@ fn a_data_folder_on_the_hard_disk_or_on_tmpfs_is_told_apart() {
         ["disk media: the data folder is on tmpfs, which has no disk of its own"],
         "named"
     );
+}
+
+/// The facts of `amd-desktop-btrfs` for a btrfs data folder at `at`, with a second hard disk
+/// mounted at a folder a Latin-1 system named: `/srv/m\xe9dia`, which is not UTF-8.
+fn facts_beside_a_latin1_mount(test: &str, at: impl Into<PathBuf>) -> MachineFacts {
+    let root = tree::build("amd-desktop-btrfs", test);
+    for (file, text) in [("sdb1/dev", "8:17\n"), ("queue/rotational", "1\n")] {
+        let file = root.join("sys/block/sdb").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let mountinfo = root.join("proc/self/mountinfo");
+    let mut table = std::fs::read(&mountinfo).unwrap();
+    table.extend(b"99 61 0:52 / /srv/m\xe9dia rw,relatime shared:55 - btrfs /dev/sdb1 rw\n");
+    std::fs::write(mountinfo, table).unwrap();
+    LinuxMachineProbe::new(SysRoot::at(root), "/unused").facts_on(Ok(volume(at, 0, 41))).unwrap()
+}
+
+#[test]
+fn a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known() {
+    let facts = facts_beside_a_latin1_mount("amd_latin1_mount", DATA);
+    assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, as without it");
+    assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown");
+}
+
+#[test]
+fn a_data_folder_a_replaced_mount_point_would_misplace_has_no_known_disk() {
+    let not_found = ["disk media: the data folder's block device was not found"];
+    let under = OsStr::from_bytes(b"/srv/m\xe9dia/eileen");
+    let facts = facts_beside_a_latin1_mount("amd_latin1_data", under);
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "on the hard disk, not the root's NVMe");
+    assert_eq!(facts.degraded, not_found, "named");
+    // A folder of the root's whose name does hold U+FFFD, which stands for the byte once replaced.
+    let facts = facts_beside_a_latin1_mount("amd_u_fffd_data", "/srv/m\u{fffd}dia/eileen");
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "on the root's NVMe, not the hard disk");
+    assert_eq!(facts.degraded, not_found, "named");
 }
 
 #[test]
