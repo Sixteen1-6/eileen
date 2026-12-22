@@ -350,7 +350,8 @@ pub fn doctor(
     Ok(DoctorReport { path, install, version, auth, running, toolchains })
 }
 
-/// Where to look for the CLI, from a worker's environment: its `PATH`, `%APPDATA%` and home.
+/// Where to look for the CLI, from a worker's environment: its `PATH`, `%APPDATA%`, home, npm's
+/// prefix and nvm's folder.
 fn locate_env(worker: &SessionEnv, windows: bool) -> LocateEnv {
     LocateEnv {
         path_dirs: worker
@@ -359,6 +360,11 @@ fn locate_env(worker: &SessionEnv, windows: bool) -> LocateEnv {
             .unwrap_or_default(),
         appdata: worker.get("APPDATA").map(PathBuf::from),
         home: worker.get(if windows { "USERPROFILE" } else { "HOME" }).map(PathBuf::from),
+        npm_prefix: worker
+            .get("NPM_CONFIG_PREFIX")
+            .or_else(|| worker.get("npm_config_prefix"))
+            .map(PathBuf::from),
+        nvm_dir: worker.get("NVM_DIR").map(PathBuf::from),
         windows,
     }
 }
@@ -611,7 +617,7 @@ impl fmt::Display for LocateReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Claude CLI")?;
         match self.0 {
-            LocateError::NotFound { searched } => {
+            LocateError::NotFound { searched, .. } => {
                 writeln!(f, "  not found. Searched:")?;
                 for dir in searched {
                     writeln!(f, "    {}", dir.display())?;
@@ -624,10 +630,18 @@ impl fmt::Display for LocateReport<'_> {
                 }
             }
         }
+        let route = match self.0 {
+            LocateError::NotFound { windows: false, .. } => {
+                "its native installer, whose ~/.local/bin Eileen searches even off PATH"
+            }
+            LocateError::NotFound { .. } | LocateError::NoUsableCli { .. } => {
+                "npm or its native installer"
+            }
+        };
         writeln!(
             f,
-            "Install Claude Code with npm or its native installer, sign in by running `claude auth \
-             login` yourself, then run `eileen doctor claude` again."
+            "Install Claude Code with {route}, sign in by running `claude auth login` yourself, \
+             then run `eileen doctor claude` again."
         )
     }
 }

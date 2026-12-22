@@ -85,13 +85,34 @@ pub(crate) fn npm_layout(scratch: &Scratch, version: &str) -> (PathBuf, PathBuf)
     (shim, exe)
 }
 
+/// What `npm install -g` of a package with the CLI's `bin` leaves under `prefix`, a folder of
+/// `scratch`'s, as npm 11.21.3 does with `--prefix` and with `NPM_CONFIG_PREFIX`: the link in
+/// `bin/` and the binary it leads to, writable by the user alone whatever the umask.
+#[cfg(unix)]
+pub(crate) fn npm_global(scratch: &Scratch, prefix: &Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let package = Path::new("lib/node_modules/@anthropic-ai/claude-code");
+    let exe = prefix.join(package).join("bin/claude.exe");
+    let link = prefix.join("bin/claude");
+    for file in [&exe, &link] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    fs::write(&exe, "binary").unwrap();
+    fs::write(prefix.join(package).join("package.json"), "{\"version\":\"2.1.304\"}").unwrap();
+    symlink(Path::new("..").join(package).join("bin/claude.exe"), &link).unwrap();
+    for path in exe.ancestors().take_while(|path| path.starts_with(scratch.path())) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (link, exe)
+}
+
 /// A Windows host whose `PATH` is `dirs`, with no npm or native folder of its own.
 pub(crate) fn windows_env(dirs: &[&Path]) -> LocateEnv {
     LocateEnv {
         path_dirs: dirs.iter().map(|dir| dir.to_path_buf()).collect(),
-        appdata: None,
-        home: None,
         windows: true,
+        ..LocateEnv::default()
     }
 }
 
@@ -323,8 +344,25 @@ fn a_missing_cli_is_a_typed_error() {
         found,
         Err(LocateError::NotFound {
             searched: vec![empty, scratch.path().join("Roaming").join("npm")],
+            windows: true,
         }),
         "every folder searched is named, PATH first and then the npm folder"
+    );
+}
+
+#[test]
+fn a_missing_cli_off_windows_names_the_native_installer() {
+    let missing = |windows| locate_claude(&LocateEnv { windows, ..LocateEnv::default() });
+    assert_eq!(
+        missing(false).unwrap_err().to_string(),
+        "no claude CLI was found (searched 0 folders); Claude Code's native installer puts one in \
+         ~/.local/bin, which Eileen always searches",
+        "the install Eileen finds whatever PATH it was started with"
+    );
+    assert_eq!(
+        missing(true).unwrap_err().to_string(),
+        "no claude CLI was found (searched 0 folders)",
+        "on Windows npm's folder is as good a route"
     );
 }
 

@@ -5,7 +5,9 @@
 //! The search reads only what it is given ([`LocateEnv`]), so both layouts are tested in a
 //! temporary folder on every OS. It walks `PATH` in order, because the first `claude` there is
 //! the one the user runs, then npm's global folder under `%APPDATA%` and the native installer's
-//! `~/.local/bin`. Only those two layouts are accepted (section 2.5): any other `claude` found,
+//! `~/.local/bin`, and on Unix, last, the folders npm links `claude` into that `PATH` may lack:
+//! those of the prefix the environment names and of nvm's node versions (the `unix` module).
+//! Only the two layouts are accepted (section 2.5): any other `claude` found,
 //! the desktop app's copy or a stray executable earlier on `PATH`, is skipped and named, so the
 //! user learns why it was passed over, and a `PATH` folder under a `.claude` folder is refused
 //! before anything in it is looked at.
@@ -17,9 +19,12 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::iter;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
+
+mod unix;
 
 /// The oldest CLI Eileen runs: 2.1.284 neutralises invisible characters and markup imitation in
 /// notes (D77, section 2.10 item 15).
@@ -83,6 +88,12 @@ pub struct LocateEnv {
     pub appdata: Option<PathBuf>,
     /// The user's home folder (`%USERPROFILE%`, or `$HOME`), which holds the native layout.
     pub home: Option<PathBuf>,
+    /// npm's global prefix as `NPM_CONFIG_PREFIX` names it. Read on Unix, where npm links
+    /// `claude` into its `bin`, and only when absolute.
+    pub npm_prefix: Option<PathBuf>,
+    /// nvm's folder as `NVM_DIR` names it. Read on Unix, and only when absolute; otherwise nvm's
+    /// folder is `~/.nvm`.
+    pub nvm_dir: Option<PathBuf>,
     /// Whether to look for Windows names (`claude.cmd`, `claude.ps1`, `claude.exe`) rather than
     /// Unix ones (`claude`). The caller sets it to `cfg!(windows)`; it is a field so both are
     /// tested on every OS.
@@ -112,6 +123,8 @@ pub enum RefusalReason {
     ShimWithoutBinary,
     /// An executable that is neither npm's package binary nor the native installer's.
     UnknownInstall,
+    /// Found off `PATH`, through npm's prefix or nvm, where another user could change it.
+    OthersCanChange,
 }
 
 impl fmt::Display for RefusalReason {
@@ -121,6 +134,7 @@ impl fmt::Display for RefusalReason {
             Self::UnderClaudeFolder => "under a .claude folder, which Eileen never opens",
             Self::ShimWithoutBinary => "a shim with no claude executable behind it",
             Self::UnknownInstall => "not an npm or native-installer copy",
+            Self::OthersCanChange => "another user could change it, or a folder above it",
         })
     }
 }
@@ -151,10 +165,13 @@ pub struct ClaudeInstall {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LocateError {
     /// No `claude` in any folder searched.
-    #[error("no claude CLI was found (searched {} folders)", .searched.len())]
+    #[error("no claude CLI was found (searched {} folders){}", .searched.len(), native_route(*.windows))]
     NotFound {
         /// Every folder searched, in order.
         searched: Vec<PathBuf>,
+        /// Whether it was a Windows search ([`LocateEnv::windows`]). Off Windows the message
+        /// names the native installer, whose folder is searched whatever `PATH` holds.
+        windows: bool,
     },
     /// Every `claude` found was passed over.
     #[error("no usable claude CLI was found ({} passed over)", .refused.len())]
@@ -164,12 +181,28 @@ pub enum LocateError {
     },
 }
 
+/// Where to install the CLI so that Eileen finds it whatever its `PATH`, off Windows.
+const fn native_route(windows: bool) -> &'static str {
+    if windows {
+        ""
+    } else {
+        "; Claude Code's native installer puts one in ~/.local/bin, which Eileen always searches"
+    }
+}
+
 /// Finds the real `claude` executable: the first usable one on `PATH`, then in npm's global
-/// folder, then in the native installer's layout.
+/// folder on Windows, then in the native installer's layout, then on Unix in the folders of
+/// [`unix::npm_dirs`], where one that another user could change is passed over.
 pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
     let mut searched = Vec::new();
     let mut refused = Vec::new();
-    for dir in search_dirs(env) {
+    let listed = search_dirs(env);
+    // Read only once the folders before them gave nothing.
+    let unlisted = iter::once_with(|| unix::npm_dirs(env))
+        .flatten()
+        .filter(|dir| !listed.contains(dir))
+        .map(|dir| (dir, true));
+    for (dir, unlisted) in listed.iter().map(|dir| (dir.clone(), false)).chain(unlisted) {
         // A folder that is, or links into, a `.claude` folder is refused before anything in it
         // is looked at. A desktop app folder is searched: its `claude` is refused by name and
         // named, so the user learns why it was passed over.
@@ -177,7 +210,10 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
             refused.push(Refusal { path: dir, reason: RefusalReason::UnderClaudeFolder });
             continue;
         }
-        let found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        let mut found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        if unlisted {
+            found = found.map(|found| unix::unshared(found?, &dir, env.home.as_deref()));
+        }
         searched.push(dir);
         match found {
             Some(Ok(mut install)) => {
@@ -189,7 +225,7 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
         }
     }
     if refused.is_empty() {
-        Err(LocateError::NotFound { searched })
+        Err(LocateError::NotFound { searched, windows: env.windows })
     } else {
         Err(LocateError::NoUsableCli { refused })
     }
