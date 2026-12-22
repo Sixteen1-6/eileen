@@ -215,7 +215,7 @@ impl Node {
 /// connection, and the watchers being served.
 pub(super) struct Rig {
     pub(super) runtime: Runtime,
-    host: Option<zbus::Connection>,
+    pub(super) host: Option<zbus::Connection>,
     watchers: Vec<zbus::Connection>,
     pub(super) bus: PrivateBus,
 }
@@ -230,28 +230,12 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    /// A private bus with nothing on it yet but the host's connection, whose calls have no limit:
-    /// the items it reads are in the test's own process.
+    /// A private bus with nothing on it yet but the host's connection.
     pub(super) fn new() -> Self {
-        Self::with_host(None)
-    }
-
-    /// The same, for an item in another process: each of the host's calls fails after `limit`.
-    pub(super) fn calling_within(limit: Duration) -> Self {
-        Self::with_host(Some(limit))
-    }
-
-    /// A rig whose host's calls fail after `limit`, or have none.
-    fn with_host(limit: Option<Duration>) -> Self {
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         let runtime = runtime.worker_threads(2).enable_all().build().unwrap();
         let bus = PrivateBus::start();
-        let host = runtime.block_on(async {
-            match limit {
-                Some(limit) => bus.connect_within(limit).await,
-                None => bus.connect().await,
-            }
-        });
+        let host = runtime.block_on(bus.connect());
         Self { runtime, host: Some(host), watchers: Vec::new(), bus }
     }
 
@@ -328,8 +312,7 @@ impl Rig {
         let properties = Some(PROPERTIES);
         let asked = (interface, name);
         let get = self.host().call_method(Some(item), path, properties, "Get", &asked);
-        let reply = self.runtime.block_on(get);
-        let reply = reply.unwrap_or_else(|error| panic!("no {name} from {item}: {error}"));
+        let reply = self.runtime.block_on(get).expect("the item's property");
         reply.body().deserialize().unwrap()
     }
 
@@ -350,8 +333,7 @@ impl Rig {
     /// The menu's revision and the node `parent` of its layout, `depth` levels of children down.
     pub(super) fn layout(&self, item: &str, parent: i32, depth: i32) -> (u32, Node) {
         let reply = self.menu_call(item, "GetLayout", &(parent, depth, Vec::<String>::new()));
-        let reply = reply.unwrap_or_else(|error| panic!("no menu layout from {item}: {error}"));
-        let (revision, node): (u32, Layout) = reply.body().deserialize().unwrap();
+        let (revision, node): (u32, Layout) = reply.expect("layout").body().deserialize().unwrap();
         let value = zbus::Variant::from(node);
         (revision, Node::of(value.try_into_owned().unwrap()))
     }

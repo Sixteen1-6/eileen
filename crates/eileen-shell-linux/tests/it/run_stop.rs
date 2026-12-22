@@ -94,7 +94,7 @@ mod e2e {
     #[test]
     fn the_mute_hotkey_mutes_eileen_after_its_answers_and_the_tray_shows_it() {
         let Some(programs) = programs() else { return };
-        let mut rig = Rig::calling_within(HANG);
+        let mut rig = bounded_rig();
         // The test's streams drop inside the runtime's context, a panicking test's included.
         let runtime = rig.runtime.handle().clone();
         let _context = runtime.enter();
@@ -123,7 +123,7 @@ mod e2e {
     #[test]
     fn the_trays_mute_item_mutes_eileen_as_soon_as_it_registers() {
         let Some(programs) = programs() else { return };
-        let mut rig = Rig::calling_within(HANG);
+        let mut rig = bounded_rig();
         let runtime = rig.runtime.handle().clone();
         let _context = runtime.enter();
         let mut registrations = rig.watcher();
@@ -143,6 +143,18 @@ mod e2e {
             rig.runtime.block_on(async { (run.speech().await, run.brains().await) });
         sockets.found(true, &speech);
         rig.runtime.block_on(stops_leaving_nothing(run, &sockets, speech, brains));
+    }
+
+    /// A rig whose host's calls each fail after [`HANG`], since the item it reads is in another
+    /// process, the run's.
+    fn bounded_rig() -> Rig {
+        let mut rig = Rig::new();
+        let host = rig.runtime.block_on(rig.bus.connect_within(HANG));
+        // The connection it replaces drops inside the runtime's context.
+        let runtime = rig.runtime.handle().clone();
+        let _context = runtime.enter();
+        rig.host = Some(host);
+        rig
     }
 
     /// The environment that gives a run `runtime_dir` for its runtime folder and `bus` for its
