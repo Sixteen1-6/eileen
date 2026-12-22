@@ -542,9 +542,9 @@ impl Sockets {
         }
     }
 
-    /// Expects the run to close a connection of this process's to each of its dispatcher's pipes, the
-    /// one of the session that `speech` was given and the owner's, that ends without a hello, and to
-    /// say nothing on it. A pipe that is bound and not served would leave it open.
+    /// Expects each of the run's two dispatcher pipes, the sessions' one of the session that
+    /// `speech` was given and the owner's, to close a connection of this process's that ends
+    /// without a hello, and to say nothing on it. A pipe bound and not served would leave it open.
     pub(super) async fn close_a_silent_caller(&self, speech: &[Process]) {
         // Through the folder's descriptor, as `ipc` does, since the path can be longer than a
         // socket address holds.
