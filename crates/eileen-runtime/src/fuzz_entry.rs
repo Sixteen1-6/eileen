@@ -268,7 +268,11 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
         PathClass::GitInternals => inside(&scope.git_dirs) || (job && found.git_component),
         PathClass::SkillSnapshot => inside(scope.snapshot.as_slice()),
         PathClass::Toolchain => inside(&scope.toolchains),
-        _ => true,
+        PathClass::Credential
+        | PathClass::BrowserProfile
+        | PathClass::EileenData
+        | PathClass::Elsewhere
+        | PathClass::Unknown => true,
     };
     if !held {
         return Err("a Linux path took the class of a folder it is not in");
