@@ -361,13 +361,22 @@ impl Text {
         }
         let found: String = match (offset, granularity) {
             (0, CHAR) => shown.chars().take(1).collect(),
-            (0, LINE) => shown.split_inclusive('\n').take(1).collect(),
+            (0, LINE) => shown.split('\n').take(1).collect(),
             _ => return Err(Failure(INVALID_ARGS)),
         };
         let end = i32::try_from(found.chars().count()).unwrap();
         Ok((found, 0, end))
     }
 }
+
+/// What a fake app serves from its start, for its connection to take calls from then on. zbus drops
+/// a call that comes before its object server has begun to listen, which takes a round trip to
+/// the bus; a connection built with an object waits for it, and `Connection::object_server` does
+/// not.
+struct Started;
+
+#[zbus::interface(name = "org.eileen.test.Started")]
+impl Started {}
 
 /// A fake app on an accessibility bus: a connection that serves the objects a test adds.
 pub(crate) struct App {
@@ -377,7 +386,8 @@ pub(crate) struct App {
 impl App {
     /// An app with no objects yet.
     pub(crate) async fn start(bus: &PrivateBus) -> Self {
-        Self { conn: bus.connect().await }
+        let builder = zbus::connection::Builder::address(bus.address());
+        Self { conn: builder.serve_at("/started", Started).build().await.unwrap() }
     }
 
     /// The unique name of the app's connection.
