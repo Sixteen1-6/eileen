@@ -34,7 +34,7 @@
 //!   every thread is held, a call answers `DeadlineExceeded` at its deadline (`walks`' traps).
 
 pub(crate) mod entry;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod mime;
 mod mounts;
 mod walk;
