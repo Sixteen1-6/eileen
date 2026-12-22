@@ -23,8 +23,7 @@
 //! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
 //!   paths and the data folder's); a `paths.partial` warning names the variables it could not
 //!   use and counts the folders it could not resolve. Elsewhere the lists are empty until
-//!   WP10 reads Linux's, and every path is `Unknown` anyway until the runtime's classifier
-//!   reads Unix paths.
+//!   WP10, and every path is `Unknown` anyway, since the classifier reads no Unix path.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
