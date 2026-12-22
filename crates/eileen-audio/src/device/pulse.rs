@@ -71,10 +71,9 @@ pub fn loopback() -> SharedSource {
 
 /// The default speakers, for [`AudioConfig::playback`](crate::AudioConfig::playback).
 ///
-/// A server with no output device left still has a default sink: `PulseAudio` and `pipewire-pulse`
-/// load a placeholder that plays into nothing (`module-always-sink`, its sink `auto_null`). These
-/// speakers open on it and count as working, so a reply there passes for played, where Windows has
-/// no device and [`health`](crate::AudioStream::health) says stalled. A real sink takes them back.
+/// A machine with no output device has none, nor a [`loopback`]: its server then has a placeholder
+/// for a default sink, which plays into nothing and which `eileen-audio-linux` refuses. A device
+/// that comes back is opened by the next try, at most 4 s later.
 #[must_use]
 pub fn speakers() -> SharedSink {
     Arc::new(Mutex::new(Device::new(Speakers::default(), Arc::new(SystemClock::new()))))

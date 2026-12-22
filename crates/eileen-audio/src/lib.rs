@@ -44,7 +44,6 @@
 //!   utterance until one is back, and `DeviceChanged` when another device has taken the sink's
 //!   buffers; nothing of a stopped reply plays on it, a reply that was not stopped plays on, and
 //!   one whose first PCM comes once a device is back plays whole (`tests/it/lost_device.rs`).
-//!   On Linux the server's placeholder sink, there when no other is, counts as one (`speakers`).
 //! - Every accept, read and write on a speech connection has a deadline, and every queue of the
 //!   memory transport a maximum (tests in `fake::tests`). A shipped binary never enables `fake`.
 //! - On each new speech connection the component sends the latest `SetMode` and `SetHotwords`
@@ -150,7 +149,7 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   takes their errors and losses, their prebuffer and a server that is not there; unit tests for
+//!   takes their errors, losses and prebuffer, and no server or output device; unit tests for
 //!   the capture framing (`capture::tests`, a buffer that ends inside a device frame among them,
 //!   and the callback inside `allocation_counter::measure`), the DSP, the ring's rules and the
 //!   memory transport (paused tokio time), loom for the ring's shared atomics

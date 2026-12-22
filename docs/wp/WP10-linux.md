@@ -1706,14 +1706,14 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   thread, its backoff and its conversion to 16 kHz serve both. No server and no default device are
   `AudioError::NoDevice`, any other refusal keeps its cause, and each `Lost` is the device thread's
   reason of the same name. The host fills a playback stream's prebuffer with silence of its own,
-  since the server asks for it before the sink runs (Surprises). With no output device left the
-  speakers open on the server's placeholder sink and count as working (Surprises), which
-  `eileen-audio-linux` is to refuse in a pull request of its own. Six tests in
-  `eileen-audio::device::pulse::tests`, one of them each host's open and start on a stand-in server,
-  and the three devices by hand against WSLg's PulseAudio 17.0 on null sinks of the measurement's
-  own (Measured). It advances BUILD.md 6.12 acceptance 3 by the
-  devices `eileen run` is to be given, which it gives on no OS yet, and the streams' threads are not
-  registered for real time, which needs the bridge there.
+  since the server asks for it before the sink runs (Surprises). With no output device there are no
+  speakers, since `eileen-audio-linux` refuses the server's placeholder sink, and the device thread
+  opens them once a device is back (Surprises). Seven tests in
+  `eileen-audio::device::pulse::tests`, two of them on a stand-in server, each host's open and start
+  and the speakers' opens on the placeholder and then on a device, and the three devices by hand
+  against WSLg's PulseAudio 17.0 on null sinks of the measurement's own (Measured). It advances
+  BUILD.md 6.12 acceptance 3 by the devices `eileen run` is to be given, which it gives on no OS
+  yet, and the streams' threads are not registered for real time, which needs the bridge there.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3125,7 +3125,7 @@ below).
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
-    `eileen-audio::device::pulse::tests`, six tests),
+    `eileen-audio::device::pulse::tests`, seven tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4813,17 +4813,15 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   thread counts buffers, and gives a device 5 s for its first and 1 s between any two after it, so
   a sink that took 2 s to start (a null sink just loaded) was counted from the prebuffer, taken for
   a quiet one at 1 s and opened a second time. So the host fills the prebuffer itself, with silence.
-- With no output device, the default sink is a placeholder that plays into nothing
-  (`wp10/audio-linux-host`). PulseAudio 17.0's `default.pa` loads `module-always-sink`, and so does
-  `pipewire-pulse`'s own configuration (`pipewire-pulse.conf`, 1.0.5 on Ubuntu 24.04 and 1.6.2 on
-  26.04): while the server has no other sink it holds a null sink, `auto_null`, "Dummy Output". A
-  playback stream opens there, or is moved there when the last device goes, and its buffers are
-  taken. So `eileen-audio`'s speakers count it as a device: the core hears `DeviceChanged` where
-  Windows gives `Stalled`, and a reply plays into nothing and counts as played. The microphone's
-  open looks its device up and refuses a monitor; the speakers' open (`RenderStream::speakers_at`)
-  looks nothing up. It is to look the default sink up and answer `NotFound` for `auto_null`, in
-  `eileen-audio-linux`, apart from the amendment. Read in the sources, not seen on a server (Not
-  yet verified).
+- The placeholder sink (above) is no device to `eileen-audio` (`wp10/audio-linux-host`). Its device
+  thread counts buffers, which the placeholder takes as a device does, so on it the core would hear
+  `DeviceChanged` where Windows gives `Stalled`, and a reply would count as played. The refused open
+  is `AudioError::NoDevice`, and the device thread asks again after 0.25 s, then after longer waits
+  of at most 4 s, until a device is back
+  (`eileen-audio::device::pulse::tests::the_speakers_open_once_a_real_sink_replaces_the_servers_placeholder`).
+  `pipewire-pulse`'s own configuration (`pipewire-pulse.conf`) loads the placeholder's module,
+  `module-always-sink`, in 1.0.5 on Ubuntu 24.04 and in 1.6.2 on 26.04: the first is seen on a
+  server (Measured), the second read alone (Not yet verified).
 
 ## Decisions to record
 
@@ -6769,10 +6767,11 @@ Measured so far, each where it is recorded:
   no microphone was opened, nothing was heard, and the server's defaults (`RDPSink` and
   `RDPSource`) read the same before, with the sinks and after. The loopback opened in 5.3 and
   5.7 ms, and its first buffer came 2.0 s after its start, since the sink was just loaded; the
-  speakers opened in 2.1 ms. A 1 kHz tone at 0.25 left and 0.125 right came back at 0.1875 in
-  16 kHz mono, 5.8 and 6.3 ms after the first fill, and 15.3 ms after it behind the silent
-  prebuffer. The microphone, whose default source was a monitor, gave no buffer and counted as
-  stalled with no device. When the speakers' stream was moved to the second null sink, as a new
+  speakers opened in 2.1 ms, before their open looked the default sink up (one connection and one
+  request more). A 1 kHz tone at 0.25 left and 0.125 right came back at 0.1875 in 16 kHz mono,
+  5.8 and 6.3 ms after the first fill, and 15.3 ms after it behind the silent prebuffer. The
+  microphone, whose default source was a monitor, gave no buffer and counted as stalled with no
+  device. When the speakers' stream was moved to the second null sink, as a new
   default moves it, the device thread heard `Changed` and had opened the new default within 25 ms;
   that sink started after 2.0 s, and before the host filled the prebuffer itself the stream was
   opened again at 1.0 s as `Quiet`. The open loopback stayed on the first sink, heard silence and
@@ -6824,8 +6823,10 @@ Not yet verified:
   microphone is unplugged while it records gives as its default source, the speakers' monitor by
   the sources of both servers (Surprises), as a server that has had none gives (Measured), which the
   microphone's open is to answer with `NotFound`.
-- What the speakers open on with no output device left (`wp10/audio-linux-host`): `auto_null` by the
-  sources of both servers (Surprises).
+- The speakers with no output device on Ubuntu 26.04 (`wp10/audio-linux-host`): that
+  `pipewire-pulse` 1.6.2 names its placeholder `auto_null` too, as its configuration says
+  (Surprises); and that `eileen-audio`'s own device thread opens them on a real server once a device
+  is back, which the stand-in server alone shows.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;
