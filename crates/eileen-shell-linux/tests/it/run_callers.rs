@@ -189,7 +189,7 @@ async fn serve() {
         server.start(ctx)
     });
     let calls = async {
-        let open = |n| spawn(&spec("session", "", &runtime_dir, keyed(&jobs, n))).unwrap();
+        let open = |n| spawn(&spec("session", "", &runtime_dir, Some(keyed(&jobs, n)))).unwrap();
         let mut sessions = [open(1), open(2)];
         own_callers(&jobs, &doors, &runtime_dir).await;
         println!("{SAID}doors {doors}");
@@ -244,18 +244,18 @@ fn servers(jobs: &Jobs) -> ([Box<dyn Component>; 2], String) {
 }
 
 /// In `jobs` under `ws(n)`'s key.
-fn keyed(jobs: &Jobs, n: u128) -> Option<(&Jobs, Option<JobKey>)> {
-    Some((jobs, Some(JobKey::Session(ws(n)))))
+fn keyed(jobs: &Jobs, n: u128) -> (&Jobs, Option<JobKey>) {
+    (jobs, Some(JobKey::Session(ws(n))))
 }
 
 /// Starts a caller from each of the run's places in turn, with `runtime_dir` as its runtime
 /// folder, and says what each was answered.
 async fn own_callers(jobs: &Jobs, doors: &str, runtime_dir: &OsStr) {
     for (row, role, place) in [
-        ('a', "call", keyed(jobs, 1)),
-        ('b', "call", keyed(jobs, 2)),
+        ('a', "call", Some(keyed(jobs, 1))),
+        ('b', "call", Some(keyed(jobs, 2))),
         ('c', "call", None),
-        ('d', "relay", keyed(jobs, 1)),
+        ('d', "relay", Some(keyed(jobs, 1))),
         ('f', "call", Some((jobs, None))),
     ] {
         let answers = Started::new(&spec(role, doors, runtime_dir, place)).answers().await;
