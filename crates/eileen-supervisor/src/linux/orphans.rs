@@ -3,11 +3,11 @@
 //! parent exits becomes this one's child, and when it exits too it stays a zombie, holding its
 //! number, until this process waits for it.
 //!
-//! [`start`]'s task, `supervisor.orphans`, does that. At each `SIGCHLD`, and every [`TICK`],
-//! since a list of children read while others exit can miss one (`proc_tid_children(5)`), it has
-//! the blocking pool look at every child of this process ([`sweep`]) and reap each that it
-//! adopted and that has exited, through a pidfd. Between two sweeps it waits [`REST`], so
-//! children that exit without end cannot keep it running.
+//! [`start`]'s task, `supervisor.orphans`, does that. At each `SIGCHLD`, and after [`TICK`]
+//! without one, since a list of children read while others exit can miss one
+//! (`proc_tid_children(5)`), it has the blocking pool look at every child of this process
+//! ([`sweep`]) and reap each that it adopted and that has exited, through a pidfd. Between two
+//! sweeps it waits [`REST`], so children that exit without end cannot keep it running.
 //!
 //! What another part waits for it leaves. Nothing in this process waits for just any child: tokio
 //! waits for each of its own by its number, a dropped one too, which its orphan queue looks at on
@@ -38,7 +38,7 @@ use tokio::time::{sleep, timeout};
 
 use super::tree::{self, Bound, read_stat};
 
-/// The most time between two sweeps.
+/// How long with no `SIGCHLD` before the next sweep comes without one.
 const TICK: Duration = Duration::from_secs(5);
 
 /// The least time between two sweeps.
@@ -53,14 +53,14 @@ const LISTED_WITHIN: Duration = Duration::from_secs(1);
 pub(crate) fn start() -> io::Result<()> {
     let _here = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
     let exits = signal(SignalKind::child())?;
-    let _runs_on = eileen_rt::task::spawn("supervisor.orphans", sweep_at(exits, sweep));
+    let _runs_on = eileen_rt::task::spawn("supervisor.orphans", sweep_at(exits, TICK, sweep));
     Ok(())
 }
 
-/// Runs `sweep` on the blocking pool after each of `exits`, and every [`TICK`], one at a time and
-/// [`REST`] apart. The signals that come meanwhile are one.
-pub(crate) async fn sweep_at(mut exits: Signal, sweep: fn() -> usize) {
-    while !matches!(timeout(TICK, exits.recv()).await, Ok(None)) {
+/// Runs `sweep` on the blocking pool after each of `exits`, and once `tick` has passed with none,
+/// one at a time and [`REST`] apart. The signals that come meanwhile are one.
+pub(crate) async fn sweep_at(mut exits: Signal, tick: Duration, sweep: fn() -> usize) {
+    while !matches!(timeout(tick, exits.recv()).await, Ok(None)) {
         // A sweep that panics is logged where it ran, and the next one starts afresh.
         let _swept = eileen_rt::task::spawn_blocking("supervisor.orphans", sweep).await;
         sleep(REST).await;

@@ -258,14 +258,30 @@ fn a_sweep_that_waits_for_a_fork_holds_no_runtime_thread() {
     assert!(forking.unwrap().join().unwrap(), "this thread ran on while the sweep waited");
 }
 
-/// How many times [`exits_again`] ran.
+/// How many times [`counted`] ran.
 static SWEEPS: AtomicUsize = AtomicUsize::new(0);
+
+/// Stands in for a sweep.
+fn counted() -> usize {
+    SWEEPS.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Stands in for a sweep while children keep exiting: another signal has come by its end.
 fn exits_again() -> usize {
-    SWEEPS.fetch_add(1, Ordering::Relaxed);
     kill_process(getpid(), Signal::CHILD).unwrap();
-    0
+    counted()
+}
+
+/// A sweep can miss a child that exits while it lists them, whose signal has then come already.
+#[test]
+fn a_sweep_comes_without_a_signal_too() {
+    current_thread().block_on(async {
+        let exits = signal(SignalKind::child()).unwrap();
+        let tick = Duration::from_millis(1);
+        let sweeping = eileen_rt::task::spawn("test.sweeps", sweep_at(exits, tick, counted));
+        assert!(comes(|| SWEEPS.load(Ordering::Relaxed) >= 2).await, "one after each tick");
+        sweeping.abort();
+    });
 }
 
 #[test]
@@ -275,7 +291,8 @@ fn children_that_keep_exiting_do_not_keep_the_reaper_running() {
         let exits = signal(SignalKind::child()).unwrap();
         let start = clock::system().mono().0;
         kill_process(getpid(), Signal::CHILD).unwrap();
-        let sweeping = eileen_rt::task::spawn("test.sweeps", sweep_at(exits, exits_again));
+        let sweeps = sweep_at(exits, EXITS_WITHIN, exits_again);
+        let sweeping = eileen_rt::task::spawn("test.sweeps", sweeps);
         assert!(comes(|| SWEEPS.load(Ordering::Relaxed) >= SOME).await, "each signal is heard");
         let took = Duration::from_nanos(clock::system().mono().0 - start);
         sweeping.abort();

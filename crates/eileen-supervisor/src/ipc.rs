@@ -70,7 +70,10 @@
 //!   (`tests::jobs::linux::a_descendant_that_leaves_its_session_is_still_in_its_job`,
 //!   `tests::jobs::linux::what_a_reaped_child_left_behind_is_unknown`), and outside every job
 //!   only where this process adopts orphans
-//!   (`tests::jobs::linux::nothing_else_is_outside_until_this_process_adopts_orphans`), a loopback
+//!   (`tests::jobs::linux::nothing_else_is_outside_until_this_process_adopts_orphans`). What it
+//!   adopts is reaped once it exits, and never a child it started, whose exit another part waits
+//!   for (`tests::linux::orphans::what_this_process_adopts_is_reaped_once_it_exits`,
+//!   `tests::linux::orphans::every_status_reaches_its_waiter_while_orphans_are_reaped`). A loopback
 //!   connection's owner is named only when one process holds its socket
 //!   (`tests::callers::linux::the_owner_of_a_loopback_connection_is_named`), and a token file is
 //!   replaced whole by one of mode 0600
