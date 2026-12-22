@@ -5947,28 +5947,33 @@ Measured so far, each where it is recorded:
   of the servers: Ubuntu 26.04.1's packages (`pipewire` and `pipewire-pulse` 1.6.2-1ubuntu1.3,
   WirePlumber 0.5.13-1ubuntu1.1, `pactl` 17.0) unpacked under the worktree's `target/scratch/`, run
   in a user namespace on a `dbus-run-session` bus with `session.sh`'s two null sinks and the feed's
-  monitor as the default source, no real-time scheduling, and no real device. The desktop lane's run
-  is still to come. The five session tests passed there: 28 runs of each while they checked the
-  tone's level alone, then 18 more since they follow its phase, each time 8 of them with the servers
-  and the tests held to two CPUs beside two busy loops. `AUTH` with the cookie of zeros was let in:
-  1.6.2's `do_command_auth` reads the cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms
-  on the busy CPUs) at version 35. The tone's first sound reached the default sink's monitor 10.7 ms
-  after the first fill (8.9 to 16.2 ms) and the default source, at 16 kHz mono, after 7.1 ms (10.5
-  to 20.2 ms), then stood at its level, 0.2500 and 0.1250 on the two channels and their mean,
-  0.1875, in mono. A record stream's drop returned in 0.5 to 0.9 ms (0.6 to 1.6 ms), and the stream
-  was gone. That does not show the server took the delete: the end of the connection has it drop the
-  stream as well, by the time `pactl` asks, and the drop returns as soon on a refusal; the fake
-  server's test shows the delete sent. A new default sink moved both streams within 9 to 12 ms of
-  the call to `pactl` (10 to 134 ms), each hearing `Suspended`, then `Moved`, in every run, whatever
-  else was open; a record stream on a third sink's monitor heard nothing and stayed. In scratch
-  tests that were not kept: a playback stream's first request was 736 frames (15.3 ms), then 256
-  frames about every 5.3 ms; a fill held for 300 ms brought `Underflow`, then `Started`; and 200
-  record buffers of 10 ms came 5.3 or 10.7 ms apart, never two at once. PulseAudio 17.0, from the
-  same packages and with the same null sinks, passed the other four tests as they were before they
-  followed the phase, but on it the echo reference heard nothing of the new default sink and then
-  recorded silence, while the speakers' stream moved. Ubuntu 24.04's `pipewire-pulse` 1.0.5 and
-  WirePlumber 0.4.17, run on the same machine and null sinks, passed all five in 4 runs, each stream
-  hearing `Moved` with no `Suspended` before it.
+  monitor as the default source, no real-time scheduling, and no real device. The five session tests
+  passed there: 28 runs of each while they checked the tone's level alone, then 18 more since they
+  follow its phase, each time 8 of them with the servers and the tests held to two CPUs beside two
+  busy loops. `AUTH` with the cookie of zeros was let in: 1.6.2's `do_command_auth` reads the
+  cookie's length alone. The handshake took 1.7 ms (3.8 to 70 ms on the busy CPUs) at version 35.
+  The tone's first sound reached the default sink's monitor 9.9 to 10.7 ms after the first fill (6.3
+  to 16.2 ms) and the default source, at 16 kHz mono, after 6.1 to 15.8 ms (9.6 to 20.2 ms), then
+  stood at its level, 0.2500 and 0.1250 on the two channels and their mean, 0.1875, in mono. A
+  record stream's drop returned in 0.5 to 0.9 ms (0.6 to 1.6 ms), and the stream was gone. That does
+  not show the server took the delete: the end of the connection has it drop the stream as well, by
+  the time `pactl` asks, and the drop returns as soon on a refusal; the fake server's test shows the
+  delete sent. A new default sink moved both streams within 9 to 12 ms of the call to `pactl` (10 to
+  134 ms), each hearing `Suspended`, then `Moved`, in every run, whatever else was open; a record
+  stream on a third sink's monitor heard nothing and stayed. In scratch tests that were not kept: a
+  playback stream's first request was 736 frames (15.3 ms), then 256 frames about every 5.3 ms; a
+  fill held for 300 ms brought `Underflow`, then `Started`; and 200 record buffers of 10 ms came 5.3
+  or 10.7 ms apart, never two at once. PulseAudio 17.0, from the same packages and with the same
+  null sinks, passed the other four tests as they were before they followed the phase, but on it the
+  echo reference heard nothing of the new default sink and then recorded silence, while the
+  speakers' stream moved. Ubuntu 24.04's `pipewire-pulse` 1.0.5 and WirePlumber 0.4.17, run on the
+  same machine and null sinks, passed all five in 4 runs, each stream hearing `Moved` with no
+  `Suspended` before it. All of that is local. On the desktop lane (`ubuntu-26.04`, the same package
+  versions) the five passed in run 51037374055 at 1708c39d on 2026-12-22: the cookie of zeros was
+  let in, the handshake's whole test taking 12 ms; both tones stood at their level for half a second
+  with no gap, in tests of 0.7 s; the quickest of five drops returned within its 50 ms; and both
+  streams heard `Moved` and went on with the new sink, in a test of 1.7 s. The run's latencies are
+  in its step summary, which neither its log nor GitHub's API gives, so they are still to copy here.
 
 Not yet verified:
 
@@ -5998,15 +6003,14 @@ Not yet verified:
   reverts (`wp10/rtkit-fifo-revert`).
 - `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
   answers the handshake, lists, events and setters the proposal uses at
-  `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
-  gives real devices, that its source outputs include native PipeWire clients' capture, and
-  whether it gives a stream that declares no `media.role` one.
-  The desktop lane runs it since `wp10/lane-pulse-server` (#689), whose run's summary gives
-  its version (1.6.2), socket and default sink and source (the feed's monitor). On
-  the same versions on WP10's machine, with null sinks, it answers the handshake without checking
-  the cookie, the server's information, a sink by name and both streams
-  (`wp10/audio-session-tests`, Measured; the lane's run of those tests is still to come); the
-  lists, the events and the setters wait for the client's own commands for them.
+  `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it gives
+  real devices, that its source outputs include native PipeWire clients' capture, and whether it
+  gives a stream that declares no `media.role` one. The desktop lane runs it since
+  `wp10/lane-pulse-server` (#689), whose run's summary gives its version (1.6.2), socket and default
+  sink and source (the feed's monitor). In the lane's run 51037374055, on null sinks, it answers the
+  handshake without checking the cookie, the server's information, a sink by name and both streams
+  (`wp10/audio-session-tests`, Measured); the lists, the events and the setters wait for the
+  client's own commands for them.
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
   PulseAudio's ALSA source and `pipewire-pulse`'s give its 10 ms buffers every 10 ms rather than
   a source's buffer at a time, which WSLg's monitor source, pacing itself, cannot show.
