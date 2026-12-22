@@ -1194,7 +1194,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   include). On the private bus with a runtime folder of the test's own
   (`eileen-shell-linux::it::run_stop::eileen_run_with_the_linux_shell_stops_at_sigint_and_leaves_nothing`),
   and in the desktop lane's logind session with no `XDG_RUNTIME_DIR`, so that the sockets are in
-  `/run/user/<uid>`
+  `/run/user/<euid>`
   (`eileen-shell-linux::session::linux_session::run::eileen_run_serves_from_run_user_with_the_linux_shell_and_stops_at_sigint`):
   the run serves both dispatcher pipes (each closes a connection that sends no hello, once the
   run listens for SIGINT), the shell's thread connects to the session bus, and at
@@ -2686,9 +2686,10 @@ below).
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
-    session, `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
+    session,
+    `eileen-supervisor::tests::ipc::linux::bind_and_connect_find_the_folder_through_xdg_runtime_dir`;
     since `wp10/session-runtime-dir-fallback` the desktop lane checks it in its logind session,
-    where a client with no variable reaches a server in `/run/user/<uid>` and misses one in the
+    where a client with no variable reaches a server in `/run/user/<euid>` and misses one in the
     lane's own folder, `eileen-shell-linux::session::linux_session::runtime_dir`, two tests),
     `wp10/shell-mute-inputs` (the tray's mute item and the mute hotkey as mute-only inputs,
     `eileen-shell-linux::it::shell_inputs`, three tests), `wp10/shell-component-mute` (the
@@ -2701,7 +2702,7 @@ below).
     once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
     tests) and `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
-    lane's logind session, from `/run/user/<uid>`, `eileen-shell-linux::it::run_stop` and
+    lane's logind session, from `/run/user/<euid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
     the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
     which makes the slice pass.
@@ -5565,7 +5566,7 @@ Measured so far, each where it is recorded:
   under each `env -i` set and 9 under the shell's, of which one may be the `PWD` that dash adds
   where it was missing; names not logged), not a default set: a worker, whose environment
   keeps `XDG_RUNTIME_DIR`, passes it to its shim, which then needs no fallback to
-  `/run/user/<uid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
+  `/run/user/<euid>` (`wp10/ipc-runtime-dir-fallback`) wherever the core has the variable, while
   a brain under #512's list gives its shim none (point 21). The hooks' connections come from
   the CLI's own process, measured since by `wp10/measure-cli-bash-session` (below), which also
   saw the MCP server in the CLI's session with a worker's argv (without `--effort` and
