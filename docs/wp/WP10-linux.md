@@ -1342,8 +1342,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   Linux form, and LINUX.md section 5's table keeps logs and incidents in the one data folder for
   v0.1, with the machine-wide files at the build guard's root
   (`eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`; Findings
-  for other packages, point 40). It advances BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps
-  `eileen.db`, logs, learning and `run/` in the folder that WP10's `default_data_dir` names.
+  for other packages, point 40). The folders a run with a stub must avoid (`data_dirs`, #729)
+  follow the same rule, and WP2's test of them sets `XDG_DATA_HOME` off Windows
+  (`eileen-cli::it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`). It advances
+  BUILD.md 6.12 acceptance 3: a Linux `eileen run` keeps `eileen.db`, logs, learning and `run/` in
+  the folder that WP10's `default_data_dir` names.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
