@@ -1199,9 +1199,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   run listens for SIGINT), the shell's thread connects to the session bus, and at
   SIGINT the run exits 0 within the driver's 5 s for its components and the runtime's 2 s for
   its blocking tasks, plus 5 s, with both sockets and their lock files gone and its log in the
-  data folder. The test sends SIGINT only once the helper's `SigCgt` holds it: the run's
-  `ctrl_c` listens from the first poll of its stop, and a SIGINT before that ends the process at
-  once. Each failed when its part broke: with the shell left out of the wiring no connection of
+  data folder. The test sends SIGINT only once the helper's `SigCgt` holds it, since a
+  SIGINT before the run listens ends the process at once: the run listened from the first poll of
+  its stop, and since #679 it listens from before its wiring. Each failed when its part broke: with the shell left out of the wiring no connection of
   the helper's came on the bus, the session case too (run in a user namespace with a
   `/run/user/0` of its own, as for `wp10/session-runtime-dir-fallback`); with `ctrl_c` taking
   the signal and then pending the run did not end in 12 s; with `ctrl_c` pending without
@@ -1212,8 +1212,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   crate cannot depend on `eileen-cli`, so it can drift from #457: real-binary evidence, a
   `linux_session` test that starts `CARGO_BIN_EXE_eileen` in the same session (the lane builds
   every test target, and the profile's filter takes `linux_session::` tests in any crate), is an
-  amendment of `eileen-cli`, best folded into `wp10/run-stops-on-sigterm` once #457 merges. No
-  SIGTERM case here: that branch tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
+  amendment of `eileen-cli`, which neither #457 nor #679 makes; `wp10/s1-conversation-session`
+  (below) starts the real `eileen` from this crate. No SIGTERM case here: #679
+  (`wp10/run-stops-on-sigterm`) tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
   dependency: `eileen-runtime`, `eileen-core` and `eileen-supervisor`, already Linux
   dev-dependencies, now serve these tests too, and rustix's `process` feature gives
   `kill_process` and `getppid`. The desktop lane's `pull_request` paths name only
@@ -1727,6 +1728,32 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   a Linux HUD runs; and BUILD.md section 3.3.3's words on UTC and the product line of
   `eileen --help` left as they are. Merged under the owner's word of 2026-12-20 that an amendment
   may merge once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/run-stops-on-sigterm`, #679 (amendment of WP2's `eileen-runtime` and `eileen-cli`, with
+  one name in WP0's `eileen-trace`): on Unix `eileen run` stops at SIGTERM and SIGHUP as at Ctrl+C
+  (SIGINT), so a log out, `systemctl --user stop` or a closed terminal gives the components,
+  the one that ends the speech process since #701 among them, the driver's stop within
+  `Limits::stop_within` and the trace guard writes the last lines, where each ended the
+  process by the signal's default action before. The run listens from before its wiring, so a
+  signal that comes while it starts stops it once it runs, and it logs each signal it hears as
+  `signal.received` with the signal's name; Windows keeps Ctrl+C alone and logs it the same way.
+  Once the run is stopping only a second Ctrl+C drops it: the SIGTERM and SIGHUP of one stop's
+  burst (systemd's SIGHUP after SIGTERM, a closing terminal's two SIGHUPs) are logged and
+  otherwise ignored. On Linux a stop signal the process started with ignored, as `nohup` leaves
+  SIGHUP, stays ignored (`/proc/self/status`'s `SigIgn`). Tests:
+  `eileen-runtime cli::run::tests::sigterm_and_sighup_stop_the_run_as_ctrl_c_does` and
+  `a_signal_the_process_started_with_ignored_is_read_from_its_mask`, and, on Linux,
+  `eileen-cli::it process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`, which sends a
+  running `eileen run` SIGTERM and sees exit 0 and the signal's line in its log, and
+  `process::eileen_run_under_nohup_leaves_sighup_ignored`.
+  The core's log files keep an event's fields and level but not its name (`eileen-trace`'s
+  `file.rs`), so that test matches the line by its field. It advances BUILD.md 6.12
+  acceptance 3 only in that an S1-L session a log out ends goes through the driver's stop;
+  nothing is checked on Ubuntu 26.04. The choices are WP10's: SIGTERM and SIGHUP beside Ctrl+C,
+  with SIGQUIT left at its default and an inherited ignore kept; a second Ctrl+C alone to drop a
+  stopping run; listening from before the wiring; the log line on every OS; and `rustix`'s `kill`
+  in the tests. Merged under the owner's word of 2026-12-20 that an amendment may merge once its
+  checks pass; not an owner decision, and open to the owner's word. Whether Windows needs the same
+  is WP2's call.
 - `wp10/private-bus-supervised` (fix of the test support, on #113): the private bus starts its
   `dbus-daemon` through `eileen_supervisor::spawn`, a dependency of `eileen-dbus-linux`'s
   `private-bus` feature alone, so no crate's product build gains one. A named thread with a tokio
@@ -2050,8 +2077,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   component's failure ends it (`crates/eileen-runtime/src/cli/run.rs`,
   `eileen-runtime::cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`).
   On Linux `tokio::signal::ctrl_c` hears `SIGINT` alone, so the `SIGTERM` a service manager
-  stops a process with ends the run with no stop of its components, which WP10's amendment
-  `wp10/run-stops-on-sigterm` takes up; off Windows the data folder fell back to
+  stops a process with ended the run with no stop of its components, until WP10's amendment
+  #679 (above) had it stop at `SIGTERM` and `SIGHUP` too; off Windows the data folder fell back to
   `XDG_STATE_HOME`'s `eileen` (`cli/incident.rs`, `data_dir`) until #649 gave it
   LINUX.md's form. The wiring calls Windows' zone reader, and since #756 macOS's
   (`crates/eileen-cli/src/wiring.rs`), and gave Linux UTC, under a doc line that said
@@ -3158,9 +3185,12 @@ below).
     `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`),
     #512 (merged: a brain on Linux starts with `HOME` and its shim with the core's runtime folder,
     `eileen-harness::session::tests::brain_env`, four tests; its owner-run check against a
-    signed-in CLI has not been run) and #516 (merged: the two rules of a path's form in Linux's
+    signed-in CLI has not been run), #516 (merged: the two rules of a path's form in Linux's
     form, which WP2's classifier needs before it can place a path of the Claude job,
-    `eileen-platform::it::paths`), none of which makes the slice pass.
+    `eileen-platform::it::paths`) and #679 (merged: a log out, `systemctl --user stop` or a closed
+    terminal stops `eileen run` as Ctrl+C does,
+    `eileen-cli::it::process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`), none of
+    which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
