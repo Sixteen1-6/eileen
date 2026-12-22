@@ -149,25 +149,25 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   takes their errors and losses, their prebuffer and a server that is not there; unit tests for the capture
-//!   framing (`capture::tests`, a buffer that ends inside a device frame among them, and the
-//!   callback inside `allocation_counter::measure`), the DSP, the ring's rules and the memory
-//!   transport (paused tokio time), loom for the ring's shared atomics (`RUSTFLAGS="--cfg loom"`,
-//!   with `--lib ring::concurrency`; no CI lane runs it yet, section 4.6 plans one; without the
-//!   flag the same models run once on a real thread), the test sources and sinks under paused
-//!   tokio time (`wav::tests`, `room::tests`: a WAV round trip, the pacing, the read and capture limits, the
-//!   room's delay and attenuation on an impulse, its loopback, and a room stopped and started
-//!   again), playback over a `CaptureSink` under paused tokio time (`playback::tests`: each
-//!   command, compared bit for bit with the interpolator over the whole clause), echo cancellation
-//!   and the energy fallback over a 16 kHz `RoomMixer` with synthetic voices, music and a speech
-//!   video, made bit for bit the same on every platform, with the loopback two chunks behind her
-//!   stream (`aec::tests`: an ERLE floor against the loopback and against own PCM, after a handover
-//!   once AEC3 has learned her PCM's delay afresh, and after a NaN, a near-end command's energy
-//!   kept alone, over Eileen and over each bed, the reference switch to the chunk, the learning
-//!   time, the flags, and no false onset in ten minutes of each bed, counted from a fresh
-//!   canceller, in four runs of 153 s that each stay under the test profiles' time limit), the
-//!   window assembly and the detector's rules (`energy::tests`), and device tests on the owner's PC
-//!   under `desktop.lock`.
+//!   takes their errors and losses, their prebuffer and a server that is not there; unit tests for
+//!   the capture framing (`capture::tests`, a buffer that ends inside a device frame among them,
+//!   and the callback inside `allocation_counter::measure`), the DSP, the ring's rules and the
+//!   memory transport (paused tokio time), loom for the ring's shared atomics
+//!   (`RUSTFLAGS="--cfg loom"`, with `--lib ring::concurrency`; no CI lane runs it yet, section 4.6
+//!   plans one; without the flag the same models run once on a real thread), the test sources and
+//!   sinks under paused tokio time (`wav::tests`, `room::tests`: a WAV round trip, the pacing, the
+//!   read and capture limits, the room's delay and attenuation on an impulse, its loopback, and a
+//!   room stopped and started again), playback over a `CaptureSink` under paused tokio time
+//!   (`playback::tests`: each command, compared bit for bit with the interpolator over the whole
+//!   clause), echo cancellation and the energy fallback over a 16 kHz `RoomMixer` with synthetic
+//!   voices, music and a speech video, made bit for bit the same on every platform, with the
+//!   loopback two chunks behind her stream (`aec::tests`: an ERLE floor against the loopback and
+//!   against own PCM, after a handover once AEC3 has learned her PCM's delay afresh, and after a
+//!   NaN, a near-end command's energy kept alone, over Eileen and over each bed, the reference
+//!   switch to the chunk, the learning time, the flags, and no false onset in ten minutes of each
+//!   bed, counted from a fresh canceller, in four runs of 153 s that each stay under the test
+//!   profiles' time limit), the window assembly and the detector's rules (`energy::tests`), and
+//!   device tests on the owner's PC under `desktop.lock`.
 //! - A bug here starts as Eileen hearing herself, or a word lost at a buffer boundary.
 //!
 //! # Traps
