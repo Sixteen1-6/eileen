@@ -19,7 +19,9 @@
 //! What it cannot find: a process whose parent has exited, since that one is no longer below the
 //! child (a double fork, or what a finished command left in the background); one this user may
 //! not signal, which is skipped with all it started; and any on a kernel without
-//! `CONFIG_PROC_CHILDREN`, which keeps no lists. Those are for the cgroup scope.
+//! `CONFIG_PROC_CHILDREN`, which keeps no lists. And should Eileen itself be killed in the middle
+//! of a walk, what it had stopped below the child stays stopped, since the parent-death signal
+//! ends the child alone. Those are for the cgroup scope.
 
 use std::fs::File;
 use std::io::Read as _;
@@ -58,27 +60,29 @@ const FILE_MOST: u64 = 64 * 1024;
 
 /// Kills `leader`, which must be unreaped and which `pidfd` holds, and every process below it,
 /// waiting at most `within` for them to stop. Answers whether it saw all of them stopped, so
-/// that none can run on, and logs `deadline.passed` when it did not; the kill goes ahead then.
+/// that none can run on, and logs `deadline.passed` when it did not, too little time or more than
+/// [`MOST`] of them; the kill goes ahead then.
 pub(crate) fn kill(leader: u32, pidfd: BorrowedFd<'_>, within: Duration) -> bool {
     let Ok(pidfd) = pidfd.try_clone_to_owned() else { return false };
     let mut tree = Tree::default();
     tree.stop(leader, pidfd);
-    tree.end(within)
+    tree.end(within, LAST_LOOKS)
 }
 
 /// The moments that bound a walk, on the system's monotonic clock in nanoseconds.
 pub(crate) struct Bound {
     /// The end of the wait for processes to stop.
     wait: u64,
-    /// The end of the walk.
+    /// The end of the looks, and so of the walk.
     walk: u64,
 }
 
 impl Bound {
-    pub(crate) fn new(within: Duration) -> Self {
+    /// A wait that ends `within` from now, and looks that end `looks` after it.
+    pub(crate) fn new(within: Duration, looks: Duration) -> Self {
         let nanos = |time: Duration| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX);
         let wait = now().saturating_add(nanos(within));
-        Self { wait, walk: wait.saturating_add(nanos(LAST_LOOKS)) }
+        Self { wait, walk: wait.saturating_add(nanos(looks)) }
     }
 
     fn passed(&self) -> bool {
@@ -124,9 +128,10 @@ impl Drop for Tree {
 }
 
 impl Tree {
-    /// Stops everything below the processes it holds, then kills them all ([`kill`]).
-    pub(crate) fn end(mut self, within: Duration) -> bool {
-        let whole = self.stop_all(&Bound::new(within));
+    /// Stops everything below the processes it holds, then kills them all ([`kill`]), with
+    /// `looks` for the looks past the wait.
+    pub(crate) fn end(mut self, within: Duration, looks: Duration) -> bool {
+        let whole = self.stop_all(&Bound::new(within, looks));
         drop(self);
         if !whole {
             let deadline_ms = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);

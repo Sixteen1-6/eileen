@@ -1481,10 +1481,10 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   below it with `SIGSTOP` through a pidfd, from the top down, reads a process's children only once
   all its threads have stopped, takes a number from that list only when its `stat`, read once its
   pidfd is open, names the process above it, and kills them all, the last found first, once a look
-  at stopped processes finds no more. It waits in `poll`, from 0.1 ms to 1 ms at a time and 50 ms in all, on the
-  thread that kills; when a process has not stopped by then it looks below that one as it stands,
-  logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes count as
-  stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
+  at stopped processes finds no more. It waits in `poll`, from 0.1 ms to 1 ms at a time and 50 ms
+  in all, on the thread that kills; when a process has not stopped by then it looks below that one
+  as it stands, logs `deadline.passed` (`child.tree`), and the kill goes ahead. Exited processes
+  count as stopped, and at most 256 are stopped. The parser of `/proc/<pid>/stat` gains the state and the
   parent, with `linux_proc_stat`'s invariants, and rustix's `event` feature joins the crate's
   Linux dependencies. Its eight tests start their processes with a plain spawn, as
   `peer-own-session` is started, never through `spawn`, whose parent-death signal would hide a
@@ -2861,8 +2861,9 @@ below).
     answer on jobs by proven parents (Decisions to record), since the CLI starts each command in
     a session of its own (point 44; a cancel ends the one that runs since
     `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet; the hooks themselves
-    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the shortcuts against GNOME 50 (LINUX.md section 6's
-    attended steps), and slice S1 itself, which has not passed on any OS (WP2's acceptance 1);
+    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the
+    shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice S1 itself, which
+    has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
@@ -3956,8 +3957,9 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
     acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
     session and not a cgroup, which the proposed record "On Linux, a caller's job is the one its
-    proven parents reach" answers (Decisions to record); and that section 2.12's Linux bullet under "Where the checks run"
-    (`docs/BUILD.md:1108`) says a worker's commands are outside its job until then. Asked of WP3: a
+    proven parents reach" answers (Decisions to record); and that section 2.12's Linux bullet
+    under "Where the checks run" (`docs/BUILD.md:1108`) says a worker's commands are outside its
+    job until then. Asked of WP3: a
     session's stop that asks the
     CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
     command ends with a CLI that would exit by itself (the harness waits for its exit once its

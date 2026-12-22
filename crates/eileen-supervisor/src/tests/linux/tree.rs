@@ -226,9 +226,12 @@ fn a_passed_bound_leaves_nothing_stopped() {
     let dir = TempDir::new("kill-cut");
     let block = hold_block(&dir.0);
     current_thread().block_on(async {
-        // A wait that has passed before the first look: what the looks find then is ended.
+        // A wait that has passed before the first look: what the looks find then is ended. They
+        // get the longest the test waits, so a slow machine does not cut them short.
         let mut cut = Deep::start(&dir).await;
-        let _whole = tree::kill(cut.leader, cut.pidfd.as_fd(), Duration::ZERO);
+        let mut tree = Tree::default();
+        tree.stop(cut.leader, cut.pidfd);
+        let _whole = tree.end(Duration::ZERO, KILL_LANDS);
         timeout(KILL_LANDS, cut.child.wait()).await.expect("the child is killed").unwrap();
         assert!(cut.below[0].1.ends().await, "and the grandchild");
         assert!(cut.below[1].1.ends().await, "and its child");
@@ -237,7 +240,7 @@ fn a_passed_bound_leaves_nothing_stopped() {
         let mut cut = Deep::start(&dir).await;
         let mut tree = Tree::default();
         tree.stop(cut.leader, cut.pidfd);
-        let bound = Bound::new(KILL_LANDS);
+        let bound = Bound::new(KILL_LANDS, KILL_LANDS);
         let stops = async {
             while !tree.settle(&bound) {
                 tokio::task::yield_now().await;
@@ -264,7 +267,8 @@ fn what_runs_below_a_process_that_does_not_stop_is_ended() {
             let Deep { child, leader, pidfd, below, .. } = Deep::start(&dir).await;
             let mut tree = Tree::default();
             tree.hold(leader, pidfd);
-            assert!(!tree.end(Duration::from_millis(100)), "it says that the child never stopped");
+            let whole = tree.end(Duration::from_millis(100), KILL_LANDS);
+            assert!(!whole, "it says that the child never stopped");
             assert!(below[0].1.ends().await, "the grandchild is killed all the same");
             assert!(below[1].1.ends().await, "as is its child");
             drop(child);
