@@ -1,6 +1,8 @@
 //! The folders npm links `claude` into on Unix, in the layout `npm_global` makes. Under nvm
 //! 0.40.3 npm's prefix is the node version's own folder.
 
+#![cfg(unix)]
+
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};

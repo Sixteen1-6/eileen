@@ -167,5 +167,5 @@ const fn only_the_users(owner: u32, group: u32, mode: u32, user: Option<u32>) ->
     ours && (sticky || (group_fits && mode & OTHERS_WRITE == 0))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
