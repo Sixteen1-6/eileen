@@ -1,10 +1,12 @@
 //! [`DefaultsWatch`]: the audio server's default sink and source, and when another takes either's
 //! place, on a connection and a named thread of its own, as a stream has.
 //!
-//! A stream opened on a device by name does not follow the default. The echo reference is one: it
-//! records the default sink's monitor, and when a headset takes the speakers' place `PulseAudio`
-//! moves the playback stream alone, so the reference goes on with the old sink's silence and
-//! hears nothing of it. Only a client that asks for the server's events is told.
+//! On `PulseAudio`, a stream opened on a device by name does not follow the default. The echo
+//! reference is one: it records the default sink's monitor, and when a headset takes the speakers'
+//! place the server moves the playback stream alone, so the reference goes on with the old sink's
+//! silence and hears nothing of it. Only a client that asks for the server's events is told. On
+//! `pipewire-pulse` with `WirePlumber`, Ubuntu's own server, the reference follows the new default
+//! and hears [`Trouble::Moved`](crate::Trouble::Moved) for the same change (measured in #793).
 //!
 //! [`DefaultsWatch::open`] starts the thread, `eileen-defaults`, and shakes hands as
 //! [`AudioServer`](crate::AudioServer) does. It sends `SUBSCRIBE` for the server's own facility

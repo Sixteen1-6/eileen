@@ -21,17 +21,19 @@
 //! # Invariants
 //!
 //! - Linux only (`cfg(target_os = "linux")`); no unsafe code (`forbid`).
-//! - Every wait has the caller's deadline, the socket's connect included: the caller waits on a
+//! - Every caller's wait has its deadline, the socket's connect included: the caller waits on a
 //!   channel of one place with its budget, and past it drops its half without joining the thread,
 //!   which ends at its next await or when the connect's path lookup returns.
-//! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped.
+//! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped, but
+//!   for the server's change, on which a defaults watch waiting for an answer asks once more.
 //!   16 requests may wait for the thread and 16 for replies; one past either is busy at once.
 //! - A stream starts corked, moves audio through buffers allocated at its open, and its drop sends
 //!   its delete and waits at most 50 ms for the reply. A record stream takes its own channel's
 //!   audio alone; a playback stream fills nothing before it plays, then each request in whole
 //!   sample frames, a part of one carried to the next.
-//! - A defaults watch keeps the newest pair of names alone, whatever its reader does, tells it only
-//!   of a name that changed, and ends when an answer it asks for takes 5 s.
+//! - A defaults watch keeps the newest pair of names alone, whatever its reader does, and tells it
+//!   only of a name that changed. Its thread waits for the server's events with no deadline, and,
+//!   once open, at most 5 s for each answer, past which the watch ends.
 //! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
 //!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
 //!   [`tagstruct::MAX_PROPERTY`], each length checked against the bytes left first. The fuzz
