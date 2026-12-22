@@ -1328,6 +1328,12 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   Linux's checks answer `Unsupported`, with text for the owner and WP0), 42 (the run-wide lists'
   Linux layout, for WP2) and 43 (no test reaches the dispatcher through the harness, for WP3
   and WP2).
+  LINUX.md section 5 says the runtime takes a probe since #641, which `eileen-cli` gives Linux
+  as `NoProbe`, and plans the `Credential`, `BrowserProfile` and `Toolchain` lists by #648's
+  rules: a moved folder counted in both places, `KUBECONFIG` split at `:`, the Flatpak browsers
+  by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
+  `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
+  acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
 - `wp10/fuzz-mime-desktop-target` (feature): the fuzz targets `linux_mime_database` and
   `linux_desktop_target`, WP10's tenth and eleventh, in `eileen-shell-linux`, over the path
   probe's readings of files that packages, apps and the user write. The first splits its input
@@ -1340,12 +1346,15 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `_xdg_mime_unalias_mime_type` does, so it is idempotent only where no line makes a canonical
   type an alias. The second reads an entry as `shortcut_target` and `handler` do, and holds that
   a target holds no NUL and is no longer than the entry: a `Link`'s `URL` as stored, a `file:`
-  URL's path as plain percent-decoding gives it, with no query, fragment or escaped `/` or NUL,
-  or an `Application`'s first `Exec` argument as the launcher's reader splits it; that an entry
-  with its group, its `Type` or the key its type reads written twice names none; that
-  `handler`'s application names the same program; and that every failure is a refusal. Their
-  12 and 39 seeds come from this machine's shared-mime-info 2.4 and desktop entries and the unit
-  tests' cases (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_corpus_replays`,
+  URL's path as plain percent-decoding gives it, of no host but `localhost` and with no query,
+  fragment or escaped `/` or NUL, or an `Application`'s first `Exec` argument as the launcher's
+  reader splits it, never relative with a `/`, and none from a value that starts with a space
+  GLib keeps; that an entry with its group, its `Type` or the key its type reads written twice
+  names none, and gives `handler` no application with its group, `Type`, `Exec`, `TryExec` or
+  `Hidden` written twice; that `handler`'s application names the same program and no relative
+  `TryExec`; and that every failure is a refusal. Their 12 and 42 seeds come from this
+  machine's shared-mime-info 2.4 and desktop entries and the unit tests' cases
+  (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_corpus_replays`,
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_corpus_replays`), and they run
   under the property tests the other entries have
   (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_any_bytes`,
@@ -1354,12 +1363,6 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). It
   advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them,
   and BUILD.md 4.7's table lists them once #205 carries their rows.
-  LINUX.md section 5 says the runtime takes a probe since #641, which `eileen-cli` gives Linux
-  as `NoProbe`, and plans the `Credential`, `BrowserProfile` and `Toolchain` lists by #648's
-  rules: a moved folder counted in both places, `KUBECONFIG` split at `:`, the Flatpak browsers
-  by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
-  `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
-  acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2004,11 +2007,11 @@ Planned, not yet opened:
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
     the trait's two rules of form pass no Linux path (Findings for other packages), and #449
     `shortcut_target`, with the desktop-entry parser moved into `eileen-dbus-linux`, and
-    `wp10/path-probe-handler` (#460, above) `handler`, whose readers of shared-mime-info's
-    database and of the `mimeapps.list` files have property tests and no fuzz target until
-    BUILD.md 4.7's table is amended (Findings for other packages). Until a probe is wired a path
-    that needs one is `Unknown` on Linux (D86), and the runtime's `place` reads Windows' grammar
-    (#443, above);
+    `wp10/path-probe-handler` (#460, above) `handler`, whose reader of shared-mime-info's
+    database has `linux_mime_database` (`wp10/fuzz-mime-desktop-target`), and whose reader of
+    `mimeapps.list` has property tests and no fuzz target yet (Findings for other packages).
+    Until a probe is wired a path that needs one is `Unknown` on Linux (D86), and the runtime's
+    `place` reads Windows' grammar (#443, above);
   - `LocalTime` from `/etc/localtime`: #202 (above) is the reader, whose shape Windows' reader
     took in #584 (`wp2/shell-local-time`, item 6, above), which wires neither. The call into
     `CoreConfig.local_time` comes with the composition root's, which WP2's record puts in
@@ -2264,8 +2267,8 @@ the user's later changes, on 2026-12-13. Still open:
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
   but for the cargo-fuzz install; the last three have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists the five newer ones once their amendment, #205,
-  merges, and the last three once #205 carries their rows too.
+  there. BUILD.md section 4.7's table lists the six newer ones, `recent_xbel` among them, once
+  their amendment, #205, merges, and the last two once #205 carries their rows too.
   All eleven entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
   `wp10/recent-xbel-fuzz` and `wp10/fuzz-mime-desktop-target`). Those tests do not run the fuzz
   targets.
@@ -2803,8 +2806,8 @@ below).
     table and this item name only the first three. The local run of 2026-12-18 above is not
     this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
     says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
-  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the five
-    newer targets, and should add `recent_xbel`, `linux_mime_database` and
+  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the six
+    newer targets, `recent_xbel` among them, and should add `linux_mime_database` and
     `linux_desktop_target` too. Nothing open builds or runs them.
 
 ## Findings for other packages
