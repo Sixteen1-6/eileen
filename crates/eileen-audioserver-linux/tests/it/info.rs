@@ -219,6 +219,28 @@ fn an_error_reply_answers_not_found() {
 }
 
 #[test]
+fn a_server_error_the_codes_do_not_narrow_leaves_the_connection_open() {
+    let server = FakeServer::start(|client| {
+        shake_hands(client);
+        let (_, tag, _) = client.read();
+        // PA_ERR_INTERNAL, which the client answers as `Io`, as it does a connection that ended.
+        client.error(tag, 10);
+        let (_, tag, _) = client.read();
+        client.reply(tag, &server_info(Some("RDPSink"), None));
+        client.hung_up()
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    let detail = "the server's error 10".to_owned();
+    let internal = AudioServerError::Io { what: SERVER_INFO, detail };
+    assert_eq!(audio.server_info(DEADLINE), Err(internal), "the server's error");
+    assert!(!audio.is_closed(), "on a connection that lives on");
+    let info = audio.server_info(DEADLINE).unwrap();
+    assert_eq!(info.default_sink.as_deref(), Some("RDPSink"), "and answers the next request");
+    drop(audio);
+    assert!(server.finish(), "then closes when dropped");
+}
+
+#[test]
 fn a_name_with_a_nul_is_refused_before_anything_is_sent() {
     let server = FakeServer::start(|client| {
         shake_hands(client);
@@ -278,6 +300,7 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
     let expected = SinkInfo {
         index: 4,
         name: "RDPSink".to_owned(),
+        description: Some("a description".to_owned()),
         monitor_source_name: Some("RDPSink.monitor".to_owned()),
         sample_spec: STEREO,
         channel_map: vec![1, 2],
@@ -288,6 +311,7 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
     let expected = SourceInfo {
         index: 5,
         name: "RDPSink.monitor".to_owned(),
+        description: Some("a description".to_owned()),
         monitor_of_sink: Some(4),
         sample_spec: STEREO,
     };
@@ -305,6 +329,29 @@ fn the_default_sinks_monitor_and_its_source_are_read_by_name() {
         ],
         "each by name"
     );
+}
+
+#[test]
+fn a_device_with_a_null_or_empty_description_has_none() {
+    let server = FakeServer::start(|client| {
+        shake_hands(client);
+        let (_, sink, _) = client.read();
+        let mut reply = device(4, "RDPSink", (5, Some("RDPSink.monitor")));
+        reply[2] = text("");
+        client.reply(sink, &reply);
+        let (_, source, _) = client.read();
+        let mut reply = device(6, "RDPSource", (NO_INDEX, None));
+        reply[2] = Value::String(None);
+        client.reply(source, &reply);
+    });
+    let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    let sink = audio.sink_by_name("RDPSink", DEADLINE).unwrap();
+    assert_eq!(sink.description, None, "an empty description describes nothing");
+    let source = audio.source_by_name("RDPSource", DEADLINE).unwrap();
+    assert_eq!(source.description, None, "nor does the null string");
+    assert_eq!(source.name, "RDPSource", "and the fields after it read as before");
+    drop(audio);
+    server.finish();
 }
 
 #[test]
@@ -340,10 +387,12 @@ fn a_server_that_hangs_up_fails_waiting_and_later_requests_at_once() {
         let _request = client.read();
     });
     let audio = AudioServer::connect_to(server.socket(), DEADLINE).unwrap();
+    assert!(!audio.is_closed(), "open, before the server hangs up");
     let detail = "the connection to the audio server ended".to_owned();
     let ended = AudioServerError::Io { what: SERVER_INFO, detail };
     let started = now();
     assert_eq!(audio.server_info(DEADLINE), Err(ended.clone()), "the waiting request");
+    assert!(audio.is_closed(), "closed, by the time the request hears it has ended");
     assert_eq!(audio.server_info(DEADLINE), Err(ended), "and a later one");
     let waited = Duration::from_nanos(now() - started);
     assert!(waited < DEADLINE.budget() / 2, "at once, not at the deadline: {waited:?}");
