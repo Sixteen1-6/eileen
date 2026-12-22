@@ -1469,7 +1469,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   it by pidfd. The cgroup scope's Planned bullet and LINUX.md section 5's `Jobs` bullet point to
   it. It builds nothing, and advances BUILD.md 6.12 acceptance 3, one Claude job, only to a
   question the owner can answer.
-- `wp10/record-nits-w28` (docs): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
+- `wp10/record-nits-w28` (feature): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
   done and moved here, so that line again says only what its own pull request brought. The
   `recent_xbel` corpus gains the two seeds of the owner's unfinished branch
   `wp10/fuzz-recent-xbel` (b4d718a5, 2026-12-12, no pull request), which #715's target
