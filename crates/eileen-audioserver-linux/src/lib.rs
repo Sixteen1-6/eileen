@@ -60,9 +60,9 @@
 //! - A frame over the cap ends the connection: the stream would be out of step after it.
 //! - A playback stream's first request is its creation reply's `missing`, and no `REQUEST` comes
 //!   until those bytes are written: a client that waits for one never plays.
-//! - On `pipewire-pulse` a move is [`Trouble::Suspended`], then [`Trouble::Moved`], with no need to
-//!   open the stream again, and `WirePlumber` moves a record stream that names the default sink's
-//!   monitor with the default. Under `PulseAudio` that one stays and hears nothing.
+//! - A move is [`Trouble::Moved`], after a [`Trouble::Suspended`] on `pipewire-pulse` 1.6.2 (Ubuntu
+//!   26.04) but not on 1.0.5 (24.04): open nothing again. `WirePlumber` moves a record stream on the
+//!   default sink's monitor with the default; under `PulseAudio` it stays and hears nothing.
 //! - Each connection has its own thread: the requests' one, which a process keeps one of, and one
 //!   per stream, so a callback never waits behind a request, nor a request behind audio.
 //!
