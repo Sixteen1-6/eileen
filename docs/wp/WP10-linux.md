@@ -1334,6 +1334,30 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   by app ID in place of `~/.var/app/*`, and the toolchains' package folders in place of
   `~/.cargo`, `/usr` and `/opt`. It advances none of BUILD.md 6.12's acceptance items;
   acceptance 3's record gains `eileen run`'s servers and harness, tested in `logic-linux`.
+- `wp10/run-callers-table` (feature): the run's three servers on Linux, each called with its
+  right token by a real process from every place a caller can stand, as MACOS.md section 6's
+  table lists them. A helper, this test binary run again, makes the dispatcher's two pipes and
+  the hooks' loopback endpoint from `eileen-runtime`'s public parts as `eileen run`'s servers
+  make them (one `Jobs` and one `Sessions` behind all three, `OsPipe`, `OsCallers`, `NoOrigins`,
+  `NoProbe`), keeps a process in `ws(1)`'s and in `ws(2)`'s job for the whole test, and starts
+  its callers through `eileen_supervisor::spawn`. Each says what `ws(1)`'s shim's hello on the
+  sessions' pipe, the owner's hello on the owner's pipe and `ws(1)`'s `Stop` hook were answered
+  (`eileen-shell-linux::it::run_callers::each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do`):
+  in `ws(1)`'s job welcome, closed and 2xx; in `ws(2)`'s job with `ws(1)`'s tokens, and in a job
+  with no key, closed, closed and 403; and a child of the run in no registry, a process started
+  from `ws(1)`'s job through `spawn`, so in a session of its own as the claude CLI starts each
+  Bash command (point 44), and one outside the run, closed, welcome and 403. The middle two are
+  where Linux differs from MACOS.md section 6's table, which #734 asserts on macOS: there the
+  first is unknown, so refused by all three, and the second in its job by its parents; Linux jobs
+  by proven parents (`wp10/jobs-by-parents-proposal`) would flip both. It failed when its parts
+  broke: with every peer read as in every job (`ipc/linux/callers.rs`'s `facts`) every row read
+  welcome, closed and 2xx; with none in any job the three rows in a job read closed, welcome and
+  403; and with a job with no key counted as no job, that row's caller reached the owner's pipe.
+  No dependency is added: the hello and the HTTP are written by hand. Once #734 merges, its
+  `callers.rs`, widened to Linux by an amendment of `eileen-runtime`, replaces this copy. It
+  advances BUILD.md 6.12 acceptance 3, one Claude job: the caller checks behind a worker's shim
+  and hooks hold over the run's real servers on Linux, and point 44's gap is pinned as two rows
+  of a test.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2225,7 +2249,12 @@ the user's later changes, on 2026-12-13. Still open:
   (Findings for other packages, point 15); the sockets' folder from the runtime's data directory,
   an error of its own for an unsafe folder, and the clock a `Moment` counts on Linux, which wait
   for WP2's interface (points 2 to 4); the cost of `tcp_client_pid`'s walk, which L1 measures; and
-  the inotify watch on the folder that LINUX.md section 5 proposes.
+  the inotify watch on the folder that LINUX.md section 5 proposes. A caller's job is its
+  session, so the run's servers take a child of the run in no registry, and a process a job
+  started in a session of its own, as outside every job, where macOS refuses the first as unknown
+  and counts the second in its job: rows (c) and (d) of `wp10/run-callers-table`'s table
+  (`eileen-shell-linux::it::run_callers`), point 44's gap, which jobs by proven parents would
+  close.
 - The nine Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`, and
   `wp10/recent-xbel-fuzz`'s `recent_xbel`) have never been built or run in CI: no workflow runs
@@ -2698,12 +2727,16 @@ below).
     and one in `component`) and `wp10/shell-mute-through-core` (the hotkey's and the tray's
     mutes through `eileen-runtime`'s driver and the real core, which sends audio capture off
     once and whose snapshot draws the tray muted, `eileen-shell-linux::it::core_mute`, three
-    tests) and `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
+    tests), `wp10/session-run-start-stop` (`eileen run` with the shell and the servers as
     #457 composes them, started and stopped at SIGINT on the private bus and, in the desktop
     lane's logind session, from `/run/user/<uid>`, `eileen-shell-linux::it::run_stop` and
     `eileen-shell-linux::session::linux_session::run`, one test each, on the test's own copy of
-    the wiring until a `linux_session` test of `eileen-cli` starts the real binary), none of
-    which makes the slice pass.
+    the wiring until a `linux_session` test of `eileen-cli` starts the real binary) and
+    `wp10/run-callers-table` (the run's three servers called with their right tokens from six
+    places: a session's own job, another's, a job with no key, a child of the run in no
+    registry, a session of its own started from a job, and outside;
+    `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
+    differ from macOS's, point 44), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
