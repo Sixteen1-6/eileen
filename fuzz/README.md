@@ -21,14 +21,15 @@ it.
 
 Most targets start as stubs that accept every input: WP0 declared them so each owning package
 fills in its parser, its invariants and its corpus. `uia_text` and `desktop_state`
-(`eileen-contracts`) are real from the start, and so are the seven WP10 added with its `-linux`
-crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif` and `linux_uevent`
-(`eileen-shell-linux`) and `desktop_entry`, `thumbnail_text` and `recent_xbel`
-(`eileen-apps-linux`), and the two of the Linux caller checks, `linux_proc_stat` and
-`linux_sock_diag` (`eileen-supervisor`, Linux only). BUILD.md section 4.7's table does not list
-`linux_tzif`, `linux_uevent`, `thumbnail_text`, `recent_xbel`, `linux_proc_stat` or
-`linux_sock_diag` yet, nor WP4's `download_head` (`eileen-speech`), which is real from the start
-too: each waits for an amendment of the table.
+(`eileen-contracts`) are real from the start, and so are the ten WP10 added with its `-linux`
+crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif`, `linux_uevent`,
+`linux_mime_database`, `linux_mimeapps` and `linux_desktop_target` (`eileen-shell-linux`) and
+`desktop_entry`, `thumbnail_text` and `recent_xbel` (`eileen-apps-linux`), and the two of the
+Linux caller checks, `linux_proc_stat` and `linux_sock_diag` (`eileen-supervisor`, Linux only).
+BUILD.md section 4.7's table does not list `linux_tzif`, `linux_uevent`, `linux_mime_database`,
+`linux_mimeapps`, `linux_desktop_target`, `thumbnail_text`, `recent_xbel`, `linux_proc_stat` or
+`linux_sock_diag` yet: each waits for an amendment of the table. WP4's `download_head`
+(`eileen-speech`) is real from the start too.
 
 ## Running
 
