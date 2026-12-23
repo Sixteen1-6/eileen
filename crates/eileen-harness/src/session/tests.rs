@@ -511,47 +511,6 @@ fn the_registry_path_and_the_brain_path_replace_the_users() {
 }
 
 #[test]
-fn a_coding_session_gets_missing_toolchain_folders_first() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let mut host = host();
-    host.toolchain_dirs = vec!["/home/someone/.cargo/bin".to_owned(), "/usr/bin".to_owned()];
-    let coding = session_files(&coding_worker(), &config(), &host).unwrap();
-    assert_eq!(
-        coding.env.get("PATH"),
-        Some(format!("/home/someone/.cargo/bin{separator}/usr/bin").as_str()),
-        "the missing folder goes first and a present one is not repeated"
-    );
-    let other = session_files(&computer_use_worker(), &config(), &host).unwrap();
-    assert_eq!(other.env.get("PATH"), Some("/usr/bin"), "only coding sessions get them");
-}
-
-/// In front of the system's folders, a `git` one job planted in `~/.cargo/bin` would run in every
-/// later one.
-#[test]
-fn off_windows_a_coding_session_gets_missing_toolchain_folders_last() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let mut host = host();
-    host.names_ignore_case = false;
-    host.toolchain_dirs =
-        ["/home/someone/.cargo/bin", "/usr/bin", "/home/someone/.local/bin"].map(Into::into).into();
-    let path = |spec: &SessionSpec, path: Option<&str>| {
-        let mut host = host.clone();
-        host.vars.retain(|(name, _)| !name.eq_ignore_ascii_case("PATH"));
-        host.vars.extend(path.map(|path| ("PATH".to_owned(), path.to_owned())));
-        session_files(spec, &config(), &host).unwrap().env.get("PATH").map(str::to_owned)
-    };
-
-    let expected =
-        ["/usr/sbin", "/usr/bin", "/home/someone/.cargo/bin", "/home/someone/.local/bin"]
-            .join(&separator.to_string());
-    let own = format!("/usr/sbin{separator}/usr/bin");
-    assert_eq!(path(&coding_worker(), Some(&own)), Some(expected), "in order, one left out");
-    assert_eq!(path(&computer_use_worker(), Some(&own)), Some(own), "only coding sessions");
-    assert_eq!(path(&coding_worker(), None), None, "a shell's own default is not replaced");
-    assert_eq!(path(&coding_worker(), Some("")).as_deref(), Some(""), "nor for an empty PATH");
-}
-
-#[test]
 fn mcp_tool_timeout_follows_the_hook_hold() {
     assert_eq!(mcp_tool_timeout_ms(120), 150_000, "the default hold of 120 s");
     assert_eq!(mcp_tool_timeout_ms(0), 30_000, "no hold leaves the 30 s margin");
@@ -822,3 +781,4 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 mod brain_env;
 mod grounds;
 mod off_switches;
+mod worker_path;
