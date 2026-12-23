@@ -3,9 +3,10 @@
 //! are the dispatcher's two pipes and the hooks' loopback endpoint, made from `eileen-runtime`'s
 //! public parts as `eileen run`'s servers make them (`cli/run/servers.rs`, `make`): one `Jobs`
 //! registry and one `Sessions` behind all three, each pipe an `OsPipe`, the hooks' callers
-//! through `OsCallers`, `NoOrigins`, `NoProbe` and the default limits, with pipe names of the
-//! test's own in a runtime folder of the test's own. The one image the dispatcher admits is this
-//! test binary, which every caller runs, so each refusal below is the caller's place alone.
+//! through `OsCallers`, `NoOrigins` and the default limits, with pipe names of the test's own in a
+//! runtime folder of the test's own, and `NoProbe` for the run's path probe, which no check of a
+//! caller reads. The one image the dispatcher admits is this test binary, which every caller runs,
+//! so each refusal below is the caller's place alone.
 //!
 //! The test starts this binary again as the run: `eileen_runtime::cli::run`, the function behind
 //! `eileen run`, with those servers over the registry it hands its wiring, and a component of the

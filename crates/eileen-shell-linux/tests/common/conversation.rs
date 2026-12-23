@@ -1,9 +1,9 @@
 //! Slice S1's stub conversation with the real `eileen`, `eileen-speech` and `eileen-stub-harness`
 //! (BUILD.md sections 4.7 and 6.4), started and stopped at SIGINT: what `run_stop::e2e` in
 //! `tests/it` and the desktop lane's `linux_session::conversation` share. Each test binary that
-//! runs it includes this file by `#[path]`. It is `eileen-cli`'s `run::e2e`
-//! (`crates/eileen-cli/tests/it/run/e2e.rs`) with the same inputs, run from a folder outside any
-//! `.claude` folder and stopped with a check of what the run leaves.
+//! runs it includes this file by `#[path]`, with `on_bus.rs` beside it. It is `eileen-cli`'s
+//! `run::e2e` (`crates/eileen-cli/tests/it/run/e2e.rs`) with the same inputs, run from a folder
+//! outside any `.claude` folder and stopped with a check of what the run leaves.
 //!
 //! - **The programs** are found in this test binary's target folder, the parent of its `deps`
 //!   folder, where cargo puts them once their crates' tests are built: `cargo xtask test -p
@@ -26,6 +26,8 @@
 //!   `tests/harness-scripts/brain-two-turns.ndjson` for `claude`, started through
 //!   `eileen_supervisor::spawn` from an empty environment holding only a home of its own and what
 //!   the case gives. Its answers are e2e.rs's four console lines, in order, each within [`HANG`].
+//! - **The shell** is on the session bus: a connection of the run's own process is there, which
+//!   only the Linux shell's thread makes in it.
 //! - **The brain** is the run's `eileen-stub-harness` child, found in `/proc` as its speech
 //!   process is. It is a job of the run's, which on Linux is its process and all that descends from
 //!   it by living parents (LINUX.md section 5). The supervisor starts every child as the leader of
@@ -33,7 +35,9 @@
 //! - **An orphan.** What the run starts as `eileen-stub-harness` is a shell script ([`LEAVES`])
 //!   that first does what a job's command can: it leaves a process in a session of its own whose
 //!   parent has exited, which writes its id and exits. Then it becomes the stub, in the same
-//!   process. The run adopts each such process and must have reaped it: were it not adopted it
+//!   process, by a second name ([`BRAIN`]) that tells it from the script and from the process left,
+//!   which is a child of the run's with the script's name and command line until it has become
+//!   `setsid`. The run adopts each such process and must have reaped it: were it not adopted it
 //!   would come to the test's process, which reaps none, and were it not reaped it would be a
 //!   zombie of the run's.
 //! - **The pipes.** While the run serves, a connection to each dispatcher pipe that ends without a
@@ -92,12 +96,14 @@ use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::process::{ChildStderr, ChildStdout};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
+
+use super::on_bus::on_bus;
 
 /// The programs the run needs, `eileen` first.
 const PROGRAMS: [&str; 3] = ["eileen", "eileen-speech", "eileen-stub-harness"];
 /// The longest any one step may take: a guard against a hang, never a measurement.
-const HANG: Duration = Duration::from_secs(40);
+pub(super) const HANG: Duration = Duration::from_secs(40);
 /// How long the run has to reap what a job left, which has exited by then.
 const REAPS_WITHIN: Duration = Duration::from_secs(10);
 /// The recording's rate, the one the speech process hears.
@@ -109,17 +115,16 @@ const BRAIN_SAYS: &str = "It is half past three.";
 const SCRIPT: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
 /// The `comm` of the speech process, its executable's name.
 const SPEECH: &str = "eileen-speech";
-/// The `comm` of the brain, `eileen-stub-harness`, of which Linux keeps 15 bytes.
-const BRAIN: &str = "eileen-stub-har";
-/// The folder beside `eileen` with the stub itself, for [`LEAVES`] to become.
-const STUB: &str = "stub";
+/// The name beside `eileen` of the stub itself, for [`LEAVES`] to become, and so the `comm` of the
+/// brain. Linux keeps 15 bytes of one.
+const BRAIN: &str = "eileen-brain";
 /// Where each process [`LEAVES`] leaves writes its id, on a line of its own.
 const LEFT: &str = "bin/left";
 /// Stands beside `eileen` for the stub (the module doc).
 const LEAVES: &str = r#"#!/bin/sh
 here="${0%/*}"
 (/usr/bin/setsid /bin/sh -c 'echo $$ >>"$0"' "$here/left" &)
-exec "$here/stub/eileen-stub-harness" "$@"
+exec "$here/eileen-brain" "$@"
 "#;
 /// Why the hooks endpoint refuses a caller it knows is outside the session's job, in the log.
 const OUTSIDE: &str = "the caller is not inside the session's job";
@@ -188,13 +193,13 @@ impl Folder {
         );
         let _left_by_a_crash = fs::remove_dir_all(&dir);
         let bin = dir.join("bin");
-        for part in [bin.join(STUB), dir.join("home"), dir.join("run")] {
+        for part in [&bin, &dir.join("home"), &dir.join("run")] {
             fs::create_dir_all(part).unwrap();
         }
         fs::set_permissions(dir.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
         let [eileen, speech, stub] = PROGRAMS;
-        for (program, folder) in [(eileen, &bin), (speech, &bin), (stub, &bin.join(STUB))] {
-            let (from, to) = (programs.join(program), folder.join(program));
+        for (program, name) in [(eileen, eileen), (speech, speech), (stub, BRAIN)] {
+            let (from, to) = (programs.join(program), bin.join(name));
             if fs::hard_link(&from, &to).is_err() {
                 fs::copy(&from, &to).unwrap();
             }
@@ -319,15 +324,21 @@ impl Run {
         said
     }
 
-    /// The run's `eileen-speech` children, each with the session its `--pipe` names.
-    pub(super) fn speech(&self) -> Vec<Process> {
-        self.children(SPEECH)
+    /// Waits until a connection of the run's process is on `bus` (the module doc).
+    pub(super) async fn on_bus(&self, bus: &zbus::Connection) {
+        on_bus(bus, self.pid, Instant::now() + HANG).await;
     }
 
-    /// The run's `eileen-stub-harness` children, the brain's process among them. Expects each to
+    /// The run's `eileen-speech` children, each with the session its `--pipe` names, once it has one.
+    pub(super) async fn speech(&self) -> Vec<Process> {
+        self.children_given(SPEECH, "--pipe").await
+    }
+
+    /// The run's children that have become the stub, the brain's process among them, once it has one:
+    /// the harness's model probe, which can come first, is given no `--settings`. Expects each to
     /// lead a session of its own, as every child of the supervisor's does (the module doc).
-    pub(super) fn brains(&self) -> Vec<Process> {
-        let brains = self.children(BRAIN);
+    pub(super) async fn brains(&self) -> Vec<Process> {
+        let brains = self.children_given(BRAIN, "--settings").await;
         for Process { pid, leader, .. } in &brains {
             assert_eq!(leader, pid, "{BRAIN} {pid} is in the session {leader} leads, not its own");
         }
@@ -352,7 +363,26 @@ impl Run {
         }
     }
 
-    /// The processes whose parent is the run and whose `comm` is `comm`: one at least.
+    /// The run's children whose `comm` is `comm`, once one of them is given `flag`. The run starts
+    /// each as it starts, so one that has not answered yet can still be starting it.
+    async fn children_given(&self, comm: &'static str, flag: &str) -> Vec<Process> {
+        let given =
+            |children: &[Process]| children.iter().any(|child| argument(child.pid, flag).is_some());
+        let started = async {
+            while !given(&self.children(comm)) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let started = timeout(HANG, started).await;
+        assert!(started.is_ok(), "the run {} has no {comm} child given {flag}", self.pid);
+        // Listed again, since a child can get its name before its command line can be read, and
+        // checked again, since the child can have ended between the two listings.
+        let children = self.children(comm);
+        assert!(given(&children), "the run {} lost its {comm} child given {flag}", self.pid);
+        children
+    }
+
+    /// The processes whose parent is the run and whose `comm` is `comm`.
     fn children(&self, comm: &'static str) -> Vec<Process> {
         let mut found = Vec::new();
         for entry in fs::read_dir("/proc").unwrap() {
@@ -367,7 +397,6 @@ impl Run {
                 found.push(Process { comm, pid, start: stat.start, leader: stat.leader, session });
             }
         }
-        assert!(!found.is_empty(), "the run {} has no {comm} child", self.pid);
         found
     }
 

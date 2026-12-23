@@ -29,8 +29,8 @@ commands:
   desktop-lock --hold
              hold desktop.lock until Enter or until stopped, for manual desktop work
   fetch-native
-             fetch and verify the pinned native libraries (Windows); --print-env prints the
-             variables cargo needs, one NAME=value per line
+             fetch and verify the pinned native libraries (Windows, Linux x64); --print-env
+             prints the variables cargo needs, one NAME=value per line
   lock       cargo update --workspace, failing if any third-party version changed
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or

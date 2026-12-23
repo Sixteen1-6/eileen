@@ -1,7 +1,7 @@
 //! `eileen run` (BUILD.md sections 2.1, 3.3.15 and 3.5): the core process from its start to its
 //! end. [`run`] finds the data folder, starts tracing, builds the process's tokio runtime, mints
 //! the run's session id and the core's random seed, and runs the [`Driver`] with the core and
-//! the components `eileen-cli` wires, until Ctrl+C or a component's failure ends it.
+//! the components `eileen-cli` wires, until a stop signal or a component's failure ends it.
 //!
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
 //!   runtime, the OS's random generator, on Linux adopting what the run's jobs orphan, the
@@ -9,10 +9,20 @@
 //!   checked first and reported as a [`CliError`], so a run that cannot start says why and
 //!   starts no component. A run with a stub is refused in a folder a run without `--data-dir`
 //!   would use before anything is written there.
-//! - **Stopping.** The first Ctrl+C triggers the run's [`Shutdown`]: the driver stops stepping
-//!   and gives the components [`Limits::stop_within`] to end, then aborts the rest. A second
-//!   Ctrl+C drops the run at once, which aborts every component's task. A component that fails
-//!   ends the run the same way, and its name is the error.
+//! - **Stopping.** The first stop signal triggers the run's [`Shutdown`]: the driver stops
+//!   stepping and gives the components [`Limits::stop_within`] to end, then aborts the rest. A
+//!   second Ctrl+C drops the run at once, which aborts every component's task. A component that
+//!   fails ends the run the same way, and its name is the error.
+//! - **Stop signals.** Ctrl+C everywhere. On Unix also SIGTERM, which a log out, `systemctl
+//!   --user stop` and `kill` send, and SIGHUP, which the terminal the run started in sends as
+//!   it closes: by default each would end the process at once, with no stop for the components
+//!   and the last log lines unwritten. The OS often sends several for one stop (systemd SIGHUP
+//!   after SIGTERM, a closing terminal SIGHUP twice), so once the run is stopping these two are
+//!   logged and otherwise ignored. SIGQUIT keeps its default, which ends a run that hangs at
+//!   once, with a core dump where the system keeps them. On Linux a stop signal the process
+//!   started with ignored, as `nohup` leaves SIGHUP, stays ignored. On Unix they are listened
+//!   for from before the wiring, so one that comes while the run starts stops it once it runs.
+//!   A `signal.received` names each stop signal heard.
 //! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
 //!   deadline and the trace guard still writes the last lines; the run then fails.
 //! - **Flags.** `--muted` resumes the core from a snapshot that holds only the mute: its first
@@ -26,7 +36,10 @@
 //! prepares the process (options, tracing, configuration), starts its topology, waits on the
 //! first of a signal or a component's crash, and stops with a deadline, a second signal quitting
 //! at once. Eileen keeps those phases and the two signals; the deadline and the crash watch are
-//! the driver's own, so this module only joins the pieces.
+//! the driver's own, so this module only joins the pieces. Vector's `src/signal.rs` stops at
+//! SIGINT and SIGTERM, quits at once at SIGQUIT, and reloads its configuration at SIGHUP, as a
+//! daemon does. Eileen reloads nothing by signal and runs in the user's session, where SIGHUP
+//! means the terminal has gone and no Ctrl+C can follow, so SIGHUP stops it.
 //!
 //! [`Driver`]: crate::driver::Driver
 //! [`Limits::stop_within`]: crate::driver::Limits
@@ -143,6 +156,9 @@ pub fn run(
         jobs: &jobs,
     };
     let entered = runtime.enter();
+    // On Unix the stop signals are listened for from here, before the wiring, so one that
+    // comes while the run starts is heard once it runs instead of ending the process at once.
+    let mut first_stop = Some(stop_asked(Stop::First));
     let Wired { config, ports, mut components } = wire(args, &root)?;
     let view = if args.console { Some(view::start(&mut components, io::stdout())?) } else { None };
     drop(entered);
@@ -156,7 +172,7 @@ pub fn run(
         runtime.block_on(until_stopped(
             Driver::new(config, ports, setup).run(components, shutdown.clone()),
             &shutdown,
-            ctrl_c,
+            move || first_stop.take().unwrap_or_else(|| stop_asked(Stop::Again)),
         ))
     }));
     if let Some(view) = view {
@@ -202,12 +218,121 @@ where
     }
 }
 
-/// Resolves at the next Ctrl+C. Where the OS will not deliver it, never, after a warning: the
-/// run still ends when a component fails, and the process can be stopped from outside.
+/// Which stop a stop signal asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// The run's: any stop signal asks the components to stop.
+    First,
+    /// The run is stopping: only Ctrl+C, the user's second press, drops it. On Unix SIGTERM and
+    /// SIGHUP are logged and otherwise ignored, since the OS often sends several for one stop.
+    Again,
+}
+
+/// Resolves at the next stop signal that asks for `stop`: SIGINT (Ctrl+C), SIGTERM or SIGHUP,
+/// each of which `signal.received` names. Each is listened for from this call on, before the
+/// future is first polled, so one that comes before the run is polled is heard. One the OS will
+/// not deliver is never heard, after a warning, and on Linux one the process started with
+/// ignored stays ignored: the run still ends at another, or when a component fails.
+#[cfg(unix)]
+fn stop_asked(stop: Stop) -> impl Future<Output = ()> {
+    use tokio::signal::unix::SignalKind;
+
+    let mut terminate = listen(SignalKind::terminate(), "sigterm");
+    let mut hangup = listen(SignalKind::hangup(), "sighup");
+    let mut interrupt = listen(SignalKind::interrupt(), "sigint");
+    async move {
+        loop {
+            // SIGINT last, so the SIGTERM and SIGHUP of a burst are logged before a Ctrl+C
+            // that comes with them ends the wait.
+            let signal = tokio::select! {
+                biased;
+                () = heard(terminate.as_mut()) => "sigterm",
+                () = heard(hangup.as_mut()) => "sighup",
+                () = heard(interrupt.as_mut()) => "sigint",
+            };
+            tracing::info!(name: names::SIGNAL_RECEIVED, signal);
+            if stop == Stop::First || signal == "sigint" {
+                return;
+            }
+        }
+    }
+}
+
+/// Listens for `kind` from now on. Where the OS will not deliver it, `None`, after a warning;
+/// where it is ignored, as the one who started the run asked, `None`, and it stays ignored.
+#[cfg(unix)]
+fn listen(
+    kind: tokio::signal::unix::SignalKind,
+    name: &'static str,
+) -> Option<tokio::signal::unix::Signal> {
+    if ignored(kind) {
+        return None;
+    }
+    tokio::signal::unix::signal(kind)
+        .inspect_err(
+            |error| tracing::warn!(name: names::SIGNAL_UNHEARD, signal = name, error = %error),
+        )
+        .ok()
+}
+
+/// Whether `kind` is ignored, as `nohup` leaves SIGHUP and a shell leaves SIGINT for a job it
+/// starts in the background. Listening would replace that, so the run would stop at a signal
+/// the one who started it asked it to ignore. From `/proc/self/status` on Linux; a signal
+/// Eileen already listens for has a handler, so it is never ignored.
+#[cfg(target_os = "linux")]
+fn ignored(kind: tokio::signal::unix::SignalKind) -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .is_ok_and(|status| ignored_in(&status, kind.as_raw_value()))
+}
+
+/// Whether `kind` is ignored: never on a Unix other than Linux, which has no
+/// `/proc/self/status` to say so.
+#[cfg(all(unix, not(target_os = "linux")))]
+const fn ignored(_kind: tokio::signal::unix::SignalKind) -> bool {
+    false
+}
+
+/// Whether the `SigIgn` mask of a `/proc/<pid>/status` text has `signal`'s bit set. A text
+/// with no such mask, or one that does not read, ignores nothing.
+#[cfg(target_os = "linux")]
+fn ignored_in(status: &str, signal: std::os::raw::c_int) -> bool {
+    let mask = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+    let bit = u32::try_from(signal).ok().and_then(|signal| signal.checked_sub(1));
+    mask.zip(bit).and_then(|(mask, bit)| mask.checked_shr(bit)).is_some_and(|rest| rest & 1 == 1)
+}
+
+/// Resolves when `listener` hears its signal; never with no listener, or once the runtime that
+/// delivers it has stopped.
+#[cfg(unix)]
+async fn heard(listener: Option<&mut tokio::signal::unix::Signal>) {
+    if let Some(listener) = listener
+        && listener.recv().await.is_some()
+    {
+        return;
+    }
+    std::future::pending::<()>().await;
+}
+
+/// Resolves at the next stop signal, Ctrl+C, which asks for either stop.
+#[cfg(not(unix))]
+fn stop_asked(_stop: Stop) -> impl Future<Output = ()> {
+    ctrl_c()
+}
+
+/// Resolves at the next Ctrl+C, which `signal.received` names. Where the OS will not deliver
+/// it, never, after a warning: the run still ends when a component fails, and the process can
+/// be stopped from outside.
+#[cfg(not(unix))]
 async fn ctrl_c() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(name: names::SIGNAL_UNHEARD, signal = "ctrl_c", error = %error);
-        std::future::pending::<()>().await;
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => tracing::info!(name: names::SIGNAL_RECEIVED, signal = "ctrl_c"),
+        Err(error) => {
+            tracing::warn!(name: names::SIGNAL_UNHEARD, signal = "ctrl_c", error = %error);
+            std::future::pending::<()>().await;
+        }
     }
 }
 
