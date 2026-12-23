@@ -26,7 +26,8 @@
 //!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
 //!   id each model alias names under that version, from the CLI's own model list or a one-turn
 //!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
-//!   CLI version, or for the run only when the version is unknown ([`models`]).
+//!   CLI version, or for the run only when the version is unknown ([`models`]). Off Windows, the
+//!   toolchain folders a coding worker's `PATH` gets too ([`locate::toolchain_dirs`]).
 //! - `eileen doctor claude` ([`cli::doctor`]): the CLI found, its version, `claude auth status`
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
@@ -107,10 +108,11 @@
 //!   its tokens only in its environment, never in a file or on the command line; the brain also
 //!   turns auto-compaction off, loads its `eileen` tools up front (`alwaysLoad`), and gets no
 //!   built-in tool and no third-party MCP server; the brain and the librarian get only the
-//!   constructed allowlist, a worker the user's environment minus the denylist (sections 2.3,
-//!   2.5 and 2.12; `session::tests`). Every path a session is given is absolute and none lies
-//!   under a `.claude` folder. A third-party MCP server reaches only the job kinds its config
-//!   entry names.
+//!   constructed allowlist, a worker the user's environment minus the denylist, and a coding one
+//!   the toolchain folders its `PATH` lacks, last off Windows, so that none can shadow a system
+//!   tool (sections 2.3, 2.5 and 2.12; `session::tests`). Every path a session is given is
+//!   absolute and none lies under a `.claude` folder. A third-party MCP server reaches only the
+//!   job kinds its config entry names.
 //! - The CLI found is npm's package binary or the native installer's, never the Claude desktop
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
 //!   a `PATH` folder under one is refused before anything in it is looked at. On Unix a folder

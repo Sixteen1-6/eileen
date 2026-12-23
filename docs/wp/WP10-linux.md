@@ -2439,7 +2439,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   the data folder, `eileen-shim` beside `eileen`, the `claude` that `locate_claude` finds (on
   Linux from `PATH` and `HOME`, and since `wp10/claude-locator-linux` from npm's prefix and
   nvm's folder too, `locate_env` in `crates/eileen-cli/src/wiring/harness.rs`) and the
-  process's environment
+  process's environment, since `wp10/worker-path-linux` with the toolchain folders for a coding
+  job's `PATH`
   (`eileen-cli::wiring::endpoints::tests::a_session_registers_with_its_own_grounds_and_the_runs_folders`,
   `eileen-cli::it::commands::the_harness_is_configured_from_the_run_and_the_environment`). On
   Windows it reads #648's lists once at start and resolves them and the data folder through
@@ -4355,24 +4356,24 @@ off Windows and Linux; it could read "Off Windows and Linux".
     files and the shim reads `session.json` (section 2.9): on Linux, in the folder the runtime
     gives the `ipc` module (point 3), not under `<data_dir>/run`. Nothing writes either file on
     any OS yet (`crates/eileen-runtime/src/loopback.rs:5-6`).
-30. **A worker's `PATH` on Linux** (WP3). Section 2.12's Workers bullet (BUILD.md:1088) gives a
-    worker "system plus user `PATH` read from the registry so a freshly installed toolchain is
-    seen", which `HostEnv` carries in `registry_path`, with `toolchain_dirs` for the folders a
-    coding job gets in front (`crates/eileen-harness/src/session/env.rs:79-87`). Nothing fills
-    either on any OS yet, so a worker gets the `PATH` Eileen started with (`worker_env`,
-    :202-204). Linux has no registry, so there `toolchain_dirs` is the field that can carry the
-    user's toolchain folders. The doctor reads Windows' case on every OS in three places: its
-    report says a worker's `PATH` "comes from the registry" (`cli/doctor.rs:490-494`); off
-    Windows it checks no linker (`MsvcCheck::NotWindows`, :407, printed as nothing at :600),
-    though cargo on Linux links through `cc`, which a fresh Ubuntu desktop lacks until
-    `build-essential` is installed [inferred]; and `on_path` takes any file named `cargo` or
-    `node` (`is_file`, :461), where a shell passes over one without the execute bit. Asked of WP3
-    and the owner: a Linux form of the Workers bullet beside #512's for the brain, saying where a
-    worker's `PATH` comes from there (Eileen's own, or with the toolchain folders the runtime
-    finds, such as `~/.cargo/bin` and npm's prefix, in front), with the doctor's line, a linker
-    check and the execute bit to match. Until then a worker on Linux runs with the `PATH` of the
-    process that started Eileen, which for a desktop autostart lacks what only `~/.bashrc` adds
-    [inferred], and `eileen doctor` on Linux names a registry.
+30. **A worker's `PATH` on Linux** (WP3). Closed by `wp10/worker-path-linux`. Section 2.12's
+    Workers bullet gave a worker "system plus user `PATH` read from the registry so a freshly
+    installed toolchain is seen", with the toolchain folders in front for a coding job, which
+    `HostEnv` carries in `registry_path` and `toolchain_dirs`
+    (`crates/eileen-harness/src/session/env.rs`). Nothing filled either on any OS, so a worker on
+    Linux got the `PATH` Eileen was started with, which for a desktop autostart lacks what only
+    `~/.bashrc` adds [inferred], and `eileen doctor` read Windows' case there: a registry in its
+    report, no linker checked, and any file named `cargo` or `node` taken, with an execute bit
+    or without.
+
+    Off Windows a coding job's `PATH` now ends with the folders it lacks of `$CARGO_HOME/bin`
+    (else `~/.cargo/bin`), `~/.local/bin` and the one npm linked the found `claude` into
+    (`locate/toolchains.rs`), last and not in front as this point had proposed;
+    [worker-path-linux.md](WP10-linux/worker-path-linux.md) says why, and what is still not found.
+    The doctor adds the same folders, says a worker's `PATH` is the one Eileen was started with,
+    looks for `cc`, which cargo links with on Linux and a fresh Ubuntu desktop lacks until
+    `build-essential` is installed [inferred], and passes over a file with no execute bit, as a
+    shell does. Windows' two fields still wait for WP2.
 31. **Where the locator looks for npm's `claude` on Linux** (WP3). Closed by
     `wp10/claude-locator-linux`. The search (`crates/eileen-harness/src/locate.rs`) walked the
     worker's `PATH`, then npm's global folder under `%APPDATA%`, on Windows alone, then
@@ -7346,7 +7347,8 @@ Not yet verified:
   at once in a shell that is not interactive and its `~/.profile` puts `~/.local/bin` on `PATH`
   when the folder exists (both read in this machine's `/etc/skel` on 2026-12-18), so nvm's
   folder, and a `~/.bashrc` line such as the `. "$HOME/.cargo/env"` that LINUX.md section 11's
-  rustup step (`--no-modify-path`) suggests, reach no worker; that a fresh Ubuntu desktop has no
+  rustup step (`--no-modify-path`) suggests, reach a worker only as the folders
+  `wp10/worker-path-linux` adds to a coding job's `PATH`; that a fresh Ubuntu desktop has no
   `cc`; that the search finds the real CLI npm installed under nvm and under a user prefix, since
   its layout is measured with a made-up package alone (point 31);
   that GNOME Shell's prompts show in AT-SPI2 as fields of `gnome-shell`; and whether Nautilus's
