@@ -1914,6 +1914,27 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   answered at once (Measured). It advances BUILD.md 6.12 acceptance 3 by the stream its real
   microphone, barge-in's monitor reference and mute need, and acceptance 4 by the decoders under the
   thirteenth target, not yet fuzzed. The playback stream comes next.
+- `wp10/audioserver-playback`, #782 (feature): `PlaybackStream`, a
+  playback stream on a connection and a named thread of its own, `eileen-playback`, as the record
+  stream has. It sends `CREATE_PLAYBACK_STREAM` as libpulse writes it for the version the server
+  speaks: float32le, 48 kHz stereo as `eileen-audio`'s sinks take it (or 16 kHz, or mono), on the
+  default sink or a named one, the volume left to the server, a target length of 20 ms with latency
+  adjusting, so that both servers split the 20 ms between the sink's buffer and the stream's, and
+  corked. The creation reply's first request, and any `REQUEST` before `play`, wait for it: `play`
+  fills them, then uncorks, so the sink starts on a full prebuffer; after it, each `REQUEST` of the
+  stream's channel is filled at once from the callback in whole sample frames, a part of one carried
+  to the next request, through buffers allocated at the open, as large as the target length the
+  server answered, so nothing it fills or reads allocates. `Trouble` gains `Started` and
+  `Underflow`, and the playback twins of the record stream's events share its decoder. The drop
+  sends `DELETE_PLAYBACK_STREAM` and waits at most 50 ms for its reply. The codec gains the nine
+  playback commands, and `audioserver_packet`'s entry the creation's, the requests' and the events'
+  decoders, with four seeds more (35). Against the fake server,
+  `eileen-audioserver-linux::it::playback` (eight tests); against WSLg's PulseAudio 17.0, silence
+  on the default sink: a first request of 15 ms, then about 10 ms of audio every 10 ms with
+  `Started` and no underflow, and a delete answered at once (Measured). It advances BUILD.md 6.12
+  acceptance 3 by the stream the spoken answers and barge-in need on the real speakers, and
+  acceptance 4 by the decoders under the thirteenth target, not yet fuzzed. A subscription for
+  the default sink's changes (`SUBSCRIBE`) comes next.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3270,8 +3291,8 @@ below).
     and whose defaults by name are `wp10/audioserver-defaults` (its row is in BUILD.md section 3.1
     since `wp10/audioserver-crate-row`; the audio-server client under Decisions to record),
     `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which
-    joins #515's point 22; the client's record stream is `wp10/audioserver-record`, which nothing
-    takes yet)
+    joins #515's point 22; the client's record stream is `wp10/audioserver-record` and its
+    playback stream `wp10/audioserver-playback`, which nothing takes yet)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's and the zone
@@ -3316,6 +3337,9 @@ below).
     `wp10/audioserver-record` (a record stream from the default source or a named one, such as a
     sink's monitor, deleted on its drop, against a fake server,
     `eileen-audioserver-linux::it::record`, eleven tests),
+    `wp10/audioserver-playback` (a playback stream to the default sink or a named one, filled as
+    the server asks and deleted on its drop, against a fake server,
+    `eileen-audioserver-linux::it::playback`, eight tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -3412,6 +3436,7 @@ below).
     `audioserver_packet` (`wp10/audioserver-client`, 21 seeds, 25 since
     `wp10/audioserver-defaults`, whose entry runs the three info replies' decoders too, 31 since
     `wp10/audioserver-record`, whose entry runs the record stream's creation and event decoders,
+    35 since `wp10/audioserver-playback`, with the playback stream's creation, requests and events,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
     section 4.7 is `wp10/audioserver-crate-row`'s, not yet built or fuzzed.
     The nine others, `audioserver_packet` counted with them, are exercised on stable by property
@@ -5716,9 +5741,11 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   choice between cpal and the client, which records since `wp10/audioserver-record`: each stream on
   a connection and a thread of its own, created corked and started apart, its frames handed to a
   callback, and deleted on its drop, which waits at most 50 ms for the server's answer
-  (`RecordStream`); playback comes next. The codec is Eileen's to keep current with the protocol, as
-  the D-Bus clients are with their specifications. The volume reads as a percent of the server's
-  normal volume, capped at 100. The client sends a cookie of zeros and reads none
+  (`RecordStream`), and plays the same way since `wp10/audioserver-playback`, each request filled
+  from a callback in whole sample frames (`PlaybackStream`). The codec is Eileen's to keep current
+  with the protocol, as the D-Bus clients are with their specifications. The volume reads as a
+  percent of the server's normal volume, capped at 100. The client sends a cookie of zeros and
+  reads none
   (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
   `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused 21 of
   900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
@@ -6921,6 +6948,16 @@ Measured so far, each where it is recorded:
   gaps near 20 ms, the rest near none), so this monitor source paces itself and shows nothing of the
   flag; the bursts the flag prevents need a PulseAudio ALSA source, which this machine lacks (Not
   yet verified).
+- For `wp10/audioserver-playback`, on this WSL2 machine (WSLg 1.0.73.2) on 2026-12-22, with the
+  crate's own client in a scratch test that was not kept, no cookie file read, and silence on the
+  default sink, `RDPSink`, twice: a `PlaybackStream` at 48 kHz stereo opened in 19 ms, the first
+  open of the run, then in 2 ms; nothing was filled in the 300 ms before `play`, which took under
+  half a millisecond; the first fill came at once, 1440 samples (5760 bytes, 15 ms: the server's
+  target length once latency adjusting gave the sink its part of the 20 ms asked), then fills of
+  956 and 484 samples about every 10 ms, 101 and 104 fills in the second after `play`, about
+  96,000 samples a second; `Started` came 10 ms and 5 ms after `play`, and no underflow; and each
+  drop returned in under a millisecond, so the server answered `DELETE_PLAYBACK_STREAM` well within
+  the 50 ms bound.
 
 Not yet verified:
 
@@ -6958,6 +6995,9 @@ Not yet verified:
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
   PulseAudio's ALSA source and `pipewire-pulse`'s give its 10 ms buffers every 10 ms rather than
   a source's buffer at a time, which WSLg's monitor source, pacing itself, cannot show.
+- A playback stream on real speakers (`wp10/audioserver-playback`): what target length and
+  request sizes `pipewire-pulse` 1.4 on 26.04 answers for the 20 ms asked with latency adjusting,
+  and that a fill held past its request brings `Underflow`, then `Started` again.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;

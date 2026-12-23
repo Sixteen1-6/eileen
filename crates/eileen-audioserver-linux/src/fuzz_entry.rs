@@ -8,7 +8,8 @@
 
 use crate::info::{self, NO_INDEX};
 use crate::packet::{self, DESCRIPTOR, Frame, MAX_FRAME};
-use crate::record;
+use crate::playback::{self, Heard, PLAYBACK_EVENTS};
+use crate::record::{self, RECORD_EVENTS};
 use crate::tagstruct::{Reader, Value, Writer};
 
 /// Bytes as the client reads them from the socket: frames, each a descriptor and its bytes, until
@@ -19,8 +20,9 @@ use crate::tagstruct::{Reader, Value, Writer};
 /// end; a packet's command and tag are its first two values; and the decoders of the server's
 /// information and a device's, run over the body after them, take each field they keep from
 /// its place, as the values read one by one have it, and so do the decoders of a record stream's
-/// creation and events; and an audio frame decodes to one sample for each four of its bytes, each
-/// the little-endian float of them, bit for bit.
+/// creation and events and a playback stream's creation, requests and events; and an audio frame
+/// decodes to one sample for each four of its bytes, each the little-endian float of them, bit for
+/// bit.
 pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
     values_write_back(data)?;
     let mut rest = data;
@@ -51,6 +53,7 @@ pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
                 }
                 decoders_agree(&message.body)?;
                 record_agrees(message.command, &message.body)?;
+                playback_agrees(message.command, &message.body)?;
             }
         }
         rest = next;
@@ -144,13 +147,39 @@ fn record_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
     {
         return Err("a record stream's creation takes a field from another place");
     }
-    if let Ok(Some((channel, troubles))) = record::event(command, &mut body.clone())
-        && (at(0) != Some(Value::U32(channel))
-            || (command == packet::RECORD_STREAM_SUSPENDED && at(1) != Some(Value::Bool(true)))
-            || (command == packet::RECORD_STREAM_MOVED
-                && at(3) != Some(Value::Bool(troubles.contains(&record::Trouble::Suspended)))))
+    for events in [RECORD_EVENTS, PLAYBACK_EVENTS] {
+        let [_, moved, suspended] = events;
+        if let Ok(Some((channel, troubles))) = record::event(events, command, &mut body.clone())
+            && (at(0) != Some(Value::U32(channel))
+                || (command == suspended && at(1) != Some(Value::Bool(true)))
+                || (command == moved
+                    && at(3) != Some(Value::Bool(troubles.contains(&record::Trouble::Suspended)))))
+        {
+            return Err("a stream's event takes a field from another place");
+        }
+    }
+    Ok(())
+}
+
+/// Runs a playback stream's decoders over a packet of command `command` and body `body`, and
+/// checks each field they keep against its place among `body`'s values read one by one.
+fn playback_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
+    let mut reader = body.clone();
+    let values: Vec<Value> = std::iter::from_fn(|| reader.value().ok()).take(8).collect();
+    let at = |place: usize| values.get(place).cloned();
+    if let Ok(created) = playback::created(&mut body.clone())
+        && (at(0) != Some(Value::U32(created.channel))
+            || at(2) != Some(Value::U32(created.missing))
+            || at(4) != Some(Value::U32(created.tlength))
+            || at(7) != Some(Value::SampleSpec(created.sample_spec)))
     {
-        return Err("a record stream's event takes a field from another place");
+        return Err("a playback stream's creation takes a field from another place");
+    }
+    if let Ok(Some((channel, heard))) = playback::event(command, &mut body.clone())
+        && (at(0) != Some(Value::U32(channel))
+            || matches!(heard, Heard::Request(bytes) if at(1) != Some(Value::U32(bytes))))
+    {
+        return Err("a playback stream's request or event takes a field from another place");
     }
     Ok(())
 }
