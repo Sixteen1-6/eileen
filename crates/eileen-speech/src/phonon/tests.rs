@@ -312,8 +312,8 @@ fn a_file_is_checked_as_it_streams_by_size_and_hash() {
 }
 
 #[test]
-fn two_threads_are_the_default() {
-    assert_eq!(Options::default().threads, NonZeroUsize::new(2).unwrap());
+fn four_threads_are_the_default() {
+    assert_eq!(Options::default().threads, NonZeroUsize::new(4).unwrap());
 }
 
 /// The real model: `EILEEN_PHONON_MODELS` names a models folder that holds it under

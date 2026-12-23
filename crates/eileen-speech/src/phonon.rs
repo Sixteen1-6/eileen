@@ -146,7 +146,7 @@ pub(crate) struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { threads: NonZeroUsize::MIN.saturating_add(1) }
+        Self { threads: NonZeroUsize::MIN.saturating_add(3) }
     }
 }
 
