@@ -7,8 +7,8 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
 use eileen_audioserver_linux::{
-    APPLICATION_NAME, AudioServer, Channels, PlaybackSpec, PlaybackStream, Rate, RecordSpec,
-    RecordStream, STOP_WITHIN, Trouble,
+    APPLICATION_NAME, AudioServer, Channels, PlaybackSpec, PlaybackStream, Rate, RecordIdentity,
+    RecordSpec, RecordStream, STOP_WITHIN, Trouble,
 };
 
 use crate::lane::{DEADLINE, DefaultsBack, Device, Ear, FirstFill, MIC_FEED, NullSink, SPEAKERS};
@@ -16,13 +16,18 @@ use crate::lane::{Session, WAIT, measured, now, voice};
 use crate::tone::{MONO_PEAK, PEAKS};
 
 /// The microphone as the speech pipe takes it: the default source, at 16 kHz mono.
-const MICROPHONE: RecordSpec =
-    RecordSpec { source: None, rate: Rate::Hz16000, channels: Channels::Mono };
+const MICROPHONE: RecordSpec = RecordSpec {
+    source: None,
+    identity: RecordIdentity::Microphone,
+    rate: Rate::Hz16000,
+    channels: Channels::Mono,
+};
 
 /// The echo reference: the monitor of `sink`, as the server names it, at 48 kHz stereo.
 fn monitor_of(session: &Session, sink: &str) -> RecordSpec {
     let source = Some(session.monitor_of(sink));
-    RecordSpec { source, rate: Rate::Hz48000, channels: Channels::Stereo }
+    let identity = RecordIdentity::Loopback;
+    RecordSpec { source, identity, rate: Rate::Hz48000, channels: Channels::Stereo }
 }
 
 /// What a stream's trouble callback heard, and when.

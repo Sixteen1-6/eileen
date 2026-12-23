@@ -145,12 +145,17 @@ fn samples_are_bytes(payload: &[u8]) -> Result<(), &'static str> {
 /// each field they keep against its place among `body`'s values read one by one.
 fn record_agrees(command: u32, body: &Reader<'_>) -> Result<(), &'static str> {
     let mut reader = body.clone();
-    let values: Vec<Value> = std::iter::from_fn(|| reader.value().ok()).take(5).collect();
+    let values: Vec<Value> = std::iter::from_fn(|| reader.value().ok()).take(8).collect();
     let at = |place: usize| values.get(place).cloned();
+    let name_at = |place| match at(place) {
+        Some(Value::String(name)) => Some(info::named(name)),
+        _ => None,
+    };
     if let Ok(created) = record::created(&mut body.clone())
         && (at(0) != Some(Value::U32(created.channel))
             || at(3) != Some(Value::U32(created.fragsize))
-            || at(4) != Some(Value::SampleSpec(created.sample_spec)))
+            || at(4) != Some(Value::SampleSpec(created.sample_spec))
+            || name_at(7) != Some(created.source))
     {
         return Err("a record stream's creation takes a field from another place");
     }

@@ -13,12 +13,12 @@ use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_KILLED, PLAYBACK_STREAM_M
 use eileen_audioserver_linux::packet::{PLAYBACK_STREAM_SUSPENDED, RECORD_STREAM_KILLED};
 use eileen_audioserver_linux::packet::{RECORD_STREAM_MOVED, RECORD_STREAM_SUSPENDED};
 use eileen_audioserver_linux::packet::{STARTED, UNDERFLOW};
-use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
+use eileen_audioserver_linux::tagstruct::{Proplist, SampleSpec, Value};
 use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::{self, Clock};
 
-use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, DUMMY, FakeAudioServer, HEADSET};
-use crate::audio_server::{MONITOR, Machine, SINK, Sent};
+use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, DUMMY, FakeAudioServer, Given};
+use crate::audio_server::{HEADSET, MONITOR, Machine, SINK, SOURCE, Sent, WEBCAM};
 
 /// A deadline no call to the fake server comes near.
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
@@ -109,7 +109,7 @@ fn speakers(server: &FakeAudioServer) -> (Result<RenderStream, PlatformError>, H
 /// frame its clients send after their handshakes.
 fn serving(
     machine: Machine,
-    started: impl Fn(&mut Client) + Send + 'static,
+    started: impl Fn(&mut Client) + Send + Sync + 'static,
 ) -> (FakeAudioServer, Receiver<Sent>) {
     let (seen, sent) = sync_channel(64);
     let server = FakeAudioServer::start(move |client, _| {
@@ -299,6 +299,155 @@ fn a_servers_placeholder_sink_has_no_loopback() {
     let what = "default render loopback";
     assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "though it has a monitor");
     assert_eq!(commands(&sent_in_all(server, &sent)), [GET_SERVER_INFO], "and no stream there");
+}
+
+/// What a server saves a stream's source, volume and mute under, to give them to the next stream
+/// with the same: the first of these properties it has, its own before its `client`'s, as
+/// `PulseAudio` 17.0 (`pa_proplist_get_stream_group`) and `WirePlumber` 0.4.17 (`findSuitableKey`)
+/// and 0.5.13 (`formKey`) have them.
+fn saved_under(client: &Proplist, stream: &Proplist) -> Option<(&'static str, String)> {
+    ["media.role", "application.id", "application.name", "media.name"].into_iter().find_map(|key| {
+        let text = stream.text(key).or_else(|| client.text(key))?;
+        Some((key, text.to_owned()))
+    })
+}
+
+#[test]
+fn a_server_saves_the_microphones_settings_apart_from_the_loopbacks() {
+    let [microphone, loopback] = [Capture::Microphone, Capture::Loopback].map(|of| {
+        let ((seen, sent), (names, clients)) = (sync_channel(64), sync_channel(64));
+        let server = FakeAudioServer::start(move |client, _| {
+            names.send(client.shake_hands()).unwrap();
+            client.stream(HEADSET, &seen, &nothing);
+        });
+        let (stream, _heard) = capture(&server, of, DEADLINE);
+        drop(stream.unwrap());
+        let sent = sent_in_all(server, &sent);
+        // The second client is the stream's.
+        let client = clients.iter().nth(1).unwrap();
+        let stream = sent.iter().find_map(|one| match one {
+            Sent::Packet(CREATE_RECORD_STREAM, _, values) => values.iter().find_map(|value| {
+                if let Value::Proplist(properties) = value { Some(properties) } else { None }
+            }),
+            Sent::Packet(..) | Sent::Audio(_) => None,
+        });
+        let stream = stream.expect("the creation carries the stream's properties");
+        (saved_under(&client, stream), stream.text("media.name").map(str::to_owned))
+    });
+    assert_ne!(microphone.0, loopback.0, "a mute of one, or a move, would be given to the other");
+    assert_ne!(microphone.1, loopback.1, "and a mixer would list the two alike");
+    let eileens = Some(("application.name", "Eileen".to_owned()));
+    assert_eq!(microphone.0, eileens, "what the user has set on the microphone still holds");
+}
+
+#[test]
+fn a_microphone_the_user_put_on_a_monitor_opens_on_the_default_microphone() {
+    // The server saved the monitor for the microphone's stream, and gives it to each that names no
+    // source: with the first refused alone, no later open would have a microphone.
+    for monitor in [MONITOR, DISPLAY_MONITOR] {
+        let machine = Machine { given: Given::Saved(monitor), ..HEADSET };
+        let (server, sent) = serving(machine, |client| client.audio(&[0.5]));
+        let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+        let stream = stream.unwrap();
+        stream.start(DEADLINE).unwrap();
+        assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5]), "{monitor}: its audio");
+        assert_eq!(heard.thread.recv_timeout(WAIT), Ok(stream.thread_id()), "the second's thread");
+        drop(stream);
+        assert_eq!(heard.lost_to_the_end(), [], "{monitor}: no word of the first stream");
+        let sent = sent_in_all(server, &sent);
+        assert_eq!(
+            commands(&sent),
+            [
+                GET_SERVER_INFO,
+                GET_SOURCE_INFO,
+                CREATE_RECORD_STREAM,
+                GET_SOURCE_INFO,
+                DELETE_RECORD_STREAM,
+                CREATE_RECORD_STREAM,
+                CORK_RECORD_STREAM,
+                DELETE_RECORD_STREAM
+            ],
+            "{monitor}: the first deleted before the second is made, and never uncorked"
+        );
+        assert_eq!(values(&sent, CREATE_RECORD_STREAM), corked(&[0], None), "the first");
+        assert_eq!(
+            values(&sent[4..], CREATE_RECORD_STREAM),
+            corked(&[0], Some(SOURCE)),
+            "{monitor}: the second names the default microphone"
+        );
+    }
+}
+
+#[test]
+fn a_microphone_the_server_keeps_on_a_monitor_is_not_found_and_never_starts() {
+    // The default source is the headset's microphone, and the server puts the stream on a monitor
+    // though it names that microphone.
+    for monitor in [MONITOR, DISPLAY_MONITOR] {
+        let machine = Machine { given: Given::Always(monitor), ..HEADSET };
+        let (server, sent) = serving(machine, nothing);
+        let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+        let what = "default capture endpoint";
+        assert_eq!(stream.unwrap_err(), PlatformError::NotFound { what }, "{monitor}");
+        assert_eq!(
+            commands(&sent_in_all(server, &sent)),
+            [
+                GET_SERVER_INFO,
+                GET_SOURCE_INFO,
+                CREATE_RECORD_STREAM,
+                GET_SOURCE_INFO,
+                DELETE_RECORD_STREAM,
+                CREATE_RECORD_STREAM,
+                DELETE_RECORD_STREAM
+            ],
+            "{monitor}: both streams deleted, and neither uncorked"
+        );
+        assert_eq!(heard.audio.iter().count(), 0, "{monitor}: and nothing heard");
+    }
+}
+
+#[test]
+fn a_microphone_the_user_chose_over_the_default_opens() {
+    let machine = Machine { given: Given::Saved(WEBCAM), ..HEADSET };
+    let (server, sent) = serving(machine, |client| client.audio(&[0.5]));
+    let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5]), "its audio");
+    drop(stream);
+    assert_eq!(
+        commands(&sent_in_all(server, &sent)),
+        [
+            GET_SERVER_INFO,
+            GET_SOURCE_INFO,
+            CREATE_RECORD_STREAM,
+            GET_SOURCE_INFO,
+            CORK_RECORD_STREAM,
+            DELETE_RECORD_STREAM
+        ],
+        "looked up, since it is not the default, and found no monitor"
+    );
+}
+
+#[test]
+fn a_microphone_whose_source_the_server_does_not_name_opens() {
+    let machine = Machine { given: Given::Unnamed, ..HEADSET };
+    let (server, sent) = serving(machine, |client| client.audio(&[0.5]));
+    let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+    let stream = stream.unwrap();
+    stream.start(DEADLINE).unwrap();
+    assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5]), "its audio");
+    drop(stream);
+    assert_eq!(
+        commands(&sent_in_all(server, &sent)),
+        [
+            GET_SERVER_INFO,
+            GET_SOURCE_INFO,
+            CREATE_RECORD_STREAM,
+            CORK_RECORD_STREAM,
+            DELETE_RECORD_STREAM
+        ],
+        "on the check of the default source alone"
+    );
 }
 
 #[test]
@@ -515,6 +664,34 @@ fn one_deadline_bounds_all_a_capture_stream_asks() {
     ];
     for (of, answered, call) in cases {
         assert_one_deadline(answered, call, |server, deadline| capture(server, of, deadline).0);
+    }
+}
+
+#[test]
+fn the_same_deadline_bounds_the_check_of_the_source_a_microphone_was_given() {
+    // The server takes most of the deadline to let the lookup in, puts the stream on a monitor, and
+    // answers nothing on a later connection: the third, which asks about that source, or the
+    // fourth, the second stream's.
+    let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
+    let creation = "opening a record stream on the audio server";
+    for (answered, call) in [(2, "the audio server's source"), (3, creation)] {
+        let (seen, _sent) = sync_channel(64);
+        let server = FakeAudioServer::start(move |client, n| {
+            client.shake_hands_after((n == 0).then_some(late));
+            if n < answered {
+                let machine = Machine { given: Given::Saved(MONITOR), ..HEADSET };
+                client.stream(machine, &seen, &nothing);
+            }
+            while client.read().is_some() {}
+        });
+        let started = clock::system().mono().0;
+        let (stream, _heard) = capture(&server, Capture::Microphone, Deadline::after(shared));
+        let waited = Duration::from_nanos(clock::system().mono().0 - started);
+        assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "unanswered");
+        assert!(
+            waited >= shared && waited < shared + late * 2 / 3,
+            "{call}: one deadline for all the open asks: {waited:?}"
+        );
     }
 }
 

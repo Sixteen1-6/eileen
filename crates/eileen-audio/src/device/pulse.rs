@@ -285,9 +285,11 @@ mod tests {
             SERVER_INFO => [b"NNNN".to_vec(), float_spec(2), text(sink), text(SOURCE)].concat(),
             SINK_INFO => [device(SINK), b"0".to_vec(), number(2), text(MONITOR)].concat(),
             SOURCE_INFO => [device(SOURCE), b"0".to_vec(), number(NONE)].concat(),
-            // The channel, the index, the largest buffer and the fragment.
+            // The channel, the index, the largest buffer and the fragment; then, after the spec and
+            // the map, a source the server does not name, as `pipewire-pulse` may answer.
             CREATE_RECORD => {
-                [number(CHANNEL), number(1), number(1 << 22), number(1920), float_spec(1)].concat()
+                let head = [number(CHANNEL), number(1), number(1 << 22), number(1920)].concat();
+                [head, float_spec(1), b"m\x01\0".to_vec(), number(NONE), b"N".to_vec()].concat()
             }
             // The channel, the index, no bytes asked for yet, and the buffer's four sizes.
             CREATE_PLAYBACK => {

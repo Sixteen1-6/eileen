@@ -3538,6 +3538,9 @@ below).
     `eileen-audio-linux::it::streams`, fifteen tests, and
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
+    `wp10/capture-own-identity` (what the user sets on the loopback in a mixer kept from the
+    microphone, and the default microphone opened where the server puts the stream on a monitor,
+    `eileen-audio-linux::it::streams`, six tests more),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests), `wp10/run-speakers-linux` (those speakers in
     `eileen run`, where no sink is named,
@@ -3673,6 +3676,7 @@ below).
     `wp10/audioserver-record`, whose entry runs the record stream's creation and event decoders,
     35 since `wp10/audioserver-playback`, with the playback stream's creation, requests and events,
     38 since `wp10/audioserver-subscribe`, with the event of the server's own change,
+    39 since `wp10/capture-own-identity`, with a creation that names no source,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
     section 4.7 is `wp10/audioserver-crate-row`'s, not yet built or fuzzed.
     The nine others, `audioserver_packet` counted with them, are exercised on stable by property
@@ -5287,9 +5291,10 @@ For WP4, from opening ONNX Runtime on Linux (`wp10/speech-engines-linux`):
   user's, so `default_capture` and `CaptureStream::microphone` answer `NotFound` for a default
   source that monitors a sink (`SourceInfo::monitor_of_sink`), and a microphone that has moved
   hands on no more audio, so its host opens it again and the check runs again. A default that turns
-  into a monitor between that check and the stream's creation is not seen. Read in the sources, and
-  the default source of a server with no microphone seen on both (Measured); an unplugged one is not
-  (Not yet verified).
+  into a monitor between that check and the stream's creation was not seen until
+  `wp10/capture-own-identity`, whose open looks up the source its stream was given too. Read in the
+  sources, and the default source of a server with no microphone seen on both (Measured); an
+  unplugged one is not (Not yet verified).
 - On PulseAudio, an open loopback stays on the old sink when the default sink changes, while there
   is a microphone, and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the
   streams of the old default to the new one: a new default sink takes the old sink's inputs
