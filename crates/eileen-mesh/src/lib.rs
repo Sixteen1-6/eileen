@@ -1,5 +1,5 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
-//! (BUILD.md section 6.13, decision D96). Built so far, all without IO: Eileen's own encrypted
+//! (BUILD.md section 6.13, decision D96). Built so far: Eileen's own encrypted
 //! link between two computers ([`link`]), the envelope their nodes speak in ([`node`]), and the
 //! client of an `OpenHarness` daemon, one backend Mesh may drive ([`ws`], [`wire`], [`ops`],
 //! [`session`]). The node's requests, the MCP tools and `eileen mesh` are to come.
@@ -31,7 +31,7 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - The crate reads neither randomness nor the clock: request ids come from a counter, and
+//! - No randomness is read, and no clock outside [`conn`]: request ids come from a counter, and
 //!   creation and input ids, the upgrade's nonce and the mask keys from bytes the caller draws.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
@@ -81,6 +81,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod conn;
 pub mod fuzz_entry;
 pub mod link;
 pub mod node;
