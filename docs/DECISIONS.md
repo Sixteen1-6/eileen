@@ -1126,7 +1126,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D100. The speech engines run through ort on Linux x64 too
 
 - Date: 2026-12-22
-- Status: proposed (WP10's recommendation of 2026-12-22, from `wp10/onnxruntime-linux-row`, for the owner's review; not an owner decision)
+- Status: proposed (WP10's recommendation of 2026-12-22, from `wp10/onnxruntime-linux-row`, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open to the owner's word)
 - Amends: D98 (its "on Windows and macOS": `ort` and its one ONNX Runtime serve Linux x64 as well; and its consequence "Linux still has no speech engine": what Linux x64 still lacks is WP4's target table and WP0's fetch, and no amendment)
 - Decision:
   - **The archive.** Linux x64 takes Microsoft's `onnxruntime-linux-x64-1.28.2.tgz` from ONNX Runtime's v1.28.2 release, 9,128,991 bytes, SHA256 `d7209b8751b27b862b0c76332c2e20e203396edb5dab700ecf4bb485cf147415`, which `cargo xtask fetch-native` checks as it checks the Windows and macOS archives (BUILD.md section 4.1).

@@ -864,8 +864,10 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-linux",
  "eileen-audio-win",
  "eileen-contracts",
+ "eileen-platform",
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
@@ -883,6 +885,8 @@ dependencies = [
 name = "eileen-audio-linux"
 version = "0.0.0"
 dependencies = [
+ "eileen-audioserver-linux",
+ "eileen-contracts",
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
@@ -900,6 +904,18 @@ version = "0.0.0"
 dependencies = [
  "eileen-platform",
  "windows",
+]
+
+[[package]]
+name = "eileen-audioserver-linux"
+version = "0.0.0"
+dependencies = [
+ "eileen-platform",
+ "eileen-stdx",
+ "proptest",
+ "rustix",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -928,6 +944,7 @@ dependencies = [
  "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-linux",
  "eileen-shell-mac",
  "eileen-shell-win",
  "eileen-skills",
@@ -1202,6 +1219,7 @@ dependencies = [
  "getrandom 0.4.3",
  "insta",
  "rusqlite",
+ "rustix",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1366,6 +1384,7 @@ dependencies = [
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
+ "libc",
  "process-wrap",
  "proptest",
  "rustix",

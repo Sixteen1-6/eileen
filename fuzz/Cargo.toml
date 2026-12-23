@@ -7,18 +7,17 @@
 # `linux_mime_database`, `linux_mimeapps` and `linux_desktop_target`, which WP10 adds for
 # `/etc/localtime`, the kernel's uevent messages, the thumbnail cache's PNG text, the recent
 # files' `recently-used.xbel`, shared-mime-info's database, the `mimeapps.list` files and a
-# desktop entry's target (section 4.7's table lists none of them yet),
-# `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
+# desktop entry's target, `mesh_daemon_line` and `mesh_websocket`, which WP12 adds for the
 # Mesh daemon's local socket frames and the WebSocket under them (section 6.13 names the first;
 # section 4.7's table lists neither yet), `key_chord`, which WP5 adds for the chord text of
-# `desktop_press_keys` (section 4.7's table does not list it yet), and `linux_proc_stat` and
+# `desktop_press_keys` (section 4.7's table does not list it yet), `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
-# Linux `ipc` forms decision D86 gives it (section 4.7's table lists neither yet), and
-# `download_head`, which WP4 adds for the answers to `eileen-speech setup`'s downloads. Each target
-# calls `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's
-# table names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that
-# crate's corpus replay test runs the same function on every OS (on Linux only for the Linux
-# targets).
+# Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
+# audio-server client's packets in `eileen-audioserver-linux`, and `download_head`, which WP4 adds
+# for the answers to `eileen-speech setup`'s downloads. Each target calls `fuzz_entry::<target>` in
+# a crate that builds on Linux, owned by the package section 4.7's table names (`speech_frame`'s is
+# in `eileen-speech`, its parser in `eileen-contracts`); that crate's corpus replay test runs the
+# same function on every OS (on Linux only for the Linux targets).
 
 [package]
 name = "eileen-fuzz"
@@ -37,6 +36,7 @@ members = ["."]
 libfuzzer-sys = "0.4.13"
 eileen-apps = { path = "../crates/eileen-apps" }
 eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
+eileen-audioserver-linux = { path = "../crates/eileen-audioserver-linux" }
 eileen-config = { path = "../crates/eileen-config" }
 eileen-contracts = { path = "../crates/eileen-contracts" }
 eileen-core = { path = "../crates/eileen-core" }
@@ -59,6 +59,13 @@ eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 eileen-supervisor = { path = "../crates/eileen-supervisor" }
 xtask = { path = "../xtask" }
+
+[[bin]]
+name = "audioserver_packet"
+path = "fuzz_targets/audioserver_packet.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "cli_locate"

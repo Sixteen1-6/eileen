@@ -19,6 +19,9 @@
 //!   `$EILEEN_HOOK_TOKEN` through `allowedEnvVars`, and the MCP config as
 //!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret. The core's process id, which the
 //!   shim checks the pipe's server against, travels as `${EILEEN_CORE_PID}` the same way.
+//!   Where names keep their case, the shim's `env` also holds the host's `XDG_RUNTIME_DIR` as
+//!   written when it is an absolute path with no `$` (`env::shim_runtime_dir`), a variable the
+//!   brain's environment leaves out (section 2.12).
 //! - Vendor memory and file checkpointing are off in every session (D77), through the
 //!   environment and the settings file both.
 //! - No path the harness generates or passes lies under a `.claude` folder, and every path it
@@ -42,7 +45,8 @@ use serde_json::{Map, Value, json};
 
 use self::endpoints::SessionGrounds;
 pub use self::env::{
-    BRAIN_ALLOWLIST, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted, mcp_tool_timeout_ms,
+    BRAIN_ALLOWLIST, BRAIN_ALLOWLIST_UNIX, HostEnv, PASS_THROUGH, SessionEnv, is_denylisted,
+    mcp_tool_timeout_ms,
 };
 pub(crate) use self::env::{probe_env, worker_env};
 use crate::models::is_full_id;
@@ -228,7 +232,7 @@ pub fn session_files(
         .iter()
         .map(|dir| path_text(Path::new(dir), "plugin folder"))
         .collect::<Result<Vec<_>, _>>()?;
-    let (mcp_config, mcp_rungs) = mcp_config(spec, cfg)?;
+    let (mcp_config, mcp_rungs) = mcp_config(spec, cfg, host)?;
     Ok(SessionFiles {
         argv: argv(spec, brain, settings_text, mcp_text, &plugin_dirs),
         settings: settings(spec),
@@ -477,6 +481,7 @@ fn settings(spec: &SessionSpec) -> Value {
 fn mcp_config(
     spec: &SessionSpec,
     cfg: &HarnessConfig,
+    host: &HostEnv,
 ) -> Result<(Value, BTreeMap<String, Rung>), SessionError> {
     let shim = path_text(&cfg.shim_exe, "shim executable")?;
     let mut args = vec!["--pipe".to_owned(), spec.shim.pipe.clone(), "--role".to_owned()];
@@ -489,19 +494,19 @@ fn mcp_config(
         ShimRole::Session => args.push("session".to_owned()),
         ShimRole::Dev => args.push("dev".to_owned()),
     }
+    let mut shim_env: Map<String, Value> = [env::SHIM_TOKEN, env::CORE_PID]
+        .map(|name| (name.to_owned(), json!(format!("${{{name}}}"))))
+        .into_iter()
+        .collect();
+    if let Some(folder) = env::shim_runtime_dir(host) {
+        // The shim finds the dispatcher's socket in the folder the core bound it in.
+        shim_env.insert(env::RUNTIME_DIR.to_owned(), json!(folder));
+    }
     let mut eileen = Map::new();
     eileen.insert("type".to_owned(), json!("stdio"));
     eileen.insert("command".to_owned(), json!(shim));
     eileen.insert("args".to_owned(), json!(args));
-    eileen.insert(
-        "env".to_owned(),
-        Value::Object(
-            [env::SHIM_TOKEN, env::CORE_PID]
-                .map(|name| (name.to_owned(), json!(format!("${{{name}}}"))))
-                .into_iter()
-                .collect(),
-        ),
-    );
+    eileen.insert("env".to_owned(), Value::Object(shim_env));
     if is_brain(spec) {
         // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
         eileen.insert("alwaysLoad".to_owned(), Value::Bool(true));
