@@ -9,7 +9,7 @@
 //! - The link: pairing by code, pinned keys, its versions and its records ([`link`]).
 //! - The client of the `OpenHarness` daemon's local socket, version 1 ([`ws`], [`wire`], [`ops`],
 //!   [`session`]).
-//! - The `mesh_daemon_line` and `mesh_websocket` targets in `fuzz_entry`.
+//! - The `mesh_daemon_line`, `mesh_websocket` and `mesh_link` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
