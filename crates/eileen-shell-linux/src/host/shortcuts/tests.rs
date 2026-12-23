@@ -223,9 +223,38 @@ fn a_press_is_vouched_for_once_its_session_has_heard_another_and_the_key_was_let
     assert_eq!(send(&mut wanted, true, 2_000), press(None), "a repeat, or a press");
     assert_eq!(send(&mut wanted, true, 2_030), None, "and the next repeat");
     assert_eq!(send(&mut wanted, false, 2_040), None, "let go");
-    assert_eq!(send(&mut wanted, true, 2_041), press(Some(2_041)), "a new press, for certain");
+    assert_eq!(send(&mut wanted, true, 2_631), press(Some(2_631)), "a new press, for certain");
     wanted.session_ended();
     assert_eq!(send(&mut wanted, true, 9_000), press(None), "the next session's first");
     assert_eq!(send(&mut wanted, false, 9_001), None, "let go");
-    assert_eq!(send(&mut wanted, true, 9_002), press(Some(9_002)), "and its second");
+    assert_eq!(send(&mut wanted, true, 9_601), press(Some(9_601)), "and its second");
+}
+
+#[test]
+fn a_held_keys_repeat_the_holder_reads_after_a_stall_is_not_vouched_for() {
+    let reported = RefCell::new(Vec::new());
+    let report = |event| reported.borrow_mut().push(event);
+    let mut wanted = Wanted::default();
+    // `None` for the time is a release.
+    let mut send = |time: Option<u64>, read: u64| {
+        let id = "hotkey-1".to_owned();
+        let event = match time {
+            Some(time) => ShortcutEvent::Activated(id, time),
+            None => ShortcutEvent::Deactivated(id),
+        };
+        wanted.hand_on(Some(event), MonoTime(read * 1_000_000), &report).unwrap();
+    };
+    send(Some(0), 0);
+    send(None, 100);
+    // Held from 3 s for longer than any delay before a first repeat, its repeats 30 ms apart.
+    send(Some(3_000), 3_000);
+    for time in (3_500..=6_500).step_by(30) {
+        send(Some(time), time);
+    }
+    assert_eq!(reported.borrow().len(), 2, "the repeats are no press");
+    // The next, which the holder reads 700 ms late: past the gap by its own reading.
+    send(Some(6_530), 7_230);
+    let last = LinuxShellEvent::Hotkey { id: 1, made: None };
+    assert_eq!(reported.borrow().len(), 3, "taken for a press");
+    assert_eq!(reported.borrow().last(), Some(&last), "which its time does not vouch for");
 }

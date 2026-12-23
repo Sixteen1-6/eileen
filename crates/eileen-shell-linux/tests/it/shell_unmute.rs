@@ -4,8 +4,8 @@
 //! core's word on the mute. A press the portal's times vouch for asks `ToggleMute` while the tray
 //! shows the core muted, and nothing else does: not a press before the snapshot, nor one the shell
 //! cannot tell the core's mute for, one from another connection or session, a late or replayed
-//! one, a held key's repeat, one within a second of the tray's own mute, or the first of a new
-//! session, and nothing at all comes of a session that has closed. The presses, the mutes and the
+//! one, a held key's repeat, a doubled one, one within a second of a mute no press asked for, or the
+//! first of a new session, and nothing at all comes of a session that has closed. The presses, the mutes and the
 //! portal's times go by a `ManualClock` the test moves, so nothing waits in real time.
 //! `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own tests.
 
@@ -20,7 +20,7 @@ use eileen_contracts::ids::{Envelope, SessionId};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
 use eileen_dbus_linux::testing::round_trip;
 use eileen_dbus_linux::{DEFAULT_DEADLINE, Signals};
-use eileen_shell_linux::{ShellConfig, component_with_clock};
+use eileen_shell_linux::{PRESS_GAP, ShellConfig, component_with_clock};
 use eileen_stdx::clock::{Clock, ManualClock};
 use tokio::sync::{mpsc, watch};
 use zbus::OwnedObjectPath;
@@ -149,6 +149,13 @@ impl Desk {
         asked
     }
 
+    /// Presses the hotkey as [`Self::presses`] does, once the gap that a doubled press falls in is
+    /// past.
+    fn presses_anew(&mut self) -> Input {
+        self.clock.advance(PRESS_GAP);
+        self.presses()
+    }
+
     /// Chooses the tray's mute item, and answers what it asked of the core.
     fn chooses_mute(&mut self) -> Input {
         let (_revision, root) = self.rig.layout(&self.item, 0, -1);
@@ -235,28 +242,57 @@ fn a_press_never_unmutes_while_the_shell_cannot_tell_the_core_is_muted() {
 }
 
 #[test]
-fn a_press_within_a_second_of_the_trays_mute_only_mutes_and_the_next_unmutes() {
+fn a_press_within_a_second_of_a_mute_no_press_asked_for_only_mutes_and_the_next_unmutes() {
     let rig = Rig::new();
     let runtime = rig.runtime.handle().clone();
     let _context = runtime.enter();
     let mut desk = Desk::start(rig, true);
     assert_eq!(desk.presses(), muted(), "the session's first press");
     desk.core_is(MicState::Muted);
-    assert_eq!(desk.presses(), toggle(), "the user's own mute leaves no doubt");
+    assert_eq!(desk.presses_anew(), toggle(), "the user's own mute leaves no doubt");
     desk.core_is(MicState::Listening);
     // Any program on the session bus can choose the item.
     assert_eq!(desk.chooses_mute(), muted(), "the tray's item mutes");
     desk.core_is(MicState::Muted);
     desk.passes(999);
     assert_eq!(desk.presses(), muted(), "a second after: the user may have meant to mute too");
-    assert_eq!(desk.presses(), toggle(), "again, so they mean it");
+    assert_eq!(desk.presses_anew(), toggle(), "again, so they mean it");
+    desk.core_is(MicState::Listening);
+    // The core mutes with no press and no choice, as when the user says so.
+    desk.passes(3_000);
+    desk.core_is(MicState::Muted);
+    desk.passes(999);
+    assert_eq!(desk.presses(), muted(), "a second after the spoken mute");
+    assert_eq!(desk.presses_anew(), toggle(), "again");
     desk.core_is(MicState::Listening);
     assert_eq!(desk.chooses_mute(), muted(), "the item mutes again");
     desk.core_is(MicState::Muted);
     desk.passes(1_000);
     assert_eq!(desk.presses(), toggle(), "over a second after");
     let (outcome, offered, more) = desk.end();
-    assert_eq!((outcome, offered, more), (Ok(()), 7, vec![]), "and nothing else");
+    assert_eq!((outcome, offered, more), (Ok(()), 9, vec![]), "and nothing else");
+}
+
+#[test]
+fn a_doubled_press_only_mutes_though_the_tray_shows_the_first_ones_mute() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut desk = Desk::start(rig, true);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    desk.core_is(MicState::Muted);
+    assert_eq!(desk.presses_anew(), toggle(), "the user unmutes");
+    desk.core_is(MicState::Listening);
+    desk.passes(3_000);
+    assert_eq!(desk.presses(), muted(), "the user mutes");
+    desk.core_is(MicState::Muted);
+    desk.passes(19);
+    assert_eq!(desk.presses(), muted(), "20 ms after, as a key that bounces");
+    desk.passes(599);
+    assert_eq!(desk.presses(), muted(), "600 ms after that, as a hand that slips");
+    assert_eq!(desk.presses_anew(), toggle(), "past the gap: a press of its own");
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 6, vec![]), "and nothing else");
 }
 
 #[test]
@@ -265,7 +301,8 @@ fn a_replayed_late_or_repeated_press_only_mutes() {
     let runtime = rig.runtime.handle().clone();
     let _context = runtime.enter();
     let mut desk = Desk::start(rig, true);
-    assert_eq!(desk.holds(desk.time()), muted(), "the user mutes, and keeps the key down");
+    let first = desk.time();
+    assert_eq!(desk.holds(first), muted(), "the user mutes, and keeps the key down");
     desk.core_is(MicState::Muted);
     // GNOME's first repeat, after the longest delay its Settings offer.
     desk.passes(2_000);
@@ -273,13 +310,15 @@ fn a_replayed_late_or_repeated_press_only_mutes() {
     assert_eq!(desk.holds(repeat), muted(), "a repeat, as far as the shell knows");
     desk.lets_go();
     desk.passes(5_000);
-    assert_eq!(desk.holds(repeat), muted(), "a signal heard before");
+    assert_eq!(desk.holds(first), muted(), "a signal heard before");
+    desk.lets_go();
+    assert_eq!(desk.holds(repeat), muted(), "and the one that came after it");
     desk.lets_go();
     assert_eq!(desk.holds(desk.time() - 1_001), muted(), "read over a second after it was made");
     desk.lets_go();
     assert_eq!(desk.presses(), toggle(), "a new press, made just now");
     let (outcome, offered, more) = desk.end();
-    assert_eq!((outcome, offered, more), (Ok(()), 5, vec![]), "and nothing else");
+    assert_eq!((outcome, offered, more), (Ok(()), 6, vec![]), "and nothing else");
 }
 
 #[test]
@@ -303,8 +342,7 @@ fn a_new_sessions_first_press_only_mutes_and_a_closed_sessions_asks_nothing() {
     }
     desk.reached(old_portal);
     assert_eq!(desk.presses(), muted(), "the key may be held since before the session");
-    desk.passes(10);
-    assert_eq!(desk.presses(), toggle(), "the new session's second press");
+    assert_eq!(desk.presses_anew(), toggle(), "the new session's second press");
     desk.core_is(MicState::Listening);
     assert_eq!(desk.presses(), muted(), "muted again");
     desk.core_is(MicState::Muted);

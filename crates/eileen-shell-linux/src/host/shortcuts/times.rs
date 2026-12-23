@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use eileen_contracts::ids::MonoTime;
 
+use super::PRESS_GAP;
+
 /// How much later than the session's promptest signal one may be read, for its press to count as
 /// made just now. As long as the doubt a press meets after a mute it did not ask for.
 const LATE: Duration = Duration::from_secs(1);
@@ -18,6 +20,10 @@ const LATE: Duration = Duration::from_secs(1);
 /// How far apart two `Activated` of a hotkey are, with no `Deactivated` between, before the second
 /// cannot be the held key's first repeat: past the longest delay GNOME's Settings offer, 2 s.
 const HELD: Duration = Duration::from_millis(2_500);
+
+/// How far a time falls when GNOME's 32 bits of milliseconds start over, at the least: half their
+/// range. One that falls by less is an old signal's.
+const WRAP: u64 = 1 << 31;
 
 /// What the hotkeys' `Activated` signals of one session have said of time.
 #[derive(Debug, Default)]
@@ -38,19 +44,28 @@ impl Times {
     ///
     /// - the session's first, which nothing says is not late, or a repeat of a key held since the
     ///   session before;
-    /// - one whose time is not past the latest's, which is a replay, or a portal that gives none.
-    ///   A time that went back is the measure from then on, as when GNOME's 32 bits start over;
+    /// - one whose time is not past the latest's, which is a replay and measures nothing after it,
+    ///   or a portal that gives none. Only one that fell by [`WRAP`] or more is the first of a new
+    ///   count, as the session's first is;
     /// - one read more than [`LATE`] behind the promptest;
+    /// - one up to [`PRESS_GAP`] after the latest: a key that bounced, or a press doubled by
+    ///   accident;
     /// - one of a hotkey not seen let go, up to [`HELD`] after the latest: a held key's repeat.
     pub(super) fn activated(&mut self, time: u64, at: MonoTime, up: bool) -> Option<MonoTime> {
         let read = Duration::from_nanos(at.0);
         let behind = i128::try_from(read.as_millis()).ok()? - i128::from(time);
-        let heard = self.0.replace(Heard { latest: time, least: behind })?;
-        let least = if time < heard.latest { behind } else { heard.least.min(behind) };
-        self.0 = Some(Heard { latest: time, least });
-        let since = time.checked_sub(heard.latest).filter(|&since| since > 0)?;
-        let late = Duration::from_millis(u64::try_from(behind - least).ok()?);
-        let pressed = up || Duration::from_millis(since) > HELD;
+        let first = Heard { latest: time, least: behind };
+        let heard = self.0.get_or_insert(first);
+        if time <= heard.latest {
+            if heard.latest - time >= WRAP {
+                *heard = first;
+            }
+            return None;
+        }
+        let since = Duration::from_millis(time - heard.latest);
+        *heard = Heard { latest: time, least: heard.least.min(behind) };
+        let late = Duration::from_millis(u64::try_from(behind - heard.least).ok()?);
+        let pressed = since > if up { PRESS_GAP } else { HELD };
         let made = read.checked_sub(late).filter(|_made| pressed && late <= LATE)?;
         u64::try_from(made.as_nanos()).ok().map(MonoTime)
     }
@@ -79,10 +94,22 @@ mod tests {
             let answers = made(&[
                 (base + 100, 5_100, true),
                 (base + 1_100, 6_100, true),
-                (base + 1_101, 6_101, true),
+                (base + 1_701, 6_701, true),
             ]);
-            assert_eq!(answers, [None, Some(6_100), Some(6_101)], "from {base}: all but the first");
+            assert_eq!(answers, [None, Some(6_100), Some(6_701)], "from {base}: all but the first");
         }
+    }
+
+    #[test]
+    fn a_doubled_press_is_not_vouched_for() {
+        // A key that bounced, one pressed twice by accident, and the user's next press.
+        let doubled = [(0, 0, true), (3_000, 3_000, true), (3_020, 3_020, true)];
+        assert_eq!(made(&doubled), [None, Some(3_000), None], "20 ms after");
+        let gap = [(0, 0, true), (600, 600, true), (1_201, 1_201, true)];
+        assert_eq!(made(&gap), [None, None, Some(1_201)], "the whole gap after, then past it");
+        // The signals' own times tell, however far apart they were read.
+        let apart = [(0, 0, true), (3_000, 3_000, true), (3_300, 3_900, true)];
+        assert_eq!(made(&apart), [None, Some(3_000), None], "read past the gap");
     }
 
     #[test]
@@ -91,7 +118,7 @@ mod tests {
             [(1_000, 0, true), (2_000, 1_400, true), (4_000, 4_000, true), (9_000, 9_001, true)];
         // 0, 400, 1000 and 1001 ms later than the first was read.
         assert_eq!(made(&signals), [None, Some(1_000), Some(3_000), None], "made, not read");
-        let after_a_late_first = [(1_000, 3_000, true), (9_000, 8_000, true), (9_500, 9_501, true)];
+        let after_a_late_first = [(1_000, 3_000, true), (9_000, 8_000, true), (9_700, 9_701, true)];
         assert_eq!(
             made(&after_a_late_first),
             [None, Some(8_000), None],
@@ -101,9 +128,15 @@ mod tests {
 
     #[test]
     fn a_replayed_time_is_not_vouched_for_nor_one_from_a_portal_that_gives_none() {
-        let replayed = [(500, 0, true), (900, 400, true), (900, 401, true), (500, 402, true)];
-        assert_eq!(made(&replayed), [None, Some(400), None, None], "a time heard before");
-        let replayed_late = [(500, 0, true), (500, 5_000, true), (900, 5_400, true)];
+        let first = [(500, 0, true), (1_500, 1_000, true)];
+        let again = [first[1], (1_500, 1_001, true), (500, 1_002, true)];
+        assert_eq!(made(&[first[0], again[0], again[1], again[2]])[1..], [Some(1_000), None, None]);
+        // Two in their order, as one signal after another: the first is no measure of the second.
+        let pair = [first[0], first[1], (500, 9_000, true), (1_500, 10_000, true)];
+        assert_eq!(made(&pair), [None, Some(1_000), None, None], "heard before, both of them");
+        let then_new = [pair[0], pair[1], pair[2], pair[3], (20_500, 20_000, true)];
+        assert_eq!(made(&then_new)[4], Some(20_000), "and a new press counts after them");
+        let replayed_late = [(500, 0, true), (500, 5_000, true), (1_500, 6_000, true)];
         assert_eq!(made(&replayed_late), [None; 3], "which is no measure of a prompt one");
         assert_eq!(made(&[(0, 0, true), (0, 5_000, true)]), [None, None], "no times at all");
         // GNOME's times have 32 bits, so they start over after 49.7 days.
