@@ -7,8 +7,10 @@
 //! connection or session, a late or replayed one, a held key's repeat, a doubled one, one within a
 //! second of a mute no press asked for, or the first of a new session, and nothing at all comes of
 //! a session that has closed. The presses, the mutes and the portal's times go by a `ManualClock`
-//! the test moves, so nothing waits in real time. `host/mute.rs` and `host/shortcuts/times.rs`
-//! hold the rules' own tests.
+//! the test moves, so nothing waits in real time but two tests of a tray whose first call left no
+//! item on the bus, which the component asks for again after a wait of milliseconds, one of them
+//! past a deadline of a second. `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own
+//! tests.
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
