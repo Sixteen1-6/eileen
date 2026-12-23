@@ -315,7 +315,7 @@ fn saved_under(client: &Proplist, stream: &Proplist) -> Option<(&'static str, St
 #[test]
 fn a_server_saves_the_microphones_settings_apart_from_the_loopbacks() {
     let [microphone, loopback] = [Capture::Microphone, Capture::Loopback].map(|of| {
-        let ((seen, sent), (names, named)) = (sync_channel(64), sync_channel(2));
+        let ((seen, sent), (names, clients)) = (sync_channel(64), sync_channel(2));
         let server = FakeAudioServer::start(move |client, _| {
             names.send(client.shake_hands()).unwrap();
             client.stream(HEADSET, &seen, &nothing);
@@ -324,7 +324,7 @@ fn a_server_saves_the_microphones_settings_apart_from_the_loopbacks() {
         drop(stream.unwrap());
         let sent = sent_in_all(server, &sent);
         // The second client is the stream's.
-        let client = named.iter().nth(1).unwrap();
+        let client = clients.iter().nth(1).unwrap();
         let stream = sent.iter().find_map(|one| match one {
             Sent::Packet(CREATE_RECORD_STREAM, _, values) => values.iter().find_map(|value| {
                 if let Value::Proplist(properties) = value { Some(properties) } else { None }
