@@ -269,7 +269,8 @@ pub struct Child {
 ///
 /// On macOS children start one at a time, so none inherits what another start has half made. One
 /// that waits 2 s for its turn, since an earlier start hangs, is that error too
-/// ([`io::ErrorKind::TimedOut`]) and starts nothing.
+/// ([`io::ErrorKind::TimedOut`]) and starts nothing. On a worker of a multi-thread tokio
+/// runtime the worker's other tasks move to another thread while it waits and starts.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };

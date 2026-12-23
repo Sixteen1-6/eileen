@@ -128,9 +128,12 @@ steps. The first is the sockets and the process at the other end:
   working folder on a file system that has stopped answering can hold it for as long as that does,
   and nothing here can end it. Until it returns no accept goes through, on any pipe or on the
   loopback, and their clients wait in the backlog. Every other start, bind and connect holds its
-  thread for 2 s and then fails. The rest of the runtime goes on, and an accept's own deadline or
-  stop still counts. The tests hold the turn in place of such a start; no real one was brought
-  about. `POSIX_SPAWN_CLOEXEC_DEFAULT` needs no turns, so it would close this too.
+  thread for 2 s and then fails. Each such wait, and the start itself, first hands its tokio
+  worker's other tasks to another thread (`block_in_place`), so the runtime keeps every worker, its
+  timers and its accept loops, and an accept's own deadline or stop still counts. Go does the same
+  with a processor stuck in a system call (`handoffp`); libuv and tokio's own `Command::spawn`
+  block the thread that asked. The tests hold the turn in place of such a start; no real one was
+  brought about. `POSIX_SPAWN_CLOEXEC_DEFAULT` needs no turns, so it would close this too.
 - **Rules no test fails without**, each found by taking it out: the check of the caller's user ids,
   the second read of the pin in `Peer::open`, the size of a kernel record, the owner of the sockets'
   folder, the clock read before the peer, and the turn at the loopback listener's accept. A test of

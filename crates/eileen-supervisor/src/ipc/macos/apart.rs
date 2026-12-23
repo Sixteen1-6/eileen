@@ -21,7 +21,14 @@
 //!   still counts. Its clients wait in the backlog, on every pipe and on the loopback;
 //! - another start, and a socket to be made, waits on its thread for up to [`TURN_WITHIN`] and
 //!   then fails, since what it could inherit or hand down cannot be ruled out;
-//! - the thread that made the start is held, as it was before there were turns.
+//! - the thread that made the start is held, and only it.
+//!
+//! A wait for the turn and the start itself both block their thread, so on a tokio worker of a
+//! multi-thread runtime [`alone`] first hands the worker's other tasks, its timers and accept
+//! loops among them, to another thread (`tokio::task::block_in_place`). A stalled start then
+//! costs the task that asked for it, and a start that waits costs its task up to 2 s; the
+//! runtime keeps all its workers. On a current-thread runtime there is no other thread, and a
+//! start blocks it as any blocking call does.
 //!
 //! Accepts that a start kept out go before the next start, or children started without a pause
 //! would shut them out.
@@ -33,7 +40,13 @@
 //!   system with `pipe2` lets them run at once and only makes way for a waiting reader
 //!   (`forkpipe2.go`). Its accept on macOS goes without the lock
 //!   (`src/internal/poll/sys_cloexec.go`), as a listener there may block. None here does, so an
-//!   accept is covered too.
+//!   accept is covered too. A goroutine that waits for the lock parks, and one stuck in the fork
+//!   has its processor handed to another thread (`handoffp` and `retake` in
+//!   `src/runtime/proc.go`): that is what `block_in_place` does here, at once rather than after
+//!   the 20 us Go's monitor waits.
+//! - libuv takes its loop's `cloexec_lock` for writing around a fork, and tokio's
+//!   `Command::spawn` calls std's (`src/process/mod.rs`, 1.53.3), both on the thread that asked:
+//!   a start that hangs holds the event loop, or the worker and every task queued on it.
 //! - Chromium (`base/process/launch_mac.cc`, 8ea731f8) and libuv (`src/unix/process.c`,
 //!   a60e2b55) start a child with `POSIX_SPAWN_CLOEXEC_DEFAULT`, which gives it the descriptors
 //!   named for it and no other. That needs no turns, and is what to use once Rust's `Command`
@@ -46,6 +59,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 /// The longest [`alone`] waits for its turn, two thousand times what a start was seen to take.
 const TURN_WITHIN: Duration = Duration::from_secs(2);
@@ -102,6 +117,20 @@ fn wait_while(
 /// process does either. It is [`io::ErrorKind::TimedOut`], and `act` never runs, when the turn
 /// is not free within [`TURN_WITHIN`].
 pub(crate) fn alone<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    off_the_workers(|| in_turn(act))
+}
+
+/// Runs `blocks`, which may wait on its thread, with the tasks of the tokio worker it is called
+/// on handed to another thread first, so a wait or a start that hangs holds only the task that
+/// asked. A current-thread runtime has no other thread to hand them to.
+fn off_the_workers<T>(blocks: impl FnOnce() -> T) -> T {
+    let many = Handle::try_current()
+        .is_ok_and(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if many { tokio::task::block_in_place(blocks) } else { blocks() }
+}
+
+/// [`alone`] on the thread it is called on.
+fn in_turn<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     #[cfg(test)]
     ASKED.fetch_add(1, Ordering::Relaxed);
     let mut now = turn();

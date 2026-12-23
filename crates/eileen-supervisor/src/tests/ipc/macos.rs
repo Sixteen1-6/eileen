@@ -480,6 +480,49 @@ fn a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out() {
     assert!(TURN.lock().unwrap().kept_out.is_empty(), "one that was dropped is waited for no more");
 }
 
+/// The checker's measure, with the turn held in place of a start that hangs: on a runtime of two
+/// workers one task hangs in a start and another waits for its turn, and a third still runs, its
+/// timer fires and its accept waits, while the second still waits.
+#[test]
+fn a_start_that_hangs_on_a_worker_leaves_the_runtime_running() {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let _entered = runtime.enter();
+    let (begins, begun) = sync_channel(1);
+    let (end, ends) = sync_channel::<()>(1);
+    let asked = ASKED.load(Ordering::Relaxed);
+    let hangs = eileen_rt::task::spawn("test.hangs", async move {
+        alone(|| {
+            begins.send(()).unwrap();
+            Ok(ends.recv_timeout(EXITS_WITHIN))
+        })
+    });
+    begun.recv_timeout(EXITS_WITHIN).unwrap();
+    let (waited, waits) = sync_channel(1);
+    let next = eileen_rt::task::spawn("test.next", async move {
+        waited.send(alone(|| Ok(()))).unwrap();
+    });
+    while ASKED.load(Ordering::Relaxed) < asked + 2 {
+        std::thread::yield_now();
+    }
+    let (ran, runs) = sync_channel(1);
+    let other = eileen_rt::task::spawn("test.other", async move {
+        let kept_out = timeout(Duration::from_millis(1), accept(|_cx| Poll::Ready(()))).await;
+        ran.send(kept_out.is_err()).unwrap();
+    });
+    let kept_out = runs.recv_timeout(EXITS_WITHIN).unwrap();
+    assert!(kept_out, "the accept waits for the start, and its deadline still counts");
+    assert!(waits.try_recv().is_err(), "another task runs while a start still waits for its turn");
+    end.send(()).unwrap();
+    let waited = waits.recv_timeout(EXITS_WITHIN).unwrap();
+    assert!(waited.is_ok(), "the start that waited goes next: {waited:?}");
+    runtime.block_on(async {
+        hangs.await.unwrap().unwrap().unwrap();
+        next.await.unwrap();
+        other.await.unwrap();
+    });
+}
+
 #[test]
 fn the_socket_listens_while_connections_are_open() {
     let cache = TempDir::new("ipc-listens");
