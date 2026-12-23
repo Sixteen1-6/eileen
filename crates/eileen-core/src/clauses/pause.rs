@@ -32,9 +32,9 @@
 //! What it gets wrong: "No." that opens a clause is taken for an answer, so "No. 5 won" is cut;
 //! a shortened word that looks whole ("3 in. of rain") is cut before a small letter; and a
 //! sentence that ends in initials or a short name before a name or a number ("Elm St. Anna has",
-//! "vitamin C. Doctors say", "Anna. 3 friends") runs on into the next. When the two are short
-//! that only delays them; when they are long, the cut by words may then fall after the next
-//! sentence's first words ("Elm St. Anna / has the key"). Ranking the place after such a stop
+//! "vitamin C. Doctors say", "Anna. 3 friends") runs on into the next. Together under about six
+//! words (thirty after the first clause) that only delays them; past that, the cut by words may
+//! fall after the next sentence's first words ("Elm St. Anna / is here."). Ranking the place after such a stop
 //! first would cut inside names instead ("J. K. / Rowling", "St. / Mary's", "No. / 5"), which is
 //! worse.
 //!
@@ -76,8 +76,8 @@ const SHORTENED: &str = "Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Fig Vo
 
 /// Capital words that go on with a time, as in "3 p.m. Tuesday".
 const DATES: &str = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Tues Wed \
-    Thu Thur Thurs Fri Sat Sun January February March April May June July August September \
-    October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Today Tomorrow";
+    Thu Thur Thurs Fri Sat Sun January February March April June July August September \
+    October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec";
 
 /// Where the next clause of `text` ends, if one is complete. The first one of a reply needs a
 /// letter or digit, or its most words: punctuation alone, such as a quote or code fence, may open
@@ -425,6 +425,9 @@ mod tests {
             // After a time a capital starts a sentence, but for a day or a month.
             "Your appointment is at 10 a.m. / Anna will meet you there.",
             "Your train leaves at 9 a.m. / Tickets are in your email inbox already.",
+            "Your flight is at 6 a.m. / Tomorrow you land in Rome.",
+            "Meet me at 9 a.m. / Today we fly to Rome and then on to Paris.",
+            "Come at 8 p.m. / May I bring a friend along to the dinner?",
             "It starts at 7 p.m. Friday, / so leave early.",
             "We land at 6 a.m. December 3rd.",
             // Known misses, as the module doc says.
