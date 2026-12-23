@@ -1,0 +1,617 @@
+---
+source: crates/eileen-contracts/tests/it/schemas.rs
+---
+{
+  "definitions": {
+    "Agent": {
+      "description": "An agent, as its node sees it.",
+      "properties": {
+        "folder": {
+          "description": "The folder it works in.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "id": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Its id."
+        },
+        "label": {
+          "description": "What people call it.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "last": {
+          "description": "The number of its newest entry; 0 for none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "route": {
+          "$ref": "#/$defs/Route",
+          "description": "Its route."
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState",
+          "description": "What it is doing."
+        }
+      },
+      "required": [
+        "id",
+        "route",
+        "label",
+        "folder",
+        "state",
+        "last"
+      ],
+      "type": "object"
+    },
+    "AgentEnd": {
+      "description": "Why an agent is gone.",
+      "oneOf": [
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "exited",
+          "description": "Its program ended by itself.",
+          "type": "string"
+        },
+        {
+          "const": "not_started",
+          "description": "Its program did not start.",
+          "type": "string"
+        },
+        {
+          "const": "sign_in",
+          "description": "The route's own sign-in is missing or has run out on that computer.",
+          "type": "string"
+        },
+        {
+          "const": "node_closed",
+          "description": "The node shut down.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A reason this release does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "AgentEntry": {
+      "description": "One thing an agent did.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When it happened, by the node's own clock."
+        },
+        "event": {
+          "$ref": "#/$defs/AgentEvent",
+          "description": "What happened."
+        },
+        "seq": {
+          "description": "Its number: 1 for the agent's first, and one more for each after it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "event"
+      ],
+      "type": "object"
+    },
+    "AgentEvent": {
+      "description": "What an agent did.",
+      "oneOf": [
+        {
+          "description": "Its program is ready.",
+          "properties": {
+            "kind": {
+              "const": "started",
+              "type": "string"
+            },
+            "model": {
+              "description": "The model it resolved to, once known.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was given a message.",
+          "properties": {
+            "input": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentInputId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The message's id; `None` for the first task."
+            },
+            "kind": {
+              "const": "told",
+              "type": "string"
+            },
+            "text": {
+              "description": "The message.",
+              "type": "string",
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It wrote something.",
+          "properties": {
+            "kind": {
+              "const": "said",
+              "type": "string"
+            },
+            "text": {
+              "description": "The text.",
+              "type": "string",
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It used a tool.",
+          "properties": {
+            "id": {
+              "description": "The vendor's id for the use.",
+              "type": "string"
+            },
+            "input": {
+              "description": "Its input, cut by the node.",
+              "x-eileen-text": "untrusted"
+            },
+            "kind": {
+              "const": "tool_used",
+              "type": "string"
+            },
+            "tool": {
+              "description": "The tool.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "tool",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A tool finished.",
+          "properties": {
+            "id": {
+              "description": "The vendor's id for the use.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "tool_done",
+              "type": "string"
+            },
+            "ok": {
+              "description": "Whether it succeeded.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It asks a person something. The entry's number names the question.",
+          "properties": {
+            "kind": {
+              "const": "asked",
+              "type": "string"
+            },
+            "parts": {
+              "description": "Its parts, answered together.",
+              "items": {
+                "$ref": "#/$defs/QuestionPart"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "parts"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A question is no longer open.",
+          "properties": {
+            "answered": {
+              "description": "Whether it was answered, not withdrawn.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "settled",
+              "type": "string"
+            },
+            "question": {
+              "description": "The number of the entry that asked.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "answered"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its turn is over.",
+          "properties": {
+            "failed": {
+              "description": "Whether it ended in an error.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "turn_ended",
+              "type": "string"
+            },
+            "summary": {
+              "description": "Its last message.",
+              "type": "string",
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "required": [
+            "kind",
+            "failed",
+            "summary"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is gone.",
+          "properties": {
+            "kind": {
+              "const": "ended",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/AgentEnd",
+              "description": "Why."
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something this release does not know. It keeps its number, so nothing looks missing.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentList": {
+      "description": "What a node can start, and what it has started.",
+      "properties": {
+        "agents": {
+          "description": "Its agents, ended ones it still keeps among them.",
+          "items": {
+            "$ref": "#/$defs/Agent"
+          },
+          "type": "array"
+        },
+        "routes": {
+          "description": "The routes it can start an agent on now.",
+          "items": {
+            "$ref": "#/$defs/RouteOffer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "routes",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "AgentNews": {
+      "description": "A new entry of an agent's, sent as it happens.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "entry": {
+          "$ref": "#/$defs/AgentEntry",
+          "description": "The entry."
+        }
+      },
+      "required": [
+        "agent",
+        "entry"
+      ],
+      "type": "object"
+    },
+    "AgentPage": {
+      "description": "Part of what an agent did, oldest first.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/Agent",
+          "description": "The agent as it is now. There is more to read while its `last` is past this page's."
+        },
+        "entries": {
+          "description": "The entries.",
+          "items": {
+            "$ref": "#/$defs/AgentEntry"
+          },
+          "type": "array"
+        },
+        "first_kept": {
+          "description": "The first number the node still has. When it is past the one the reader wanted next, the\nentries between them are gone.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "first_kept",
+        "entries"
+      ],
+      "type": "object"
+    },
+    "AgentState": {
+      "description": "What an agent is doing.",
+      "oneOf": [
+        {
+          "const": "starting",
+          "description": "Its program is starting.",
+          "type": "string"
+        },
+        {
+          "const": "working",
+          "description": "It is working on a turn.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It waits for a person: a question or a permission is open.",
+          "type": "string"
+        },
+        {
+          "const": "idle",
+          "description": "Its turn is over, and it takes the next message.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "It is gone. What it did can still be read for a while.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A state this release does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "AnswerAgent": {
+      "description": "Answers an agent's open question.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "answers": {
+          "description": "One answer to each of its parts, in order: a choice's words, or the person's own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The [`AgentEntry::seq`] of the [`AgentEvent::Asked`] it answers.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "question",
+        "answers"
+      ],
+      "type": "object"
+    },
+    "OneAgent": {
+      "description": "Names one agent.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "QuestionPart": {
+      "description": "One part of a question.",
+      "properties": {
+        "choices": {
+          "description": "The choices it offers; none when it wants words.",
+          "items": {
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What it asks.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "text",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "ReadAgent": {
+      "description": "Reads what an agent did.",
+      "properties": {
+        "after": {
+          "description": "The last number the reader has; 0 for none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "limit": {
+          "description": "The most entries wanted, up to [`MAX_ENTRIES`].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "after",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "RouteOffer": {
+      "description": "A route a node can start.",
+      "properties": {
+        "route": {
+          "$ref": "#/$defs/Route",
+          "description": "The route."
+        },
+        "version": {
+          "description": "The version of the program behind it, as that program states it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "route"
+      ],
+      "type": "object"
+    },
+    "StartAgent": {
+      "description": "Starts an agent and gives it its first task.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The new agent's id, made by the asker."
+        },
+        "folder": {
+          "description": "The folder it works in, on the node.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What people call it.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The model name or id; `None` for the route's own default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "$ref": "#/$defs/Route",
+          "description": "The route to start."
+        },
+        "task": {
+          "description": "Its first task.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "route",
+        "label",
+        "folder",
+        "task"
+      ],
+      "type": "object"
+    },
+    "TellAgent": {
+      "description": "Gives an agent one more message.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "input": {
+          "$ref": "#/$defs/AgentInputId",
+          "description": "This message's id, made by the asker."
+        },
+        "text": {
+          "description": "The message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "input",
+        "text"
+      ],
+      "type": "object"
+    }
+  }
+}
