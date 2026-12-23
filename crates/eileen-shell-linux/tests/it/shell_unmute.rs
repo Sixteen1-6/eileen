@@ -3,11 +3,11 @@
 //! tray watcher fake of `shortcuts` and `tray`, with the HUD's snapshots the test sends as the
 //! core's word on the mute. A press the portal's times vouch for asks `ToggleMute` while the tray
 //! shows the core muted, and nothing else does: not a press before the snapshot, nor one the shell
-//! cannot tell the core's mute for, one from another connection or session, a late or replayed
-//! one, a held key's repeat, a doubled one, one within a second of a mute no press asked for, or the
-//! first of a new session, and nothing at all comes of a session that has closed. The presses, the mutes and the
-//! portal's times go by a `ManualClock` the test moves, so nothing waits in real time.
-//! `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own tests.
+//! cannot tell the core's mute for, one from another connection or session, a late or replayed one,
+//! a held key's repeat, a doubled one, one within a second of a mute no press asked for, or the
+//! first of a new session, and nothing at all comes of a session that has closed. The presses, the
+//! mutes and the portal's times go by a `ManualClock` the test moves, so nothing waits in real
+//! time. `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own tests.
 
 use std::path::PathBuf;
 use std::sync::Arc;
