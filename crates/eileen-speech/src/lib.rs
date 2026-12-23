@@ -53,9 +53,8 @@
 //!   `eileen-trace`; `ort`, which no build links or downloads, under the target table of Windows,
 //!   macOS and Linux x64; `eileen-audio-win` under the Windows one.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio` (tests aside), which it
-//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any
-//!   other `-win` or `-linux` crate, or on `ort` or `eileen-audio-win` outside those tables
-//!   (check 15).
+//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on other
+//!   `-win` or `-linux` crates, or on `ort` or `eileen-audio-win` outside those tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
