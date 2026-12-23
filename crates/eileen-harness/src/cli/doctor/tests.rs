@@ -8,15 +8,17 @@ use eileen_contracts::jobs::JobKind;
 use eileen_supervisor::{ChildClass, ChildSpec};
 
 use super::{
-    AUTH_STATUS_DEADLINE, AuthCheck, BLOCKING_THREADS, DoctorInputs, LocateReport, MsvcCheck,
-    PathSource, Probe, ProbeError, ProbeOutput, ProbeRunner, RunningCheck, SupervisedRunner,
-    VERSION_DEADLINE, VSWHERE_DEADLINE, VersionCheck, doctor,
+    AUTH_STATUS_DEADLINE, AuthCheck, BLOCKING_THREADS, DoctorInputs, Linker, LocateReport,
+    MsvcCheck, PathSource, Probe, ProbeError, ProbeOutput, ProbeRunner, RunningCheck,
+    SupervisedRunner, VERSION_DEADLINE, VSWHERE_DEADLINE, VersionCheck, doctor,
 };
 #[cfg(unix)]
 use crate::locate::tests::npm_global;
 use crate::locate::tests::{Scratch, TRUNCATED_SHIM, npm_layout};
 use crate::locate::{ClaudeVersion, LocateError};
 use crate::session::{HostEnv, worker_env};
+
+mod unix;
 
 /// What a probe asked to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,8 +216,8 @@ fn a_signed_in_cli_reports_the_toolchains_a_worker_sees() {
     assert_eq!(toolchains.cargo, Some(cargo), "cargo on the worker's PATH");
     assert_eq!(toolchains.node, Some(node), "node on the worker's PATH");
     assert_eq!(
-        toolchains.msvc,
-        MsvcCheck::Installed(PathBuf::from("C:\\VS\\2022\\BuildTools")),
+        toolchains.linker,
+        Linker::Msvc(MsvcCheck::Installed(PathBuf::from("C:\\VS\\2022\\BuildTools"))),
         "the installation vswhere names"
     );
     assert_eq!(runner.asked.len(), 2, "auth status, then vswhere");
