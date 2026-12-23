@@ -2756,15 +2756,17 @@ Planned, not yet opened:
   each in a session of its own (point 44, `wp10/measure-cli-bash-session`); what a finished
   command left in the background, and what runs when the CLI exits by itself, run on until the
   scope. It also gives each `Jobs`
-  entry its scope: the job memory limit and `memory_limit_hit`, and `in_any_job` for a daemon
-  that left its session by accident and a member that outlived its leader. It does not hold a
-  process that leaves on purpose: a same-user process moves itself out of a user scope with one
-  write to a `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on
-  Ubuntu 24.04), so the "outside every Eileen job" risk stays open on Linux until v0.2's
-  sandbox, with or without the scope. The proposed record "On Linux, a caller's job is the one
-  its proven parents reach, with the core as subreaper" (Decisions to record) would take
-  `in_any_job` off the scope and end what a finished command left at the run's stop, leaving the
-  scope what a crash leaves, the memory limit and the CPU weight.
+  entry its scope: the job memory limit and `memory_limit_hit`. No caller check reads it, since
+  `wp10/jobs-by-parents-walk` places a caller by its parents, and it does not hold a process that
+  leaves on purpose: a same-user process moves itself out of a user scope with one write to a
+  `cgroup.procs` under `user@<uid>.service`, which belongs to the user (measured on Ubuntu 24.04).
+  What a process outside the job starts for a member stays the "outside every Eileen job" risk on
+  Linux until v0.2's sandbox, with or without the scope. The proposed record "On Linux, a caller's
+  job is the one its proven parents reach, with the core as subreaper" (Decisions to record) would
+  also end what a finished command left at the run's stop, leaving the scope what a crash leaves,
+  the memory limit and the CPU weight.
+- For jobs by proven parents, the rest of that record's choice 4: at the run's stop, ending the
+  tree of each child the core adopted, which `wp10/run-adopts-orphans`' reaper leaves running.
 - Idle I/O priority for builds, an amendment to WP0's build guard, beside #197's for Claude
   sessions.
 - `TextInsertion` on the AT-SPI2 client, then synthetic input and capture through the portals
@@ -3001,11 +3003,9 @@ the user's later changes, on 2026-12-13. Still open:
   the runtime's data directory, an error of its own for an unsafe folder, and the clock a
   `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
   `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that LINUX.md
-  section 5 proposes. A caller's job is its session, so the run's servers take a child of the run in
-  no registry, and a process a job started in a session of its own, as outside every job, where
-  macOS refuses the first as unknown and counts the second in its job: rows (c) and (d) of
-  `wp10/run-callers-table`'s table (`eileen-shell-linux::it::run_callers`), point 44's gap, which
-  jobs by proven parents would close (the proposed record of that name, Decisions to record).
+  section 5 proposes. A caller's job is the one its parents reach since
+  `wp10/jobs-by-parents-walk`, and `eileen run` adopts and reaps what its jobs orphan since
+  `wp10/run-adopts-orphans` (both #801); what it adopted runs on after its stop (Planned, above).
 - The thirteen Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
   `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
@@ -3485,11 +3485,12 @@ below).
     unmute, approve and deny as inputs, which wait for
     the owner's answer on the device rule (Findings for other packages; proposed as "The
     device rule on Linux" under Decisions to record, which would let the mute hotkey unmute on
-    26.04), endpoints that refuse a Claude job's Bash commands, which wait for the owner's
-    answer on jobs by proven parents (Decisions to record), since the CLI starts each command in
-    a session of its own (point 44; a cancel ends the one that runs since
-    `wp10/supervisor-tree-kill`, against stand-ins and not the real CLI yet; the hooks themselves
-    come from the CLI's own process, Measured, and not yet verified), a check of the tray and the
+    26.04), a run of the real CLI against the endpoints' check of a Claude job's Bash commands,
+    which the CLI starts in sessions of their own (point 44): `wp10/jobs-by-parents-walk` places
+    them in their job by their parents, `wp10/run-adopts-orphans` has `eileen run` adopt what they
+    orphan, and a cancel ends the one that runs since `wp10/supervisor-tree-kill`, all against
+    stand-ins (the hooks themselves come from the CLI's own process, Measured, and not yet
+    verified), a check of the tray and the
     shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
@@ -3566,9 +3567,10 @@ below).
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
     `eileen-shell-linux::it::run_callers`, one test, whose rows for the fourth and fifth places
-    differ from macOS's, point 44), `wp10/zone-oracle` (for the fast path's "what time is it",
-    the zone reader #457 wires in gives every installed zone the offsets `zdump` does, and this
-    machine's the one `date` does, `eileen-shell-linux::it::zone`, two tests more), #649
+    differed from macOS's, point 44, until `wp10/jobs-by-parents-walk`, below), `wp10/zone-oracle`
+    (for the fast path's "what time is it", the zone reader #457 wires in gives every installed
+    zone the offsets `zdump` does, and this machine's the one `date` does,
+    `eileen-shell-linux::it::zone`, two tests more), #649
     (merged: a Linux `eileen run` keeps its data in `$XDG_DATA_HOME/eileen`, else
     `~/.local/share/eileen`, the folder `default_data_dir` names,
     `eileen-runtime::cli::incident::tests::the_data_folder_follows_section_2_15_on_each_os`),
@@ -3576,10 +3578,17 @@ below).
     `eileen-harness::session::tests::brain_env`, four tests; its owner-run check against a
     signed-in CLI has not been run), #516 (merged: the two rules of a path's form in Linux's
     form, which WP2's classifier needs before it can place a path of the Claude job,
-    `eileen-platform::it::paths`) and #679 (merged: a log out, `systemctl --user stop` or a closed
+    `eileen-platform::it::paths`), #679 (merged: a log out, `systemctl --user stop` or a closed
     terminal stops `eileen run` as Ctrl+C does,
-    `eileen-cli::it::process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`), none of
-    which makes the slice pass.
+    `eileen-cli::it::process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`),
+    `wp10/jobs-by-parents-walk` (a caller's job by its proven parents, so a worker's command in a
+    session of its own is in its worker's job, `eileen-supervisor::tests::jobs::linux`, seven tests,
+    and those two rows of `run_callers`) and
+    `wp10/run-adopts-orphans` (`eileen run` adopts what its jobs orphan, so its servers know a
+    caller from outside from what a job left, and reaps it;
+    `eileen-supervisor::tests::linux::orphans`, eleven tests, `run_callers`' new place, a process a
+    command left, and the real `eileen` in the two tests of `wp10/s1-conversation-session`), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -3801,13 +3810,14 @@ for:
    or something `Peer` is built from, rather than a bare number: the Linux walk already holds
    the owner's `/proc/<pid>` descriptor, itself a pidfd, which then leaves the TCP path no
    window for a reused process id either.
-6. **What being in a job means.** On Linux a process can leave its job (its session, with
-   `setsid`) but cannot join another, so `PeerFacts.jobs`' doc and the role tests can say "in"
-   without assuming it cannot be left; the tests that a worker's process is refused hold on both
-   OSes. The cgroup scope does not change that: a same-user process can move itself out of a
-   user scope as well. `ChildSpec::job_memory_limit_mb` and `breakaway_ok` do nothing on Linux
-   until the cgroup scope, and `Child::memory_limit_hit` never resolves there, which their docs
-   can say.
+6. **What being in a job means.** On Linux a process could leave its job (its session, with
+   `setsid`) but not join another, until `wp10/jobs-by-parents-walk` made a job what descends from
+   its child by living parents, which a process can neither leave for outside nor join. So
+   `PeerFacts.jobs`' doc and the role tests can say "in" without assuming it cannot be left; the
+   tests that a worker's process is refused hold on both OSes. The cgroup scope does not change
+   that: a same-user process can move itself out of a user scope as well.
+   `ChildSpec::job_memory_limit_mb` and `breakaway_ok` do nothing on Linux until the cgroup scope,
+   and `Child::memory_limit_hit` never resolves there, which their docs can say.
 7. **`PathProbe`'s paths are the OS's.** BUILD.md section 3.4 said the trait's paths are strings as
    Windows writes them, until #516 had it say as the OS does, and the classifier's grammar (drives,
    UNC, `\\?\`) is Windows'; on Linux a fully qualified path starts with `/`. `full_path` can apply
@@ -4100,8 +4110,8 @@ the number between the client's connect and `since`, or within the tick after, p
 Point 5 is built as it asks: two processes that hold one socket give `None` when the walk can
 read both, and a holder that is not dumpable, whose descriptors the kernel gives to root, is not
 counted (`tests::callers::linux::a_holder_that_is_not_dumpable_is_not_counted`). Point 6 is in
-`PeerFacts.jobs`' doc: on Linux a member can leave its job's session, though none can join
-one. Three more:
+`PeerFacts.jobs`' doc, which says since `wp10/jobs-by-parents-walk` (#801) that a member cannot
+leave its job alone and that a process whose job cannot be shown has no facts. Three more:
 
 15. **Fuzz targets for the two parsers.** `Peer` parses `/proc/<pid>/stat`, whose second field
     the process names itself, and `tcp_client_pid` the kernel's `sock_diag` answer: both are
@@ -4112,7 +4122,9 @@ one. Three more:
     `linux_proc_status`; #205, the amendment of 4.7, added their rows: `linux_proc_stat`,
     `/proc/<pid>/stat` into the caller checks' parser (process names are user-controlled), and
     `linux_sock_diag`, the kernel's `sock_diag` answers into `tcp_client_pid`'s parser, both
-    WP10 (`eileen-supervisor`, D86), and section 6.12's acceptance 4 names them.
+    WP10 (`eileen-supervisor`, D86), and section 6.12's acceptance 4 names them. Since #801 the
+    caller checks read the parent and the start with that parser, not the session, which 4.7's row
+    for `linux_proc_stat` still says; the amendment that point 41 asks for can say it too.
 16. **The caller checks block.** On Linux `tcp_client_pid` reads every descriptor of every
     process of the user's, and `Peer::image` and `Peer::facts` stat the executable on its own
     file system, which a stopped FUSE daemon holds without end. The loopback server on `main`
@@ -4585,21 +4597,28 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     0700 `eileen/` folder of the user's runtime folder (#456, falling back to `/run/user/<euid>`
     since #624), and the caller checks, the token files and the `Jobs` registry (#463), which
     the run's servers use on Linux since #641. The bullet also leaves out the difference a
-    reader of section 2.12 needs: a Linux job is the session its child leads, which any member
-    can leave with `setsid` (LINUX.md section 5, under the `Jobs` registry), where a Job Object
-    without breakaway holds everything a worker starts, so a process that leaves fails every
-    role that needs the job and passes the "outside every Eileen job" checks, the Jobs bullet's
-    open risk, cheaper on Linux until v0.2's sandbox. Asked of the owner and WP0, as an
+    reader of section 2.12 needs: a Linux job is its child and what descends from it by living
+    parents since `wp10/jobs-by-parents-walk` (LINUX.md section 5, under the `Jobs` registry; the
+    session its child leads before that), where a Job Object without breakaway also holds what a
+    member orphans, which on Linux is refused every role. Asked of the owner and WP0, as an
     amendment of section 2.12: "Linux. The module serves the socket forms of
     [LINUX.md](LINUX.md) section 5: each pipe is a Unix socket in `eileen/` in the user's
     runtime folder, the user's own with mode 0700, each caller's facts come from its
-    `/proc/<pid>` folder and the hooks' port's owner from sock_diag, and a job is the session
-    its child leads. Any member can leave that session with `setsid`, which a Job Object without
-    breakaway forbids, and then passes the "outside every Eileen job" check, so the Jobs
-    bullet's open risk is wider on Linux until v0.2's sandbox. On an OS other than Windows and
-    Linux every call answers `Unsupported`, so no build there accepts a caller it could not
-    check." Until then section 2.12 describes a Linux build that refuses every caller, which
-    `main` has not been since #463.
+    `/proc/<pid>` folder and the hooks' port's owner from sock_diag, and a caller's job is that
+    of the first registered child its chain of proven parents reaches. The core is the subreaper of
+    what it starts, so an orphan of a job is the core's child in no registry, unknown and refused,
+    never outside, and so is a caller of another PID namespace, a container's, in no job. On an
+    OS other than Windows and Linux every call answers `Unsupported`, so no build there accepts a
+    caller it could not check." Section 3.1's paragraph on the `ipc` module says the same of Linux
+    (`docs/BUILD.md:1370`, "On Linux each constructor and call answers `IpcError::Unsupported`
+    until WP10 builds the forms") and names the cgroup scope among those forms. Asked for that
+    sentence, in the same amendment: "On Linux the same names hold the forms of
+    [LINUX.md](LINUX.md) section 5 (sockets under `$XDG_RUNTIME_DIR/eileen/`, `SO_PEERCRED`, the
+    caller's `/proc/<pid>` folder with its `exe`, its job by its chain of proven parents, and
+    sock_diag), which the Linux lane builds and tests. On an OS other than Windows and Linux each
+    constructor and call answers `IpcError::Unsupported`, so no build there accepts a caller it
+    could not check." Until then section 2.12 describes a Linux build that refuses every caller,
+    which `main` has not been since #463.
 42. **The run-wide lists in Linux's layout** (WP2). #648's `RunWide::read` lists the toolchain,
     credential and browser folders as Windows lays them out and leaves "Linux's names" to WP10
     (`crates/eileen-runtime/src/paths/wide.rs:9-10`), and `eileen-cli` gives Linux an empty
@@ -4637,16 +4656,16 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     #641 makes: the shim's own test serves the pipe itself, standing in for both the core and
     the CLI (`eileen-shim::it::core`), and #671's tests check the registry's entry, not a call
     through it. On Linux that chain rests on a measurement (the CLI starts the shim in the
-    CLI's own session; Measured, and not yet verified) and on #463's job by session. Asked of
-    WP3: the stub starts each stdio server its `--mcp-config` names, as the CLI does, when a
-    script asks for it; of WP2: a test of `eileen run --stub-harness` whose script calls a tool,
-    so that it reaches the dispatcher through the harness on both OSes, which W1 order item
-    13's stub scenario needs. Since #641 `eileen run` also composes the loopback server's
-    `OsCallers` (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which
-    `wp10/run-hook-admission` tests on Linux as the run's servers make it (the paragraph before
-    point 29); its doc still says every check off Windows is `Unsupported`
-    (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the line the #441 and #442 item
-    above and that paragraph ask WP2 to update.
+    CLI's own session; Measured, and not yet verified), one link below the leader of its job, which
+    #801's job by parents holds, as #463's by session did. Asked of WP3: the stub starts each stdio
+    server its `--mcp-config` names, as the CLI does, when a script asks for it; of WP2: a test of
+    `eileen run --stub-harness` whose script calls a tool, so that it reaches the dispatcher through
+    the harness on both OSes, which W1 order item 13's stub scenario needs. Since #641 `eileen run`
+    also composes the loopback server's `OsCallers`
+    (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which `wp10/run-hook-admission` tests on
+    Linux as the run's servers make it (the paragraph before point 29); its doc still says every
+    check off Windows is `Unsupported` (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the
+    line the #441 and #442 item above and that paragraph ask WP2 to update.
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
@@ -4655,32 +4674,35 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     `--plugin-dir`) and under a worker's environment among others (Measured, and not yet verified):
     the Bash tool's shell is the CLI's child but leads a session and process group of its own, and
     what a command starts stays there, while the CLI's MCP servers and its hook connection stay in
-    the CLI's session. A Linux job is the session its child leads (LINUX.md section 5, the `Jobs`
-    registry), so every command a worker runs, and all it starts, is outside the worker's job from
-    its start, where a Windows worker's Job Object, which "never allows breakaway" (section 2.12's
+    the CLI's session. A Linux job was the session its child leads (LINUX.md section 5, the `Jobs`
+    registry), so every command a worker ran, and all it started, was outside the worker's job from
+    its start, until `wp10/jobs-by-parents-walk` placed a process by its parents, by which they are
+    in it. A Windows worker's Job Object, which "never allows breakaway" (section 2.12's
     Jobs bullet, `docs/BUILD.md:1107`), holds them.
-    Two things follow. The kill of the CLI's process group misses them, as a kill of every process
+    Two things followed. The kill of the CLI's process group misses them, as a kill of every process
     in its session would. So since `wp10/supervisor-tree-kill` the cancel of a CLI that still runs
     first ends everything below it (`start_kill`, `crates/eileen-supervisor/src/linux.rs`, through
     its `tree` module), the command that runs and its children among them. Until the cgroup scope
     (Planned) two kinds run on: what a finished command left in the background, whose parent has
     exited, and, when the CLI exits by itself, the command that runs then too, since the exit gives
-    it another parent before `wait` or `try_wait` sees it. And they
-    pass the "outside every Eileen job" check of the state, control, `say` and `handoff` endpoints
-    and of the session role (section 2.12's `session` role and loopback bullets under "Who is
-    calling", `docs/BUILD.md:1097-1098`; `other_caller`,
-    `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own commands meet the
-    endpoints' rule for a process Eileen did not start, routinely and not only when one leaves on
-    purpose (LINUX.md section 5's open risk). A hook or a shim's role that a command claims, with
-    whatever tokens it holds, fails closed (`hook_caller`, `sessions.rs:288-294`). The hooks hold:
+    it another parent before `wait` or `try_wait` sees it. And, before `wp10/jobs-by-parents-walk`,
+    they passed the "outside every Eileen job" check of the state, control, `say` and `handoff`
+    endpoints and of the session role (section 2.12's `session` role and loopback bullets under "Who
+    is calling", `docs/BUILD.md:1097-1098`; `other_caller`,
+    `crates/eileen-runtime/src/sessions.rs:302`), so on Linux a worker's own commands met the
+    endpoints' rule for a process Eileen did not start, routinely and not only when one left on
+    purpose. Now those endpoints refuse them, and a hook or a shim's role that a command claims with
+    its own session's tokens is taken, as from any process of a Windows worker's job
+    (`hook_caller`, `sessions.rs:288-294`; row (d) of `eileen-shell-linux::it::run_callers`). The
+    hooks hold:
     the CLI posts every hook from its own process, in its session, over one connection it reuses and
     holds alone. A `SIGTERM` to the CLI ends a command that is running with it, but not a process a
     finished command left behind. Asked of the owner: whether S1-L's Claude job (BUILD.md 6.12
     acceptance 3) waits for the cgroup scope, which holds what calls `setsid`, since that leaves a
     session and not a cgroup, which the proposed record "On Linux, a caller's job is the one its
-    proven parents reach" answers (Decisions to record); and that section 2.12's Linux bullet
-    under "Where the checks run" (`docs/BUILD.md:1108`) says a worker's commands are outside its
-    job until then. Asked of WP3: a
+    proven parents reach" answers (Decisions to record) with the no that #801 builds; and that
+    section 2.12's Linux bullet under "Where the checks run" (`docs/BUILD.md:1108`) says what a job
+    is there, for which point 41 has the text. Asked of WP3: a
     session's stop that asks the
     CLI to end first, by `SIGTERM` within a bound, before the supervisor's kill, so that a running
     command ends with a CLI that would exit by itself (the harness waits for its exit once its
@@ -4688,7 +4710,7 @@ For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-ba
     credential-free CLI drift job checks (section 4.6, which already installs the CLI from npm),
     against a fake model endpoint on loopback as here, since a later CLI that kept its commands in
     its session would change this point. Until then a worker's CLI that exits by itself leaves its
-    commands running, and its commands pass the endpoints' check.
+    commands running.
 
 For WP4, WP13, WP0, WP2 and the owner, from the owner's #726 and #729 and WP13's start on macOS
 (`wp10/record-after-s1-ci`):
@@ -5610,7 +5632,10 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 
 - Date: 2026-11-10; narrowed on 2026-12-18 from all of `run/` to its token files; the
   fallback to `/run/user/<euid>` added on 2026-12-20
-- Status: proposed (by the assistant, for the owner to accept, change or strike)
+- Status: proposed (by the assistant, for the owner to accept, change or strike). Its job half no
+  longer holds: since #801 a caller's job is the one its proven parents reach, and no caller check
+  is to read the cgroup scope (the record "On Linux, a caller's job is the one its proven parents
+  reach", below)
 - Decision: On Linux the `ipc` module's sockets and the guard's socket (section 2.15's `run\`
   lists it) live in `$XDG_RUNTIME_DIR/eileen/` and BUILD.md section 2.15's token files, `run/bus.json` and `run/session.json`, in
   `$XDG_RUNTIME_DIR/eileen/run/`, each folder the user's own with mode 0700, checked for owner
@@ -6505,12 +6530,15 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 ### On Linux, a caller's job is the one its proven parents reach, with the core as subreaper
 
 - Date: 2026-12-22
-- Status: proposed (by the assistant, for the owner to accept, change or strike). It answers
+- Status: proposed (by the assistant, for the owner to accept, change or strike). Choices 1, 2
+  and 3 are built as recommended, by `wp10/jobs-by-parents-walk` (#801) and
+  `wp10/run-adopts-orphans` (#818, merged with it), with choice 5's tests and `run_callers` rows but
+  not its order (its last two bullets say how), and choice 4 (a)'s kill at a cancel by #792: the
+  choices are WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge once
+  its checks pass; not an owner decision, and open to the owner's word. It answers
   point 44's question to the owner (Findings for other packages), whether S1-L's Claude job
   waits for the cgroup scope. Each of its five choices ends in a recommendation the owner can
-  answer yes or no. Choice 4 (a)'s kill at a cancel is on `main` ahead of the answer (#792), as
-  WP10's choice, merged under the owner's word of 2026-12-20 that an amendment may merge once its
-  checks pass; not an owner decision, and open to the owner's word. The rest is only proposed.
+  answer yes or no. The rest, choice 4's ends at the run's stop, is only proposed.
 - Amends: BUILD.md section 2.12's Linux bullet under "Where the checks run" (BUILD.md:1108),
   which also still says that every call of the module answers `Unsupported` (point 41); section
   3.1's `ipc` paragraph, which names the cgroup scope among the module's Linux forms (:1370);
@@ -6528,7 +6556,8 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
     sessions alone (`crates/eileen-supervisor/src/ipc/linux/callers.rs:112-127`, through
     `Leader::holds_session`, `ipc/jobs.rs:44-73`), so a process that calls `setsid` is in no
     job: `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` asserts it
-    (`crates/eileen-supervisor/src/tests/jobs/linux.rs:60-88`).
+    (`crates/eileen-supervisor/src/tests/jobs/linux.rs:60-88`), all at 4f858ed0, before
+    `wp10/jobs-by-parents-walk` (choice 5).
   - Point 44 (#687) measured that the claude CLI 2.1.353 starts each Bash command in a session of
     its own. So every command a worker runs passes the "outside every Eileen job" check of the
     session role and of the state, control, `say` and `handoff` endpoints (BUILD.md:1097-1098)
@@ -6725,7 +6754,8 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      - Recommended: (a), with the ends at the run's stop.
      - Built ahead of the rest: `wp10/supervisor-tree-kill` (#792, merged; Status, above) brings
        (a)'s kill without the ends at the run's stop, which need choice 3's reaper, and without
-       the `Supervised` set of choice 5's item 3, which only that reaper reads.
+       the `Supervised` set of choice 5's item 3, which only that reaper reads. The set and the
+       reaper came with #801; the ends at the run's stop are not built.
   5. **The order of the pieces and their tests.**
      1. The owner answers choices 1 to 4.
      2. WP10, a feature under D86, under about 500 lines of logic: the walk in `ipc/linux/` (a
@@ -6754,6 +6784,21 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
         point 41's text; LINUX.md section 5 follows by WP10.
      - Recommended: this order. The code of 2 can be drafted before the answer, since #734 builds
        the same design for macOS.
+     - Built ahead of the answer: `wp10/jobs-by-parents-walk` (#801), on
+       `wp10/supervisor-tree-kill`, has 2's walk, `facts` by it, the subreaper call and 5's rows,
+       without the reaper. Where it goes further than choice 1's text, the core's own process is
+       outside whatever the setting, a parent is opened whosever process it is, and a caller in a
+       PID namespace below the core's that its chain places in no job is unknown, not outside. It
+       goes to `main` with the branch below, 3's set, the reaper and 4's call, merged into it:
+       without them `eileen run` would refuse every caller from outside its jobs.
+     - Built on that branch: `wp10/run-adopts-orphans` (#818), with 3's set, 2's reaper and 4's call
+       in one pull request, since none is of use alone. Where it differs from choice 3's text or
+       goes further: the reaper holds the set's lock for the check alone and not for the wait, which
+       is safe since the wait is by a pidfd opened before the check, and so reaches no process but
+       the one checked; the sweep runs on the blocking pool, since it can wait for a fork that is
+       under way; two sweeps are 20 ms apart, so children that exit without end cannot keep it
+       running; the slow tick is 5 s; and `adopt_orphans` answers an error outside a runtime, before
+       it sets anything.
 - Decision (recommended, for the owner's yes or no): On Linux a caller's job is the job of the
   first registered leader that its chain of proven parents reaches, as on macOS (1 (i)). The core
   is the subreaper of what it starts from `eileen run`'s start, set only there and in the tests
@@ -6771,11 +6816,11 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   the same rule for macOS, so both Unix OSes would give MACOS.md section 6's table the same
   answers. The subreaper that the walk needs also hands the core what a cancel leaves, which is
   why choice 4 can close most of point 44's first consequence before the scope.
-- Consequences: Until the owner answers, LINUX.md section 5's rule stands: a worker's Bash
-  commands are outside its job. A cancel ends the one that runs since `wp10/supervisor-tree-kill`
-  (choice 4). On yes, rows (c) and (d) flip.
-  A child the core spawned that is not yet in the registry is unknown for that moment, as on
-  macOS (lineage.rs:147-148 there). A member that a leader leaves behind is unknown from the
+- Consequences: The session rule, by which a worker's Bash commands are outside its job, stood on
+  `main` until #801 merged `wp10/jobs-by-parents-walk` and `wp10/run-adopts-orphans`, with which
+  rows (c) and (d) flip. A cancel ends the command that runs since `wp10/supervisor-tree-kill`
+  (choice 4). A child the core spawned that is not yet in the registry is unknown for that moment,
+  as on macOS (lineage.rs:147-148 there). A member that a leader leaves behind is unknown from the
   leader's exit, where the session rule kept it in the job until the leader was reaped
   (jobs.rs:60-72): it fails closed. The guard, the one child outside every job (detached.rs:1-2),
   is the core's child in no registry and so unknown, which changes nothing, since it reaches the
