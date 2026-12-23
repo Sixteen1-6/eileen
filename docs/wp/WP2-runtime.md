@@ -18,8 +18,13 @@ It also brings up slice S1, the gate for wave W3. `wp2/s1-live` adds
 `eileen_runtime::bootstrap::SliceResolver`, a minimal pure resolver that WP7 phase A replaces,
 and runs the slice live on the owner's PC once `wp3/worker-brain`, `wp4/s1-audio` and
 `wp4/s1-speech` have merged: one fast-path command, one barge-in, one brain answer and one Claude
-job, with the mute hotkey and tray mute, and latencies recorded. The same flow runs in CI with a
-WAV source, the transcript stub and the stub harness.
+job, with the mute hotkey and tray mute, and latencies recorded. The job is a general job that
+writes `hello.txt` into its own folder in the jobs folder, `~/.eileen/jobs` by default and the
+`jobs.folder` setting otherwise; that folder alone is its `JobFolder`, so the write is tier 1 and
+other jobs' folders there are `Elsewhere` (BUILD.md section 2.15, the owner's answer of
+2026-12-23). The same flow runs in CI with a WAV source, the transcript stub and the stub
+harness, with `jobs.folder` set to a folder in the scenario's temporary tree, where it checks
+`hello.txt`.
 
 ## Branch, dependencies and files
 
