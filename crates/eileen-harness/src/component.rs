@@ -224,7 +224,7 @@ impl HarnessComponent {
         }
         let refusal = if spec.session != ws {
             Some("the spec names another session")
-        } else if spec.route != Route::Claude {
+        } else if spec.route != Route::CLAUDE {
             Some("the route is not available")
         } else if tasks.sessions.len() >= MAX_SESSIONS {
             Some("too many sessions run already")

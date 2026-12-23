@@ -1,0 +1,15 @@
+{
+  "approval": "appr_01MAHH7XD0JMRNV7E9Z0C1HT0H",
+  "job": "job_01MAHH7TF84TFF59TDWH9EDD1R",
+  "tier": "consequential",
+  "summary": "Push the branch",
+  "allowed": true,
+  "by": {
+    "voice": {
+      "action_word": "push",
+      "speaker_match": true
+    }
+  },
+  "asked": 1798032321000000,
+  "resolved": 1798032324000000
+}
