@@ -21,7 +21,8 @@ use crate::rtkit::{DEFAULTS, FakeRtkit, this_thread};
 
 /// Why it answers `Unavailable` for the endpoint list and its changes, the trait's defaults.
 const NO_LISTING: &str = "the endpoint list and its changes: LinuxAudioEndpoints has neither \
-                          until the audio-server client asks for the lists and subscribes";
+                          until the audio-server client asks for the lists and the devices' \
+                          events";
 
 /// What the stage lacks to change an endpoint.
 const NO_CHANGES: &str = "a change of endpoints: the fake audio server's devices never change";
