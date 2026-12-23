@@ -4,8 +4,11 @@
 //! and `MachineProbe` through `LinuxMachineProbe`. On the system bus: logind, `UPower` and
 //! power-profiles-daemon; on the session bus: the notification server and the Inhibit portal;
 //! and the session's autostart folder, where the conformance stage puts back the entry it found.
-//! Beside the crate, the core's sockets in the user's runtime folders (`runtime_dir`), whose
-//! helpers are this binary run again through `eileen-supervisor`.
+//! Beside the crate, the core's sockets in the user's runtime folders (`runtime_dir`), and
+//! `eileen run` itself with the shell and the runtime's servers, serving from `/run/user/<uid>`
+//! and stopped at SIGINT (`run`), whose helpers are this binary run again through
+//! `eileen-supervisor`, and the real `eileen` binary holding slice S1's stub conversation from
+//! that folder (`conversation`).
 //! What the other tests share: the shell they test, a runtime of the test's own with a connection
 //! to the system bus, to see what logind did, and a guard that sets the power profile back.
 //!
@@ -27,17 +30,21 @@ use std::path::PathBuf;
 
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, system_bus};
 use eileen_shell_linux::{
-    LinuxShell, LinuxShellSettings, NotifierSettings, SIGN_IN_ARGUMENTS, ShortcutNames,
-    TraySettings,
+    LinuxShell, LinuxShellSettings, NotifierSettings, PORTAL_RETRY_AFTER, SIGN_IN_ARGUMENTS,
+    ShortcutNames, TraySettings,
 };
 use zbus::{OwnedVariant, Variant};
 
 mod conformance;
+mod conversation;
 mod keep_awake;
 mod lock;
 mod machine;
 mod notifications;
+#[path = "../common/on_bus.rs"]
+mod on_bus;
 mod power;
+mod run;
 mod runtime_dir;
 mod toast;
 
@@ -166,6 +173,7 @@ fn settings() -> LinuxShellSettings {
         arguments: SIGN_IN_ARGUMENTS.iter().copied().map(str::to_owned).collect(),
         deadline: DEFAULT_DEADLINE,
         shortcut_names: ShortcutNames::default(),
+        portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray: TraySettings::default(),
     }
 }

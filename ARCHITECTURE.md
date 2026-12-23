@@ -60,7 +60,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
 | `eileen-mesh` | lib | neutral | The Mesh daemon's local socket protocol (its frames are built); the supervised daemon, its events as contract types and the Mesh tools to come |
-| `eileen-audio` | lib | neutral logic, Windows and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
+| `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
 | `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, and the user's permission for the microphone |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
@@ -112,7 +112,7 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 ### Sidecars: `eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
-**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win` crates and Windows target tables behind `eileen-platform` traits.
+**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows, macOS and Linux x64, behind `eileen-platform` traits.
 **Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 

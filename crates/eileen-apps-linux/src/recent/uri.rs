@@ -2,10 +2,10 @@
 //! (RFC 8089, <https://www.rfc-editor.org/rfc/rfc8089>). It is read as `GLib`'s
 //! `g_filename_from_uri` reads it
 //! (<https://gitlab.gnome.org/GNOME/glib/-/blob/main/glib/gconvert.c>): a query or fragment
-//! (`?`, `#`) is dropped, the rest is percent-decoded, and an escaped `/` or NUL or a bad escape
-//! makes it unusable. A path that is not UTF-8 is skipped rather than altered, because the trait
-//! holds a `String`. Other schemes (`sftp:`, `smb:`, `trash:`) are remote, and so is a host
-//! naming this machine: knowing it is this one would mean reading the machine's name.
+//! (`?`, `#`) is dropped, the rest is percent-decoded, and a NUL, escaped or not, an escaped `/`
+//! or a bad escape makes it unusable. A path that is not UTF-8 is skipped rather than altered,
+//! because the trait holds a `String`. Other schemes (`sftp:`, `smb:`, `trash:`) are remote, and
+//! so is a host naming this machine: knowing it is this one would mean reading the machine's name.
 //!
 //! [`file_uri`] goes the other way, as `g_filename_to_uri` does, for the thumbnail cache, which
 //! names a thumbnail after its file's URI: one spelling differs from the writer's, and the
@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 
 /// The local path a `file:` URI names, read as `GLib`'s `g_filename_from_uri` reads it: without
 /// its query or fragment, and percent-decoded. `None` for another scheme, a host other than
-/// `localhost`, an escaped `/` or NUL, a bad escape, or a path that is not UTF-8.
+/// `localhost`, a NUL, an escaped `/`, a bad escape, or a path that is not UTF-8.
 pub(super) fn local_path(uri: &str) -> Option<String> {
     let (scheme, rest) = uri.split_once(':')?;
     if !scheme.eq_ignore_ascii_case("file") {
@@ -39,6 +39,10 @@ pub(super) fn local_path(uri: &str) -> Option<String> {
     let mut rest = path.as_bytes();
     while let Some((&byte, after)) = rest.split_first() {
         rest = after;
+        // XML allows no NUL, but quick-xml passes one on, and no file name holds one.
+        if byte == 0 {
+            return None;
+        }
         if byte != b'%' {
             bytes.push(byte);
             continue;
@@ -139,6 +143,7 @@ mod tests {
             "file:///a%2Fb",
             "file:///a%2fb",
             "file:///a%00b",
+            "file:///a\0b",
             "file:///a%zz",
             "file:///a%2",
             "file:///a%",

@@ -93,7 +93,7 @@ pub(super) fn os(call: &'static str, errno: rustix::io::Errno) -> PlatformError 
 /// `Application`'s program, the first argument of `Exec`; `None` for a `Directory`, a `Link`
 /// with no `URL` and an `Application` with no `Exec` (one started over D-Bus). `Hidden`,
 /// `NoDisplay` and `OnlyShowIn` change nothing, since opening the file ignores them.
-pub(super) fn target(text: &str) -> Result<Option<String>, PlatformError> {
+pub(crate) fn target(text: &str) -> Result<Option<String>, PlatformError> {
     let file = parse(text).ok_or(refused(NOT_AN_ENTRY))?;
     let named = match once(&file, "Type")? {
         Some("Link") => match once(&file, "URL")?.map(unescape) {
@@ -115,13 +115,13 @@ pub(super) fn target(text: &str) -> Result<Option<String>, PlatformError> {
 
 /// An application's entry, as `handler` reads the default application's.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Application {
+pub(crate) struct Application {
     /// The program, the first argument of `Exec`, as [`target`] reads it.
-    pub(super) program: String,
+    pub(crate) program: String,
     /// `Exec` with its string escapes resolved, its quoting and field codes as stored.
-    pub(super) command: String,
+    pub(crate) command: String,
     /// `TryExec`, when it names a program: `GLib` passes over the entry when it is not installed.
-    pub(super) try_exec: Option<String>,
+    pub(crate) try_exec: Option<String>,
 }
 
 /// What the entry `text`, found for a desktop file ID, is to `handler`: `None` for one that is
@@ -129,7 +129,7 @@ pub(super) struct Application {
 /// `Hidden`, read as `GLib` reads a boolean, as the app index reads it). Refused as [`target`]
 /// refuses, and for an application with no `Exec` (one started over D-Bus, whose program no
 /// entry names) and a `TryExec` that is a relative path with a `/`.
-pub(super) fn application(text: &str) -> Result<Option<Application>, PlatformError> {
+pub(crate) fn application(text: &str) -> Result<Option<Application>, PlatformError> {
     let file = parse(text).ok_or(refused(NOT_AN_ENTRY))?;
     let first = file.groups.first().map(|(name, _)| name.as_str());
     let hidden = once(&file, "Hidden")?.is_some_and(|value| boolean(value) == Some(true));

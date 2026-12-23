@@ -15,6 +15,8 @@
 //! - `load` is [`LinuxMachineProbe::load_within`] at `eileen-dbus-linux`'s [`DEFAULT_DEADLINE`],
 //!   since the trait gives it none: `/proc/stat` on the caller's thread, and the power files,
 //!   which the battery's `status` among them can hold, on a named thread within the deadline.
+//!   [`LinuxMachineProbe::new`] reads `/proc/stat` once on its caller's thread, a kernel file no
+//!   other process serves, so the first load's share covers the time since the probe was made.
 //! - Given a bridge, `facts` and `load` take battery saver from the profiles daemon that runs on
 //!   its system bus, the fact `watch` follows, a program's hold on `power-saver` included
 //!   ([`LinuxPower::running_saver`]), within half the call's deadline and before the files, which
@@ -86,8 +88,9 @@ pub struct LinuxMachineProbe {
     data_dir: PathBuf,
     /// What measures the data folder's volume, inside the facts' pass.
     measure: Measure,
-    /// The CPU times at the previous [`load_within`](Self::load_within), and the share it
-    /// reported.
+    /// The CPU times at the previous [`load_within`](Self::load_within), or when the probe was
+    /// made, and the share that call reported (0 before the first); `None` only while
+    /// `/proc/stat` has not been read since the probe was made, its read in `new` having failed.
     cpu: Mutex<Option<(CpuTimes, u8)>>,
     /// The facts' passes, one at a time.
     passes: OneRead,
@@ -100,16 +103,21 @@ pub struct LinuxMachineProbe {
 }
 
 impl LinuxMachineProbe {
-    /// A probe that reads under `root` and measures the volume of `data_dir`. Its `watch` is
-    /// `Unavailable`, and its battery saver the files', until [`Self::with_bridge`] gives it a
-    /// bridge.
+    /// A probe that reads under `root` and measures the volume of `data_dir`, priming the CPU
+    /// times from `/proc/stat` so that the first load covers the time since. Where that read
+    /// fails, nothing is primed, and the first load that reads the file covers the time since
+    /// boot. Its `watch` is `Unavailable`, and its battery saver the files', until
+    /// [`Self::with_bridge`] gives it a bridge.
     #[must_use]
     pub fn new(root: SysRoot, data_dir: impl Into<PathBuf>) -> Self {
+        // Not an error of `new`, since the facts need no `/proc/stat`: a load names the file,
+        // as every load does, while it stays unreadable.
+        let primed = cpu_times(&root).ok().map(|now| (now, 0));
         Self {
             root,
             data_dir: data_dir.into(),
             measure: Measure(Arc::new(read_volume)),
-            cpu: Mutex::new(None),
+            cpu: Mutex::new(primed),
             passes: OneRead::new("eileen-facts"),
             power: OneRead::new("eileen-power"),
             bridge: None,
@@ -149,18 +157,17 @@ impl LinuxMachineProbe {
     /// the profiles daemon that runs, given a bridge, within half of `deadline`; the power files
     /// are read next, on a named thread within what is left of it (past it, `DeadlineExceeded`
     /// naming `MachineProbe::load`, and the share is left for the next call); then `/proc/stat`
-    /// on the caller's thread. The first share covers the time since boot; a call before another
-    /// clock tick has passed repeats the previous share. Unreadable power facts are not reported
-    /// here: the facts' `degraded` list names them.
+    /// on the caller's thread. The first share covers the time since the probe was made
+    /// ([`Self::new`]); a call before another clock tick has passed repeats the previous share,
+    /// 0 before the first. Unreadable power facts are not reported here: the facts' `degraded`
+    /// list names them.
     pub fn load_within(&self, deadline: Deadline) -> Result<(u8, PowerState), PlatformError> {
         let (running, left) = self.running_saver(deadline);
         let root = self.root.clone();
         let power = self
             .power
             .within(LOAD, left, move || read_power(&root, false, running, &mut Vec::new()))?;
-        let text = self.root.read("proc/stat").map_err(ReadError::io("/proc/stat"))?;
-        let now = parse_proc_stat(&text)
-            .ok_or(ReadError::Missing { what: "/proc/stat", field: "cpu" })?;
+        let now = cpu_times(&self.root)?;
         let pct = {
             let mut previous = self.cpu.lock().unwrap_or_else(PoisonError::into_inner);
             let (before, last_pct) = previous.unwrap_or((CpuTimes { busy: 0, total: 0 }, 0));
@@ -306,6 +313,13 @@ fn saver_of(answer: Result<Option<Result<bool, DbusError>>, PlatformError>) -> R
             "battery saver: the D-Bus bridge failed ({error}); taken from the files"
         )),
     }
+}
+
+/// The whole machine's CPU times from `/proc/stat` under `root`, an unreadable file or one
+/// without its `cpu` line named as the facts' reads name theirs.
+fn cpu_times(root: &SysRoot) -> Result<CpuTimes, ReadError> {
+    let text = root.read("proc/stat").map_err(ReadError::io("/proc/stat"))?;
+    parse_proc_stat(&text).ok_or(ReadError::Missing { what: "/proc/stat", field: "cpu" })
 }
 
 /// Reads every fact under `root`, with the data folder's volume as given and battery saver

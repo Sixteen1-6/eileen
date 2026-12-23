@@ -1,9 +1,10 @@
 //! The seed corpora of this crate's fuzz targets replay as ordinary tests (BUILD.md section
 //! 4.7), each with `fuzz/regressions/<target>/` when it exists, and each entry runs under
 //! property tests: on any bytes, and on its seeds mutated, so that cases get past each format's
-//! first line (a desktop entry's group header, PNG's signature). They run on stable in
-//! `logic-linux`, 256 cases each, and are no substitute for fuzzing a target for 10 minutes
-//! (BUILD.md section 6.12, acceptance 4). The crate builds only on Linux, so they run only there.
+//! first line (a desktop entry's group header, PNG's signature, the `xbel` root of a bookmark
+//! file). They run on stable in `logic-linux`, 256 cases each, and are no substitute for fuzzing
+//! a target for 10 minutes (BUILD.md section 6.12, acceptance 4). The crate builds only on Linux,
+//! so they run only there.
 
 use std::path::{Path, PathBuf};
 
@@ -48,6 +49,11 @@ fn desktop_entry_corpus_replays() {
 #[test]
 fn thumbnail_text_corpus_replays() {
     replay("thumbnail_text", fuzz_entry::thumbnail_text);
+}
+
+#[test]
+fn recent_xbel_corpus_replays() {
+    replay("recent_xbel", fuzz_entry::recent_xbel);
 }
 
 /// One change to a seed, at a place chosen among the bytes it has by then.
@@ -146,5 +152,15 @@ proptest! {
     #[test]
     fn thumbnail_text_holds_for_mutated_seeds(bytes in mutated_seed("thumbnail_text")) {
         prop_assert_eq!(fuzz_entry::thumbnail_text(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn recent_xbel_holds_for_any_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..1024)) {
+        prop_assert_eq!(fuzz_entry::recent_xbel(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn recent_xbel_holds_for_mutated_seeds(bytes in mutated_seed("recent_xbel")) {
+        prop_assert_eq!(fuzz_entry::recent_xbel(&bytes), Ok(()));
     }
 }

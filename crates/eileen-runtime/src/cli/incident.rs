@@ -45,28 +45,35 @@ pub(super) fn show() -> Result<(), CliError> {
     .map_err(|e| CliError::IncidentOutput(e.kind()))
 }
 
-/// Eileen's data folder: `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, else (off Windows)
-/// the XDG state folder's `eileen`.
+/// Eileen's data folder: the first of [`data_dirs`].
 pub(super) fn data_dir(
     var: impl Fn(&'static str) -> Option<OsString>,
 ) -> Result<PathBuf, CliError> {
+    data_dirs(var).next().ok_or(CliError::NoDataDir)
+}
+
+/// The folder each variable that is set gives for Eileen's data, the one in use first
+/// (BUILD.md 2.15): `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen` on Windows, else (off
+/// Windows) `$XDG_DATA_HOME/eileen` when that variable is an absolute path, else
+/// `$HOME/.local/share/eileen` when `HOME` is one, as `eileen_shell_linux::default_data_dir`
+/// finds it.
+pub(super) fn data_dirs(
+    var: impl Fn(&'static str) -> Option<OsString>,
+) -> impl Iterator<Item = PathBuf> {
     let set = |key| var(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(dir) = set("EILEEN_DATA_DIR") {
-        return Ok(dir);
-    }
-    if let Some(local) = set("LOCALAPPDATA") {
-        return Ok(local.join("eileen"));
-    }
     #[cfg(not(windows))]
-    {
-        if let Some(state) = set("XDG_STATE_HOME") {
-            return Ok(state.join("eileen"));
-        }
-        if let Some(home) = set("HOME") {
-            return Ok(home.join(".local/state/eileen"));
-        }
-    }
-    Err(CliError::NoDataDir)
+    let absolute = |key| set(key).filter(|base: &PathBuf| base.is_absolute());
+    [
+        set("EILEEN_DATA_DIR"),
+        #[cfg(windows)]
+        set("LOCALAPPDATA").map(|local| local.join("eileen")),
+        #[cfg(not(windows))]
+        absolute("XDG_DATA_HOME").map(|data| data.join("eileen")),
+        #[cfg(not(windows))]
+        absolute("HOME").map(|home| home.join(".local/share/eileen")),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// The fixed-width UTC prefix sorts in capture order, even after a restore. The incident

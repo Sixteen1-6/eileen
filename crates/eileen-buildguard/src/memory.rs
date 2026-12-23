@@ -46,9 +46,33 @@ pub trait MemorySource {
     /// on a [`ManualClock`](crate::clock::ManualClock) never waits in real time.
     fn sample(&mut self, clock: &dyn Clock) -> io::Result<MemorySample>;
 
+    /// The computer's physical memory, MB, when the source knows it: how many builds run at once
+    /// follows from it ([`crate::capacity::Capacity`]).
+    fn physical_mb(&self) -> Option<u32> {
+        None
+    }
+
     /// True for the PC's real memory. Only a real source writes the machine-wide files.
     fn is_real(&self) -> bool {
         false
+    }
+}
+
+/// This computer's physical memory, MB; `None` when the OS does not say.
+#[must_use]
+pub fn physical_mb() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        crate::ffi::physical_bytes().ok().map(mb)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::ffi::sysctl(c"hw.memsize").ok().map(|[bytes]| mb(bytes))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+        u32::try_from(meminfo_kb(&meminfo, "MemTotal")? / 1024).ok()
     }
 }
 
@@ -82,13 +106,21 @@ fn mb(bytes: u64) -> u32 {
 pub struct FakeMemory {
     queue: VecDeque<MemorySample>,
     last: Option<MemorySample>,
+    physical_mb: Option<u32>,
 }
 
 impl FakeMemory {
     /// Readings that start with `samples`.
     #[must_use]
     pub fn new(samples: impl IntoIterator<Item = MemorySample>) -> Self {
-        Self { queue: samples.into_iter().collect(), last: None }
+        Self { queue: samples.into_iter().collect(), last: None, physical_mb: None }
+    }
+
+    /// The same readings on a computer with `physical_mb` of memory, which is otherwise unknown.
+    #[must_use]
+    pub const fn on_computer_with(mut self, physical_mb: u32) -> Self {
+        self.physical_mb = Some(physical_mb);
+        self
     }
 
     /// One reading, repeated for ever.
@@ -109,6 +141,10 @@ impl MemorySource for FakeMemory {
             self.last = Some(next);
         }
         self.last.ok_or_else(|| io::Error::other("no fake memory reading queued"))
+    }
+
+    fn physical_mb(&self) -> Option<u32> {
+        self.physical_mb
     }
 }
 
@@ -205,6 +241,10 @@ impl MemorySource for SystemMemory {
         })
     }
 
+    fn physical_mb(&self) -> Option<u32> {
+        physical_mb()
+    }
+
     fn is_real(&self) -> bool {
         true
     }
@@ -283,6 +323,10 @@ impl MemorySource for SystemMemory {
         self.sample_macos(clock, crate::ffi::vm_pages, || crate::ffi::sysctl(c"vm.swapusage"))
     }
 
+    fn physical_mb(&self) -> Option<u32> {
+        physical_mb()
+    }
+
     fn is_real(&self) -> bool {
         true
     }
@@ -322,6 +366,10 @@ impl MemorySource for SystemMemory {
             headroom_mb: u32::try_from(headroom_kb / 1024).unwrap_or(u32::MAX),
             paging_kb_s,
         })
+    }
+
+    fn physical_mb(&self) -> Option<u32> {
+        physical_mb()
     }
 
     fn is_real(&self) -> bool {
@@ -521,6 +569,7 @@ mod tests {
         let first = memory.sample(&clock).unwrap();
         assert!(first.avail_mb > 0, "some memory is available");
         assert!(memory.is_real(), "real");
+        assert!(memory.physical_mb().is_some_and(|mb| mb > 0), "the computer's own memory");
     }
 
     #[test]

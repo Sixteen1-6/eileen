@@ -31,18 +31,19 @@ use tokio::time::timeout;
 
 use super::{CallerUnknown, Callers, Limits, Loopback, bind};
 use crate::driver::Shutdown;
-use crate::paths::PathScope;
 use crate::paths::place::Grounds;
+use crate::paths::{PathForm, PathScope};
 use crate::sessions::{RandomFailed, Sessions, TOKEN_BYTES, TokenSource};
 
 /// Every test session works in `C:\job`.
 fn grounds() -> Grounds {
     let scope = PathScope {
         job_folders: vec![r"C:\job".to_owned()],
-        data_dir: r"C:\data".to_owned(),
+        data_dirs: vec![r"C:\data".to_owned()],
         ..PathScope::default()
     };
-    Grounds { cwd: r"C:\job".to_owned(), env: BTreeMap::new(), scope }
+    let cwd = r"C:\job".to_owned();
+    Grounds { form: PathForm::Windows, cwd, env: BTreeMap::new(), scope }
 }
 
 /// A probe whose every call notes it was asked, then waits until the test lets it go, or 30
@@ -234,7 +235,12 @@ fn rig() -> Rig {
 impl Rig {
     /// Opens `session` under `role`, with the caller inside its own job; returns its token.
     fn open(&self, session: WorkerSessionId, role: ShimRole) -> String {
-        let (hook, _) = self.sessions.open(session, role, grounds()).unwrap();
+        self.open_on(session, role, grounds())
+    }
+
+    /// As [`Self::open`], with the session's own `grounds`.
+    fn open_on(&self, session: WorkerSessionId, role: ShimRole, grounds: Grounds) -> String {
+        let (hook, _) = self.sessions.open(session, role, grounds).unwrap();
         *self.callers.0.lock().unwrap() =
             Some(PeerFacts { image: None, jobs: vec![JobKey::Session(session)], in_any_job: true });
         hook.token.expose().to_owned()
@@ -696,6 +702,46 @@ async fn a_worker_s_read_reaches_the_core_with_its_path_placed() {
         vec![("file_path".to_owned(), PathClass::JobFolder, PathAccess::Read, path)],
         "placed against the session's own folders"
     );
+}
+
+#[tokio::test]
+async fn a_linux_worker_s_write_reaches_the_core_as_its_job_s_and_a_read_elsewhere_does_not() {
+    let probe = FakePathProbe::new(PathForm::Linux);
+    for folder in ["", "/home", "/home/u", "/home/u/job", "/etc", "/etc/passwd"] {
+        let existing = if folder.is_empty() { "/" } else { folder }.to_owned();
+        let found = FinalPath { existing, missing: vec!["HEAD".to_owned()] };
+        probe.set_final_path(&format!("{folder}/HEAD"), Ok(found));
+    }
+    let new = FinalPath { existing: "/home/u/job".into(), missing: vec!["hello.txt".into()] };
+    probe.set_final_path("/home/u/job/hello.txt", Ok(new));
+    let mut rig = rig_probing(Limits::default(), false, Arc::new(probe));
+    let scope = PathScope {
+        job_folders: vec!["/home/u/job".to_owned()],
+        data_dirs: vec!["/home/u/.local/share/eileen".to_owned()],
+        ..PathScope::default()
+    };
+    let cwd = "/home/u/job".to_owned();
+    let linux = Grounds { form: PathForm::Linux, cwd, env: BTreeMap::new(), scope };
+    let token = rig.open_on(ws(1), ShimRole::Worker(ws(1)), linux);
+    let rows = [
+        ("Write", "/home/u/job/hello.txt", PathClass::JobFolder, PathAccess::Write),
+        ("Read", "/etc/passwd", PathClass::Elsewhere, PathAccess::Read),
+    ];
+    for (tool, path, class, access) in rows {
+        let mut body: Value = serde_json::from_str(&read_body(path)).unwrap();
+        body["tool_name"] = json!(tool);
+        let (header, body) = (ws(1).to_string(), body.to_string());
+        let request = hook_request(rig.port, ws(1), "pre-tool-use", &token, &header, &body);
+        let _conn = rig.post(&request).await;
+        let Input::Hook(_, HookRequest::PreToolUse { paths, .. }) = rig.next_input().await else {
+            panic!("a PreToolUse for the core");
+        };
+        let placed: Vec<_> = paths
+            .into_iter()
+            .map(|fact| (fact.class, fact.access, fact.canonical.into_inner()))
+            .collect();
+        assert_eq!(placed, vec![(class, access, path.to_owned())], "{tool}");
+    }
 }
 
 #[tokio::test]

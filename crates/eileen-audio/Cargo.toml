@@ -41,6 +41,12 @@ tracing.workspace = true
 cpal.workspace = true
 eileen-audio-win.workspace = true
 
+# The device streams on Linux, on Eileen's own client of the audio server, with the deadlines their
+# calls take and the errors they answer. cpal would link ALSA there, which section 4.1 keeps out.
+[target.'cfg(target_os = "linux")'.dependencies]
+eileen-audio-linux.workspace = true
+eileen-platform.workspace = true
+
 # The device streams on macOS, over Core Audio itself: `device::coreaudio` says why not cpal.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 eileen-audio-mac.workspace = true

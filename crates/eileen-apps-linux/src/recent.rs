@@ -53,6 +53,7 @@ use eileen_contracts::tools::apps::FileKind;
 
 pub(crate) use uri::file_uri;
 pub(crate) use watch::WATCHING;
+pub(crate) use xbel::read_bookmarks;
 
 use crate::open::OPEN_FLAGS;
 use crate::{FileError, Session};
@@ -138,7 +139,7 @@ impl RecentlyUsed {
         // The read stops one byte past the limit, and a file that reaches that byte is refused,
         // even when the cut leaves what was read broken.
         let mut limited = BufReader::new(file.take(MAX_FILE_BYTES + 1));
-        let read = xbel::read_bookmarks(&mut limited);
+        let read = read_bookmarks(&mut limited);
         if limited.get_ref().limit() == 0 {
             let detail = format!("larger than {} MiB", MAX_FILE_BYTES >> 20);
             return Err(FileError::Invalid { what: FILE_NAME, detail });

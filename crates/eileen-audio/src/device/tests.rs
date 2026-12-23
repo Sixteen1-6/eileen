@@ -217,15 +217,20 @@ fn stepped() -> Stepped {
     Stepped { keeper, orders, mic, run, heard }
 }
 
-impl Stepped {
-    /// Steps until there is nothing to do yet, and says when to come back.
-    fn settle(&mut self) -> Next {
-        loop {
-            let next = self.keeper.step();
-            if next != Next::Again {
-                return next;
-            }
+/// Steps `keeper` until there is nothing to do yet, and says when to come back.
+pub(super) fn settle<H: Host>(keeper: &mut Keeper<H>) -> Next {
+    loop {
+        let next = keeper.step();
+        if next != Next::Again {
+            return next;
         }
+    }
+}
+
+impl Stepped {
+    /// Steps its keeper as [`settle`] does.
+    fn settle(&mut self) -> Next {
+        settle(&mut self.keeper)
     }
 
     /// Runs for `time` as the device thread does, with a buffer from the device each 10 ms while

@@ -1,8 +1,9 @@
 //! Where captured audio comes from and where playback goes (BUILD.md section 4.7): production
-//! opens the default devices, through WASAPI or Core Audio, and tests use a WAV file, a capture to a WAV and a
-//! mixer that feeds playback back into the input, so the end-to-end tests run without a sound
-//! card: [`WavSource`](crate::WavSource), [`CaptureSink`](crate::CaptureSink) and
-//! [`RoomMixer`](crate::RoomMixer). The real ones, on Windows and macOS, are in `device`.
+//! opens the default devices, and tests use a WAV file, a capture to a WAV and a mixer that feeds
+//! playback back into the input, so the end-to-end tests run without a sound card:
+//! [`WavSource`](crate::WavSource), [`CaptureSink`](crate::CaptureSink) and
+//! [`RoomMixer`](crate::RoomMixer). The ones over devices, on Windows, Linux and macOS, are in
+//! `device`.
 //!
 //! A source or sink owns its timing, as a device's streams do, and calls the component's callback
 //! once per buffer: a device on its own audio thread, a test source or sink on a tokio task while
@@ -94,7 +95,8 @@ pub trait AudioStream: Send {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct StreamHealth {
     /// No buffer has moved for a while: the device is gone, failed or stuck, and the stream has
-    /// not come back on another yet. It keeps trying. True as well of a loopback nothing plays on.
+    /// not come back on another yet. It keeps trying. True as well of Windows' loopback while
+    /// nothing plays.
     pub stalled: bool,
     /// Devices the stream has run on, one after the other, each from its first buffer.
     pub devices: u32,

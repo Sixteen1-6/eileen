@@ -16,8 +16,8 @@
 //!   ([`set_run_at_sign_in`]), logind's lock state ([`SessionLock`]), keeping the session awake
 //!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the portal's shortcuts
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's
-//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, and the
-//!   mute hotkey's and tray's mutes; [`LinuxPlatform`], the root's pieces on one [`Bridge`].
+//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, the
+//!   tray's mute, the hotkey's mute and unmute; [`LinuxPlatform`], the root's pieces.
 //!
 //! # Does not own
 //!
@@ -61,7 +61,7 @@
 //!   (recorded `mountinfo`, XDG folders) over real trees a guard removes. D-Bus clients run on
 //!   fakes on `eileen-dbus-linux`'s private bus (feature `private-bus`, tests only) in paused time,
 //!   and [`LinuxShell`], its `ShellHost` suite (also on the fake), `watch` and [`component()`] on a
-//!   bridge to it; the desktop lane runs all but the last on real buses, the facts within 200 ms.
+//!   bridge to it; the desktop lane runs all for real, the last in `eileen run`, facts in 200 ms.
 //! - A bug here starts as a machine panel line or spoken hour the PC does not explain, a call the
 //!   desktop does not honour, or a path classified under a name the kernel does not give it.
 //!
@@ -114,13 +114,14 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{SIGN_IN_ARGUMENTS, default_autostart_dir, set_run_at_sign_in};
-pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component, component_with_clock};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::{Bridge, DbusError};
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
-    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames, mute_input,
+    MUTE_HOTKEY, MUTE_ITEM, PORTAL_RETRY_AFTER, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId,
+    ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use kit::LinuxPlatform;
