@@ -68,7 +68,7 @@ pub(crate) fn job(n: u64, status: JobStatus) -> Job {
         ordinal: None,
         spec,
         status,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-test".to_owned(),
         session: None,
         created: at,
@@ -345,7 +345,7 @@ fn a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal() {
         name: canary.to_owned(),
         ordinal: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-test".to_owned(),
         reason: String::new(),
     };

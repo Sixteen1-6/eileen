@@ -15,7 +15,7 @@ use crate::session::{is_brain, shim_role};
 use crate::{BrainModel, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds};
 
 fn model() -> BrainModel {
-    BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() }
+    BrainModel { route: Route::CLAUDE, model: "claude-haiku-5-5".to_owned() }
 }
 
 #[test]
@@ -110,7 +110,7 @@ async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<boo
         out: Out { inputs },
         session,
     };
-    let model = BrainModel { route: Route::Codex, model: "gpt".to_owned() };
+    let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
     let (_commands, commands) = mpsc::channel(1);
     let (stop, stopped) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);

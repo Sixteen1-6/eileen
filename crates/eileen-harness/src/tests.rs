@@ -23,11 +23,16 @@ fn at_once<F: Future>(future: F) -> F::Output {
     }
 }
 
+/// A route no build of Eileen has a driver or a proper name for.
+fn unheard_of() -> Route {
+    Route::new("some-later-agent").unwrap()
+}
+
 #[test]
 fn only_the_claude_route_has_a_worker_driver() {
-    for route in Route::ALL {
+    for route in Route::KNOWN.into_iter().chain([unheard_of()]) {
         let driver = worker_for(route, &HarnessConfig::default(), &Arc::new(Redactor::new()));
-        if route == Route::Claude {
+        if route == Route::CLAUDE {
             assert!(matches!(driver, Ok(AnyWorker::Claude(_))), "v0.1 builds Claude");
         } else {
             let refused = Some(DriverError::RouteUnavailable { route });
@@ -39,25 +44,26 @@ fn only_the_claude_route_has_a_worker_driver() {
 #[test]
 fn a_claude_worker_without_a_session_reports_any_language_and_no_events() {
     let mut worker =
-        worker_for(Route::Claude, &HarnessConfig::default(), &Arc::new(Redactor::new())).unwrap();
-    assert_eq!(worker.route(), Route::Claude, "its route");
+        worker_for(Route::CLAUDE, &HarnessConfig::default(), &Arc::new(Redactor::new())).unwrap();
+    assert_eq!(worker.route(), Route::CLAUDE, "its route");
     assert_eq!(worker.languages(), LanguageSupport::Any, "Claude reports any language");
     assert!(at_once(worker.next_event()).is_none(), "no session, so no event");
 }
 
 #[test]
 fn the_claude_brain_needs_a_session_before_its_first_turn() {
-    let mut brain = brain_for(Route::Claude, &HarnessConfig::default()).unwrap();
-    assert_eq!(brain.route(), Route::Claude, "the selected route");
+    let mut brain = brain_for(Route::CLAUDE, &HarnessConfig::default()).unwrap();
+    assert_eq!(brain.route(), Route::CLAUDE, "the selected route");
     assert_eq!(brain.languages(), LanguageSupport::Any, "Claude reports any language");
     let turn = brain.turn(TurnId::from_parts(1, 1), "Hello".to_owned());
     assert_eq!(at_once(turn), Err(DriverError::NoSession), "no session for the turn");
     assert_eq!(at_once(brain.interrupt()), Err(DriverError::NoSession), "nothing to interrupt");
     assert_eq!(at_once(brain.next_event()), None, "no event before start");
     let result = at_once(brain_benchmark(&mut brain, &BrainSuite::default()));
-    assert_eq!(result.route, Route::Claude, "the benchmarked route");
+    assert_eq!(result.route, Route::CLAUDE, "the benchmarked route");
     assert_eq!(result.first_word_p50_ms, None, "the stub measures nothing");
-    for route in Route::ALL.into_iter().filter(|route| *route != Route::Claude) {
+    let others = Route::KNOWN.into_iter().filter(|route| *route != Route::CLAUDE);
+    for route in others.chain([unheard_of()]) {
         let unavailable = brain_for(route, &HarnessConfig::default()).err();
         assert_eq!(unavailable, Some(DriverError::RouteUnavailable { route }), "a designed slot");
     }

@@ -132,7 +132,7 @@ impl Harness {
         init_deadline: Duration,
     ) -> Self {
         let mut cfg = config(dir, "brain-two-turns.ndjson", init_deadline);
-        let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+        let brain = |model: &str| BrainModel { route: Route::CLAUDE, model: model.to_owned() };
         cfg.brain = Some(BrainSetup { primary: brain(model), fallback: fallback.map(brain) });
         let jobs = Jobs::new();
         cfg.jobs = Some(jobs.clone());
@@ -205,7 +205,7 @@ impl Harness {
             BrainEvent::Ready { which, instance, route, model } => {
                 assert_eq!(
                     (route, model.as_str(), ctx),
-                    (Route::Claude, MODEL, TraceCtx::default())
+                    (Route::CLAUDE, MODEL, TraceCtx::default())
                 );
                 format!("ready {which:?} {instance}")
             }

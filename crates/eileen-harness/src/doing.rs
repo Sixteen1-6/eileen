@@ -329,12 +329,12 @@ mod tests {
         let doing = Doing::default();
         let entry = doing.enter(session(1));
         let job = JobId::from_parts(AT, 7);
-        entry.job(job, Route::Claude);
-        let origin = Some(CallOrigin::Worker { job, session: session(1), route: Route::Claude });
+        entry.job(job, Route::CLAUDE);
+        let origin = Some(CallOrigin::Worker { job, session: session(1), route: Route::CLAUDE });
         assert_eq!(doing.origin(session(1), None), origin);
         doing.called(session(1), None, "toolu_1");
         assert_eq!(doing.origin(session(1), Some("toolu_1")), origin, "whatever the call's id");
-        entry.job(JobId::from_parts(AT, 8), Route::Claude);
+        entry.job(JobId::from_parts(AT, 8), Route::CLAUDE);
         assert_eq!(doing.origin(session(1), None), origin, "a second bind is refused");
         entry.interrupted();
         assert_eq!(doing.origin(session(1), None), origin, "the same job goes on");
