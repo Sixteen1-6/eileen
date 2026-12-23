@@ -437,7 +437,7 @@ fn a_dispatch_is_refused_with_a_sentence_unless_an_addressed_brain_turn_asked() 
     let session = WorkerSessionId::from_parts(7, 7);
     let worker = Caller::Shim { connection: 2, role: ShimRole::Worker(session) };
     let from_worker =
-        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::Claude };
+        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::CLAUDE };
     let with = |extra: Value| {
         let mut args = hello();
         if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {

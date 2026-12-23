@@ -689,6 +689,87 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
+- `wp4/s1-speech-phonon` (2026-12-23): Phonon 31M behind `Synth` (`phonon`), the owner's voice
+  of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
+  held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
+  - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
+    against pins in `phonon`, written as `models.toml` entries at Hugging Face revision a924866d
+    (each `file` under the models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which
+    hashes as it streams and returns the path `ptts` opens. They move into `models.toml` as they
+    are with D101, when `eileen-speech setup` should fetch them; no hub, no network.
+  - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
+    or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
+    each item and each piece. Pieces grow from one frame less 10 ms to one second however the
+    sound comes, so the first sound leaves after one frame and a clause of about 28 s fits the 32
+    runs; the held 10 ms makes the last piece always non-empty and marked `last`. The stream is
+    dropped inside a `Beat::call` however the clause ends, since that joins `ptts`'s workers.
+    24 kHz is the contract's rate and playback's `SYNTH_RATE`, so nothing is resampled. English
+    with `Rules::DEFAULT`, normalized once, by `ptts` inside the stream; text with nothing left
+    to say is silence.
+  - **Threads.** `xn`'s pool is started through `xn::threadpool::start_pool_with` on threads of
+    the engine's own, before the model's first operation; `xn::set_num_threads` is never called,
+    since it writes `RAYON_NUM_THREADS` while other threads may read the environment. Two threads
+    by default, as the brief asked; the D101 amendment says four (`speech.threads`), which the
+    owner settles.
+  - **Measured** on this Mac (release build, the sentence in `phonon::tests::owner_pc`, 5 runs,
+    median): 2 threads, first piece 9.5 ms, real-time factor 0.044, warm-up 101 ms; 4 threads,
+    6.4 ms, 0.030, 67 ms. The debug profile is about twice as slow. Peak resident memory of the
+    test process at 2 threads, model loaded and 5 sentences said: 350 MB (not yet broken down).
+  - **Prior art.** gradium-ai/xn-ptts `ptts-ws-server/src/tts.rs` at 3b4ddd91 (a primed session
+    per voice, text that normalizes to nothing is silence); kyutai-labs/pocket-tts
+    `pocket_tts/models/tts_model.py` at 796abfa0 (a stop read between frames). Both hand out one
+    frame at a time; growing pieces and the held tail are what a capped run count needed.
+  - **Evidence.** `phonon::tests` (scripted frames: order, the last piece, stop, a sink that wants
+    no more, a failure part way, the beat, batches of 16 frames cut to one second, no empty piece
+    however many went before, the stream dropped inside the beat, text with nothing to say, the
+    pool and the environment, 25 s within 32 runs, the pins and the file check) and
+    `phonon::tests::owner_pc` (the real model, with `EILEEN_PHONON_MODELS` naming a models folder
+    that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
+  - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
+    voice's thread; the pool's width holds for the life of the process.
+
+- `wp4/s1-speech-asr-thread` (the recognizer's thread): `asr::Asr` runs one `decoder::Decoder`
+  for every source on the thread `eileen-asr`, and `asr::Stream` is one source's
+  `listen::Recognizer`, whose calls only put work into a queue or look at the last words. Crate
+  private, on a scripted decoder until the real one lands; nothing starts it yet.
+  - **What it does.** At most 8,192 items of all sources wait, the microphone's first. A pause is
+    decoded to its end on a copy of the turn's state, which is skipped or given up when the speaker
+    goes on. A turn that ends on settled words has its final at once; any other is told when it is
+    there. A turn that finds the queue full, or that the decoder fails on, has no words, and no
+    other turn is touched. A final whose receiver is dropped takes its turn's waiting windows with
+    it, undecoded, and a dropped `Stream` takes its turn's state, also when the queue is full: a
+    break is a mark of its own beside the queue, one number for each source, which the thread
+    reads first. When a source's new `Stream` replaces the old one, only a window of a larger turn
+    number opens a new turn, and what the old one sends or drops of its older turn touches nothing
+    of the new one's: a turn of the old one that has no window frees nothing, even when the queue
+    has no room for its end. `Asr::fit` says `Failing` after
+    three such failures in a row or when the thread is gone, and `Stuck` while one call takes over
+    30 s. A final that the end cuts short closes without an answer, never with empty words.
+  - **How it ends.** `Asr::ended` stops the thread and is done when it and the decoder are gone.
+    The part that joins the engines puts one limit of 1.5 s around this and the voice's end
+    together. `Asr::start` takes a `synth::Stop`, the same kind a clause has: a decoder that hooks
+    `RunOptions::terminate` on it is cut short, and one that does not is waited for.
+  - **A replay.** The 5,625 windows of a full ring fit at once, in about 6 MB. The slow PC took
+    0.47 s for a second of audio (voice-stack report, section 4), so ten seconds of speech have
+    their words after 5 s. At worst the ring is all speech: a first turn of 120 s has its words
+    after 57 s, the last word said is there after 85 s, and the thread has caught up with the live
+    audio after 160 s. Once the pipe leaves a replay unread while a final is awaited (Smart Turn's
+    decision below), at most one turn of it waits here. These times are for finals that are
+    awaited: `listen.rs` today reads an awaited final once with `try_recv` and drops it, and such
+    a turn is then not decoded at all, so a replay costs nothing and has no words until the outbox
+    part waits for them.
+  - **Evidence.** `asr::tests`, 32 tests on a real thread whose decoder stops before each run of
+    its model until the test lets it go on. Nothing in them sleeps or waits for time. Each rule
+    was broken once to see a test fail; one break goes unseen, because only the memory shows it:
+    a settle's copy that is dropped after its words went out.
+  - **For the parts that follow.** `lane` is in use, and its `dead_code` line is out. In `decoder`
+    only `Flushed` keeps one, until the first real decoder answers with it. `Stream` says `current`
+    when a settle's words cover every window, and never `stable`: the contract's "the recognizer
+    will not change it" holds only for a final, since a speaker who goes on can change even the
+    last settled word. Giving settled words a meaning of their own would be an amendment.
+  - **Not measured.** The times above are arithmetic on the voice-stack report's figures. What the
+    copy of a real state costs and what a settle costs beside Smart Turn on the slow PC wait for
+    the real decoder.
 
 ## Surprises
 
@@ -1583,6 +1664,42 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
     again therefore waits until no turn was open and nothing was said for longer than the 2 s a
     write may take, or it swallows a turn that had just ended.
+
+- The recognizer's thread (`wp4/s1-speech-asr-thread`): one queue that both ends can look into.
+  - **Read.** Kyutai's Moshi server,
+    [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs)
+    (Apache-2.0 for the Rust code); sherpa-onnx's streaming server,
+    [online-websocket-server-impl.cc](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-websocket-server-impl.cc)
+    (Apache-2.0); the dictation app Handy,
+    [transcription.rs](https://github.com/cjpais/Handy/blob/da0efb5e43273ce8bd5901362079726b9843d62d/src-tauri/src/managers/transcription.rs),
+    `transcription/live.rs` and `engine_supervisor/supervisor.rs` (MIT). Ideas only; no code was
+    copied.
+  - **The same.** One thread owns the model and the state of every stream (Moshi). Audio and the
+    end of a turn take the same way in, so a final never overtakes its windows, and audio that
+    waits for a turn nobody wants is dropped and not decoded (Handy). Time in the queue is no
+    timeout; only the running call has a limit (Handy). A guard tells the others when the thread
+    ends, also by a panic (Handy).
+  - **Better here.** In all three the audio that waits has no limit; here a full queue costs one
+    turn, and that turn's windows make room at once. sherpa-onnx looks for work every 10 ms and
+    Moshi every 2 ms when idle; here an item wakes the thread. Moshi ends its model loop on the
+    first error and only logs it; here one error costs one turn, and three in a row are reported,
+    so that the process starts again. None of the three decodes a pause ahead of the end of the
+    turn, so each pays for the end after it is known (sherpa-onnx pads 0.8 s then). Here the pause
+    is decoded on a copy while the turn waits, and that work is the final's.
+  - **A queue of its own, not a channel.** The thread has to see whether the pause it settles is
+    over without taking what comes next, the microphone goes before the others, and a lost turn
+    takes its windows back. A channel does none of these, and emptying one into a second queue
+    would need a second limit. The lock is held for a look, never during a call into the model.
+  - **The end of a turn is decoded once.** A settle that runs when the final is asked for goes on,
+    since both need the same words, and one that has more work behind it does not start. A break
+    gives up a running settle only when it drops the turn, so the break of a false start right
+    after the end leaves the settle that the final waits on.
+  - **Words that stand.** A turn's own state is up to 560 ms behind a settle. Its words are shown
+    again only once they change, so a sentence that goes on does not first lose its last words.
+  - **An error in a settle costs the turn too**, though the state it was copied from is whole. The
+    same run would come again at the end of the turn, and with one rule each broken turn counts
+    once, wherever it broke. What shows that the model works is a turn decoded to an end, not a
+    window taken in: most windows only wait for the next run.
 
 Open questions the speech series has raised, each proposed in its pull request:
 

@@ -1,7 +1,7 @@
 //! Tests of each child's own Job Object and the registry it enters (decision D86); on Linux, in
-//! `linux`, of what descends from each child, which is its job there. The helpers are this test
-//! binary run again; a helper that must stay alive blocks on `block.lock`, which the test holds.
-//! Every wait has a bound, and nothing sleeps.
+//! `linux`, of what descends from each child, which is its job there, and on macOS, in `macos`,
+//! the same. The helpers are this test binary run again; a helper that must stay alive blocks on
+//! `block.lock`, which the test holds. Every wait has a bound, and nothing sleeps.
 
 use eileen_contracts::connectors::SidecarId;
 
@@ -40,7 +40,7 @@ fn the_registry_prints_none_of_its_entries() {
     });
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
     let dir = TempDir::new("registry");
@@ -70,6 +70,8 @@ fn a_dropped_child_leaves_the_registry_and_a_restarted_key_holds_both() {
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
 
 #[cfg(windows)]
 pub(super) mod win {

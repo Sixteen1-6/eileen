@@ -339,7 +339,7 @@ fn job(n: u128) -> CallOrigin {
     CallOrigin::Worker {
         job: JobId::from_parts(1_790_000_000_000, n),
         session: ws(n),
-        route: Route::Claude,
+        route: Route::CLAUDE,
     }
 }
 

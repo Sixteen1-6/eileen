@@ -18,8 +18,13 @@ It also brings up slice S1, the gate for wave W3. `wp2/s1-live` adds
 `eileen_runtime::bootstrap::SliceResolver`, a minimal pure resolver that WP7 phase A replaces,
 and runs the slice live on the owner's PC once `wp3/worker-brain`, `wp4/s1-audio` and
 `wp4/s1-speech` have merged: one fast-path command, one barge-in, one brain answer and one Claude
-job, with the mute hotkey and tray mute, and latencies recorded. The same flow runs in CI with a
-WAV source, the transcript stub and the stub harness.
+job, with the mute hotkey and tray mute, and latencies recorded. The job is a general job that
+writes `hello.txt` into its own folder in the jobs folder, `~/.eileen/jobs` by default and the
+`jobs.folder` setting otherwise; that folder alone is its `JobFolder`, so the write is tier 1 and
+other jobs' folders there are `Elsewhere` (BUILD.md section 2.15, the owner's answer of
+2026-12-23). The same flow runs in CI with a WAV source, the transcript stub and the stub
+harness, with `jobs.folder` set to a folder in the scenario's temporary tree, where it checks
+`hello.txt`.
 
 ## Branch, dependencies and files
 
@@ -1211,6 +1216,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
     there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
     failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
     `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+- `wp2/saved-formats` (feature, decision D102, toward acceptance 7): every row of `eileen.db`
+  says its format. Migration 2 adds a `format` column to the six tables, where a row from before
+  it is format 1, and a `meta` table whose `compatible` says the oldest schema version whose
+  Eileen may still open the file. `store::db::formats` holds one `Format` per table: the steps
+  between formats, each up and down, and the format this build writes. An older row goes up to
+  today's shape when read; a release that adds a format saves its rows a step down, so the release
+  before still reads them. A job row this build cannot read stays in the file and is counted in
+  the log; no upsert replaces a row of a newer format (`StoreError::NewerRow`), except the one
+  `plan_usage` row; a purge and the 30-day limit still remove it. A file from a newer Eileen opens when its `compatible`
+  allows it, and is refused with nothing written when it does not or does not say. Read first:
+  Chromium's `sql/meta_table.h` (a version and the oldest compatible one, taken), Codex's
+  `state/src/migrations.rs` (an older program opens any newer file) and Kubernetes' deprecation
+  policy (read a format one release before writing it, taken). Better here: a file says itself
+  whether an older Eileen may open it, and a sample of every format stays in
+  `store/db/samples/` and is read by each build. Tests:
+  `store::db::formats::tests::{every_format_has_a_sample_and_this_build_reads_it,
+  a_row_keeps_every_field_of_its_format_so_an_older_eileen_still_reads_it,
+  an_older_row_takes_each_step_it_lacks_in_order,
+  a_row_is_saved_in_the_format_before_so_that_release_reads_it,
+  a_row_that_cannot_be_read_says_whether_a_newer_eileen_wrote_it}` and
+  `store::db::tests::{a_file_from_before_formats_keeps_its_jobs,
+  a_newer_eileens_file_opens_when_it_says_this_one_may_use_it,
+  a_newer_eileens_file_that_needs_a_newer_eileen_is_refused,
+  a_newer_eileens_row_is_never_written_over,
+  each_migration_says_which_eileen_may_still_open_the_file, every_row_says_its_format}`. Still
+  open: the user is not told of the jobs passed over, since the core does not take
+  `StoreEvent::Loaded` yet (WP1); only `jobs` rows are read back today, so the other five
+  tables' formats are read by the tests alone; the other files of section 2.15 get their number
+  when they are first written.
 
 ## Surprises
 

@@ -54,6 +54,8 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
   drive coding agents on another.
 - **macOS is a v0.1 platform** (D90, 2026-12-12).
 - **Every speech engine runs through `ort`** (D98, 2026-12-21), on Windows and macOS.
+- **Any AI's name is a valid route, and everything saved says its format** (D102, 2026-12-23), so a
+  new agent or a new version never makes old data unreadable.
 - **Voice engines register by name** (D94), so a new voice model needs no change to the core.
 
 ## Merged lately
@@ -133,9 +135,6 @@ keeps its text handling and sampling up to date and adds no native library (D101
 
 - May the four speech models (about 1 GB unpacked) be downloaded to a development machine, so that
   the engines are tested against them before the live run? Asked 2026-12-21.
-- S1 asks for a Claude job that writes a file "in the scratch repo", but a job works in its run's own
-  hidden folder. Which folder should Eileen's first jobs write to? Recommended: one folder named in
-  the settings.
 - "Trust and receipts only" while away: for handed-off models only, as D97 applies it, or for
   Eileen's own Claude workers too?
 

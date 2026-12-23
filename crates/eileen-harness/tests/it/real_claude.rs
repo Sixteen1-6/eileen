@@ -50,7 +50,7 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
         session,
         pool: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model,
         effort: None,
         cwd: format!("run/{session}/cwd"),
