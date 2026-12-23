@@ -689,6 +689,44 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
+- `wp4/s1-speech-phonon` (2026-12-23): Phonon 31M behind `Synth` (`phonon`), the owner's voice
+  of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
+  held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
+  - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
+    against pins in `phonon`, written as `models.toml` entries at Hugging Face revision a924866d
+    (each `file` under the models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which
+    hashes as it streams and returns the path `ptts` opens. They move into `models.toml` as they
+    are with D101, when `eileen-speech setup` should fetch them; no hub, no network.
+  - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
+    or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
+    each item and each piece. Pieces grow from one frame less 10 ms to one second however the
+    sound comes, so the first sound leaves after one frame and a clause of about 28 s fits the 32
+    runs; the held 10 ms makes the last piece always non-empty and marked `last`. The stream is
+    dropped inside a `Beat::call` however the clause ends, since that joins `ptts`'s workers.
+    24 kHz is the contract's rate and playback's `SYNTH_RATE`, so nothing is resampled. English
+    with `Rules::DEFAULT`, normalized once, by `ptts` inside the stream; text with nothing left
+    to say is silence.
+  - **Threads.** `xn`'s pool is started through `xn::threadpool::start_pool_with` on threads of
+    the engine's own, before the model's first operation; `xn::set_num_threads` is never called,
+    since it writes `RAYON_NUM_THREADS` while other threads may read the environment. Two threads
+    by default, as the brief asked; the D101 amendment says four (`speech.threads`), which the
+    owner settles.
+  - **Measured** on this Mac (release build, the sentence in `phonon::tests::owner_pc`, 5 runs,
+    median): 2 threads, first piece 9.5 ms, real-time factor 0.044, warm-up 101 ms; 4 threads,
+    6.4 ms, 0.030, 67 ms. The debug profile is about twice as slow. Peak resident memory of the
+    test process at 2 threads, model loaded and 5 sentences said: 350 MB (not yet broken down).
+  - **Prior art.** gradium-ai/xn-ptts `ptts-ws-server/src/tts.rs` at 3b4ddd91 (a primed session
+    per voice, text that normalizes to nothing is silence); kyutai-labs/pocket-tts
+    `pocket_tts/models/tts_model.py` at 796abfa0 (a stop read between frames). Both hand out one
+    frame at a time; growing pieces and the held tail are what a capped run count needed.
+  - **Evidence.** `phonon::tests` (scripted frames: order, the last piece, stop, a sink that wants
+    no more, a failure part way, the beat, batches of 16 frames cut to one second, no empty piece
+    however many went before, the stream dropped inside the beat, text with nothing to say, the
+    pool and the environment, 25 s within 32 runs, the pins and the file check) and
+    `phonon::tests::owner_pc` (the real model, with `EILEEN_PHONON_MODELS` naming a models folder
+    that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
+  - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
+    voice's thread; the pool's width holds for the life of the process.
 
 - `wp4/s1-speech-asr-thread` (the recognizer's thread): `asr::Asr` runs one `decoder::Decoder`
   for every source on the thread `eileen-asr`, and `asr::Stream` is one source's
