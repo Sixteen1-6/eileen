@@ -19,8 +19,10 @@
     not built, so until WP4's speech process runs its models the run opens the microphone, and
     lights the desktop's indicator [inferred: not yet seen], with nothing listening. The component
     keeps at most the last 180 s of sound in memory for a speech process to take, writes none of it
-    to disk, and drops it at a mute. #853 held the microphone back for that; #889 accepted the same
-    on Windows, and WP10 follows #889 so that both systems behave alike.
+    to disk, and drops it at a mute. Once those 180 s are full, the run logs one `channel.full`
+    warning a second until a mute, and again 180 s after an unmute (Findings, below). #853 held the
+    microphone back for having nothing listening; #889 accepted the same on Windows, and WP10
+    follows #889 so that both systems behave alike.
   - It merges after `wp10/shown-mute-linux`. Before that one, `LinuxShell::set_tray` counts a mute
     as shown whether or not a tray shows it, so on a desktop with no tray watcher a later press of
     the mute hotkey turns the microphone back on, where BUILD.md section 2.9 has it unmute only
@@ -32,6 +34,18 @@
   - It advances BUILD.md 6.12 acceptance 3 by the microphone in `eileen run`. The slice itself is
     left.
 
+## Findings for other packages
+
+- **A run with nothing listening warns every second once its ring is full** (WP4). With no speech
+  connection up, the ring drops its oldest frame for each new one from 180 s on, about 31 a second,
+  and `Link::report` (`crates/eileen-audio/src/link.rs`), called every second, logs `channel.full`
+  for `audio.speech.ring` each time the count has grown. That is about 3,600 warnings an hour, in
+  the log file and on a terminal, whose console shows warnings, and it buries the others. Windows'
+  run has it since #889 and Linux's since this change. Read in the code and in the test
+  `an_overrun_sets_the_break_flag_on_the_first_frame_written_after_the_gap`, which asserts a report
+  each second from 180 s; not seen in a run. Asked of WP4: report the ring's overrun once, or at
+  growing intervals, while no speech connection is up. `eileen-audio` is left as it is here.
+
 ## Measured, and not yet verified
 
 - Nothing was measured: this machine's microphone is Ayham's own. Not yet verified:
@@ -39,7 +53,8 @@
   - the CPU time of the capture stream while nothing listens, beside the open, silent playback
     stream's ([run-speakers-linux.md](run-speakers-linux.md), Measured), against the 2 percent
     BUILD.md section 4.5 gives the whole of `eileen.exe`;
-  - a Bluetooth headset's change of profile when its microphone opens, which the server and the
-    device thread each give 5 s;
+  - a Bluetooth headset's change of profile when its microphone opens, for which `eileen-audio`
+    gives the server 5 s to open the stream and 5 s to start it, and the device thread 5 s for its
+    first buffer;
   - whether GNOME's microphone switch governs a program outside a sandbox. If it does, the words
     above should name it.
