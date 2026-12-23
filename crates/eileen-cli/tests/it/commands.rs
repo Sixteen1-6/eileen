@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use eileen_cli::wiring::routes::Sound;
+use eileen_cli::wiring::sound::Sound;
 use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
@@ -24,10 +24,12 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
 
+use crate::support;
+
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
-    &["run", "--console", "--test-harness"],
-    &["run", "--replay-models", "models", "--muted", "--no-hud"],
+    &["run", "--console", "--test-harness", "--audio-sink", "capture:never-made.wav"],
+    &["run", "--replay-models", "models", "--muted", "--no-hud", "--audio-sink", "capture:x.wav"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -146,6 +148,7 @@ fn every_built_command_parses() {
 fn every_command_of_section_3_5_says_not_built_yet() {
     for args in COMMANDS {
         let line = args.join(" ");
+        support::no_real_device(args.iter().copied());
         let cli = Cli::try_parse_from(std::iter::once("eileen").chain(args.iter().copied()))
             .unwrap_or_else(|error| panic!("`eileen {line}` does not parse: {error}"));
         let Err(error) = run(cli) else { panic!("`eileen {line}` should not be built yet") };

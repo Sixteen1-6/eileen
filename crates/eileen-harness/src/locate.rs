@@ -29,9 +29,11 @@ mod unix;
 
 pub use toolchains::toolchain_dirs;
 
-/// The oldest CLI Eileen runs: 2.1.284 neutralises invisible characters and markup imitation in
-/// notes (D77, section 2.10 item 15).
-pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 284 };
+/// The oldest CLI Eileen runs, checked at every session's init. 2.1.295 is the first to read
+/// `onFailure: "block"`: on an older one a guard hook that times out or cannot be reached lets the
+/// tool call go ahead (section 2.5). It also covers 2.1.284, which neutralises invisible
+/// characters and markup imitation in notes (D77, section 2.10 item 15).
+pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 295 };
 
 /// The newest CLI the contract tests have run against (WP3's approval contract test). A newer
 /// one is allowed; the nightly drift job checks each release.

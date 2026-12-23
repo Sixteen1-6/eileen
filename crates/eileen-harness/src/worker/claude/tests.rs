@@ -67,6 +67,10 @@ fn binding() -> JobBinding {
 
 /// A `system/init` line with `eileen` at `status`, and `memory_paths` when `memory` is set.
 fn init(status: &str, memory: Option<&str>) -> Init {
+    init_from(Some("2.1.304"), status, memory)
+}
+
+fn init_from(version: Option<&str>, status: &str, memory: Option<&str>) -> Init {
     let mut line = json!({
         "type": "system",
         "subtype": "init",
@@ -78,6 +82,9 @@ fn init(status: &str, memory: Option<&str>) -> Init {
     });
     if let (Some(path), Value::Object(fields)) = (memory, &mut line) {
         fields.insert("memory_paths".to_owned(), json!({ "auto": path }));
+    }
+    if let (Some(version), Value::Object(fields)) = (version, &mut line) {
+        fields.insert("claude_code_version".to_owned(), json!(version));
     }
     let parsed = parse(line.to_string().as_bytes(), &Redactor::new());
     let Line::Init(init) = &parsed else { panic!("not an init: {parsed:?}") };
@@ -172,6 +179,25 @@ fn only_an_init_with_eileen_connected_and_no_memory_folder_may_be_bound() {
         check_init(&init("connected", Some("/data/eileen/memory/claude"))),
         Err(WorkerRefusal::MemoryPathReported),
         "any memory folder at all, while every session runs with memory off"
+    );
+}
+
+#[test]
+fn a_cli_whose_guard_may_fail_open_is_never_bound() {
+    for version in [Some("2.1.294"), Some("1.9.999"), Some("2.1"), Some("newest"), None] {
+        assert_eq!(
+            check_init(&init_from(version, "connected", None)),
+            Err(WorkerRefusal::CliTooOld),
+            "{version:?}: not known to read `onFailure`"
+        );
+    }
+    for version in ["2.1.295", "2.1.304", "2.2.0", "3.0.0"] {
+        assert_eq!(check_init(&init_from(Some(version), "connected", None)), Ok(()), "{version}");
+    }
+    assert_eq!(
+        check_init(&init_from(Some("2.1.294"), "failed", Some("/notes"))),
+        Err(WorkerRefusal::CliTooOld),
+        "the reason the user can act on comes first"
     );
 }
 
