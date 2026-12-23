@@ -148,6 +148,32 @@ fn answers() -> [fn(&str) -> bool; 4] {
     ]
 }
 
+/// A line of the console's, or why there is none.
+pub(super) type Line = Result<String, String>;
+
+/// Reads the lines `next` gives until each of [`answers`] has come, in order. Otherwise answers
+/// every line it read, the last being the one that is wrong or why there is none.
+pub(super) async fn answered(mut next: impl AsyncFnMut() -> Line) -> Result<(), Vec<Line>> {
+    let mut lines = Vec::new();
+    for is_expected in answers() {
+        let line = timeout(HANG, next()).await;
+        let line = line.unwrap_or_else(|_| Err(format!("no line in {HANG:?}")));
+        let right = line.as_deref().is_ok_and(is_expected);
+        lines.push(line);
+        if !right {
+            return Err(lines);
+        }
+    }
+    Ok(())
+}
+
+/// What a run wrote to stderr that ended before its first answer naming the owner's pipe, which
+/// another Eileen holds, from the lines [`answered`] read; `None` when they fail otherwise.
+pub(super) fn refused(lines: &[Line]) -> Option<&str> {
+    let [Err(complaint)] = lines else { return None };
+    complaint.contains(OWNER_PIPE).then_some(complaint)
+}
+
 /// The folder the programs are in, or `None`, saying what to build, where one is missing outside
 /// `CI` and the desktop lane, which fail.
 pub(super) fn programs() -> Option<PathBuf> {
@@ -289,31 +315,17 @@ impl Run {
     /// Expects the run's four answers, in order. Answers what the run wrote to stderr when it
     /// ended at its start naming the owner's pipe, which another Eileen holds.
     pub(super) async fn answers(&mut self) -> Result<(), String> {
-        let mut lines = Vec::new();
-        for is_expected in answers() {
-            let line = self.line().await;
-            if lines.is_empty()
-                && let Err(complaint) = &line
-                && complaint.contains(OWNER_PIPE)
-            {
-                return Err(complaint.clone());
-            }
-            let right = line.as_deref().is_ok_and(is_expected);
-            lines.push(line);
-            assert!(right, "the run's answers: {lines:#?}");
-        }
-        Ok(())
+        let Err(lines) = answered(async || self.line().await).await else { return Ok(()) };
+        let refusal = refused(&lines).map(str::to_owned);
+        Err(refusal.unwrap_or_else(|| panic!("the run's answers: {lines:#?}")))
     }
 
     /// The next line the console view prints, or why there is none.
-    async fn line(&mut self) -> Result<String, String> {
-        let Ok(line) = timeout(HANG, self.lines.next_line()).await else {
-            return Err(format!("no line in {HANG:?}"));
-        };
-        if let Some(line) = line.unwrap() {
-            return Ok(line);
+    async fn line(&mut self) -> Line {
+        match self.lines.next_line().await.unwrap() {
+            Some(line) => Ok(line),
+            None => Err(format!("eileen ended: {}", self.complaint().await)),
         }
-        Err(format!("eileen ended: {}", self.complaint().await))
     }
 
     /// Everything it writes to stderr until it ends.
