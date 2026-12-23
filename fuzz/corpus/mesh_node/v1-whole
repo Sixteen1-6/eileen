@@ -1,0 +1,5 @@
+{"hello":{"speaks":[1,4000000000],"machine":"02020202020202020202020202020202","release":"0.1.0","can":{"agents":1,"x-never":1}}}
+{"id":1,"ask":"agent.start","with":{"route":"claude"}}
+{"id":1,"ok":{"agent":"a1"}}
+{"id":2,"no":{"code":"not_supported","text":"no"}}
+{"event":"agent.ended","with":{"agent":"a1"}}

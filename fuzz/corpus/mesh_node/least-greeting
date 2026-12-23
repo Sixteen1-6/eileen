@@ -1,0 +1,3 @@
+{"hello":{"speaks":[1],"machine":"m"}}
+{"id":0,"ask":"agent.start"}
+{"id":3,"no":"because"}

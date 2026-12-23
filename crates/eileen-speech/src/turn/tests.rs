@@ -47,13 +47,13 @@ impl TurnDetector for Detector {
 }
 
 fn speak(turn: &mut Turn, detector: &mut Detector, partial: &str) {
-    assert_eq!(turn.frame(&VOICE, true, partial, detector), None, "still speaking");
+    assert_eq!(turn.frame(&VOICE, true, partial, true, detector), None, "still speaking");
 }
 
 fn wait(turn: &mut Turn, detector: &mut Detector, partial: &str, frames: u32) {
     for frame in 1..=frames {
         assert_eq!(
-            turn.frame(&QUIET, false, partial, detector),
+            turn.frame(&QUIET, false, partial, true, detector),
             None,
             "ended during frame {frame} of a {frames}-frame pause after {partial:?}"
         );
@@ -88,7 +88,7 @@ fn a_high_vote_cannot_cut_off_a_half_finished_sentence() {
         wait(&mut turn, &mut detector, whole, 6);
         assert_eq!(detector.calls, 1, "192 ms is still short of the next vote");
         assert_eq!(
-            turn.frame(&QUIET, false, whole, &mut detector),
+            turn.frame(&QUIET, false, whole, true, &mut detector),
             Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
             "the complete sentence can finish"
         );
@@ -115,7 +115,7 @@ fn silence_caps_end_the_turn_once_with_the_original_score() {
         speak(&mut turn, &mut detector, partial);
         wait(&mut turn, &mut detector, partial, frames - 1);
         assert_eq!(
-            turn.frame(&QUIET, false, partial, &mut detector),
+            turn.frame(&QUIET, false, partial, true, &mut detector),
             Some(End {
                 reason: TurnEndReason::Silence,
                 silence_ms,
@@ -149,7 +149,7 @@ fn only_a_final_whole_word_can_hold_a_complete_turn() {
         wait(&mut turn, &mut detector, partial, 6);
         assert_eq!(detector.calls, calls, "no vote before 200 ms");
         assert_eq!(
-            turn.frame(&QUIET, false, partial, &mut detector),
+            turn.frame(&QUIET, false, partial, true, &mut detector),
             Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
             "the request {partial:?} is complete"
         );
@@ -167,7 +167,7 @@ fn a_revised_partial_can_finish_the_pause_without_a_second_vote() {
     assert_eq!(detector.calls, 1, "the detector has already voted");
     wait(&mut turn, &mut detector, "jump to", 3);
     assert_eq!(
-        turn.frame(&QUIET, false, "jump to ten seconds", &mut detector),
+        turn.frame(&QUIET, false, "jump to ten seconds", true, &mut detector),
         Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 352, smart_turn_pct: 98 }),
         "the recognizer caught up while the user was quiet"
     );
@@ -182,7 +182,7 @@ fn the_latest_partial_selects_the_cap_without_restarting_the_pause() {
     wait(&mut turn, &mut detector, "put it", 37);
     wait(&mut turn, &mut detector, "put it on", 3);
     assert_eq!(
-        turn.frame(&QUIET, false, "put it on repeat", &mut detector),
+        turn.frame(&QUIET, false, "put it on repeat", true, &mut detector),
         Some(End { reason: TurnEndReason::Silence, silence_ms: 1_312, smart_turn_pct: 17 }),
         "the ordinary cap has already passed"
     );
@@ -199,7 +199,7 @@ fn resumed_speech_clears_a_negative_vote_and_restarts_silence() {
     speak(&mut turn, &mut detector, "make that bigger");
     wait(&mut turn, &mut detector, "make that bigger", 6);
     assert_eq!(
-        turn.frame(&QUIET, false, "make that bigger", &mut detector),
+        turn.frame(&QUIET, false, "make that bigger", true, &mut detector),
         Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 224, smart_turn_pct: 98 }),
         "only the second pause counts"
     );
@@ -218,7 +218,7 @@ fn a_break_discards_the_pause_and_the_audio() {
     detector.answer = COMPLETE;
     speak(&mut turn, &mut detector, "stop");
     wait(&mut turn, &mut detector, "stop", 6);
-    let end = turn.frame(&QUIET, false, "stop", &mut detector).expect("new turn ends");
+    let end = turn.frame(&QUIET, false, "stop", true, &mut detector).expect("new turn ends");
     assert_eq!(end.reason, TurnEndReason::SmartTurn, "no stale vote");
     assert_eq!(detector.calls, 2, "each side of the break gets one vote");
     assert_eq!(detector.audio.len(), 8 * AUDIO_FRAME_SAMPLES, "nothing from before the break");
@@ -230,11 +230,11 @@ fn the_vote_hears_only_the_last_eight_seconds_in_order() {
     let mut detector = Detector::new(COMPLETE);
     for value in 1..=300 {
         let frame = [value; AUDIO_FRAME_SAMPLES];
-        assert_eq!(turn.frame(&frame, true, "still talking", &mut detector), None, "voice");
+        assert_eq!(turn.frame(&frame, true, "still talking", true, &mut detector), None, "voice");
     }
     wait(&mut turn, &mut detector, "finished", 6);
     assert_eq!(detector.calls, 0, "no vote during speech or a short pause");
-    let end = turn.frame(&QUIET, false, "finished", &mut detector).expect("turn ends");
+    let end = turn.frame(&QUIET, false, "finished", true, &mut detector).expect("turn ends");
     assert_eq!(end.silence_ms, 224, "the last seven windows were quiet");
     assert_eq!(detector.audio.len(), 8 * 16_000, "bounded context");
     let (frames, remainder) = detector.audio.as_chunks::<AUDIO_FRAME_SAMPLES>();
@@ -257,7 +257,7 @@ fn a_vote_on_its_way_holds_nothing_back_and_counts_once_it_is_there() {
     // The words can still veto it, and it is not lost by the time they no longer do.
     wait(&mut turn, &mut detector, "open the editor and", 2);
     assert_eq!(
-        turn.frame(&QUIET, false, "open the editor", &mut detector),
+        turn.frame(&QUIET, false, "open the editor", true, &mut detector),
         Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 416, smart_turn_pct: 98 }),
         "the first window after the answer that the words allow"
     );
@@ -278,7 +278,8 @@ fn an_answer_that_never_comes_leaves_the_turn_to_the_silence_cap() {
             answer = None;
         }
         wait(&mut turn, &mut detector, "open the editor", 17);
-        let (end, log) = capture(|| turn.frame(&QUIET, false, "open the editor", &mut detector));
+        let (end, log) =
+            capture(|| turn.frame(&QUIET, false, "open the editor", true, &mut detector));
         assert_eq!(
             end,
             Some(End { reason: TurnEndReason::Silence, silence_ms: 1_216, smart_turn_pct: 0 }),
@@ -312,4 +313,69 @@ fn speaking_on_or_a_break_takes_the_question_back() {
     wait(&mut turn, &mut detector, "and", 8);
     turn.reset();
     assert!(answer.is_closed(), "a break in capture ends the turn unheard");
+}
+
+#[test]
+fn words_that_are_behind_choose_the_cap_and_no_vote_ends_the_turn_on_them() {
+    // The last partial of a turn that is still being decoded, and the silence that ends it.
+    for (partial, frames, silence_ms) in
+        [("open the editor", 38, 1_216), ("open the", 79, 2_528), ("", 38, 1_216)]
+    {
+        let mut turn = Turn::default();
+        let mut detector = Detector::new(COMPLETE);
+        speak(&mut turn, &mut detector, partial);
+        for frame in 1..frames {
+            let end = turn.frame(&QUIET, false, partial, false, &mut detector);
+            assert_eq!(end, None, "frame {frame} after {partial:?}");
+        }
+        assert_eq!(
+            turn.frame(&QUIET, false, partial, false, &mut detector),
+            Some(End { reason: TurnEndReason::Silence, silence_ms, smart_turn_pct: 98 }),
+            "after {partial:?}"
+        );
+    }
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(COMPLETE);
+    speak(&mut turn, &mut detector, "open");
+    for _ in 0..9 {
+        assert_eq!(turn.frame(&QUIET, false, "open", false, &mut detector), None, "behind");
+    }
+    assert_eq!(
+        turn.frame(&QUIET, false, "open the editor", true, &mut detector),
+        Some(End { reason: TurnEndReason::SmartTurn, silence_ms: 320, smart_turn_pct: 98 }),
+        "the vote it had counts once the words are all there"
+    );
+    assert_eq!(detector.calls, 1, "asked once");
+}
+
+#[test]
+fn a_turn_ends_at_120_s_whatever_is_being_said() {
+    let max = |silence_ms, smart_turn_pct| {
+        Some(End { reason: TurnEndReason::MaxLength, silence_ms, smart_turn_pct })
+    };
+    let mut turn = Turn::default();
+    let mut detector = Detector::new(UNFINISHED);
+    // 3,750 windows of 32 ms, each turn counted from its own first one.
+    for _ in 0..2 {
+        for _ in 1..3_750 {
+            speak(&mut turn, &mut detector, "and");
+        }
+        assert_eq!(turn.frame(&VOICE, true, "and", true, &mut detector), max(0, 0), "speaking");
+        wait(&mut turn, &mut detector, "", 100);
+    }
+    // In a pause it says how long the pause was and how it was scored.
+    for _ in 0..3_740 {
+        speak(&mut turn, &mut detector, "open the editor");
+    }
+    wait(&mut turn, &mut detector, "open the editor", 9);
+    assert_eq!(turn.frame(&QUIET, false, "", true, &mut detector), max(320, 17), "in a pause");
+    // A pause that ends the turn on that very window is still why it ended.
+    for _ in 0..3_712 {
+        speak(&mut turn, &mut detector, "open the editor");
+    }
+    wait(&mut turn, &mut detector, "open the editor", 37);
+    assert_eq!(
+        turn.frame(&QUIET, false, "open the editor", true, &mut detector),
+        Some(End { reason: TurnEndReason::Silence, silence_ms: 1_216, smart_turn_pct: 17 })
+    );
 }
