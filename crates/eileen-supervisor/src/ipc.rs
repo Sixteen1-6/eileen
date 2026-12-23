@@ -2,14 +2,15 @@
 //! server that owns a pipe's name from its first instance, and one connection with the process
 //! id of each end; and the caller checks' facts: the other end's process opened once
 //! ([`Peer`]), the owner of a loopback connection ([`tcp_client_pid`]), and token files only
-//! the user can open ([`write_user_only`]). The module reports facts and decides nothing: which caller a role or an
-//! endpoint accepts is the runtime's decision over those facts.
+//! the user can open ([`write_user_only`]). The module reports facts and decides nothing: which
+//! caller a role or an endpoint accepts is the runtime's decision over those facts.
 //!
 //! The types exist on every OS, so the runtime, the speech process and the shim call them with
 //! no `cfg`. On Linux the pipes are stream Unix sockets in `$XDG_RUNTIME_DIR/eileen/` and the
-//! caller checks read `/proc` and `sock_diag` (LINUX.md section 5); on every other OS but Windows
-//! each constructor and check answers [`IpcError::Unsupported`]. So no build accepts a caller it
-//! could not check.
+//! caller checks read `/proc` and `sock_diag` (LINUX.md section 5); on macOS they are stream
+//! Unix sockets in the user's cache folder, and the checks read what libproc and the socket's
+//! audit token say (MACOS.md section 5); on any other OS but Windows each constructor and check
+//! answers [`IpcError::Unsupported`]. So no build accepts a caller it could not check.
 //!
 //! On Windows a pipe is made as its first instance, with remote clients rejected and a DACL
 //! that grants only the current user. The DACL belongs to the pipe, so every later instance has
@@ -25,6 +26,16 @@
 //! child and what descends from it by living parents, which a member cannot leave alone; what a
 //! member orphans is unknown and refused, once the process that spawns has called
 //! [`adopt_orphans`].
+//!
+//! On macOS the folder is checked as on Linux, its access control list too, and each socket is
+//! reached through the folder's inode, so the folder checked is the one used. The process at the
+//! other end is pinned by the version of its id that the kernel put in the socket's audit token,
+//! so one that ends or runs another program after the accept is refused. A child's job is the
+//! child and all that descends from it by living parents, each link shown by numbers the kernel
+//! never gives twice. A process that cannot be shown to be in a job or outside every one is an
+//! error, so it is refused wherever it calls. What outlived the Eileen that started it is outside
+//! every job of the next one (`macos/lineage.rs`, which also says what else a descendant could
+//! still do).
 //!
 //! # Invariants
 //!
@@ -78,7 +89,49 @@
 //!   (`tests::callers::linux::the_owner_of_a_loopback_connection_is_named`), and a token file is
 //!   replaced whole by one of mode 0600
 //!   (`tests::callers::linux::a_token_file_is_replaced_by_one_only_the_user_can_open`).
-//! - On an OS other than Windows and Linux every caller check and every pipe call answers
+//! - On macOS the folder is the user's alone (`tests::ipc::macos::the_folder_is_the_users_alone`,
+//!   `tests::ipc::macos::a_link_in_place_of_the_folder_or_a_lock_file_is_not_followed`), a name
+//!   is held and freed as on Linux
+//!   (`tests::ipc::macos::a_server_between_its_bind_and_its_listen_holds_the_name`,
+//!   `tests::ipc::macos::a_child_started_while_a_server_lives_does_not_hold_its_name`,
+//!   `tests::ipc::macos::bind_refuses_a_name_that_exists`,
+//!   `tests::ipc::macos::a_stale_socket_from_a_crash_is_replaced`), and fits however deep the
+//!   folder is
+//!   (`tests::ipc::macos::a_name_fits_however_deep_the_folder_is_and_one_too_long_is_refused`).
+//! - On macOS a child inherits no connection being accepted and no socket being made: it starts
+//!   only once each closes on exec
+//!   (`tests::ipc::macos::a_child_starts_only_once_no_socket_is_half_made`,
+//!   `ipc::macos::tests::a_new_socket_closes_on_exec_before_a_child_can_start`). An accept holds
+//!   a start up for no longer than one poll, and a start holds up no accept's thread, whatever
+//!   it does itself (`tests::ipc::macos::an_accept_keeps_a_child_from_starting_only_while_it_polls`,
+//!   `tests::ipc::macos::a_start_that_hangs_holds_no_other_thread_for_good`,
+//!   `tests::ipc::macos::a_start_that_hangs_on_a_worker_leaves_the_runtime_running`,
+//!   `tests::ipc::macos::a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out`). A wait
+//!   for the turn ends within one 2 s, and at most four calls wait or start at once
+//!   (`tests::ipc::macos::turns::a_wait_for_the_turn_has_one_deadline_however_often_others_take_it`,
+//!   `tests::ipc::macos::turns::starts_past_the_limit_fail_at_once_and_leave_the_pool_to_the_runtime`).
+//! - On macOS a [`Peer`] is never another user's, never started after its connection's moment,
+//!   and still runs the program that had the other end when the connection was accepted
+//!   (`tests::callers::macos::a_process_that_cannot_be_opened_is_refused`,
+//!   `tests::callers::macos::a_process_created_after_the_connection_is_refused`,
+//!   `tests::callers::macos::a_caller_that_runs_another_program_after_it_connected_is_refused`,
+//!   `tests::callers::macos::a_peer_that_ends_is_refused_whoever_has_its_id`); its image is named
+//!   only while the path holds the file mapped as its program, which tells an update, a removal
+//!   or a mistake, not a process that means to deceive
+//!   (`tests::callers::macos::an_image_removed_or_replaced_since_the_start_is_not_named`); and a
+//!   token file is replaced whole by one of mode 0600 with no access control list
+//!   (`tests::callers::macos::a_token_file_is_replaced_by_one_only_the_user_can_open`). A
+//!   loopback connection's owner is named only when one process holds its socket
+//!   (`tests::callers::macos::the_owner_of_a_loopback_connection_is_named`,
+//!   `tests::callers::macos::a_loopback_client_two_processes_hold_is_not_named`).
+//! - On macOS a process is in a job while its living parents lead to the job's child, whatever
+//!   session or group it is in, and one that has cut that chain is unknown, not outside, for as
+//!   long as the Eileen that started it lives
+//!   (`tests::jobs::macos::a_caller_check_finds_a_child_in_its_own_job_alone`,
+//!   `tests::jobs::macos::a_descendant_cannot_leave_its_job_unseen`,
+//!   `tests::jobs::macos::what_a_reaped_child_left_behind_is_unknown`, and the tests of
+//!   `ipc::macos::lineage`).
+//! - On an OS other than Windows, Linux and macOS every caller check and every pipe call answers
 //!   [`IpcError::Unsupported`]
 //!   (`tests::callers::every_caller_check_answers_unsupported_off_windows_and_linux`,
 //!   `tests::ipc::every_call_answers_unsupported_off_windows_and_linux`).
@@ -115,6 +168,41 @@
 //!   [`Peer::image`] and [`Peer::facts`] stat the peer's executable on its own file system,
 //!   which can block without end on a FUSE mount whose daemon is stopped, so run them off the
 //!   runtime's workers within a bound too, as the loopback server runs the whole check.
+//! - On macOS the sockets are in `eileen/` in the user's cache folder, which `EILEEN_DATA_DIR`
+//!   does not move, so a test that serves a fixed name shares it with a running Eileen. The one
+//!   variable that would move it, `DIRHELPER_USER_DIR_SUFFIX`, is refused at `bind` and `connect`
+//!   (`tests::ipc::macos::a_cache_folder_moved_by_its_variable_is_refused`).
+//! - On macOS a connect to a socket whose backlog is full is refused like one to a socket nothing
+//!   listens on, so [`PipeConn::connect`] answers [`IpcError::NoServer`] for both and never
+//!   [`IpcError::Busy`].
+//! - On macOS an accept that finds no free descriptor ends that client's connection
+//!   (`tests::ipc::macos::an_accept_out_of_descriptors_is_an_error_and_ends_that_connection_alone`).
+//! - On macOS the audit token names the last process that used the other end, so a client that
+//!   lets a child use its connection is taken for that child. The kernel finds that process by its
+//!   number at the accept, not at the connect, so one that took the number of a client that ended
+//!   in between passes, as on Linux; an accept that is always waiting keeps that time short. A
+//!   client that runs another program in between is taken for it, which is no more than it could
+//!   have started.
+//! - On macOS a background process that started after this Eileen and whose parent has exited is
+//!   refused as a caller, in a job or not, unless it is of another app than Eileen; Windows
+//!   accepts it in its job. One older than this Eileen is outside every job, whoever started it,
+//!   and what outlived an earlier Eileen is among those. Before macOS 15.4 the kernel does not
+//!   record what shows a parent, so only a job's own child is in it.
+//! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
+//!   for 900 processes: call it off the runtime's workers. It counts open descriptors alone, so a
+//!   client that hands its connection on by a Mach file port, or in a message not yet read, is
+//!   still named for it. That takes the client's own doing, and it could relay the bytes as well.
+//! - On macOS no call opens a socket that closes on exec at once, so a child another thread starts
+//!   in the instant between would inherit it. Eileen's pipes and [`spawn`](crate::spawn) take
+//!   turns, one for the whole process, and a listener that is not a [`PipeServer`] does through
+//!   [`accept_uninherited`]. A socket made in any other way, such as an HTTP client's, can still be
+//!   inherited. So a start that hangs, as one of a program or in a folder on a file system that has
+//!   stopped answering may, keeps every accept waiting until it ends, and any other start,
+//!   [`PipeServer::bind`] or [`PipeConn::connect`] meanwhile holds its thread for 2 s in all and
+//!   fails, and past four such calls at once one fails at once. On a multi-thread tokio runtime
+//!   such a wait or start first hands the worker's other tasks to a thread of the blocking pool,
+//!   so it holds up only its own task while the pool has room; on a current-thread runtime it
+//!   holds the runtime.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -129,7 +217,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 mod jobs;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod other;
 mod server;
 #[cfg(windows)]
@@ -137,7 +227,9 @@ mod win;
 
 #[cfg(target_os = "linux")]
 use linux as sys;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+use macos as sys;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use other as sys;
 #[cfg(windows)]
 use win as sys;
@@ -150,14 +242,15 @@ pub use server::ServerFacts;
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows
 /// allows 256 characters for the whole path; Eileen's names are a fixed word and an id. On Linux
-/// a socket's address holds 108 bytes, so a name longer than 85 bytes may not fit.
+/// a socket's address holds 108 bytes, so a name longer than 85 bytes may not fit; on macOS it
+/// holds 104, and a name of up to 64 always does.
 pub const MAX_PIPE_NAME: usize = 128;
 
 /// Why a pipe call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum IpcError {
     /// The call is not built for this OS yet, so nothing is served or accepted through it: on
-    /// an OS other than Windows and Linux, every call.
+    /// an OS other than Windows, Linux and macOS, every call.
     #[error("this call is not built for this OS yet")]
     Unsupported,
     /// The call was made outside a tokio runtime, which a pipe joins to be read and written, and
@@ -170,9 +263,9 @@ pub enum IpcError {
     /// pipe file system sees the path.
     #[error("not a pipe name")]
     BadName,
-    /// A pipe of this name already exists, so another process holds the name. On Linux: another
-    /// server holds the name's lock, or a file is at the name that is not a socket nothing
-    /// listens on.
+    /// A pipe of this name already exists, so another process holds the name. On Linux and
+    /// macOS: another server holds the name's lock, or a file is at the name that is not a socket
+    /// nothing listens on.
     #[error("the pipe {name} already exists")]
     NameTaken {
         /// The name asked for.
@@ -181,7 +274,8 @@ pub enum IpcError {
     /// A client is connected, but the instance that would listen in its place could not be
     /// made. The server keeps the connection and hands it over once a later
     /// [`PipeServer::accept`] makes that instance. On Linux: the accept ran out of descriptors
-    /// or kernel memory, and the client waits in the socket's backlog for a later accept.
+    /// or kernel memory, and the client waits in the socket's backlog for a later accept. On
+    /// macOS the kernel has closed that client's connection, and the server still listens.
     #[error("the pipe {name} could not make its next instance ({call}): {source}")]
     NextInstance {
         /// The pipe's name.
@@ -191,7 +285,8 @@ pub enum IpcError {
         /// The OS's error.
         source: io::Error,
     },
-    /// No pipe of this name exists. On Linux: no socket file, or one nothing listens on.
+    /// No pipe of this name exists. On Linux and macOS: no socket file, or one nothing listens
+    /// on; on macOS also one whose backlog is full, which its kernel refuses the same way.
     #[error("no pipe named {name} exists")]
     NoServer {
         /// The name asked for.
@@ -234,9 +329,11 @@ pub enum IpcError {
 
 /// A moment on the system's clock, read when a connection was accepted or made. It exists to
 /// be compared with a process's creation time, which tells the process that connected from a
-/// later one that took over its process id.
+/// later one that took over its process id. On macOS a pipe's moment also carries the version
+/// of the other end's process id, which every fork and exec changes, so [`Peer::open`] refuses
+/// a process that runs another program by then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Moment(u64);
+pub struct Moment(u64, #[cfg(target_os = "macos")] Option<u32>);
 
 impl Moment {
     /// The system's clock now. A loopback server reads it when it accepts a connection, to
@@ -247,9 +344,13 @@ impl Moment {
     }
 
     /// The moment `filetime`, for a test that compares it with a process's creation time.
-    #[cfg(all(any(windows, target_os = "linux"), test))]
+    #[cfg(all(any(windows, target_os = "linux", target_os = "macos"), test))]
     pub(crate) const fn from_filetime(filetime: u64) -> Self {
-        Self(filetime)
+        Self(
+            filetime,
+            #[cfg(target_os = "macos")]
+            None,
+        )
     }
 
     /// The moment as Windows counts file times: 100 ns steps since 1601-01-01 UTC, the unit
@@ -262,7 +363,7 @@ impl Moment {
 
 /// The full path of the pipe `name`, or [`IpcError::BadName`]. A name with a separator, a
 /// wildcard or a device prefix never reaches the OS.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn pipe_path(name: &str) -> Result<String, IpcError> {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     if name.is_empty() || name.len() > MAX_PIPE_NAME || !name.chars().all(plain) {
@@ -300,6 +401,11 @@ impl PipeServer {
     /// once one gets [`IpcError::NameTaken`]. With the lock held, a socket file that a connect
     /// is refused at, as a server that crashed leaves it, is replaced; any other file at the
     /// name is [`IpcError::NameTaken`].
+    ///
+    /// On macOS it does the same in `eileen/` in the user's cache folder (`confstr`'s
+    /// `_CS_DARWIN_USER_CACHE_DIR`), and also refuses a folder that has an access control list. A
+    /// socket's address there holds 104 bytes, so a name longer than 64 bytes can be
+    /// [`IpcError::Os`] (`bind`).
     pub fn bind(name: &str) -> Result<Self, IpcError> {
         sys::Server::bind(name, None).map(|inner| Self { inner })
     }
@@ -314,7 +420,7 @@ impl PipeServer {
     /// [`PipeServer::bind`] with `runtime_dir` in place of `$XDG_RUNTIME_DIR` and the socket's
     /// backlog held to `backlog`, the way a test serves from a folder of its own and brings
     /// about a busy server.
-    #[cfg(all(target_os = "linux", test))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), test))]
     pub(crate) fn bind_in(
         runtime_dir: &Path,
         name: &str,
@@ -337,7 +443,9 @@ impl PipeServer {
     ///
     /// On Linux one socket takes every client, so there is no next instance to make: an accept
     /// that runs out of descriptors returns [`IpcError::NextInstance`], and the client waits in
-    /// the backlog for the next call.
+    /// the backlog for the next call. On macOS one socket takes every client too, but its kernel
+    /// closes the client it has no descriptor for, so that client reads the end of its
+    /// connection and the next call takes the next one.
     ///
     /// The wait for a client has no deadline of its own, because a server listens for as long
     /// as it lives. The future is cancel safe: dropping it loses no connection.
@@ -371,25 +479,31 @@ impl PipeConn {
     /// On Linux it connects to `<name>` in the folder `bind` uses and refuses a folder that is
     /// not the user's alone; a missing `eileen` folder or socket file, or a socket file nothing
     /// listens on, is [`IpcError::NoServer`], a missing runtime folder [`IpcError::Os`]
-    /// (`open`), and a full backlog [`IpcError::Busy`].
+    /// (`open`), and a full backlog [`IpcError::Busy`]. On macOS it does the same in the folder
+    /// `bind` uses there, except that a full backlog is [`IpcError::NoServer`] too, and that in a
+    /// process that is starting a child it waits for that, for at most 2 s in all, and is then
+    /// [`IpcError::Os`] (`socket`), as it is at once when four calls wait for that already.
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }
 
     /// [`PipeConn::connect`] with `runtime_dir` in place of `$XDG_RUNTIME_DIR`.
-    #[cfg(all(target_os = "linux", test))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), test))]
     pub(crate) fn connect_in(runtime_dir: &Path, name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect_in(runtime_dir, name).map(|inner| Self { inner })
     }
 
     /// The process id of the client end, as the OS recorded it when the client connected. On
-    /// Linux the server reads it with `SO_PEERCRED`, and the client gives its own.
+    /// Linux the server reads it with `SO_PEERCRED`, and the client gives its own. On macOS it
+    /// is the process that last used the client's end when the connection was accepted, and an
+    /// error when none had it open any more.
     pub fn client_pid(&self) -> Result<u32, IpcError> {
         self.inner.client_pid()
     }
 
     /// The process id of the server end: the process that made this instance of the pipe. On
-    /// Linux the process that called `listen`, which the client reads with `SO_PEERCRED`.
+    /// Linux the process that called `listen`, which the client reads with `SO_PEERCRED`. On
+    /// macOS the process that last used the listening socket when the client connected.
     pub fn server_pid(&self) -> Result<u32, IpcError> {
         self.inner.server_pid()
     }
@@ -458,6 +572,14 @@ impl Peer {
     /// check, so a step of the wall clock between `since` and the check moves the comparison:
     /// forward refuses the caller, back passes it. Unlike Windows, a step before `since` does
     /// not.
+    ///
+    /// On macOS nothing opens a process, so it is pinned by its unique id and the version of its
+    /// process id, neither of which the kernel gives out twice, and every later answer reads them
+    /// again: once the process has exited or runs another program, each is
+    /// [`IpcError::PeerGone`]. So is a process that runs with any user id but the user's, and,
+    /// for a pipe's `since`, one that is not running the program it ran at the accept. A start is
+    /// stamped in microseconds of the wall clock, which bounds the check for a `since` that
+    /// carries no version, as a loopback connection's.
     pub fn open(pid: u32, since: Moment) -> Result<Self, IpcError> {
         sys::Peer::open(pid, since).map(|inner| Self { pid, inner })
     }
@@ -475,9 +597,10 @@ impl Peer {
     /// Linux it stats the executable through its link and at its path, on the executable's own
     /// file system, so it blocks for as long as that file system does: a FUSE mount whose
     /// daemon is stopped holds it without end. Call it, and [`Peer::facts`], off the runtime's
-    /// workers within a bound.
+    /// workers within a bound. On macOS `None` for a file removed or replaced too; it stats the
+    /// path the kernel names, on the executable's own file system, so the same holds.
     #[cfg_attr(
-        not(any(windows, target_os = "linux")),
+        not(any(windows, target_os = "linux", target_os = "macos")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -494,9 +617,11 @@ impl Peer {
     /// them: a process that a job orphaned and what descends from it, a child of this process that
     /// `jobs` does not hold, a process of another PID namespace (a container's) in no job, and,
     /// unless this process called [`adopt_orphans`], any process outside but this one itself. A
-    /// caller check refuses all of these.
+    /// caller check refuses all of these. On macOS a job is its child and what descends from it,
+    /// and a process that can be shown neither in a job nor outside every one is [`IpcError::Os`]
+    /// (`proc_pidinfo`).
     #[cfg_attr(
-        not(any(windows, target_os = "linux")),
+        not(any(windows, target_os = "linux", target_os = "macos")),
         expect(
             clippy::missing_const_for_fn,
             reason = "it could be const only where it is not built"
@@ -505,6 +630,20 @@ impl Peer {
     pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
         self.inner.facts(jobs)
     }
+}
+
+/// The next connection from `poll_accept`, a listener's own, that no child started here inherits:
+/// for a listener that is not a [`PipeServer`]. macOS gives out an accepted socket before it can be
+/// marked to close on exec, so there `poll_accept` runs only while no child is starting. For one
+/// that is, the future waits as it does for a client, holding no thread, however long the start
+/// takes. Elsewhere this is `poll_accept` alone.
+///
+/// `poll_accept` must not block, nor start a child. The future is as cancel safe as it is.
+pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> Poll<T>) -> T {
+    #[cfg(target_os = "macos")]
+    return sys::accept(poll_accept).await;
+    #[cfg(not(target_os = "macos"))]
+    std::future::poll_fn(poll_accept).await
 }
 
 /// Has this process adopt what its descendants orphan, so that [`Peer::facts`] can say that a
@@ -550,17 +689,21 @@ pub fn adopt_orphans() -> Result<(), IpcError> {
 /// more than one process holds it, as one does after a `fork`. The walk counts only processes
 /// whose descriptors it can read: a holder that is not dumpable is not counted, so with one
 /// beside it the other holder is named alone.
+///
+/// On macOS it reads the sockets of every process of the user's, and answers `None` in the same
+/// cases; a holder of another user's is not counted, nor is one by any other means than an open
+/// descriptor.
 #[cfg_attr(
-    not(any(windows, target_os = "linux")),
+    not(any(windows, target_os = "linux", target_os = "macos")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn tcp_client_pid(local: SocketAddrV4, peer: SocketAddrV4) -> Result<Option<u32>, IpcError> {
     sys::tcp_client_pid(local, peer)
 }
 
-/// Whether the file at `path` has a protected DACL that grants only the current user. On Linux:
-/// whether it is the user's, with nothing for group or others and no access ACL.
-#[cfg(all(any(windows, target_os = "linux"), test))]
+/// Whether the file at `path` has a protected DACL that grants only the current user. On Linux
+/// and macOS: whether it is the user's, with nothing for group or others and no access ACL.
+#[cfg(all(any(windows, target_os = "linux", target_os = "macos"), test))]
 pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
     sys::file_grants_only_user(path)
 }
@@ -569,9 +712,10 @@ pub(crate) fn file_grants_only_user(path: &Path) -> Result<bool, IpcError> {
 /// bytes go to a new file in the same folder, made with that DACL, which is then renamed over
 /// `path`, so a token never sits in a file with inherited access, and a reader sees the old
 /// file or the new one, never part of one. On Linux the new file has mode 0600, and the sticky
-/// bit that keeps a file in the runtime folder from being cleaned up.
+/// bit that keeps a file in the runtime folder from being cleaned up. On macOS it has mode 0600
+/// and an empty access control list, whatever its folder's says new files inherit.
 #[cfg_attr(
-    not(any(windows, target_os = "linux")),
+    not(any(windows, target_os = "linux", target_os = "macos")),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it is not built")
 )]
 pub fn write_user_only(path: &Path, bytes: &[u8]) -> Result<(), IpcError> {
