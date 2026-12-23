@@ -112,6 +112,43 @@ impl Model {
     }
 }
 
+impl Model {
+    /// Checks the model's file under `models` as [`Self::read`] does, hashed as it streams and
+    /// never held whole, for a runtime that opens its own files, and returns its path. A program
+    /// of the same user could change the file between this check and the open; holding a model
+    /// of tens of megabytes twice was judged worse (the engines' design, "Risks").
+    pub(crate) fn check_file(&self, models: &Path) -> Result<PathBuf, ModelError> {
+        let path = models.join(&self.file);
+        let mut hash = Hashing(Sha256::new());
+        let read = File::open(&path)
+            .and_then(|file| io::copy(&mut file.take(self.size.saturating_add(1)), &mut hash));
+        match read {
+            Ok(read) if read == self.size => {}
+            Ok(_) => return Err(ModelError::WrongSize { path, size: self.size }),
+            Err(source) => return Err(ModelError::Unreadable { path, source }),
+        }
+        if hex(&hash.0.finalize()) == self.sha256 {
+            Ok(path)
+        } else {
+            Err(ModelError::WrongHash { path })
+        }
+    }
+}
+
+/// A hash that bytes are copied into (`sha2` 0.11 has no `io::Write` of its own).
+struct Hashing(Sha256);
+
+impl io::Write for Hashing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     let digits = bytes.iter().flat_map(|byte| [byte >> 4, byte & 0xf]);
     digits.filter_map(|digit| char::from_digit(digit.into(), 16)).collect()
