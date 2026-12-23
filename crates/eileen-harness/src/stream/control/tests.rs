@@ -26,6 +26,7 @@ fn init(capabilities: &[&str]) -> Init {
         permission_mode: None,
         memory_path: None,
         cli_version: None,
+        load_errors: Vec::new(),
     }
 }
 
@@ -86,6 +87,7 @@ fn summary(line: &Line) -> String {
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Result(_)
         | Line::Unknown { .. }) => panic!("a control seed parsed as {other:?}"),
     }
