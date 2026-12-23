@@ -1,7 +1,8 @@
 //! The registry of the Job Objects [`crate::spawn`] made, and the facts a caller check reads
 //! from it (BUILD.md section 3.1, decision D86). On Linux a child's job is the child and every
 //! process that descends from it by living parents (LINUX.md section 5): its entry holds the
-//! child's process id and a pidfd of it.
+//! child's process id and a pidfd of it. On macOS it is the same (MACOS.md section 5), and its
+//! entry holds the child's unique number.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +28,11 @@ pub struct PeerFacts {
     pub image: Option<String>,
     /// The keys of the registry's jobs it is in, in key order, each once. On Linux a job is its
     /// child and what descends from it, which a member cannot leave alone, so there is one key at
-    /// most; a process whose job cannot be shown has no facts, only an error.
+    /// most; a process whose job cannot be shown has no facts, only an error. On macOS a job is
+    /// the same, which a member cannot leave alone while the Eileen that started it lives: once
+    /// its parent has exited it is in none that can be shown, so its facts are an error. To the
+    /// next Eileen it is a process older than its own jobs, in none of them, as the user's own
+    /// processes are.
     pub jobs: Vec<JobKey>,
     /// Whether it is in any job the registry holds, keyed or not.
     pub in_any_job: bool,
@@ -41,6 +46,8 @@ struct Entry {
     job: Arc<std::os::windows::io::OwnedHandle>,
     #[cfg(target_os = "linux")]
     leader: Arc<Leader>,
+    #[cfg(target_os = "macos")]
+    leader: super::macos::Leader,
 }
 
 /// The leader of a Linux child's job, the child itself: its process id, and a pidfd of it, which
@@ -138,13 +145,14 @@ impl Jobs {
     }
 
     /// Enters a child's `job` under `key`, until the returned entry drops: on Linux the child as
-    /// its `leader`. Where the OS has neither, the entry holds only the key, so the
-    /// counts still follow the children.
+    /// its `leader`, on macOS the `leader` its descendants have in common. Where the OS has none
+    /// of these, the entry holds only the key, so the counts still follow the children.
     pub(crate) fn enter(
         &self,
         key: Option<JobKey>,
         #[cfg(windows)] job: Arc<std::os::windows::io::OwnedHandle>,
         #[cfg(target_os = "linux")] leader: Leader,
+        #[cfg(target_os = "macos")] leader: super::macos::Leader,
     ) -> JobEntry {
         let entry = Entry {
             key,
@@ -152,6 +160,8 @@ impl Jobs {
             job,
             #[cfg(target_os = "linux")]
             leader: Arc::new(leader),
+            #[cfg(target_os = "macos")]
+            leader,
         };
         let id = {
             let mut inner = self.lock();
@@ -173,6 +183,12 @@ impl Jobs {
     #[cfg(target_os = "linux")]
     pub(crate) fn snapshot(&self) -> Vec<(Option<JobKey>, Arc<Leader>)> {
         self.lock().entries.values().map(|e| (e.key, Arc::clone(&e.leader))).collect()
+    }
+
+    /// Each entry's key and leader.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn snapshot(&self) -> Vec<(Option<JobKey>, super::macos::Leader)> {
+        self.lock().entries.values().map(|e| (e.key, e.leader)).collect()
     }
 }
 

@@ -1,5 +1,6 @@
 //! `eileen.db` in a temporary folder: the pragmas and tables, each record's row, the upserts,
-//! what loads at start, a newer Eileen's file left alone, secrets kept out of every row while
+//! what loads at start, each row's format, an older Eileen's file brought forward, a newer one's
+//! opened when it allows it and otherwise left alone, secrets kept out of every row while
 //! Eileen's own times stay, a purge, also one whose checkpoint a reader holds back, and
 //! retention's prune of old events and approvals, also one a reader holds back.
 
@@ -21,7 +22,7 @@ use eileen_contracts::jobs::{
 use eileen_trace::Redactor;
 use rusqlite::Connection;
 
-use super::{Database, Loaded, MIGRATIONS, Pruned, StoreError};
+use super::{Database, Loaded, MIGRATIONS, Pruned, StoreError, formats};
 
 const SESSION: SessionId = SessionId::from_parts(1, 1);
 const CARD: &str = "4111 1111 1111 1111";
@@ -68,7 +69,7 @@ pub(crate) fn job(n: u64, status: JobStatus) -> Job {
         ordinal: None,
         spec,
         status,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-test".to_owned(),
         session: None,
         created: at,
@@ -123,6 +124,18 @@ fn settings(version: u64) -> SettingsVersion {
     }
 }
 
+fn journal() -> JournalRow {
+    JournalRow {
+        job: JobId::from_parts(1, 1),
+        call: CallId::from_parts(4, 4),
+        tool: ToolName::new("apps_media").unwrap(),
+        op: None,
+        inverse: None,
+        output: None,
+        at: WallTime(30),
+    }
+}
+
 fn count(path: &Path, table: &str) -> i64 {
     let conn = Connection::open(path).unwrap();
     conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap()
@@ -156,7 +169,8 @@ fn a_new_database_is_wal_with_secure_delete_and_every_table() {
         .unwrap();
     let tables: Vec<String> =
         statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
-    let expected = ["approvals", "events", "jobs", "journal", "plan_usage", "settings_versions"];
+    let expected =
+        ["approvals", "events", "jobs", "journal", "meta", "plan_usage", "settings_versions"];
     assert_eq!(tables, expected, "the tables of section 2.15");
 }
 
@@ -236,7 +250,7 @@ fn the_jobs_and_the_newest_settings_version_load_after_a_restart() {
         let mut db = open(&path);
         assert_eq!(
             db.loaded().unwrap(),
-            Loaded { jobs: Vec::new(), settings_version: 0, unreadable: 0 },
+            Loaded { jobs: Vec::new(), settings_version: 0, newer: 0, unreadable: 0 },
             "an empty store"
         );
         for record in [
@@ -262,6 +276,7 @@ fn the_jobs_and_the_newest_settings_version_load_after_a_restart() {
         Loaded {
             jobs: vec![job(1, JobStatus::Completed), job(2, JobStatus::Running)],
             settings_version: 4,
+            newer: 0,
             unreadable: 1,
         },
         "oldest first, the damaged row counted"
@@ -300,6 +315,178 @@ fn a_newer_eileens_database_is_left_untouched() {
     assert!(matches!(refused, Err(StoreError::TooNew { found: 99, .. })), "refused: {refused:?}");
     drop(refused);
     assert_eq!(std::fs::read(&path).unwrap(), before, "a WAL file is left as it was too");
+}
+
+/// The file's `user_version` and what `meta` says of older Eileens.
+fn versions(path: &Path) -> (i64, i64) {
+    let conn = Connection::open(path).unwrap();
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    let compatible = conn
+        .query_row("SELECT value FROM meta WHERE key = 'compatible'", [], |row| row.get(0))
+        .unwrap();
+    (version, compatible)
+}
+
+#[test]
+fn a_file_from_before_formats_keeps_its_jobs() {
+    let path = file("before-formats");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(MIGRATIONS[0].sql).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    let saved = job(1, JobStatus::Completed);
+    conn.execute(
+        "INSERT INTO jobs (id, status, created, updated, row) VALUES (?1, 'completed', 1, 1, ?2)",
+        [saved.id.to_string(), serde_json::to_string(&saved).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(open(&path).loaded().unwrap().jobs, [saved], "the job is still there");
+    assert_eq!(versions(&path), (2, 2), "and the file has moved on");
+}
+
+#[test]
+fn a_newer_eileens_file_opens_when_it_says_this_one_may_use_it() {
+    let path = file("newer-compatible");
+    let known = i64::try_from(MIGRATIONS.len()).unwrap();
+    drop(open(&path));
+    // A later release added a column and a table, neither of which this build's statements
+    // notice, and saved a job in a format this build does not know.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN later TEXT; CREATE TABLE later (x INTEGER)")
+        .unwrap();
+    let later = JobId::from_parts(8, 8);
+    conn.execute(
+        "INSERT INTO jobs (id, status, created, updated, row, format, later)
+         VALUES (?1, 'dreaming', 8, 8, '{\"shape\":\"to come\"}', 99, 'kept')",
+        [later.to_string()],
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let mut db = open(&path);
+    db.apply(&Record::JobUpsert(Box::new(job(1, JobStatus::Running)))).unwrap();
+    db.apply(&Record::EventAppend(heard(1, "hello", None))).unwrap();
+    let loaded = db.loaded().unwrap();
+    let mine = vec![job(1, JobStatus::Running)];
+    let expected = Loaded { jobs: mine, settings_version: 0, newer: 1, unreadable: 0 };
+    assert_eq!(loaded, expected, "its own job loads, the newer one is counted");
+    drop(db);
+    assert_eq!(versions(&path), (99, known), "the file stays the newer Eileen's");
+    let conn = Connection::open(&path).unwrap();
+    let row: (String, i64, String) = conn
+        .query_row("SELECT row, format, later FROM jobs WHERE id = ?1", [later.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    let kept = ("{\"shape\":\"to come\"}".to_owned(), 99, "kept".to_owned());
+    assert_eq!(row, kept, "and so does its job");
+    drop(conn);
+    // A forget reaches it all the same.
+    let mut db = open(&path);
+    db.apply(&Record::PurgeJobs { jobs: vec![later], turns: Vec::new() }).unwrap();
+    drop(db);
+    assert_eq!(count(&path, "jobs"), 1, "purged by its id");
+}
+
+#[test]
+fn a_newer_eileens_file_that_needs_a_newer_eileen_is_refused() {
+    for (name, oldest) in [("just-too-new", Some(MIGRATIONS.len() + 1)), ("silent", None)] {
+        let path = file(name);
+        drop(open(&path));
+        let conn = Connection::open(&path).unwrap();
+        conn.execute("DELETE FROM meta", []).unwrap();
+        if let Some(oldest) = oldest.and_then(|oldest| i64::try_from(oldest).ok()) {
+            conn.execute("INSERT INTO meta VALUES ('compatible', ?1)", [oldest]).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(conn);
+        let before = std::fs::read(&path).unwrap();
+        let refused = Database::open(&path, Arc::new(Redactor::new()), SESSION);
+        assert!(matches!(refused, Err(StoreError::TooNew { found: 99, .. })), "{name}");
+        drop(refused);
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}: not a byte changed");
+    }
+}
+
+#[test]
+fn each_migration_says_which_eileen_may_still_open_the_file() {
+    let mut before = 0;
+    for (number, migration) in (1..).zip(MIGRATIONS) {
+        let allowed = before.max(1)..=number;
+        assert!(allowed.contains(&migration.compatible), "migration {number}");
+        before = migration.compatible;
+    }
+    let path = file("compatible");
+    drop(open(&path));
+    let known = i64::try_from(MIGRATIONS.len()).unwrap();
+    assert_eq!(versions(&path), (known, i64::try_from(before).unwrap()), "as the file says");
+}
+
+#[test]
+fn every_row_says_its_format() {
+    let path = file("formats");
+    let mut db = open(&path);
+    // A row in another format must not keep that format's number once it is written again.
+    db.apply(&Record::JobUpsert(Box::new(job(1, JobStatus::Queued)))).unwrap();
+    db.apply(&Record::ApprovalRow(approval(None))).unwrap();
+    db.apply(&Record::SettingsVersion(settings(1))).unwrap();
+    db.apply(&Record::PlanUsage(PlanUsage::default())).unwrap();
+    db.apply(&Record::EventAppend(heard(1, "hello", None))).unwrap();
+    db.apply(&Record::JournalRow(journal())).unwrap();
+    let upserted = ["jobs", "approvals", "settings_versions", "plan_usage", "journal"];
+    for table in upserted {
+        db.conn.execute(&format!("UPDATE {table} SET format = 0"), []).unwrap();
+    }
+    db.apply(&Record::JobUpsert(Box::new(job(1, JobStatus::Running)))).unwrap();
+    db.apply(&Record::ApprovalRow(approval(Some(true)))).unwrap();
+    db.apply(&Record::SettingsVersion(settings(1))).unwrap();
+    db.apply(&Record::PlanUsage(PlanUsage::default())).unwrap();
+    db.apply(&Record::JournalRow(journal())).unwrap();
+    for (table, format) in [
+        ("jobs", &formats::JOBS),
+        ("events", &formats::EVENTS),
+        ("approvals", &formats::APPROVALS),
+        ("settings_versions", &formats::SETTINGS),
+        ("plan_usage", &formats::PLAN_USAGE),
+        ("journal", &formats::JOURNAL),
+    ] {
+        let found: i64 = db
+            .conn
+            .query_row(&format!("SELECT format FROM {table}"), [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, format.newest(), "{table}");
+    }
+}
+
+#[test]
+fn a_newer_eileens_row_is_never_written_over() {
+    let path = file("newer-row");
+    let mut db = open(&path);
+    let first = Record::JobUpsert(Box::new(job(1, JobStatus::Queued)));
+    let journal = Record::JournalRow(journal());
+    let records =
+        [first, Record::ApprovalRow(approval(None)), Record::SettingsVersion(settings(1)), journal];
+    for record in &records {
+        db.apply(record).unwrap();
+    }
+    for table in ["jobs", "approvals", "settings_versions", "journal"] {
+        db.conn.execute(&format!("UPDATE {table} SET format = 2, row = 'theirs'"), []).unwrap();
+    }
+    for record in &records {
+        assert!(matches!(db.apply(record), Err(StoreError::NewerRow)), "{record:?}");
+    }
+    for table in ["jobs", "approvals", "settings_versions", "journal"] {
+        let kept: (i64, String) = db
+            .conn
+            .query_row(&format!("SELECT format, row FROM {table}"), [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kept, (2, "theirs".to_owned()), "{table}");
+    }
+    let gone = db.apply(&Record::PurgeJobs { jobs: vec![JobId::from_parts(1, 1)], turns: vec![] });
+    assert!(gone.is_ok(), "a forget still removes it");
+    assert_eq!(count(&path, "jobs") + count(&path, "approvals") + count(&path, "journal"), 0);
 }
 
 #[test]
@@ -345,7 +532,7 @@ fn a_purge_removes_the_jobs_and_turns_rows_from_the_file_and_its_wal() {
         name: canary.to_owned(),
         ordinal: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-test".to_owned(),
         reason: String::new(),
     };

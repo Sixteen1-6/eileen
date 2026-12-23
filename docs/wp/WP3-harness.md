@@ -300,7 +300,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
   read has no deadline, since a tool call can run for minutes in silence; the core's cancel
   ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
-  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::Claude)`
+  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::CLAUDE)`
   returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
   `initialize` (with an empty response) and `mcp_status` (with its script's first init's
   servers). Its runs against the stub are in `eileen-stub-harness::it::worker`, because Cargo

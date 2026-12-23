@@ -1,25 +1,25 @@
-//! Eileen's driver for Mesh (BUILD.md section 6.13, decisions D91 and D92): the daemon of
-//! `OpenHarness` in `mesh/`, run on each of the owner's computers, which starts and follows
-//! Claude Code, Codex and the other agents there. This crate is the only one that knows the
-//! daemon's local socket protocol, built so far without IO: its WebSocket ([`ws`]), frames
-//! ([`wire`]), the Mesh tools' requests and answers ([`ops`]) and a line's state ([`session`]).
-//! The socket, the supervised daemon, contract types, the MCP tools and `eileen mesh` come in M3.
+//! Mesh: Claude on one of a person's computers starts and drives coding agents on another
+//! (BUILD.md section 6.13, decision D96). Built so far, all without IO: Eileen's own encrypted
+//! link between two computers ([`link`]), the envelope their nodes speak in ([`node`]), and the
+//! client of an `OpenHarness` daemon, one backend Mesh may drive ([`ws`], [`wire`], [`ops`],
+//! [`session`]). The node's requests, the MCP tools and `eileen mesh` are to come.
 //!
 //! # Owns
 //!
-//! - The daemon's local socket protocol, version 1: the WebSocket under it ([`ws`]), every frame
-//!   ([`wire`]), each request the Mesh tools make with its typed answer ([`ops`]), and a line's
-//!   handshake, open requests, deadlines and end ([`session`]).
-//! - The `mesh_daemon_line` and `mesh_websocket` targets in `fuzz_entry`.
+//! - The link: pairing by code, its versions and records ([`link`]); the saved keys ([`roster`]).
+//! - The greeting and envelope two nodes speak over a link, its own version ([`node`]).
+//! - The client of the `OpenHarness` daemon's local socket, version 1 ([`ws`], [`wire`], [`ops`],
+//!   [`session`]), and the `mesh_*` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
-//! - Mesh's code itself (`mesh/`, the fork's `eileen` branch), the relay of D92
-//!   (`mesh/eileen/relay/`), vendor CLI flags (`eileen-harness`), starting processes
-//!   (`eileen-supervisor`), or the MCP plumbing (`eileen-mcp`).
+//! - Vendor CLI flags (`eileen-harness`), processes (`eileen-supervisor`), MCP (`eileen-mcp`).
 //!
 //! # Invariants
 //!
+//! - A link gives no message before both ends proved they finished the handshake, and no key to
+//!   pin before both people approved; any failed record ends it for good (`link::tests`).
+//! - What another release adds to the node messages is passed over or refused (`node::tests`).
 //! - Every frame from the daemon is untrusted. A frame past [`wire::MAX_DAEMON_FRAME_BYTES`] is
 //!   refused before it is read, an id is 1 to [`wire::MAX_ID_BYTES`] bytes of printable ASCII, a
 //!   refusal's message is cut to [`wire::MAX_MESSAGE_BYTES`] at a character boundary, and every
@@ -47,19 +47,19 @@
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-runtime` and `eileen-cli` once M3 wires them, by amendment.
+//! - Called by `eileen-runtime` and `eileen-cli` once stage S2 wires them, by amendment.
 //! - May depend on `eileen-contracts`, `eileen-rt`, `eileen-stdx`, `eileen-supervisor`,
 //!   `eileen-trace` and `eileen-mcp`.
 //! - Must not depend on `eileen-core` or `eileen-harness`, nor on a `-win`, `-linux` or `-mac`
 //!   crate (check 15).
-//! - Wire types: the daemon's own JSON frames; only `eileen-contracts` types leave the crate
-//!   across a process (rule 10).
+//! - Wire types: the link's records and the daemon's own JSON frames; only `eileen-contracts`
+//!   types leave the crate across a process (rule 10).
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
 //! - Layers: unit tests shaped as upstream builds its frames, every byte prefix of each seed of
-//!   both targets, and `it::fuzz_corpus` on every OS. M3 adds two daemons paired by the relay.
+//!   both targets, and `it::fuzz_corpus` on every OS. `link::tests` runs both ends of a link.
 //!
 //! # Traps
 //!
@@ -73,16 +73,19 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; M3 logs each connection, refusal and reconnect, never a frame's text.
+//! - None yet; S2 logs each connection, refusal and reconnect, never a frame's text.
 //!
 //! # Do not change without a decision record
 //!
-//! - That only this crate knows the daemon's protocol (D91), and the local protocol version.
+//! - That only this crate knows the daemon's protocol (D91), its version, and the link's (D96).
 
 #![forbid(unsafe_code)]
 
 pub mod fuzz_entry;
+pub mod link;
+pub mod node;
 pub mod ops;
+pub mod roster;
 pub mod session;
 pub mod wire;
 pub mod ws;

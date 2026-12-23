@@ -41,6 +41,11 @@ rustix = { workspace = true, features = ["process", "event", "net", "param", "ti
 # idle I/O class.
 libc.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The ipc module's Unix sockets, their folder and the user's id, as safe calls. What only
+# libSystem offers is in src/ffi/macos.rs.
+rustix = { workspace = true, features = ["process", "net"] }
+
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }
 

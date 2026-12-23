@@ -1,6 +1,7 @@
 //! The real core behind the driver, with stand-in ports for speech startup and recording.
 
 mod recording;
+mod shell;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
