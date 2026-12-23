@@ -49,7 +49,7 @@ impl Endpoints {
             job_temp: grounds.job_temp.clone(),
             git_dirs: grounds.git_dirs.clone(),
             snapshot: grounds.snapshot.clone(),
-            data_dir: self.data_dir.clone(),
+            data_dirs: vec![self.data_dir.clone()],
             ..PathScope::default()
         };
         Grounds { cwd: grounds.cwd.clone(), env, scope: self.wide.clone().into_scope(job) }

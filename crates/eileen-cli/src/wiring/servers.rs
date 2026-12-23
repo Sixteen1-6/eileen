@@ -6,9 +6,9 @@
 //!   refused. Under `--replay-models` no session runs, and the record stays empty.
 //! - **Path probe.** `eileen-shell-win`'s on Windows, and on Linux the platform's
 //!   `LinuxPathProbe`, the same one the platform gives every caller. On Linux it changes no
-//!   answer yet: the runtime's classifier reads Windows' grammar alone, so a Unix path a
+//!   answer yet: the runtime's placement reads Windows' grammar alone, so a Unix path a
 //!   worker's tool names still reads as unknown and is never allowed until it reads Unix paths
-//!   too. On any other OS none, with the same effect.
+//!   too, as the classifier after it does. On any other OS none, with the same effect.
 
 use std::sync::Arc;
 

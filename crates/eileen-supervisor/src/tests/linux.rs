@@ -22,6 +22,7 @@ use crate::child::CLAUDE_SESSION_NICER_BY;
 use crate::ffi::IDLE_IO_PRIORITY;
 use crate::{ChildClass, ChildSpec, spawn};
 
+mod orphans;
 mod tree;
 
 /// The longest a test waits for a kill to land.
@@ -82,6 +83,16 @@ impl Watched {
     /// Opens `id`, which must still be running (every watched helper blocks on `block.lock`).
     pub(in crate::tests) fn open(id: u32) -> Self {
         Self(pidfd_open(pid(id), PidfdFlags::empty()).unwrap())
+    }
+
+    /// Opens `id`, a process that blocks and that `parent` started or adopted, as its `stat` must
+    /// say once the pidfd is open, so the guard kills no other process that took the number.
+    pub(in crate::tests) fn child_of(parent: u32, id: u32) -> Self {
+        let pidfd = pidfd_open(pid(id), PidfdFlags::empty()).unwrap();
+        let line = std::fs::read(format!("/proc/{id}/stat")).unwrap();
+        let named = crate::ipc::linux::stat::parse(&line).unwrap().parent;
+        assert_eq!(named, parent, "process {id} is the child of the one that has it");
+        Self(pidfd)
     }
 
     /// Whether it ends within [`KILL_LANDS`]: a pidfd turns readable when its process exits.

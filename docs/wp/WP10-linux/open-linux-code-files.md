@@ -2,7 +2,7 @@
 
 ## Progress
 
-- `wp10/open-linux-code-files` (amendment of BUILD.md section 2.7 and WP6's `eileen-apps`):
+- `wp10/open-linux-code-files`, #846 (amendment of BUILD.md section 2.7 and WP6's `eileen-apps`):
   `apps_open_path` asks on the HUD before it opens a Linux file that runs code or opens a file
   with a Linux app that runs it, and no setting approves a scheme that reaches files or installs
   software there (Findings for other packages in [WP10-linux.md](../WP10-linux.md), point 23,

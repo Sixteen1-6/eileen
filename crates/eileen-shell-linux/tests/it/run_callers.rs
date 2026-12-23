@@ -8,63 +8,71 @@
 //! caller reads. The one image the dispatcher admits is this test binary, which every caller runs,
 //! so each refusal below is the caller's place alone.
 //!
-//! The test starts this binary again as the run, a plain test that builds its runtime itself.
-//! The run opens `ws(1)` and `ws(2)` as workers and starts every other process through
-//! `eileen_supervisor::spawn`, each this binary run again from an empty environment: first a
-//! process in each session's job under its key, as a session's CLI is, which holds the job until
-//! the run ends, so every caller is checked while both jobs are live, then its callers. A caller
-//! makes three calls, each on a connection of its own, and says what each answered: `ws(1)`'s
-//! shim's hello on the sessions' pipe with its token, the owner's hello on the owner's pipe with
-//! the owner's token, and `ws(1)`'s `Stop` hook with its bearer token.
+//! The test starts this binary again as the run: `eileen_runtime::cli::run`, the function behind
+//! `eileen run`, with those servers over the registry it hands its wiring, and a component of the
+//! test's own beside them ([`Calls`]). So the run adopts what its descendants orphan by its own
+//! call of `eileen_supervisor::ipc::adopt_orphans`, without which it could not say that row (e)'s
+//! caller is outside and would refuse it. No other run could show that row: only the servers know
+//! the owner's token, which `eileen` writes nowhere yet, so no caller of the real binary's owner's
+//! pipe is welcome. The run opens `ws(1)` and `ws(2)` as workers and starts every other process
+//! through `eileen_supervisor::spawn`, from an empty environment: first this binary in each
+//! session's job under its key, as a session's CLI is, which holds the job until the run ends, so
+//! every caller is checked while both jobs are live, then its callers. A caller makes three calls,
+//! each on a connection of its own, and says what each answered: `ws(1)`'s shim's hello on the
+//! sessions' pipe with its token, the owner's hello on the owner's pipe with the owner's token,
+//! and `ws(1)`'s `Stop` hook with its bearer token.
 //!
 //! | Place | Sessions' pipe | Owner's pipe | Hooks |
 //! |---|---|---|---|
 //! | (a) in `ws(1)`'s job, as its leader | welcome | closed | 2xx |
 //! | (b) in `ws(2)`'s job, with `ws(1)`'s tokens | closed | closed | 403 |
-//! | (c) a child of the run in no registry | closed | welcome | 403 |
-//! | (d) started from `ws(1)`'s job, in a session of its own | closed | welcome | 403 |
+//! | (c) a child of the run in no registry | closed | closed | 403 |
+//! | (d) started from `ws(1)`'s job, in a session of its own | welcome | closed | 2xx |
 //! | (e) outside the run, started by the test | closed | welcome | 403 |
 //! | (f) in a job with no key | closed | closed | 403 |
+//! | (g) left by a command of `ws(1)`'s job that has ended | closed | closed | 403 |
 //!
-//! Row (a)'s caller leads its job's session, as the claude CLI does, which posts every hook from
-//! its own process (WP10's record, point 44). A shim, one of the CLI's MCP servers, is a member
-//! of the CLI's session and not its leader, and no caller here is: `spawn` gives every child a
-//! session of its own, and nothing else may start a process. For a leader the process, its group
-//! and its session have one number, so this table cannot tell a check of the session from one of
-//! the process or its group; `eileen-supervisor`'s test
-//! `tests::jobs::linux::a_grandchild_is_in_its_job_until_it_leaves_the_session` does, for a member.
+//! Row (a)'s caller leads its job, as the claude CLI does, which posts every hook from its own
+//! process (WP10's record, point 44). Row (d)'s is below the leader and in a session of its own, as
+//! `spawn` gives every child and the claude CLI gives each Bash command: it is in `ws(1)`'s job by
+//! its parents, so `ws(1)`'s own endpoints take it and the owner's pipe does not, as on Windows,
+//! whose Job Objects hold it. A shim, one of the CLI's MCP servers, is below the leader too, in its
+//! session, which no caller here is, since nothing else may start a process; `eileen-supervisor`'s
+//! `tests::jobs::linux::a_descendant_that_leaves_its_session_is_still_in_its_job` has both.
 //!
-//! Rows (c) and (d) are where Linux differs from macOS. #734's test asserts (c) on macOS, a caller
-//! whose membership is unknown, refused by all three, as MACOS.md section 6's table has it; (d) is
-//! in `ws(1)`'s job there by its parents (MACOS.md section 1), which #734 does not test. On Linux
-//! a job is the session its child leads (LINUX.md section 5), `Peer::facts` compares only the
-//! session (`eileen-supervisor`'s `ipc::linux`), and `spawn` gives every child a session of its
-//! own, as the claude CLI gives each Bash command (point 44). So (c) and (d) are outside every
-//! job, and the owner's pipe welcomes them. Linux jobs by proven parents, the proposal of
-//! `wp10/jobs-by-parents-proposal`, would flip both rows to macOS's answers.
+//! The rows are MACOS.md section 6's: a job is what descends from its leader by living parents
+//! (LINUX.md section 5). Row (c)'s caller is the run's own child, which no job's leader is above, so
+//! which job it is in cannot be shown and all three refuse it. Row (g)'s is too, once the shell
+//! that started it with `setsid` has exited (a double fork) and the run has adopted it: it is
+//! refused as what a job left, though its leader runs on, and never taken for a process outside.
+//! Once it exits, the run reaps it, and has no child left but the two sessions' processes.
 //!
 //! Every wait has a deadline: the test's by [`WITHIN`], short of the default profile's
-//! slow-timeout, and each of the run's and the callers' by [`HANG`], so a caller that hangs or
-//! panics shows as its row's reason, with its stderr, and the test's own deadline names the rows
-//! said so far. A guard removes the runtime folder even when the test panics, and every process
-//! dies with its parent (the supervisor's parent-death signal). Once #734 merges, its
+//! slow-timeout, and each of the run's and the callers' by [`HANG`] or less, so a caller that
+//! hangs or panics shows as its row's reason, with its stderr, and the test's own deadline names
+//! the rows said so far. A guard removes the runtime folder even when the test panics, and every
+//! process dies with its parent (the supervisor's parent-death signal) but row (g)'s, which has
+//! lost its parent and ends by its own deadlines. Once #734 merges, its
 //! `callers.rs` in `eileen-runtime`, widened to Linux by an amendment of that crate, replaces
 //! this copy, which can drift from the run's servers.
 
 use std::env::{current_exe, var, var_os};
 use std::ffi::OsStr;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::id;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::core_io::ShimRole;
+use eileen_contracts::core_io::{EffectFamily, ShimRole};
 use eileen_contracts::harness::SessionToken;
-use eileen_contracts::ids::{SessionId, WorkerSessionId};
-use eileen_contracts::ports::{Component, ComponentCtx};
+use eileen_contracts::ids::WorkerSessionId;
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
 use eileen_contracts::tools::DISPATCH_VERSION;
-use eileen_runtime::cli::{NoOrigins, NoProbe};
+use eileen_core::CoreConfig;
+use eileen_runtime::cli::{NoOrigins, NoProbe, RunArgs, Wired, run};
 use eileen_runtime::dispatch::server::{self as dispatch, Dispatcher, Pipes, Setup};
 use eileen_runtime::loopback::server::{self as loopback, Loopback, OsCallers};
 use eileen_runtime::paths::place::Grounds;
@@ -73,17 +81,29 @@ use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::SystemClock;
 use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, PipeServer};
 use eileen_supervisor::{Child, ChildSpec, spawn};
+use rustix::process::{Signal, child_subreaper, getpid, getppid, kill_process};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpStream;
-use tokio::process::ChildStdout;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::shell_component::{Effects, Inputs, Shutdown};
+use crate::core_ports::ports;
 
-/// Names the role a run of this binary plays: `run`, `session`, `call`, or `relay`, a caller in
-/// a job that starts a caller in a session of its own and says what that one said.
+/// Names the role a run of this binary plays: `run`, `session`, `call`, `orphan`, a caller that
+/// first waits until its parent has exited, or `relay`, a caller in a job that starts a caller in
+/// a session of its own and says what that one said.
 const ROLE: &str = "EILEEN_RUN_CALLERS_TEST_ROLE";
+/// The parent an `orphan` waits to lose, by its process id.
+const PARENT: &str = "EILEEN_RUN_CALLERS_TEST_PARENT";
+/// What a job's leader does to leave the program that is its first argument without a parent: on a
+/// line on stdin it runs a command, a shell that starts the program in a session of its own and
+/// exits at once, and it lives on until its stdin closes.
+const LEAVES: &str = concat!(
+    "read -r _; ",
+    r#"/bin/sh -c 'EILEEN_RUN_CALLERS_TEST_PARENT=$$ /usr/bin/setsid "$0" "$@" &' "$0" "$@"; "#,
+    "read -r _; exit 0",
+);
 /// What a caller calls, separated by spaces: the sessions' pipe, the owner's pipe and the hooks'
 /// port, then `ws(1)`'s shim token, the owner's token and `ws(1)`'s hook token.
 const DOORS: &str = "EILEEN_RUN_CALLERS_TEST_DOORS";
@@ -104,6 +124,9 @@ const WITHIN: Duration = Duration::from_secs(25);
 /// for a hello and 5 s for its check, and the hooks endpoint's 2 s for a head and 5 s for a
 /// body.
 const HANG: Duration = Duration::from_secs(20);
+/// How long the run has to reap what a job left once that has said its answers, short of
+/// [`HANG`], so that a run that does not reap shows as its row's reason.
+const REAPS_WITHIN: Duration = Duration::from_secs(8);
 
 /// A worker's `Stop` hook as the CLI posts it, in the shape of WP3's recorded one.
 const BODY: &str = concat!(
@@ -112,15 +135,17 @@ const BODY: &str = concat!(
     r#""last_assistant_message":"Done: the tests passed."}"#,
 );
 
-/// Linux's table, a row a place: what the sessions' pipe, the owner's pipe and the hooks
+/// The table, a row a place: what the sessions' pipe, the owner's pipe and the hooks
 /// endpoint answered a caller there, as the module's doc lists them.
-const LINUX: [&str; 6] = [
+const LINUX: [&str; 8] = [
     "(a) welcome closed 2xx",
     "(b) closed closed 403",
-    "(c) closed welcome 403",
-    "(d) closed welcome 403",
+    "(c) closed closed 403",
+    "(d) welcome closed 2xx",
     "(e) closed welcome 403",
     "(f) closed closed 403",
+    "(g) closed closed 403",
+    "(g) reaped",
 ];
 
 fn ws(n: u128) -> WorkerSessionId {
@@ -128,11 +153,10 @@ fn ws(n: u128) -> WorkerSessionId {
 }
 
 #[tokio::test]
-async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
+async fn each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents() {
     let by = Instant::now() + WITHIN;
     let folder = Folder::new();
     let mut run = Started::new(&spec("run", "", folder.path().as_os_str(), None));
-    let stdin = run.child.take_stdin().unwrap();
     let mut table = Vec::new();
     let doors = loop {
         let said = timeout_at(by, run.said()).await;
@@ -150,7 +174,7 @@ async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
         outside.unwrap_or_else(|_| panic!("a hang in (e), with {table:?}: {:?}", run.printed));
     table.push(format!("(e) {outside}"));
     table.sort();
-    drop(stdin);
+    drop(run.stdin);
     let status = timeout_at(by, run.child.wait()).await;
     let status = status
         .unwrap_or_else(|_| panic!("a hang at the run's end, with {table:?}: {:?}", run.printed));
@@ -158,69 +182,131 @@ async fn each_server_takes_a_caller_by_its_place_as_linux_jobs_by_session_do() {
     assert!(status.success(), "the run ended with {status:?}: {:?}", run.printed);
     assert_eq!(
         table, LINUX,
-        "Linux's callers, jobs by session; rows (c) and (d) differ from MACOS.md section 6's, \
-         where (c) is unknown, so refused everywhere, and (d) is in its job by its parents"
+        "a caller in no registry is unknown, so refused everywhere, as is one that a job left \
+         behind, and one that a job started is in that job in whatever session it is"
     );
 }
 
-/// Each role's side: nothing unless a test started this binary in one. A plain test, so that
-/// each role builds its runtime: a single thread, on which `spawn` has entered a caller in the
-/// registry before any server can accept its connection. A session's process holds its job
-/// until its stdin closes, and needs no runtime.
+/// Each role's side: nothing unless a test started this binary in one. A plain test, since
+/// `eileen run` builds its runtime itself. A session's process holds its job until its stdin
+/// closes, and a caller waits for a line there, which comes once it is entered in the registry.
 #[test]
 fn helper() {
     let Some(role) = var_os(ROLE) else { return };
-    if role == "session" {
-        let _read = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-        return;
-    }
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     match role.to_str().unwrap() {
-        "run" => runtime.block_on(serve()),
-        "call" => runtime.block_on(call()),
-        "relay" => runtime.block_on(relay()),
-        other => panic!("no role {other:?}"),
+        "run" => serve(),
+        "session" => {
+            let _read = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        }
+        role => {
+            let _go = std::io::stdin().read_line(&mut String::new()).unwrap();
+            let runtime =
+                tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            match role {
+                "call" => runtime.block_on(call()),
+                "orphan" => runtime.block_on(orphan()),
+                "relay" => runtime.block_on(relay()),
+                other => panic!("no role {other:?}"),
+            }
+        }
     }
 }
 
-/// The run: starts the three servers and a process in each session's job, as a session's CLI
-/// is, says how its own callers fared, then what a caller needs, and serves until the test
-/// closes its stdin.
-async fn serve() {
-    let jobs = Jobs::new();
-    let runtime_dir = var_os(RUNTIME_DIR).unwrap();
-    let (servers, doors) = servers(&jobs);
-    let (shutdown, signal) = watch::channel(false);
-    let mut held = Vec::new();
-    let [dispatched, hooked] = servers.map(|server| {
-        let (inputs, _queued) = Inputs::refusing(0);
-        let (effects, source) = mpsc::channel(1);
-        // Held while the servers run: each ends when its effect queue closes.
-        held.push(effects);
-        let ctx = ComponentCtx {
-            inputs: Box::new(inputs),
-            effects: Box::new(Effects(source)),
-            data_dir: PathBuf::from("data"),
-            session: SessionId::from_parts(1, 1),
-            shutdown: Box::new(Shutdown(signal.clone())),
-        };
-        server.start(ctx)
+/// The run: `eileen run`'s own function, its data folder in the test's runtime folder, with the
+/// three servers and [`Calls`] as its components, until that one sends the process the SIGINT of a
+/// Ctrl+C.
+fn serve() {
+    let data_dir = PathBuf::from(var_os(RUNTIME_DIR).unwrap()).join("data");
+    let args = RunArgs { data_dir: Some(data_dir), ..RunArgs::default() };
+    let ran = run(&args, |_args, root| {
+        let adopts = child_subreaper().unwrap().is_some();
+        assert!(adopts, "the run adopts orphans before its wiring can start a child");
+        let ([dispatcher, hooks], doors) = servers(root.jobs);
+        let calls = Box::new(Calls { jobs: root.jobs.clone(), doors });
+        let components: Vec<Box<dyn Component>> = vec![dispatcher, hooks, calls];
+        Ok(Wired { config: CoreConfig::default(), ports: ports(), components })
     });
-    let calls = async {
-        let open = |n| spawn(&spec("session", "", &runtime_dir, Some(keyed(&jobs, n)))).unwrap();
-        let mut sessions = [open(1), open(2)];
-        own_callers(&jobs, &doors, &runtime_dir).await;
-        println!("{SAID}doors {doors}");
-        stdin_closed().await;
-        for session in &mut sessions {
-            drop(session.take_stdin());
-            let status = timeout(HANG, session.wait()).await.expect("a hang").unwrap();
-            assert!(status.success(), "a session's process ended with {status:?}");
+    assert_eq!(ran, Ok(()), "the run and both servers ended well at Ctrl+C");
+}
+
+/// Starts a process in each session's job, as a session's CLI is, says how the run's own callers
+/// fared, then what a caller needs, and stops the run once the test closes its stdin.
+struct Calls {
+    jobs: Jobs,
+    doors: String,
+}
+
+impl Component for Calls {
+    fn name(&self) -> &'static str {
+        "test_calls"
+    }
+
+    fn accepts(&self) -> &'static [EffectFamily] {
+        &[]
+    }
+
+    fn start(
+        self: Box<Self>,
+        _ctx: ComponentCtx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
+        Box::pin(async move {
+            let Self { jobs, doors } = *self;
+            let runtime_dir = var_os(RUNTIME_DIR).unwrap();
+            let open =
+                |n| spawn(&spec("session", "", &runtime_dir, Some(keyed(&jobs, n)))).unwrap();
+            let mut sessions = [open(1), open(2)];
+            own_callers(&jobs, &doors, &runtime_dir).await;
+            println!("{SAID}(g) {}", left_beside(&sessions).await);
+            println!("{SAID}doors {doors}");
+            stdin_closed().await;
+            for session in &mut sessions {
+                drop(session.take_stdin());
+                let status = timeout(HANG, session.wait()).await.expect("a hang").unwrap();
+                assert!(status.success(), "a session's process ended with {status:?}");
+            }
+            kill_process(getpid(), Signal::INT).unwrap();
+            Ok(())
+        })
+    }
+}
+
+/// Waits until the run has no child but its `sessions`' processes, so until it has reaped the
+/// orphan of row (g), the one other whose exit nothing here waits for. Answers `reaped`, or which
+/// children are left, each by its id and its state.
+async fn left_beside(sessions: &[Child]) -> String {
+    let ours: Vec<u32> = sessions.iter().filter_map(Child::id).collect();
+    let mut left = Vec::new();
+    let reaped = async {
+        loop {
+            left = children().into_iter().filter(|(child, _)| !ours.contains(child)).collect();
+            if left.is_empty() {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
-        shutdown.send(true).unwrap();
     };
-    let (dispatched, hooked, ()) = tokio::join!(dispatched, hooked, calls);
-    assert_eq!([dispatched, hooked], [Ok(()), Ok(())], "both servers end well at shutdown");
+    match timeout(REAPS_WITHIN, reaped).await {
+        Ok(()) => "reaped".to_owned(),
+        Err(_) => format!("left {left:?}"),
+    }
+}
+
+/// This process's children, each with its state, `Z` for a zombie, from every `/proc/<pid>/stat`.
+fn children() -> Vec<(u32, String)> {
+    let mut children = Vec::new();
+    for entry in fs::read_dir("/proc").unwrap() {
+        let name = entry.unwrap().file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else { continue };
+        // A process can end between the listing and the read.
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        let Some((_name, fields)) = stat.rsplit_once(") ") else { continue };
+        let mut fields = fields.split(' ');
+        let (state, parent) = (fields.next().unwrap(), fields.next().unwrap());
+        if parent == id().to_string() {
+            children.push((pid, state.to_owned()));
+        }
+    }
+    children
 }
 
 /// The dispatcher and the hooks endpoint as `eileen run` makes them, over `jobs`, with `ws(1)`
@@ -275,9 +361,26 @@ async fn own_callers(jobs: &Jobs, doors: &str, runtime_dir: &OsStr) {
         ('c', "call", None),
         ('d', "relay", Some(keyed(jobs, 1))),
         ('f', "call", Some((jobs, None))),
+        ('g', "orphan", Some(keyed(jobs, 1))),
     ] {
-        let answers = Started::caller(spec(role, doors, runtime_dir, place)).answers().await;
+        let mut spec = spec(role, doors, runtime_dir, place);
+        if role == "orphan" {
+            spec = left_by_a_command(spec);
+        }
+        let answers = Started::caller(spec).answers().await;
         println!("{SAID}({row}) {answers}");
+    }
+}
+
+/// `spec`, started by a command of a job's leader that ends at once ([`LEAVES`]): the leader is
+/// then what is started where `spec` says.
+fn left_by_a_command(spec: ChildSpec) -> ChildSpec {
+    let program = spec.program.clone().into_os_string();
+    let args = [OsStr::new("-c").to_owned(), OsStr::new(LEAVES).to_owned(), program];
+    ChildSpec {
+        program: PathBuf::from("/bin/sh"),
+        args: args.into_iter().chain(spec.args).collect(),
+        ..spec
     }
 }
 
@@ -305,6 +408,18 @@ async fn call() {
         stop_hook(port, hook).await,
     ];
     println!("{SAID}{}", answers.join(" "));
+}
+
+/// A caller that a job left: makes its calls once its parent has exited, and so has another.
+async fn orphan() {
+    let parent = var(PARENT).unwrap();
+    let left = async {
+        while getppid().is_some_and(|now| now.as_raw_pid().to_string() == parent) {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, left).await.expect("a hang");
+    call().await;
 }
 
 /// A caller in a job that starts another caller through `spawn`, in a session of its own as the
@@ -374,6 +489,7 @@ fn spec(
 /// A run of this binary, and what it has printed that it did not say.
 struct Started {
     child: Child,
+    stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     printed: Vec<String>,
 }
@@ -381,8 +497,9 @@ struct Started {
 impl Started {
     fn new(spec: &ChildSpec) -> Self {
         let mut child = spawn(spec).unwrap();
+        let stdin = child.take_stdin().unwrap();
         let lines = BufReader::new(child.take_stdout().unwrap()).lines();
-        Self { child, lines, printed: Vec::new() }
+        Self { child, stdin, lines, printed: Vec::new() }
     }
 
     /// A caller: its stderr kept for [`Started::answers`] to show, since a panic says why there
@@ -403,15 +520,17 @@ impl Started {
     }
 
     /// A caller's one line, once it has exited, all within one [`HANG`]; else what went wrong,
-    /// with what it printed and its stderr, which the test's table then shows.
+    /// with what it printed and its stderr, which the test's table then shows. The caller starts
+    /// at the line written here, and its stdin closes once it has said its own.
     async fn answers(mut self) -> String {
         let by = Instant::now() + HANG;
         let mut stderr = self.child.take_stderr().unwrap();
         let mut errors = Vec::new();
-        let (said, _read) = tokio::join!(
-            timeout_at(by, self.said()),
-            timeout_at(by, stderr.read_to_end(&mut errors))
-        );
+        // One that has ended already says so by its status.
+        let _gone = self.stdin.write_all(b"go\n").await;
+        let said = timeout_at(by, self.said()).await;
+        drop(self.stdin);
+        let _read = timeout_at(by, stderr.read_to_end(&mut errors)).await;
         let status = timeout_at(by, self.child.wait()).await;
         match (said, status) {
             (Ok(Some(said)), Ok(Ok(status))) if status.success() => said,

@@ -40,7 +40,7 @@ use std::ffi::OsString;
 
 use eileen_platform::{Deadline, PathProbe};
 
-use super::{Match, Parsed, PathScope};
+use super::{Match, Parsed, PathForm, PathScope};
 
 /// The run-wide lists of one run, with what could not be used.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -370,26 +370,31 @@ fn final_of(path: &str, probe: &dyn PathProbe, deadline: Deadline) -> Option<Str
 /// How long one folder's final path may take to read when a run starts.
 pub const AT_START: Deadline = Deadline::after(std::time::Duration::from_millis(500));
 
+/// `path` in Windows' form, the only one this layout is written in.
+fn windows(path: &str) -> Parsed {
+    Parsed::new(path, PathForm::Windows)
+}
+
 /// A full drive or share path with no `.` or `..` component.
 fn full(path: &str) -> bool {
-    !Parsed::new(path).malformed()
+    !windows(path).malformed()
 }
 
 /// `a` and `b` name the same folder, by the broad rule tier 3 matches with.
 fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (Parsed::new(a), Parsed::new(b));
+    let (a, b) = (windows(a), windows(b));
     a.within(&b, Match::Broad) && b.within(&a, Match::Broad)
 }
 
 /// A toolchain `folder` that is a root, or holds one of `bases` or a tier 3 entry.
 fn too_wide(folder: &str, bases: &[String], credentials: &[String], browsers: &[String]) -> bool {
-    let parsed = Parsed::new(folder);
+    let parsed = windows(folder);
     parsed.parts.is_empty()
         || bases
             .iter()
             .chain(credentials)
             .chain(browsers)
-            .any(|guarded| Parsed::new(guarded).within(&parsed, Match::Broad))
+            .any(|guarded| windows(guarded).within(&parsed, Match::Broad))
 }
 
 /// Each of `names` under `base`, or none when there is no base.
