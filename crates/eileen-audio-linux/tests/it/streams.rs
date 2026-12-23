@@ -18,7 +18,7 @@ use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::{self, Clock};
 
 use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, DUMMY, FakeAudioServer, Given};
-use crate::audio_server::{HEADSET, MONITOR, Machine, SINK, Sent, WEBCAM};
+use crate::audio_server::{HEADSET, MONITOR, Machine, SINK, SOURCE, Sent, WEBCAM};
 
 /// A deadline no call to the fake server comes near.
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
@@ -315,7 +315,7 @@ fn saved_under(client: &Proplist, stream: &Proplist) -> Option<(&'static str, St
 #[test]
 fn a_server_saves_the_microphones_settings_apart_from_the_loopbacks() {
     let [microphone, loopback] = [Capture::Microphone, Capture::Loopback].map(|of| {
-        let ((seen, sent), (names, clients)) = (sync_channel(64), sync_channel(2));
+        let ((seen, sent), (names, clients)) = (sync_channel(64), sync_channel(64));
         let server = FakeAudioServer::start(move |client, _| {
             names.send(client.shake_hands()).unwrap();
             client.stream(HEADSET, &seen, &nothing);
@@ -341,11 +341,49 @@ fn a_server_saves_the_microphones_settings_apart_from_the_loopbacks() {
 }
 
 #[test]
-fn a_microphone_the_server_puts_on_a_monitor_is_not_found_and_never_starts() {
-    // The default source is the headset's microphone, and the server gives the stream the monitor
-    // it has saved for it.
+fn a_microphone_the_user_put_on_a_monitor_opens_on_the_default_microphone() {
+    // The server saved the monitor for the microphone's stream, and gives it to each that names no
+    // source: with the first refused alone, no later open would have a microphone.
     for monitor in [MONITOR, DISPLAY_MONITOR] {
         let machine = Machine { given: Given::Saved(monitor), ..HEADSET };
+        let (server, sent) = serving(machine, |client| client.audio(&[0.5]));
+        let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
+        let stream = stream.unwrap();
+        stream.start(DEADLINE).unwrap();
+        assert_eq!(heard.audio.recv_timeout(WAIT), Ok(vec![0.5]), "{monitor}: its audio");
+        assert_eq!(heard.thread.recv_timeout(WAIT), Ok(stream.thread_id()), "the second's thread");
+        drop(stream);
+        assert_eq!(heard.lost_to_the_end(), [], "{monitor}: no word of the first stream");
+        let sent = sent_in_all(server, &sent);
+        assert_eq!(
+            commands(&sent),
+            [
+                GET_SERVER_INFO,
+                GET_SOURCE_INFO,
+                CREATE_RECORD_STREAM,
+                GET_SOURCE_INFO,
+                DELETE_RECORD_STREAM,
+                CREATE_RECORD_STREAM,
+                CORK_RECORD_STREAM,
+                DELETE_RECORD_STREAM
+            ],
+            "{monitor}: the first deleted before the second is made, and never uncorked"
+        );
+        assert_eq!(values(&sent, CREATE_RECORD_STREAM), corked(&[0], None), "the first");
+        assert_eq!(
+            values(&sent[4..], CREATE_RECORD_STREAM),
+            corked(&[0], Some(SOURCE)),
+            "{monitor}: the second names the default microphone"
+        );
+    }
+}
+
+#[test]
+fn a_microphone_the_server_keeps_on_a_monitor_is_not_found_and_never_starts() {
+    // The default source is the headset's microphone, and the server puts the stream on a monitor
+    // though it names that microphone.
+    for monitor in [MONITOR, DISPLAY_MONITOR] {
+        let machine = Machine { given: Given::Always(monitor), ..HEADSET };
         let (server, sent) = serving(machine, nothing);
         let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
         let what = "default capture endpoint";
@@ -357,9 +395,11 @@ fn a_microphone_the_server_puts_on_a_monitor_is_not_found_and_never_starts() {
                 GET_SOURCE_INFO,
                 CREATE_RECORD_STREAM,
                 GET_SOURCE_INFO,
+                DELETE_RECORD_STREAM,
+                CREATE_RECORD_STREAM,
                 DELETE_RECORD_STREAM
             ],
-            "{monitor}: the source it was given looked up, then deleted, and never uncorked"
+            "{monitor}: both streams deleted, and neither uncorked"
         );
         assert_eq!(heard.audio.iter().count(), 0, "{monitor}: and nothing heard");
     }
@@ -629,27 +669,30 @@ fn one_deadline_bounds_all_a_capture_stream_asks() {
 
 #[test]
 fn the_same_deadline_bounds_the_check_of_the_source_a_microphone_was_given() {
-    // The server takes most of the deadline to let the lookup in, puts the stream on a monitor,
-    // and answers nothing on the third connection, which asks about that source.
+    // The server takes most of the deadline to let the lookup in, puts the stream on a monitor, and
+    // answers nothing on a later connection: the third, which asks about that source, or the
+    // fourth, the second stream's.
     let (shared, late) = (Duration::from_secs(1), Duration::from_millis(700));
-    let (seen, _sent) = sync_channel(64);
-    let server = FakeAudioServer::start(move |client, n| {
-        client.shake_hands_after((n == 0).then_some(late));
-        if n < 2 {
-            let machine = Machine { given: Given::Saved(MONITOR), ..HEADSET };
-            client.stream(machine, &seen, &nothing);
-        }
-        while client.read().is_some() {}
-    });
-    let started = clock::system().mono().0;
-    let (stream, _heard) = capture(&server, Capture::Microphone, Deadline::after(shared));
-    let waited = Duration::from_nanos(clock::system().mono().0 - started);
-    let call = "the audio server's source";
-    assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "unanswered");
-    assert!(
-        waited >= shared && waited < shared + late * 2 / 3,
-        "one deadline for all the open asks: {waited:?}"
-    );
+    let creation = "opening a record stream on the audio server";
+    for (answered, call) in [(2, "the audio server's source"), (3, creation)] {
+        let (seen, _sent) = sync_channel(64);
+        let server = FakeAudioServer::start(move |client, n| {
+            client.shake_hands_after((n == 0).then_some(late));
+            if n < answered {
+                let machine = Machine { given: Given::Saved(MONITOR), ..HEADSET };
+                client.stream(machine, &seen, &nothing);
+            }
+            while client.read().is_some() {}
+        });
+        let started = clock::system().mono().0;
+        let (stream, _heard) = capture(&server, Capture::Microphone, Deadline::after(shared));
+        let waited = Duration::from_nanos(clock::system().mono().0 - started);
+        assert_eq!(stream.unwrap_err(), PlatformError::DeadlineExceeded { call }, "unanswered");
+        assert!(
+            waited >= shared && waited < shared + late * 2 / 3,
+            "{call}: one deadline for all the open asks: {waited:?}"
+        );
+    }
 }
 
 #[test]

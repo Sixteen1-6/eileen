@@ -54,13 +54,15 @@ const MONO: SampleSpec = SampleSpec { format: 3, channels: 1, rate: 48_000 };
 /// closes ends its script rather than holding the fake.
 const READ_WAIT: Duration = Duration::from_secs(10);
 
-/// The source the server gives a record stream that names none.
+/// The source the server gives a record stream. But for `Always`, one that names its own keeps it.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Given {
     /// The default one.
     Default,
     /// This one, which it has saved for the stream, as it saves a user's choice in a mixer.
     Saved(&'static str),
+    /// This one, whatever source the stream names, as no server here does.
+    Always(&'static str),
     /// One its reply does not name, as `pipewire-pulse`'s does not when the stream is linked to
     /// another app's that plays on no sink.
     Unnamed,
@@ -379,6 +381,7 @@ fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<
     match command {
         CREATE_RECORD_STREAM => {
             let source = match (name.as_deref(), machine.given) {
+                (_, Given::Always(source)) => Some(source),
                 (Some(name), _) => Some(name),
                 (None, Given::Default) => Some(machine.source?),
                 (None, Given::Saved(source)) => Some(source),

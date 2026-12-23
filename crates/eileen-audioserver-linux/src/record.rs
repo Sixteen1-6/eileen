@@ -268,8 +268,9 @@ impl RecordStream {
     }
 
     /// The name of the source the server gave the stream when it was created, or `None` where its
-    /// reply names none: `PulseAudio`'s always does, and `pipewire-pulse`'s (1.0.5 to 1.6.2) but for
-    /// a stream linked to another app's stream that plays on no sink (`reply_create_record_stream`).
+    /// reply names none: `PulseAudio`'s always does, and `pipewire-pulse`'s (1.0.5 to 1.6.2) but
+    /// for a stream linked to another app's stream that plays on no sink
+    /// (`reply_create_record_stream`).
     /// A later move is [`Trouble::Moved`], which does not change it.
     #[must_use]
     pub fn source(&self) -> Option<&str> {

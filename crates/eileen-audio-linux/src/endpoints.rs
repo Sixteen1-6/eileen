@@ -109,7 +109,7 @@ pub const REVERT_WAIT: Duration = Duration::from_secs(1);
 /// What the calls' errors name.
 const REGISTER: &str = "audio thread registration";
 const REVERT: &str = "audio thread revert";
-const CAPTURE: &str = "default capture endpoint";
+pub(crate) const CAPTURE: &str = "default capture endpoint";
 const RENDER: &str = "default render endpoint";
 const LOOPBACK: &str = "default render loopback";
 const DUCKING: &str = "communications ducking";
