@@ -1,7 +1,7 @@
 //! Entry points for the fuzz targets of the Linux caller checks (BUILD.md section 4.7; decision
 //! D86 gives WP10 the Linux forms of [`crate::ipc`]): `linux_proc_stat` (`/proc/<pid>/stat`,
 //! whose second field the process names itself, into the parser [`crate::ipc::Peer`] reads the
-//! session and the start with, and the kill of a child's tree the state and the parent) and
+//! parent and the start with, and the kill of a child's tree the state and the parent) and
 //! `linux_sock_diag` (the kernel's `sock_diag` answer into the parser behind
 //! [`crate::ipc::tcp_client_pid`]). The seed corpora under `fuzz/corpus/<target>/` replay through
 //! these functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
