@@ -5875,7 +5875,9 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   recommendation, which the owner can answer yes or no. BUILD.md (sections 3.1, 4.7 and 6.12) has
   that recommendation, option 1 in home 1, since `wp10/audioserver-crate-row` (#627), as WP10's
   choice, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
-  pass; not an owner decision, and open to the owner's word. The owner numbers the record.
+  pass; not an owner decision, and open to the owner's word. The desktop lane runs `pipewire-pulse`,
+  the option's last amendment, since `wp10/lane-pulse-server` (#689), as WP10's choice too. The
+  owner numbers the record.
 - Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
   `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
 - Needs: one client of the audio server, for six things in three processes. In the core and the
@@ -7367,6 +7369,10 @@ Not yet verified:
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it
   gives real devices, that its source outputs include native PipeWire clients' capture, and
   whether it gives a stream that declares no `media.role` one.
+  The desktop lane runs it since `wp10/lane-pulse-server` (#689), and its run's summary gives the
+  version (1.6.2), the socket, the default sink and, as the default source, a microphone that is
+  no sink's monitor; the rest waits for the client's session tests, which
+  `wp10/audio-session-tests` (#793) adds, and for real devices.
 - A record stream on a real microphone (`wp10/audioserver-record`): that, with early requests,
   PulseAudio's ALSA source and `pipewire-pulse`'s give its 10 ms buffers every 10 ms rather than
   a source's buffer at a time, which WSLg's monitor source, pacing itself, cannot show.
