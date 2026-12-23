@@ -21,7 +21,9 @@ doc = false
 [dependencies]
 clap.workspace = true
 eileen-stdx.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
