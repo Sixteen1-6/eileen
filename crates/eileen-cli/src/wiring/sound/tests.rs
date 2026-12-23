@@ -1,6 +1,6 @@
-//! Which runs get a real device, what `--muted` holds, and what a person is told. The devices
-//! here are the tests' own: nothing in this file opens a real one, and the one test that makes
-//! this system's never starts them.
+//! Which runs get a real device, that `--muted` holds nothing back here, and what a person is
+//! told. The devices here are the tests' own: nothing in this file opens a real one, and the one
+//! test that makes this system's never starts them.
 
 use std::sync::{Arc, Mutex};
 
@@ -249,17 +249,13 @@ fn a_run_without_devices_or_without_a_speech_process_says_once_that_it_has_no_so
 }
 
 #[test]
-fn a_run_started_muted_opens_the_microphone_only_when_it_is_unmuted() {
+fn a_run_started_muted_holds_nothing_back_here() {
+    // The audio component of a muted run never starts capture before the unmute
+    // (`tests/it/run.rs`), so the first start here is the unmute's and opens the microphone.
     let (microphone, speakers, devices) = machine();
     let muted = RunArgs { muted: true, ..RunArgs::default() };
     let sound = of(&muted, Sound::default(), true, || devices);
     let source = sound.capture.expect("a microphone");
-    // The audio component starts capture, and the core's first step stops it.
-    let mut first = listen(&source);
-    assert_eq!(first.health(), StreamHealth::default(), "nothing to say of it");
-    assert_eq!(microphone.opened(), (0, false), "not even for a moment");
-    first.stop();
-    assert_eq!(microphone.opened(), (0, false));
     let unmuted = listen(&source);
     assert_eq!(microphone.opened(), (1, true), "the user unmuted");
     unmuted.stop();
