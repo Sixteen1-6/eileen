@@ -164,7 +164,7 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
         return Err("a retry cause longer than MAX_KIND_BYTES");
     }
     if let Line::Init(init) = &line
-        && (init.load_errors.len() > MAX_LOAD_ERRORS
+        && (init.load_errors.len() > 2 * MAX_LOAD_ERRORS
             || init.load_errors.iter().any(|error| {
                 error.name.len().max(error.kind.len()) > MAX_KIND_BYTES
                     || error.name.contains(['/', '\\', ' '])

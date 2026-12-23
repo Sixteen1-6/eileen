@@ -180,13 +180,14 @@ impl ClaudeSession {
         match line {
             Line::Init(init) => {
                 abandon_open(session);
+                // Before the check, which these errors can explain.
+                log_load_errors(session.id, session.init.as_ref(), &init);
                 if let Err(refusal) = check_init(&init) {
                     // Set before awaiting the kill so a dropped read cannot lose the reason.
                     self.refusal = Some(refusal);
                     self.refuse(super::refusal_error(refusal)).await;
                     return None;
                 }
-                log_load_errors(session.id, session.init.as_ref(), &init);
                 session.init = Some((*init).clone());
                 Some(Output::Line(Line::Init(init)))
             }

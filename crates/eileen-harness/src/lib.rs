@@ -231,7 +231,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - `worker.load_failed` (warn), once for each plugin or MCP server the CLI says it left out,
+//! - `worker.load_failed` (warn), once for each plugin or MCP server the CLI says it left out
+//!   (at most `stream::MAX_LOAD_ERRORS` of each in one init, and those with no readable name count
+//!   as one),
 //!   and `worker.compacted` (info), each time the CLI replaces a conversation with a summary.
 //!   They keep plain identifiers and numbers, never the CLI's message
 //!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).

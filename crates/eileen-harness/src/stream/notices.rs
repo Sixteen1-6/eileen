@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{Line, MAX_KIND_BYTES};
 
-/// The most load errors kept from one init.
+/// The most load errors kept from each list of one init.
 pub const MAX_LOAD_ERRORS: usize = 16;
 
 /// The CLI replaced the conversation so far with a summary.
@@ -73,19 +73,18 @@ pub(super) fn compact_boundary(value: &Value) -> Line {
     })
 }
 
-/// The parts `init` says did not load, at most [`MAX_LOAD_ERRORS`].
+/// The parts `init` says did not load, at most [`MAX_LOAD_ERRORS`] of each kind.
 pub(super) fn load_errors(init: &Value) -> Vec<LoadError> {
     [("plugin", "plugin_errors", "plugin"), ("mcp_server", "mcp_server_errors", "name")]
         .into_iter()
         .flat_map(|(part, list, name)| {
             let errors = init.get(list).and_then(Value::as_array);
-            errors.into_iter().flatten().map(move |error| LoadError {
+            errors.into_iter().flatten().take(MAX_LOAD_ERRORS).map(move |error| LoadError {
                 part,
                 name: identifier(error.get(name)),
                 kind: identifier(error.get("type")),
             })
         })
-        .take(MAX_LOAD_ERRORS)
         .collect()
 }
 

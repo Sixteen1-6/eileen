@@ -818,6 +818,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen` entry the CLI skips never reaches an init, because the readiness check ends that
   session first, so its reason is still not known. Tests: `stream::notices::tests`,
   `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
+  `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
   and two seeds of the `stream_json_line` corpus.
 
 ## Surprises

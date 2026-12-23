@@ -668,6 +668,10 @@ fn what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens(
     );
     let narration = r#"{"kind":"narration""#;
     let compacted = r#"{"kind":"event","json":{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":155000}}}"#;
+    // The second turn's init repeats the first error and adds one.
+    let (first, second) = failing.rsplit_once(r#""plugin_errors":["#).unwrap();
+    let late = r#"{"plugin":"late","type":"not-found"}"#;
+    let failing = format!(r#"{first}"plugin_errors":[{late},{second}"#);
     let path = dir.join("notices.ndjson");
     let lines = failing.replacen(narration, &format!("{compacted}\n{narration}"), 1);
     assert_ne!(lines, failing, "the compaction went in");
@@ -681,8 +685,8 @@ fn what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens(
         rest(&mut worker).await;
     });
     let failed = logs.events_named(names::WORKER_LOAD_FAILED);
-    assert_eq!(failed.len(), 1, "the second turn's init repeats it");
-    assert_eq!(failed[0].fields["part_name"], "eileen-learned");
+    let parts: Vec<_> = failed.iter().map(|event| &event.fields["part_name"]).collect();
+    assert_eq!(parts, ["eileen-learned", "late"], "each once, though the first came twice");
     assert_eq!(failed[0].fields["error_type"], "not-found");
     let compactions = logs.events_named(names::WORKER_COMPACTED);
     assert_eq!(compactions.len(), 1);

@@ -107,7 +107,10 @@ impl Turn {
         let now = Instant::now();
         self.calls.retain(|_, end| *end > now);
         match line {
-            Line::Control(_) | Line::Unknown { .. } | Line::Malformed { .. } => return,
+            Line::Control(_)
+            | Line::Compacted(_)
+            | Line::Unknown { .. }
+            | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
             // A retry counts as work only while its attempt rises within the CLI's own limit,
             // so the CLI's retries, not a repeated or replayed line, bound how long it lasts.
@@ -141,7 +144,6 @@ impl Turn {
             Line::TextDelta(_)
             | Line::Partial
             | Line::RateLimit(_)
-            | Line::Compacted(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::Result(_) => {}
@@ -592,6 +594,9 @@ mod tests {
         let until = turn.until;
         advance(Duration::from_secs(20)).await;
         turn.progress(&Line::Unknown { kind: "keep_alive".to_owned() }, tool_timeout);
+        let compacted =
+            parse(br#"{"type":"system","subtype":"compact_boundary"}"#, &Redactor::new());
+        turn.progress(&compacted, tool_timeout);
         assert_eq!(turn.until, until, "unrelated output cannot keep the turn alive");
     }
 

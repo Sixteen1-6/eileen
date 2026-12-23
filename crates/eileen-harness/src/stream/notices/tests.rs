@@ -60,6 +60,9 @@ fn an_init_names_what_the_cli_did_not_load_without_its_messages() {
             error("mcp_server", "unreadable", "unreadable"),
         ]
     );
-    let many = json!({ "plugin_errors": vec![json!({"plugin": "p", "type": "t"}); 100] });
-    assert_eq!(errors(many).len(), MAX_LOAD_ERRORS, "bounded");
+    let many = errors(json!({
+        "plugin_errors": vec![json!({"plugin": "p", "type": "t"}); 100],
+        "mcp_server_errors": [{"name": "eileen", "type": "invalid-config"}],
+    }));
+    assert_eq!(many.len(), MAX_LOAD_ERRORS + 1, "bounded, and no list hides the other");
 }
