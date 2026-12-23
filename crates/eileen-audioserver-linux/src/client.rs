@@ -19,21 +19,36 @@
 //! turns it on for each connection only after accepting it, so an `AUTH` written in between would
 //! carry no uid and be refused. libpulse sends `SCM_CREDENTIALS` with its `AUTH`; this client
 //! turns `SO_PASSCRED` on for its own socket before its first write, so every write carries them.
+//!
+//! After the handshake the thread serves its callers' requests ([`AudioServer::request`]): each
+//! comes on a queue of [`QUEUE`] places, busy at once when it is full, with a channel of one place
+//! for its reply, which the caller waits on within its deadline as it did for the connect. The
+//! thread sends it with the next tag and hands the caller the reply with that tag, as libpulse's
+//! `pdispatch.c` matches replies: the body of a `REPLY`, or the error an `ERROR`'s code means. A
+//! reply to a caller that has stopped waiting is dropped, and so is one whose tag no request has.
+//! At most [`IN_FLIGHT`] requests wait for their replies, so one that comes while that many do is
+//! busy at once: a server that stops answering holds no more than that, and its connection stays
+//! busy until it answers them. When the connection ends, every waiting caller hears so at once,
+//! and [`AudioServer::is_closed`] says so from then on.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::OsStr;
+use std::future::Future;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
 
 use eileen_platform::Deadline;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
-use tokio::sync::oneshot;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::error::{AudioServerError, SERVER};
-use crate::packet::{self, DESCRIPTOR, Frame, NO_TAG};
+use crate::packet::{self, DESCRIPTOR, Frame, Message, NO_TAG};
 use crate::tagstruct::{Proplist, Reader, TagError, Value};
 
 /// The protocol version the client speaks: `PulseAudio` 17.0's (`PA_PROTOCOL_VERSION`).
@@ -58,6 +73,12 @@ const CONNECT: &str = "connecting to the audio server";
 /// What the handshake's two calls name.
 const AUTH_CALL: &str = "the audio server's AUTH";
 const NAME_CALL: &str = "the audio server's SET_CLIENT_NAME";
+/// How many requests may wait for the thread to send them.
+const QUEUE: usize = 16;
+/// How many requests may wait for their replies, once sent.
+const IN_FLIGHT: usize = 16;
+/// Why a request that the thread cannot take now is refused.
+const BUSY: &str = "busy";
 
 /// The audio server's socket: the first entry of `pulse_server` (`$PULSE_SERVER`, servers
 /// separated by spaces) that names a local socket, as `unix:<path>` or an absolute path, else
@@ -82,18 +103,28 @@ pub fn socket_path(pulse_server: Option<&OsStr>, runtime_dir: Option<&OsStr>) ->
 
 /// A connection to the audio server, which a thread of its own holds. Dropping it closes the
 /// connection and waits for the thread, a short wait, since past the handshake nothing there
-/// blocks.
+/// blocks. Its requests may come from any thread, at once.
 #[derive(Debug)]
 pub struct AudioServer {
     hello: Hello,
-    stop: Option<oneshot::Sender<Infallible>>,
-    thread: Option<JoinHandle<()>>,
+    requests: mpsc::Sender<Request>,
+    _thread: Worker,
+}
+
+/// A caller's request: what its errors name, its command and values, and where its reply goes.
+#[derive(Debug)]
+struct Request {
+    what: &'static str,
+    command: u32,
+    values: Vec<Value>,
+    reply: SyncSender<Result<Vec<u8>, AudioServerError>>,
 }
 
 /// What the handshake learnt.
-#[derive(Debug, Clone, Copy, Default)]
-struct Hello {
-    version: u32,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hello {
+    /// The server's protocol version, flags masked off.
+    pub(crate) version: u32,
     client: u32,
 }
 
@@ -101,44 +132,17 @@ impl AudioServer {
     /// Connects to this session's audio server, at the socket [`socket_path`] finds from the
     /// environment, within `deadline`.
     pub fn connect(deadline: Deadline) -> Result<Self, AudioServerError> {
-        let pulse_server = std::env::var_os("PULSE_SERVER");
-        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
-        let socket = socket_path(pulse_server.as_deref(), runtime_dir.as_deref())
-            .ok_or(AudioServerError::Unavailable { what: SERVER })?;
-        Self::connect_to(&socket, deadline)
+        Self::connect_to(&session_socket()?, deadline)
     }
 
     /// Connects to the audio server at `socket` and completes the handshake within `deadline`,
     /// the socket's connect included.
     pub fn connect_to(socket: &Path, deadline: Deadline) -> Result<Self, AudioServerError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_io()
-            .build()
-            .map_err(AudioServerError::io(CONNECT))?;
-        let (ready, answer) = std::sync::mpsc::sync_channel(1);
-        let (stop, stopped) = oneshot::channel();
+        let (requests, queue) = mpsc::channel(QUEUE);
         let socket = socket.to_owned();
-        let thread = eileen_stdx::thread::spawn_named(THREAD, move || {
-            runtime.block_on(serve(&socket, ready, stopped));
-        })
-        .map_err(AudioServerError::io(CONNECT))?;
-        // Dropped on every error below, which stops the thread and joins it, except past the
-        // deadline.
-        let mut server = Self { hello: Hello::default(), stop: Some(stop), thread: Some(thread) };
-        server.hello = match answer.recv_timeout(deadline.budget()) {
-            Ok(hello) => hello?,
-            Err(RecvTimeoutError::Timeout) => {
-                // Not joined: the thread may be in the socket's connect (the module's doc).
-                drop(server.thread.take());
-                return Err(AudioServerError::DeadlineExceeded { call: CONNECT });
-            }
-            // Joined: the thread's work has ended, so only its runtime is left to drop.
-            Err(RecvTimeoutError::Disconnected) => {
-                let detail = "its thread ended without answering".to_owned();
-                return Err(AudioServerError::Io { what: CONNECT, detail });
-            }
-        };
-        Ok(server)
+        let work = move |ready| async move { session(&socket, ready, queue).await };
+        let (thread, hello) = Worker::start(THREAD, CONNECT, deadline, work)?;
+        Ok(Self { hello, requests, _thread: thread })
     }
 
     /// The protocol version the server answered `AUTH` with, at least [`OLDEST_VERSION`]. A
@@ -153,37 +157,146 @@ impl AudioServer {
     pub const fn client_index(&self) -> u32 {
         self.hello.client
     }
+
+    /// Whether the connection has ended: the server hung up, or its socket failed. It is `true`
+    /// from the moment a request hears so, which tells that request's `Io` from one the server
+    /// answered with a code [`AudioServerError::from_code`] does not narrow, on a connection that
+    /// lives on.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.requests.is_closed()
+    }
+
+    /// Sends `command` with `values` and gives its reply's body, unread, within `deadline`. An
+    /// error reply answers its code's error, named `what`, as the others are.
+    pub(crate) fn request(
+        &self,
+        what: &'static str,
+        command: u32,
+        values: Vec<Value>,
+        deadline: Deadline,
+    ) -> Result<Vec<u8>, AudioServerError> {
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let request = Request { what, command, values, reply };
+        self.requests.try_send(request).map_err(refused(what, BUSY))?;
+        wait(&answer, what, deadline)
+    }
 }
 
-impl Drop for AudioServer {
+/// What a request answers when the thread's queue is full (`reason`) or gone.
+pub(crate) fn refused<T>(
+    what: &'static str,
+    reason: &'static str,
+) -> impl FnOnce(TrySendError<T>) -> AudioServerError {
+    move |error| match error {
+        TrySendError::Full(_) => AudioServerError::Refused { what, reason },
+        TrySendError::Closed(_) => ended(what),
+    }
+}
+
+/// Waits within `deadline` for the reply to `what` on `answer`, the channel of one place the
+/// thread answers on. The thread drops a reply that comes late, if it ever does.
+pub(crate) fn wait<T>(
+    answer: &Receiver<Result<T, AudioServerError>>,
+    what: &'static str,
+    deadline: Deadline,
+) -> Result<T, AudioServerError> {
+    match answer.recv_timeout(deadline.budget()) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Timeout) => Err(AudioServerError::DeadlineExceeded { call: what }),
+        Err(RecvTimeoutError::Disconnected) => Err(ended(what)),
+    }
+}
+
+/// The socket [`socket_path`] finds from this session's environment.
+pub(crate) fn session_socket() -> Result<PathBuf, AudioServerError> {
+    let pulse_server = std::env::var_os("PULSE_SERVER");
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    socket_path(pulse_server.as_deref(), runtime_dir.as_deref())
+        .ok_or(AudioServerError::Unavailable { what: SERVER })
+}
+
+/// What a request answers once the connection has ended.
+pub(crate) fn ended(what: &'static str) -> AudioServerError {
+    AudioServerError::Io { what, detail: "the connection to the audio server ended".to_owned() }
+}
+
+/// A connection's named thread, with a current-thread runtime, and the caller's half of it.
+/// Dropping it stops the thread at its next await and waits for it to end.
+#[derive(Debug)]
+pub(crate) struct Worker {
+    stop: Option<oneshot::Sender<Infallible>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    /// Starts the thread `name` on `work` and waits within `deadline` for the first answer
+    /// `work` sends on the channel it is given, as the module's doc says; `what` names the wait.
+    pub(crate) fn start<T, W>(
+        name: &'static str,
+        what: &'static str,
+        deadline: Deadline,
+        work: impl FnOnce(SyncSender<Result<T, AudioServerError>>) -> W + Send + 'static,
+    ) -> Result<(Self, T), AudioServerError>
+    where
+        T: Send + 'static,
+        W: Future<Output = ()>,
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(AudioServerError::io(what))?;
+        let (ready, answer) = std::sync::mpsc::sync_channel(1);
+        let (stop, stopped) = oneshot::channel();
+        let thread = eileen_stdx::thread::spawn_named(name, move || {
+            runtime.block_on(async move {
+                tokio::select! {
+                    biased;
+                    _stopped = stopped => {}
+                    () = work(ready) => {}
+                }
+            });
+        })
+        .map_err(AudioServerError::io(what))?;
+        // Dropped on every error below, which stops the thread and joins it, except past the
+        // deadline.
+        let mut worker = Self { stop: Some(stop), thread: Some(thread) };
+        match answer.recv_timeout(deadline.budget()) {
+            Ok(answer) => answer.map(|value| (worker, value)),
+            Err(RecvTimeoutError::Timeout) => {
+                // Not joined: the thread may be in the socket's connect (the module's doc).
+                drop(worker.thread.take());
+                Err(AudioServerError::DeadlineExceeded { call: what })
+            }
+            // Joined: the thread's work has ended, so only its runtime is left to drop.
+            Err(RecvTimeoutError::Disconnected) => {
+                let detail = "its thread ended without answering".to_owned();
+                Err(AudioServerError::Io { what, detail })
+            }
+        }
+    }
+}
+
+impl Drop for Worker {
     fn drop(&mut self) {
         drop(self.stop.take());
         if let Some(thread) = self.thread.take() {
             let ended = thread.join();
             // Not while a panic unwinds: a second one would abort the process.
             if !std::thread::panicking() {
-                eileen_stdx::never!(ended.is_err(), "the audio server client's thread panicked");
+                eileen_stdx::never!(ended.is_err(), "an audio server connection's thread panicked");
             }
         }
     }
 }
 
-/// The thread's work: the session, until it ends or the caller drops its half.
-async fn serve(
+/// Connects, shakes hands and tells the caller how it went, then serves its requests.
+async fn session(
     socket: &Path,
     ready: SyncSender<Result<Hello, AudioServerError>>,
-    stopped: oneshot::Receiver<Infallible>,
+    queue: mpsc::Receiver<Request>,
 ) {
-    tokio::select! {
-        biased;
-        _stopped = stopped => {}
-        () = session(socket, ready) => {}
-    }
-}
-
-/// Connects, shakes hands and tells the caller how it went, then holds the connection.
-async fn session(socket: &Path, ready: SyncSender<Result<Hello, AudioServerError>>) {
-    let mut connection = match handshake(socket).await {
+    let connection = match handshake(socket).await {
         Ok((connection, hello)) => {
             // A caller that has stopped waiting gets nothing, and the connection closes.
             if ready.try_send(Ok(hello)).is_err() {
@@ -196,12 +309,12 @@ async fn session(socket: &Path, ready: SyncSender<Result<Hello, AudioServerError
             return;
         }
     };
-    // No request follows the handshake yet: what the server sends answers none, and is dropped.
-    while connection.next_frame(SERVER).await.is_ok() {}
+    connection.serve(queue).await;
 }
 
-/// Connects to `socket`, then sends `AUTH` and `SET_CLIENT_NAME`.
-async fn handshake(socket: &Path) -> Result<(Connection, Hello), AudioServerError> {
+/// Connects to `socket`, then sends `AUTH` and `SET_CLIENT_NAME`: the handshake of every
+/// connection, the requests' and each stream's.
+pub(crate) async fn handshake(socket: &Path) -> Result<(Connection, Hello), AudioServerError> {
     let stream = connecting(socket).await?;
     let mut connection = Connection { stream, next_tag: 0 };
     let auth = [Value::U32(PROTOCOL_VERSION), Value::Arbitrary(vec![0; COOKIE])];
@@ -228,73 +341,158 @@ async fn connecting(socket: &Path) -> Result<UnixStream, AudioServerError> {
     Ok(stream)
 }
 
-/// The body of both handshake replies: one `u32`.
+/// The body of both handshake replies: one `u32`, and nothing after it.
 fn read_u32(reply: &mut Reader<'_>) -> Result<u32, TagError> {
-    reply.u32()
+    let value = reply.u32()?;
+    reply.end()?;
+    Ok(value)
 }
 
 /// The socket, and the tag the next request takes.
-struct Connection {
-    stream: UnixStream,
-    next_tag: u32,
+pub(crate) struct Connection {
+    pub(crate) stream: UnixStream,
+    pub(crate) next_tag: u32,
+}
+
+/// The tag after `tag`: every tag but [`NO_TAG`], in turn.
+pub(crate) const fn after(tag: u32) -> u32 {
+    (tag + 1) % NO_TAG
 }
 
 impl Connection {
     /// Sends `command` with `values` and reads frames until the reply with its tag comes, whose
-    /// body `parse` reads in full. An error reply answers its code's error.
-    async fn call<T>(
+    /// body `parse` reads as far as it needs. An error reply answers its code's error.
+    pub(crate) async fn call<T>(
         &mut self,
         what: &'static str,
         command: u32,
         values: &[Value],
         parse: impl Fn(&mut Reader<'_>) -> Result<T, TagError>,
     ) -> Result<T, AudioServerError> {
+        self.call_hearing(what, command, values, parse, |_other| {}).await
+    }
+
+    /// Calls as [`Connection::call`] does, and hands `hear` each other packet that comes before
+    /// the reply, such as an event.
+    pub(crate) async fn call_hearing<T>(
+        &mut self,
+        what: &'static str,
+        command: u32,
+        values: &[Value],
+        parse: impl Fn(&mut Reader<'_>) -> Result<T, TagError>,
+        mut hear: impl FnMut(Message<'_>),
+    ) -> Result<T, AudioServerError> {
         let tag = self.next_tag;
-        self.next_tag = (tag + 1) % NO_TAG;
+        self.next_tag = after(tag);
         let request = packet::command(command, tag, values);
         let request = request.map_err(AudioServerError::invalid(what))?;
         self.stream.write_all(&request).await.map_err(AudioServerError::io(what))?;
         loop {
-            let (frame, payload) = self.next_frame(what).await?;
+            let (frame, payload) = next_frame(&mut self.stream, what).await?;
             if !matches!(frame, Frame::Packet { .. }) {
                 continue;
             }
-            let mut message = packet::message(&payload).map_err(AudioServerError::invalid(what))?;
-            if message.tag != tag {
-                continue;
+            let message = packet::message(&payload).map_err(AudioServerError::invalid(what))?;
+            if message.tag == tag {
+                let mut body = outcome(what, message)?;
+                return parse(&mut body).map_err(AudioServerError::invalid(what));
             }
-            return match message.command {
-                packet::REPLY => {
-                    let value =
-                        parse(&mut message.body).map_err(AudioServerError::invalid(what))?;
-                    message.body.end().map_err(AudioServerError::invalid(what))?;
-                    Ok(value)
-                }
-                packet::ERROR => {
-                    let code = message.body.u32().map_err(AudioServerError::invalid(what))?;
-                    Err(AudioServerError::from_code(what, code))
-                }
-                other => {
-                    let detail = format!("a packet of command {other} has the request's tag");
-                    Err(AudioServerError::Invalid { what, detail })
-                }
-            };
+            hear(message);
         }
     }
 
-    /// The next frame and its bytes, or why its descriptor is refused ([`packet::descriptor`]):
-    /// a refused frame's bytes are never read, so the connection ends with it.
-    async fn next_frame(
-        &mut self,
-        what: &'static str,
-    ) -> Result<(Frame, Vec<u8>), AudioServerError> {
-        let mut head = [0; DESCRIPTOR];
-        self.stream.read_exact(&mut head).await.map_err(AudioServerError::io(what))?;
-        let frame = packet::descriptor(head).map_err(AudioServerError::invalid(what))?;
-        let mut payload = vec![0; usize::try_from(frame.length()).unwrap_or_default()];
-        self.stream.read_exact(&mut payload).await.map_err(AudioServerError::io(what))?;
-        Ok((frame, payload))
+    /// Serves the callers' requests until every caller's half is dropped or the server's frames
+    /// stop. Sending and reading run side by side on the socket's two halves, and share the
+    /// requests that wait for their replies, by tag.
+    async fn serve(self, mut queue: mpsc::Receiver<Request>) {
+        let Self { mut stream, mut next_tag } = self;
+        let (mut reading, mut writing) = stream.split();
+        let unanswered = RefCell::new(BTreeMap::new());
+        let send = async {
+            while let Some(request) = queue.recv().await {
+                let what = request.what;
+                if unanswered.borrow().len() >= IN_FLIGHT {
+                    let _ignored = request
+                        .reply
+                        .try_send(Err(AudioServerError::Refused { what, reason: BUSY }));
+                    continue;
+                }
+                let tag = next_tag;
+                next_tag = after(tag);
+                match packet::command(request.command, tag, &request.values) {
+                    Ok(bytes) => {
+                        unanswered.borrow_mut().insert(tag, request);
+                        if writing.write_all(&bytes).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let _ignored =
+                            request.reply.try_send(Err(AudioServerError::invalid(what)(error)));
+                    }
+                }
+            }
+        };
+        let receive = async {
+            while let Ok((frame, payload)) = next_frame(&mut reading, SERVER).await {
+                if matches!(frame, Frame::Packet { .. }) {
+                    answer(&unanswered, &payload);
+                }
+            }
+        };
+        tokio::select! {
+            () = send => {}
+            () = receive => {}
+        }
+        // Closed before the waiting callers hear the connection has ended, so each that hears it
+        // finds `is_closed` true.
+        queue.close();
+        drop(unanswered);
     }
+}
+
+/// Hands the packet `payload` to the caller whose request has its tag, as [`outcome`] reads it.
+/// A packet whose tag no unanswered request has is dropped.
+fn answer(unanswered: &RefCell<BTreeMap<u32, Request>>, payload: &[u8]) {
+    let Ok(message) = packet::message(payload) else { return };
+    let Some(request) = unanswered.borrow_mut().remove(&message.tag) else { return };
+    let answer = outcome(request.what, message).map(|body| body.rest().to_vec());
+    // A caller past its deadline has dropped its half, and the reply goes with it.
+    let _ignored = request.reply.try_send(answer);
+}
+
+/// What `message`, the packet with a request's tag, answers the request `what`: a `REPLY`'s body,
+/// unread, or the error an `ERROR`'s code means, as libpulse's `pdispatch.c` reads them.
+pub(crate) fn outcome<'a>(
+    what: &'static str,
+    mut message: Message<'a>,
+) -> Result<Reader<'a>, AudioServerError> {
+    match message.command {
+        packet::REPLY => Ok(message.body),
+        packet::ERROR => match message.body.u32() {
+            Ok(code) => Err(AudioServerError::from_code(what, code)),
+            Err(error) => Err(AudioServerError::invalid(what)(error)),
+        },
+        other => {
+            let detail = format!("a packet of command {other} has the request's tag");
+            Err(AudioServerError::Invalid { what, detail })
+        }
+    }
+}
+
+/// The next frame and its bytes from `stream`, or why its descriptor is refused
+/// ([`packet::descriptor`]): a refused frame's bytes are never read, so the connection ends with
+/// it.
+pub(crate) async fn next_frame(
+    stream: &mut (impl AsyncRead + Unpin),
+    what: &'static str,
+) -> Result<(Frame, Vec<u8>), AudioServerError> {
+    let mut head = [0; DESCRIPTOR];
+    stream.read_exact(&mut head).await.map_err(AudioServerError::io(what))?;
+    let frame = packet::descriptor(head).map_err(AudioServerError::invalid(what))?;
+    let mut payload = vec![0; usize::try_from(frame.length()).unwrap_or_default()];
+    stream.read_exact(&mut payload).await.map_err(AudioServerError::io(what))?;
+    Ok((frame, payload))
 }
 
 #[cfg(test)]

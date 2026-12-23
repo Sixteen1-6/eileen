@@ -6,23 +6,34 @@
 //!
 //! - The codec: [`tagstruct`]'s tagged values and [`packet`]'s frames, refusing what is over a
 //!   cap or what the client never asked for, with [`fuzz_entry`] for `audioserver_packet`.
-//! - [`AudioServer`]: the socket ([`socket_path`]), the handshake (`AUTH` with a cookie of zeros
-//!   and no shared memory, then `SET_CLIENT_NAME` as [`APPLICATION_NAME`]), on its own thread.
+//! - [`AudioServer`], its streams ([`RecordStream`], [`PlaybackStream`]) and its default devices'
+//!   changes ([`DefaultsWatch`]), each on a thread of its own: the socket ([`socket_path`]), the
+//!   handshake (`AUTH`, no shared memory, a cookie of zeros, then [`APPLICATION_NAME`]), requests
+//!   ([`ServerInfo`]), audio and the server's own events.
 //! - [`AudioServerError`], which mirrors `PlatformError` and maps the server's error codes.
 //!
 //! # Does not own
 //!
 //! - The traits it will serve and `PlatformError` (`eileen-platform`, WP0); their adapters:
 //!   `AudioEndpoints` in `eileen-audio-linux`, `SystemVolume` in `eileen-desktop-linux`.
-//! - The server's information, lists, events, volume and streams: later pull requests.
+//! - The server's lists, its devices' events and volume: later pull requests.
 //!
 //! # Invariants
 //!
 //! - Linux only (`cfg(target_os = "linux")`); no unsafe code (`forbid`).
-//! - Every wait has the caller's deadline, the socket's connect included: the caller waits on a
+//! - Every caller's wait has its deadline, the socket's connect included: the caller waits on a
 //!   channel of one place with its budget, and past it drops its half without joining the thread,
 //!   which ends at its next await or when the connect's path lookup returns.
-//! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped.
+//! - A request's reply is the packet with its tag; any other packet, and any audio, is dropped, but
+//!   for the server's change, on which a defaults watch waiting for an answer asks once more.
+//!   16 requests may wait for the thread and 16 for replies; one past either is busy at once.
+//! - A stream starts corked, moves audio through buffers allocated at its open, and its drop sends
+//!   its delete and waits at most 50 ms for the reply. A record stream takes its own channel's
+//!   audio alone; a playback stream fills nothing before it plays, then each request in whole
+//!   sample frames, a part of one carried to the next.
+//! - A defaults watch keeps the newest pair of names alone, whatever its reader does, and tells it
+//!   only of a name that changed. Its thread waits for the server's events with no deadline, and,
+//!   once open, at most 5 s for each answer, past which the watch ends.
 //! - Nothing past a cap is read: a frame of at most [`packet::MAX_FRAME`], channel maps and
 //!   volumes of at most [`tagstruct::MAX_CHANNELS`], properties of at most
 //!   [`tagstruct::MAX_PROPERTY`], each length checked against the bytes left first. The fuzz
@@ -40,9 +51,9 @@
 //! - Fast command: `cargo nextest run -p eileen-audioserver-linux`.
 //! - Layers: unit tests of the codec and the socket's path; property tests over the fuzz corpus;
 //!   integration tests in `tests/it/` against a fake server on a Unix socket in a folder of each
-//!   test's own, which a guard removes: the handshake, a server that never answers, a reply to
-//!   another tag, an oversize frame, an error reply, a reply with bytes after its last value and
-//!   a socket file with no server. A bug starts as a fake server's script.
+//!   test's own, which a guard removes: the handshake, the requests, the streams and the watch
+//!   (`handshake`, `info`, `record`, `playback`, `defaults`), with what a server can do wrong. A
+//!   bug starts as a fake server's script.
 //!
 //! # Traps
 //!
@@ -51,7 +62,10 @@
 //!   after the server's accept but before the server turns the option on carries no uid:
 //!   `WSLg`'s `pulse/native` refused 21 of 900 such handshakes (WP10's record, Measured).
 //! - A frame over the cap ends the connection: the stream would be out of step after it.
-//! - The thread is the connection's: one per [`AudioServer`], which a process keeps one of.
+//! - A playback stream's first request is its creation reply's `missing`, and no `REQUEST` comes
+//!   until those bytes are written: a client that waits for one never plays.
+//! - Each connection has its own thread: the requests' one, which a process keeps one of, and one
+//!   per stream or watch, so a callback never waits behind a request, nor a request behind audio.
 //!
 //! # Logs and tracing
 //!
@@ -67,10 +81,18 @@
 #![forbid(unsafe_code)]
 
 mod client;
+mod defaults;
 mod error;
 pub mod fuzz_entry;
+mod info;
 pub mod packet;
+mod playback;
+mod record;
 pub mod tagstruct;
 
 pub use client::{APPLICATION_NAME, AudioServer, OLDEST_VERSION, PROTOCOL_VERSION, socket_path};
+pub use defaults::{Defaults, DefaultsWatch};
 pub use error::AudioServerError;
+pub use info::{ServerInfo, SinkInfo, SourceInfo};
+pub use playback::{PlaybackSpec, PlaybackStream};
+pub use record::{Channels, Rate, RecordSpec, RecordStream, STOP_WITHIN, Trouble};
