@@ -10,8 +10,6 @@
 //! compares. Chromium has to guess whether a PC that slept in between is to blame; here nothing
 //! that `Beat` says is final, so a call that comes back is forgiven (docs/wp/WP4-voice.md).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the engines' threads use it once they land"))]
-
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
