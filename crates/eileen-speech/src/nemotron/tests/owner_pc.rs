@@ -344,6 +344,8 @@ fn resident() -> u64 {
             let spec = eileen_supervisor::ChildSpec::new("powershell", program).args([
                 "-NoProfile",
                 "-NonInteractive",
+                "-InputFormat",
+                "None",
                 "-Command",
                 &command,
             ]);

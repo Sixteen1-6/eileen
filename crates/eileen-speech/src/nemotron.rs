@@ -20,7 +20,8 @@
 //! **Trust.** The three files are checked against the pins in [`PINS`] before ONNX Runtime opens
 //! them by path (`onnx::open_file`), and each graph's inputs and outputs, by name, element type and
 //! size, against what this code gives and reads ([`fit`]). A graph that differs is refused at load
-//! with the file's path and the first difference, never at the first word. Each run is checked
+//! with the file's path, never at the first word: a wrong type or size names the first difference,
+//! and a wrong port name, caught first by `onnx`, lists the graph's own ports. Each run is checked
 //! again by the search, and its sizes here.
 //!
 //! **Cost.** Loading runs every graph once on silence, which is the warm-up, then one more whole
@@ -91,9 +92,11 @@ const SILENCE: f32 = -24.0 * std::f32::consts::LN_2;
 const CHUNK_WINDOWS: usize = 18;
 
 /// The encoder's threads, the recognizer's row of the thread table in section 2.8.
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) const ENCODER_THREADS: usize = 4;
 
 /// The decoder's and the joiner's threads.
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) const SMALL_THREADS: usize = 1;
 
 /// Nemotron's files at Hugging Face commit 52056fdc0709 of csukuangfj2's export, as BUILD.md
@@ -147,6 +150,7 @@ residency = "always"
 
 /// Why the recognizer did not load.
 #[derive(Debug, thiserror::Error)]
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) enum OpenError {
     #[error(transparent)]
     Model(#[from] ModelError),
