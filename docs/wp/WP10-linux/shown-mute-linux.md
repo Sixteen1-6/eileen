@@ -22,7 +22,8 @@
     not unmute (`eileen-core::tests::eileen_say_cannot_unmute`), the tray's item only mutes,
     `--console` takes no input, and no HUD runs on Linux. A restart without `--muted` unmutes, until
     WP2's store persists the core's snapshot (point 35 of Findings for other packages in
-    [WP10-linux.md](../WP10-linux.md)), and so does a press once a watcher has come.
+    [WP10-linux.md](../WP10-linux.md)), and so does a press once a watcher has come, unless the
+    tray's own call failed (last section).
   - The choices are WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
     once its checks pass; not an owner decision, and open to the owner's word: that the hotkey only
     mutes there, that a watcher which has the item counts as a tray that shows it, and that Windows'
@@ -30,7 +31,10 @@
     first unmute.
   - Tests, in `eileen-shell-linux`:
     `it::shell_unmute::with_no_watcher_to_show_the_tray_a_press_only_mutes`,
-    `it::shell_unmute::from_the_watchers_going_until_another_has_the_tray_a_press_only_mutes` and
+    `it::shell_unmute::from_the_watchers_going_until_another_has_the_tray_a_press_only_mutes`,
+    `it::shell_unmute::a_watcher_that_takes_the_item_after_an_unmute_shows_no_mute`,
+    `it::shell_inputs::a_press_unmutes_a_tray_muted_from_its_first_state`,
+    `host::mute::tests::a_mute_shown_again_is_in_doubt_unless_a_press_came_while_none_showed_it` and
     `host::tray::tests::a_holder_that_ends_tells_that_the_tray_shows_no_mute`.
   - It keeps BUILD.md 6.12 acceptance 3's mute piece to section 2.9 and advances none further.
   - `component.rs` no longer says that `eileen run` refuses `--muted`, and point 34's last sentence
@@ -41,17 +45,29 @@
 - The code before this passed a test of the watcher's return alone, since it took every mute for
   shown. So the return is the last step of the second test above, not a test of its own, and that
   step fails when the holder does not tell of a registration.
+- A press made while no watcher has the item counts as the one that asked for the mute, so once a
+  watcher shows that mute the next press unmutes at once, with no second of doubt. Section 2.9
+  allows it. A user who saw no icon and presses again to be sure, just as the watcher takes the
+  item, turns the microphone on.
 
 ## Measured, and not yet verified
 
-- The eight tests of `it::shell_unmute` 40 times on this machine, and again 40 times with
-  `it::core_mute`'s three while 36 busy loops ran on its 12 logical cores, on 2026-12-23: none
-  failed, and no test took over 1.6 s.
+- The tests of `it::shell_unmute`, `it::shell_inputs`, `it::core_mute` and `host::mute`, 24 in all,
+  40 times on this machine, and 40 times more while 36 busy loops ran on its 12 logical cores, on
+  2026-12-23: none failed, and no test took over 1.4 s.
 - Not yet verified: any of it on a GNOME 50 desktop, with its `AppIndicator` extension on or off.
 - A watcher with no host, as KDE's without a panel, has the item and shows it to no one, and a mute
   counts as shown there. Whether to ask the watcher for its host (`IsStatusNotifierHostRegistered`)
   is open.
+- A `set_tray` that fails before the item is on the bus, its connect or first calls refused or cut
+  off at the deadline (5.5 s), as at a loaded sign-in, leaves no item for a later watcher, and the
+  component asks again only once the mute changes. On a core muted by then, as by `eileen run
+  --muted`, the hotkey only mutes, so the mute never changes and only a restart unmutes. Before this
+  change a press unmuted there, with nothing showing the mute [inferred: read, and not run]. The
+  way out is for the component to ask for the tray again on bounded waits, as it does for the
+  hotkey: a change of its own, still open.
 - A watcher that restarts also makes the shell forget that its last press unmuted. Should it do so
   before the tray has drawn that unmute, which a toast on a slow server can hold back, and something
   else mute the core meanwhile, a press over a second after the watcher returned unmutes. The tray
-  shows the core muted all the while, so section 2.9 allows it [inferred: read, and not run].
+  shows the core muted when that press is made, so section 2.9 allows it [inferred: read, and not
+  run].

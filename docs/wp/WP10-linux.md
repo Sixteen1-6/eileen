@@ -3589,7 +3589,7 @@ below).
     `eileen-shell-linux::it::run_stop::e2e`, two tests more), `wp10/portal-press-unmutes` (the
     hotkey's second press unmutes that run, and its tray shows the microphone on),
     `wp10/shown-mute-linux` (that press unmutes only while a tray watcher has the item that shows
-    the mute, `eileen-shell-linux::it::shell_unmute`, two tests more),
+    the mute, `eileen-shell-linux::it::shell_unmute`, three tests more),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
