@@ -1666,6 +1666,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "memory_path_reported",
           "description": "The CLI reported a notes folder outside the session's memory policy.",
           "type": "string"
+        },
+        {
+          "const": "cli_too_old",
+          "description": "The CLI is older than the oldest whose guard hook blocks when it fails, or gave no\nversion that can be read.",
+          "type": "string"
         }
       ]
     },

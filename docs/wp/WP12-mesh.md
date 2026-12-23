@@ -19,7 +19,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 
 | Stage | State |
 |---|---|
-| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; simulator scenarios, the key store and TCP are next |
+| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; simulator scenarios and TCP are next |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); the requests, `MeshBackend`, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
@@ -77,9 +77,10 @@ Two computers are never updated at the same moment, so the layer above the link 
    it does not serve is answered `not_supported`, and neither ends the line. `node::tests` pins the bytes of
    version 1 and plays an earlier and a later release. Once a release ships, its recorded messages join
    `fuzz/corpus/mesh_node/`.
-2. **Built, but for the store.** A machine is a random id that owns keys. The key store, next, keeps a pin
-   as the machine's id, the key's type and its bytes, so a key or an algorithm can change without pairing
-   again. The greeting's id is checked against the pin's.
+2. **Built.** A machine is a random id that owns keys. `eileen_mesh::roster` keeps each with its type, so a
+   key or an algorithm can change without pairing again. A pairing gives a key and no id; the first greeting
+   over that key's link gives the id, which is held to that key from then on. Nothing announces a new key to
+   the other computers yet; that is a request of its own.
 3. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
    contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
    or OpenHarness's own.

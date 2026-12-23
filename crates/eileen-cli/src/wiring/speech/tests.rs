@@ -34,7 +34,7 @@ use tokio::time::{Instant, timeout};
 
 use super::Speech;
 use crate::wiring;
-use crate::wiring::routes::Sound;
+use crate::wiring::sound::Sound;
 
 const SPEECH: &str = r"C:\eileen\eileen-speech.exe";
 

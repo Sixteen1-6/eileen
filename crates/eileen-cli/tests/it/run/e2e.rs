@@ -17,9 +17,10 @@
 //! - **Where Eileen has no pipes** a run with scripted words must refuse to start. The day an OS
 //!   has them and can check who calls, the conversation runs there with no change here.
 
-use std::env::{consts::EXE_SUFFIX, temp_dir, var_os};
+use std::env::{temp_dir, var_os};
+use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -33,6 +34,8 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader, Lines};
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::time::timeout;
+
+use crate::support;
 
 /// The longest any one step may take: a guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(40);
@@ -78,14 +81,25 @@ impl Folder {
         self.0.join(name)
     }
 
+    /// The recording for the microphone.
+    fn recording(&self) -> [String; 2] {
+        [SOURCE.to_owned(), format!("wav:{}", self.file("said.wav").display())]
+    }
+
     /// `eileen run` with its data here, the recording, the capture and `more`.
     fn starts(&self, more: &[&str]) -> Run {
+        let capture = [SINK.to_owned(), format!("capture:{}", self.file("says.wav").display())];
+        let more = more.iter().copied().map(str::to_owned);
+        self.run(self.recording().into_iter().chain(capture).chain(more))
+    }
+
+    /// `eileen run` with its data here and `flags`.
+    fn run(&self, flags: impl IntoIterator<Item = String>) -> Run {
+        let mut args = ["run", "--no-hud", "--console", "--data-dir"].map(OsString::from).to_vec();
+        args.push(self.file("data").into());
+        args.extend(flags.into_iter().map(OsString::from));
         let mut spec = ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
-            .args(["run", "--no-hud", "--console", "--data-dir"])
-            .args([self.file("data")])
-            .args([SOURCE.to_owned(), format!("wav:{}", self.file("said.wav").display())])
-            .args([SINK.to_owned(), format!("capture:{}", self.file("says.wav").display())])
-            .args(more.iter().copied())
+            .args(support::no_real_device(args))
             .envs([("XDG_RUNTIME_DIR", self.file("run"))])
             .envs(
                 ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"].map(|v| (v, self.file("home"))),
@@ -108,11 +122,16 @@ impl Folder {
     fn is_at_work(&self) -> bool {
         // The capture reaches its file 8 KiB at a time, so this is 40 ms of sound or more.
         const GROWING: u64 = 8 * 1024;
+        self.has_a_session()
+            && fs::metadata(self.file("says.wav")).is_ok_and(|says| says.len() >= GROWING)
+    }
+
+    /// Whether the run has opened a session with its `claude`, so all its components started.
+    fn has_a_session(&self) -> bool {
         let session = |entry: std::io::Result<fs::DirEntry>| {
             entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("ws_"))
         };
         fs::read_dir(self.file("data").join("run")).is_ok_and(|mut found| found.any(session))
-            && fs::metadata(self.file("says.wav")).is_ok_and(|says| says.len() >= GROWING)
     }
 
     /// The run's log, one JSON object a line. A run that was killed can leave its last one cut.
@@ -123,10 +142,21 @@ impl Folder {
         text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
     }
 
+    /// The `field` of each line of the run's log that has one, once it is sure that no line is
+    /// about a real device: the audio component names each it opens, tries or loses in `device`.
+    fn logged(&self, field: &str) -> Vec<String> {
+        let log = self.log();
+        let of = |field: &str| -> Vec<String> {
+            let each = log.iter().filter_map(|line| line["fields"][field].as_str());
+            each.map(str::to_owned).collect()
+        };
+        assert_eq!(of("device"), Vec::<String>::new(), "a test opened a real device");
+        of(field)
+    }
+
     /// The `flag` of each `test.route` line of the run's log.
     fn routes(&self) -> Vec<String> {
-        let log = self.log();
-        log.iter().filter_map(|line| line["fields"]["flag"].as_str().map(str::to_owned)).collect()
+        self.logged("flag")
     }
 
     /// How many times the run started its child `name`. The log's lines do not name their event:
@@ -197,18 +227,6 @@ impl Run {
     }
 }
 
-/// Whether `programs` stand beside `eileen`. CI always has them.
-fn has(programs: &[&str]) -> bool {
-    let folder = Path::new(env!("CARGO_BIN_EXE_eileen")).parent().unwrap();
-    let missing: Vec<&&str> =
-        programs.iter().filter(|p| !folder.join(format!("{p}{EXE_SUFFIX}")).is_file()).collect();
-    assert!(missing.is_empty() || var_os("CI").is_none(), "not built beside eileen: {missing:?}");
-    if !missing.is_empty() {
-        eprintln!("skipped: build {missing:?} first, with the tests of their crates");
-    }
-    missing.is_empty()
-}
-
 /// How many samples of the capture hold a voice.
 #[cfg(unix)]
 fn voiced(says: &WavClip) -> usize {
@@ -220,7 +238,7 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
     let folder = Folder::new("talk");
     let (said, script) = (folder.file("said.txt"), folder.file("script.ndjson"));
     let stubs = [SPEECH, said.to_str().unwrap(), HARNESS, script.to_str().unwrap()];
-    if !has(&["eileen-speech", "eileen-stub-harness"]) {
+    if !support::beside_eileen(&["eileen-speech", "eileen-stub-harness"]) {
         return;
     }
     // The speech process reaches the core only where the core can say who a caller is.
@@ -305,7 +323,7 @@ fn a_run_refused_for_a_pipe_makes_no_capture_and_no_copy() {
 async fn a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_stopped() {
     let folder = Folder::new("muted");
     let script = folder.file("script.ndjson");
-    if !has(&["eileen-stub-harness"]) {
+    if !support::beside_eileen(&["eileen-stub-harness"]) {
         return;
     }
     let mut run = folder.starts(&["--muted", HARNESS, script.to_str().unwrap()]);
@@ -325,4 +343,29 @@ async fn a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_s
     let says = WavClip::read(&folder.file("says.wav")).unwrap();
     assert_eq!((says.format().sample_rate_hz, voiced(&says)), (48_000, 0), "nothing was said");
     assert!(!says.samples().is_empty(), "the silence was captured");
+}
+
+/// A capture alone hears nothing, in the real program: a test never listens to the room.
+#[tokio::test]
+async fn a_capture_alone_hears_nobody() {
+    let folder = Folder::new("alone");
+    let script = folder.file("script.ndjson");
+    if !support::beside_eileen(&["eileen-stub-harness"]) {
+        return;
+    }
+    let capture = [SINK.to_owned(), format!("capture:{}", folder.file("says.wav").display())];
+    let stub = [HARNESS.to_owned(), script.display().to_string()];
+    let mut run = folder.run(capture.into_iter().chain(stub));
+    let started = async {
+        while !folder.has_a_session() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        () = started => {}
+        line = run.line() => panic!("the run did not start: {line:?}"),
+    }
+    run.stops().await;
+    assert_eq!(folder.routes(), [SINK, HARNESS]);
+    assert_eq!(folder.logged("silent"), ["microphone"], "the log says that nothing is heard");
 }
