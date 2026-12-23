@@ -3660,6 +3660,10 @@ realfft = "3.5.0"
 # (ptts's own downloader: setup fetches the files, section 4.2), no `audio` until cloning moves
 # to ptts, and metal, accelerate or coreml only after a measurement.
 ptts = { version = "=0.8.2", default-features = false, features = ["hf"] }
+# xn, ptts's tensor crate, as a direct dependency too: the voice starts its pool once with
+# xn::threadpool::start_pool_with on threads it names (decision D101, "Threads"); the lock holds
+# 0.2.15 as above
+xn = { version = "0.2.15", default-features = false }
 # rtrb: WP0 pins the newest non-yanked release crates.io lists (the observability report saw 0.4.0 and 0.3.5 listed inconsistently)
 # sha2 0.11.1 (2026-10-12, MIT OR Apache-2.0, the newest release, 19 days old on 2026-10-31) checks each model download
 # against the full SHA256 in models.toml (section 4.2); its default features (alloc, oid) stay off
