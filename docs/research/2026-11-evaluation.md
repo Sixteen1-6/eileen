@@ -137,6 +137,15 @@ The guards in BUILD.md section 4.9 answer these: a protected environment the own
 3. Windows Agent Arena's VM may not fit a hosted runner's time and disk limits; phase C measures it before committing to a nightly.
 4. Hosted runners have no audio device, so the live voice suite runs on WAV input and capture there, and the owner's PC runs the strict audio cases.
 
+## Update, 2026-12-23
+
+What a second pass changed, before the first line of the framework was built. Where it disagrees with the sections above, this section wins, and BUILD.md 4.9 already follows it.
+
+- **The case is the unit, not the run.** Section 3's McNemar's test and bootstrap treat every run as independent. Repeats of one case are not. Inspect groups its standard errors by cluster for the same reason ([`std.py`](https://github.com/UKGovernmentBEIS/inspect_ai/blob/1d5d48b383e8afe0fbf58cfcf0ef432c52054c11/src/inspect_ai/scorer/_metrics/std.py)) [primary]. Eileen uses an exact sign-flip test over cases, which needs no assumption about the shape of the data and equals McNemar's exact test at one run per case [inferred].
+- **Skills are judged against no skill.** In [SkillsBench](https://arxiv.org/html/2602.12670v4), skills that people curated raised the pass rate from 33.9 to 50.5 percent, skills that agents wrote scored 8.1 to 11.5 points below no skill, and gains fell past three skills [primary]. Pi's [`packages/evals`](https://github.com/badlogic/pi-mono/tree/cd51c3b9780b3e400516f9a58305b7760997929d/packages/evals) runs the same case with and without its documentation, in pairs, plans every run before the first, and keeps a missing measurement missing [primary]. It reports the plain difference with no test, and at its default of one repeat always runs the arm without documentation first. Eileen adds the test and alternates over cases as well as repeats [inferred].
+- **An error is not a fail.** Harbor keeps a table of which errors leave a valid score ([`error_policy.py`](https://github.com/laude-institute/harbor/blob/40e942491c849dadf9316b6e8ea66e7735ab33ad/src/harbor/models/trial/error_policy.py)): an agent's own timeout does, a rate limit does not [primary]. tau2-bench leaves infrastructure errors out of pass^k ([`agent_metrics.py`](https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/src/tau2/metrics/agent_metrics.py)) [primary].
+- **External benchmarks moved.** Harbor accepts a subscription token, tau3-bench replaced tau2-bench, and [MacArena](https://research.macpaw.com/projects/macarena) is the macOS suite this report lacked [primary].
+
 ## Sources
 
 - [Claude Code GitHub Actions](https://code.claude.com/docs/en/github-actions) and [Authentication](https://code.claude.com/docs/en/authentication), read 2026-11-07
