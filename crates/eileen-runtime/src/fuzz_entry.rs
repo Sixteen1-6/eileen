@@ -1,7 +1,7 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
-//! two path rules every probe applies, the class rule over the same bytes in Windows' form and
-//! in Linux's, and placing them as a tool's path argument),
+//! two path rules every probe applies, and over the same bytes, in Windows' form and in
+//! Linux's, the class rule and placing them as a tool's path argument),
 //! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
 //! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
@@ -82,15 +82,20 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
     }
     path_class(&path)?;
     linux_class(&path)?;
-    path_placed(&path)
+    path_placed(&path, PathForm::Windows)?;
+    path_placed(&path, PathForm::Linux)
 }
 
 /// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
 /// to open a path off the allow-list.
-fn path_placed(path: &str) -> Result<(), &'static str> {
-    let (scope, probe) = (path_scope(), Echo::default());
-    let env = BTreeMap::from([("USERPROFILE".to_owned(), r"C:\Users\u".to_owned())]);
-    let at = Place { cwd: r"C:\work\job", env: &env, scope: &scope };
+fn path_placed(path: &str, form: PathForm) -> Result<(), &'static str> {
+    let (scope, cwd, home) = match form {
+        PathForm::Windows => (path_scope(), r"C:\work\job", ("USERPROFILE", r"C:\Users\u")),
+        PathForm::Linux => (linux_scope(), "/home/u/job", ("HOME", "/home/u")),
+    };
+    let probe = Echo { form, opened_off_list: Mutex::new(false) };
+    let env = BTreeMap::from([(home.0.to_owned(), home.1.to_owned())]);
+    let at = Place { form, cwd, env: &env, scope: &scope };
     if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
         return Err("a path argument was placed nowhere");
     }
@@ -100,16 +105,16 @@ fn path_placed(path: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A probe in which every allow-listed path exists as its own final path, `C$` is this
-/// machine's drive share, and an open of any other path is noted.
-#[derive(Default)]
+/// A probe of `form` in which every allow-listed path exists as its own final path, `C$` is
+/// this machine's drive share, and an open of any other path is noted.
 struct Echo {
+    form: PathForm,
     opened_off_list: Mutex<bool>,
 }
 
 impl Echo {
     fn open(&self, path: &str) -> Result<(), PlatformError> {
-        let checked = path_allow_listed(path);
+        let checked = self.form.allow_listed(path);
         if checked.is_err()
             && let Ok(mut noted) = self.opened_off_list.lock()
         {
@@ -121,7 +126,7 @@ impl Echo {
 
 impl PathProbe for Echo {
     fn full_path(&self, path: &str) -> Result<String, PlatformError> {
-        path_fully_qualified(path)?;
+        self.form.fully_qualified(path)?;
         Ok(path.to_owned())
     }
 
@@ -159,7 +164,7 @@ impl PathProbe for Echo {
         _deadline: Deadline,
     ) -> Result<Option<String>, PlatformError> {
         self.open(path)?;
-        Ok(Some(r"%USERPROFILE%\x".to_owned()))
+        Ok(Some(if self.form == PathForm::Linux { "~/x" } else { r"%USERPROFILE%\x" }.to_owned()))
     }
 
     fn handler(

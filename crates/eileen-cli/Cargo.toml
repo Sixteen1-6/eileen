@@ -55,6 +55,7 @@ eileen-shell-mac.workspace = true
 eileen-stdx.workspace = true
 
 [dev-dependencies]
+eileen-platform = { workspace = true, features = ["fake"] }
 eileen-rt.workspace = true
 eileen-stdx.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }

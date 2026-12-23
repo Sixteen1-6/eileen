@@ -245,7 +245,9 @@ fn eileen_run_wires_every_component() {
         let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
         let replay = RunArgs { replay_models: Some("models".into()), ..RunArgs::default() };
         let routing = RoutingConfig::default();
-        let replay = wiring::models(&replay, root, sessions, &routing, &Doing::default(), None);
+        let probe = Arc::new(eileen_runtime::cli::NoProbe);
+        let registry = wiring::endpoints::Registry { sessions, probe };
+        let replay = wiring::models(&replay, root, registry, &routing, &Doing::default(), None);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
 }

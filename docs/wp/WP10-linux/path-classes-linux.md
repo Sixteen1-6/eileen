@@ -18,7 +18,7 @@
   mounts, read by `LinuxPathProbe`, are `eileen-shell-linux::it::path_classes`; and the
   `windows_path` fuzz target checks Linux's invariants too, with thirteen seeds. What the tests
   leave open is under Still open in WP10-linux.md. It advances BUILD.md 6.12 acceptance 3 by the
-  classes slice S1's Claude job needs, and closes none: `place` and `RunWide` still read Windows'
-  form, so a Linux path is `Unknown` in a run until the next part. The choices are WP10's, merged
-  under the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an
-  owner decision, and open to the owner's word.
+  classes slice S1's Claude job needs, and closes none: `place` and `RunWide` read Windows'
+  form until the next part (`wp10/path-places-linux`, #855), so a Linux path stayed `Unknown` in a
+  run until then. The choices are WP10's, merged under the owner's word of 2026-12-20 that an
+  amendment may merge once its checks pass; not an owner decision, and open to the owner's word.

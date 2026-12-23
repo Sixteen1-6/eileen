@@ -117,7 +117,7 @@ fn only_a_slash_separates_and_windows_spellings_are_names() {
         assert_eq!(same(path), class(PathClass::Unknown, false), "{path} is relative");
         assert_eq!(class_of(&drive_job, path, path), class(PathClass::Unknown, false), "{path}");
     }
-    // And a Linux path is no path in Windows' form, whose scope and placement still read it.
+    // And a Linux path is no path in Windows' form.
     let located = Located {
         written: "/home/u/job/a.rs",
         final_path: "/home/u/job/a.rs",

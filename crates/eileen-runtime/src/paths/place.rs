@@ -1,6 +1,8 @@
 //! Placing a path argument (BUILD.md section 2.12, worker built-in tools): the steps from the
 //! text a tool call carries to the strings [`super::classify`] reads, every OS read made
-//! through `eileen_platform::PathProbe`, and the `PathFact`s of a built-in tool's call.
+//! through `eileen_platform::PathProbe`, and the `PathFact`s of a built-in tool's call. The
+//! session's [`PathForm`] says how its paths and its environment's names are read; the steps
+//! below are Windows' form's, and Linux's differences follow them.
 //!
 //! One argument can give more than one fact, and the core passes a call only when every fact
 //! does, so each name a path could reach is classified on its own:
@@ -35,21 +37,38 @@
 //! says; a tool that resolved it against another folder would open another file, so the
 //! tracked folder must be the one the session's tools use. Grep over a folder is placed at the
 //! folder only: links and hard links inside it are read unplaced. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path` reads,
-//! and the paths in a shell command line. Every step here reads Windows' form, so a Linux path
-//! is `Unknown` on any OS, though [`super::classify`] takes Linux's form too.
+//! and the paths in a shell command line.
+//!
+//! In Linux's form:
+//!
+//! - **Spellings.** The environment's names are looked up in their own case, since `$job` and
+//!   `$JOB` are two variables there, and `~` is `HOME` alone. `%VAR%` and `$env:VAR`, which no
+//!   Linux tool expands, stay extra spellings: one more name can only make a call stricter.
+//! - **Fully qualified.** An absolute path, from `/`, as it is; anything else, `C:\x`, `\x` and
+//!   `\\host\share` among it, is a relative name joined to the working folder with `/`, and
+//!   `Unknown` when that folder is not absolute itself. `full_path` keeps `..`, which the
+//!   probe's `final_path` applies on its walk.
+//! - **No shares.** `//host/share/x` is `/host/share/x`. The allow-list is
+//!   [`PathForm::allow_listed`]'s: nothing in `/dev`, `/sys` or `/proc` but a process's folder.
+//! - **One reading.** A component ending in a dot or a space stays `Unknown`, at either
+//!   separator, though Linux reads it one way: a cost for rare names, and no exception to keep.
+//!   So is an argument that starts or ends with a blank, whole and unopened: the claude CLI trims
+//!   a path before it expands `~` or tests for `/`, and can post the hook the text untrimmed, so
+//!   a tab before `/etc` is a name in the working folder here and `/etc` to the tool.
+//! - **Git directories.** A `HEAD` that is a link to a ref git has packed or not made yet counts
+//!   as there, since git takes it (`validate_headref` in its `path.c`).
+//! - **Other names.** The shortcut is a desktop entry (`.desktop`): the program or the link it
+//!   names is placed too, a bare program name or a URL as a name in the entry's folder.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eileen_contracts::core_io::{PathAccess, PathClass, PathFact};
 use eileen_contracts::ids::Personal;
-use eileen_platform::{
-    Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
-    path_fully_qualified,
-};
+use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use serde_json::Value;
 
-use super::{Located, PathForm, PathScope, classify};
+use super::{Located, PathForm, PathScope, classify, separator};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
@@ -64,32 +83,51 @@ pub const MAX_NAMES: usize = 8;
 /// What the runtime knows of one session for placing its paths.
 #[derive(Debug, Clone, Copy)]
 pub struct Place<'a> {
-    /// The session's tracked working folder, a full drive path.
+    /// The form the session's paths are written in, and its environment's names are read in.
+    pub form: PathForm,
+    /// The session's tracked working folder, a full path: on Windows from a drive.
     pub cwd: &'a str,
-    /// The worker's environment, each name in ASCII upper case.
+    /// The worker's environment, each name in ASCII upper case in Windows' form and as it is in
+    /// Linux's.
     pub env: &'a BTreeMap<String, String>,
     /// The folders of the session's job.
     pub scope: &'a PathScope,
 }
 
-/// What one session's paths are placed against, kept beside its tokens: its tracked working
-/// folder, its environment (names in ASCII upper case) and its job's folders. Its `Debug`
-/// shows only the working folder, since the environment can hold personal data.
-#[derive(Clone, Default, PartialEq, Eq)]
+/// What one session's paths are placed against, kept beside its tokens: their form, its tracked
+/// working folder, its environment and its job's folders. Its `Debug` shows only the working
+/// folder, since the environment can hold personal data.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Grounds {
-    /// The session's working folder, a full drive path.
+    /// The form the session's paths are written in, and its environment's names are read in.
+    pub form: PathForm,
+    /// The session's working folder, a full path: on Windows from a drive.
     pub cwd: String,
-    /// The worker's environment, each name in ASCII upper case.
+    /// The worker's environment, each name in ASCII upper case in Windows' form and as it is in
+    /// Linux's.
     pub env: BTreeMap<String, String>,
     /// The folders of the session's job.
     pub scope: PathScope,
+}
+
+/// No folder and no variable, in the form of the OS this build targets, so every path is
+/// `Unknown` or tier 3.
+impl Default for Grounds {
+    fn default() -> Self {
+        Self {
+            form: PathForm::NATIVE,
+            cwd: String::new(),
+            env: BTreeMap::new(),
+            scope: PathScope::default(),
+        }
+    }
 }
 
 impl Grounds {
     /// The view [`place`] and [`tool_facts`] read.
     #[must_use]
     pub fn place(&self) -> Place<'_> {
-        Place { cwd: &self.cwd, env: &self.env, scope: &self.scope }
+        Place { form: self.form, cwd: &self.cwd, env: &self.env, scope: &self.scope }
     }
 }
 
@@ -165,10 +203,13 @@ pub fn tool_facts(
 /// Every name `text`, a path argument as written, reaches, classified; never empty.
 #[must_use]
 pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadline) -> Vec<Placed> {
+    if at.form == PathForm::Linux && (text.starts_with(trimmed) || text.ends_with(trimmed)) {
+        return vec![unknown(text)];
+    }
     let counted = Counted { probe, left: AtomicUsize::new(MAX_CALLS) };
     let ask = Ask { at, probe: &counted, deadline };
     let mut all = Vec::new();
-    for spelling in spellings(text, at.env) {
+    for spelling in spellings(text, at) {
         match spelling {
             Some(spelling) => place_one(&spelling, at.cwd, ask, true, &mut all),
             None => all.push(unknown(text)),
@@ -177,6 +218,12 @@ pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadlin
     all.sort();
     all.dedup();
     all
+}
+
+/// Whether JavaScript's `trim`, which the claude CLI gives a path, removes `c`: Unicode's white
+/// space and the byte order mark.
+const fn trimmed(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
 }
 
 /// What placing a path reads from: the session and the probe, with each call's deadline.
@@ -190,7 +237,8 @@ struct Ask<'a> {
 /// Places one spelling, relative to `base`, into `all`; `follow` places its other names too.
 fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut Vec<Placed>) {
     let Ask { at, probe, deadline } = ask;
-    let Some(qualified) = qualify(spelling, base).filter(|path| !read_two_ways(path)) else {
+    let Some(qualified) = qualify(spelling, base, at.form).filter(|path| !read_two_ways(path))
+    else {
         all.push(unknown(spelling));
         return;
     };
@@ -202,7 +250,7 @@ fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut V
             Err(_) => return all.push(unknown(&qualified)),
         }
     };
-    let written = match share_of(&written) {
+    let written = match share_of(&written, at.form) {
         None => written,
         Some((host, share, rest)) => match probe.share(host, share, deadline) {
             Ok(ShareKind::AdminDrive(drive)) => format!(r"{drive}:\{}", rest.replace('/', "\\")),
@@ -216,18 +264,18 @@ fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut V
             Ok(ShareKind::OtherShare) | Err(_) => return all.push(unknown(&written)),
         },
     };
-    if path_allow_listed(&written).is_err() {
+    if at.form.allow_listed(&written).is_err() {
         return all.push(unknown(&written));
     }
     let Ok(found) = probe.final_path(&written, deadline) else {
         return all.push(unknown(&written));
     };
-    let final_path = joined(&found);
-    let Ok(under_git_dir) = git_dir_above(&found, probe, deadline) else {
+    let final_path = joined(&found, at.form);
+    let Ok(under_git_dir) = git_dir_above(&found, ask) else {
         return all.push(unknown(&final_path));
     };
     let located = Located { written: &written, final_path: &final_path, under_git_dir };
-    let classified = classify(located, at.scope, PathForm::Windows);
+    let classified = classify(located, at.scope, at.form);
     all.push(Placed {
         class: classified.class,
         git_component: classified.git_component,
@@ -250,14 +298,19 @@ fn other_names(final_path: &str, ask: Ask<'_>, all: &mut Vec<Placed>) {
         }
         Err(_) => all.push(unknown(final_path)),
     }
-    if !ends_with_ignore_ascii_case(final_path, ".lnk") {
+    let shortcut = match at.form {
+        PathForm::Windows => ".lnk",
+        PathForm::Linux => ".desktop",
+    };
+    if !ends_with_ignore_ascii_case(final_path, shortcut) {
         return;
     }
-    let folder = final_path.rsplit_once('\\').map_or(final_path, |(folder, _)| folder);
+    let folder =
+        final_path.rsplit_once(separator(at.form)).map_or(final_path, |(folder, _)| folder);
     match probe.shortcut_target(final_path, deadline) {
         Ok(None) => {}
         Ok(Some(target)) => {
-            for spelling in spellings(&target, at.env) {
+            for spelling in spellings(&target, at) {
                 match spelling {
                     Some(spelling) => place_one(&spelling, folder, ask, false, all),
                     None => all.push(unknown(&target)),
@@ -275,23 +328,31 @@ fn unknown(canonical: &str) -> Placed {
 
 /// The text as written and, when it names a variable or starts with `~`, the text expanded;
 /// `None` for an expansion that names a variable the environment does not hold.
-fn spellings(text: &str, env: &BTreeMap<String, String>) -> Vec<Option<String>> {
-    let expanded = expand(text, env);
+fn spellings(text: &str, at: Place<'_>) -> Vec<Option<String>> {
+    let expanded = expand(text, at);
     match &expanded {
         Some(expanded) if expanded == text => vec![Some(text.to_owned())],
         _ => vec![Some(text.to_owned()), expanded],
     }
 }
 
-/// `text` with `%VAR%`, `$env:VAR`, `${VAR}`, `$VAR` and a leading `~` expanded.
-fn expand(text: &str, env: &BTreeMap<String, String>) -> Option<String> {
-    let lookup = |name: &str| env.get(&name.to_ascii_uppercase()).cloned();
+/// `text` with `%VAR%`, `$env:VAR`, `${VAR}`, `$VAR` and a leading `~` expanded, each name read
+/// as the form's environment spells it.
+fn expand(text: &str, at: Place<'_>) -> Option<String> {
+    let lookup = |name: &str| match at.form {
+        PathForm::Windows => at.env.get(&name.to_ascii_uppercase()).cloned(),
+        PathForm::Linux => at.env.get(name).cloned(),
+    };
+    let home = || match at.form {
+        PathForm::Windows => lookup("USERPROFILE").or_else(|| lookup("HOME")),
+        PathForm::Linux => lookup("HOME"),
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     if let Some(after) = rest.strip_prefix('~')
         && (after.is_empty() || after.starts_with(['\\', '/']))
     {
-        out.push_str(&lookup("USERPROFILE").or_else(|| lookup("HOME"))?);
+        out.push_str(&home()?);
         rest = after;
     }
     while let Some(at) = rest.find(['%', '$']) {
@@ -335,11 +396,18 @@ fn variable(from: &str) -> Option<(&str, &str)> {
     Some((body.get(..end)?, body.get(end..).unwrap_or_default()))
 }
 
-/// `path` made fully qualified against `base`, a full drive path; `None` for a drive-relative
-/// path or an empty one.
-fn qualify(path: &str, base: &str) -> Option<String> {
-    if path_fully_qualified(path).is_ok() {
+/// `path` made fully qualified against `base`, a full path; `None` for an empty path, in
+/// Windows' form for a drive-relative one, and in Linux's for one that holds a NUL or whose
+/// `base` is not absolute.
+fn qualify(path: &str, base: &str, form: PathForm) -> Option<String> {
+    if form.fully_qualified(path).is_ok() {
         return Some(path.to_owned());
+    }
+    if form == PathForm::Linux {
+        // A path from `/` that is not fully qualified holds a NUL.
+        let relative = !path.is_empty() && !path.starts_with('/');
+        return (relative && form.fully_qualified(base).is_ok())
+            .then(|| format!("{}/{path}", base.trim_end_matches('/')));
     }
     let bytes = path.as_bytes();
     if path.is_empty() || matches!(bytes, [letter, b':', ..] if letter.is_ascii_alphabetic()) {
@@ -375,8 +443,11 @@ fn is_verbatim(path: &str) -> bool {
     path.starts_with(r"\\?\") || path.starts_with(r"\??\")
 }
 
-/// The host, share and the rest of a UNC path in any of its spellings.
-fn share_of(path: &str) -> Option<(&str, &str, &str)> {
+/// The host, share and the rest of a UNC path in any of its spellings; no Linux path has them.
+fn share_of(path: &str, form: PathForm) -> Option<(&str, &str, &str)> {
+    if form == PathForm::Linux {
+        return None;
+    }
     let prefixed = [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| {
         let bare = path.strip_prefix(prefix)?;
         let unc = bare.get(..4).filter(|unc| unc.eq_ignore_ascii_case(r"UNC\"))?;
@@ -398,38 +469,36 @@ fn share_of(path: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// The final path: the existing part's, then the parts that do not exist.
-fn joined(found: &FinalPath) -> String {
-    let mut path = found.existing.trim_end_matches('\\').to_owned();
+fn joined(found: &FinalPath, form: PathForm) -> String {
+    let separator = separator(form);
+    let mut path = found.existing.trim_end_matches(separator).to_owned();
     for part in &found.missing {
-        path.push('\\');
+        path.push(separator);
         path.push_str(part);
     }
-    if found.missing.is_empty() && found.existing.ends_with('\\') {
-        path.push('\\');
+    if found.missing.is_empty() && found.existing.ends_with(separator) {
+        path.push(separator);
     }
     path
 }
 
 /// Whether the final path's existing part, or a folder above it, is a git directory: one that
 /// holds `HEAD`, `objects` and `refs`.
-fn git_dir_above(
-    found: &FinalPath,
-    probe: &dyn PathProbe,
-    deadline: Deadline,
-) -> Result<bool, Unclear> {
-    let root = root_len(&found.existing).ok_or(Unclear)?;
+fn git_dir_above(found: &FinalPath, ask: Ask<'_>) -> Result<bool, Unclear> {
+    let separator = separator(ask.at.form);
+    let root = root_len(&found.existing, ask.at.form).ok_or(Unclear)?;
     let (root, rest) = found.existing.split_at(root);
-    let parts: Vec<&str> = rest.split('\\').filter(|part| !part.is_empty()).collect();
+    let parts: Vec<&str> = rest.split(separator).filter(|part| !part.is_empty()).collect();
     if parts.len().saturating_add(found.missing.len()) > MAX_DEPTH {
         return Err(Unclear);
     }
     for depth in (0..=parts.len()).rev() {
-        let mut folder = root.trim_end_matches('\\').to_owned();
+        let mut folder = root.trim_end_matches(separator).to_owned();
         for part in parts.iter().take(depth) {
-            folder.push('\\');
+            folder.push(separator);
             folder.push_str(part);
         }
-        if is_git_dir(&folder, probe, deadline)? {
+        if is_git_dir(&folder, ask)? {
             return Ok(true);
         }
     }
@@ -505,21 +574,28 @@ impl PathProbe for Counted<'_> {
 #[derive(Debug)]
 struct Unclear;
 
-/// Whether `folder` holds `HEAD`, `objects` and `refs`, git's own test for a git directory.
-fn is_git_dir(folder: &str, probe: &dyn PathProbe, deadline: Deadline) -> Result<bool, Unclear> {
+/// Whether `folder`, a final path, holds `HEAD`, `objects` and `refs`, git's own test for a git
+/// directory.
+fn is_git_dir(folder: &str, ask: Ask<'_>) -> Result<bool, Unclear> {
+    let form = ask.at.form;
     for entry in ["HEAD", "objects", "refs"] {
-        let found =
-            probe.final_path(&format!(r"{folder}\{entry}"), deadline).map_err(|_| Unclear)?;
-        if !found.missing.is_empty() {
+        let asked = format!("{folder}{}{entry}", separator(form));
+        let found = ask.probe.final_path(&asked, ask.deadline).map_err(|_| Unclear)?;
+        // In Linux's form a `HEAD` that leads elsewhere is a link, to a ref that may be packed.
+        let link = form == PathForm::Linux && entry == "HEAD" && joined(&found, form) != asked;
+        if !found.missing.is_empty() && !link {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// The length of a final path's root (`C:\`, `\\?\C:\`, `\\?\Volume{GUID}\`), with its
-/// separator.
-fn root_len(path: &str) -> Option<usize> {
+/// The length of a final path's root (`C:\`, `\\?\C:\`, `\\?\Volume{GUID}\`, or Linux's `/`),
+/// with its separator.
+fn root_len(path: &str, form: PathForm) -> Option<usize> {
+    if form == PathForm::Linux {
+        return path.starts_with('/').then_some(1);
+    }
     let prefix = [r"\\?\", r"\??\", r"\\.\"]
         .into_iter()
         .find(|prefix| path.starts_with(prefix))
