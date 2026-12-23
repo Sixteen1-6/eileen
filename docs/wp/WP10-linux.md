@@ -1829,15 +1829,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   none of the items.
 - `wp10/open-linux-code-files` (amendment of BUILD.md section 2.7 and WP6's `eileen-apps`):
   `apps_open_path` asks on the HUD before it opens a Linux file that runs code or opens a file
-  with a Linux app that runs it, and no setting approves a scheme GVfs reaches files by (Findings
-  for other packages, point 23, closed; point 9 now names the method the execute bit needs).
+  with a Linux app that runs it, and no setting approves a scheme that reaches files or installs
+  software there (Findings for other packages, point 23, closed; point 9 now names the method the
+  execute bit needs).
   Tests: `eileen-apps open::linux::tests`, eight, a property test that no entry lowers a tier
   among them, and `open::tests::the_strictest_name_a_path_reaches_decides`. It advances BUILD.md
   6.12 acceptance 3 only in that slice S1's Claude job may open a file: nothing calls the rule in a
-  running Eileen yet. The choices are WP10's: Linux's entries on every OS; shell scripts listed
-  though GNOME opens them in its editor, as `.ps1` is, and other languages' sources left out; a
-  desktop entry at tier 2 whatever it names; an app named by its desktop entry's file name judged
-  as the app; `ssh:` refused with the rest of GVfs' schemes; and the strictest name deciding.
+  running Eileen yet. The choices are WP10's: Linux's entries on every OS, at the cost that a
+  snapshot test's `.snap` file asks too, on Windows and macOS as well; the names of the apps, which
+  no list of Ubuntu's gives; shell scripts listed though GNOME opens them in its editor, as `.ps1`
+  is, and other languages' sources left out; a desktop entry at tier 2 whatever it names; an app
+  named by its desktop entry's file name judged as the app, by the id's last part and word too;
+  `ssh:` refused with the rest of GVfs' schemes, and `appstream:`, which only shows an app's page,
+  left to the user's setting; and the strictest name deciding.
   Merged under the owner's word of 2026-12-20 that an amendment may merge once its checks pass;
   not an owner decision, and open to the owner's word.
 
@@ -3933,11 +3937,11 @@ paths is under #443, above, and the build guard under Still open.
     `bash`, `sh`, `zsh`, `node` and any name that starts `python`), so a Linux file that runs
     code would have opened at tier 1. Its `open/linux.rs` holds Linux's, which count on every OS:
     shell scripts, desktop entries, programs and packages; the apps that run the file they are
-    given; and the GVfs schemes, with those of Yelp, `apt`, Java Web Start and LibreOffice's
-    commands. The rule also read only the first `PathFact` of the path, where the runtime gives
-    one for each name it reaches, so a second name that runs code, is a credential or is
-    `Unknown` went unseen, on Windows too; the strictest now decides. What is left is point 9's
-    execute bit, which no name shows.
+    given; and the GVfs schemes, with those of Yelp, LibreOffice, Java Web Start and the
+    installers (`apt`, `snap`, `flatpak+https`). The rule also read only the first `PathFact` of
+    the path, where the runtime gives one for each name it reaches, so a second name that runs
+    code, is a credential or is `Unknown` went unseen, on Windows too; the strictest now decides.
+    What is left is point 9's execute bit, which no name shows.
 24. **Crash capture on Linux** (WP2). `eileen-crash` and `eileen-guard` are stubs on every OS,
     with `crash-handler` and `minidumper` under their Windows target tables alone (check 15).
     Both serve Linux (`crash-handler` 0.8.1, and `minidumper` 0.11.0 through `minidump-writer`
