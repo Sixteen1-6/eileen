@@ -203,7 +203,7 @@ fn a_process_that_is_not_the_primary_says_nothing_on_the_bus() {
     let spare = BrainEvent::Ready {
         which: BrainSlot::Spare,
         instance: 7,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-haiku-5-5".to_owned(),
     };
     assert_eq!(events(&h.step(Input::Brain(spare))), Vec::<&BusEvent>::new());

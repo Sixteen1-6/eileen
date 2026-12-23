@@ -339,8 +339,9 @@ fn a_later_screen_answer_made_of_words_she_said_is_told_whole() {
         Effect::Emit(stopped(30)),
         shown(line("at nine.")),
         shown(line("Leaves at nine.")),
+        shown(line("nine.")),
     ]));
-    let heard_lines = ["shows  at nine.", "shows  Leaves at nine."];
+    let heard_lines = ["shows  at nine.", "shows  Leaves at nine.", "shows  nine."];
     assert_eq!(heard, [&["says   Yes, the train leaves at nine.", mic][..], &heard_lines].concat());
     // Cut short after its first words: the rest of it is not said aloud, and no more than that.
     let cut = told(start().into_iter().chain([
@@ -356,6 +357,54 @@ fn a_later_screen_answer_made_of_words_she_said_is_told_whole() {
     let other = told([before].into_iter().chain(start()).chain([shown(line("at nine."))]));
     let other_lines = [mic, "shows  2 of the words above, not said aloud"];
     assert_eq!(other, [&["says   Yes, the train leaves at nine."][..], &other_lines].concat());
+}
+
+#[test]
+fn a_word_cut_by_a_mute_and_a_silent_clause_are_not_told_twice() {
+    let line = |text: &str| {
+        let mut state = state(MicState::Muted);
+        state.speaking = Some(text.to_owned());
+        state
+    };
+    let stopped = |heard_chars| {
+        Effect::Emit(BusEvent::SpeakingStopped {
+            speak: SpeakId::from_parts(1, 1),
+            heard_chars,
+            interrupted: false,
+            resumed: false,
+        })
+    };
+    let reply = "Yes, the train leaves at nine.";
+    let said = "says   Yes, the train leaves at nine.";
+    let mic = "mic    muted: she hears nothing until you unmute her";
+    let note = "shows  3 of the words above, not said aloud";
+    let start = || [Effect::Emit(says(reply)), clauses(reply)];
+    // The mute fell inside "leaves": its heard letters count as heard, but the rest on the
+    // screen starts at the word (`split_heard`).
+    let alone = told(start().into_iter().chain([stopped(18), shown(line("leaves at nine."))]));
+    assert_eq!(alone, [said, mic, note]);
+    // The same rest, put in front of a part only for the screen that is already told.
+    let led = told(start().into_iter().chain([
+        shown(line("See the map.")),
+        stopped(18),
+        shown(line("leaves at nine. See the map.")),
+    ]));
+    assert_eq!(led, [said, mic, "shows  See the map.", note]);
+    // A clause in the middle came back with no sound, and only it goes to the screen
+    // (`split_silent`).
+    let middle = told([
+        Effect::Emit(says("One.")),
+        clauses("One."),
+        clauses("Two."),
+        clauses("Three."),
+        stopped(11),
+        shown(line("Two.")),
+    ]);
+    let middle_lines = [mic, "shows  1 of the words above, not said aloud"];
+    assert_eq!(
+        middle,
+        [&["says   One.", "says   Two.", "says   Three."][..], &middle_lines].concat()
+    );
 }
 
 #[test]

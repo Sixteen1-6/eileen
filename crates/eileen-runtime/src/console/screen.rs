@@ -117,15 +117,14 @@ impl Told {
             (Some((said, printed)), Some((saying, text))) if said == saying => {
                 text.get(..*printed).map(squeezed).map(|said| {
                     let heard = self.heard.filter(|(heard, _)| heard == saying);
-                    let unheard =
-                        heard.map(|(_, chars)| said.chars().count().saturating_sub(chars));
+                    let unheard = heard.map(|(_, chars)| unheard(&said, chars));
                     (said, unheard)
                 })
             }
             _ => None,
         };
         let unsaid = |text: &str| {
-            said.as_ref().is_some_and(|(said, unheard)| unsaid_end(said, *unheard, text))
+            said.as_ref().is_some_and(|(said, unheard)| made_no_sound(said, *unheard, text))
         };
         let Some(state) = &screen.state else { return lines };
         let mic = Mic::of(&state.mic);
@@ -144,7 +143,11 @@ impl Told {
         });
         let hint = state.suggestions.join(" ");
         let now = state.speaking.as_deref();
-        let line = self.line.news_led(now, |front| now.is_some_and(unsaid) || unsaid(front));
+        // A front that is unsaid goes before more of the reply that is not, never before words
+        // already told as unsaid: those and it together would be more than was not heard.
+        let old_unsaid = unsaid(&self.line.0);
+        let led = |front: &str| now.is_some_and(unsaid) || (!old_unsaid && unsaid(front));
+        let line = self.line.news_led(now, led);
         if !line.is_empty() && (unsaid(line) || now.is_some_and(unsaid)) {
             let count = line.split_whitespace().count();
             lines.push(fit("shows", &format!("{count} of the words above, not said aloud")));
@@ -178,14 +181,35 @@ fn nameless(text: &str, took: bool) -> String {
     }
 }
 
-/// Whether `text` can be what the core shows of `said` because it made no sound: its end, from a
-/// word on (every such text is an utterance's last clauses, or all of them), and no more of it than
-/// the `unheard` characters, where the bus said how many.
-fn unsaid_end(said: &str, unheard: Option<usize>, text: &str) -> bool {
+/// Whether `text` can be what the core shows of `said` because it made no sound. Before the bus
+/// says how much was heard, that is its end from a word on: all of it when no clause made a
+/// sound, or the clauses speech never synthesized. After, it is whole words of `said` in their
+/// order, the rest of a muted reply or the clauses that came back with no sound wherever they
+/// were, and no more of it than the `unheard` characters.
+fn made_no_sound(said: &str, unheard: Option<usize>, text: &str) -> bool {
     let text = squeezed(text);
-    let fits = unheard.is_none_or(|unheard| text.chars().count() <= unheard);
-    let front = said.strip_suffix(text.as_str());
-    fits && !text.is_empty() && front.is_some_and(|front| front.is_empty() || front.ends_with(' '))
+    let Some(unheard) = unheard else {
+        let front = said.strip_suffix(text.as_str());
+        return !text.is_empty()
+            && front.is_some_and(|front| front.is_empty() || front.ends_with(' '));
+    };
+    let mut words = said.split_whitespace();
+    let words_of_said = text.split_whitespace().all(|word| words.any(|said| said == word));
+    !text.is_empty() && text.chars().count() <= unheard && words_of_said
+}
+
+/// How many characters of `said` were not heard when `heard` were. A mute counts the heard letters
+/// of the word it cut, but what goes to the screen starts at that word (`split_heard` in the core),
+/// so the count starts there too.
+fn unheard(said: &str, heard: usize) -> usize {
+    let chars: Vec<char> = said.chars().collect();
+    let mut start = heard.min(chars.len());
+    if start < chars.len() {
+        while start > 0 && chars.get(start - 1).is_some_and(|c| !c.is_whitespace()) {
+            start -= 1;
+        }
+    }
+    chars.len() - start
 }
 
 /// `text` with every run of white space one space, so that clauses joined two ways compare.

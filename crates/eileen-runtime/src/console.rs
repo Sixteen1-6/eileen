@@ -15,9 +15,11 @@
 //!   speech process, the part of a reply that is only for the screen, a deep answer, a lookup's
 //!   hint). Words printed as `says` that then go to the screen because they made no sound (speech
 //!   went down or is silent, a mute cut them short) are not printed again: one line says how many
-//!   of the words above were not said aloud. Only the end of the last utterance can be such words,
-//!   from a word on and no longer than the part `SpeakingStopped` says was not heard; any other
-//!   text on the screen is printed whole, a later answer made of words she said included. What is
+//!   of the words above were not said aloud. Until `SpeakingStopped` comes only the end of the
+//!   last utterance, from a word on, can be such words; after it, whole words of it in their order
+//!   (a clause in its middle can come back with no sound), no longer than the part it says was not
+//!   heard. Any other text on the screen is printed whole, a later answer made of words she said
+//!   included. What is
 //!   sent to be said is printed whole, up to an hour of speech. What goes to the screen is
 //!   printed as far as the core's state for the HUD holds it: a line up to its 4 KiB, after which
 //!   the HUD marks it cut, and a panel up to [`MAX_ROWS`] rows.
