@@ -10,8 +10,9 @@
   shows the mute. #936's review found it by reading. It is rare, and no real session has shown it.
   - The thread tells the component's task, which hands it the tray again after the next of
     `ShellConfig::tray_retry_after`: 2, 10, 30 and 120 s, the hotkey's waits, through the hotkey's
-    own path (`component.rs`, `retry`). The mute is drawn as it is by then. Once the item is on the
-    bus nothing more is asked, and the hotkey's tries are as they were.
+    own path (`component.rs`, `retry`). The mute is drawn as it is by then. Once a call has
+    answered in time with the item on the bus, nothing more is asked until the mute changes. The
+    hotkey's tries are as they were.
   - The choices are WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
     once its checks pass; not an owner decision, and open to the owner's word: that the tray has the
     hotkey's waits, and that every failure which leaves no item is tried again, a refused name too.
@@ -34,11 +35,12 @@
   | `Unavailable`, the holder alive | on the bus: no watcher, or one that refused, stalled or has not answered |
   | any error of the holder's connect, of serving the item, of taking its name or of following the watcher | none: the holder ends with its connection |
   | `Io`, the holder ended without answering | none |
-  | `DeadlineExceeded` from the bridge | none, unless the holder started just as the call ran out |
+  | `DeadlineExceeded` from the bridge | none, unless an earlier call's holder is alive, or this call's started just as it ran out |
 
 - After that last answer the holder can look alive for a moment, since the bridge drops the call's
   job only when its thread next runs. So the component counts it as no item without looking. Should
-  there be one, the next try only has the holder show the state it already shows.
+  there be one, as when a change of the mute is late to a holder that an earlier call left, the next
+  try only has that holder show the mute as it is, and the waits bound such tries too.
 
 ## Measured, and not yet verified
 

@@ -36,9 +36,9 @@
 //!   hands the thread the call as a job, between the toasts. The hotkey's go on until the desktop
 //!   takes the hotkey or refuses it, the chord is one the portal cannot name, or the waits run
 //!   out, which they soon do where the portal has no `GlobalShortcuts`. The tray's go on until
-//!   the item is on the bus, with a watcher or without, or the waits run out. Then only a change
-//!   of the mute asks for the tray again, which the hotkey, only muting, cannot bring to a core
-//!   that is muted.
+//!   a call answers in time with the item on the bus, with a watcher or without, or the waits run
+//!   out. Then only a change of the mute asks for the tray again, which the hotkey, only muting,
+//!   cannot bring to a core that is muted.
 //! - **The inputs.** The shell hands each to a sink on the bridge's thread, which never blocks: it
 //!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `ToggleMute` for
 //!   a press that may unmute (`host`'s doc, "Inputs"), and one that finds another waiting makes it
