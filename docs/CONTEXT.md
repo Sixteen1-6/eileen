@@ -54,6 +54,8 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
   drive coding agents on another.
 - **macOS is a v0.1 platform** (D90, 2026-12-12).
 - **Every speech engine runs through `ort`** (D98, 2026-12-21), on Windows and macOS.
+- **Any AI's name is a valid route, and everything saved says its format** (D102, 2026-12-23), so a
+  new agent or a new version never makes old data unreadable.
 - **Voice engines register by name** (D94), so a new voice model needs no change to the core.
 
 ## Merged lately
