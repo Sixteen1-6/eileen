@@ -12,7 +12,7 @@ use super::super::{
     ClaudeInstall, ClaudeVersion, InstallKind, LocateEnv, LocateError, Refusal, RefusalReason,
     locate_claude,
 };
-use super::{MAX_NVM_VERSIONS, only_the_users};
+use super::{MAX_NVM_ENTRIES, MAX_NVM_VERSIONS, installed, only_the_users};
 
 /// A home folder at `home/`, an npm prefix and an nvm folder, whatever the umask, with an empty
 /// folder on `PATH`.
@@ -70,7 +70,7 @@ fn mode(path: &Path, mode: u32) {
 }
 
 fn passed_over(path: PathBuf, reason: RefusalReason) -> Result<ClaudeInstall, LocateError> {
-    Err(LocateError::NoUsableCli { refused: vec![Refusal { path, reason }] })
+    Err(LocateError::NoUsableCli { refused: vec![Refusal { path, reason }], windows: false })
 }
 
 #[test]
@@ -160,6 +160,30 @@ fn nvms_other_versions_follow_from_the_newest_and_stop_at_the_bound() {
 }
 
 #[test]
+fn a_bounded_number_of_names_is_read_from_nvms_folder() {
+    let names = |before: usize| {
+        let others = (0..before).map(|n| Some(format!("other-{n}").into()));
+        others.chain([Some("v26.15.0".into())])
+    };
+    assert_eq!(installed(names(MAX_NVM_ENTRIES - 1)).len(), 1, "the last name read");
+    assert_eq!(installed(names(MAX_NVM_ENTRIES)), Vec::new(), "the first name left unread");
+}
+
+#[test]
+fn an_nvm_alias_another_user_could_change_counts_as_none() {
+    let machine = Machine::new();
+    machine.nvm(&["v22.24.0", "v26.15.0"]);
+    machine.alias("default", "v22.24.0");
+    let aliases = machine.at("home/.nvm/alias");
+    mode(&aliases.join("default"), 0o644);
+
+    for (folder, expected) in [(0o755, "v22.24.0"), (0o757, "v26.15.0")] {
+        mode(&aliases, folder);
+        assert_eq!(machine.node_version(), expected, "nvm's alias folder has mode {folder:o}");
+    }
+}
+
+#[test]
 fn a_version_without_a_claude_gives_way_to_the_next() {
     let machine = Machine::new();
     machine.nvm(&["v22.24.0"]);
@@ -213,6 +237,17 @@ fn a_folder_on_path_is_searched_once() {
 }
 
 #[test]
+fn a_prefix_that_is_one_of_nvms_versions_is_searched_once() {
+    let machine = Machine::new();
+    let version = machine.at("home/.nvm/versions/node/v26.15.0");
+    fs::create_dir_all(&version).unwrap();
+    let env = LocateEnv { npm_prefix: Some(version.clone()), ..machine.env() };
+
+    let searched = vec![machine.at("path"), machine.at("home/.local/bin"), version.join("bin")];
+    assert_eq!(locate_claude(&env), Err(LocateError::NotFound { searched, windows: false }));
+}
+
+#[test]
 fn a_variable_that_names_no_absolute_folder_is_not_searched() {
     let machine = Machine::new();
     let relative = |name: &str| Some(PathBuf::from(name));
@@ -226,6 +261,15 @@ fn a_variable_that_names_no_absolute_folder_is_not_searched() {
     let env = LocateEnv { nvm_dir: relative("nvm"), ..machine.env() };
     let nvm = machine.at("home/.nvm");
     assert!(locate_claude(&env).unwrap().exe.starts_with(nvm), "~/.nvm, as with no NVM_DIR");
+
+    // The same home folder, named from the folder the test runs in.
+    let up: PathBuf = std::env::current_dir().unwrap().iter().skip(1).map(|_| "..").collect();
+    let home = up.join(machine.at("home").strip_prefix("/").unwrap());
+    assert!(home.join(".nvm").is_dir(), "{} leads to the home folder", home.display());
+    let env = LocateEnv { home: Some(home.clone()), ..machine.env() };
+    let searched = vec![machine.at("path"), home.join(".local/bin")];
+    let missing = Err(LocateError::NotFound { searched, windows: false });
+    assert_eq!(locate_claude(&env), missing, "nor is ~/.nvm in a home folder that is not absolute");
 }
 
 #[test]
@@ -265,7 +309,9 @@ fn a_claude_another_user_could_change_is_passed_over_off_path_alone() {
     let (shim, exe) = machine.npm_global("npm-global");
     let env = LocateEnv { npm_prefix: Some(machine.at("npm-global")), ..machine.env() };
 
-    for open in [exe.clone(), exe.parent().unwrap().to_path_buf(), machine.at("npm-global/lib")] {
+    // The last is the folder of npm's link, which whoever writes there can lead elsewhere.
+    let folder = exe.parent().unwrap().to_path_buf();
+    for open in [exe.clone(), folder, machine.at("npm-global/lib"), machine.at("npm-global/bin")] {
         mode(&open, 0o757);
         let found = locate_claude(&env);
         let refused = passed_over(shim.clone(), RefusalReason::OthersCanChange);
@@ -279,9 +325,33 @@ fn a_claude_another_user_could_change_is_passed_over_off_path_alone() {
 }
 
 #[test]
+fn every_folder_with_a_link_on_the_way_is_held_to_the_same_check() {
+    let machine = Machine::new();
+    // The version's folder in nvm's is a link to a link to the one that holds npm's files.
+    let (_, exe) = machine.npm_global("store/node");
+    for folder in ["links", "nvm/versions/node"] {
+        fs::create_dir_all(machine.at(folder)).unwrap();
+        mode(&machine.at(folder), 0o755);
+    }
+    symlink(machine.at("links/node"), machine.at("nvm/versions/node/v26.15.0")).unwrap();
+    symlink(machine.at("store/node"), machine.at("links/node")).unwrap();
+    let env = LocateEnv { nvm_dir: Some(machine.at("nvm")), ..machine.env() };
+    let link = machine.at("nvm/versions/node/v26.15.0/bin/claude");
+
+    for open in ["nvm/versions/node", "links", "store/node/bin", "store"] {
+        assert_eq!(locate_claude(&env).unwrap().exe, exe, "with {open} the user's alone");
+        mode(&machine.at(open), 0o757);
+        let refused = passed_over(link.clone(), RefusalReason::OthersCanChange);
+        assert_eq!(locate_claude(&env), refused, "{open} is open to all");
+        mode(&machine.at(open), 0o755);
+    }
+}
+
+#[test]
 fn only_the_user_and_root_may_be_able_to_change_what_is_found_off_path() {
     const FOLDER: u32 = 0o040_000;
     const FILE: u32 = 0o100_000;
+    const LINK: u32 = 0o120_000;
     let user = Some(1000);
     for (owner, group, mode, fits, why) in [
         (1000, 1000, FILE | 0o755, true, "the user's"),
@@ -292,6 +362,8 @@ fn only_the_user_and_root_may_be_able_to_change_what_is_found_off_path() {
         (1000, 1000, FILE | 0o757, false, "everyone may write"),
         (0, 0, FOLDER | 0o1777, true, "sticky, as /tmp"),
         (0, 0, FILE | 0o1777, false, "sticky means nothing on a file"),
+        (1000, 1000, LINK | 0o777, true, "the user's link, whose mode says nothing"),
+        (1001, 1001, LINK | 0o777, false, "another user's link"),
         (1001, 1001, FILE | 0o755, false, "another user's"),
         (1001, 1001, FOLDER | 0o1755, false, "another user's, sticky"),
     ] {

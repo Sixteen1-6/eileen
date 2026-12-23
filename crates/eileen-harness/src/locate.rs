@@ -123,7 +123,8 @@ pub enum RefusalReason {
     ShimWithoutBinary,
     /// An executable that is neither npm's package binary nor the native installer's.
     UnknownInstall,
-    /// Found off `PATH`, through npm's prefix or nvm, where another user could change it.
+    /// Found off `PATH`, through npm's prefix or nvm, where another user could change it or a
+    /// folder that leads to it.
     OthersCanChange,
 }
 
@@ -134,7 +135,7 @@ impl fmt::Display for RefusalReason {
             Self::UnderClaudeFolder => "under a .claude folder, which Eileen never opens",
             Self::ShimWithoutBinary => "a shim with no claude executable behind it",
             Self::UnknownInstall => "not an npm or native-installer copy",
-            Self::OthersCanChange => "another user could change it, or a folder above it",
+            Self::OthersCanChange => "another user could change it, or a folder that leads to it",
         })
     }
 }
@@ -174,10 +175,12 @@ pub enum LocateError {
         windows: bool,
     },
     /// Every `claude` found was passed over.
-    #[error("no usable claude CLI was found ({} passed over)", .refused.len())]
+    #[error("no usable claude CLI was found ({} passed over){}", .refused.len(), native_route(*.windows))]
     NoUsableCli {
         /// What was found, and why each was passed over.
         refused: Vec<Refusal>,
+        /// As in [`Self::NotFound`].
+        windows: bool,
     },
 }
 
@@ -227,7 +230,7 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
     if refused.is_empty() {
         Err(LocateError::NotFound { searched, windows: env.windows })
     } else {
-        Err(LocateError::NoUsableCli { refused })
+        Err(LocateError::NoUsableCli { refused, windows: env.windows })
     }
 }
 

@@ -295,9 +295,13 @@ fn a_missing_cli_names_npm_on_windows_and_the_native_installer_elsewhere() {
             "Install Claude Code with its native installer, whose ~/.local/bin Eileen searches",
         ),
     ] {
-        let missing = LocateError::NotFound { searched: Vec::new(), windows };
-        let text = LocateReport(&missing).to_string();
-        assert!(text.contains(route), "windows {windows}: {text}");
+        for error in [
+            LocateError::NotFound { searched: Vec::new(), windows },
+            LocateError::NoUsableCli { refused: Vec::new(), windows },
+        ] {
+            let text = LocateReport(&error).to_string();
+            assert!(text.contains(route), "windows {windows}: {text}");
+        }
     }
 }
 

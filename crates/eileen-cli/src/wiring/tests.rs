@@ -20,6 +20,7 @@ use eileen_shell_linux::zone::{ZoneError, ZoneOffsets};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::{Redactor, names, test_support};
+use rustix::fs::{CWD, Mode, mkfifoat};
 
 use super::{harness, local_time_of, local_time_under, platform, server_parts};
 
@@ -117,7 +118,8 @@ fn the_servers_probe_reads_a_final_path_on_linux() {
 }
 
 /// A run started at sign-in, whose `PATH` lacks npm's folder, starts the `claude` npm linked
-/// there: by the prefix the environment names, by `NVM_DIR`, and by the home folder's nvm.
+/// there: by the prefix the environment names, by `NVM_DIR`, and by the home folder's nvm. nvm's
+/// default alias is a FIFO here, which a start that opened it would wait on for ever.
 #[test]
 fn a_run_finds_an_npm_claude_off_its_path() {
     const PACKAGE: &str = "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
@@ -135,6 +137,10 @@ fn a_run_finds_an_npm_claude_off_its_path() {
         for path in exe.ancestors().take_while(|path| path.starts_with(&home)) {
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+    for nvm in [home.join("nvm"), home.join(".nvm")] {
+        fs::create_dir_all(nvm.join("alias")).unwrap();
+        mkfifoat(CWD, nvm.join("alias/default"), Mode::RUSR | Mode::WUSR).unwrap();
     }
     let [by_prefix, by_nvm_dir, by_home] = &prefixes;
     for (variable, prefix) in [

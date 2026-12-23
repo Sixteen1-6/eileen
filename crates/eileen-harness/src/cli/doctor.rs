@@ -623,20 +623,19 @@ impl fmt::Display for LocateReport<'_> {
                     writeln!(f, "    {}", dir.display())?;
                 }
             }
-            LocateError::NoUsableCli { refused } => {
+            LocateError::NoUsableCli { refused, .. } => {
                 writeln!(f, "  none usable. Passed over:")?;
                 for refusal in refused {
                     writeln!(f, "    {} ({})", refusal.path.display(), refusal.reason)?;
                 }
             }
         }
-        let route = match self.0 {
-            LocateError::NotFound { windows: false, .. } => {
-                "its native installer, whose ~/.local/bin Eileen searches even off PATH"
-            }
-            LocateError::NotFound { .. } | LocateError::NoUsableCli { .. } => {
-                "npm or its native installer"
-            }
+        let (LocateError::NotFound { windows, .. } | LocateError::NoUsableCli { windows, .. }) =
+            self.0;
+        let route = if *windows {
+            "npm or its native installer"
+        } else {
+            "its native installer, whose ~/.local/bin Eileen searches even off PATH"
         };
         writeln!(
             f,
