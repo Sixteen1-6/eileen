@@ -1,10 +1,12 @@
 //! The shortcuts holder behind `register_hotkey` and `watch_input`: one task on the bridge's
 //! thread that keeps Eileen's shortcuts in a `GlobalShortcuts` portal session ([`super`]'s doc,
 //! "Hotkeys and the dictation key"). `events` has what the settings name them by, and the shell's
-//! events, the tray's choices among them; `retries` how often a session is opened again.
+//! events, the tray's choices among them; `retries` how often a session is opened again; `times`
+//! which presses the portal's times vouch for.
 
 mod events;
 mod retries;
+mod times;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -43,6 +45,7 @@ pub const PRESS_GAP: Duration = Duration::from_millis(600);
 
 use events::hotkeys;
 use retries::Retries;
+use times::Times;
 
 pub(super) use events::EventSink;
 pub use events::{BoundHotkey, LinuxShellEvent, ShortcutId, ShortcutNames};
@@ -573,6 +576,8 @@ struct Wanted {
     /// The hotkeys that went down in this session and have not come up, each with the time of
     /// its latest `Activated`.
     hotkeys_down: BTreeMap<u32, MonoTime>,
+    /// What the hotkeys' `Activated` in this session have said of when their presses were made.
+    times: Times,
     /// The set the desktop bound last, which a refused change of it binds again.
     accepted: Vec<Shortcut>,
     /// What the desktop has bound in this session, each with its trigger, as the sink last
@@ -613,8 +618,8 @@ impl Wanted {
         report: &impl Fn(LinuxShellEvent),
     ) -> Result<(), DbusError> {
         let (id, down) = match event.ok_or_else(|| ended(SESSION, "its signals ended"))? {
-            ShortcutEvent::Activated(id) => (id, true),
-            ShortcutEvent::Deactivated(id) => (id, false),
+            ShortcutEvent::Activated(id, time) => (id, Some(time)),
+            ShortcutEvent::Deactivated(id) => (id, None),
             ShortcutEvent::Changed(list) => {
                 self.changed(hotkeys(list), report);
                 return Ok(());
@@ -623,29 +628,38 @@ impl Wanted {
         };
         match ShortcutId::of(&id) {
             Some(ShortcutId::Hotkey(number)) => self.hotkey(number, down, at, report),
-            Some(ShortcutId::Dictation) if self.dictation_down != down => {
-                self.dictation_down = down;
-                self.send(if down { KeyEdge::Down } else { KeyEdge::Up });
+            Some(ShortcutId::Dictation) if self.dictation_down != down.is_some() => {
+                self.dictation_down = down.is_some();
+                self.send(if self.dictation_down { KeyEdge::Down } else { KeyEdge::Up });
             }
             Some(ShortcutId::Dictation) | None => {}
         }
         Ok(())
     }
 
-    /// Takes hotkey `number`'s edge at `at`, reporting a press. An `Activated` is one when the
+    /// Takes hotkey `number`'s edge at `at`, reporting a press; `down` is the time its `Activated`
+    /// gives, `None` for its `Deactivated`. An `Activated` is a press when the
     /// hotkey was up, or when no `Activated` came for it in the last [`PRESS_GAP`]: GNOME sends
     /// no `Deactivated` for a key let go after one of its chord's modifiers, which would
     /// otherwise leave the hotkey down, and every later press of it unheard, for the session's
     /// life. A held key's repeats keep the latest `Activated` fresh, so they are no press.
-    fn hotkey(&mut self, number: u32, down: bool, at: MonoTime, report: &impl Fn(LinuxShellEvent)) {
-        if !down {
+    fn hotkey(
+        &mut self,
+        number: u32,
+        down: Option<u64>,
+        at: MonoTime,
+        report: &impl Fn(LinuxShellEvent),
+    ) {
+        let Some(time) = down else {
             self.hotkeys_down.remove(&number);
             return;
-        }
+        };
         let since = |before: MonoTime| Duration::from_nanos(at.0.saturating_sub(before.0));
         let before = self.hotkeys_down.insert(number, at);
+        // A repeat's time counts too: the next press is told from it.
+        let made = self.times.activated(time, at, before.is_none());
         if before.is_none_or(|before| since(before) >= PRESS_GAP) {
-            report(LinuxShellEvent::Hotkey(number));
+            report(LinuxShellEvent::Hotkey { id: number, made });
         }
     }
 
@@ -669,6 +683,7 @@ impl Wanted {
             self.send(KeyEdge::Up);
         }
         self.hotkeys_down.clear();
+        self.times = Times::default();
         self.bound = None;
     }
 

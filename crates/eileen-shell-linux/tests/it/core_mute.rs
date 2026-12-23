@@ -7,9 +7,10 @@
 //! desktop. A press of the mute hotkey, or a choice of the tray's mute item, reaches the core as
 //! one mute; the core sends audio its earcon and capture off, and the tray shows the mute from the
 //! core's HUD snapshot, waited for through the item's change signals, so the driver's hold on
-//! snapshots (`HUD_EVERY`) costs no timer here; a second press or choice reaches the core too and
-//! asks audio for nothing more, which the test counts once the core has stepped a mark sent after
-//! it and the run has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
+//! snapshots (`HUD_EVERY`) costs no timer here; a second press then reaches the core as one toggle,
+//! which turns capture on again, while a second choice reaches it as a mute too and asks audio for
+//! nothing more, which the test counts once the core has stepped a mark sent after it and the run
+//! has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
 //! the bus. The driver runs on a thread of the test's own, in real time, since the shell's thread
 //! and the bridge's wait in real time, while the test's thread plays the desktop.
 
@@ -20,7 +21,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Earcon, Effect, EffectFamily, Input};
+use eileen_contracts::core_io::{
+    ActivityEvent, AudioCmd, Earcon, Effect, EffectFamily, Input, UserInput,
+};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
 use eileen_contracts::record::InputRecord;
@@ -39,7 +42,7 @@ use crate::keep_awake::left;
 use crate::shell_component::{MUTED, following, muted, shown};
 use crate::shell_host::Fakes;
 use crate::shell_shortcuts::bind_of;
-use crate::shortcuts::{FakeShortcuts, Modes, press};
+use crate::shortcuts::{FakeShortcuts, Modes, press_at};
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
 /// The mute hotkey's id as the portal knows it.
@@ -49,6 +52,11 @@ const HOTKEY: &str = "hotkey-1";
 /// capture off.
 fn muting() -> [AudioCmd; 2] {
     [AudioCmd::Earcon(Earcon::Muted), AudioCmd::SetCapture(false)]
+}
+
+/// What an unmute asks of audio: capture on again, then its earcon.
+fn unmuting() -> [AudioCmd; 2] {
+    [AudioCmd::SetCapture(true), AudioCmd::Earcon(Earcon::Unmuted)]
 }
 
 /// The input the marks component hands the core: activity, which the core takes and acts on
@@ -256,6 +264,9 @@ fn muted_tray() -> (String, String) {
     (TraySettings::default().muted_icon, MUTED.to_owned())
 }
 
+/// Two presses mute the core and unmute it, each shown on the tray, and a third mutes it again.
+/// Each press's time is an hour after the last's, by the portal's clock, so that a loaded machine
+/// makes none late.
 #[test]
 fn the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it() {
     let mut rig = Rig::new();
@@ -269,19 +280,29 @@ fn the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it() {
     let mut core = Driven::start(&rig.bus);
     let bind = bind_of(&mut reports, 1);
     let mut tray = Tray::registered(&rig, &mut registrations);
-    let send = |member: &str| {
-        fakes.runtime.block_on(press(&portal, &bind.caller, member, &bind.session, HOTKEY));
+    let presses = |hour: u64| {
+        for member in ["Activated", "Deactivated"] {
+            let (caller, session) = (&bind.caller, &bind.session);
+            let press = press_at(&portal, caller, member, session, HOTKEY, hour * 3_600_000);
+            fakes.runtime.block_on(press);
+        }
     };
-    send("Activated");
+    presses(1);
     assert_eq!(core.settle(1), [muted()], "the press reached the core as one mute");
     assert_eq!(core.heard(2), muting(), "the core muted audio: the earcon, then capture off");
     assert_eq!(tray.redrawn(&rig), muted_tray(), "the tray shows the core's mute");
-    send("Deactivated");
-    send("Activated");
-    assert_eq!(core.settle(1), [muted()], "the next press reached the core as one mute too");
+    presses(2);
+    let toggle = Input::User(UserInput::ToggleMute);
+    assert_eq!(core.settle(1), [toggle], "the next press reached the core as one toggle");
+    assert_eq!(core.heard(2), unmuting(), "the core unmuted audio: capture on, then the earcon");
+    let on = (TraySettings::default().icon, String::new());
+    assert_eq!(tray.redrawn(&rig), on, "the tray shows the microphone on");
+    presses(3);
+    assert_eq!(core.settle(1), [muted()], "the third, with the microphone on, is a mute");
+    assert_eq!(core.heard(2), muting(), "which mutes audio as the first did");
     let (outcome, _ending, more) = core.end();
     assert_eq!(outcome, Ok(()), "the run ends well");
-    assert_eq!(more, [], "the core was muted already, so audio heard nothing more");
+    assert_eq!(more, [], "and audio heard nothing more");
 }
 
 #[test]

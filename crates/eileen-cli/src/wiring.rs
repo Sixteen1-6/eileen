@@ -183,9 +183,9 @@ fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     vec![eileen_shell_win::component(&eileen_shell_win::ShellConfig)]
 }
 
-/// The shell on the platform's bridge: toasts, the tray's mute item and the mute hotkey, each of
-/// which only mutes, and the core's mute on the tray. Its module doc says what it leaves out
-/// (unmute, approve, deny) and why.
+/// The shell on the platform's bridge: toasts, the tray's mute item, which only mutes, the mute
+/// hotkey, which unmutes too, and the core's mute on the tray. Its module doc says what it leaves
+/// out (approve, deny, an unmute from the tray) and why.
 #[cfg(target_os = "linux")]
 fn platform_components(platform: &Platform) -> Vec<Box<dyn Component>> {
     let config = eileen_shell_linux::ShellConfig {

@@ -9,12 +9,13 @@
 //! `linux_session::conversation` without a logind session. `tests/common/conversation.rs` says
 //! what it runs and checks. Two more cases play the desktop the lane's session lacks, with the
 //! tray watcher of `tray` and the `GlobalShortcuts` portal of `shortcuts`, and mute the run: with
-//! the mute hotkey once it has given its answers, and with the tray's mute item as soon as it
-//! registers. Each waits for the tray to show the core's mute, which reaches it only from the core's
-//! snapshot, then stops the run with the same checks of what it leaves. nextest runs the cases of
-//! a module named `e2e` one at a time with a longer slow-timeout (`.config/nextest.toml`), since
-//! the recording alone lasts 11 s, so only the first two cases wait for the answers. `core_mute`
-//! mutes the same two ways with the core in the test's own process.
+//! the mute hotkey once it has given its answers, whose second press unmutes it, and with the
+//! tray's mute item as soon as it registers. Each waits for the tray to show the core's mute, or
+//! the microphone on again, which reach it only from the core's snapshot, then stops the run with
+//! the same checks of what it leaves. nextest runs the cases of a module named `e2e` one at a time
+//! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so
+//! only the first two cases wait for the answers. `core_mute` does the same with the core in the
+//! test's own process.
 
 use std::fs;
 
@@ -66,7 +67,7 @@ mod e2e {
 
     use super::conversation::{Folder, HANG, Process, Run, Sockets, programs};
     use crate::shell_component::{MUTED, shown};
-    use crate::shortcuts::{Bind, FakeShortcuts, Modes, Report, listed, press, serve_portal};
+    use crate::shortcuts::{Bind, FakeShortcuts, Modes, Report, listed, press_at, serve_portal};
     use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
     #[tokio::test]
@@ -116,9 +117,19 @@ mod e2e {
         let (speech, brains) =
             rig.runtime.block_on(async { (run.speech().await, run.brains().await) });
         sockets.found(true, &speech);
-        let press = press(&portal, &bind.caller, "Activated", &bind.session, mute[0].0);
-        rig.runtime.block_on(press);
+        // The second press's time is an hour after the first's, by the portal's clock, so that a
+        // loaded machine does not make it late, which would leave the run muted.
+        let presses = |time: u64| {
+            for member in ["Activated", "Deactivated"] {
+                let (caller, session) = (&bind.caller, &bind.session);
+                let press = press_at(&portal, caller, member, session, mute[0].0, time);
+                rig.runtime.block_on(press);
+            }
+        };
+        presses(1_000);
         tray.shows_the_mute(&rig);
+        presses(3_601_000);
+        tray.shows_the_microphone_on(&rig);
         rig.runtime.block_on(stops_leaving_nothing(run, &sockets, speech, brains));
         folder.spoke();
     }
@@ -222,13 +233,24 @@ mod e2e {
             Self { item, icons, tooltips }
         }
 
-        /// Waits until the item has a new icon and a new tooltip, and expects the core's mute.
+        /// Waits until the item is drawn again, and expects the core's mute.
         fn shows_the_mute(&mut self, rig: &Rig) {
+            let muted = (TraySettings::default().muted_icon, MUTED.to_owned());
+            assert_eq!(self.redrawn(rig), muted, "the tray shows the core's mute");
+        }
+
+        /// Waits until the item is drawn again, and expects the microphone on.
+        fn shows_the_microphone_on(&mut self, rig: &Rig) {
+            let on = (TraySettings::default().icon, String::new());
+            assert_eq!(self.redrawn(rig), on, "the tray shows the core's microphone on");
+        }
+
+        /// Waits until the item has a new icon and a new tooltip, and answers what it shows.
+        fn redrawn(&mut self, rig: &Rig) -> (String, String) {
             let redrawn = async { (self.icons.next().await, self.tooltips.next().await) };
             let (icon, tooltip) = within(rig, "new icon and tooltip on the tray", redrawn);
             assert!(icon.is_some() && tooltip.is_some(), "the test's connection to the bus ended");
-            let muted = (TraySettings::default().muted_icon, MUTED.to_owned());
-            assert_eq!(shown(rig, &self.item), muted, "the tray shows the core's mute");
+            shown(rig, &self.item)
         }
     }
 }
