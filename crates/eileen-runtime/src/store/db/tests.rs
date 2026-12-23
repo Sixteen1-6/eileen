@@ -363,15 +363,14 @@ fn a_newer_eileens_file_opens_when_it_says_this_one_may_use_it() {
     .unwrap();
     conn.pragma_update(None, "user_version", 99).unwrap();
     drop(conn);
-    {
-        let mut db = open(&path);
-        db.apply(&Record::JobUpsert(Box::new(job(1, JobStatus::Running)))).unwrap();
-        db.apply(&Record::EventAppend(heard(1, "hello", None))).unwrap();
-        let loaded = db.loaded().unwrap();
-        let mine = vec![job(1, JobStatus::Running)];
-        let expected = Loaded { jobs: mine, settings_version: 0, newer: 1, unreadable: 0 };
-        assert_eq!(loaded, expected, "its own job loads, the newer one is counted");
-    }
+    let mut db = open(&path);
+    db.apply(&Record::JobUpsert(Box::new(job(1, JobStatus::Running)))).unwrap();
+    db.apply(&Record::EventAppend(heard(1, "hello", None))).unwrap();
+    let loaded = db.loaded().unwrap();
+    let mine = vec![job(1, JobStatus::Running)];
+    let expected = Loaded { jobs: mine, settings_version: 0, newer: 1, unreadable: 0 };
+    assert_eq!(loaded, expected, "its own job loads, the newer one is counted");
+    drop(db);
     assert_eq!(versions(&path), (99, known), "the file stays the newer Eileen's");
     let conn = Connection::open(&path).unwrap();
     let row: (String, i64, String) = conn
