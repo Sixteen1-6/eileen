@@ -864,8 +864,10 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-linux",
  "eileen-audio-win",
  "eileen-contracts",
+ "eileen-platform",
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
@@ -883,6 +885,8 @@ dependencies = [
 name = "eileen-audio-linux"
 version = "0.0.0"
 dependencies = [
+ "eileen-audioserver-linux",
+ "eileen-contracts",
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
@@ -900,6 +904,18 @@ version = "0.0.0"
 dependencies = [
  "eileen-platform",
  "windows",
+]
+
+[[package]]
+name = "eileen-audioserver-linux"
+version = "0.0.0"
+dependencies = [
+ "eileen-platform",
+ "eileen-stdx",
+ "proptest",
+ "rustix",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -928,6 +944,7 @@ dependencies = [
  "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-linux",
  "eileen-shell-mac",
  "eileen-shell-win",
  "eileen-skills",
@@ -1202,6 +1219,7 @@ dependencies = [
  "getrandom 0.4.3",
  "insta",
  "rusqlite",
+ "rustix",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1366,6 +1384,7 @@ dependencies = [
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
+ "libc",
  "process-wrap",
  "proptest",
  "rustix",
@@ -2082,6 +2101,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 
 [[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
+
+[[package]]
 name = "libsqlite3-sys"
 version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2591,6 +2620,7 @@ version = "2.0.0-rc.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4336a1e2b38848325241c72889086886004e589b7c74f335e60a8e8db5138a0b"
 dependencies = [
+ "libloading",
  "ndarray",
  "ort-sys",
  "smallvec",

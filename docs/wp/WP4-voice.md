@@ -577,7 +577,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
   every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
   user's yes is missing, as it is when the question or the answer would not be on a terminal. The
-  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, and on Linux, since
+  `wp10/speech-setup-data-dir`, `eileen run`'s own: `$XDG_DATA_HOME/eileen`, else
+  `~/.local/share/eileen`.
   `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
   `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
   Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
@@ -589,8 +591,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
   have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
   by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
-  this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
-  of its own accord, while `eileen run` falls back to one.
+  this command, which has to hand it `EILEEN_DATA_DIR` on macOS: there setup has no folder of its
+  own accord, while `eileen run` falls back to one.
 
 - `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
   frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,

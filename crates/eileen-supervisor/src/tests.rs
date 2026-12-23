@@ -164,7 +164,9 @@ fn helper_entry() {
             write_pids(&dir, &guard.pid.to_string());
         }
         #[cfg(target_os = "linux")]
-        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice") => {
+        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
+        | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
+        | "tree-forks-below") => {
             linux::helper_entry(name, &dir);
         }
         // Blocks until released, then exits with 259, which is STILL_ACTIVE.
@@ -190,10 +192,18 @@ fn helper_entry() {
             ipc::linux::helper_entry(name, &dir);
         }
         // The Linux caller checks' helpers: processes that leave their session or group, or are
-        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        // not dumpable, a job's child with such grandchildren or an orphan, and a loopback client.
         #[cfg(target_os = "linux")]
-        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
-        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
+        name @ ("peer-undumpable"
+        | "peer-own-session"
+        | "peer-own-group"
+        | "peer-parent"
+        | "peer-parent-exits"
+        | "peer-orphans"
+        | "peer-parent-undumpable"
+        | "tcp-client-linux") => {
+            callers::linux::helper_entry(name, &dir);
+        }
         other => panic!("unknown helper {other}"),
     }
 }
