@@ -728,6 +728,85 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
     voice's thread; the pool's width holds for the life of the process.
 
+- `wp4/s1-speech-nemotron` (2026-12-23): Nemotron speech streaming EN 0.6B at 560 ms, int8, as
+  the recognizer's `Decoder` (`nemotron`), joining `nemo_mel`, `transducer` and the three graphs
+  on `ort` (`nemotron::session`), crate-private until the recognizer's thread and the join part
+  load it.
+  - **Files.** The four files of section 4.2 are pinned in `nemotron` as `models.toml` entries
+    (under `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from
+    the file, `dc0b4584...88ff`; they move into `models.toml` as they are, by the amendment that
+    lets setup fetch them. The encoder is hashed as a stream and opened by path
+    (`onnx::open_file`); the decoder and the joiner, a few megabytes, are handed over as the bytes
+    that were hashed.
+  - **Checked at load.** Every input and output of the three graphs, by name, order, element type
+    and each size (one the graph leaves open, or the same), against what the code gives and reads,
+    sized from the encoder's metadata and the token list. A graph that differs is refused with its
+    path and the first difference, for example `.../joiner.int8.onnx is not the graph the
+    recognizer runs: its output is `outputs` of F32 [-1, -1, -1, 1025], not `outputs` of F32
+    [1, 1, 1, 1024]`. The search then checks every run's sizes and scores. A run that fails
+    names its graph's file (`encoder.int8.onnx: ...`), so a graph that loads and then fails its
+    warm-up is named too, and a token list that does not read gives its path.
+  - **Streaming and settling.** Windows go in as they come; the encoder runs every 56 mel frames
+    with its caches and attention length carried in the turn's state, which is plain values, so a
+    settle runs on a copy. A flush pads the log-mel with 201 samples (the last frame centred on the
+    last sample, as NeMo counts a clip's frames), then two runs of silence, then the search's own
+    end. Those two runs are measured: the model wrote a lone "Pause" in the fourth run after its
+    sound, and without them 10 of the 12 short commands were heard, with them all 12. A settle
+    therefore costs four encoder runs, five when the padding's frames start a window of their
+    own: the run that holds the last sound and the three of silence alone that the late words
+    need (`a_settle_runs_the_encoder_four_or_five_times` counts them). The search's own end runs
+    both of its runs, since the late runs leave its frames where they were, so stopping it at
+    its first quiet run would save nothing that the late words do not need. A turn of digital
+    silence, every sample 0, settles without a run.
+  - **Measured** on an Apple silicon Mac in the debug test build (ONNX Runtime itself is a release
+    build), one test at a time with the exclusive slot, while other worktrees built: on BUILD.md's
+    corpus (the ten Kokoro commands of the research, 85 words) the word error rate is 2.35
+    percent, the same 2 edits as sherpa-onnx 1.13.8 gave ("DaVinci" heard as "Da Vinci"); at -60
+    dBFS of RMS 3.53 percent (a lone "Stop." lost) and at -70 dBFS 40 percent. sherpa-onnx's
+    transducer gave 8.92 and 54.04 percent on LibriSpeech before its quiet-speech fix (#4283) and
+    5.39 and 25.26 after it, on another corpus and its 80 ms models: the test holds -60 dBFS to
+    the fixed 5.39 and -70 dBFS only to the broken 54.04, and that gap at -70 dBFS is open.
+    12 of 12 one and two word commands spoken by Phonon (synthetic too, written to WAV files only,
+    never played). With the encoder unpacked, as shipped, one 560 ms chunk takes 56 to 75 ms,
+    0.09 to 0.13 s of compute per second of sound; a settle 210 to 290 ms at p50. Resident memory
+    after load and warm-up: 0.99 to 1.01 GB.
+  - **Bars the owner's tests hold.** A chunk under its own 560 ms; a settle at p50 under 304 ms,
+    section 2.8's final words about 0.4 s after speech ends less the 96 ms after which the settle
+    starts; memory after load under 814 MB on Windows (section 2.8's 740 MB and a tenth, inside
+    the 1.25 GB of the whole process), read as the working set through PowerShell, and elsewhere
+    under 1.1 GB, a tenth over the Mac's reading and a guard against a change, not a budget.
+  - **Memory.** ONNX Runtime packs a second copy of the encoder's weights for its matrix kernels;
+    that made 1.95 GB. `onnx::open_file` now turns that off (`session.disable_prepacking`), for
+    chunks about a third slower (57 ms against 41 ms with it packed, on a quiet Mac). Through
+    sherpa-onnx on the owner's Windows PC the research read about 740 MB, so the 0.99 to 1.01 GB
+    here has to be measured there too, which the memory test does against 814 MB: with Phonon and
+    the other engines the process is close to the 1.25 GB BUILD.md gives the speech process.
+  - **Prior art.** sherpa-onnx at bf08db5e: `online-transducer-nemo-model.cc` and
+    `online-transducer-greedy-search-nemo-decoder.cc` (Apache-2.0), whose export made the graphs;
+    NeMo at 8e1deee6: `modules/conformer_encoder.py`, its cache-aware step and
+    `streaming_post_process` (Apache-2.0); sherpa-onnx's pull request #4283. Ideas only, no code
+    copied. Taken: the inputs and their order, caches starting at zero with an attention length of
+    0 that the graph grows and clamps, the LSTM's two states carried by position, the joiner over
+    one encoder frame at a time. Done better: sherpa-onnx reads only names and metadata, so a graph
+    of other sizes fails at its first run and its error ends the process; here sizes and types are
+    refused at load, with the file named. Its stream moves tensors and cannot be copied, so it
+    settles by padding the live stream once by 0.3 to 1 s; here a copy is settled, by padding
+    measured on this model. Tried and dropped: starting each turn from caches that runs of silence
+    had warmed, which helped one quiet "Stop." and lost more words at -70 dBFS.
+  - **Evidence.** `nemotron::tests` (a scripted network that writes a word for each loud encoder
+    frame, optionally runs late: window by window equals the whole clip, a settle on a copy,
+    the last sound and the last 100 samples, a word three runs late, a flush with nothing heard,
+    the encoder runs of a settle, a turn of digital silence, a flush told to stop, a failing network, the cost of one chunk, the pins, and the ports of the
+    exported graphs against changed ones) and `nemotron::tests::owner_pc` (the real model, with
+    `EILEEN_NEMOTRON_MODELS` naming a models folder that holds the four files, the corpus folder in
+    `EILEEN_NEMOTRON_CORPUS` and Phonon's in `EILEEN_PHONON_MODELS`).
+  - **Still to come.** The recognizer's thread and the join part load it on the data folder and
+    report `measured_cost`; the `models.toml` rows; the same measures on the owner's Windows PC,
+    where the encoder's cost decides how many live streams it carries; the owner's consented
+    recordings. Quiet speech is the weak point: 40 percent at -70 dBFS against the fixed
+    sherpa-onnx's 25.26, and a lone "Stop." lost at -60; an input gain before the recognizer
+    (the model normalises nothing) is worth measuring.
+
 - `wp4/s1-speech-native` (one ONNX Runtime on Windows, macOS and Linux x64, and no sherpa-onnx):
   decisions D98 and D100 in the build. It merges `main` after #820 and #771, which gave Linux x64
   its loader and its `fetch-native` arm, and makes the two one for all three systems.

@@ -24,7 +24,8 @@
 //! **The end.** [`Transducer::flush`] decodes a turn to its end over silence. At a pause that is
 //! done on a copy, so the turn can go on as if nothing had happened. A word can come out some
 //! frames after its sound, so a flush ends when a run of silence alone gave nothing, after two
-//! runs at most. How late the real model's words come is not measured yet.
+//! runs at most. The real model writes some words later still: `nemotron` measured how late,
+//! and its flush decodes the runs of silence they need before this one.
 //!
 //! **Trust.** A model file is checked before a turn runs on it: [`Shape::read`] and
 //! [`Tokens::read`] refuse what does not fit, and [`Transducer::new`] runs all three networks
