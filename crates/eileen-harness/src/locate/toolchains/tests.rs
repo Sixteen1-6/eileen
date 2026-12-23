@@ -126,6 +126,9 @@ fn only_a_folder_that_exists_and_fits_in_path_is_given() {
 
     let relative = HostEnv { vars: vec![("HOME".into(), ".".into())], ..HostEnv::default() };
     assert!(toolchain_dirs(&relative, None).is_empty(), "a home folder that is not absolute");
+    let shim = PathBuf::from("src/claude");
+    let linked = install(InstallKind::NpmShim { shim }, machine.at("claude.exe"));
+    assert!(toolchain_dirs(&relative, Some(&linked)).is_empty(), "nor npm's, by a PATH's `src`");
 }
 
 #[test]
