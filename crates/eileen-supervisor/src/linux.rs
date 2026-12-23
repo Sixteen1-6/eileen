@@ -11,6 +11,11 @@
 //! nothing here signals anything: tokio's `id()` is `None` from then on, and `start_kill` does
 //! nothing.
 //!
+//! The group misses a descendant that left it, so `start_kill`, which a [`Child`](crate::Child)'s
+//! drop calls too, first ends everything below the leader through pidfds ([`tree`]). `wait` and
+//! `try_wait` cannot: they act once the leader has exited, and by then the kernel has given its
+//! children to another process, so nothing says any more that they were its own.
+//!
 //! A child spawned with a registry enters it with its session ([`enter`]): its own pid, and a
 //! second pidfd of it, through which a caller check tells an unreaped leader from a reaped one.
 
@@ -30,6 +35,8 @@ use rustix::process::{
 use tokio::io::unix::AsyncFd;
 
 use crate::ipc::{JobEntry, Leader};
+
+pub(crate) mod tree;
 
 /// Spawns `wrap` on the fork thread, inside the caller's tokio runtime, and wraps the child so
 /// its whole group dies with it.
@@ -153,10 +160,14 @@ impl ChildWrapper for GroupChild {
         self.inner
     }
 
-    /// Kills the whole group while the leader is unreaped; once it is reaped, the group was
-    /// killed before the reap and there is nothing left to signal.
+    /// Kills what runs below the leader in any session ([`tree::kill`]), then the whole group,
+    /// while the leader is unreaped; once it is reaped, the group was killed before the reap and
+    /// there is nothing left to signal. The walk holds the calling thread, about a millisecond
+    /// for a few processes and [`tree::WITHIN`] when one of them does not stop.
     fn start_kill(&mut self) -> io::Result<()> {
-        self.inner.id().map_or(Ok(()), kill_group)
+        let Some(id) = self.inner.id() else { return Ok(()) };
+        let _whole = tree::kill(id, self.exit.get_ref().as_fd(), tree::WITHIN);
+        kill_group(id)
     }
 
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

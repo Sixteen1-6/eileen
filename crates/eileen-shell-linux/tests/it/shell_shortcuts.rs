@@ -21,7 +21,7 @@ use zbus::fdo::RequestNameFlags;
 use crate::keep_awake::left;
 use crate::shell_host::{DESKTOP_ENTRY, Fakes, settings, shell_on};
 use crate::shortcuts::{
-    Bind, FakeRegistry, FakeShortcuts, Mode, Modes, PORTAL as SHORTCUTS_PORTAL,
+    Bind, FakeRegistry, FakeShortcuts, Leaves, Mode, Modes, PORTAL as SHORTCUTS_PORTAL,
     PORTAL_PATH as SHORTCUTS_PATH, Report, change, end_session, listed, press, respond as answer,
     triggers,
 };
@@ -48,7 +48,7 @@ pub(super) fn bind_of(reports: &mut mpsc::Receiver<Report>, count: usize) -> Bin
 }
 
 /// The IDs a bind lists.
-fn ids(bind: &Bind) -> Vec<&str> {
+pub(super) fn ids(bind: &Bind) -> Vec<&str> {
     bind.shortcuts.iter().map(|(id, _, _)| id.as_str()).collect()
 }
 
@@ -360,7 +360,7 @@ fn the_holder_closes_its_session_once_the_shell_drops() {
 
 /// The next answer `events` reports, passing over presses: the shortcuts the desktop bound, or
 /// its refusal.
-fn answer_of(events: &mut mpsc::Receiver<LinuxShellEvent>) -> LinuxShellEvent {
+pub(super) fn answer_of(events: &mut mpsc::Receiver<LinuxShellEvent>) -> LinuxShellEvent {
     loop {
         let event = events.blocking_recv().unwrap();
         if matches!(
@@ -526,7 +526,7 @@ fn a_rebind_whose_session_cannot_open_reaches_the_sink_as_a_refusal() {
 }
 
 /// The names the desktops' portal backends that serve `GlobalShortcuts` own.
-const GNOME_BACKEND: &str = "org.freedesktop.impl.portal.desktop.gnome";
+pub(super) const GNOME_BACKEND: &str = "org.freedesktop.impl.portal.desktop.gnome";
 const KDE_BACKEND: &str = "org.freedesktop.impl.portal.desktop.kde";
 
 /// The next bind the fake reports, and whether it closed `session` before it.
@@ -545,7 +545,7 @@ fn closed_then_bound(
 }
 
 /// Sends `member` for the shortcut `id` of `bind`'s session from `portal`, as the desktop does.
-fn key(fakes: &Fakes, portal: &zbus::Connection, bind: &Bind, member: &str, id: &str) {
+pub(super) fn key(fakes: &Fakes, portal: &zbus::Connection, bind: &Bind, member: &str, id: &str) {
     fakes.runtime.block_on(press(portal, &bind.caller, member, &bind.session, id));
 }
 
@@ -628,7 +628,7 @@ fn a_backend_that_goes_with_its_portal_leaves_the_holder_waiting_for_the_next_po
     // The portal goes as the dead session's `Close` comes in, after the holder has heard the
     // backend go and before it opens the next session: the order of the two changes that a
     // `systemctl --user stop` of both leaves to chance.
-    let (fake, mut reports) = FakeShortcuts::new(Modes { leaves: true, ..Modes::GRANT });
+    let (fake, mut reports) = FakeShortcuts::new(Modes { leaves: Leaves::AtClose, ..Modes::GRANT });
     let _portal = fakes.shortcuts(&bus, fake);
     let (sink, mut events) = events_sink();
     let shell = shell_on(&bus, DEFAULT_DEADLINE).with_events(sink);
