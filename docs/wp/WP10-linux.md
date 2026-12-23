@@ -3544,7 +3544,8 @@ below).
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests), `wp10/run-speakers-linux` (those speakers in
     `eileen run`, where no sink is named,
-    `eileen-cli::wiring::routes::tests::a_run_given_no_sink_plays_through_the_speakers_on_linux_alone`),
+    `eileen-cli::wiring::sound::tests::this_system_s_devices_are_made_and_none_opened` since
+    `wp2/real-sound` moved it to `wiring::sound`),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
     echo reference needs to follow it on PulseAudio, `eileen-audioserver-linux::it::defaults`, nine
     tests),

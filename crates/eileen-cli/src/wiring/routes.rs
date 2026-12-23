@@ -1,7 +1,6 @@
 //! The test routes of `eileen run` (BUILD.md sections 3.5 and 4.7, "End to end without a sound
 //! card or credentials"): what its flags put in place of a sound card, the speech models and the
-//! claude CLI, read and checked before anything of the run is made; and what the run plays through
-//! with no flag for it.
+//! claude CLI, read and checked before anything of the run is made.
 //!
 //! - **Asked for, never found.** Only a flag on this run's command line opens a route: no
 //!   setting, environment variable or file in the data folder does. A stub needs `--data-dir`
@@ -27,12 +26,8 @@
 //!   named pipe, whose open would wait; the same command run again needs another name, or the old
 //!   file gone.
 //! - **In the log.** One `test.route` warning names each flag in use.
-//! - **The speakers.** On Linux a run given no `--audio-sink` plays through the default speakers,
-//!   which are the real part, so no `test.route` names them. [`Routes::make`] makes them after the
-//!   run's files, so a refused run has none, and making them opens nothing: the audio component
-//!   does as it starts, and with no audio server or no device the run goes on unheard. They stay
-//!   open, silent, for as long as the run does (docs/wp/WP10-linux/run-speakers-linux.md says what
-//!   that costs). No run is given its microphone yet, nor one on another OS its speakers.
+//! - **Never listening beside a test.** Any of these flags keeps the real microphone closed, and
+//!   `--audio-sink` the real speakers ([`super::sound`]).
 //!
 //! Prior art read, ideas only: Pipecat's evaluations (`src/pipecat/evals/suite.py` and
 //! `transport.py`, `src/pipecat/runner/run.py`, commit f5ebf3e39d), the fakes of `livekit/agents`
@@ -53,6 +48,8 @@ use eileen_audio::{
 use eileen_harness::models::PROBE_FOLDER;
 use eileen_runtime::cli::{CliError, RunArgs};
 use eileen_trace::names;
+
+use super::sound::Sound;
 
 pub mod stub;
 
@@ -80,10 +77,11 @@ const MAX_LINE_BYTES: usize = 4_096;
 /// The copy of the transcripts, in Eileen's `run` folder.
 const TRANSCRIPTS: &str = "stub-speech.txt";
 
-/// What a run uses in place of real parts, none in a normal run, and what it plays through.
+/// What a run uses in place of real parts, none in a normal run.
 #[derive(Debug, Default)]
 pub struct Routes {
-    /// The audio component's two ends. [`Routes::make`] adds the one it plays through.
+    /// The recording and the capture that stand in for the microphone and the speakers.
+    /// [`Routes::make`] adds the capture.
     pub sound: Sound,
     /// What the speech process hears.
     pub transcripts: Option<Transcripts>,
@@ -94,9 +92,7 @@ pub struct Routes {
 }
 
 impl Routes {
-    /// Makes the run's files: the stubs' copies, then the capture. Without a capture, a run on
-    /// Linux then gets the default speakers, which nothing opens before the audio component
-    /// starts.
+    /// Makes the run's files: the stubs' copies, then the capture.
     ///
     /// # Errors
     ///
@@ -110,8 +106,6 @@ impl Routes {
             stub.place(PROBE_FOLDER).map_err(uncopied(HARNESS))?;
         }
         self.sound.playback = self.captured.as_deref().map(sink).transpose()?;
-        #[cfg(target_os = "linux")]
-        self.sound.playback.get_or_insert_with(eileen_audio::speakers);
         Ok(())
     }
 }
@@ -127,26 +121,6 @@ pub struct Transcripts {
 impl fmt::Debug for Transcripts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Transcripts").field("bytes", &self.said.len()).finish_non_exhaustive()
-    }
-}
-
-/// Where the audio component captures and plays. Without a flag it captures nothing, and plays
-/// through the default speakers on Linux and nowhere on any other OS, until the run is given the
-/// real microphone, and the speakers there.
-#[derive(Default)]
-pub struct Sound {
-    /// The recording that stands in for the microphone.
-    pub capture: Option<SharedSource>,
-    /// The file that stands in for the speakers, or on Linux the speakers.
-    pub playback: Option<SharedSink>,
-}
-
-impl fmt::Debug for Sound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Sound")
-            .field("capture", &self.capture.is_some())
-            .field("playback", &self.playback.is_some())
-            .finish()
     }
 }
 

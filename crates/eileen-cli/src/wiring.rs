@@ -14,8 +14,10 @@
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
-//!   CLI. Their files are made last, by [`Routes::make`], and then, on Linux, the default
-//!   speakers for a run given no capture.
+//!   CLI. Their files are made last, by [`Routes::make`].
+//! - **Sound.** [`sound::of`], after the routes' files: the default speakers of a run given no
+//!   `--audio-sink`, and the default microphone of a run with no flag for tests, where the OS
+//!   has them. A run refused before then has neither.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
@@ -43,12 +45,14 @@ pub mod endpoints;
 pub mod harness;
 pub mod routes;
 mod servers;
+pub mod sound;
 pub mod speech;
 
 use endpoints::Registry;
+use routes::Routes;
 use routes::stub::Stub;
-use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
+use sound::Sound;
 use speech::Speech;
 
 /// Everything a run with these arguments runs: its test routes, the [`platform`], the runtime's
@@ -70,6 +74,7 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     // changes none that the Eileen holding the owner's pipe reads.
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
+    let sound = sound::of(args, sound, speech.transport.is_some(), root.clock, sound::devices);
     let config = core_config();
     let registry = Registry { sessions: made.sessions, probe };
     let models = models(args, root, registry, &config.config.routing, &doing, stub);
