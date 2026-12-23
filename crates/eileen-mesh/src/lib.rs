@@ -1,25 +1,25 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far, all without IO: Eileen's own encrypted
-//! link between two computers ([`link`]), and the client of an `OpenHarness` daemon, one backend
-//! Mesh may drive: its WebSocket ([`ws`]), frames ([`wire`]), requests ([`ops`]) and a line's
-//! state ([`session`]). The node, its messages, the MCP tools and `eileen mesh` are to come.
+//! link between two computers ([`link`]), the envelope their nodes speak in ([`node`]), and the
+//! client of an `OpenHarness` daemon, one backend Mesh may drive ([`ws`], [`wire`], [`ops`],
+//! [`session`]). The node's requests, the MCP tools and `eileen mesh` are to come.
 //!
 //! # Owns
 //!
 //! - The link: pairing by code, pinned keys, its versions and its records ([`link`]).
+//! - The greeting and envelope two nodes speak over a link, its own version ([`node`]).
 //! - The client of the `OpenHarness` daemon's local socket, version 1 ([`ws`], [`wire`], [`ops`],
-//!   [`session`]).
-//! - The `mesh_daemon_line`, `mesh_websocket` and `mesh_link` targets in `fuzz_entry`.
+//!   [`session`]), and the `mesh_*` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
-//! - `OpenHarness` itself, vendor CLI flags (`eileen-harness`), starting processes
-//!   (`eileen-supervisor`), or the MCP plumbing (`eileen-mcp`).
+//! - Vendor CLI flags (`eileen-harness`), processes (`eileen-supervisor`), MCP (`eileen-mcp`).
 //!
 //! # Invariants
 //!
 //! - A link gives no message before both ends proved they finished the handshake, and no key to
 //!   pin before both people approved; any failed record ends it for good (`link::tests`).
+//! - What another release adds to the node messages is passed over or refused (`node::tests`).
 //! - Every frame from the daemon is untrusted. A frame past [`wire::MAX_DAEMON_FRAME_BYTES`] is
 //!   refused before it is read, an id is 1 to [`wire::MAX_ID_BYTES`] bytes of printable ASCII, a
 //!   refusal's message is cut to [`wire::MAX_MESSAGE_BYTES`] at a character boundary, and every
@@ -83,6 +83,7 @@
 
 pub mod fuzz_entry;
 pub mod link;
+pub mod node;
 pub mod ops;
 pub mod session;
 pub mod wire;
