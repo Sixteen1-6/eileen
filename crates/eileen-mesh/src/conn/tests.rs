@@ -1,0 +1,339 @@
+use std::collections::BTreeMap;
+use std::future::ready;
+
+use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex};
+use tokio::net::TcpListener;
+use tokio::time::Instant;
+
+use super::*;
+use crate::link::{Desk, HANDSHAKE_DEADLINE, MAGIC};
+use crate::node::{GREETING_DEADLINE, MachineId, NOT_SUPPORTED};
+
+const SERVES: &[&str] = &["agent.start"];
+const SECOND: Duration = Duration::from_secs(1);
+
+fn roster(seed: u8) -> Roster {
+    Roster::new([seed; 16], [seed; 32]).unwrap()
+}
+
+/// The rosters of two paired computers.
+fn paired() -> (Roster, Roster) {
+    let (mut one, mut two) = (roster(1), roster(2));
+    one.pair(two.keys().public(), "two").unwrap();
+    two.pair(one.keys().public(), "one").unwrap();
+    (one, two)
+}
+
+fn about() -> About {
+    About {
+        machine: MachineId::from_random([0; 16]),
+        release: "0.1.0".to_owned(),
+        can: BTreeMap::from([("agents".to_owned(), 1)]),
+        serves: SERVES,
+        expects: None,
+    }
+}
+
+fn fresh(seed: u8) -> Fresh {
+    Fresh::new([seed; 33])
+}
+
+fn code() -> PairingCode {
+    PairingCode::from_random([7; 20])
+}
+
+fn offer() -> Option<Offer> {
+    let mut desk = Desk::default();
+    desk.open(code(), None, Duration::ZERO).unwrap();
+    desk.take(Duration::ZERO)
+}
+
+fn body(name: &str) -> Body {
+    json!({"name": name}).as_object().unwrap().clone()
+}
+
+type Ends = (Result<Conn<DuplexStream>, End>, Result<Accepted<DuplexStream>, End>);
+
+/// Computer 1 dials computer 2 over a pipe that holds `room` bytes.
+async fn connect(one: &Roster, two: &Roster, room: usize) -> Ends {
+    let (near, far) = duplex(room);
+    tokio::join!(
+        dial(near, one, two.keys().public(), about(), fresh(3)),
+        accept(far, two, about(), offer, fresh(4)),
+    )
+}
+
+async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    let (one, two) = paired();
+    match connect(&one, &two, room).await {
+        (Ok(near), Ok(Accepted::Linked(far))) => (near, *far),
+        ends => panic!("no link: {ends:?}"),
+    }
+}
+
+#[tokio::test]
+async fn two_computers_pair_then_link_over_tcp_and_one_asks_the_other() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (mut one, mut two) = (roster(1), roster(2));
+
+    let (near, far) = tokio::join!(
+        async {
+            let stream = tcp(address).await?;
+            let meeting = dial_pairing(stream, one.keys(), code(), None, fresh(3)).await?;
+            meeting.settle(ready(true)).await
+        },
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let accepted = accept(stream, &two, about(), offer, fresh(4)).await?;
+            let Accepted::Meeting(meeting) = accepted else { panic!("it asked to pair") };
+            assert_eq!(meeting.machine(), one.keys().public(), "shown before anybody approves");
+            meeting.settle(ready(true)).await
+        },
+    );
+    one.pair(near.unwrap(), "two").unwrap();
+    two.pair(far.unwrap(), "one").unwrap();
+
+    let (near, far) = tokio::join!(
+        async {
+            let stream = tcp(address).await?;
+            dial(stream, &one, two.keys().public(), about(), fresh(5)).await
+        },
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            accept(stream, &two, about(), || panic!("a link takes no offer"), fresh(6)).await
+        },
+    );
+    let mut near = near.unwrap();
+    let Accepted::Linked(mut far) = far.unwrap() else { panic!("it asked to link") };
+    assert_eq!(near.peer().unwrap().machine, *two.machine(), "the roster's id, not the caller's");
+    assert_eq!(near.key(), two.keys().public());
+
+    let id = near.ask("agent.start", &body("claude")).unwrap();
+    let serve = async {
+        let asked = far.next().await.unwrap();
+        assert_eq!(asked, Heard::Ask { id, name: "agent.start".to_owned(), with: body("claude") });
+        far.answer(id, Ok(body("a1"))).unwrap();
+        far.tell("agent.said", &body("hello")).unwrap();
+        far.next().await
+    };
+    let client = async {
+        assert_eq!(near.next().await, Ok(Heard::Answer { id, answer: Ok(body("a1")) }));
+        let said = Heard::Event { name: "agent.said".to_owned(), with: body("hello") };
+        assert_eq!(near.next().await, Ok(said));
+        near.close().await;
+    };
+    assert_eq!(tokio::join!(serve, client).0, Err(End::Closed), "a goodbye, not a cut");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
+    for (here, there) in [(false, true), (true, false), (false, false)] {
+        let (near, far) = duplex(4096);
+        let (one, two) = (roster(1), roster(2));
+        // The other person takes a minute, which is longer than machines are given.
+        let slowly = async {
+            tokio::time::sleep(60 * SECOND).await;
+            there
+        };
+        let ends = tokio::join!(
+            async {
+                let meeting = dial_pairing(near, one.keys(), code(), None, fresh(3)).await?;
+                meeting.settle(ready(here)).await
+            },
+            async {
+                match accept(far, &two, about(), offer, fresh(4)).await? {
+                    Accepted::Meeting(meeting) => meeting.settle(slowly).await,
+                    Accepted::Linked(_) => panic!("it asked to pair"),
+                }
+            },
+        );
+        assert_eq!(ends, (Err(End::Refused), Err(End::Refused)), "{here} and {there}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_is_not_accepted_learns_only_that() {
+    let (one, two) = paired();
+    let pair = async |typed: PairingCode, offer: Option<Offer>| {
+        let (near, far) = duplex(4096);
+        let (near, far) = tokio::join!(
+            dial_pairing(near, one.keys(), typed, None, fresh(3)),
+            accept(far, &two, about(), || offer, fresh(4)),
+        );
+        (near.unwrap_err(), far.unwrap_err())
+    };
+    let wrong = pair(PairingCode::from_random([8; 20]), offer()).await;
+    assert_eq!(wrong, (End::TurnedAway, End::Link(LinkError::WrongCode)));
+    let closed = pair(code(), None).await;
+    assert_eq!(closed, (End::Cut, End::NoOffer), "not even an answer");
+
+    let (near, far) = connect(&one, &roster(2), 4096).await;
+    assert_eq!(near.unwrap_err(), End::TurnedAway);
+    assert_eq!(far.unwrap_err(), End::Link(LinkError::NotPaired), "forgotten there");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_known_key_with_another_machines_id_does_not_get_to_talk() {
+    let (mut one, two) = paired();
+    one.met(two.keys().public(), &MachineId::from_random([9; 16])).unwrap();
+    let (near, _) = connect(&one, &two, 4096).await;
+    assert_eq!(near.unwrap_err(), End::Talk(TalkError::WrongMachine));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_connection_stays_up_and_a_silent_one_ends() {
+    let (mut near, mut far) = linked(4096).await;
+    let quiet = Instant::now();
+    let hour = tokio::time::sleep(3600 * SECOND);
+    tokio::select! {
+        heard = near.next() => panic!("nothing was said: {heard:?}"),
+        heard = far.next() => panic!("nothing was said: {heard:?}"),
+        () = hour => {}
+    }
+    assert_eq!(quiet.elapsed(), 3600 * SECOND);
+
+    // The other computer sleeps: the connection is there, and nobody moves it.
+    let id = near.ask("agent.start", &Body::new()).unwrap();
+    let silent = Instant::now();
+    assert_eq!(near.next().await, Ok(Heard::Expired(id)), "a request ends before the connection");
+    let id = near.ask("agent.start", &Body::new()).unwrap();
+    assert_eq!(near.next().await, Err(End::Silent));
+    let waited = silent.elapsed();
+    assert!(waited <= SILENT_AFTER && waited + ALIVE_EVERY >= SILENT_AFTER, "{waited:?}");
+    assert_eq!(near.unanswered(), [id], "the caller knows what it cannot count on");
+    drop(far);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cut_is_no_goodbye_but_what_came_before_it_is_heard() {
+    let (mut near, mut far) = linked(4096).await;
+    far.tell("agent.ended", &body("a1")).unwrap();
+    let sent = timeout(SECOND, far.next()).await;
+    assert!(sent.is_err(), "it only sends");
+    drop(far);
+    // This end has something to send too, which must not hide what was received.
+    near.tell("agent.said", &body("x")).unwrap();
+    let ended = Heard::Event { name: "agent.ended".to_owned(), with: body("a1") };
+    assert_eq!(near.next().await, Ok(ended));
+    assert_eq!(near.next().await, Err(End::Cut));
+}
+
+#[tokio::test(start_paused = true)]
+async fn large_messages_cross_each_other_in_a_narrow_pipe() {
+    let (mut near, mut far) = linked(7).await;
+    let large = body(&"x".repeat(200_000));
+    near.tell("file", &large).unwrap();
+    far.tell("file", &large).unwrap();
+    let heard = Heard::Event { name: "file".to_owned(), with: large };
+    // Each keeps going until both have it, since sending is part of listening.
+    let (mut got_near, mut got_far) = (None, None);
+    while got_near.is_none() || got_far.is_none() {
+        tokio::select! {
+            heard = near.next() => got_near = Some(heard.unwrap()),
+            heard = far.next() => got_far = Some(heard.unwrap()),
+        }
+    }
+    assert_eq!((got_near.as_ref(), got_far.as_ref()), (Some(&heard), Some(&heard)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_to_be_sent_is_bounded() {
+    let (mut near, _far) = linked(4096).await;
+    let large = body(&"x".repeat(1_000_000));
+    let mut sent = 0;
+    while near.tell("file", &large).is_ok() {
+        sent += 1;
+    }
+    assert_eq!(sent, 5, "up to the limit and one more");
+    assert_eq!(near.ask("agent.start", &Body::new()), Err(ConnError::Busy));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_asks_and_never_reads_is_cut_off() {
+    let (mut near, mut far) = linked(4096).await;
+    let flood = async {
+        let long = "n".repeat(60);
+        loop {
+            let ask = json!({"id": 1, "ask": long}).to_string();
+            let mut out = Vec::new();
+            for _ in 0..100 {
+                near.line.send(ask.as_bytes(), &mut out).unwrap();
+            }
+            if near.pipe.write_raw(&out).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    let end = tokio::select! { end = far.next() => end, () = flood => unreachable!() };
+    let why = "requests from a node that reads no answers";
+    assert_eq!(end, Err(End::Link(LinkError::Protocol(why))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_nobody_serves_is_refused_over_the_connection() {
+    let (mut near, mut far) = linked(4096).await;
+    let id = near.ask("hologram.show", &Body::new()).unwrap();
+    let answer = tokio::select! { heard = near.next() => heard, _ = far.next() => unreachable!() };
+    let Ok(Heard::Answer { id: same, answer: Err(refusal) }) = answer else { panic!("{answer:?}") };
+    assert_eq!((same, refusal.code.as_str()), (id, NOT_SUPPORTED));
+}
+
+#[tokio::test(start_paused = true)]
+async fn strangers_are_let_go_in_time() {
+    let two = roster(2);
+    for sent in [&b""[..], b"EIL", &[MAGIC.as_slice(), &[9]].concat()] {
+        let (mut near, far) = duplex(4096);
+        near.write_all(sent).await.unwrap();
+        let started = Instant::now();
+        let end = accept(far, &two, about(), offer, fresh(4)).await.unwrap_err();
+        assert_eq!(end, End::Link(LinkError::Late), "{sent:?}");
+        assert_eq!(started.elapsed(), HANDSHAKE_DEADLINE, "{sent:?}");
+    }
+    let (mut near, far) = duplex(4096);
+    near.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    let end = accept(far, &two, about(), offer, fresh(4)).await.unwrap_err();
+    assert_eq!(end, End::Link(LinkError::Hello));
+    let (near, far) = duplex(4096);
+    drop(near);
+    let end = accept(far, &two, about(), offer, fresh(4)).await.unwrap_err();
+    assert_eq!(end, End::Cut);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dialer_that_speaks_only_later_versions_is_told_so() {
+    let (mut near, far) = duplex(4096);
+    near.write_all(&[MAGIC.as_slice(), &[3, 2, 1, 9]].concat()).await.unwrap();
+    let end = accept(far, &roster(2), about(), offer, fresh(4)).await.unwrap_err();
+    assert_eq!(end, End::Link(LinkError::NoCommonVersion));
+    let mut answer = Vec::new();
+    near.read_to_end(&mut answer).await.unwrap();
+    assert_eq!(answer, [MAGIC.as_slice(), &[1, 0]].concat(), "none of its versions");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_linked_node_that_never_greets_is_let_go() {
+    let (one, two) = paired();
+    let (near, far) = duplex(4096);
+    let mute = async {
+        let mut pipe = Pipe::new(near);
+        let peer = two.keys().public();
+        let (mut line, hello) = Line::dial_link(one.keys(), peer, fresh(3), pipe.now());
+        pipe.queue(&hello);
+        let mut events = VecDeque::new();
+        while pipe.step(&mut line, None, &mut events).await.is_ok() {}
+    };
+    let started = Instant::now();
+    let (end, ()) = tokio::join!(accept(far, &two, about(), offer, fresh(4)), mute);
+    assert_eq!(end.unwrap_err(), End::Talk(TalkError::Late));
+    assert_eq!(started.elapsed(), GREETING_DEADLINE);
+}
+
+#[tokio::test]
+async fn an_address_nobody_listens_at_is_unreachable() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    assert_eq!(tcp(address).await.unwrap_err(), End::Unreachable);
+}
