@@ -90,7 +90,6 @@ mod deps_age;
 mod guard;
 mod lint_repo;
 mod machine;
-mod native;
 mod pr_meta;
 mod repo;
 mod sha256;
@@ -165,7 +164,7 @@ where
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
-        Ok(cli::Command::FetchNative(options)) => native::fetch_native(options, out),
+        Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {

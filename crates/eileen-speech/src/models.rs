@@ -74,10 +74,10 @@ impl Checked {
 /// # What this leaves open
 ///
 /// The engine reads the file a second time, and nothing hashes what it reads then. On Windows no
-/// program can write, replace or delete the file while this holds it open. On macOS a program that
-/// runs as the same user could, in the moment between the two. It was judged the smaller harm next
-/// to holding the recognizer's 653 MB twice: such a program can change Eileen's data already, and a
-/// download that went wrong, or a disk, is caught all the same.
+/// program can write, replace or delete the file while this holds it open. On macOS and Linux a
+/// program that runs as the same user could, in the moment between the two. It was judged the
+/// smaller harm next to holding the recognizer's 653 MB twice: such a program can change Eileen's
+/// data already, and a download that went wrong, or a disk, is caught all the same.
 #[derive(Debug)]
 pub(crate) struct CheckedFile {
     path: PathBuf,

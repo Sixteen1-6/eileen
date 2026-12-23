@@ -12,10 +12,10 @@ every other test need none of them.
 
 ## Rules
 
-- `ort` sits only under the Windows and macOS target table and links nothing: `onnx::start` opens
-  the library by its full path, before any other call of `ort`, and refuses any build but the
-  pinned one. Never call `ort` without the `onnx::Runtime` it returns: `ort` would look for a
-  library by itself and find the older `onnxruntime.dll` of `System32`.
+- `ort` sits only under the target table of Windows, macOS and Linux x64 and links nothing:
+  `onnx::library::open` opens the library by its full path, once, and refuses any build but the
+  pinned one. Every way to a session in `onnx` calls it first; never call `ort` before it, or
+  `ort` looks for a library by itself and finds the older `onnxruntime.dll` of `System32`.
 - `cargo xtask fetch-native` fetches and verifies the pinned archive, and every cargo run through
   `cargo xtask` then points `ORT_DYLIB_PATH` at the library in it. Only debug builds read that; a
   release build opens the file beside its own program and nothing else.

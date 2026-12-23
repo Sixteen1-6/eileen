@@ -48,7 +48,7 @@ pub(crate) struct NativeArchive {
 }
 
 /// Whether this is the one Linux that has an ONNX Runtime archive pinned (decision D100).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 const LINUX_X64: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 /// The marker `fetch-native` writes once an archive's hash checked out, holding that hash.

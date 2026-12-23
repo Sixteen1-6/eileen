@@ -49,12 +49,24 @@ fn a_path_that_is_not_full_never_reaches_the_loader() {
     }
 }
 
+/// The system's C library, which every program here has open already.
+fn libc() -> String {
+    if cfg!(windows) {
+        let system = env::var("SystemRoot").unwrap();
+        format!(r"{system}\System32\kernel32.dll")
+    } else if cfg!(target_os = "macos") {
+        "/usr/lib/libSystem.B.dylib".to_owned()
+    } else {
+        let maps = fs::read_to_string("/proc/self/maps").unwrap();
+        let mut mapped = maps.lines().filter_map(|line| line.get(line.find('/')?..));
+        mapped.find(|path| path.contains("/libc.so")).unwrap().to_owned()
+    }
+}
+
 #[test]
 fn a_library_that_is_not_onnx_runtime_is_refused_with_its_path() {
-    // The C library this test runs on.
-    let maps = fs::read_to_string("/proc/self/maps").unwrap();
-    let mut mapped = maps.lines().filter_map(|line| line.get(line.find('/')?..));
-    let libc = mapped.find(|path| path.contains("/libc.so")).unwrap();
+    let libc = libc();
+    let libc = libc.as_str();
     let refused = once(|| Ok(libc.into())).unwrap_err();
     assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
     let said = refused.to_string();
@@ -70,8 +82,15 @@ fn a_library_that_did_not_open_is_never_tried_again() {
         let refused = once(|| Ok(text.into())).unwrap_err();
         assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
         let said = refused.to_string();
-        // The second part is the loader's own reason.
-        assert!(said.contains(text) && said.contains("invalid ELF header"), "{said}");
+        // The second part is the loader's own reason, in parentheses.
+        let reason = if cfg!(target_os = "linux") {
+            "invalid ELF header"
+        } else if cfg!(target_os = "macos") {
+            "not valid mach-o file"
+        } else {
+            " ("
+        };
+        assert!(said.contains(text) && said.contains(reason), "{said}");
     }
     let model = session(&read(Some(b"abc")).unwrap(), 1, &["input"], &["output"]);
     assert!(matches!(model, Err(LoadError::Library(LibraryError::NotOpened(_)))), "{model:?}");
@@ -109,4 +128,14 @@ fn loading_a_model_opens_the_library_first_or_says_where_it_is_missing() {
             "{refused}"
         );
     }
+}
+
+/// Every test binary is a debug build, so no test sees what [`open`](super::open) does in a
+/// release. This holds the one line that decides it: only a debug build reads the variable.
+#[test]
+fn only_a_debug_build_reads_the_variable() {
+    let source = include_str!("../library.rs");
+    let line = "let named = if cfg!(debug_assertions) { env::var_os(NAMED) } else { None };";
+    assert_eq!(source.matches(line).count(), 1, "open() reads {NAMED} only in a debug build");
+    assert_eq!(source.matches("env::var_os(").count(), 1, "and nothing else reads a variable");
 }

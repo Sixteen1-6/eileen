@@ -1,4 +1,4 @@
-//! The one native library (BUILD.md section 4.1, decision D98): ONNX Runtime is opened at run time
+//! The one native library (BUILD.md section 4.1, decisions D98 and D100): ONNX Runtime is opened at run time
 //! and never linked, only the crates that may do so take `ort`, and the jobs that open it in a test
 //! fetch the pinned file first. Check 15 takes the manifests over when WP0's phase B builds it.
 
@@ -7,7 +7,8 @@ use std::fs;
 use super::{CI, has_key, job, jobs, position, steps, try_position};
 
 /// The table `ort` belongs in: the systems the native table has an archive for.
-const TABLE: &str = r#"cfg(any(windows, target_os = "macos"))"#;
+const TABLE: &str =
+    r#"cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))"#;
 
 fn manifest(path: &str) -> toml::Table {
     let path = crate::repo_root().join(path);

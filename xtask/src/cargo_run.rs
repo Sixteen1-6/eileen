@@ -10,7 +10,7 @@ use std::process::{Command, ExitCode};
 
 use crate::cli::{CargoCommand, CargoTool, GuardOptions, PrePushOptions, SimOptions};
 use crate::guard::{self, Ran, Step};
-use crate::native;
+use crate::machine;
 
 /// The filter of the `desktop` test group in `.config/nextest.toml`.
 pub(crate) const DESKTOP_FILTER: &str = "test(/::desktop::/) | package(eileen-desktop-win) | \
@@ -59,7 +59,7 @@ const LIBRARY_TESTS_SKIPPED: &str = "the tests of eileen-speech that open ONNX R
 /// nextest shows nothing of a test that passed, so a run of `nextest_args` that selected the
 /// library tests while there is no library says here that they did nothing.
 fn say_library_tests_skipped(nextest_args: &[String], out: &mut dyn Write) -> io::Result<()> {
-    if selects_speech(nextest_args) && native::runtime_missing() {
+    if selects_speech(nextest_args) && machine::runtime_missing() {
         writeln!(out, "xtask: {LIBRARY_TESTS_SKIPPED}")?;
     }
     Ok(())
@@ -185,7 +185,7 @@ fn command_line(name: &str, args: &[String]) -> String {
 /// passed, 1 when one failed, 75 without a slot.
 fn finish(ran: &Ran, out: &mut dyn Write) -> io::Result<ExitCode> {
     match ran {
-        Ran::NoSlot => Ok(crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT)),
+        Ran::NoSlot => Ok(machine::exit_code(eileen_buildguard::EXIT_NO_SLOT)),
         Ran::Steps(steps) => {
             if steps.len() > 1 {
                 for (label, passed) in steps {
@@ -284,7 +284,7 @@ pub(crate) fn ci_steps(
 /// `cargo xtask ci`: what the pull request lane runs, through the guard, then `lint-repo`, then
 /// the CI-only steps it skipped and why.
 pub(crate) fn ci(guard_options: GuardOptions, out: &mut dyn Write) -> io::Result<ExitCode> {
-    let (steps, skipped) = ci_steps(cfg!(windows), &has_cargo_tool, native::runtime_missing());
+    let (steps, skipped) = ci_steps(cfg!(windows), &has_cargo_tool, machine::runtime_missing());
     let ran = guard::run("cargo xtask ci", guard_options, steps, true, out)?;
     if ran == Ran::NoSlot {
         return finish(&ran, out);

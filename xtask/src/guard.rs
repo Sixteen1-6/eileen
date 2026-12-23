@@ -210,7 +210,7 @@ fn run_step(
         None
     };
     let invocation =
-        step.invocation.clone().with_env(ticket.env()).with_env(crate::native::native_env());
+        step.invocation.clone().with_env(ticket.env()).with_env(crate::machine::native_env());
     writeln!(out, "xtask: {}: {}", step.label, command_text(&invocation))?;
     out.flush()?;
     let mut child = spawn_cargo(&invocation)?;

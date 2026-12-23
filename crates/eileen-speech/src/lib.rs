@@ -30,10 +30,8 @@
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - `onnx::library` opens ONNX Runtime by the full path of the file beside this binary, never by
-//!   name, once, before any other call of `ort`, and only as 1.28.2 (by its commit, all its build
-//!   text names); the error gives the path. Only a debug build may name another file, by
-//!   `ORT_DYLIB_PATH`. Acceptance 9's check at start comes once the run loads an engine.
+//! - `onnx::library` opens ONNX Runtime once, by the full path beside this binary (a debug build
+//!   may name another), before any other `ort` call, and only 1.28.2's commit, naming the path.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -67,9 +65,8 @@
 //!
 //! # Traps
 //!
-//! - `ort`, called before `onnx::library` has opened the file, looks for a library by itself, and
-//!   `System32` holds an older `onnxruntime.dll`; a library that failed to open it takes for open
-//!   (`onnx::library`).
+//! - `ort`, called before `onnx::library`, looks for a library by itself (`System32` holds an older
+//!   `onnxruntime.dll`), and takes one that failed to open for open (`onnx::library`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
