@@ -259,7 +259,8 @@ pub struct Child {
     /// job's last handle, which kills what is left in it.
     #[cfg(windows)]
     job: job::ChildJob,
-    /// The child's place in the registry where the OS has no Job Objects: on Linux its session.
+    /// The child's place in the registry where the OS has no Job Objects: on Linux as the
+    /// leader of its job.
     #[cfg(not(windows))]
     _entry: Option<crate::ipc::JobEntry>,
 }
@@ -316,7 +317,7 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     // The child is still suspended: it is put in the job before any of its code runs.
     #[cfg(windows)]
     let (inner, job) = made.adopt(inner, spec).map_err(error)?;
-    // On Linux the child's job is the session it leads, entered with a pidfd of the child.
+    // On Linux the child's job is what descends from it, entered with a pidfd of the child.
     #[cfg(target_os = "linux")]
     let mut inner = inner;
     #[cfg(target_os = "linux")]
