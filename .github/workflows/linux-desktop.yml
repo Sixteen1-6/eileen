@@ -46,8 +46,8 @@ jobs:
       # What .github/linux-desktop/session.sh starts. The package cache's key hashes this list.
       APT_PACKAGES: >-
         at-spi2-core gnome-keyring libglib2.0-bin libpam-systemd libsecret-tools mpv mpv-mpris
-        notification-daemon pipewire pipewire-bin polkitd power-profiles-daemon upower weston
-        wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xvfb
+        notification-daemon pipewire pipewire-bin polkitd power-profiles-daemon tumbler upower
+        weston wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xvfb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
