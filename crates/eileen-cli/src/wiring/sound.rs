@@ -22,12 +22,13 @@
 //!   asks for the real [`devices`].
 //! - **Nobody to hear.** A run with no speech process opens neither device: a microphone nobody
 //!   listens to stays closed.
-//! - **Mute holds before the first sample.** The audio component starts capture before the core's
-//!   first step tells it otherwise. In a run started with `--muted` that first start therefore
-//!   opens nothing, and only an unmute opens the microphone. A mute that comes while the device
-//!   opens is the audio component's to hold
-//!   (`eileen_audio::device::tests::a_mute_while_the_microphone_opens_never_starts_it`). When a
-//!   run can resume a mute from a checkpoint, it has to say so here as `--muted` does.
+//! - **Mute holds before the first sample.** The core takes its first step before any component
+//!   starts, so in a run started with `--muted` the mute is waiting when the audio component
+//!   starts, and it never starts capture; only an unmute opens the microphone
+//!   (`tests/it/run.rs`, `a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted`).
+//!   So every start here opens the device. A mute that comes while the device opens is the audio
+//!   component's to hold
+//!   (`eileen_audio::device::tests::a_mute_while_the_microphone_opens_never_starts_it`).
 //! - **In a person's words.** A device that is missing, refused, lost or back is a line of the
 //!   log at the level the terminal shows, once for each change, saying what to do; what was told
 //!   last is kept across a mute, so an unmute with the microphone still missing is no news. A
@@ -49,7 +50,6 @@
 //! docs/wp/WP2-runtime.md says what was taken and what is better here.
 
 use std::fmt;
-use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -193,11 +193,8 @@ pub fn of(
         );
     }
     // A run that wants the microphone has no `--audio-sink`, so it wants the speakers too.
-    let real = if wants.speakers {
-        real(wants, speech, args.muted, clock, devices())
-    } else {
-        Sound::default()
-    };
+    let real =
+        if wants.speakers { real(wants, speech, clock, devices()) } else { Sound::default() };
     Sound { capture: named.capture.or(real.capture), playback: named.playback.or(real.playback) }
 }
 
@@ -209,14 +206,7 @@ struct Wants {
 }
 
 /// The real `devices` a run `wants`, for a run with a speech process, and nothing without one.
-/// The microphone of a run started `muted` opens only once it is unmuted.
-fn real(
-    wants: Wants,
-    speech: bool,
-    muted: bool,
-    clock: &Arc<dyn Clock>,
-    devices: Devices,
-) -> Sound {
+fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) -> Sound {
     let Devices { sound: Sound { capture, playback }, privacy } = devices;
     let capture = capture.filter(|_| wants.microphone);
     let playback = playback.filter(|_| wants.speakers);
@@ -290,9 +280,7 @@ fn real(
         shared(Told { end, words: Arc::clone(&microphone), clock: Arc::clone(clock) })
     };
     Sound {
-        capture: capture.map(heard).map(|source| -> SharedSource {
-            if muted { shared(Held { source, muted }) } else { source }
-        }),
+        capture: capture.map(heard),
         playback: playback.map(|end| -> SharedSink {
             shared(Told { end, words: speakers, clock: Arc::clone(clock) })
         }),
@@ -305,33 +293,6 @@ fn shared<T>(end: T) -> Arc<Mutex<T>> {
 
 fn lock<T: ?Sized>(end: &Mutex<T>) -> MutexGuard<'_, T> {
     end.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The microphone of a run started muted: its first start, the one the core's first step takes
-/// back, opens nothing.
-struct Held {
-    source: SharedSource,
-    muted: bool,
-}
-
-impl AudioSource for Held {
-    fn format(&self) -> StreamFormat {
-        lock(&self.source).format()
-    }
-
-    fn start(&mut self, on_buffer: CaptureCallback) -> Result<Box<dyn AudioStream>, AudioError> {
-        if mem::take(&mut self.muted) {
-            return Ok(Box::new(Nothing));
-        }
-        lock(&self.source).start(on_buffer)
-    }
-}
-
-/// A stream that gives nothing.
-struct Nothing;
-
-impl AudioStream for Nothing {
-    fn stop(self: Box<Self>) {}
 }
 
 /// What a person is told of one end's device, and what they were told last.
