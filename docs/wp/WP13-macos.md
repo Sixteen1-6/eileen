@@ -146,11 +146,11 @@ in the stream's health, one that gives exact zeros for 5 s is told from a quiet 
 microphone at 24 kHz, a Bluetooth headset's rate, has a conversion of its own, offered on
 macOS alone until BUILD.md sections 2.8 and 6.6 list the rate.
 
-After review (2026-12-23): a panic in a callback is caught at the edge of the frameworks'
-C, where it would have ended the whole core, and that stream gives no more buffers, so the
-device thread opens another within 1 s. A captured buffer is stamped less the device's own
-latency, safety offset and stream latency as well, read at the open: some 127 ms on an
-iPhone used as the microphone, which the first stamps left out.
+After review (2026-12-23): a panic in a callback is caught at the edge of the frameworks' C,
+where it would have ended the whole core, and that stream gives no more buffers, so the device
+thread opens another after about a second of silence (1 to 1.5 s). A captured buffer is stamped
+less the device's own latency, safety offset and stream latency as well, read at the open: some
+127 ms on an iPhone used as the microphone, which the first stamps left out.
 
 What was read, with commits, is in the module doc of
 [`device/coreaudio.rs`](../../crates/eileen-audio/src/device/coreaudio.rs): cpal 0.18.2's
