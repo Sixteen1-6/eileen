@@ -3,7 +3,9 @@
 //!
 //! - [`PrivateBus`] runs a `dbus-daemon` of its own, with a minimal configuration and no service
 //!   activation, so a fake service never meets a real one and the tests need no desktop session.
-//!   The daemon is killed and its folder removed when the bus drops, a panicking test included.
+//!   One made with [`PrivateBus::start_activating`] starts one program, for the one name the test
+//!   gives. The daemon is killed and its folder removed when the bus drops, a panicking test
+//!   included.
 //! - [`SilentBus`] listens and never answers, as a bus that has hung: a client's connect
 //!   completes, and its handshake then waits for good. Its folder is removed when it drops.
 //! - [`NoHelloBus`] answers a client's handshake and never its `Hello`, as a bus that has hung
@@ -36,13 +38,15 @@ use crate::stream::Stream;
 
 /// The configuration: a session-type bus that allows everything between the test's own
 /// connections, listening in a fresh folder of the temporary directory (a Unix socket path must
-/// stay under about 108 bytes, which Cargo's target folder can exceed).
+/// stay under about 108 bytes, which Cargo's target folder can exceed). `SERVICES` stands for the
+/// folder of the services it starts, or for nothing, which has it start none.
 const CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
   <listen>unix:dir=SOCKET_DIR</listen>
   <auth>EXTERNAL</auth>
+  SERVICES
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
@@ -72,11 +76,32 @@ impl PrivateBus {
     /// missing, so a CI image without it fails loudly instead of skipping the D-Bus tests.
     #[must_use]
     pub fn start() -> Self {
+        Self::start_in(TempDir::new(), "")
+    }
+
+    /// Starts a bus as [`Self::start`] does that runs `command` when a call names `service` while
+    /// nothing owns it, as a session's bus does for a service it has a service file for.
+    /// `command` is the file's `Exec`, a program's absolute path with its arguments, a quoted one
+    /// as a shell takes it. The call waits for `service`'s next owner, whoever that is: the
+    /// program, or a fake the test serves once the program has told it of the call. A program
+    /// that exits with an error fails the call at once.
+    #[must_use]
+    pub fn start_activating(service: &str, command: &str) -> Self {
         let dir = TempDir::new();
+        let services = dir.path().join("services");
+        std::fs::create_dir_all(&services).expect("the services' folder is made");
+        let file = format!("[D-BUS Service]\nName={service}\nExec={command}\n");
+        std::fs::write(services.join(format!("{service}.service")), file)
+            .expect("the service file is written");
+        Self::start_in(dir, &format!("<servicedir>{}</servicedir>", services.display()))
+    }
+
+    /// Starts a bus in `dir` whose configuration names the services' folder as `services` does.
+    fn start_in(dir: TempDir, services: &str) -> Self {
         let config = dir.path().join("bus.conf");
         let socket_dir = dir.path().to_str().expect("the temporary folder's path is UTF-8");
-        std::fs::write(&config, CONFIG.replace("SOCKET_DIR", socket_dir))
-            .expect("the bus configuration is written");
+        let text = CONFIG.replace("SOCKET_DIR", socket_dir).replace("SERVICES", services);
+        std::fs::write(&config, text).expect("the bus configuration is written");
         #[expect(
             clippy::disallowed_methods,
             reason = "a test starts its own bus daemon; the supervisor rule is for product code"
