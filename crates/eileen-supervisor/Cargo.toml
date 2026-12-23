@@ -33,9 +33,13 @@ windows.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # rustix's process feature gives setsid, the parent-death signal, pidfds, waitid and killpg as
-# safe calls; net gives the ipc module's Unix sockets and the sock_diag netlink socket; param
-# and time give the clock ticks and the boot clock that a process's start in /proc counts in.
-rustix = { workspace = true, features = ["process", "net", "param", "time"] }
+# safe calls; event gives the poll the kill of a child's tree waits in; net gives the ipc
+# module's Unix sockets and the sock_diag netlink socket; param and time give the clock ticks and
+# the boot clock that a process's start in /proc counts in.
+rustix = { workspace = true, features = ["process", "event", "net", "param", "time"] }
+# libc: the ioprio_set system call, which neither std nor rustix wraps, for a Claude session's
+# idle I/O class.
+libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The ipc module's Unix sockets, their folder and the user's id, as safe calls. What only

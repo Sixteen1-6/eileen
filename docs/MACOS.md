@@ -9,10 +9,14 @@ on the owner's Mac" need a test with the signed processes that will use them.
 
 - **Apple Silicon only.** [D90](DECISIONS.md#d90-macos-is-a-v01-platform) makes macOS a
   v0.1 platform alongside Windows 11. Slice S1 must pass on both before v0.1 ships.
-- **Oldest supported release.** Target macOS 15.0 Sequoia, `aarch64-apple-darwin`. Apple
+- **Oldest supported release.** Target macOS 15.4 Sequoia, `aarch64-apple-darwin`. Apple
   documents macOS 14.2 or later for its [Core Audio tap sample][tap] and 15 or later for
   its [ScreenCaptureKit sample][screen]. Starting at 15 lets us exercise both examples
   and run the pull request checks on the same major release on [GitHub's arm64 runners][ci].
+  From 15.4 the kernel records which program a process's parent was running at the fork
+  ([XNU 11417.101.15][xnu-parent]; 11215.81.4, of 15.3, has no such field). Without it
+  Eileen cannot prove which job a session's tool call comes from, and has to refuse it.
+  Every Mac that runs 15.0 can update to 15.4.
 - **Reference machine.** The [owner's MacBook Pro](OWNER-DIRECTION.md#2026-12-12)
   (M5 Max, 64 GB, macOS 27) is where we measure live speech, idle cost and desktop actions.
   Record the OS build with each result. Test the signed app on the oldest release too.
@@ -25,9 +29,17 @@ The [platform crate](../crates/eileen-platform/src/lib.rs) has 16 of the 18 plan
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
 WP13 adds five crates, each gated by `#![cfg(target_os = "macos")]`. Native dependencies
-go only in macOS target tables. The first native dependency needs amendments to AGENTS.md rule 11 and
-[BUILD.md section 4.1](BUILD.md#41-dependency-pins). No framework type enters the core.
-Only `eileen-contracts` types cross a process boundary.
+go only in macOS target tables. The first native dependency of a `-mac` crate still needs an
+amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
+No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
+
+One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
+and the apps process open through `ort`. `ort` stands in one target table for Windows, macOS and
+Linux x64 ([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build),
+[D100](DECISIONS.md#d100-the-speech-engines-run-through-ort-on-linux-x64-too)), so the speech
+engines are the same code on each, and WP4 builds them.
+`cargo xtask fetch-native` fetches Microsoft's arm64 archive and checks its hash. Microsoft
+[builds it for macOS 14.0 and later][ort-mac], so it runs on every release Eileen supports.
 
 ## 3. The reference desktop and its permissions
 
@@ -48,7 +60,7 @@ explain any required restart and never replay a refused action automatically.
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
 | Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No control tree, field insertion or synthetic input. Voice and permitted app APIs still work. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
-| Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. On macOS 15.4 or later check [`NSPasteboard.general.accessBehavior`][pasteboard]. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
+| Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
 | Automation | Before sending Apple events, name the target and operation. Call [AEDeterminePermissionToAutomateTarget][ae] with prompting off first. Ask for that target only after the user agrees. Explain why in `NSAppleEventsUsageDescription`. | Stop scripting that app. Other apps' grants and ordinary launches still work. Do not retry the refused operation through simulated clicks. |
@@ -58,9 +70,9 @@ Apple events. A system grant never supplies Eileen's approval for an action.
 
 For the general pasteboard, `.default` and `.ask` can prompt on a programmatic read.
 In either case, attempt the snapshot only after the user explicitly chooses paste
-in the foreground. Apply the same rule to unknown values and to macOS 15.0 through
-15.3, where the check is unavailable. Skip the read on `.alwaysDeny`. A worker may
-request an otherwise permitted snapshot only on `.alwaysAllow`. Never read to test access.
+in the foreground. Apply the same rule to unknown values. Skip the read on
+`.alwaysDeny`. A worker may request an otherwise permitted snapshot only on
+`.alwaysAllow`. Never read to test access.
 
 Request notifications only when the user enables alerts. If refused, keep status in the
 menu and HUD. If a file or Keychain item is unavailable, name the affected folder or
@@ -102,6 +114,14 @@ reason, without a window handle. Never retry the launch. Block window actions un
 the user restores access and requests a fresh check that verifies the same process's
 main window. This partial result needs separate owner-reviewed amendments to
 [section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) and the WP5 tool contract.
+
+**Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
+`eileen-cli` reads the zone's offsets for this year and the next from
+`eileen_shell_mac::zone::local_offsets`, which asks libSystem's `localtime_r` and needs no
+framework and no file format. A zone it cannot read, or not within 2 s, gives UTC and a
+`local_time.unread` warning. It follows the `TZ` variable, unlike the Windows and Linux
+readers: started from a terminal that sets one, Eileen speaks that zone, as `date` there does.
+The [module](../crates/eileen-shell-mac/src/zone.rs) says why, and what would end it.
 
 **Clipboard transaction.** Take a [full-format snapshot](BUILD.md#28-voice) before
 clearing or writing anything. If the read is refused, incomplete or ambiguous, leave
@@ -157,7 +177,8 @@ reach the same signed core and only one may own the microphone. Run the menu bar
 AppKit's main thread. Keep blocking work off that thread and the Core Audio callbacks.
 
 The core owns mute, capture, playback and echo cancellation. Only the speech sidecar
-loads speech models. Keep the [existing processes](BUILD.md#21-processes), including
+loads speech models. It opens `libonnxruntime.dylib` by its full path beside its own program,
+and release builds take no other path. Keep the [existing processes](BUILD.md#21-processes), including
 separate desktop, apps and HUD sidecars and a supervised session per worker. Apps opened
 for the user go through `eileen_supervisor::user_launch` and Launch Services, with no
 Eileen tokens or worker environment. They must survive a core restart.
@@ -219,13 +240,16 @@ core restart it with bounded backoff. The menu and mute must keep working throug
 ### Signing and notarization
 
 Give the app and helpers stable identifiers. Build for arm64 with deployment target
-`15.0`. Keep the usage descriptions from section 3 with the responsible bundles.
+`15.4`. Keep the usage descriptions from section 3 with the responsible bundles.
 Limit [Audio Input][audio-entitlement] to the recorder and [Apple Events][events-entitlement]
 to the sender. An entitlement does not replace the user's permission.
 
 1. Follow Apple's [signing order][sign]. Sign nested libraries, helpers and sidecars
    first, then the enclosing app, using Developer ID Application, hardened runtime for
    executables and secure timestamps. Verify each signature and its entitlements.
+   `libonnxruntime.dylib` is one of those nested libraries. Sign it again with Eileen's own
+   identity. Under the hardened runtime macOS loads only [libraries signed by Apple or by the
+   same team][library-validation]. Never turn that check off to load it.
 2. In a trusted release job, sign the disk image and submit it with `notarytool`.
    Check the [notary service][notary] result and log. On acceptance, staple and validate
    the ticket on the image. Keep signing and notarization credentials out of the repository,
@@ -315,7 +339,7 @@ test ends. Use only windows and devices the test created or the owner agreed to.
 |---|---|---|
 | A0 | This plan and the living file, the build guard portability amendment (#226), then the arm64 CI amendment that adds `logic-macos`. | Passing guard tests and a green GitHub-hosted macOS run over neutral and available `-mac` crates. The documents alone leave A0 open. |
 | A1 | `eileen-shell-mac` implements `SystemMemory`, `MachineIdentity` and `MachineProbe`. Amend the supervisor and validate build guard admission against runtime memory samples. | Trait results, memory and slot decisions under load, stable machine hash and process cleanup after a crash. |
-| A2 | Core Audio, the speech sidecar, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
+| A2 | Core Audio, the speech sidecar with WP4's engines on ONNX Runtime, the menu-bar item and mute hotkey. | Live S1 on the owner's Mac, both mute checks and the timings in section 6. |
 | A3 | Accessibility grounding and automation, ScreenCaptureKit only where needed, `Apps`, `RecentSources`, HUD and distribution. | Each backend passes its suite on the owner's Mac. Record the refusal tests and a signed, notarized build passing the installation checks. |
 
 ## 8. Work package and dependencies
@@ -350,6 +374,9 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   Accessibility windows to capture targets and converting points to physical pixels
   across mixed scales are **to verify on the owner's Mac**. Refuse a capture if the
   target is ambiguous. Check each player's supported events and each app's editable fields.
+- **The speech library.** That a signed, notarized app loads the re-signed `libonnxruntime.dylib`,
+  and that Nemotron, Smart Turn, Silero and Kokoro meet WP4's bars on arm64, are
+  **to verify on the owner's Mac**.
 - **Admission and containment.** The memory estimates, visibility of the largest
   outside process, worker memory limits, caller identity across sockets and loopback,
   and watchdog behaviour after a crash are **to verify on the owner's Mac**.
@@ -359,6 +386,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [ci]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 [tap]: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
 [screen]: https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos
+[xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
 [pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum
@@ -386,4 +414,6 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [audio-entitlement]: https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.device.audio-input
 [events-entitlement]: https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.automation.apple-events
 [sign]: https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/
+[library-validation]: https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation
+[ort-mac]: https://github.com/microsoft/onnxruntime/blob/33ca9628233dc8f002435e868d4c2e9f82766ca1/tools/ci_build/github/azure-pipelines/templates/mac-cpu-packing-jobs.yml
 [notary]: https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/

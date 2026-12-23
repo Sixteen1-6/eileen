@@ -85,6 +85,58 @@ is linked.
 `SystemMemory` also names the largest process outside Eileen's own tree, read through
 `libproc`, so admission can name what crowds a job out.
 
+On 2026-12-21 `wp13/local-time` gave the core the Mac's own time, so that "what time is it" is
+no longer answered in UTC. `eileen_shell_mac::zone::local_offsets` has the shape of the Windows
+reader: the offset as the year starts and each change until the end of the next. It asks
+libSystem's `localtime_r` for one instant a day and halves the time around each change down to
+its second. A zone that cannot be read gives UTC and a `local_time.unread` warning.
+
+- **Measured** on 27.2.1 (26B8132) with tzdata 2026f: for each of the 599 zone names and each
+  year from 1970 to 2035 it gave exactly the changes the zone's own file holds. The 800 or so
+  calls take 0.2 ms, after 0.2 to 0.5 ms for the process's first. From 2038 Apple's libc, `date`
+  included, gives Nuuk, its old name Godthab and Scoresbysund no daylight time, because it
+  cannot read the negative hour in their rule.
+- **`TZ`.** The reader follows it, which the Windows and Linux ones do not. libSystem has no call
+  that reads past it, `CFTimeZone` would link the crate's first framework, and reading
+  `/etc/localtime` takes a `TZif` parser. `eileen-shell-linux` has one, with its fuzz target.
+  Its `zone/tzif.rs` and `zone/rule.rs` hold nothing of Linux, so WP10 and WP13 should share
+  them from a neutral crate. This reader then becomes the file's, with no `TZ` and no silent UTC.
+- **A silent UTC.** libSystem answers UTC when it cannot read the zone, and does not say so. The
+  reader therefore first opens the file libSystem will take: the one `TZ` names, or without `TZ`
+  `/etc/localtime`. A misspelt `TZ` is an error. Still read as UTC with no warning: a damaged
+  file, and a `TZ` with a digit that is neither a zone's name nor a rule.
+- **Deadline.** The process's first `localtime_r` registers with `notifyd` through a call with no
+  timeout, so the reader runs on a thread of its own and the start gives it up after 2 s.
+- **Linux.** WP10's #457 wires `eileen-shell-linux`'s reader into the same `local_time()` of
+  `eileen-cli`. Whichever lands second should keep one arm for the three readers, whose results
+  have one shape, and leave UTC to an OS with none, in `tests/it/commands.rs` too.
+- **Travel.** The zone is read once at start, as on Windows, so a laptop that lands in another
+  zone speaks the old one until Eileen restarts. That is too little for a program that runs for
+  weeks. The fix is one for every OS: the shell hears that the zone changed (macOS posts
+  `com.apple.system.timezone` through `notify(3)`), reads it again and sends the core a new
+  `LocalTime`, a new input that needs an amendment to BUILD.md section 3.3.3.
+- **Read,** for ideas and no code: Apple's Libc
+  ([localtime.c](https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/stdtime/FreeBSD/localtime.c)),
+  CoreFoundation
+  ([CFTimeZone.c](https://github.com/swiftlang/swift-corelibs-foundation/blob/a8b50edda6d730571f491f5889bace2c6d4fece4/Sources/CoreFoundation/CFTimeZone.c)),
+  time
+  ([unix.rs](https://github.com/time-rs/time/blob/3ce1048391093bfd058b06140357856a9a9e06e1/time/src/sys/local_offset_at/unix.rs)),
+  chrono
+  ([unix.rs](https://github.com/chronotope/chrono/blob/e7742ad343abc486d11655b2b8e1a6520e6e82ec/src/offset/local/unix.rs)),
+  jiff
+  ([unix.rs](https://github.com/BurntSushi/jiff/blob/ad59ac8f49aa07108a11b9e2e20bfe9e7562308a/crates/jiff/src/tz/system/unix.rs))
+  and Go
+  ([zoneinfo_unix.go](https://github.com/golang/go/blob/0066243b4935ff7770fb5f9d519495a2cebe15ef/src/time/zoneinfo_unix.go)).
+  All six follow `TZ`.
+- **Taken.** time's `localtime_r` and `tm_gmtoff`, which it too counts as safe beside other
+  threads on macOS. Apple's libc locks the zone. It copies `TZ` under the environment's lock only
+  from Libc 1725 (macOS 26); macOS 15 reads it with no lock
+  ([localtime.c](https://github.com/apple-oss-distributions/Libc/blob/63976b830a836a22649b806fe62e8614fe3e5555/stdtime/FreeBSD/localtime.c)),
+  which is safe here because nothing in Eileen changes the environment (`clippy.toml`).
+- **Better here.** time asks for one instant and must ask again at the next. This finds two
+  years' changes to the second, so the core asks no OS for them. Libc, chrono and Go fall back
+  to UTC without a word when `/etc/localtime` cannot be opened; here that is an error.
+
 The build guard's crash cleanup tests run on the macOS lane too: killing `cargo xtask`
 mid-build or a guarded cargo leaves no stand-in rustc running, and both run 10 nice levels
 down. They wait on a socket each stand-in listens on, a short path in the temporary folder.
@@ -235,8 +287,12 @@ waited for the program to say it runs.
 
 - [D90](../DECISIONS.md#d90-macos-is-a-v01-platform) sets Apple Silicon only and
   requires S1 on macOS and Windows before v0.1 ships.
-- [The plan](../MACOS.md#1-summary) sets macOS 15.0 as the oldest release so the
-  hosted arm64 checks can run on the same major release as the deployment target.
+- [The plan](../MACOS.md#1-summary) set macOS 15.0 as the oldest release so the
+  hosted arm64 checks can run on the same major release as the deployment target. It is
+  15.4 since 2026-12-21: before it the kernel does not record what Eileen needs to prove
+  which job a session's tool call comes from, so every such call would be refused. The
+  other way was to accept a weaker proof there, or to say at start that sessions have no
+  tools; nobody has to stay on 15.0 to 15.3, since the same Macs run 15.4.
 - Before A2, hold `desktop.lock` while verifying which signed process macOS names
   for each permission. Record the result for both manual start and start at login.
 

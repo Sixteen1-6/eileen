@@ -1,8 +1,7 @@
 //! Tests of each child's own Job Object and the registry it enters (decision D86); on Linux, in
-//! `linux`, of the session each child leads in its place, and on macOS, in `macos`, of what
-//! descends from each child. The helpers are this test binary run
-//! again; a helper that must stay alive blocks on `block.lock`, which the test holds. Every
-//! wait has a bound, and nothing sleeps.
+//! `linux`, of what descends from each child, which is its job there, and on macOS, in `macos`,
+//! the same. The helpers are this test binary run again; a helper that must stay alive blocks on
+//! `block.lock`, which the test holds. Every wait has a bound, and nothing sleeps.
 
 use eileen_contracts::connectors::SidecarId;
 

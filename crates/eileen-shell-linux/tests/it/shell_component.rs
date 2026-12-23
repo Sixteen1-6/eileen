@@ -13,7 +13,8 @@
 //! source closes, it ends with `Ok`, its bridge's connection leaving the bus. The component runs
 //! inside the fakes' runtime or one of the test's own, on the test's thread or, while the test
 //! plays the desktop, on a thread of its own, in real time, since its own thread and the
-//! bridge's wait in real time.
+//! bridge's wait in real time. Its context's parts, the mute and the tray's reads are `pub(super)`
+//! for the modules that run a component of their own or read the tray, as `core_mute` does.
 
 use std::collections::HashMap;
 use std::future::{Future, pending};
@@ -54,7 +55,7 @@ const SILENT: &str = "Silent";
 /// The title the fake answers once the test lets it.
 const HELD: &str = "Held";
 /// The tray's tooltip while the core's snapshots say muted.
-const MUTED: &str = "Microphone off";
+pub(super) const MUTED: &str = "Microphone off";
 /// A title the fake shows, and every toast's body.
 const SHOWN: &str = "Build finished";
 const BODY: &str = "All 12 tests passed";
@@ -63,7 +64,7 @@ const DESKTOP_ENTRY: &str = "org.eileen.Eileen";
 const ICON: &str = "eileen-tray";
 /// The deadline of a test that holds a toast past it, in real time: a toast that is answered
 /// takes milliseconds on a private bus, so it leaves them room on a loaded machine.
-const BOUND: Deadline = Deadline::after(Duration::from_secs(1));
+pub(super) const BOUND: Deadline = Deadline::after(Duration::from_secs(1));
 /// A deadline no toast reaches within a test: nextest ends the test first.
 const NEVER: Deadline = Deadline::after(Duration::from_secs(600));
 
@@ -72,7 +73,7 @@ type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
 /// One `Notify` as the fake received it.
 #[derive(Debug, Clone)]
-struct Asked {
+pub(super) struct Asked {
     sender: String,
     app_name: String,
     replaces_id: u32,
@@ -153,7 +154,7 @@ impl Desktop {
 }
 
 /// The effects the test sends, as the runtime's queue hands them over.
-struct Effects(mpsc::Receiver<Envelope<Effect>>);
+pub(super) struct Effects(pub(super) mpsc::Receiver<Envelope<Effect>>);
 
 impl EffectSource for Effects {
     fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
@@ -162,7 +163,7 @@ impl EffectSource for Effects {
 }
 
 /// The run's shutdown, once the test sets it.
-struct Shutdown(watch::Receiver<bool>);
+pub(super) struct Shutdown(pub(super) watch::Receiver<bool>);
 
 impl ShutdownSignal for Shutdown {
     fn wait(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
@@ -179,7 +180,7 @@ impl ShutdownSignal for Shutdown {
 /// The core's input queue as the component sees it: it keeps when each input was offered,
 /// refuses the first `refusals` with `Backpressure`, and passes on what it takes.
 #[derive(Clone)]
-struct Inputs {
+pub(super) struct Inputs {
     offered: Arc<watch::Sender<Vec<Instant>>>,
     refusals: usize,
     taken: mpsc::Sender<Input>,
@@ -187,19 +188,19 @@ struct Inputs {
 
 impl Inputs {
     /// A queue that refuses the first `refusals` inputs, and what it takes.
-    fn refusing(refusals: usize) -> (Self, mpsc::Receiver<Input>) {
+    pub(super) fn refusing(refusals: usize) -> (Self, mpsc::Receiver<Input>) {
         let (taken, received) = mpsc::channel(16);
         let offered = Arc::new(watch::Sender::new(Vec::new()));
         (Self { offered, refusals, taken }, received)
     }
 
     /// How many inputs the component has offered, taken or not.
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.offered.borrow().len()
     }
 
     /// When each of the first `offers` inputs was offered, once that many have been.
-    async fn offered(&self, offers: usize) -> Vec<Instant> {
+    pub(super) async fn offered(&self, offers: usize) -> Vec<Instant> {
         let mut offered = self.offered.subscribe();
         let times = offered.wait_for(|times| times.len() >= offers).await.unwrap();
         times[..offers].to_vec()
@@ -256,18 +257,18 @@ fn start_with(config: ShellConfig, inputs: Inputs) -> Started {
 
 /// A component running on a thread of the test's own, inside a runtime of that thread's, so that
 /// the test's thread can play the desktop meanwhile with the rig's blocking calls.
-struct Running {
+pub(super) struct Running {
     run: JoinHandle<Result<(), ComponentError>>,
     effects: mpsc::Sender<Envelope<Effect>>,
     shutdown: watch::Sender<bool>,
     inputs: Inputs,
     /// What the core's queue took.
-    taken: mpsc::Receiver<Input>,
+    pub(super) taken: mpsc::Receiver<Input>,
 }
 
 impl Running {
     /// The component of `config`, running, its queue refusing the first `refusals` inputs.
-    fn start(config: ShellConfig, refusals: usize) -> Self {
+    pub(super) fn start(config: ShellConfig, refusals: usize) -> Self {
         let (inputs, taken) = Inputs::refusing(refusals);
         let Started { run, effects, shutdown, inputs } = start_with(config, inputs);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -277,14 +278,14 @@ impl Running {
 
     /// Shows a toast through the component and waits until `asked` has it, which answers its
     /// title.
-    fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
+    pub(super) fn toast(&self, asked: &mut mpsc::Receiver<Asked>) -> String {
         self.effects.blocking_send(notify(SHOWN)).unwrap();
         asked.blocking_recv().unwrap().summary
     }
 
     /// Shuts the component down, and answers how it ended, how many inputs it offered and every
     /// input the queue took.
-    fn end(self) -> (Result<(), ComponentError>, usize, Vec<Input>) {
+    pub(super) fn end(self) -> (Result<(), ComponentError>, usize, Vec<Input>) {
         let Self { run, effects: _effects, shutdown, inputs, mut taken } = self;
         shutdown.send(true).unwrap();
         let outcome = run.join().unwrap();
@@ -293,7 +294,7 @@ impl Running {
 }
 
 /// A config on a bridge to `bus`, with `deadline`.
-fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
+pub(super) fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
     let notifier =
         NotifierSettings { desktop_entry: DESKTOP_ENTRY.to_owned(), app_icon: ICON.to_owned() };
     let bridge = Some(Bridge::on_private_bus(bus).unwrap());
@@ -301,12 +302,12 @@ fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
 }
 
 /// The one input the mute hotkey and the tray's mute item ask for.
-fn muted() -> Input {
+pub(super) fn muted() -> Input {
     Input::User(UserInput::SetMute(true))
 }
 
 /// A notification server on `bus`, served by `fakes`, and what it is asked.
-fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
+pub(super) fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<Asked> {
     let (desktop, asked, _release) = Desktop::new();
     fakes.serve(bus, NAME, PATH, desktop);
     asked
@@ -319,7 +320,7 @@ fn notify(title: &str) -> Envelope<Effect> {
 }
 
 /// The core's snapshot with the microphone `mic` and nothing else to show.
-fn hud(mic: MicState) -> Envelope<Effect> {
+pub(super) fn hud(mic: MicState) -> Envelope<Effect> {
     let layout = HudLayout {
         corner: Corner::default(),
         scale_pct: 100,
@@ -354,12 +355,12 @@ fn effect(body: Effect) -> Envelope<Effect> {
 }
 
 /// A config on a bridge to `bus`, with `deadline`, whose component follows the HUD's snapshots.
-fn following(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
+pub(super) fn following(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
     ShellConfig { follow_hud: true, ..config_on(bus, deadline) }
 }
 
 /// The icon and the tooltip's text the tray item `item` shows, as a host reads them.
-fn shown(rig: &Rig, item: &str) -> (String, String) {
+pub(super) fn shown(rig: &Rig, item: &str) -> (String, String) {
     let icon = String::try_from(rig.property(item, ITEM_PATH, ITEM, "IconName")).unwrap();
     let tooltip = rig.property(item, ITEM_PATH, ITEM, "ToolTip");
     (icon, ToolTip::try_from(tooltip).unwrap().3)

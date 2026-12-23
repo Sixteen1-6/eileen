@@ -2,6 +2,7 @@
 //! machine the tests run on, by explicit times and through `SystemMemory` at a manual clock's.
 
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +76,45 @@ fn a_sample_reads_available_memory_headroom_paging_and_the_largest_other_process
         largest_process: Some((Personal::new("firefox".to_owned()), 1_224)),
     };
     assert_eq!(sample, expected, "node (1.9 GB) is under Eileen, so the browser is the largest");
+}
+
+/// A `/proc/<pid>/status` whose name, "Проводник игры", the kernel cut at its 15th byte, inside the
+/// eighth letter.
+fn cut_name_status(parent: u32, rss_kb: u32) -> Vec<u8> {
+    let name = "Проводник игры".as_bytes().get(..15).unwrap();
+    [b"Name:\t", name, format!("\nPPid:\t{parent}\nVmRSS:\t{rss_kb} kB\n").as_bytes()].concat()
+}
+
+/// Writes process `pid`'s `status` under `root`.
+fn write_status(root: &Path, pid: u32, status: &[u8]) {
+    let folder = root.join(format!("proc/{pid}"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("status"), status).unwrap();
+}
+
+#[test]
+fn a_process_whose_name_the_kernel_cut_inside_a_character_can_be_the_largest() {
+    let root = tree::build("intel-hybrid-laptop", "memory_cut_name");
+    write_status(&root, 7_000, &cut_name_status(1, 6_000_000));
+    let memory = LinuxSystemMemory::open(SysRoot::at(&root), EILEEN, at_zero()).unwrap();
+    assert_eq!(
+        memory.sample_at(0).unwrap().largest_process,
+        Some((Personal::new("Проводн\u{fffd}".to_owned()), 5_859)),
+        "6 GB outweighs firefox's 1.2 GB, whatever its name's last byte"
+    );
+}
+
+#[test]
+fn what_a_process_with_a_cut_name_started_stays_in_eileens_tree() {
+    let root = tree::build("intel-hybrid-laptop", "memory_cut_name_in_tree");
+    write_status(&root, 7_000, &cut_name_status(EILEEN, 40_000));
+    write_status(&root, 7_010, b"Name:\trustc\nPPid:\t7000\nVmRSS:\t6000000 kB\n");
+    let memory = LinuxSystemMemory::open(SysRoot::at(&root), EILEEN, at_zero()).unwrap();
+    assert_eq!(
+        memory.sample_at(0).unwrap().largest_process,
+        Some((Personal::new("firefox".to_owned()), 1_224)),
+        "the build is Eileen's own load, through the process between them"
+    );
 }
 
 #[test]

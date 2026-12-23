@@ -4,7 +4,9 @@
 
 use eileen_contracts::core_io::PathClass;
 
-use super::{Classified, Located, PathScope, classify, is_dotgit};
+use super::{Classified, Located, PathForm, PathScope, is_dotgit};
+
+mod linux;
 
 const DATA: &str = r"C:\Users\u\AppData\Local\eileen";
 
@@ -18,11 +20,16 @@ fn scope() -> PathScope {
         job_temp: vec![r"C:\Users\u\AppData\Local\Temp\eileen-job1".to_owned()],
         git_dirs: vec![r"D:\repos\main.git".to_owned()],
         snapshot: Some(format!(r"{DATA}\run\ws1\plugin")),
-        data_dir: DATA.to_owned(),
+        data_dirs: vec![DATA.to_owned()],
         toolchains: vec![r"C:\Users\u\.cargo\registry".to_owned()],
         credentials: vec![r"C:\Users\u\.ssh".to_owned(), r"C:\Users\u\.netrc".to_owned()],
         browser_profiles: vec![r"C:\Users\u\AppData\Local\Browser\User Data".to_owned()],
     }
+}
+
+/// The class rule in Windows' form, which every path in this file is written in.
+fn classify(path: Located<'_>, scope: &PathScope) -> Classified {
+    super::classify(path, scope, PathForm::Windows)
 }
 
 /// The class of a path written as `written` whose final path is `final_path`.
@@ -396,7 +403,7 @@ fn a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3()
     for (spoil, entry) in broken {
         let mut spoilt = scope();
         spoil(&mut spoilt);
-        assert_eq!(spoilt.problem(), Some(entry));
+        assert_eq!(spoilt.problem(PathForm::Windows), Some(entry));
         assert_eq!(class_in(&spoilt, r"C:\work\job\a.rs"), unknown, "{entry}");
         assert_eq!(class_in(&spoilt, r"D:\photos\a.jpg"), unknown, "{entry}");
         // A path in a tier 3 folder keeps its class whatever else is broken.
@@ -410,15 +417,15 @@ fn a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3()
     // A broken entry in a tier 3 list gives every path that list's class.
     let mut keys = scope();
     keys.credentials.push(r"%USERPROFILE%\.aws".to_owned());
-    assert_eq!(keys.problem(), Some(r"%USERPROFILE%\.aws"));
+    assert_eq!(keys.problem(PathForm::Windows), Some(r"%USERPROFILE%\.aws"));
     assert_eq!(class_in(&keys, r"C:\work\job\a.rs"), credential);
     let mut profiles = scope();
     profiles.browser_profiles.push(r"Browser\User Data".to_owned());
     assert_eq!(class_in(&profiles, r"D:\photos\a.jpg"), class(PathClass::BrowserProfile, false));
-    assert_eq!(PathScope::default().problem(), Some(""), "no data folder");
+    assert_eq!(PathScope::default().problem(PathForm::Windows), Some(""), "no data folder");
     assert_eq!(class_in(&PathScope::default(), r"C:\x"), class(PathClass::EileenData, false));
     let mut on_share = scope();
     on_share.credentials.push(r"\\nas\keys".to_owned());
-    assert_eq!(on_share.problem(), None, "a share is a full path");
+    assert_eq!(on_share.problem(PathForm::Windows), None, "a share is a full path");
     assert_eq!(class_in(&on_share, r"\\NAS\Keys\id"), credential);
 }

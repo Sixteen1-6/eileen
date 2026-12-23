@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use eileen_contracts::machine::ModelRole;
 use eileen_contracts::speech::LanguageSupport;
 
-use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, listed};
+use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, list, listed};
 
 /// An entry for a file that holds `abc`, whose hash is the first example of FIPS 180-4.
 fn abc() -> Model {
@@ -14,16 +14,18 @@ fn abc() -> Model {
         role: ModelRole::Vad,
         file: "vad/abc.onnx".to_owned(),
         url: String::new(),
+        redirects: Vec::new(),
         size: 3,
         sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned(),
         license: "MIT".to_owned(),
+        terms: None,
         languages: LanguageSupport::Any,
         residency: Residency::Always,
     }
 }
 
 /// What reading [`abc`] gives when its file holds `content`, or when there is none.
-fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
+pub(crate) fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
     static READS: AtomicU32 = AtomicU32::new(0);
     let nth = READS.fetch_add(1, Ordering::Relaxed);
     let models = std::env::temp_dir().join(format!("eileen-models-{}-{nth}", std::process::id()));
@@ -46,6 +48,32 @@ fn the_list_pins_the_voice_activity_model_of_the_plan() {
     assert!(
         matches!(listed("no-such-model"), Err(ModelError::Unlisted(name)) if name == "no-such-model")
     );
+}
+
+/// What `eileen-speech setup` takes from the list without checking it again.
+#[test]
+fn every_entry_names_plain_https_hosts_a_full_hash_and_a_file_of_its_own() {
+    let host = |name: &str| {
+        name.contains('.')
+            && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
+    };
+    let models = list().unwrap();
+    let mut files = std::collections::BTreeSet::new();
+    for (name, model) in &models {
+        let rest = model.url.strip_prefix("https://").unwrap();
+        assert!(host(rest.split_once('/').unwrap().0), "{name}: {}", model.url);
+        assert!(model.redirects.iter().all(|to| host(to)), "{name}: {:?}", model.redirects);
+        assert!(model.terms.iter().all(|terms| terms.starts_with("https://")), "{name}");
+        let digit = |b| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+        assert!(model.sha256.len() == 64 && model.sha256.bytes().all(digit), "{name}");
+        let plain = |part: &str| {
+            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        };
+        assert!(model.file.split('/').all(plain), "{name}: {}", model.file);
+        assert!(files.insert(model.file.to_ascii_lowercase()), "{name}: {} twice", model.file);
+        assert!(model.size > 0 && !model.license.is_empty(), "{name}");
+    }
 }
 
 #[test]

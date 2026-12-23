@@ -136,7 +136,7 @@ fn a_quiet_room_clears_the_memory_every_five_seconds() {
 }
 
 #[test]
-fn a_window_that_fails_is_silence_and_the_next_starts_afresh() {
+fn a_window_that_fails_scores_nothing_and_the_next_starts_afresh() {
     // The run fails, then its score is no number, over 1 and under 0.
     for bad in [None, Some(f32::NAN), Some(1.01), Some(-0.01)] {
         let (mut vad, runs) = silero([Some(1.0), bad, Some(0.8)], None);
@@ -144,6 +144,22 @@ fn a_window_that_fails_is_silence_and_the_next_starts_afresh() {
         assert_eq!(scores, [1.0, 0.0, 0.8], "{bad:?}");
         assert_eq!(memories(&runs), [2.0, 3.0, 2.0], "{bad:?}");
     }
+}
+
+#[test]
+fn the_failures_since_the_last_good_window_are_counted_also_over_a_break() {
+    let answers = [None, Some(f32::NAN), Some(0.9), None, None, None].into_iter();
+    let (mut vad, _) = silero(answers, None);
+    let mut counted = vec![vad.failures()];
+    for window in 0..6 {
+        vad.speech_probability(&ramp(1));
+        counted.push(vad.failures());
+        if window == 4 {
+            vad.reset();
+        }
+    }
+    assert_eq!(counted, [0, 1, 2, 0, 1, 2, 3]);
+    assert_eq!(vad.another().failures(), 0, "another source has not failed yet");
 }
 
 #[test]
@@ -197,8 +213,8 @@ fn a_model_that_cannot_score_silence_is_refused_at_the_start() {
 }
 
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
-/// -p eileen-speech silero::tests::owner_pc::`.
-#[cfg(windows)]
+/// -p eileen-speech silero::tests::owner_pc::`, on Linux with `EILEEN_DATA_DIR` set.
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) mod owner_pc {
     use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 

@@ -54,7 +54,7 @@ fn slot0_is_admitted_at_1_3_gb_with_low_paging_and_two_jobs_and_records_its_hold
     let mut memory = FakeMemory::steady(1_331, 5_632, 300);
     let (ticket, _) = run(&store, &mut memory, &clock, &Request::new("cargo xtask test", "wt"));
     let ticket = ticket.unwrap();
-    assert_eq!(ticket.slots(), Slots::Zero, "slot 0");
+    assert_eq!(ticket.slots(), Slots::Single(Slot::Zero), "slot 0");
     assert_eq!(ticket.jobs(), 2, "two compile jobs at 1.3 GB");
     assert!(clock.mono_ms() >= 25_000, "sampled for itself first");
     let holder = slots::slot_holder(root.path(), Slot::Zero).unwrap();
@@ -80,6 +80,16 @@ fn a_command_with_fresh_shared_samples_decides_without_sampling() {
     let (ticket, _) = run(&store, &mut memory, &clock, &Request::new("cargo xtask check", "wt"));
     assert_eq!(ticket.unwrap().jobs(), 2, "admitted from the shared samples");
     assert_eq!(clock.mono_ms(), 0, "no waiting");
+}
+
+#[test]
+fn a_command_that_cannot_read_memory_says_so() {
+    let root = TempRoot::new("unreadable");
+    let request = Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO);
+    let (store, clock) = (Store::at(root.path()), ManualClock::new(NOW));
+    let (result, _) = run(&store, &mut FakeMemory::default(), &clock, &request);
+    let reason = result.unwrap_err().reason;
+    assert!(matches!(reason, Reason::Unreadable(_)), "not that it is still sampling: {reason}");
 }
 
 #[test]
@@ -178,7 +188,11 @@ fn a_second_build_takes_slot0_once_slot1s_build_is_past_its_peak() {
     let _running = slots::try_take_slot(root.path(), Slot::One, &running).unwrap().unwrap();
     let request = Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO);
     let ticket = run(&store, &mut FakeMemory::default(), &clock, &request).0.unwrap();
-    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Zero, 6), "slot 0, under slot 1's rule");
+    assert_eq!(
+        (ticket.slots(), ticket.jobs()),
+        (Slots::Single(Slot::Zero), 6),
+        "slot 0, under slot 1's rule"
+    );
 }
 
 #[test]
@@ -194,7 +208,7 @@ fn exclusive_work_needs_both_slots() {
     drop(first);
     let (ticket, _) = run(&store, &mut FakeMemory::default(), &clock, &request);
     let ticket = ticket.unwrap();
-    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Both, 8), "both slots, up to 8 jobs");
+    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Exclusive, 8), "both slots, up to 8 jobs");
 }
 
 #[test]

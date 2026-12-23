@@ -23,7 +23,7 @@
 //! build took a slot. Writers leave a file of complete, unexpired records in place.
 //!
 //! The runtime needs nothing else from the guard: [`slot_held_now`] (and [`Store::slot_held`])
-//! probes the two build slot locks for the `slot_held` flag every sample and window carries.
+//! probes the build slot locks for the `slot_held` flag every sample and window carries.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -346,7 +346,7 @@ impl Store {
         self.machine
     }
 
-    /// Whether either build slot's lock (`build-slot-0.lock`, `build-slot-1.lock` under this
+    /// Whether any build slot's lock (`build-slot-0.lock` to `build-slot-3.lock` under this
     /// root) is held now: the `slot_held` of a [`Sample`], and of a [`PagingWindow`] when any
     /// of its samples saw it. A brief probe of each lock; a lock file that is missing or cannot
     /// be read counts as free.
@@ -533,7 +533,7 @@ pub fn paging_windows(days: u32) -> io::Result<Vec<PagingWindow>> {
     Store::machine()?.paging_windows_at(RealClock.now_ms(), days)
 }
 
-/// Whether either build slot is held now on this PC (see [`Store::slot_held`]); false when
+/// Whether any build slot is held now on this PC (see [`Store::slot_held`]); false when
 /// the machine root is unknown.
 #[must_use]
 pub fn slot_held_now() -> bool {
