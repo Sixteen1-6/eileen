@@ -3,7 +3,8 @@
 use eileen_contracts::core_io::UserInput;
 
 /// How long after a mute nobody vouched for a press of the user's own may still be a reaction to
-/// the microphone having been on, in milliseconds.
+/// the microphone having been on, in milliseconds. After every other mute the component gives the
+/// same time (`eileen_platform::shell_component::REACTION`).
 pub(crate) const DOUBT_MS: u32 = 1_000;
 
 /// When something no device vouched for last muted, if the user has not pressed or clicked since.

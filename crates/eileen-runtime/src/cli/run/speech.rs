@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(super::arguments(Some(Path::new("said.txt"))), ["--stub", "said.txt"]);
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     #[test]
     fn an_os_with_no_pipes_runs_without_speech_and_says_so_once() {
         use eileen_trace::{names, test_support::capture};

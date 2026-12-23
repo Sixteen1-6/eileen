@@ -335,7 +335,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     assert_eq!(config.doing, doing, "the record the dispatcher reads, not another one");
     assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
-    let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+    let brain = |model: &str| BrainModel { route: Route::CLAUDE, model: model.to_owned() };
     let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };
     assert_eq!(config.brain, Some(expected), "the core's brain");
     assert_eq!(config.models.get("tiny").map(String::as_str), Some("claude-tiny-1"));
@@ -343,7 +343,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
     assert_eq!(config.claude_version, None, "no version without a CLI");
     let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
-    if cfg!(any(windows, target_os = "linux")) {
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
     } else {
         assert!(config.shim_exe.as_os_str().is_empty(), "this OS names no process's image");
@@ -355,16 +355,16 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
 #[test]
 fn the_brain_is_the_routings_and_a_fallback_only_when_it_differs() {
     let mut routing = RoutingConfig::default();
-    let fast = BrainModel { route: Route::Claude, model: "fast".to_owned() };
+    let fast = BrainModel { route: Route::CLAUDE, model: "fast".to_owned() };
     let same = wiring::harness::brain(&routing);
     assert_eq!(same, BrainSetup { primary: fast.clone(), fallback: None }, "the defaults");
     routing.fallback_brain.model = "claude-haiku-5-5".to_owned();
-    let other = BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() };
+    let other = BrainModel { route: Route::CLAUDE, model: "claude-haiku-5-5".to_owned() };
     let differs = wiring::harness::brain(&routing);
     let expected = BrainSetup { primary: fast.clone(), fallback: Some(other) };
     assert_eq!(differs, expected, "its own model");
-    routing.fallback_brain = BackendChoice { backend: Route::Codex, model: "fast".to_owned() };
-    let codex = BrainModel { route: Route::Codex, model: "fast".to_owned() };
+    routing.fallback_brain = BackendChoice { backend: Route::CODEX, model: "fast".to_owned() };
+    let codex = BrainModel { route: Route::CODEX, model: "fast".to_owned() };
     let route = wiring::harness::brain(&routing);
     assert_eq!(route, BrainSetup { primary: fast, fallback: Some(codex) }, "its own route");
 }

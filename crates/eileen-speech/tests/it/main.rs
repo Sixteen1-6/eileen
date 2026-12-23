@@ -2,7 +2,7 @@
 //! and the binary end to end.
 
 #[cfg(test)]
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod core;
 #[cfg(test)]
 mod fuzz_corpus;

@@ -46,7 +46,7 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-shim`.
 //! - Layers: unit tests of the pipe and the session over in-memory streams on paused time, and
-//!   the binary end to end, on Windows and Linux against a real pipe (`it::core`).
+//!   the binary end to end, on Windows, Linux and macOS against a real pipe (`it::core`).
 //! - A bug here starts as a session whose `system/init` lists `eileen` as failed, or whose
 //!   calls all answer that Eileen is not running.
 //!

@@ -1,0 +1,5 @@
+{"hello":{"speaks":[3,2,1],"machine":"m","can":{"a":{"b":1}},"new":1},"x":2}
+{"stream":1}
+{"id":7,"ask":"hologram.show"}
+{"id":7,"cancel":true}
+{"event":"new.kind"}

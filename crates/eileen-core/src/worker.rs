@@ -219,7 +219,7 @@ impl Core {
                 End::Failed { why: "the worker stopped before it finished".to_owned() }
             }
             WorkerEvent::AuthFailed { .. } => {
-                End::Failed { why: format!("{} is not signed in", Route::Claude.display_name()) }
+                End::Failed { why: format!("{} is not signed in", Route::CLAUDE.display_name()) }
             }
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
