@@ -13,9 +13,19 @@ use eileen_contracts::record::CoreSnapshotV1;
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
+#[cfg(unix)]
+use eileen_trace::names;
+#[cfg(unix)]
+use eileen_trace::test_support::{Captured, capture};
+#[cfg(unix)]
+use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
+#[cfg(target_os = "linux")]
+use super::ignored_in;
 use super::{Root, RunArgs, mint_session, not_built_flag, resumed, until_stopped};
+#[cfg(unix)]
+use super::{Stop, stop_asked};
 use crate::cli::CliError;
 use crate::driver::{RunError, Shutdown};
 
@@ -80,6 +90,109 @@ async fn a_second_ctrl_c_drops_a_run_that_will_not_end() {
     assert_eq!(ended.expect("the run ended"), Ok(()), "the second press ends it");
     assert!(shutdown.is_triggered());
     assert_eq!(presses.load(Ordering::Relaxed), 2);
+}
+
+/// Sends this process `signal`, as Ctrl+C (SIGINT), a log out (SIGTERM) or a closed terminal
+/// (SIGHUP) would. Only one test sends any, so no other test's listener can hear it.
+#[cfg(unix)]
+fn send(signal: rustix::process::Signal) {
+    rustix::process::kill_process(rustix::process::getpid(), signal).unwrap();
+}
+
+/// Real signals, so real time: the OS delivers them through tokio's I/O driver, and paused
+/// time would reach the guard the moment the runtime waited on it. Each signal heard is a
+/// `signal.received` that names it. The first of any kind stops the run. Then SIGTERM and
+/// SIGHUP, which the OS often sends in a burst for one stop, leave it stopping, and only a
+/// second Ctrl+C drops it.
+#[cfg(unix)]
+#[test]
+fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
+    use rustix::process::Signal;
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // Listening here first gives each signal a handler, so the run listens even where the
+    // test's process started with one ignored, which `ignored` would otherwise respect.
+    let _held = runtime.block_on(async {
+        [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()]
+            .map(|kind| signal(kind).unwrap())
+    });
+    let signals = [(Signal::INT, "sigint"), (Signal::TERM, "sigterm"), (Signal::HUP, "sighup")];
+    for (first, first_name) in signals {
+        // The run sends each signal once it is polled, after `stop_asked` listened.
+        let shutdown = Shutdown::new();
+        let watched = shutdown.clone();
+        let run = async move {
+            send(first);
+            ShutdownSignal::wait(&watched).await;
+            Err(RunError::Panicked { component: "late" })
+        };
+        let (ended, captured) = capture(|| runtime.block_on(stopped(run, &shutdown)));
+        let ended = ended.unwrap_or_else(|_| panic!("{first_name} was not heard"));
+        assert_eq!(ended, Err(RunError::Panicked { component: "late" }), "the run's own end");
+        assert!(shutdown.is_triggered(), "{first_name} triggers the shutdown");
+        assert_eq!(received(&captured), [first_name]);
+
+        // Each later signal is sent once the run's own listener heard the one before, so the
+        // stop's listeners have heard it too.
+        let shutdown = Shutdown::new();
+        let watched = shutdown.clone();
+        let run = async move {
+            send(first);
+            ShutdownSignal::wait(&watched).await;
+            let mut terminate = signal(SignalKind::terminate()).unwrap();
+            let mut hangup = signal(SignalKind::hangup()).unwrap();
+            send(Signal::TERM);
+            terminate.recv().await;
+            send(Signal::HUP);
+            hangup.recv().await;
+            send(Signal::INT);
+            pending::<Result<(), RunError>>().await
+        };
+        let (ended, captured) = capture(|| runtime.block_on(stopped(run, &shutdown)));
+        let ended = ended.unwrap_or_else(|_| panic!("Ctrl+C after {first_name} was not heard"));
+        assert_eq!(ended, Ok(()), "the second Ctrl+C drops a run that will not end");
+        assert_eq!(
+            received(&captured),
+            [first_name, "sigterm", "sighup", "sigint"],
+            "SIGTERM and SIGHUP leave a stopping run to the driver"
+        );
+    }
+}
+
+/// `run` until it is stopped as `eileen run` stops it, within the guard.
+#[cfg(unix)]
+async fn stopped<R>(run: R, shutdown: &Shutdown) -> Result<Result<(), RunError>, Elapsed>
+where
+    R: Future<Output = Result<(), RunError>>,
+{
+    let mut stops = [Stop::First].into_iter();
+    let stop = move || stop_asked(stops.next().unwrap_or(Stop::Again));
+    timeout(HANG, until_stopped(run, shutdown, stop)).await
+}
+
+/// `nohup` leaves SIGHUP ignored, and `/proc/self/status`'s `SigIgn` mask says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_signal_the_process_started_with_ignored_is_read_from_its_mask() {
+    let status = "Name:\teileen\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000001\n";
+    assert!(ignored_in(status, 1), "SIGHUP");
+    assert!(!ignored_in(status, 2), "SIGINT");
+    assert!(!ignored_in(status, 15), "SIGTERM");
+    assert!(ignored_in("SigIgn:\t8000000000000000\n", 64), "the highest bit");
+    assert!(!ignored_in(status, 0) && !ignored_in(status, 65), "no such signal");
+    assert!(!ignored_in("SigIgn:\tnot a mask\n", 1), "a mask that does not read");
+    assert!(!ignored_in("Name:\teileen\n", 1), "no mask");
+}
+
+/// The signals each `signal.received` names, in order.
+#[cfg(unix)]
+fn received(captured: &Captured) -> Vec<&str> {
+    captured
+        .events_named(names::SIGNAL_RECEIVED)
+        .into_iter()
+        .map(|event| event.fields["signal"].as_str().unwrap())
+        .collect()
 }
 
 #[tokio::test]
