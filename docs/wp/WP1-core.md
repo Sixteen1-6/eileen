@@ -857,6 +857,38 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `clauses::tests::the_ignore_marker_is_taken_out_and_noted_wherever_it_stands`,
   `addressee::tests::the_gate_applies_rules_one_three_and_four_in_order` and
   `it::addressee::*`.
+- `wp1/clause-cut`: spoken clauses end where a person would pause (BUILD.md sections 2.3, "Turn
+  output", and 2.8, the TTS row), in `clauses/pause.rs`. Before, every `.` with a space after it
+  ended a clause and the count cut blindly at six or thirty words, so "Dr. Smith", "Dec. 21",
+  "3 p.m. in Room 5", "No. 5", "12 GB" and "$5 million" were read apart. Now only a full stop
+  after a word that may be shortened waits for what follows: a small letter or a digit goes on,
+  a capital ends the clause except after a title (Mr, Dr, Prof, St, Mt and a few more), after
+  "a.m." or "p.m." unless a day or a month follows ("3 p.m. Tuesday"), and after other initials
+  only before a small word that starts a sentence. A list's "1." never ends one. The cut
+  by words takes the latest place where a phrase begins (before "in", "to", "and"), up to two
+  words past the most, and never beside a number or between two names. Waiting costs nothing
+  after an ordinary word, one letter after a doubtful one, one word after initials or a time, and
+  at most three words past the sixth for the first clause, four when the ninth ends in initials. There is no timer: a brain that pauses right after "at 3 p.m. "
+  holds that clause until its next word or the turn's end. A `---` inside a line is no longer a
+  marker line when the line was cut there while streaming, so a streamed reply and the same reply
+  whole are spoken alike; `---hud---` still counts only as a line, as section 2.3 says. A clause
+  given out before an ignore marker keeps its marks ("* Fine." in "Well. * Fine. ---ignore--- *
+  No."), since a streamed reply has spoken it by then. A property test checks that
+  any split into deltas gives the same clauses, markers and screen part; only a screen part past
+  its maximum may end a few bytes apart. Prior art read, no code taken: Pipecat
+  `utils/text/simple_text_aggregator.py` (f5ebf3e39d), `LiveKit` Agents
+  `tokenize/_basic_sent.py` (14f22c9bf4), stream2sentence `quick_yield_boundary.py` and
+  `avoid_pause_words.py` (0d94b786cf), Home Assistant's sentence-stream `sentence_stream.py`
+  (ba166de913) and UAX 29 rules SB6 to SB8. Better: they wait after every full stop or keep word
+  lists; here only a doubtful word waits, and the count looks for a phrase's start. Known misses:
+  "No." opening a clause before a number is taken for an answer, "3 in. of rain" is cut, and a
+  sentence that ends in initials or a short name before a name or a number ("Elm St. Anna has",
+  "vitamin C. Doctors", "Anna. 3 friends") runs on into the next, so in a long one the cut by
+  words may fall after the next sentence's first words; ranking that stop first would cut inside
+  names ("J. K. / Rowling", "No. / 5"). Tests:
+  `clauses::pause::tests::*` (102 replies), `clauses::tests::only_a_doubtful_end_waits_and_never_long`,
+  `clauses::tests::a_reply_split_anywhere_gives_the_same_clauses_and_screen` and
+  `clauses::tests::a_screen_marker_counts_only_as_a_line`.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

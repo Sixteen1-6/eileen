@@ -6,10 +6,11 @@ dictation, voices and the first-run recording. The agent doing the work keeps it
 ## Goal
 
 Audio capture, render and loopback with echo cancellation; the speech process (VAD, Nemotron,
-end of turn, Kokoro with its espeak-free front end, barge-in windows); the cloning voices (Pocket
-TTS and Chatterbox); tier-0 dictation cleanup; consent enrollment and the speaker check; the
-first-run calibration; the embedding model; the machine profile's speech part; and `models.toml`
-with the speech part of `eileen setup`.
+end of turn, the voice, barge-in windows), where the voice is Phonon 31M through its maker's
+pure-Rust crate `ptts` (decision D101); the cloning voices (Pocket TTS and Chatterbox); tier-0
+dictation cleanup; consent enrollment and the speaker check; the first-run calibration; the
+embedding model; the machine profile's speech part; and `models.toml` with the speech part of
+`eileen setup`.
 
 Its first work is slice S1's and comes before everything else, as two series of small pull
 requests (BUILD.md section 6.6), each part under section 6.1's size and merged in order. The last
@@ -19,8 +20,8 @@ part of each series is the branch named here:
   buffer, playback accounting, the energy barge-in fallback and the core end of the speech pipe
   (decision D81).
 - `wp4/s1-speech` (parts `wp4/s1-speech-<part>`): the speech process's end of the pipe, VAD,
-  Nemotron, end of turn, Kokoro with its front end, barge-in windows and the transcript-injection
-  stub.
+  Nemotron, end of turn, the voice (Phonon through `ptts`), barge-in windows and the
+  transcript-injection stub.
 
 ## Branch, dependencies and files
 
@@ -47,8 +48,9 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    1.25 GB resident, recorded with the machine state.
 4. End of turn: half-finished sentences do not end early on the synthetic set, nor on the
    owner's consented recordings once they exist.
-5. Speech timings measured with the exclusive slot: Kokoro, int8 against fp32, Parakeet against
-   Nemotron, the embedding round trip and the first command after 30 idle minutes.
+5. Speech timings measured with the exclusive slot: Phonon through `ptts`, quiet and under load,
+   on Windows as on macOS, Parakeet against Nemotron, the embedding round trip and the first
+   command after 30 idle minutes.
 6. The owner's head-to-head of Pocket TTS, Chatterbox-Nano and Chatterbox-Turbo, and the engine
    per voice through the settings flow with the `VoiceRealtime` check.
 7. Enrollment refuses another speaker's consent clip and an unconsented dropped clip, and
@@ -690,6 +692,44 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
+- `wp4/s1-speech-phonon` (2026-12-23): Phonon 31M behind `Synth` (`phonon`), the owner's voice
+  of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
+  held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
+  - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
+    against pins in `phonon`, written as `models.toml` entries at Hugging Face revision a924866d
+    (each `file` under the models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which
+    hashes as it streams and returns the path `ptts` opens. They move into `models.toml` as they
+    are with D101, when `eileen-speech setup` should fetch them; no hub, no network.
+  - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
+    or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
+    each item and each piece. Pieces grow from one frame less 10 ms to one second however the
+    sound comes, so the first sound leaves after one frame and a clause of about 28 s fits the 32
+    runs; the held 10 ms makes the last piece always non-empty and marked `last`. The stream is
+    dropped inside a `Beat::call` however the clause ends, since that joins `ptts`'s workers.
+    24 kHz is the contract's rate and playback's `SYNTH_RATE`, so nothing is resampled. English
+    with `Rules::DEFAULT`, normalized once, by `ptts` inside the stream; text with nothing left
+    to say is silence.
+  - **Threads.** `xn`'s pool is started through `xn::threadpool::start_pool_with` on threads of
+    the engine's own, before the model's first operation; `xn::set_num_threads` is never called,
+    since it writes `RAYON_NUM_THREADS` while other threads may read the environment. Two threads
+    by default, as the brief asked; the D101 amendment says four (`speech.threads`), which the
+    owner settles.
+  - **Measured** on this Mac (release build, the sentence in `phonon::tests::owner_pc`, 5 runs,
+    median): 2 threads, first piece 9.5 ms, real-time factor 0.044, warm-up 101 ms; 4 threads,
+    6.4 ms, 0.030, 67 ms. The debug profile is about twice as slow. Peak resident memory of the
+    test process at 2 threads, model loaded and 5 sentences said: 350 MB (not yet broken down).
+  - **Prior art.** gradium-ai/xn-ptts `ptts-ws-server/src/tts.rs` at 3b4ddd91 (a primed session
+    per voice, text that normalizes to nothing is silence); kyutai-labs/pocket-tts
+    `pocket_tts/models/tts_model.py` at 796abfa0 (a stop read between frames). Both hand out one
+    frame at a time; growing pieces and the held tail are what a capped run count needed.
+  - **Evidence.** `phonon::tests` (scripted frames: order, the last piece, stop, a sink that wants
+    no more, a failure part way, the beat, batches of 16 frames cut to one second, no empty piece
+    however many went before, the stream dropped inside the beat, text with nothing to say, the
+    pool and the environment, 25 s within 32 runs, the pins and the file check) and
+    `phonon::tests::owner_pc` (the real model, with `EILEEN_PHONON_MODELS` naming a models folder
+    that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
+  - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
+    voice's thread; the pool's width holds for the life of the process.
 
 ## Surprises
 
@@ -824,6 +864,18 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 
 ## Decisions
 
+- Phonon 31M is the voice, run by `ptts` 0.8.2 (decision D101, `amend/phonon-voice`,
+  2026-12-23). Phonemes are paused: #735 (`wp4/s1-speech-phonemes`) waits, and `phonemes.rs`
+  and `kokoro.rs` hold their plan only until a part takes them out. Where an entry below or a
+  brief names Kokoro as the engine behind `Synth`, read the voice. What was read for it: the
+  `ptts` repository, `gradium-ai/xn-ptts` at commit `3b4ddd9` (`ptts/Cargo.toml`), and the 0.8.2
+  crate (`src/checkpoint.rs`, `src/loader.rs`, `src/hub.rs`, `src/preprocess.rs`, `src/lib.rs`,
+  `src/synth.rs`), with `xn` 0.2.15's `src/threadpool.rs`; what it gives Eileen that the ONNX
+  export would not is in D101. For the voice's part: build the `Synth` with
+  `Normalize::for_lang(Lang::En)` and call no `normalize_text` beside it; start the `xn` pool once
+  with `start_pool_with`, never `set_num_threads`; time each thread count in a process of its own;
+  hold `xn` at 0.2.15 in the lock until 2026-12-28; and measure how long a cancel waits for
+  `ptts`'s two threads to join.
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
   the speech process's life.
 - D82: the callbacks' code runs inside `allocation_counter::measure` in tests, which assert an
