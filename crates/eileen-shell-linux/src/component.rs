@@ -611,7 +611,7 @@ mod tests {
 
     use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
     use eileen_contracts::ports::Backpressure;
-    use eileen_dbus_linux::testing::PrivateBus;
+    use eileen_dbus_linux::{Names, owner_changes, testing::PrivateBus};
     use eileen_stdx::soft_assert::{self, Mode};
 
     use super::*;
@@ -724,22 +724,22 @@ mod tests {
         }
     }
 
-    /// Its call answers `Unavailable`, as one that reached no bus does, but its item is there. A
-    /// second call would show nothing on the bus, so the test looks for the miss that asks for it.
-    #[test]
-    fn a_tray_that_waits_for_a_watcher_is_not_tried_again() {
+    /// Its call answers `Unavailable`, as one that reached no bus does, but its item is there. The
+    /// bus shows no second call, so the test looks for the miss that asks for one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tray_that_waits_for_a_watcher_is_not_tried_again() {
         let bus = PrivateBus::start();
+        let conn = bus.connect().await;
+        let mut items = owner_changes(&conn, Names::Namespace("org.kde")).await.unwrap();
         let bridge = Some(Bridge::on_private_bus(&bus).unwrap());
         let config = ShellConfig { bridge, mute_chord: None, ..ShellConfig::default() };
-        // Closed, so the thread's work is the start's calls alone.
-        let (_, jobs) = mpsc::channel(1);
-        let (_mic, shown) = watch::channel(false);
+        let ((_, jobs), (_mic, shown)) = (mpsc::channel(1), watch::channel(false));
         let (_stop, stopped) = watch::channel(());
-        let (missed, _unbound) = mpsc::channel(1);
-        let (tray_missed, mut no_item) = mpsc::channel(1);
+        let ((missed, _unbound), (tray_missed, mut no_item)) = (mpsc::channel(1), mpsc::channel(1));
         let clock = Arc::new(*eileen_stdx::clock::system());
         let given = Given { clock, asked: Arc::default(), missed, tray_missed };
-        serve(config, given, jobs, shown, &stopped);
+        tokio::task::block_in_place(|| serve(config, given, jobs, shown, &stopped));
+        tokio::time::timeout(DEFAULT_DEADLINE.budget(), items.next()).await.expect("no item came");
         assert!(no_item.try_recv().is_err(), "a miss, though the item is on the bus");
     }
 
