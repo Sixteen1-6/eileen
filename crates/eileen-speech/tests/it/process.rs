@@ -144,7 +144,8 @@ async fn setup_and_eileen_run_take_the_same_data_folder() {
         assert_eq!(models, expected.as_ref().map(|data| data.join("models")), "{vars:?}: {err}");
         assert!(fs::read_dir(&root.0).unwrap().next().is_none(), "{vars:?}: setup made something");
 
-        let run = ["run", "--audio-source", "wav:not-there.wav"];
+        // A capture in place of the speakers, as every test's run of `eileen` gives.
+        let run = ["run", "--audio-source", "wav:not-there.wav", "--audio-sink", "capture:never"];
         let (_, _, err) = asked(ChildSpec::new("eileen", &eileen).args(run)).await;
         let why = if expected.is_some() { "its file cannot be read" } else { "EILEEN_DATA_DIR" };
         assert!(err.contains(why), "{vars:?}: {err} ({STALE})");

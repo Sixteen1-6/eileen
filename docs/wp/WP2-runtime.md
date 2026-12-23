@@ -1216,6 +1216,76 @@ Every pull request also meets the rules section 6.1 sets for every package.
     there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
     failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
     `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+- `wp2/real-sound` (feature, a part of W1 order item 13, ahead of `wp2/s1-live`): a normal
+  `eileen run` hears the default microphone and speaks through the default speakers.
+  `eileen-cli`'s `wiring::sound` gives the audio component its ends after the routes' files are
+  made, so a run refused for a flag, a port or a pipe has none.
+  - **Each OS in one function.** `sound::devices` gives Windows' `eileen_audio::microphone()` and
+    `speakers()`, Linux's speakers alone (#853's choice: its microphone is one line more once WP10
+    wants it), and nothing on macOS, where the Mac's devices join in that OS's function and its
+    `MADE` beside it (what the test expects) once `eileen_audio::device` has them and the crate's
+    root exports them on macOS too. #853's statement in `Routes::make` moved there, unchanged
+    in effect.
+  - **What a flag means.** Any flag for tests keeps the real microphone closed: a test never
+    listens to the room, and the log says it hears nothing (`test.route` with `silent`). Only
+    `--audio-sink` takes the real speakers away, as on Linux since #853: `--audio-source` alone
+    is a recording answered aloud, and a stub run with neither flag speaks aloud and hears
+    nothing. Listening is what a test must never do by accident; being heard is what WP10's lane
+    for a heard run needs.
+  - **No test opens a device by accident.** Every command line `eileen-cli`'s integration tests
+    start or run goes through `it::support::no_real_device`, which fails a run with no flag for
+    tests or without `--audio-sink`; the runs that are refused at their start give a capture
+    that is never made. Found and checked: `it::process` (the refusals, `wired_run` of the two
+    Linux signal tests, the data-folder test), `it::commands` (`--test-harness` and
+    `--replay-models`), `it::run::e2e` (all pass both ends, and the new capture-alone run), and
+    `it::run`'s two muted runs, which build their own components. Outside the crate:
+    `eileen-speech`'s `it::process::setup_and_eileen_run_take_the_same_data_folder` (Linux),
+    which now passes a capture as well. `eileen-shell-linux`'s runs
+    have their own wiring with no audio component or pass both flags. The e2e runs also fail if
+    the log names any `device`.
+  - **Mute.** A run started with `--muted` wraps the real microphone so the audio component's
+    first start, the one the core's first step takes back, opens nothing; only an unmute opens it.
+  - **What a person is told.** A missing, refused, lost or returned device is a `sound.device`
+    warning in plain words, once per change, read from the stream's health the audio component
+    already asks for; no device name, since one can hold a person's. What was told last is kept
+    across a mute, so an unmute with the microphone still missing says nothing again. A stream
+    counts as stalled after 2 s, but the device thread gives a first buffer 5 s (a Bluetooth
+    headset changes profile), so a device with no buffer yet is told as missing only after those
+    5 s, on the run's clock; the 5 s is a copy of `eileen-audio`'s private constant, which that
+    crate could export. A device that never worked and then does is told it works now, not again. A run lacking an end says so
+    once (`sound.unserved`: `no_devices`, `no_microphone`, `no_speakers` or `no_speech`).
+    Missing and refused look the same to the audio component, and nothing carries either to
+    the HUD: a later part needs a contract event for a device's state (and for missing versus
+    refused, an `AudioError` kind from `eileen-audio`).
+  - **Headphones.** The first line of a run with both real devices asks for headphones: the
+    loopback and the echo canceller are not wired yet, so on open speakers Eileen would hear her
+    own answer as the user's, or be stopped by it.
+  - **The data folder.** The speech process is given `EILEEN_DATA_DIR`, the run's folder as a
+    full path, with `--data-dir` or without it. `eileen-speech setup` run by hand now finds the
+    folder a run without `--data-dir` uses on macOS too (it read `LOCALAPPDATA` there).
+  - **Read.** Handy (`src-tauri/src/managers/audio.rs`, commit da0efb5e43), Zed
+    (`crates/audio/src/audio_pipeline.rs`, commit 424843ec7f), LiveKit's Rust SDK
+    (`livekit/tests/platform_audio_test.rs`, commit 3e9c6ef265) and OBS Studio
+    (`plugins/win-wasapi/win-wasapi.cpp`, commit 8057a2e642). Ideas only; no code was copied.
+  - **Taken.** The OS's default device, followed when it changes and retried when it goes (OBS's
+    default-device tracking, which `eileen-audio`'s device thread already does); a missing device
+    is a state the person is shown, not only a log line (Handy's unavailable microphone).
+  - **Better here.** Zed falls back to the default with a warning for the log, and Handy names the
+    device to the UI; here the words say what to do and name no device. LiveKit keeps its device
+    tests behind a cargo feature, which an all-features build turns on; here no feature or
+    variable can open a device in a test, and a test's command line that could is a failing test.
+  - **Tests.** `wiring::sound::tests` (seven), `it::support::only_a_run_with_a_capture_may_start_here`,
+    `it::run::a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted`,
+    `it::run::e2e::a_capture_alone_hears_nobody`,
+    `it::process::setup_by_hand_and_a_run_find_the_same_data_folder`; in `eileen-runtime`,
+    `speech::tests::starting::a_real_speech_process_looks_in_the_data_folder_of_its_run` and
+    `cli::run::speech::tests::the_speech_process_is_told_the_run_s_data_folder_by_its_full_path`;
+    in `eileen-speech`, `setup::tests::the_data_folder_follows_section_2_15_on_each_os`.
+  - **Not verified.** The Windows lines (`sound::devices` under `cfg(windows)`) were read, not
+    compiled, and no run here has heard a real microphone. A normal run on Windows lights the
+    microphone indicator while `eileen-speech` without `--stub` is not built yet.
+  - **Amendment wanted.** BUILD.md section 3.5's row for `eileen run` could say what one sound
+    flag alone means, as above.
 
 ## Surprises
 
