@@ -30,6 +30,9 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# The session tests' second client, pactl, starts through `spawn`
+# (tests/session/lane.rs), as every child does.
+eileen-supervisor.workspace = true
 proptest.workspace = true
 # Paused time, for the bound on the answer a defaults watch waits for (src/defaults.rs).
 tokio = { workspace = true, features = ["test-util"] }

@@ -890,6 +890,7 @@ dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "eileen-trace",
  "proptest",
  "rustix",
@@ -912,6 +913,7 @@ version = "0.0.0"
 dependencies = [
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "proptest",
  "rustix",
  "thiserror 2.0.21",

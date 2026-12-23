@@ -41,6 +41,9 @@ zbus = { workspace = true, features = ["proxy"] }
 eileen-dbus-linux = { workspace = true, features = ["private-bus"] }
 # FakeAudioEndpoints and the desktop fixture machine, the AudioEndpoints suite's reference stage.
 eileen-platform = { workspace = true, features = ["fake"] }
+# The session tests' second client of the audio server, pactl, starts through `spawn`, as every
+# child does (`lane.rs` of eileen-audioserver-linux's tests/session/, which they include).
+eileen-supervisor.workspace = true
 # The capture layer, to read the line a revert that leaves its thread logs.
 eileen-trace = { workspace = true, features = ["testing"] }
 proptest.workspace = true
