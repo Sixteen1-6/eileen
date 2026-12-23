@@ -191,13 +191,17 @@
 //! the connection that answered the session's `CreateSession`, is a press (BUILD.md section 2.9).
 //! Every doubt leaves the microphone off, so a press unmutes only when:
 //!
-//! - `set_tray` was last told that the core is muted, and no press has toggled since. A root that
-//!   does not follow the core never says so, and nothing says so of a mute still on its way;
+//! - `set_tray` was told that the core is muted before it was made, and no press has toggled since
+//!   without another muting after it. A root that does not follow the core never says so, and
+//!   nothing says so of a mute still on its way;
 //! - the portal's times say it is a new press made just now ([`LinuxShellEvent::Hotkey`]'s `made`),
-//!   which the first of a session, a replay, one read over a second late, and a press up to 2.5 s
-//!   after one whose release never came, which may be a held key's repeat, cannot show;
-//! - it was not made before a mute no press asked for, or within a second after: the user may have
-//!   meant to mute. Their next press unmutes, as `eileen-shell-win`'s `doubt.rs` has it.
+//!   which the first of a session, a replay, one read over a second late, and one up to
+//!   [`PRESS_GAP`] after the last, as a doubled press is, cannot show. Nor can one up to 2.5 s
+//!   after the last whose release never came, which may be a held key's repeat: where GNOME drops
+//!   the release each time, only a longer pause or a clean release lets a press unmute;
+//! - it is not the first since a mute no press asked for, made before it or within a second after:
+//!   the user may have meant to mute. Their next press may unmute, as `eileen-shell-win`'s
+//!   `doubt.rs` has it.
 //!
 //! # Traps
 //!

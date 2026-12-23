@@ -1830,17 +1830,17 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
 - `wp10/portal-press-unmutes` (amendment, after #797): a press of the Linux mute
   hotkey unmutes, option 2 of "The device rule on Linux" (Decisions to record) and nothing wider,
   by WP10's choice (its Status line says on what word). The press must be the portal's, new and
-  made just now by the portal's own times, which `ShortcutEvent::Activated` now carries, while
-  `set_tray` last showed the core muted, and past `eileen-shell-win`'s second of doubt after a
-  mute that no press asked for. Every other press of it, and the tray's item, only mutes, and no
+  made just now by the portal's own times, which `ShortcutEvent::Activated` now carries, more than
+  600 ms after the last, and made once `set_tray` had shown the core muted. The first press within
+  `eileen-shell-win`'s second of doubt after a mute that no press asked for mutes too. Every other press of it, and the tray's item, only mutes, and no
   event approves or denies. An input the core's full queue refuses is offered again as a mute.
   The new tests are `eileen-shell-linux`'s `host::mute::tests`, `host::shortcuts::times::tests`
   and `it::shell_unmute` (the component on the private bus: a press unmutes, and a forged, late,
-  replayed, repeated or closed session's one does not), and
+  replayed, doubled, repeated or closed session's one does not), and
   `eileen-shell-linux::it::core_mute::the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it`
   and `run_stop::e2e`'s hotkey case press again and see the microphone on. BUILD.md sections 2.5,
   2.6, 2.9, 3.3.3, 3.3.4, 3.3.6 and 7 and LINUX.md sections 3, 4, 6 and 7 follow. It closes point
-  35 on 26.04 and advances BUILD.md 6.12 acceptance 3's mute piece against fakes: no GNOME 50
+  35 on 26.04, not on 24.04 or KDE Plasma, and advances BUILD.md 6.12 acceptance 3's mute piece against fakes: no GNOME 50
   desktop has shown it.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
@@ -2088,8 +2088,9 @@ WP10's work; each item says what it changes for Linux:
   (`eileen-shell-win`'s Invariants). That is the owner's rule for an input nothing vouches for:
   it may mute and never unmute. Linux's tray item and portal hotkey follow it with no owner
   decision since #625 (`wp10/shell-mute-inputs`), and the Linux shell component sends those
-  mutes to the core's input queue since #629 (`wp10/shell-component-mute`); unmute, approve and
-  deny still wait for the device rule (Findings for other packages). Nothing calls
+  mutes to the core's input queue since #629 (`wp10/shell-component-mute`). Since
+  `wp10/portal-press-unmutes` a portal press of the hotkey unmutes too, and approve and deny stay
+  voice only on Linux (Findings for other packages). Nothing calls
   `WinShell::start` yet: `eileen-cli` still gives `eileen run` the Windows shell's idle
   component (`wiring.rs`), and since #457 Linux `eileen-shell-linux`'s.
 - #588 (`wp2/platform-chord`, as fc9e20b): one chord grammar, `eileen_platform::chord::Chord`,
@@ -2307,11 +2308,11 @@ classifier reads Linux's paths (the path classes' lead below), and the zone read
 Where Windows leads, and what would close each, the last since the owner's merges in the list
 above:
 
-- Unmute from the tray, and from the mute hotkey on GNOME 46. `WinShell::start(on_input)`
+- Unmute from the tray, and from the mute hotkey on GNOME 46 and KDE Plasma. `WinShell::start(on_input)`
   unmutes when Raw Input saw a device click, or a device hold the hotkey's modifiers (#586,
   #590). On Linux the tray's item only mutes, and since `wp10/portal-press-unmutes` a portal
   press of the mute hotkey unmutes, where the desktop serves the portal (Findings for other
-  packages, point 35).
+  packages, point 35) and gives its signals times.
 - Path classes. The runtime's `place` and `classify` read Windows' grammar, so every Linux path
   is `Unknown`, whatever `LinuxPathProbe` answers (#443, above): WP2's Linux classes, through the
   rules of form #516 gives (`PathForm::Linux`).
@@ -3580,10 +3581,10 @@ keyboard does. Muting needs no proof: the owner's `WinShell::start` reports `Set
 a press or a click nothing vouches for (#586, #590), and since `wp10/shell-mute-inputs`
 `LinuxShell::with_inputs` turns the mute hotkey's press and the tray's mute item into
 `SetMute(true)` alone in the same way, which the shell component sends to the core since
-`wp10/shell-component-mute`. So the finding is
-now about unmute, approve and deny: nothing on Linux is a way to unmute, and what the rule's Linux
-form is, which of those inputs may then reach the core and from which source, is the owner's
-decision. `ShellHost` still hands no press or click to the core: the owner's Windows answer is a
+`wp10/shell-component-mute`. So the finding was then about unmute, approve and deny: until
+`wp10/portal-press-unmutes` nothing on Linux was a way to unmute, and the rule had no Linux form
+to say which of those inputs may reach the core and from which source.
+`ShellHost` still hands no press or click to the core: the owner's Windows answer is a
 sink given to the shell's constructor, not a trait method (CS15, below). The proposed record
 "The device rule on Linux: what may unmute, approve and deny" (Decisions to record,
 `wp10/device-rule-linux`) says what can make each of these inputs and recommends that the
@@ -4169,21 +4170,20 @@ reach the core's input queue in `eileen run` on Linux:
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
     and the driver resumes from `Setup::snapshot` (`eileen-runtime`'s `driver.rs`), so the mute
     is meant to outlive a restart. Nothing persists the snapshot yet, so today a restart unmutes.
-    On Linux nothing else does: no HUD sends `Typed` or a device's `Hud` click there, `eileen
-    say` never unmutes (`eileen-core`'s `tests::eileen_say_cannot_unmute`), and no hotkey press
-    or tray click is vouched for by a device. Since `wp10/shell-component-mute`, a press of the
-    mute hotkey or a choice of the tray's mute item, the user's or any program's on the session
-    bus, mutes Eileen in `eileen run`. So the day WP2's store persists the snapshot, a Linux mute
-    lasts until the device rule's Linux form lets something unmute, and that rule, proposed in
-    `wp10/device-rule-linux` ("The device rule on Linux", Decisions to record), becomes a
-    blocker for Linux until the owner answers it. WP10 asks of the owner a decision on it before
-    or with the store; asked of WP2: the store's pull request says that Linux has no unmute, so
-    that the two land together.
-    Until then S1-L's hotkey and tray checks run with a restart between them (LINUX.md section 7).
-    Since `wp10/portal-press-unmutes` the mute hotkey's press unmutes where the portal serves
-    `GlobalShortcuts`, as on 26.04, so the point is closed there and the checks need no restart.
-    It stays for 24.04, whose GNOME 46 serves none: asked of WP2, the store's pull request says
-    that there a restart no longer unmutes and nothing else does.
+    On Linux nothing else did before `wp10/portal-press-unmutes`: no HUD sends `Typed` or a
+    device's `Hud` click there, `eileen say` never unmutes (`eileen-core`'s
+    `tests::eileen_say_cannot_unmute`), and no hotkey press or tray click is vouched for by a
+    device. Since `wp10/shell-component-mute`, a press of the mute hotkey or a choice of the
+    tray's mute item, the user's or any program's on the session bus, mutes Eileen in `eileen
+    run`. Since `wp10/portal-press-unmutes` the hotkey's press unmutes where the portal serves
+    `GlobalShortcuts` and gives its signals their times, as on 26.04 ("The device rule on Linux",
+    Decisions to record), so the point is closed there and S1-L's hotkey and tray checks need no
+    restart between them (LINUX.md section 7).
+    It stays for 24.04, whose GNOME 46 serves none, and for KDE Plasma, whose kglobalacceld sends
+    every signal with the time 0 (`src/component.cpp`, read on 2026-12-23), so that no press
+    there can show that it is new: from the day the store persists the snapshot, a mute there
+    lasts. Asked of WP2: the store's pull request says that on those two desktops a restart no
+    longer unmutes and nothing else does.
 
 For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
 (`wp10/shell-chord-grammar`):
@@ -5777,8 +5777,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   amendment on 2026-12-22. It also departs, for the Linux mute hotkey alone, from D51's "The
   approve, deny and unmute hotkeys count only when Raw Input saw the chord come from a keyboard",
   which this record had not named. What it decided where the recommendation left room: a press
-  whose own time cannot show that it is new and made just now, one made while the shell does not
-  know the core to be muted, and an input the core's queue refused each only mute (`host.rs`'s
+  whose own time cannot show that it is new and made just now, as a doubled one's cannot, one
+  made while the shell does not know the core to be muted, and an input the core's queue refused each only mute (`host.rs`'s
   "Inputs" and `component.rs`). The desktop server's refusal to press the mute trigger waits for
   that server. The plan was: section 2.5 (:541), where the approve
   and deny hotkeys count on Windows alone; section 2.9 ("HUD." and "Tray and hotkeys", :792 and

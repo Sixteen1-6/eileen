@@ -72,8 +72,9 @@
 //! as the owner's Windows shell has it for a click nothing vouches for. A portal shortcut's press
 //! names no device, but only the connection that serves the shell's portal session can send one,
 //! so it counts for unmute and for nothing more: approve and deny stay voice only. Without the
-//! portal, as on Ubuntu 24.04, nothing unmutes but a restart, and once WP2's store persists the
-//! core's snapshot (`CoreSnapshotV1::muted`) nothing does.
+//! portal, as on Ubuntu 24.04, and with one that gives its signals no times, as KDE Plasma's does
+//! (kglobalacceld sends every one 0), nothing unmutes but a restart, and once WP2's store persists
+//! the core's snapshot (`CoreSnapshotV1::muted`) nothing does.
 //!
 //! Traps:
 //!

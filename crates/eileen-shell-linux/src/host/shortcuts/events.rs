@@ -36,8 +36,8 @@ pub enum LinuxShellEvent {
         id: u32,
         /// When the press was made, by the shell's clock, where the portal's times vouch that it
         /// is a new press made just now; `None` where they cannot, as for the session's first, a
-        /// replay, one read over a second late, and what may be a held key's repeat (the module
-        /// `times` says how). One with `None` must never unmute.
+        /// replay, one read over a second late, one too soon after the last, and what may be a held
+        /// key's repeat (the module `times` says how). One with `None` must never unmute.
         made: Option<MonoTime>,
     },
     /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
