@@ -1,8 +1,8 @@
 //! The AT-SPI2 client against fake services: the accessibility bus the launcher names, the
 //! addresses it refuses and the connect's bound, the registry's applications, each object's
 //! reads, a gone app and an app's own error names, the walk's order, limits, budget and failures,
-//! children read by index and wrong counts, the password rule, the call timeout, the toolkit switch
-//! and the proxies' property caches.
+//! children read by index and wrong counts, the password role, the call timeout, the toolkit switch
+//! and the proxies' property caches. The rest of a text's read is in `text`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -33,7 +33,7 @@ const BUDGET: Duration = Duration::from_millis(500);
 const SLOW: Duration = Duration::from_secs(1);
 
 /// The members of the method calls `stream`'s connection has received so far.
-fn members(stream: &mut zbus::MessageStream) -> Vec<String> {
+pub(crate) fn members(stream: &mut zbus::MessageStream) -> Vec<String> {
     let mut members = Vec::new();
     while let Some(message) = ready_now(stream) {
         let message = message.unwrap();
@@ -632,7 +632,8 @@ async fn password_text_is_refused_without_asking_for_it() {
     let password = Node { role: 40, text: Some("hunter2".to_owned()), ..Node::default() };
     let password = app.add("/password", password).await;
     let letter = "Dear \u{202E}Ada,\u{2066} the plan is long".to_owned();
-    let plain = app.add("/plain", Node { role: 61, text: Some(letter), ..Node::default() }).await;
+    let plain = Node { role: 61, text: Some(letter), any_range: true, ..Node::default() };
+    let plain = app.add("/plain", plain).await;
     app.add("/button", Node { role: 43, ..Node::default() }).await;
     let atspi = Atspi::new(&a11y.connect().await);
     assert_eq!(
@@ -640,7 +641,7 @@ async fn password_text_is_refused_without_asking_for_it() {
         DbusError::Refused { what: "accessible text", reason: "a password field" },
         "a password field is refused by its role"
     );
-    assert_eq!(*password.text_reads.lock().unwrap(), [], "its text is never asked for");
+    assert_eq!(count(&password.text_uses), 0, "nothing of its Text is ever asked for");
     let text = atspi.text(&app.object("/plain"), 9).await.unwrap();
     assert_eq!(text.get(), "Dear Ada,", "a plain field's text, sanitized and kept to 9 characters");
     assert_eq!(*plain.text_reads.lock().unwrap(), [(0, 9)], "asked once, for the first 9");
