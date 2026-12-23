@@ -228,8 +228,16 @@ names! {
     SHELL_MUTES = "shell.mutes", Event, "core", parents: [Any], outlives: false, fields: ["hotkey", "tray"];
     /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
     /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
-    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
-    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
+    /// One line per flag at start, one with `silent` (`microphone`) when a test has no recording,
+    /// and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "silent", "error"];
+    /// The run lacks a real device it would use: Eileen has none on this OS yet (`no_devices`),
+    /// or no microphone (`no_microphone`) or no speakers (`no_speakers`) here, or the run has no
+    /// speech process, so it opens neither (`no_speech`). Once at start.
+    SOUND_UNSERVED = "sound.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A run's real microphone and speakers, in words for the person at it: one line at start
+    /// without fields, then one each time the `device` stops working or works again.
+    SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
