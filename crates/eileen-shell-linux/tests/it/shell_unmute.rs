@@ -147,7 +147,10 @@ impl Desk {
         let named = owner_changes(rig.host(), Names::Namespace("org.kde"));
         let mut named = rig.runtime.block_on(named).unwrap();
         // The session bus is there, as the thread's first call finds it.
-        let connect = |buses: Buses| async move { Ok(drop(buses.session().await?)) };
+        let connect = |buses: Buses| async move {
+            let _session = buses.session().await?;
+            Ok(())
+        };
         config.bridge.as_ref().unwrap().call("session bus", DEFAULT_DEADLINE, connect).unwrap();
         let detour = Detour::new(&rig.bus);
         let mut kept = None;

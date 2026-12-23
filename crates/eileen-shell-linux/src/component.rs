@@ -448,8 +448,9 @@ struct Unbound {
 
 /// The thread's work: connects the session bus, makes the shell and shows the hotkey and the
 /// tray, then takes each job in turn until the queue closes or the component ends, showing the
-/// tray again first when `mic` changed or its next try is due. It returns at once when the bus is not there, which
-/// leaves the component idle, and drops the shell, then its bridge handle, as it returns.
+/// tray again first when `mic` changed or its next try is due. It returns at once when the bus is
+/// not there, which leaves the component idle, and drops the shell, then its bridge handle, as it
+/// returns.
 fn serve(
     config: ShellConfig,
     given: Given,
