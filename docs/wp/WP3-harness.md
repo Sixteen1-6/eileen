@@ -792,11 +792,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   brain, before the model's first message. A version it cannot read is refused too, since nothing
   then shows that the guard blocks; every recorded init gives one. The version comes from the init
   and not from the located install, because the native installer's layout does not always give one
-  and the CLI may update itself between the two. A worker gives `Refused { reason: CliTooOld }`,
+  and the CLI may update itself between the two. A worker whose first turn gives output before an
+  init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
+  cannot parse does not skip the check; a failed `result` still passes, because it ends the job
+  and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
   which the core says as a sentence; a brain gives its exit and the log has the reason. Not
   reproduced on a CLI between the two versions. Tests:
   `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
-  `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`
+  `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
+  `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
   and `eileen-stub-harness::it::brain::a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text`.
 
 ## Surprises

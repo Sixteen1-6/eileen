@@ -194,6 +194,9 @@
 //!   name before anything there is looked at, rather than canonicalizing, which would open
 //!   whatever the link leads to.
 //! - CI never holds vendor credentials, and no code path opens a vendor credential file.
+//! - Only a CLI from [`locate::MIN_CLI`] on blocks a tool call when its guard hook fails, so every
+//!   init's version is checked, and a session that gives output before a readable init is ended
+//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
@@ -446,8 +449,8 @@ pub enum DriverError {
     /// never bound, or is killed at that init (section 2.5).
     #[error("the session does not list eileen as connected")]
     EileenNotConnected,
-    /// The brain must start each answer with its own checked `system/init`.
-    #[error("the brain received output before this turn's init")]
+    /// A brain must start each answer, and a worker its first turn, with a checked `system/init`.
+    #[error("the session gave output before an init that could be checked")]
     MissingInit,
     /// A brain's `system/init` listed another server alongside Eileen.
     #[error("the brain reported an unexpected MCP server")]

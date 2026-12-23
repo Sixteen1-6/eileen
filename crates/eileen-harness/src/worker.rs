@@ -164,11 +164,36 @@ impl WorkerDriver for ClaudeWorker {
                             continue;
                         }
                         self.gave_init = true;
+                    } else if !self.gave_init && needs_init(&line) {
+                        self.cli.refuse(DriverError::MissingInit).await;
+                        continue;
                     }
                     self.pending.extend(stream::worker_events(line));
                 }
             }
         }
+    }
+}
+
+/// Whether a session that gave no init it could be checked by ends at `line`: anything of a turn,
+/// or a line that may have been that init. A failed `result` passes, since it ends the job and
+/// can say why, such as a missing sign-in.
+fn needs_init(line: &Line) -> bool {
+    match line {
+        Line::Assistant(_)
+        | Line::ToolResults(_)
+        | Line::TextDelta(_)
+        | Line::Partial
+        | Line::Malformed { .. } => true,
+        Line::Result(result) => !result.is_error,
+        Line::Init(_)
+        | Line::RateLimit(_)
+        | Line::HookStarted(_)
+        | Line::HookResponse(..)
+        | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
+        | Line::Control(_)
+        | Line::Unknown { .. } => false,
     }
 }
 
