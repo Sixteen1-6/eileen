@@ -5,6 +5,9 @@
 //! - **Ports.** The intent resolver is slice S1's `SliceResolver` until WP7 builds
 //!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
 //!   their crates' own.
+//! - **Platform.** On Linux, [`platform`] starts `eileen-shell-linux`'s `LinuxPlatform` before
+//!   anything is made, so the shell component and the servers' path probe share the process's
+//!   one D-Bus bridge; on any other OS it holds nothing.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
@@ -18,11 +21,12 @@
 //!   `routing` (the brain's slots and the model names), and the registry as its
 //!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
 //!   read one `routing`.
-//! - **Local time.** On Windows and macOS the offsets from UTC for this year and the next come
-//!   from the zone reader of `eileen-shell-win` or `eileen-shell-mac`; when it cannot read them
-//!   the core speaks UTC and a `local_time.unread` warning says so. On Linux it speaks UTC until
-//!   WP10 wires `eileen-shell-linux`'s reader.
+//! - **Local time.** On Windows, macOS and Linux the offsets from UTC for this year and the next
+//!   come from the zone reader of `eileen-shell-win`, `eileen-shell-mac` or `eileen-shell-linux`
+//!   (`/etc/localtime`); when it cannot read them the core speaks UTC and a `local_time.unread`
+//!   warning says so. On any other OS the core speaks UTC.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use eileen_audio::AudioConfig;
@@ -46,17 +50,18 @@ use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
 use speech::Speech;
 
-/// Everything a run with these arguments runs: its test routes, the runtime's servers and the
-/// speech process's pipe, then the core of [`core()`] with the models of [`models`] over the
+/// Everything a run with these arguments runs: its test routes, the [`platform`], the runtime's
+/// servers and the speech process's pipe, then the core of [`core()`] with the models of [`models`] over the
 /// servers' session registry and the core's `routing`, all made and none started.
 ///
 /// # Errors
 ///
-/// A part that could not be made, named: a test route, a server's port or pipe, the speech
-/// pipe, Eileen's own executable, or the OS's random generator.
+/// A part that could not be made, named: a test route, Linux's D-Bus bridge, a server's port or
+/// pipe, the speech pipe, Eileen's own executable, or the OS's random generator.
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
-    let (parts, doing) = server_parts(root);
+    let platform = platform(root.data_dir)?;
+    let (parts, doing) = server_parts(root, &platform);
     let probe = Arc::clone(&parts.probe);
     let made = servers(root, parts)?;
     let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
@@ -67,7 +72,7 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let config = core_config();
     let registry = Registry { sessions: made.sessions, probe };
     let models = models(args, root, registry, &config.config.routing, &doing, stub);
-    let mut wired = core(config, models, speech, sound);
+    let mut wired = core(&platform, config, models, speech, sound);
     wired.components.extend(made.components);
     Ok(wired)
 }
@@ -91,6 +96,41 @@ pub fn models(
     }
 }
 
+/// What the platform's crate gives the run's other parts: on Linux, `eileen-shell-linux`'s
+/// `LinuxPlatform`, whose one D-Bus bridge the shell component and the path probe share.
+#[cfg(target_os = "linux")]
+pub type Platform = eileen_shell_linux::LinuxPlatform;
+
+/// What the platform's crate gives the run's other parts: nothing off Linux, where each part
+/// is made on its own.
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug)]
+pub struct Platform;
+
+/// The platform of this machine for Eileen's data folder `data_dir`: on Linux,
+/// `LinuxPlatform::start`, which starts the bridge, connecting each bus on first use, and reads
+/// this machine and session.
+///
+/// # Errors
+///
+/// [`CliError::Wiring`] when the bridge's thread or runtime did not start.
+#[cfg(target_os = "linux")]
+pub fn platform(data_dir: &Path) -> Result<Platform, CliError> {
+    Platform::start(data_dir)
+        .map_err(|error| CliError::Wiring(format!("Linux's D-Bus bridge did not start ({error})")))
+}
+
+/// The platform of this machine: nothing to start off Linux.
+///
+/// # Errors
+///
+/// None off Linux.
+#[cfg(not(target_os = "linux"))]
+#[expect(clippy::unnecessary_wraps, reason = "Linux's form of the same call, which can fail")]
+pub const fn platform(_data_dir: &Path) -> Result<Platform, CliError> {
+    Ok(Platform)
+}
+
 /// The core's configuration: the defaults until settings load, in the PC's time zone, which
 /// needs no part of the machine but the zone reader.
 #[must_use]
@@ -99,10 +139,16 @@ pub fn core_config() -> CoreConfig {
 }
 
 /// The core with `config`, its ports and the components of [`components`] around `models`,
-/// `speech` and `sound`.
+/// `speech` and `sound`, the shell on `platform`.
 #[must_use]
-pub fn core(config: CoreConfig, models: Box<dyn Component>, speech: Speech, sound: Sound) -> Wired {
-    Wired { config, ports: ports(), components: components(models, speech, sound) }
+pub fn core(
+    platform: &Platform,
+    config: CoreConfig,
+    models: Box<dyn Component>,
+    speech: Speech,
+    sound: Sound,
+) -> Wired {
+    Wired { config, ports: ports(), components: components(platform, models, speech, sound) }
 }
 
 /// The core's pure parts.
@@ -117,9 +163,10 @@ pub fn ports() -> CorePorts {
 }
 
 /// The components of every run, `models` first, with the audio component over `speech`'s
-/// connections and the two ends of `sound`.
+/// connections and the two ends of `sound`, and the shell on `platform`.
 #[must_use]
 pub fn components(
+    platform: &Platform,
     models: Box<dyn Component>,
     speech: Speech,
     sound: Sound,
@@ -129,19 +176,37 @@ pub fn components(
     let mut components =
         vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
     components.extend(speech.sidecars);
-    components.extend(platform_components());
+    components.extend(platform_components(platform));
     components
 }
 
 /// The shell: the tray, hotkeys, Raw Input and toasts.
 #[cfg(windows)]
-fn platform_components() -> Vec<Box<dyn Component>> {
+fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     vec![eileen_shell_win::component(&eileen_shell_win::ShellConfig)]
 }
 
-/// None yet: WP10 wires `eileen-shell-linux` here.
-#[cfg(not(windows))]
-const fn platform_components() -> Vec<Box<dyn Component>> {
+/// The shell on the platform's bridge: toasts, the tray's mute item and the mute hotkey, each of
+/// which only mutes, and the core's mute on the tray. Its module doc says what it leaves out
+/// (unmute, approve, deny) and why.
+#[cfg(target_os = "linux")]
+fn platform_components(platform: &Platform) -> Vec<Box<dyn Component>> {
+    let config = eileen_shell_linux::ShellConfig {
+        // No HUD runs on Linux yet (`eileen-hud-linux` is planned), so nothing else in the run
+        // claims `Hud`: the shell takes the core's snapshots and shows its mute on the tray. A
+        // Linux HUD, once wired, claims `Hud` itself, and this goes back to false.
+        follow_hud: true,
+        // `wp2/s1-live` passes the loaded configuration's `hotkeys.mute`; until settings load,
+        // the mute chord is the default configuration's, as the core's `config` is.
+        mute_chord: eileen_contracts::config::HotkeysConfig::default().mute,
+        ..platform.shell_config()
+    };
+    vec![eileen_shell_linux::component(&config)]
+}
+
+/// None: no shell component runs on any other OS yet.
+#[cfg(not(any(windows, target_os = "linux")))]
+const fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     Vec::new()
 }
 
@@ -173,8 +238,52 @@ fn local_time() -> LocalTime {
     }
 }
 
-/// UTC: WP10 wires `eileen-shell-linux`'s zone reader here.
-#[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+/// The PC's offsets from UTC from the start of this year to the end of the next, read from
+/// `/etc/localtime`, the system's time zone.
+#[cfg(target_os = "linux")]
+fn local_time() -> LocalTime {
+    use eileen_stdx::clock::Clock as _;
+
+    let year = eileen_stdx::clock::system().wall().date().y;
+    local_time_under(&eileen_shell_linux::SysRoot::system(), year)
+}
+
+/// [`local_time`] for `year`, with `etc/localtime` read under `root`.
+#[cfg(target_os = "linux")]
+fn local_time_under(root: &eileen_shell_linux::SysRoot, year: u16) -> LocalTime {
+    local_time_of(eileen_shell_linux::zone::local_offsets_under(root, year))
+}
+
+/// What Linux's zone reader read, as the core takes it and as the Windows and macOS form
+/// converts their readers': the same offsets, or UTC and a `local_time.unread` warning when it
+/// read none.
+#[cfg(target_os = "linux")]
+fn local_time_of(
+    read: Result<eileen_shell_linux::zone::ZoneOffsets, eileen_shell_linux::zone::ZoneError>,
+) -> LocalTime {
+    use eileen_core::LocalOffset;
+
+    match read {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(error) => {
+            tracing::warn!(name: eileen_trace::names::LOCAL_TIME_UNREAD, error = %error);
+            LocalTime::default()
+        }
+    }
+}
+
+/// UTC: no zone reader is wired for this OS.
+#[cfg(not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 fn local_time() -> LocalTime {
     LocalTime::default()
 }
+
+#[cfg(test)]
+mod tests;

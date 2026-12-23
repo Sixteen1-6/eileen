@@ -1,6 +1,7 @@
 //! Every command form of BUILD.md section 3.5 parses, every one not built yet reaches a crate
 //! that says so, and `eileen run` wires every component.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
@@ -10,8 +11,11 @@ use eileen_cli::wiring::routes::Sound;
 use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
+use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::jobs::Route;
+#[cfg(target_os = "linux")]
+use eileen_core::LocalOffset;
 use eileen_core::{CoreConfig, LocalTime};
 use eileen_harness::{BrainModel, BrainSetup, Doing};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
@@ -178,21 +182,29 @@ fn an_unknown_command_is_refused() {
 
 #[test]
 fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
+    let platform = platform();
     let wired = wiring::core(
+        &platform,
         wiring::core_config(),
         eileen_harness::unwired(),
         Speech::default(),
         Sound::default(),
     );
     let names: Vec<&str> = wired.components.iter().map(|component| component.name()).collect();
-    let alone: Vec<&str> =
-        wiring::components(eileen_harness::unwired(), Speech::default(), Sound::default())
-            .iter()
-            .map(|component| component.name())
-            .collect();
+    let alone: Vec<&str> = wiring::components(
+        &platform,
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    )
+    .iter()
+    .map(|component| component.name())
+    .collect();
     assert_eq!(names, alone);
-    if cfg!(target_os = "linux") {
-        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC until WP10 wires its own");
+    let zone_reader =
+        cfg!(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
+    if !zone_reader {
+        assert_eq!(wired.config.local_time, LocalTime::default(), "UTC with no zone reader");
     }
     assert_eq!(
         wired.config.config,
@@ -202,19 +214,27 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
     with_root(|root| {
-        let (parts, _doing) = wiring::server_parts(root);
+        let (parts, _doing) = wiring::server_parts(root, &platform);
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
     });
 }
 
 #[test]
 fn eileen_run_wires_every_component() {
-    let names = wiring::components(eileen_harness::unwired(), Speech::default(), Sound::default())
-        .iter()
-        .map(|component| component.name())
-        .collect::<Vec<_>>();
+    let platform = platform();
+    let names = wiring::components(
+        &platform,
+        eileen_harness::unwired(),
+        Speech::default(),
+        Sound::default(),
+    )
+    .iter()
+    .map(|component| component.name())
+    .collect::<Vec<_>>();
     let mut expected = vec!["harness", "audio", "learn"];
-    if cfg!(windows) {
+    // Each OS with a shell crate starts its shell: `eileen-shell-win`'s on Windows,
+    // `eileen-shell-linux`'s on Linux.
+    if cfg!(any(windows, target_os = "linux")) {
         expected.push("shell");
     }
     assert_eq!(names, expected, "the components of a normal run");
@@ -230,6 +250,71 @@ fn eileen_run_wires_every_component() {
         let replay = wiring::models(&replay, root, registry, &routing, &Doing::default(), None);
         assert_eq!(replay.name(), "responder", "the responder stands in for the harness");
     });
+}
+
+/// The driver refuses to start a run in which two components claim one family. On Linux, where
+/// no HUD runs, the shell claims the HUD's snapshots too, to show the core's mute on its tray.
+#[test]
+fn eileen_run_claims_each_effect_family_once() {
+    let platform = platform();
+    let responder = eileen_replay::responder(Path::new("models"));
+    for models in [eileen_harness::unwired(), responder] {
+        let mut claimed = BTreeMap::new();
+        let components = wiring::components(&platform, models, Speech::default(), Sound::default());
+        for component in components {
+            let name = component.name();
+            for family in component.accepts() {
+                let first = claimed.insert(*family, name);
+                assert!(first.is_none(), "{name} claims {family:?}, already claimed: {first:?}");
+            }
+        }
+        if cfg!(any(windows, target_os = "linux")) {
+            assert_eq!(claimed.get(&EffectFamily::Notify), Some(&"shell"), "the toasts");
+        }
+        if cfg!(target_os = "linux") {
+            assert_eq!(claimed.get(&EffectFamily::Hud), Some(&"shell"), "the mute on the tray");
+        }
+    }
+}
+
+/// The platform of a run over the data folder `data`, as `wire` starts it first.
+fn platform() -> wiring::Platform {
+    wiring::platform(Path::new("data")).unwrap()
+}
+
+/// On Linux the core's local time is what `eileen-shell-linux`'s zone reader reads from
+/// `/etc/localtime` for this year and the next, as `wire` gives it through `core_config`. On a
+/// UTC host, such as CI's, the reader's answer is UTC's too, so this tells them apart only on
+/// another zone; `wiring`'s unit test `local_time_reads_the_roots_localtime` checks the reader
+/// is called.
+#[cfg(target_os = "linux")]
+#[test]
+fn eileen_run_gives_the_core_the_linux_zones_offsets() {
+    let year = || eileen_stdx::clock::system().wall().date().y;
+    let before = year();
+    let local = wiring::core_config().local_time;
+    let after = year();
+    // A year that turned while the core was wired leaves the offsets of either year.
+    if local != linux_local_time(before) {
+        assert_eq!(local, linux_local_time(after), "the zone reader's offsets, converted");
+    }
+}
+
+/// The zone reader's offsets from the start of `year` as the core's `LocalTime`, or UTC when
+/// it reads none.
+#[cfg(target_os = "linux")]
+fn linux_local_time(year: u16) -> LocalTime {
+    match eileen_shell_linux::zone::local_offsets(year) {
+        Ok(zone) => LocalTime {
+            initial_offset_min: zone.initial_min,
+            changes: zone
+                .changes
+                .into_iter()
+                .map(|(from, offset_min)| LocalOffset { from, offset_min })
+                .collect(),
+        },
+        Err(_) => LocalTime::default(),
+    }
 }
 
 #[test]

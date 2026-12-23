@@ -34,9 +34,10 @@ amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.m
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
 One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
-and the apps process open through `ort`. `ort` stands in one target table for Windows and macOS
-([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build)),
-so the speech engines are the same code on both, and WP4 builds them.
+and the apps process open through `ort`. `ort` stands in one target table for Windows, macOS and
+Linux x64 ([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build),
+[D100](DECISIONS.md#d100-the-speech-engines-run-through-ort-on-linux-x64-too)), so the speech
+engines are the same code on each, and WP4 builds them.
 `cargo xtask fetch-native` fetches Microsoft's arm64 archive and checks its hash. Microsoft
 [builds it for macOS 14.0 and later][ort-mac], so it runs on every release Eileen supports.
 
