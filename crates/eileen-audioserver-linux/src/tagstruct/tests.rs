@@ -101,6 +101,49 @@ fn a_text_property_is_utf8_ended_by_its_one_nul() {
     }
 }
 
+/// One of the typed readers, its value dropped.
+type TypedRead = fn(&mut Reader<'_>) -> Result<(), TagError>;
+
+#[test]
+fn each_typed_reader_takes_its_own_tag_and_refuses_another() {
+    let spec = SampleSpec { format: 3, channels: 2, rate: 48_000 };
+    let values = [
+        Value::String(Some("RDPSink".to_owned())),
+        Value::String(None),
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::SampleSpec(spec),
+        Value::ChannelMap(vec![1, 2]),
+        Value::Cvolume(vec![0x1_0000, 0x8000]),
+    ];
+    let mut writer = Writer::new();
+    for value in &values {
+        writer.put(value);
+    }
+    let bytes = writer.into_bytes();
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(reader.string(), Ok(Some("RDPSink".to_owned())), "a string");
+    assert_eq!(reader.string(), Ok(None), "the null string");
+    assert_eq!((reader.boolean(), reader.boolean()), (Ok(true), Ok(false)), "both booleans");
+    assert_eq!(reader.sample_spec(), Ok(spec), "a sample spec");
+    assert_eq!(reader.channel_map(), Ok(vec![1, 2]), "a channel map");
+    assert_eq!(reader.cvolume(), Ok(vec![0x1_0000, 0x8000]), "a volume");
+    assert_eq!(reader.end(), Ok(()), "each took its value's bytes and no more");
+    let found = b'L';
+    let a_u32 = b"L\x00\x00\x00\x01";
+    let cases: [(TypedRead, &'static str); 5] = [
+        (|reader| reader.string().map(drop), "a string"),
+        (|reader| reader.boolean().map(drop), "a boolean"),
+        (|reader| reader.sample_spec().map(drop), "a sample spec"),
+        (|reader| reader.channel_map().map(drop), "a channel map"),
+        (|reader| reader.cvolume().map(drop), "a volume"),
+    ];
+    for (read, expected) in cases {
+        let refused = read(&mut Reader::new(a_u32));
+        assert_eq!(refused, Err(TagError::Unexpected { expected, found }), "{expected}");
+    }
+}
+
 #[test]
 fn the_writer_keeps_to_what_a_server_reads() {
     let nul = written(&Value::String(Some("cut\0here".to_owned())));

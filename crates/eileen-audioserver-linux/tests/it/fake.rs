@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_audioserver_linux::packet::{self, DESCRIPTOR, ERROR, Frame, REPLY};
-use eileen_audioserver_linux::tagstruct::Value;
+use eileen_audioserver_linux::tagstruct::{Value, Writer};
 
 /// How long a script's read waits for the client, at most, so a client that neither writes nor
 /// closes fails the script rather than hanging the test.
@@ -120,6 +120,19 @@ impl Client {
     /// Replies to `tag` with `values`.
     pub(super) fn reply(&mut self, tag: u32, values: &[Value]) {
         self.send(&packet::command(REPLY, tag, values).unwrap());
+    }
+
+    /// Replies to `tag` with `values`, then the bytes `tail`, as a newer server's reply has
+    /// fields after those a client reads, some of whose tags this codec does not know.
+    pub(super) fn reply_then(&mut self, tag: u32, values: &[Value], tail: &[u8]) {
+        let mut payload = Writer::new();
+        payload.put(&Value::U32(REPLY)).put(&Value::U32(tag));
+        for value in values {
+            payload.put(value);
+        }
+        let mut payload = payload.into_bytes();
+        payload.extend(tail);
+        self.send(&packet::frame(&payload).unwrap());
     }
 
     /// Answers `tag` with the error `code`.
