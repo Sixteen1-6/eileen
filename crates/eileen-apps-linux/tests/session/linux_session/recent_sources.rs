@@ -1,7 +1,7 @@
 //! The `RecentSources` conformance suite (`tests/conformance/`, docs/LINUX.md section 6) on
 //! `LinuxRecent` in the desktop lane: CI's stage (`tests/it/recent_sources/conformance.rs`) run
 //! again on Ubuntu 26.04, over the `recently-used.xbel` of a data folder of the stage's own, with
-//! its thumbnails from the session's thumbnailer once the session has one.
+//! its thumbnails from the session's thumbnailer, tumbler on the lane.
 //!
 //! The list is still the stage's own: its `Session` names that folder alone for data, and the
 //! session's own list is left alone. The session has no app that records openings through GTK's
@@ -27,9 +27,9 @@
 //! drops, a panicking test's included: the files new in the cache's size folders after a wait,
 //! which are the stage's, since the profile runs one test at a time.
 //!
-//! The four cases that need a thumbnail kept expect it kept where the bus names a thumbnailer and
-//! unchecked from that step where it names none, as on the lane today, which installs none; each
-//! says which on its standard error, which nextest shows for a passing test only with
+//! The four cases that need a thumbnail kept expect it kept where the bus names a thumbnailer, as
+//! on the lane, which runs tumbler, and unchecked from that step where it names none; each says
+//! which on its standard error, which nextest shows for a passing test only with
 //! `--success-output`. So where the bus names a thumbnailer that fails, the step fails and the
 //! case is never left unchecked: with its `Error`, with the bus's answer where its start fails at
 //! once, and with zbus's timeout at [`CALL_TIMEOUT`] where its start hangs. Tumbler, XFCE's

@@ -1,12 +1,11 @@
 //! [`LinuxPlatform`]: what Linux's composition root takes from this crate, on the process's one
 //! D-Bus [`Bridge`] (BUILD.md sections 3.4 and 6.4; docs/LINUX.md section 7). Its caller is the
-//! Linux arm of `eileen_cli::wiring::wire`, which the amendment #457 is to refresh onto the
-//! owner's `wire` (#634, merged as 14af8c6e). Since #641 (e67c5582) that `wire` makes the
-//! runtime's loopback endpoint and dispatcher, whose path probe is none off Windows until WP10
-//! wires one (`wiring::servers`), and composes no memory sampler or machine profile. So the Linux
-//! arm is to take [`LinuxPlatform::shell_config`] and [`LinuxPlatform::path_probe`]; the machine
-//! probe and the memory reading wait for `wp2/s1-live`'s sampler and machine component, which
-//! take them as the `Arc<dyn ..>` these methods answer.
+//! Linux arm of `eileen_cli::wiring::wire` (#457), which starts it before anything else is made.
+//! The shell component there takes [`LinuxPlatform::shell_config`], with `follow_hud` on and the
+//! mute chord, and the runtime's loopback endpoint and dispatcher take
+//! [`LinuxPlatform::path_probe`] (`wiring::servers`). That `wire` composes no memory sampler or
+//! machine profile, so the machine probe and the memory reading wait for `wp2/s1-live`'s sampler
+//! and machine component, which take them as the `Arc<dyn ..>` these methods answer.
 //!
 //! - **One bridge.** [`LinuxPlatform::start`] starts the bridge, and every piece it gives makes
 //!   its D-Bus calls on a clone of it: the shell component's [`ShellConfig`], whose default has

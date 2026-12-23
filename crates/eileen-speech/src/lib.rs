@@ -1,18 +1,18 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts; so far the process (`run`) with its connection (`connect`,
-//! `pipe`), listening (`stages`, `listen`), voice activity (`silero`), the end-of-turn rules
-//! (`turn`), their model (`smart_turn`, `mel`), the model list (`models`), a stand-in (`stub`), slow
-//! engines' joints (`lane`, `decoder`, `synth`), the recognizer's `nemo_mel` and `transducer`, plans.
+//! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
+//! listening (`stages`, `listen`, `silero`), the end of a turn (`turn`, `smart_turn`, `mel`), the
+//! models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`, `decoder`,
+//! `synth`), the recognizer's `nemo_mel` and `transducer`, and plans.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `sherpa-onnx` and `ort` under the Windows target table.
-//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...` and the transcript stub ([`cli`]).
-//! - The `speech_frame` fuzz target's entry (`fuzz_entry`).
+//!   them, through `ort` on Windows and Linux x64 and `sherpa-onnx` on Windows (target tables).
+//! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
+//!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -29,10 +29,9 @@
 //!   takes no byte for 2 s while some wait, and when it sends nothing for 5 s while this end reads.
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
-//! - The shipped `eileen` binary never links ONNX Runtime: `eileen voice` and `eileen setup` run
-//!   this one through the supervisor (section 3.1's table; check 15 for `ort`'s target tables).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
-//!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
+//! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
+//! - On Linux x64 `onnx::library` opens ONNX Runtime by its full path (beside this binary; a debug
+//!   build may name another), and only 1.28.2's commit. Acceptance 9's check at start comes later.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
@@ -41,26 +40,27 @@
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
-//! - An engine gets a model only as bytes whose size and SHA-256 `models.toml` lists.
-//! - `silero` clears its memory every 5 s, only in quiet; a window it fails on reads as the last.
+//! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
+//! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
 //! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
+//! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
 //!
 //! # Boundaries
 //!
 //! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-audio-win`, `sherpa-onnx` and `ort` under the Windows target table.
+//!   `eileen-trace`; `eileen-audio-win` and `sherpa-onnx` under the Windows target table; `ort`
+//!   there and, as `load-dynamic`, which no build links or downloads, under Linux x64's.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
 //!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
-//!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
-//!   target table (check 15).
+//!   or `-linux` crate, or on those three outside their target tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-speech`.
 //! - Layers: neutral unit tests (pipe on paused time, turn fusion, log-mel, the engines on fake
-//!   networks), the `speech_frame` fuzz target, and model tests (`owner_pc::`).
+//!   networks, setup against a local server), two fuzz targets, model tests (`owner_pc::`).
 //! - A bug here starts as a turn that ended early, a misheard name, or a frame over its maximum.
 //!
 //! # Traps
@@ -96,12 +96,13 @@ mod mel;
 mod models;
 mod nemo_mel;
 mod nemotron;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 mod onnx;
 mod outbox;
 mod phonemes;
 mod pipe;
 mod run;
+mod setup;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
 #[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]

@@ -12,3 +12,5 @@ mod atspi;
 mod fake;
 #[cfg(test)]
 mod input;
+#[cfg(test)]
+mod text;

@@ -118,7 +118,7 @@ mod os {
         let Err(CliError::Wiring(why)) = again else { panic!("a second owner pipe is refused") };
         assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
 
-        let speech_of_the_run = || with_root(session, speech);
+        let speech_of_the_run = || with_root(session, |root| speech(root, None));
         let _held = speech_of_the_run().unwrap().expect("this OS has pipes");
         let Err(CliError::Wiring(why)) = speech_of_the_run() else {
             panic!("a speech pipe whose name is taken is refused")
