@@ -173,10 +173,10 @@ fn a_version_under_the_floor_is_reported_below_it() {
 
     let report = doctor(&npm_inputs(&scratch), &mut runner).unwrap();
 
-    assert_eq!(report.version, VersionCheck::BelowFloor(version("2.1.200")), "under 2.1.284");
+    assert_eq!(report.version, VersionCheck::BelowFloor(version("2.1.200")), "under 2.1.295");
     assert!(!report.healthy(), "a CLI under the floor fails the check");
     let text = report.to_string();
-    assert!(text.contains("2.1.200, below the floor of 2.1.284"), "the floor is named: {text}");
+    assert!(text.contains("2.1.200, below the floor of 2.1.295"), "the floor is named: {text}");
 }
 
 #[test]

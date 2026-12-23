@@ -11,6 +11,8 @@
   `test.route` warning names them. With no audio server or no output device the run goes on, and
   the device thread asks again after waits of at most 4 s. A run on Windows or macOS still plays
   nowhere, and no run on any OS has its microphone.
+  - Since `wp2/real-sound` the Linux arm is `wiring::sound::devices`, called after the run's files
+    are made, with the same effect; Windows' runs have their microphone and speakers there too.
   - What is heard today is the tone of `--stub-speech` alone, which sounded nowhere without a sink
     before: `eileen-speech` without `--stub` is not built, so a normal run is silent and holds an
     open, silent stream from its start to its stop, muted or not (Findings for other packages).

@@ -10,10 +10,9 @@
 //!   `cli` module by [`run`].
 //! - [`wiring`]: the core's configuration and ports, the components `eileen run` starts, what
 //!   the runtime's servers need from the platform, the audio component's `SpeechTransport` over
-//!   the runtime's speech connections, and the harness's `SessionEndpoints` over
-//!   the runtime's session registry with the run-wide folders, with `--replay-models` swapping
-//!   the harness for `eileen_replay::responder`; and the test routes of `eileen run`
-//!   ([`wiring::routes`]).
+//!   the runtime's speech connections, the harness's `SessionEndpoints` over the runtime's session
+//!   registry with the run-wide folders (or `eileen_replay::responder` under `--replay-models`),
+//!   the run's sound ([`wiring::sound`]) and its test routes ([`wiring::routes`]).
 //! - `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
 //!
 //! # Does not own
@@ -34,6 +33,8 @@
 //!   `wiring::routes::tests::each_flag_opens_its_route_and_is_named_in_the_log`,
 //!   `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
 //!   `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`).
+//! - A test never opens the real microphone, nor with `--audio-sink` the speakers, and `--muted`
+//!   holds before the first sample ([`wiring::sound`] names the tests).
 //! - The shipped `eileen` binary links no ONNX Runtime and no app automation (section 3.1's
 //!   table keeps `eileen-speech` and `eileen-apps` out of this crate's row; check 15 keeps `ort`
 //!   in their Windows target tables).
@@ -61,8 +62,7 @@
 //!
 //! # Traps
 //!
-//! - `eileen voice ...` passes its arguments through to `eileen-speech.exe voice` unparsed,
-//!   which parses them itself.
+//! - `eileen voice ...` passes its arguments to `eileen-speech.exe voice` unparsed.
 //! - `--stub-harness` needs `eileen-stub-harness` beside `eileen`: an installed Eileen has none.
 //!
 //! # Logs and tracing
@@ -70,10 +70,10 @@
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
 //!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
 //!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start),
-//!   `speech.unserved` (this OS has no pipes for Eileen, so the run has no speech),
-//!   `paths.partial` (run-wide folders it could not read, by variable name and count) and
-//!   `test.route` (a flag put a test's part in place of a real one; with `error`, a session's
-//!   script could not be written).
+//!   `speech.unserved` (this OS has no pipes for Eileen, so no speech), `sound.unserved` and
+//!   `sound.device` (the real devices, in a person's words), `paths.partial` (run-wide folders it
+//!   could not read, by variable name and count) and `test.route` (a test's part in place of a
+//!   real one; with `silent`, a test that hears nothing; with `error`, a script not written).
 //!
 //! # Do not change without a decision record
 //!
