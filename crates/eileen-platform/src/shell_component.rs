@@ -18,12 +18,17 @@
 //!   made for a mute the core has since undone starts none, so a press the host hears late
 //!   because it was drawing is still in time. A press tells nothing of what the user saw, not
 //!   even their own: they may press twice at a tray that never showed the first. Once the core
-//!   takes a toggle, no press toggles until a snapshot answers it and a drawing after that has
-//!   shown the answer for [`REACTION`]: a mute from elsewhere can come between, held and merged
-//!   with the answer by the driver, and a second toggle would undo it unseen. A drawing refused,
+//!   takes a toggle, no press toggles until a snapshot changes the mute, or a keep passes with
+//!   none, and a drawing after that has shown the mute for [`REACTION`]: a mute from elsewhere
+//!   can come between, held and merged with the answer by the driver, and a second toggle would
+//!   undo it unseen. A snapshot that leaves the mute as it was answers nothing, since a toggle
+//!   always changes the core's mute: it may have been made before the core read the press, or
+//!   merged the answer with another mute. The keep, which draws the tray in any case, rests on the
+//!   core reading its queue well within [`KEEP_EVERY`]. A drawing refused,
 //!   or a host found [`GONE`], forgets what the tray showed, even a mute the user knew. The test
-//!   of every order of mutes, drawings, pauses, presses, mutes from elsewhere and a queue that
-//!   fills and empties holds the rule, against the core's own mute too. The price: a user who
+//!   of every order of mutes, drawings, pauses, presses, mutes from elsewhere, snapshots made
+//!   before the core read a press, and a queue that fills and empties holds the rule, against the
+//!   core's own mute too. The price: a user who
 //!   says "mute" and within the second presses to unmute stays muted, and so does every press
 //!   while the tray cannot show the mute; the hotkey then only mutes, until a drawing works, and
 //!   the log says so ([`Way::MutesOnly`]). One press more is the smaller mistake; the other is a
@@ -317,9 +322,9 @@ enum Notice {
     Shown,
     /// They know: the tray showed this mute for [`REACTION`].
     Known,
-    /// A toggle went to the core, which has not answered with a snapshot yet. The mute they saw
-    /// is about to change, and another may come between unheard, so no drawing shows anything
-    /// until a snapshot comes.
+    /// A toggle went to the core, and no snapshot has changed the mute since, nor has a keep
+    /// passed. The mute they saw is about to change, and another may come between unheard, so no
+    /// drawing shows anything until then.
     Asked,
 }
 
@@ -436,10 +441,10 @@ impl Desk {
         state.made(effect.mono);
         if let Effect::Hud(hud) = effect.body {
             let muted = hud.mic == MicState::Muted;
-            let changed = state.muted != Some(muted);
-            // An answer to a toggle that left the mute as it was is drawn again too.
-            if changed || state.notice == Notice::Asked {
-                state.mute_seq += u64::from(changed);
+            // Only a change answers a toggle, which always changes the core's mute: a snapshot
+            // that leaves it as it was may have been made before the core read the press.
+            if state.muted != Some(muted) {
+                state.mute_seq += 1;
                 (state.muted, state.notice, state.news) = (Some(muted), Notice::Unshown, true);
             }
         } else if let Effect::Notify(toast) = effect.body
@@ -514,7 +519,14 @@ impl Desk {
             Some(input) if state.may_toggle() => self.offer(state, input),
             Some(_) => self.offer(state, UserInput::SetMute(true)),
             None if state.unseen() => state.notice = Notice::Known,
-            None => state.kept = false,
+            None => {
+                // A keep with no change since a toggle: the core read it long since, and another
+                // mute merged with its answer. The keep draws it, and that drawing counts.
+                if state.notice == Notice::Asked {
+                    state.notice = Notice::Unshown;
+                }
+                state.kept = false;
+            }
         }
     }
 

@@ -3,10 +3,11 @@
 //! drawing made for that very mute showed, and a full pause lapsed since, both when the user
 //! pressed and when the core takes the press, which a full queue can put off. Beside it, the
 //! core's own mute is played, which the desk learns only from snapshots: a toggle the core takes
-//! while it is muted must undo the very mute the user saw.
+//! while it is muted must undo the very mute the user saw. A bench test after it walks one such
+//! order through the keeper: a toggle answered by snapshots that leave the mute as it was.
 
 use super::super::*;
-use super::{Core, Queue, hud};
+use super::{Bench, Core, Queue, Seen, controls, hud};
 
 /// What can happen next. The thread starts a drawing whenever it is free and has work.
 #[derive(Debug, Clone, Copy)]
@@ -29,9 +30,12 @@ enum Step {
     /// snapshot that tells of it is held, as the driver holds and merges them for a moment. A
     /// press the core took is likewise in flight until the next `Muted` or `Listening`.
     Elsewhere,
+    /// A snapshot the core made before it read the presses in flight comes now: it tells of the
+    /// mute before them.
+    Stale,
 }
 
-const STEPS: [Step; 9] = [
+const STEPS: [Step; 10] = [
     Step::Muted,
     Step::Listening,
     Step::Drew,
@@ -41,6 +45,7 @@ const STEPS: [Step; 9] = [
     Step::Full,
     Step::Room,
     Step::Elsewhere,
+    Step::Stale,
 ];
 /// Enough for a late answer that comes after an unmute and a new mute, with the pause and the
 /// press after it, and, from a mute the user knows, for a press the full queue holds while the
@@ -60,8 +65,9 @@ struct Rule {
     drawing: Option<(u64, bool)>,
     /// A drawing of the present mute worked; once a pause lapses after it, the user saw it.
     shown: bool,
-    /// A toggle went to the core, and no snapshot came after it: what the tray shows may be a
-    /// mute the core has left, so no drawing shows the user anything.
+    /// A toggle went to the core, and no snapshot that changed the mute came after it, nor a
+    /// keep: what the tray shows may be a mute the core has left, so no drawing shows the user
+    /// anything.
     asked: bool,
     full: bool,
     /// Presses the core has not taken, and whether the first came at a mute the user had seen.
@@ -72,15 +78,25 @@ struct Rule {
     snap: u64,
     /// The core's count at the snapshot of the mute the user saw, while it is the present one.
     saw: Option<u64>,
+    /// The core's mute and count before the first input it took since its last snapshot.
+    before: Option<(bool, u64)>,
 }
 
 impl Rule {
+    /// A snapshot of the core's mute now.
     fn says(&mut self, muted: bool) {
         self.core_mutes(muted);
-        (self.snap, self.asked) = (self.core.1, false);
+        self.before = None;
+        self.told((muted, self.core.1));
+    }
+
+    /// A snapshot of `muted`, made at the core's count `count`. Only one that changes the mute
+    /// answers a toggle: one that leaves it as it was may have been made before the core read it.
+    fn told(&mut self, (muted, count): (bool, u64)) {
+        self.snap = count;
         if self.muted != Some(muted) {
-            (self.muted, self.mute, self.shown, self.saw) =
-                (Some(muted), self.mute + 1, false, None);
+            (self.muted, self.mute, self.shown, self.saw, self.asked) =
+                (Some(muted), self.mute + 1, false, None, false);
         }
     }
 
@@ -93,6 +109,7 @@ impl Rule {
 
     /// The core takes `input`: a toggle may undo only the mute the user saw.
     fn core_takes(&mut self, input: &UserInput) -> Result<(), String> {
+        self.before.get_or_insert(self.core);
         if *input == UserInput::ToggleMute {
             if self.core.0 && self.saw != Some(self.core.1) {
                 return Err("a toggle undid a mute the user never saw".to_owned());
@@ -154,14 +171,25 @@ fn play(script: &[Step]) -> Result<(), String> {
                 rule.waiting.0 += 1;
                 desk.ask(UserInput::ToggleMute);
             }
+            // The core reads its queue well within a keep, so a keep comes only after the
+            // snapshot that answers what it took.
+            Step::Lapse if rule.waiting.0 == 0 && rule.asked && rule.before.is_some() => {}
             Step::Lapse => {
                 desk.lapse(&mut desk.lock());
+                // A keep ends a toggle's wait for a snapshot that changes the mute, and draws.
+                rule.asked &= rule.waiting.0 > 0;
                 // A pause with a press waiting is a short one, so it shows the user nothing.
                 if rule.shown && rule.waiting.0 == 0 && rule.saw.is_none() {
                     rule.saw = Some(rule.snap);
                 }
             }
             Step::Elsewhere => rule.core_mutes(true),
+            Step::Stale => {
+                if let Some(before) = rule.before {
+                    rule.told(before);
+                    desk.take(hud(if before.0 { MicState::Muted } else { MicState::Listening }));
+                }
+            }
             Step::Full | Step::Room => {
                 rule.full = matches!(step, Step::Full);
                 core.make_room(if rule.full { 0 } else { usize::MAX });
@@ -210,4 +238,28 @@ fn no_order_of_mutes_drawings_pauses_and_presses_lets_a_press_meant_to_mute_unmu
     }
     let orders = (1..=LONGEST).map(|len| STEPS.len().pow(len)).sum::<usize>();
     assert_eq!(played, orders * STARTS.len(), "every order");
+}
+
+#[test]
+fn only_a_changed_mute_or_a_keep_answers_a_toggle() {
+    let mut bench = Bench::new(controls(), Seen::default());
+    let press = |bench: &Bench| {
+        bench.desk.ask(UserInput::ToggleMute);
+        bench.core.heard().pop().unwrap()
+    };
+    bench.core_says(MicState::Muted);
+    bench.desk.lapse(&mut bench.desk.lock());
+    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw the mute for a second");
+    bench.draws();
+    bench.core_says(MicState::Muted);
+    assert_eq!(bench.desk.lock().notice, Notice::Asked, "a snapshot from before the press");
+    assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "starts no second");
+    bench.core_says(MicState::Muted);
+    assert_eq!(press(&bench), UserInput::SetMute(true), "nor does one merged with another mute");
+    assert!(bench.draws().is_empty(), "nothing to draw yet");
+    bench.a_pause_passes();
+    assert_eq!(bench.draws().len(), 1, "a keep draws the merged answer");
+    assert_eq!(press(&bench), UserInput::SetMute(true), "and the second starts there");
+    bench.desk.lapse(&mut bench.desk.lock());
+    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw the answer for a second");
 }

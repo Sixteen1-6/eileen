@@ -1139,9 +1139,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     muted", it is `SetMute(true)`: another mute, a spoken one say, can reach the core first, and the
     driver holds the snapshot that tells of it for up to 100 ms, so a toggle meant to mute could
     open the microphone. A quick second press, made before the core answers the first, mutes too:
-    once the core takes a toggle, no press toggles until a snapshot answers it and the tray has
-    shown that answer for 1 s, since a mute from elsewhere (a program, the HUD, the CLI) can come
-    between, held and merged with the answer, and a second toggle would undo it unseen. One the
+    once the core takes a toggle, no press toggles until a snapshot changes the mute, or a keep
+    (30 s) passes without one, and a drawing after that has shown the mute for 1 s, since a mute
+    from elsewhere (a program, the HUD, the CLI) can come between, held and merged with the
+    answer, and a second toggle would undo it unseen. A snapshot that leaves the mute as it was
+    answers nothing: a toggle always changes the core's mute, so it is one made before the core
+    read the press (the core sends one for every change of jobs, speech or hints) or one merged
+    with another mute. The keep draws the tray anyway, so the host vouches for what it shows; it
+    rests on the core reading its queue well within 30 s. The lasting fix is an answer that names
+    the press it answers, a contract amendment. One the
     full queue refuses is offered again every 20 ms, and judged again when it is: if
     the mute changed while it waited it goes on as `SetMute(true)`. Several that wait become one
     mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
@@ -1162,8 +1168,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     of snapshots, drawings and presses turned a press meant to mute into an unmute, the last with
     a press made just before a spoken mute the tray never showed. So the rule is now one fact,
     and `tests::orders` plays every order of up to 6 steps, from nothing and from a mute the user
-    knows, with a queue that fills up and empties and a mute from elsewhere whose snapshot is held
-    among them (about 1.2 million scripts, no clock), against it, judging a press that waited when
+    knows, with a queue that fills up and empties, a mute from elsewhere whose snapshot is held
+    and a snapshot made before the core read a press among them (about 2.2 million scripts, no
+    clock), against it, judging a press that waited when
     the core takes it. Beside the desk it plays the core's own mute: a toggle the core takes while
     it is muted must undo the very mute the user saw. The fifth round's check found
     that hole: a press held by a full queue while the core unmuted and muted again went on as a
@@ -1223,7 +1230,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (35), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (36), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
     core, a mute from elsewhere shows in the tray, a physical press turns the microphone on once
     the tray has shown the mute, and a program's press never does. On Windows' desktop, in
