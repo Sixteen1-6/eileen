@@ -35,8 +35,8 @@ const KERNEL_FOLDERS: [&str; 3] = ["proc", "sys", "dev"];
 ///
 /// Each form's rules run on every OS, so a test can hold rows of both; a probe applies
 /// [`Self::NATIVE`]. [`path_fully_qualified`] and [`path_allow_listed`] are Windows' form on
-/// every OS, because `eileen-runtime`'s classifier reads Windows' grammar and its table tests,
-/// over Windows' paths, run on Linux too.
+/// every OS, because `eileen-runtime`'s placement (`place`), which calls them, reads Windows'
+/// grammar and its table tests, over Windows' paths, run on Linux too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathForm {
     /// Windows' paths: a drive, a UNC share, and the `\\?\`, `\??\` and `\\.\` prefixes.

@@ -1,7 +1,7 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
-//! two path rules every probe applies, the class rule over the same bytes, and placing them as
-//! a tool's path argument),
+//! two path rules every probe applies, the class rule over the same bytes in Windows' form and
+//! in Linux's, and placing them as a tool's path argument),
 //! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
 //! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
@@ -23,7 +23,7 @@ use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
 use crate::paths::place::{Place, place};
-use crate::paths::{Located, PathScope, classify};
+use crate::paths::{Located, PathForm, PathScope, classify};
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
 /// A malformed name must never let a path separator or terminal control into the report.
@@ -81,6 +81,7 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
         return Err("a device path could climb past its drive");
     }
     path_class(&path)?;
+    linux_class(&path)?;
     path_placed(&path)
 }
 
@@ -174,7 +175,8 @@ impl PathProbe for Echo {
 fn path_class(path: &str) -> Result<(), &'static str> {
     let scope = path_scope();
     let at = |path: &str| {
-        classify(Located { written: path, final_path: path, under_git_dir: false }, &scope)
+        let located = Located { written: path, final_path: path, under_git_dir: false };
+        classify(located, &scope, PathForm::Windows)
     };
     let found = at(path);
     if at(&path.to_ascii_uppercase()) != found {
@@ -227,6 +229,80 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The class rule's invariants in Linux's form, with the bytes as both the path as written and
+/// its final path: what a path is made to look like never gives it the job's class.
+pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
+    let scope = linux_scope();
+    let at = |path: &str| {
+        let located = Located { written: path, final_path: path, under_git_dir: false };
+        classify(located, &scope, PathForm::Linux)
+    };
+    let found = at(path);
+    let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+    let absolute = path.starts_with('/') && !path.contains('\0');
+    if found.class != PathClass::Unknown && !tier_three(found.class) {
+        if !absolute || path.contains(char::REPLACEMENT_CHARACTER) {
+            return Err("a path Linux's form cannot read took a class below tier 3");
+        }
+        if names.iter().any(|name| matches!(*name, "." | "..")) {
+            return Err("a Linux path with a dot component took a class below tier 3");
+        }
+        if matches!(names.first(), Some(&("dev" | "proc" | "sys"))) {
+            return Err("a path in a kernel folder took a class below tier 3");
+        }
+        if let ["home", "u", "job", name, ..] = names.as_slice()
+            && name.len() <= 8
+            && name.split_once('~').is_some_and(|(_, number)| number.parse::<u32>().is_ok())
+        {
+            return Err("a short name hid the credential file in the job's folder");
+        }
+    }
+    if absolute
+        && matches!(names.as_slice(), ["proc", "self" | "thread-self" | "1", ..])
+        && found.class != PathClass::Credential
+    {
+        return Err("a process's folder was no credential");
+    }
+    let plain = format!("/{}", names.join("/"));
+    let inside = |folders: &[String]| {
+        let rest = |folder: &String| plain.strip_prefix(folder.as_str());
+        folders.iter().filter_map(rest).any(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let job = inside(&scope.job_folders) || inside(&scope.job_temp);
+    let held = match found.class {
+        PathClass::JobFolder | PathClass::JobTemp => job,
+        PathClass::GitInternals => inside(&scope.git_dirs) || (job && found.git_component),
+        PathClass::SkillSnapshot => inside(scope.snapshot.as_slice()),
+        PathClass::Toolchain => inside(&scope.toolchains),
+        PathClass::Credential
+        | PathClass::BrowserProfile
+        | PathClass::EileenData
+        | PathClass::Elsewhere
+        | PathClass::Unknown => true,
+    };
+    if !held {
+        return Err("a Linux path took the class of a folder it is not in");
+    }
+    if absolute && (at(&path.replace('/', "//")) != found || at(&format!("{path}/")) != found) {
+        return Err("a repeated or trailing slash changed a Linux path's class");
+    }
+    if !found.git_component && at(&path.replace('\\', "x")).class != found.class {
+        return Err("a backslash separated two names of a Linux path");
+    }
+    // `/PROC` is no kernel folder, so only the scope's own tier 3 folders are read without case.
+    let upper = at(&path.to_ascii_uppercase());
+    if tier_three(found.class)
+        && !tier_three(upper.class)
+        && !path.to_ascii_lowercase().contains("proc")
+    {
+        return Err("ASCII case took a Linux path out of tier 3");
+    }
+    if upper.git_component != found.git_component {
+        return Err("ASCII case hid a .git component of a Linux path");
+    }
+    Ok(())
+}
+
 /// The classes no worker reaches without the user (section 2.12).
 const fn tier_three(class: PathClass) -> bool {
     matches!(class, PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData)
@@ -241,10 +317,27 @@ fn path_scope() -> PathScope {
         job_temp: vec![r"C:\work\job\tmp".to_owned()],
         git_dirs: vec![r"D:\repos\main.git".to_owned(), r"C:\work\job\gitdir".to_owned()],
         snapshot: Some(r"C:\data\run\s\plugin".to_owned()),
-        data_dir: r"C:\data".to_owned(),
+        data_dirs: vec![r"C:\data".to_owned()],
         toolchains: vec![r"C:\cargo".to_owned()],
         credentials: vec![r"C:\work\job\.ssh".to_owned()],
         browser_profiles: vec![r"C:\profile".to_owned()],
+    }
+}
+
+/// The folders Linux's invariants test against: [`path_scope`]'s kinds, with the job's worktree
+/// under the first of two data folders. No name here holds an `x`, which stands in for a
+/// backslash.
+fn linux_scope() -> PathScope {
+    let paths = |all: &[&str]| all.iter().map(|path| (*path).to_owned()).collect();
+    PathScope {
+        job_folders: paths(&["/home/u/job", "/home/u/.local/share/eileen/worktrees/job1"]),
+        job_temp: paths(&["/home/u/job/tmp", "/tmp/job"]),
+        git_dirs: paths(&["/srv/main.git", "/home/u/job/gitdir"]),
+        snapshot: Some("/home/u/.local/share/eileen/run/s/plugin".to_owned()),
+        data_dirs: paths(&["/home/u/.local/share/eileen", "/run/user/1000/eileen"]),
+        toolchains: paths(&["/home/u/.cargo/registry"]),
+        credentials: paths(&["/home/u/.ssh", "/home/u/job/.netrc"]),
+        browser_profiles: paths(&["/home/u/.mozilla"]),
     }
 }
 
@@ -370,10 +463,10 @@ mod tests {
     use eileen_contracts::core_io::PathClass;
     use eileen_contracts::ids::IncidentId;
 
-    use super::{incident_bundle, path_scope};
+    use super::{incident_bundle, linux_scope, path_scope};
     use crate::cli::CliError;
     use crate::cli::incident::{MAX_BYTES, bundle_id, manifest_trigger, summary};
-    use crate::paths::{Located, classify};
+    use crate::paths::{Located, PathForm, classify};
 
     fn corpus() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/incident_bundle")
@@ -429,7 +522,36 @@ mod tests {
             let found = classify(
                 Located { written: &path, final_path: &path, under_git_dir: false },
                 &path_scope(),
+                PathForm::Windows,
             );
+            assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+        }
+    }
+
+    #[test]
+    fn each_linux_seed_takes_the_class_it_was_written_for() {
+        let folder =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/windows_path");
+        let rows = [
+            ("linux-job", PathClass::JobFolder, false),
+            ("linux-slashes", PathClass::JobFolder, false),
+            ("linux-backslash", PathClass::Elsewhere, false),
+            ("linux-newline", PathClass::Elsewhere, false),
+            ("linux-case", PathClass::Elsewhere, false),
+            ("linux-case-credential", PathClass::Credential, false),
+            ("linux-dotgit-case", PathClass::GitInternals, true),
+            ("linux-dotdot", PathClass::Credential, false),
+            ("linux-short-name", PathClass::Unknown, false),
+            ("linux-not-utf8", PathClass::Unknown, false),
+            ("linux-proc-self-root", PathClass::Credential, false),
+            ("linux-dev-fd", PathClass::Unknown, false),
+            ("linux-runtime-data", PathClass::EileenData, false),
+        ];
+        for (seed, class, git_component) in rows {
+            let bytes = std::fs::read(folder.join(seed)).unwrap();
+            let path = String::from_utf8_lossy(&bytes);
+            let located = Located { written: &path, final_path: &path, under_git_dir: false };
+            let found = classify(located, &linux_scope(), PathForm::Linux);
             assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
         }
     }
