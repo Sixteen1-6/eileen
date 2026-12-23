@@ -396,7 +396,7 @@ Whether L2 ships with v0.1 or v0.2 is the owner's call. Nothing in L0 or L1 need
 
 ## 8. Proposed work package: WP10, Linux (Ubuntu first)
 
-Pull request #31 added the text below to BUILD.md as section 6.12 on 2026-10-22, with one more crate, `eileen-dbus-linux`, which holds the D-Bus helpers the other Linux crates share; the owner can change or strike it there. [docs/wp/WP10-linux.md](wp/WP10-linux.md) keeps the progress.
+Pull request #31 added the text below to BUILD.md as section 6.12 on 2026-10-22, with one more crate, `eileen-dbus-linux`, which holds the D-Bus helpers the other Linux crates share; the owner can change or strike it there. [docs/wp/WP10-linux.md](wp/WP10-linux.md) keeps the progress, with a file for each later pull request in `docs/wp/WP10-linux/`.
 
 - **Branch** `wp10/<topic>` for each pull request.
 - **Depends on** WP0 phase A for the traits. Each Linux backend also depends on the package that owns its consumer: WP2 the runtime, WP4 voice, WP5 desktop, WP6 apps, WP8 the HUD.
