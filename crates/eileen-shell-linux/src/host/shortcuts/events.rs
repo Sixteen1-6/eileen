@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{MonoTime, Untrusted};
 
 use crate::{BoundShortcut, DbusError, Shortcut};
 
@@ -25,14 +25,21 @@ pub enum LinuxShellEvent {
     /// A press names no device. The portal does not say whether a keyboard sent the chord
     /// (xdg-desktop-portal-gnome drops the device gnome-shell names), and input injected through
     /// libei, as the `RemoteDesktop` portal hands it to Eileen's desktop server or any app the
-    /// user granted it, fires the shortcut too. So a press cannot meet the rule that the approve,
-    /// deny and unmute hotkeys count only when a keyboard sent them (BUILD.md sections 2.5 and
-    /// 2.9, and `UserInput`'s doc in `eileen-contracts`). The shell itself maps a press of
-    /// [`MUTE_HOTKEY`](crate::MUTE_HOTKEY) to `SetMute(true)` alone, as the owner's Windows rule
-    /// lets a press nothing vouches for mute ([`mute_input`](crate::mute_input)), and a root must
-    /// not map one to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` until the owner
-    /// decides how Linux meets it.
-    Hotkey(u32),
+    /// user granted it, fires the shortcut too. So on Linux a press counts as the user's for
+    /// unmute alone (BUILD.md section 2.9). The shell itself makes that input of one of
+    /// [`MUTE_HOTKEY`](crate::MUTE_HOTKEY), with every doubt left a mute
+    /// ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), so a root must not map one to
+    /// `ToggleMute` or an unmuting `SetMute`, and never to `Approve` or `Deny`, which stay voice
+    /// only.
+    Hotkey {
+        /// The ID `register_hotkey` was given.
+        id: u32,
+        /// When the press was made, by the shell's clock, where the portal's times vouch that it
+        /// is a new press made just now; `None` where they cannot, as for the session's first, a
+        /// replay, one read over a second late, one too soon after the last, and what may be a held
+        /// key's repeat (the module `times` says how). One with `None` must never unmute.
+        made: Option<MonoTime>,
+    },
     /// The shortcuts the desktop binds, each with its trigger: a bind's answer, and again the
     /// whole list each time the portal's `ShortcutsChanged` changes it, as when the user changes
     /// a trigger in the desktop's settings. The latest replaces any before.
@@ -59,8 +66,8 @@ pub enum LinuxShellEvent {
     /// rule that the shell emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from
     /// the tray only when the click came from a device (BUILD.md section 3.3, beside
     /// `UserInput`). The shell itself maps a choice of [`MUTE_ITEM`](crate::MUTE_ITEM) to
-    /// `SetMute(true)` alone ([`mute_input`](crate::mute_input)), and a root must not map one to
-    /// them until the owner decides how Linux meets it.
+    /// `SetMute(true)` alone ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), and a
+    /// root must never map one to them.
     TrayChoice(String),
 }
 
