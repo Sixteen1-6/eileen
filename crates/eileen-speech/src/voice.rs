@@ -3,8 +3,8 @@
 //! It takes a [`Say`], has it spoken into the clause's own channel, and rings the [`Bell`] after
 //! each thing it puts there. That channel has a place for all a clause may bring, so the thread
 //! never waits for room, and it knows nothing of replies, numbers or playback: those are
-//! [`Speaking`](crate::speaking::Speaking)'s, on the connection's task. The engine marks each run
-//! of its model with the [`Beat`], not this thread, which cannot tell a long clause from a run
+//! [`Speaking`](crate::speaking::Speaking)'s, on the connection's task. The engine marks each call
+//! into its model with the [`Beat`], not this thread, which cannot tell a long clause from a call
 //! that hangs.
 //!
 //! **How it ends.** Dropping `Speaking` stops the clause that is being spoken and closes the

@@ -1,11 +1,13 @@
 //! A voice without a model, for the tests: what it says can be told apart, and it can be made to
 //! break each rule a voice has to keep.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::speech::LanguageSupport;
+use eileen_stdx::clock::ManualClock;
 use tokio::sync::oneshot;
 
 use crate::lane::Beat;
@@ -16,6 +18,9 @@ pub(crate) const NAME: &str = "test_voice";
 
 /// The samples of one phoneme id, which is a character here: 15 a second.
 pub(crate) const PER_ID: usize = 1_600;
+
+/// What the model takes for one id, on [`Scripted::model`]: a run of 60 ids takes 0.6 s.
+const MODEL_PER_ID: Duration = Duration::from_millis(10);
 
 /// What the voice does wrong, or what happens to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,16 +68,24 @@ pub(crate) struct Scripted {
     pub(crate) said: Arc<AtomicUsize>,
     /// A clause was stopped, which matters to [`Fault::CutsWhatFollowsAStop`] alone.
     pub(crate) stopped: bool,
+    /// Moved on by the model's time in each run that is not cut short by its hook.
+    pub(crate) model: Option<Arc<ManualClock>>,
 }
 
 impl Scripted {
     pub(crate) fn new(fault: Fault) -> Self {
         let said = Arc::new(AtomicUsize::new(0));
-        Self { fault, gate: None, began: None, said, stopped: false }
+        Self { fault, gate: None, began: None, said, stopped: false, model: None }
     }
 
-    /// One run of the model: `ids` of sound, or `None` when it was stopped.
-    fn run(&mut self, run: usize, ids: usize, stop: &Stop) -> Option<Vec<i16>> {
+    /// One run of the model: the sound of `span` of `text`, or `None` when it was stopped.
+    fn run(
+        &mut self,
+        run: usize,
+        text: &[char],
+        span: Range<usize>,
+        stop: &Stop,
+    ) -> Option<Vec<i16>> {
         let (stopping, is_stopped) = oneshot::channel::<()>();
         if self.fault != Fault::NeverHooks {
             stop.hook(move || {
@@ -90,34 +103,42 @@ impl Scripted {
         {
             gate.blocking_recv().unwrap();
         }
+        let hooked = stop.stopped() && self.fault != Fault::NeverHooks;
+        if let Some(model) = self.model.as_ref().filter(|_| !hooked) {
+            model.advance(MODEL_PER_ID * u32::try_from(span.len()).unwrap());
+        }
         if stop.stopped() && self.fault != Fault::GoesOnAfterAStop {
             return None;
         }
-        let ids = if self.fault == Fault::HalfTheRate { 2 * ids } else { ids };
-        let silent = self.fault == Fault::SaysNothingAloud;
-        Some(if silent { vec![0; ids * PER_ID] } else { sound(run, ids) })
+        let rate = if self.fault == Fault::HalfTheRate { 2 } else { 1 };
+        let mut samples = speech(text, span, run, rate);
+        if self.fault == Fault::SaysNothingAloud {
+            samples.fill(0);
+        }
+        Some(samples)
     }
 
-    /// Speaks runs of the given lengths.
+    /// Speaks `text` in runs of the given spans.
     fn runs(
         &mut self,
-        lengths: &[usize],
+        text: &[char],
+        spans: &[Range<usize>],
         beat: &Beat,
         stop: &Stop,
         sink: &mut dyn FnMut(Vec<i16>, bool) -> bool,
     ) -> Result<(), SynthError> {
-        for (run, &ids) in lengths.iter().enumerate() {
+        for (run, span) in spans.iter().enumerate() {
             if self.fault == Fault::FailsIn(run) {
                 return Err(SynthError::Failed("no memory".to_owned()));
             }
             let unbeaten = matches!(self.fault, Fault::NoBeat | Fault::OneBeatForAll);
             let samples = if unbeaten {
-                self.run(run, ids, stop)
+                self.run(run, text, span.clone(), stop)
             } else {
-                beat.call(|| self.run(run, ids, stop))
+                beat.call(|| self.run(run, text, span.clone(), stop))
             };
             let marked = if self.fault == Fault::LastTwice { 2 } else { 1 };
-            let last = self.fault != Fault::NeverLast && run + marked >= lengths.len();
+            let last = self.fault != Fault::NeverLast && run + marked >= spans.len();
             let Some(samples) = samples else {
                 self.stopped = true;
                 if self.fault == Fault::MarksTheLastOfAStoppedClause {
@@ -137,10 +158,74 @@ impl Scripted {
     }
 }
 
+/// The sound of `span` of `text` as run `run`, `rate` times as long as it should be: [`sound`],
+/// silent for a character that ends a sentence another follows, as a voice pauses there.
+pub(crate) fn speech(text: &[char], span: Range<usize>, run: usize, rate: usize) -> Vec<i16> {
+    let per = rate * PER_ID;
+    let mut samples = sound(run, rate * span.len());
+    for (at, pair) in text.windows(2).enumerate() {
+        if span.contains(&at) && pair[0] == '.' && pair[1].is_whitespace() {
+            let from = (at - span.start) * per;
+            samples[from..from + per].fill(0);
+        }
+    }
+    samples
+}
+
 /// The sound of one run: `run + 1` hundreds high.
 pub(crate) fn sound(run: usize, ids: usize) -> Vec<i16> {
     let height = i16::try_from((run + 1) * 100).unwrap() + 3_000;
     (0..ids * PER_ID).map(|at| if at / 50 % 2 == 0 { height } else { -height }).collect()
+}
+
+/// A voice shaped like one that streams: it calls its model once to start, once a frame of 80 ms
+/// and once to end, sends pieces that grow from a frame to a second with the rest held back for
+/// the last, has no runs of ids and sets no hook, since each call is short.
+pub(crate) struct Streamed;
+
+impl Synth for Streamed {
+    fn say(
+        &mut self,
+        clause: &Clause,
+        beat: &Beat,
+        stop: &Stop,
+        sink: &mut dyn FnMut(Vec<i16>, bool) -> bool,
+    ) -> Result<(), SynthError> {
+        if clause.voice != NAME {
+            return Err(SynthError::NoVoice);
+        }
+        if !clause.text.contains(char::is_alphanumeric) {
+            return Ok(());
+        }
+        let text: Vec<char> = clause.text.chars().collect();
+        let sound = speech(&text, 0..text.len(), 0, 1);
+        let mut frames = beat.call(|| sound.chunks(1_920).map(<[i16]>::to_vec));
+        let (mut held, mut piece) = (Vec::new(), 1_920);
+        while !stop.stopped() {
+            let Some(frame) = beat.call(|| frames.next()) else {
+                sink(held, true);
+                break;
+            };
+            held.extend(frame);
+            if held.len() > piece {
+                let rest = held.split_off(piece);
+                if !sink(std::mem::replace(&mut held, rest), false) {
+                    break;
+                }
+                piece = (2 * piece).min(24_000);
+            }
+        }
+        beat.call(|| drop(frames));
+        Ok(())
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Listed(vec!["en".to_owned()])
+    }
+
+    fn measured_cost(&self) -> Option<Duration> {
+        None
+    }
 }
 
 impl Synth for Scripted {
@@ -162,21 +247,29 @@ impl Synth for Scripted {
             let fails = self.fault == Fault::FailsOnNothing;
             return if fails { Err(SynthError::Failed("no ids".to_owned())) } else { Ok(()) };
         }
-        let ids = clause.text.chars().count();
+        let text: Vec<char> = clause.text.chars().collect();
+        let ids = text.len();
         let limit = if self.fault == Fault::IgnoresTheLimit { ids } else { clause.ids_max };
         let ids_max = if self.fault == Fault::AlwaysInShortRuns { 60 } else { limit };
         let mut lengths = vec![ids_max; ids / ids_max];
         lengths.extend((!ids.is_multiple_of(ids_max)).then_some(ids % ids_max));
+        let mut spans: Vec<Range<usize>> = lengths
+            .iter()
+            .scan(0, |start, &length| {
+                *start += length;
+                Some(*start - length..*start)
+            })
+            .collect();
         if self.fault == Fault::CutsWhatFollowsAStop && self.stopped {
-            lengths.truncate(1);
+            spans.truncate(1);
         }
         if self.fault == Fault::BackToFront {
-            lengths.reverse();
+            spans.reverse();
         }
         if self.fault == Fault::OneBeatForAll {
-            return beat.call(|| self.runs(&lengths, beat, stop, sink));
+            return beat.call(|| self.runs(&text, &spans, beat, stop, sink));
         }
-        self.runs(&lengths, beat, stop, sink)
+        self.runs(&text, &spans, beat, stop, sink)
     }
 
     fn languages(&self) -> LanguageSupport {

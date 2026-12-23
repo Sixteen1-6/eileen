@@ -30,11 +30,14 @@ pub(crate) enum SynthError {
 
 /// A voice engine. Its calls take as long as the model does, so they run on its thread.
 pub(crate) trait Synth: Send + 'static {
-    /// Speaks `clause`: 24 kHz mono, in order, one run of the model at a time. `sink` takes a
-    /// run's sound and whether it is the last, and says whether anyone wants more. A clause that
-    /// `stop` or `sink` cut short is no failure, also when the model reports the run it had to
-    /// abandon as one. Each run is one [`Beat::call`] of `beat`, made here and not around `say`: a
-    /// long clause is many runs, each within the limit, and only the engine knows where one ends.
+    /// Speaks `clause`: 24 kHz mono, in order, in runs. A run is one call of `sink`, which takes
+    /// its sound and whether it is the last, and says whether anyone wants more; after a no, or a
+    /// stop, no run follows. A clause that `stop` or `sink` cut short is no failure, also when the
+    /// model reports the run it had to abandon as one. Each call into the model is one
+    /// [`Beat::call`] of `beat`, made here and not around `say`, and `sink` is never called inside
+    /// one: only the engine knows where a call ends. A call that a stop finds running ends soon:
+    /// one that is short anyway needs nothing more, and one that is long sets a hook on `stop`
+    /// that reaches into it. A run may be one model run or a piece of a stream.
     fn say(
         &mut self,
         clause: &Clause,
@@ -52,7 +55,8 @@ pub(crate) trait Synth: Send + 'static {
 pub(crate) struct Clause {
     pub(crate) text: String,
     pub(crate) voice: String,
-    /// The longest run of the model in phoneme ids, from [`run_ids`].
+    /// The longest run of the model in phoneme ids, from [`run_ids`], for an engine whose model
+    /// runs over ids; one that streams frames need not use it.
     pub(crate) ids_max: usize,
 }
 
@@ -173,13 +177,6 @@ impl Stop {
         } else {
             stopping.hook = Some(Box::new(hook));
         }
-    }
-
-    /// Takes the hook out without running it: whether the run before had set one, for the suite
-    /// every voice has to pass.
-    #[cfg(test)]
-    pub(crate) fn take_hook(&self) -> bool {
-        self.lock().hook.take().is_some()
     }
 
     /// No hook runs under the lock, so none holds up whoever else asks.

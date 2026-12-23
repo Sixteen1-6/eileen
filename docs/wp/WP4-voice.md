@@ -608,18 +608,6 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `MAX_TOKENS` counts on a turn of at most 120 s, which `listen` does not enforce yet: it has to end
   a longer one with `MaxLength` before the engine that uses this loop, or a long turn is lost.
 
-- `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
-  frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
-  which stand behind the `transducer::Network` trait. `Shape::read` checks the encoder's metadata
-  and `Tokens::read` the token list; loading also runs each network once. A `State` is one turn,
-  about 7.7 MB with the real model's caches, and `flush` decodes it to its end, on a copy when the
-  turn may go on, giving up between encoder runs when told to. Evidence: `transducer::tests`, on
-  a toy network whose words are written into its mel frames. No real model has run in it:
-  Nemotron's files wait for the owner's yes. Still to come: the three sessions on `ort`, which
-  also have to check the graphs' own input shapes, and the word error rate of the whole recognizer.
-  `MAX_TOKENS` counts on a turn of at most 120 s, which `listen` does not enforce yet: it has to end
-  a longer one with `MaxLength` before the engine that uses this loop, or a long turn is lost.
-
 - `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
   microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
   lands. `nemo_mel::NemoMel::feed` takes a stream's next samples and adds each frame of 128 values
@@ -723,14 +711,20 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     more. `Speaking::fit` then ends the process so that the next one loads it again: after 10 s in
     which nobody said anything and no answer was owed, and not before `repair_from`, which the run
     sets.
-  - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises:
-    the order of the runs, about 24 kHz mono, a stop before and between runs, a hook on the stop for
-    each run, words that make no sound, the limit of a run, one beat a run, and which run is called
-    the last. It passes on a scripted voice and names the broken promise for each of 20 ways to
-    break one. It cannot tell a near rate (22.05 kHz passed on as 24 kHz) from the pace of speech,
-    nor that a hook really ends the model soon, so the first real voice (Phonon, by the owner's
-    choice of 2026-12-23) calls it with its model and also asserts its model's rate and times a stop
-    in the middle of a long run.
+  - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises,
+    for an engine that runs its model once a run of ids with a hook on the stop as well as for one
+    that streams frames in short calls (Phonon's shape). A run is a call of the sink, not of the
+    beat. It checks about 24 kHz mono; the order of the runs, by where the sound's longest pause
+    falls (the one between the clause's two sentences); that every model call goes through the
+    beat and no run reaches the sink inside one; that a stop as a call begins ends the clause
+    within 0.3 s with nothing after it; words that make no sound; and which run is called the
+    last. The limit of a run in ids is checked only for an engine that says it keeps it
+    (`conformance::Ids::Kept`). It passes on the scripted voice and on a streaming one
+    (`scripted::Streamed`, whose calls are short and which sets no hook), and names the broken
+    promise for each of 20 ways to break one. It cannot tell a near rate (22.05 kHz passed on as
+    24 kHz) from the pace of speech, nor time a stop in the middle of a long call, so a real voice
+    calls it with its model and also asserts its model's rate and times such a stop. Phonon is not
+    on `main` yet, so no real engine has run through it.
   - **For the parts that follow.** The run starts the voice, gives `speak`, `cancel` and `resume`
     their commands, joins `ready`, `pump` and `fit` with listening's, drops `Speaking`, and then
     waits for the threads. `Speaking::fit` is told whether a turn is open or an event waits, and
@@ -1635,38 +1629,6 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
     again therefore waits until no turn was open and nothing was said for longer than the 2 s a
     write may take, or it swallows a turn that had just ended.
-
-- How slow engines meet the pipe (`wp4/s1-speech-seams`): each on a thread of its own, heard
-  through a bell, and watched from the connection's task.
-  - **Read.** Chromium's
-    [hang_watcher](https://github.com/chromium/chromium/blob/0cbe3453ec86d231fd41483b85653289e5c02cc0/base/threading/hang_watcher.h)
-    (BSD-3-Clause); Kyutai's Moshi server,
-    [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs),
-    `asr.rs` and `tts.rs` (Apache-2.0 for the Rust code); LiveKit agents'
-    [supervised_proc.py](https://github.com/livekit/agents/blob/8be63d8b8f2c15ce26892e99e5728f823ac4836f/livekit-agents/livekit/agents/ipc/supervised_proc.py)
-    and `inference_proc_lazy_main.py` (Apache-2.0); llama.cpp's
-    [server-queue.h](https://github.com/ggml-org/llama.cpp/blob/d106dbe71754139eb02cee17317ee915e8ffc0cd/tools/server/server-queue.h)
-    (MIT); .NET's
-    [CancellationTokenSource](https://github.com/dotnet/runtime/blob/ed5178e2e200b3a083d37757e93b8cbc28f458d9/src/libraries/System.Private.CoreLib/src/System/Threading/CancellationTokenSource.cs)
-    (MIT). Ideas only; no code was copied.
-  - **The same.** The model runs on a thread of its own, and work for a listener who has gone is
-    dropped (Moshi). The watched thread only notes a time, and another one compares (Chromium). A
-    hook set on a clause that is already stopped runs at once (.NET), so a stop between two runs of
-    a model is never missed.
-  - **Better here.** As read, LiveKit answers its pings from an event loop beside the model, and
-    Moshi pings its client whatever the model's thread does, so a model that hangs still looks
-    alive in both. Here a hung call stops the `Pong`s, which is what the core already acts on.
-    Only the call counts, never time in a queue, so an engine that is behind is not taken for one
-    that hangs. Chromium has to set scopes aside after the PC slept; here the question is asked
-    afresh every second and nothing is remembered, so a call that comes back is forgiven. Moshi
-    looks for new work every 2 ms over channels without a limit; here a bell wakes the task, and
-    every queue has a maximum.
-  - **Turns, not a fixed order.** Putting the engines before the read keeps a replay from holding
-    them up, but alone it lets an engine that always has more keep the core from being heard. So an
-    engine that had its say waits for the next read, unless there is nothing to read.
-  - **Asked by the clock.** The question whether the engines work is asked on the one second tick
-    and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
-    frame too, because a replay brings minutes of audio between two ticks.
 
 - What Eileen says next, and when (`wp4/s1-speech-speaking`): paced by what is left to play, one
   clause at a time, with the end of each clause tied to the word that it is ready.

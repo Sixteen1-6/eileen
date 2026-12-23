@@ -10,7 +10,8 @@ use eileen_contracts::speech::LanguageSupport;
 use eileen_stdx::clock::ManualClock;
 use tokio::sync::mpsc::error::TryRecvError;
 
-use super::scripted::{Fault, NAME, Scripted, sound};
+use super::conformance::Ids;
+use super::scripted::{Fault, NAME, Scripted, Streamed, sound};
 use super::*;
 use crate::synth::{Clause, Piece, Pieces, Stop, SynthError};
 
@@ -43,10 +44,16 @@ fn wait<T>(test: impl Future<Output = T>) -> T {
     runtime.block_on(test)
 }
 
+/// Checks `synth` with a clock that only its model moves.
+fn check(synth: &mut dyn Synth, ids: Ids, model: &Arc<ManualClock>) -> Result<(), &'static str> {
+    conformance::check(synth, NAME, ids, Arc::<ManualClock>::clone(model))
+}
+
 #[test]
 fn a_scripted_voice_keeps_every_promise_and_each_broken_one_is_named() {
-    let check = |fault| conformance::check(&mut Scripted::new(fault), NAME);
-    assert_eq!(check(Fault::None), Ok(()));
+    let clock = Arc::new(ManualClock::new(WallTime(0)));
+    let scripted = |fault| Scripted { model: Some(Arc::clone(&clock)), ..Scripted::new(fault) };
+    assert_eq!(check(&mut scripted(Fault::None), Ids::Kept, &clock), Ok(()));
     for (fault, rule) in [
         (Fault::SpeaksNoLanguage, "it names its languages"),
         (Fault::FailsIn(0), "it speaks"),
@@ -57,9 +64,9 @@ fn a_scripted_voice_keeps_every_promise_and_each_broken_one_is_named() {
         (Fault::IgnoresTheLimit, "no run is longer than its limit"),
         (Fault::AlwaysInShortRuns, "a higher limit gives fewer runs"),
         (Fault::BackToFront, "its runs come in the clause's order"),
-        (Fault::NoBeat, "each run is one call of the beat"),
-        (Fault::OneBeatForAll, "each run is one call of the beat"),
-        (Fault::NeverHooks, "a stop reaches into each run"),
+        (Fault::NoBeat, "its model is called through the beat, and never the sink"),
+        (Fault::OneBeatForAll, "its model is called through the beat, and never the sink"),
+        (Fault::NeverHooks, "a stop ends the clause soon"),
         (Fault::FailsOnNothing, "words that make no sound are no failure"),
         (Fault::SoundForNothing, "words that make no sound have none"),
         (Fault::GoesOnUnwanted, "it goes on only while more is wanted"),
@@ -69,8 +76,14 @@ fn a_scripted_voice_keeps_every_promise_and_each_broken_one_is_named() {
         (Fault::AnyVoiceWillDo, "a voice it does not have is refused as that"),
         (Fault::CutsWhatFollowsAStop, "a clause is whole whatever became of the last"),
     ] {
-        assert_eq!(check(fault), Err(rule), "{fault:?}");
+        assert_eq!(check(&mut scripted(fault), Ids::Kept, &clock), Err(rule), "{fault:?}");
     }
+}
+
+#[test]
+fn a_voice_that_streams_frames_keeps_every_promise_too() {
+    let clock = Arc::new(ManualClock::new(WallTime(0)));
+    assert_eq!(check(&mut Streamed, Ids::Unused, &clock), Ok(()));
 }
 
 #[test]
