@@ -1,0 +1,14 @@
+[
+  {
+    "name": "SimSkill",
+    "url": "https://github.com/qiliuchn/SimSkill-V1.git",
+    "commit": "10113c1e6ba28b57b48a38a7c25ee113b49ab4e6",
+    "directory": "upstream",
+    "sparse": [
+      ".claude/skills/procedural-memory/create-single-intersection",
+      ".claude/skills/procedural-memory/run-simulation",
+      ".claude/skills/procedural-memory/analyze-simulation-outputs",
+      "semantic-memory"
+    ]
+  }
+]

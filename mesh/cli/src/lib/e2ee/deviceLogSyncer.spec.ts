@@ -1,0 +1,2775 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { ed25519 } from '@noble/curves/ed25519'
+import {
+  applyDevLogEntries, DevLogError, emptyDevLogState, nextDevLogEntry, signDevLogEntry,
+  type DevLogEntry, type DevLogState,
+} from './deviceLog.js'
+import { DeviceLogStore } from './deviceLogStore.js'
+import { checkDevAck, signDevAck, type DevAck } from './deviceAck.js'
+import { DeviceLogSyncer, devLogDivergence, type DeviceKeysSeen, type DeviceLogAppendAnswer, type DeviceLogFetched, type DeviceLogRebaseline } from './deviceLogSyncer.js'
+import { ADOPTED_SIGN_IN } from '../authSession.js'
+import { StateFileUnreadable } from '../secureState.js'
+import { b64d, fingerprint } from './core.js'
+
+const b64 = (u: Uint8Array): string => Buffer.from(u).toString('base64')
+const key = (n: number) => { const priv = new Uint8Array(32).fill(n); return { priv, pub: b64(ed25519.getPublicKey(priv)) } }
+const ACCT = 'acct-1'
+const me = key(1), box2 = key(2), phone = key(3), evil = key(9)
+const MID_ME = 'a'.repeat(32), MID2 = 'b'.repeat(32)
+
+/** The backend's side: holds the log, refuses what breaks a rule, can be told to lie. */
+class FakeBackend {
+  acct = ACCT
+  entries: DevLogEntry[] = []
+  state: DevLogState = emptyDevLogState(ACCT)
+
+  /** Another account's log. */
+  static of(acct: string): FakeBackend {
+    const b = new FakeBackend()
+    b.acct = acct
+    b.state = emptyDevLogState(acct)
+    return b
+  }
+  /** When set, what `fetch` serves instead of the real log. */
+  lie: DevLogEntry[] | null = null
+  offline = false
+
+  add(k: { priv: Uint8Array; pub: string }, kind: 'machine' | 'viewer', machineId: string, label: string, at = 1_000): DevLogEntry {
+    const e = signDevLogEntry(nextDevLogEntry(this.state, { op: 'add', pub: k.pub, kind, machineId, label, signer: k.pub }, at), k.priv)
+    this.push(e)
+    return e
+  }
+
+  removeBy(target: string, by: { priv: Uint8Array; pub: string }): DevLogEntry {
+    const t = this.state.active[target]
+    const e = signDevLogEntry(nextDevLogEntry(this.state, { op: 'remove', pub: t.pub, kind: t.kind, machineId: t.machineId, label: t.label, signer: by.pub }, 2_000), by.priv)
+    this.push(e)
+    return e
+  }
+
+  private push(e: DevLogEntry): void {
+    this.state = applyDevLogEntries(this.state, [e]).state
+    this.entries.push(e)
+  }
+
+  fetch = vi.fn(async (since: number): Promise<DeviceLogFetched | null> => {
+    if (this.offline) return null
+    const log = this.lie ?? this.entries
+    const head = log.length ? applyDevLogEntries(emptyDevLogState(this.acct), log).state.head : emptyDevLogState(this.acct).head
+    return { acct: this.acct, head, entries: log.filter((e) => e.seq > since) }
+  })
+
+  append = vi.fn(async (entry: DevLogEntry): Promise<DeviceLogAppendAnswer | null> => {
+    if (this.offline) return null
+    if (entry.seq !== this.state.head.seq + 1 || entry.prev !== this.state.head.hash) return { error: 'STALE_HEAD', head: this.state.head }
+    try { this.push(entry) } catch (err) { return { error: err instanceof DevLogError ? err.code : 'X' } }
+    return { head: this.state.head }
+  })
+
+  /** The acknowledgements it keeps — served as they are, checked or not: a backend that lies keeps
+   *  anything. `acksRoute` false: a backend from before them (null, as a 404 reads). */
+  acks: unknown[] = []
+  acksRoute = true
+  fetchAcks = vi.fn(async (since: number): Promise<unknown[] | null> => {
+    if (this.offline || !this.acksRoute) return null
+    return this.acks.filter((a) => typeof (a as { addSeq?: unknown }).addSeq !== 'number' || (a as { addSeq: number }).addSeq > since)
+  })
+  postAck = vi.fn(async (ack: DevAck): Promise<boolean> => {
+    if (this.offline || !this.acksRoute) return false
+    this.acks.push(ack)
+    return true
+  })
+
+  /** A signed acknowledgement of `of` (added at `addSeq`, or where the log added it) by `by`. */
+  ack(by: { priv: Uint8Array; pub: string }, of: string, addSeq = this.state.active[of]?.seq ?? 1, acct = this.acct): DevAck {
+    return signDevAck({ v: 1, acct, pub: of, addSeq, signer: by.pub, at: 7_000 }, by.priv)
+  }
+}
+
+/** `signIn`: the sign-in's epoch (one starting ADOPTED_SIGN_IN is adopted), made at `signInAt` (the
+ *  clock's 5_000 by default — just now). */
+function setup(opts: {
+  known?: string[]; tombstoned?: string[]; blocked?: string[]; store?: DeviceLogStore; backend?: FakeBackend; signIn?: () => string | null; signInAt?: number | null
+  isTrusted?: (pub: string) => boolean; signInAcct?: () => string | null; switchAccount?: (from: string, to: string) => void
+  now?: () => number; seen?: () => Promise<DeviceKeysSeen | null>; log?: (line: string) => void
+  /** Wire the backend's acknowledgements ("It's mine" shared): read and posted. */
+  acks?: boolean
+} = {}) {
+  const backend = opts.backend ?? new FakeBackend()
+  const store = opts.store ?? new DeviceLogStore(join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json'))
+  const calls = {
+    adopt: vi.fn(), drop: vi.fn(), announce: vi.fn(), signedOut: vi.fn(), changed: vi.fn(),
+    removed: vi.fn(), conflict: vi.fn(), suspend: vi.fn(), resume: vi.fn(),
+  }
+  /** What this machine trusts "now": tests push into it to play a roster that outran the log. */
+  const trusted: string[] = [...(opts.known ?? [])]
+  const tombstoned = new Set(opts.tombstoned ?? [])
+  const syncer = new DeviceLogSyncer({
+    store,
+    identity: () => me,
+    signIn: () => {
+      const epoch = opts.signIn?.() ?? null
+      const acct = opts.signInAcct?.() ?? null
+      return epoch ? { epoch, adopted: epoch.startsWith(ADOPTED_SIGN_IN), at: opts.signInAt === undefined ? 5_000 : opts.signInAt, ...(acct ? { acct } : {}) } : null
+    },
+    ...(opts.switchAccount ? { switchAccount: opts.switchAccount } : {}),
+    self: () => ({ machineId: MID_ME, label: 'my-mac' }),
+    fetch: backend.fetch,
+    append: backend.append,
+    ...(opts.acks ? { fetchAcks: backend.fetchAcks, postAck: backend.postAck } : {}),
+    adopt: calls.adopt,
+    drop: (pub) => { tombstoned.delete(pub); calls.drop(pub) },
+    trustedNow: () => [...trusted],
+    tombstoned: (pub) => tombstoned.has(pub),
+    blocked: (pub) => (opts.blocked ?? []).includes(pub),
+    ...(opts.isTrusted ? { isTrusted: opts.isTrusted } : {}),
+    announce: calls.announce,
+    removed: calls.removed,
+    conflict: calls.conflict,
+    suspend: calls.suspend,
+    resume: calls.resume,
+    signedOut: calls.signedOut,
+    changed: calls.changed,
+    ...(opts.seen ? { seen: opts.seen } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
+    now: opts.now ?? (() => 5_000),
+    sleep: async () => {},
+  })
+  return { backend, store, syncer, calls, trusted }
+}
+
+describe('DeviceLogSyncer', () => {
+  let t: ReturnType<typeof setup>
+  beforeEach(() => { t = setup() })
+
+  it('registers this machine into an empty log, without announcing anything', async () => {
+    await t.syncer.register()
+    expect(t.backend.state.active[me.pub]).toMatchObject({ kind: 'machine', machineId: MID_ME, label: 'my-mac' })
+    expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+    expect(t.calls.announce).not.toHaveBeenCalled()
+  })
+
+  it('does not register twice', async () => {
+    await t.syncer.register()
+    await t.syncer.register()
+    expect(t.backend.entries).toHaveLength(1)
+  })
+
+  it('on first read of an existing log trusts every device but announces none (an old sign-in joining)', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    expect(t.calls.adopt).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ pub: box2.pub }), expect.objectContaining({ pub: phone.pub }),
+    ]))
+    expect(t.calls.announce).not.toHaveBeenCalled()
+  })
+
+  it('announces a device it never trusted, once, and trusts it', async () => {
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    await t.syncer.refresh()
+    expect(t.calls.adopt).toHaveBeenLastCalledWith([expect.objectContaining({ pub: box2.pub, machineId: MID2 })])
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: box2.pub, label: 'box2' }))
+  })
+
+  it('records when it first applied a new key, ignoring the entry\'s own backdated time, and not for the first read', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    expect(t.store.read().firstSeen?.[box2.pub]).toBeUndefined()
+    t.backend.add(phone, 'viewer', '', 'phone', 1) // the adding device claims it happened long ago
+    await t.syncer.refresh()
+    const file = t.store.read()
+    expect(file.firstSeen?.[phone.pub]).toBe(5_000) // this machine's clock (setup `now`)
+    expect(t.syncer.list().members.find((m) => m.pub === phone.pub)).toMatchObject({ firstSeen: 5_000, addedAt: 1 })
+    expect(t.syncer.list().members.find((m) => m.pub === box2.pub)?.firstSeen).toBeUndefined()
+    t.backend.removeBy(phone.pub, me)
+    await t.syncer.refresh()
+    expect(t.store.read().firstSeen?.[phone.pub]).toBeUndefined()
+  })
+
+  it('does not announce a device this machine already trusted before the log', async () => {
+    t = setup({ known: [box2.pub] })
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    expect(t.calls.adopt).toHaveBeenCalled()
+    expect(t.calls.announce).not.toHaveBeenCalled()
+  })
+
+  it('forgets a removed device', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.removeBy(box2.pub, me)
+    await t.syncer.refresh()
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+  })
+
+  it('signs out when its own key is removed', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.removeBy(me.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.signedOut).toHaveBeenCalled()
+  })
+
+  it('removes a device with an entry it signs, and drops it at once', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    expect(await t.syncer.remove(box2.pub)).toEqual({ ok: true })
+    expect(t.backend.state.active[box2.pub]).toBeUndefined()
+    expect(t.backend.entries.at(-1)).toMatchObject({ op: 'remove', pub: box2.pub, signer: me.pub })
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+  })
+
+  it('two removals of one key at once append one entry', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    const [a, b] = await Promise.all([t.syncer.remove(box2.pub), t.syncer.remove(box2.pub)])
+    expect(a).toEqual({ ok: true })
+    expect(b).toEqual({ ok: true })
+    expect(t.backend.entries.filter((e) => e.op === 'remove')).toHaveLength(1)
+  })
+
+  it('retries an append that lost the race to another device', async () => {
+    await t.syncer.refresh()
+    // Another device appends between this machine's read and its append.
+    const original = t.backend.append.getMockImplementation()!
+    t.backend.append.mockImplementationOnce(async (e) => { t.backend.add(phone, 'viewer', '', 'phone'); return original(e) })
+    await t.syncer.register()
+    expect(t.backend.state.active[me.pub]).toBeDefined()
+    expect(t.backend.append).toHaveBeenCalledTimes(2)
+  })
+
+  it('writes a removal the trust group made before the log into the log', async () => {
+    t = setup({ tombstoned: [box2.pub] })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    await vi.waitFor(() => expect(t.backend.state.removed).toContain(box2.pub))
+    expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === box2.pub)).toBe(false)
+  })
+
+  it('never adopts a key this machine unpaired locally', async () => {
+    t = setup({ blocked: [box2.pub] })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === box2.pub)).toBe(false)
+  })
+
+  describe('a backend that lies', () => {
+    beforeEach(async () => {
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+    })
+
+    it('freezes on a rewritten log and adds nothing more from it', async () => {
+      const forged = new FakeBackend()
+      forged.add(box2, 'machine', MID2, 'box2')
+      forged.add(evil, 'viewer', '', 'evil')
+      forged.add(phone, 'viewer', '', 'phone')
+      t.backend.lie = forged.entries
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('fork')
+      expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === evil.pub)).toBe(false)
+      expect(t.syncer.list().frozen).not.toBeNull()
+    })
+
+    it('freezes on a log rolled back behind what it verified', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('rollback')
+    })
+
+    it('still honours a removal signed by a trusted key while frozen', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      t.backend.removeBy(box2.pub, me)
+      await t.syncer.refresh()
+      expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+      expect(t.store.read().frozen).not.toBeNull()
+    })
+
+    it('heals a freeze from a page that claimed a head past its entries, once the backend serves them (#1789)', async () => {
+      // A device registers between the backend's two reads: the page says the log reaches it, and carries no entry for it.
+      t.backend.add(phone, 'viewer', '', 'phone')
+      const real = t.backend.fetch.getMockImplementation()!
+      t.backend.fetch.mockImplementationOnce(async (since: number) => ({ ...(await real(since))!, entries: [] }))
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('invalid')
+      expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === phone.pub)).toBe(false)
+      // The fixed backend serves the entry: it continues the chain this machine verified, so the freeze is over.
+      await t.syncer.refresh()
+      expect(t.store.read().frozen).toBeNull()
+      expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+      expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === phone.pub)).toBe(true)
+    })
+
+    it('stays frozen as invalid while what the backend serves does not check out', async () => {
+      t.backend.add(phone, 'viewer', '', 'phone')
+      const real = t.backend.fetch.getMockImplementation()!
+      t.backend.fetch.mockImplementationOnce(async (since: number) => ({ ...(await real(since))!, entries: [] }))
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('invalid')
+      // Entries that do not continue the verified chain: a forged log ahead of it.
+      const forged = new FakeBackend()
+      forged.add(evil, 'viewer', '', 'evil')
+      forged.add(phone, 'viewer', '', 'phone')
+      forged.add(box2, 'machine', MID2, 'box2')
+      t.backend.lie = forged.entries
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('invalid')
+      expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === evil.pub)).toBe(false)
+    })
+
+    it('shows what trusting the log again changes, and does it only when confirmed', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      t.backend.add(phone, 'viewer', '', 'phone')
+      const preview = await t.syncer.rebaseline(false)
+      expect((preview as DeviceLogRebaseline).added.map((m) => m.pub)).toEqual([phone.pub])
+      expect(t.store.read().frozen).not.toBeNull()
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().frozen).toBeNull()
+      expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+    })
+  })
+
+  describe('gossip over group_sync', () => {
+    beforeEach(async () => {
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+    })
+
+    it('sends its head', () => {
+      expect(t.syncer.gossip()).toMatchObject({ head: t.backend.state.head, frozen: false })
+    expect(t.syncer.gossip()?.hashes).toEqual(t.backend.state.hashes.map((hash, i) => ({ seq: i + 1, hash })))
+    })
+
+    it('freezes when a peer holds a different entry at a position it verified', () => {
+      const other = new FakeBackend()
+      other.add(evil, 'viewer', '', 'evil')
+      other.add(phone, 'viewer', '', 'phone')
+      t.syncer.heard(box2.pub, { head: other.state.head })
+      expect(t.store.read().frozen?.reason).toBe('fork')
+    })
+
+    it('hands a peer that is behind the entries it lacks', () => {
+      const answer = t.syncer.heard(box2.pub, { head: { seq: 1, hash: t.backend.state.hashes[0] } })
+      expect((answer?.tail as DevLogEntry[]).map((e) => e.seq)).toEqual([2])
+    })
+
+    it('takes a removal the backend held back from a peer that is ahead, then freezes on the rollback', async () => {
+      const heldBack = t.backend.removeBy(box2.pub, me)
+      t.backend.lie = t.backend.entries.slice(0, 2)
+      t.syncer.heard(box2.pub, { head: t.backend.state.head, tail: [heldBack] })
+      expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('rollback')
+    })
+
+    /** Hold the next fetch's answer (taken when it is asked) until `release()`. */
+    const holdNextFetch = (): (() => void) => {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const real = t.backend.fetch.getMockImplementation()!
+      t.backend.fetch.mockImplementationOnce(async (since) => { const got = await real(since); await gate; return got })
+      return release
+    }
+    const headAt = (seq: number) => applyDevLogEntries(emptyDevLogState(ACCT), t.backend.entries.slice(0, seq)).state.head
+
+    it('reads a page again when a peer moved the log while it was on its way, rather than calling it a fork', async () => {
+      const viaPeer = t.backend.add(phone, 'viewer', '', 'phone')
+      t.backend.add(key(5), 'viewer', '', 'tablet')
+      const release = holdNextFetch()
+      const refreshed = t.syncer.refresh() // asks for everything after seq 2
+      t.syncer.heard(box2.pub, { head: headAt(3), tail: [viaPeer] })
+      release()
+      await refreshed
+      expect(t.store.read().frozen).toBeNull()
+      expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+      expect(t.calls.announce.mock.calls.map(([m]) => m.label)).toEqual(['phone', 'tablet'])
+    })
+
+    it('reads a page again when a peer moved the log past it, rather than calling it a rollback', async () => {
+      t.backend.add(phone, 'viewer', '', 'phone')
+      const release = holdNextFetch() // the backend's answer stops at seq 3
+      const refreshed = t.syncer.refresh()
+      t.backend.add(key(5), 'viewer', '', 'tablet')
+      t.syncer.heard(box2.pub, { head: t.backend.state.head, tail: t.backend.entries.slice(2) })
+      release()
+      await refreshed
+      expect(t.store.read().frozen).toBeNull()
+      expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+      expect(t.calls.announce.mock.calls.map(([m]) => m.label)).toEqual(['phone', 'tablet'])
+    })
+
+    it('lists machines that say their log is frozen', () => {
+      t.syncer.heard(box2.pub, { head: t.backend.state.head, frozen: true })
+      expect(t.syncer.list().frozenPeers).toEqual(['box2'])
+    })
+  })
+
+  it('does nothing without a backend log (an older backend)', async () => {
+    t.backend.offline = true
+    await t.syncer.register()
+    expect(t.store.read().state).toBeNull()
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+  })
+})
+
+describe('DeviceLogSyncer — a key the log has and this machine does not trust', () => {
+  const adopted = (t: ReturnType<typeof setup>): string[] => t.calls.adopt.mock.calls.flat(2).map((m: { pub: string }) => m.pub)
+  it('trustFromLog trusts a key on the log even when the head has not moved since it was read', async () => {
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.calls.adopt.mockClear()
+    // The head is the one already verified: reading the log adopts nothing, the key is trusted all the same.
+    await t.syncer.refresh()
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+    expect(await t.syncer.trustFromLog(phone.pub)).toBe('trusted')
+    expect(adopted(t)).toEqual([phone.pub])
+    expect(t.calls.announce).not.toHaveBeenCalled()
+    expect(await t.syncer.trustFromLog(me.pub)).toBe('self')
+  })
+
+  it('trustFromLog reads the log first: a key added since the last read is trusted', async () => {
+    const t = setup()
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    expect(await t.syncer.trustFromLog(phone.pub)).toBe('trusted')
+    expect(adopted(t)).toContain(phone.pub)
+  })
+
+  it('trustFromLog reads again after a read that was already on its way', async () => {
+    const t = setup()
+    await t.syncer.register()
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetch = t.backend.fetch.getMockImplementation()!
+    t.backend.fetch.mockImplementationOnce(async (since) => { const got = await fetch(since); await gate; return got })
+    const earlier = t.syncer.refresh()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    const outcome = t.syncer.trustFromLog(phone.pub)
+    release()
+    await earlier
+    expect(await outcome).toBe('trusted')
+  })
+
+  it('trustFromLog says why a key is not trusted', async () => {
+    const t = setup({ blocked: [box2.pub], tombstoned: [phone.pub] })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    // Read, not registered: with this machine on the log, it would write the tombstone into it.
+    await t.syncer.refresh()
+    t.calls.adopt.mockClear()
+    expect(await t.syncer.trustFromLog(evil.pub)).toBe('absent')
+    expect(await t.syncer.trustFromLog(box2.pub)).toBe('blocked')
+    expect(await t.syncer.trustFromLog(phone.pub)).toBe('tombstoned')
+    t.store.write({ ...t.store.read(), suspended: [phone.pub] })
+    expect(await t.syncer.trustFromLog(phone.pub)).toBe('suspended')
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+  })
+
+  it('trustFromLog trusts nothing from a frozen log, and nothing without one', async () => {
+    const offline = setup()
+    offline.backend.offline = true
+    expect(await offline.syncer.trustFromLog(phone.pub)).toBe('unavailable')
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen?.reason).toBe('rollback')
+    t.calls.adopt.mockClear()
+    expect(await t.syncer.trustFromLog(phone.pub)).toBe('frozen')
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+  })
+
+  it('every read trusts again an active key this machine does not trust, and announces nothing', async () => {
+    const trusted = new Set<string>()
+    const t = setup({ isTrusted: (pub) => trusted.has(pub) })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    // The adoption trusted box2; phone's was lost (a crash between the head and the trust).
+    trusted.add(box2.pub)
+    t.calls.adopt.mockClear()
+    await t.syncer.refresh()
+    expect(t.calls.adopt).toHaveBeenCalledOnce()
+    expect(adopted(t)).toEqual([phone.pub])
+    expect(t.calls.announce).not.toHaveBeenCalled()
+    trusted.add(phone.pub)
+    t.calls.adopt.mockClear()
+    await t.syncer.refresh()
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+  })
+
+  it('trusts again no key that is blocked, tombstoned or suspended, nor from a frozen log', async () => {
+    const t = setup({ isTrusted: () => false, blocked: [box2.pub], tombstoned: [phone.pub] })
+    const viewer = key(4)
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    t.backend.add(viewer, 'viewer', '', 'viewer')
+    // Read, not registered: with this machine on the log, it would write the tombstone into it. That this
+    // machine's own key is never trusted again is the test above (it is on the log there).
+    await t.syncer.refresh()
+    t.store.write({ ...t.store.read(), suspended: [evil.pub] })
+    expect(t.store.read().state!.active[phone.pub]).toBeDefined()
+    t.calls.adopt.mockClear()
+    await t.syncer.refresh()
+    expect(adopted(t)).toEqual([viewer.pub])
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen).not.toBeNull()
+    t.calls.adopt.mockClear()
+    await t.syncer.refresh()
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+  })
+})
+
+const hashesOf = (state: DevLogState) => state.hashes.map((hash, i) => ({ seq: i + 1, hash }))
+const MID_HOLDER = MID_ME
+
+describe('DeviceLogSyncer — what is new, and what stays visible', () => {
+  let t: ReturnType<typeof setup>
+  beforeEach(() => { t = setup() })
+
+  it('announces a key the roster already held before the log read that adds it, once, and keeps it pending', async () => {
+    await t.syncer.register()
+    t.trusted.push(box2.pub) // the trust group spread it before this machine read the entry
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+    expect(t.store.read().pending).toEqual([box2.pub])
+    expect(t.syncer.list()).toMatchObject({ pending: [box2.pub] })
+    expect(t.syncer.list().members.find((m) => m.pub === box2.pub)?.pending).toBe(true)
+  })
+
+  it('does the same when the entry arrives in a peer\'s tail, with the roster already ahead', async () => {
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.trusted.push(box2.pub)
+    const entry = t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.offline = true
+    t.syncer.heard(phone.pub, { head: t.backend.state.head, tail: [entry] })
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+    expect(t.store.read().pending).toEqual([box2.pub])
+  })
+
+  it('a first read of an existing log announces nothing, reports the baseline and the joined point', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    expect(t.calls.announce).not.toHaveBeenCalled()
+    expect(t.syncer.list()).toMatchObject({ baselineSeen: false, joinedSeq: 2, pending: [] })
+  })
+
+  it('an empty first log still announces the first device added later', async () => {
+    await t.syncer.refresh()
+    expect(t.store.read()).toMatchObject({ joinedSeq: 0 })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+  })
+
+  it('a key trusted when this machine joined never becomes pending', async () => {
+    t = setup({ known: [box2.pub] })
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    expect(t.store.read().pending).toEqual([])
+    expect(t.calls.announce).not.toHaveBeenCalled()
+  })
+
+  it('pending survives a new syncer on the same store; dismiss clears one, all, and the baseline', async () => {
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+    const again = setup({ store: t.store, backend: t.backend })
+    expect(again.syncer.list().pending).toEqual([box2.pub, evil.pub])
+    again.syncer.dismiss({ pub: box2.pub })
+    expect(t.store.read().pending).toEqual([evil.pub])
+    expect(again.syncer.list().baselineSeen).toBe(false)
+    again.syncer.dismiss({ baseline: true })
+    expect(t.store.read()).toMatchObject({ pending: [evil.pub], baselineSeen: true })
+    again.syncer.dismiss()
+    expect(t.store.read().pending).toEqual([])
+    expect(again.calls.changed).toHaveBeenCalled()
+  })
+
+  it('a rebaseline replay does not announce what was announced already', async () => {
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    t.backend.lie = null
+    await t.syncer.rebaseline(true)
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+    expect(t.store.read().announced).toEqual([box2.pub])
+  })
+
+  it('migrates a file from before the joined point: nothing up to notifiedUpTo is announced again', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.register()
+    const file = t.store.read()
+    // What a client that predates the marks left behind, at seq 3.
+    t.store.write({ state: file.state, recent: file.recent, frozen: null, notifiedUpTo: 3 })
+    expect(t.store.read().joinedSeq).toBeUndefined()
+    t.backend.add(key(7), 'viewer', '', 'late')
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledOnce()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ label: 'late' }))
+    expect(t.store.read()).toMatchObject({ joinedSeq: 3, baselineSeen: true })
+  })
+
+  it('a downgrade that strips the marks mid-run re-announces nothing it announced before', async () => {
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    const file = t.store.read()
+    t.store.write({ state: file.state, recent: file.recent, frozen: null, notifiedUpTo: file.notifiedUpTo })
+    await t.syncer.refresh()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledTimes(2)
+    expect(t.calls.announce.mock.calls.map(([m]) => m.pub)).toEqual([box2.pub, phone.pub])
+  })
+
+  it('a signed-in-to-another-account read starts the marks over', async () => {
+    const who = { user: 'u1' }
+    const s = setup({ signIn: () => who.user })
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    await s.syncer.register()
+    const file = s.store.read()
+    s.store.write({ ...file, state: { ...file.state!, acct: 'other' }, pending: ['x'], suspended: ['y'] })
+    who.user = 'u2'
+    await s.syncer.refresh()
+    expect(s.store.read()).toMatchObject({ pending: [], suspended: [], baselineSeen: false })
+  })
+
+  it('without a sign-in at hand, an account flip from the backend freezes and never starts over', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    const file = t.store.read()
+    t.store.write({ ...file, state: { ...file.state!, acct: 'other' }, pending: ['x'] })
+    await t.syncer.refresh()
+    expect(t.store.read()).toMatchObject({ pending: ['x'], frozen: { reason: 'invalid' }, state: { acct: 'other' } })
+  })
+
+  describe('the local sign-in decides when the log starts over, never the backend', () => {
+    const wrongAcct = async (): Promise<DeviceLogFetched> => ({ acct: 'x', head: emptyDevLogState('x').head, entries: [] })
+
+    it('a backend that flips the account id and back keeps a fork\'s marks', async () => {
+      let user = 'u1'
+      const s = setup({ signIn: () => user })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(phone, 'viewer', '', 'phone')
+      await s.syncer.refresh()
+      s.store.update((f) => ({ ...f, suspended: [phone.pub] }))
+      expect(s.store.read().pending).toContain(phone.pub)
+      s.backend.fetch.mockImplementationOnce(wrongAcct)
+      await s.syncer.refresh()
+      expect(s.store.read().frozen?.reason).toBe('invalid')
+      await s.syncer.refresh() // the real log again
+      expect(s.store.read()).toMatchObject({ suspended: [phone.pub], pending: [phone.pub], frozen: { reason: 'invalid' } })
+      expect(s.store.read().state?.acct).toBe(ACCT)
+      expect(s.syncer.list().members.find((m) => m.pub === phone.pub)).toMatchObject({ suspended: true, pending: true })
+    })
+
+    /** Signed in as `user` on the account the backend at hand serves; `serve` points `fetch` elsewhere. */
+    const signedIn = () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user })
+      const real = s.backend.fetch.getMockImplementation()!
+      const serve = (b: FakeBackend | null): void => { s.backend.fetch.mockImplementation(b ? b.fetch : real) }
+      return { s, who, serve }
+    }
+    /** A fork suspended `phone`, still pending, and the list is frozen on it. */
+    const forked = async (s: ReturnType<typeof setup>): Promise<void> => {
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(phone, 'viewer', '', 'phone')
+      await s.syncer.refresh()
+      s.store.update((f) => ({ ...f, suspended: [phone.pub], frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    }
+
+    it('a new sign-in id on the same account (a new machine id, a re-login) keeps the file and its marks', async () => {
+      const { s, who } = signedIn()
+      await forked(s)
+      who.user = 'u2'
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u2', suspended: [phone.pub], pending: [phone.pub], frozen: { reason: 'fork' } })
+      expect(s.store.read().joinedSeq).toBe(1)
+      // That sign-in is the file's now: the backend flipping the account freezes, never starts over.
+      s.store.update((f) => ({ ...f, frozen: null }))
+      s.backend.fetch.mockImplementationOnce(wrongAcct)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ suspended: [phone.pub], pending: [phone.pub], frozen: { reason: 'invalid' } })
+    })
+
+    it('a sign-in the backend forced, onto a made-up account and back, gives the first account its marks back', async () => {
+      const { s, who, serve } = signedIn()
+      await forked(s)
+      // Signed out by the backend, signed in again by hand — and told it is another account, whose
+      // log has the suspended key in it.
+      const fake = FakeBackend.of('x')
+      fake.add(phone, 'viewer', '', 'phone')
+      fake.add(evil, 'viewer', '', 'evil')
+      who.user = 'u2'
+      serve(fake)
+      s.calls.adopt.mockClear()
+      await s.syncer.refresh()
+      expect(s.store.read().state?.acct).toBe('x')
+      const adopted = s.calls.adopt.mock.calls.flatMap(([ms]) => ms.map((m: { pub: string }) => m.pub))
+      expect(adopted).toContain(evil.pub)
+      expect(adopted).not.toContain(phone.pub)
+      expect(s.syncer.suspendedKeys()).toContain(phone.pub)
+      // And again, back to the real account.
+      who.user = 'u3'
+      serve(null)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({
+        owner: 'u3', state: { acct: ACCT }, suspended: [phone.pub], pending: [phone.pub], frozen: { reason: 'fork' }, joinedSeq: 1,
+      })
+    })
+
+    it('a sign-in by hand to another account starts it fresh, and switching back restores the first', async () => {
+      const { s, who, serve } = signedIn()
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(phone, 'viewer', '', 'phone')
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u1', pending: [phone.pub] })
+      const other = FakeBackend.of('acct-2')
+      other.add(key(7), 'machine', 'c'.repeat(32), 'theirs')
+      who.user = 'u2'
+      serve(other)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u2', state: { acct: 'acct-2' }, pending: [], baselineSeen: false })
+      who.user = 'u3'
+      serve(null)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u3', state: { acct: ACCT, head: s.backend.state.head }, pending: [phone.pub] })
+      expect(s.calls.announce).toHaveBeenCalledTimes(1)
+    })
+
+    it('an adopted sign-in (from before epochs) takes the file over but never starts one', async () => {
+      const { s, who } = signedIn()
+      await forked(s)
+      who.user = `${ADOPTED_SIGN_IN}z`
+      s.backend.fetch.mockImplementationOnce(wrongAcct)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u1', state: { acct: ACCT }, suspended: [phone.pub], pending: [phone.pub] })
+      await s.syncer.refresh()
+      expect(s.store.read().owner).toBe(`${ADOPTED_SIGN_IN}z`)
+    })
+
+    it('a file from before it recorded its sign-in starts over for a sign-in by hand to another account', async () => {
+      const { s, serve } = signedIn()
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.store.update((f) => { const { owner: _o, ...rest } = f; return { ...rest, pending: ['x'] } })
+      serve(FakeBackend.of('acct-2'))
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u1', state: { acct: 'acct-2' }, pending: [], frozen: null })
+    })
+
+    it('no sign-in id at hand (the daemon reading before its session got one) never starts over on an account flip', async () => {
+      const { s, who } = signedIn()
+      await forked(s)
+      s.store.update((f) => ({ ...f, frozen: null }))
+      const none = who as { user: string | null }
+      none.user = null
+      s.backend.fetch.mockImplementationOnce(wrongAcct)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({
+        owner: 'u1', state: { acct: ACCT }, suspended: [phone.pub], pending: [phone.pub], frozen: { reason: 'invalid' }, joinedSeq: 1,
+      })
+    })
+
+    it('a file from before it recorded its sign-in belongs to the current one', async () => {
+      const s = setup({ signIn: () => 'u1' })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.store.update((f) => { const { owner: _o, ...rest } = f; return { ...rest, pending: ['x'] } })
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ owner: 'u1', pending: ['x'] })
+    })
+  })
+
+  it('a rebaseline during the history walk does not freeze the fresh log', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    const alt = new FakeBackend()
+    alt.add(evil, 'viewer', '', 'evil')
+    alt.add(me, 'machine', MID_ME, 'my-mac')
+    const real = t.backend.fetch.getMockImplementation()!
+    t.backend.fetch.mockImplementation(async (since) => {
+      // The person confirms a review while this page is on its way: the file, and what the backend
+      // serves, are another list now.
+      if (since === 0) { t.store.update((f) => ({ ...f, state: alt.state })); t.backend.lie = alt.entries }
+      return real(since)
+    })
+    const h = await t.syncer.history()
+    expect(t.store.read().frozen).toBeNull()
+    expect(h.complete).toBe(false)
+  })
+
+  it('a peer tail that arrives while the first read is still open announces nothing', async () => {
+    const s = setup()
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    s.backend.add(phone, 'viewer', '', 'phone')
+    s.backend.add(evil, 'viewer', '', 'evil')
+    const real = s.backend.fetch.getMockImplementation()!
+    // The first read comes in one entry at a time; between its pages a peer hands over the rest.
+    s.backend.fetch.mockImplementationOnce(async (since) => { const g = await real(since); return g && { ...g, entries: g.entries.slice(0, 1) } })
+    s.backend.fetch.mockImplementationOnce(async (since) => {
+      s.syncer.heard(box2.pub, { head: s.backend.state.head, frozen: false, tail: s.backend.entries.slice(1) })
+      return real(since)
+    })
+    await s.syncer.refresh()
+    expect(s.calls.announce).not.toHaveBeenCalled()
+    expect(s.store.read()).toMatchObject({ joinedSeq: 3, pending: [] })
+    expect(s.store.read().joining).toBeUndefined()
+    s.backend.add(key(7), 'viewer', '', 'later')
+    await s.syncer.refresh()
+    expect(s.calls.announce).toHaveBeenCalledTimes(1)
+  })
+
+  it('a first read the backend cuts short ends the joining: what it held back is news', async () => {
+    const s = setup()
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    s.backend.add(phone, 'viewer', '', 'phone')
+    s.backend.add(evil, 'viewer', '', 'evil')
+    const real = s.backend.fetch.getMockImplementation()!
+    s.backend.fetch.mockImplementationOnce(async (since) => { const g = await real(since); return g && { ...g, entries: g.entries.slice(0, 1) } })
+    s.backend.fetch.mockImplementationOnce(async () => null)
+    await s.syncer.refresh()
+    expect(s.store.read()).toMatchObject({ joinedSeq: 1, pending: [] })
+    expect(s.store.read().joining).toBeUndefined()
+    s.syncer.heard(box2.pub, { head: s.backend.state.head, frozen: false, tail: s.backend.entries.slice(1) })
+    expect(s.calls.announce.mock.calls.map(([m]) => m.pub)).toEqual([phone.pub, evil.pub])
+    expect(s.store.read()).toMatchObject({ joinedSeq: 1, pending: [phone.pub, evil.pub] })
+  })
+
+  it('"Got it" on the already-on-your-account list ends the joining', async () => {
+    const s = setup()
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    s.backend.add(evil, 'viewer', '', 'evil')
+    const real = s.backend.fetch.getMockImplementation()!
+    s.backend.fetch.mockImplementationOnce(async (since) => { const g = await real(since); return g && { ...g, entries: g.entries.slice(0, 1) } })
+    s.backend.fetch.mockImplementationOnce(async (since) => { s.syncer.dismiss({ baseline: true }); return real(since) })
+    await s.syncer.refresh()
+    expect(s.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: evil.pub }))
+    expect(s.store.read()).toMatchObject({ joinedSeq: 1, pending: [evil.pub], baselineSeen: true })
+  })
+
+  it('a key taken into an acknowledged already-on-your-account list shows that list again', async () => {
+    const s = setup()
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    s.backend.add(evil, 'viewer', '', 'evil')
+    const real = s.backend.fetch.getMockImplementation()!
+    s.backend.fetch.mockImplementationOnce(async (since) => { const g = await real(since); return g && { ...g, entries: g.entries.slice(0, 1) } })
+    s.backend.fetch.mockImplementationOnce(async (since) => {
+      // Acknowledged by a client that did not end the joining.
+      s.store.update((f) => ({ ...f, baselineSeen: true }))
+      return real(since)
+    })
+    await s.syncer.refresh()
+    expect(s.calls.announce).not.toHaveBeenCalled()
+    expect(s.store.read()).toMatchObject({ joinedSeq: 2, baselineSeen: false })
+    expect(s.syncer.list().baseline).toContain(evil.pub)
+  })
+
+  describe('every write path keeps the marks', () => {
+    beforeEach(async () => {
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+    })
+
+    it('accept', async () => {
+      t.store.update((f) => ({ ...f, preLog: ['pre'], baselineSeen: false }))
+      t.backend.add(phone, 'viewer', '', 'phone')
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false, pending: [phone.pub] })
+    })
+
+    it('freeze', async () => {
+      t.store.update((f) => ({ ...f, preLog: ['pre'], baselineSeen: false }))
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false })
+      expect(t.store.read().frozen).not.toBeNull()
+    })
+
+    it('loose removals', async () => {
+      t.store.update((f) => ({ ...f, preLog: ['pre'], baselineSeen: false }))
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      const removal = t.backend.removeBy(box2.pub, me)
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false })
+      expect(t.store.read().looseRemoved).toEqual([removal])
+      expect(t.store.read().recent.map((e) => e.seq)).toEqual([1, 2])
+    })
+
+    it('rebaseline', async () => {
+      t.store.update((f) => ({ ...f, preLog: ['pre'], baselineSeen: false, suspended: [box2.pub] }))
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      await t.syncer.rebaseline(true)
+      expect(t.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false, suspended: [], looseRemoved: [] })
+      expect(t.calls.resume).toHaveBeenCalledOnce()
+    })
+
+    it('register conflict', async () => {
+      const taken = setup()
+      taken.backend.add(box2, 'machine', MID_HOLDER, 'old-install')
+      await taken.syncer.refresh()
+      taken.store.update((f) => ({ ...f, preLog: ['pre'] }))
+      await taken.syncer.register()
+      expect(taken.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false, conflict: { pub: box2.pub } })
+    })
+
+    it('dismiss', () => {
+      t.store.update((f) => ({ ...f, preLog: ['pre'] }))
+      t.syncer.dismiss({ pub: box2.pub })
+      expect(t.store.read()).toMatchObject({ joinedSeq: 1, preLog: ['pre'], baselineSeen: false })
+    })
+  })
+})
+
+describe('DeviceLogSyncer — removal notices', () => {
+  let t: ReturnType<typeof setup>
+  beforeEach(async () => {
+    t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+  })
+
+  it('says nothing about a removal this device signed, or one before it joined', async () => {
+    t.backend.removeBy(box2.pub, me)
+    await t.syncer.refresh()
+    expect(t.calls.removed).not.toHaveBeenCalled()
+  })
+
+  it('a device that removed itself is "signed out"', async () => {
+    t.syncer.dismiss()
+    t.backend.removeBy(box2.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: box2.pub, label: 'box2', selfRemoved: true, signerPending: false }))
+  })
+
+  it('a removal by a device that was already trusted is a normal notice naming the signer', async () => {
+    t.syncer.dismiss()
+    t.backend.removeBy(box2.pub, phone)
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({
+      pub: box2.pub, signer: phone.pub, signerLabel: 'phone', selfRemoved: false, signerPending: false, kind: 'machine',
+    }))
+  })
+
+  it('is red when the signer is itself a new device nobody looked at', async () => {
+    t.backend.removeBy(phone.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub, signer: box2.pub, signerPending: true, signerLabel: 'box2' }))
+  })
+
+  it('also fires for a removal applied while frozen, and keeps it for the history', async () => {
+    t.backend.lie = t.backend.entries.slice(0, 2)
+    await t.syncer.refresh()
+    t.backend.lie = null
+    t.backend.removeBy(phone.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub, signerPending: true }))
+    expect(t.store.read().looseRemoved?.[0]).toMatchObject({ op: 'remove', pub: phone.pub })
+  })
+})
+
+describe('DeviceLogSyncer — another key holds this machine\'s id', () => {
+  it('records the conflict once (neutral when the holder predates joining), and shows it while the holder is active', async () => {
+    const t = setup()
+    t.backend.add(box2, 'machine', MID_HOLDER, 'old-install')
+    await t.syncer.register()
+    await t.syncer.register()
+    expect(t.calls.conflict).toHaveBeenCalledOnce()
+    expect(t.calls.conflict).toHaveBeenCalledWith(expect.objectContaining({ pub: box2.pub, label: 'old-install', afterJoin: false }))
+    expect(t.syncer.list().conflict).toMatchObject({ pub: box2.pub, afterJoin: false })
+    expect(t.backend.append).not.toHaveBeenCalled()
+  })
+
+  it('is afterJoin when the holder joined after this machine read the log', async () => {
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    t.backend.add(box2, 'machine', MID_HOLDER, 'new-install')
+    await t.syncer.register()
+    expect(t.calls.conflict).toHaveBeenCalledWith(expect.objectContaining({ afterJoin: true }))
+  })
+
+  it('names the holder by its fingerprint in the log, never the name a person gave it', async () => {
+    const lines: string[] = []
+    const before = setup({ log: (l) => lines.push(l) })
+    before.backend.add(box2, 'machine', MID_HOLDER, 'sentinel-old')
+    await before.syncer.register()
+    const after = setup({ log: (l) => lines.push(l) })
+    after.backend.add(phone, 'viewer', '', 'phone')
+    await after.syncer.refresh()
+    after.backend.add(box2, 'machine', MID_HOLDER, 'sentinel-new')
+    await after.syncer.register()
+    expect(after.calls.conflict).toHaveBeenCalledWith(expect.objectContaining({ label: 'sentinel-new' }))
+    expect(lines.join('\n')).not.toContain('sentinel')
+    const who = fingerprint(b64d(box2.pub))
+    expect(lines.filter((l) => l.includes(`by another key on your account: ${who} — `))).toHaveLength(1)
+    expect(lines.filter((l) => l.includes(`after it joined: ${who} — `))).toHaveLength(1)
+  })
+
+  it('clears when the holder is removed, and this machine registers itself', async () => {
+    const t = setup()
+    t.backend.add(box2, 'machine', MID_HOLDER, 'old-install')
+    await t.syncer.register()
+    t.backend.removeBy(box2.pub, box2)
+    await t.syncer.refresh()
+    await vi.waitFor(() => expect(t.backend.state.active[me.pub]).toBeDefined())
+    expect(t.store.read().conflict).toBeUndefined()
+    expect(t.syncer.list().conflict).toBeNull()
+  })
+})
+
+describe('DeviceLogSyncer — a fork', () => {
+  let t: ReturnType<typeof setup>
+  let other: FakeBackend
+  beforeEach(async () => {
+    t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register() // box2 (1), me (2)
+    t.backend.add(phone, 'viewer', '', 'phone') // 3: new since joining
+    await t.syncer.refresh()
+    other = new FakeBackend()
+    other.add(box2, 'machine', MID2, 'box2')
+    other.add(evil, 'viewer', '', 'evil')
+    other.add(phone, 'viewer', '', 'phone')
+  })
+
+  it('suspends only the new keys at or after the split, and tells the group syncer', () => {
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    expect(t.store.read().frozen?.reason).toBe('fork')
+    expect(t.store.read().suspended).toEqual([phone.pub])
+    expect(t.calls.suspend).toHaveBeenCalledWith([phone.pub])
+    expect(t.syncer.suspendedKeys()).toEqual([phone.pub])
+    expect(t.syncer.list().members.find((m) => m.pub === phone.pub)?.suspended).toBe(true)
+  })
+
+  it('suspends nothing without hashes, outside the window, on bad hashes', () => {
+    t.syncer.heard(box2.pub, { head: other.state.head })
+    expect(t.calls.suspend).not.toHaveBeenCalled()
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: [{ seq: 3, hash: other.state.head.hash }] }) // split not provable
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: 'junk' })
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: [{ seq: 2, hash: 'x' }, { seq: 5, hash: 'y' }] })
+    expect(t.calls.suspend).not.toHaveBeenCalled()
+    expect(t.store.read().suspended).toEqual([])
+  })
+
+  it('a rollback suspends nothing', async () => {
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen?.reason).toBe('rollback')
+    expect(t.calls.suspend).not.toHaveBeenCalled()
+  })
+
+  it('rebaseline clears the suspension and trusts the log again', async () => {
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    await t.syncer.rebaseline(true)
+    expect(t.store.read().suspended).toEqual([])
+    expect(t.calls.resume).toHaveBeenCalledOnce()
+    expect(t.calls.adopt).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ pub: phone.pub })]))
+  })
+
+  it('rebaseline lifts the suspension only after dropping what the reviewed log removed', async () => {
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    t.backend.removeBy(box2.pub, me)
+    await t.syncer.rebaseline(true)
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+    expect(t.calls.resume.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...t.calls.drop.mock.invocationCallOrder))
+  })
+
+  it('a log already frozen on a fork still learns the split from a peer that is ahead', async () => {
+    t.backend.lie = other.entries // same length, different entry at 2: a fork the backend showed
+    await t.syncer.refresh()
+    expect(t.store.read().frozen?.reason).toBe('fork')
+    expect(t.calls.suspend).not.toHaveBeenCalled()
+    other.add(key(7), 'viewer', '', 'later')
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    expect(t.store.read().suspended).toEqual([phone.pub])
+    expect(t.calls.suspend).toHaveBeenCalledWith([phone.pub])
+  })
+
+  it('a removal signed by a suspended key does not count while frozen', async () => {
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    t.calls.drop.mockClear()
+    t.backend.removeBy(box2.pub, phone) // the suspended key tries to take out a device trusted here
+    await t.syncer.refresh()
+    expect(t.calls.drop).not.toHaveBeenCalled()
+    expect(t.calls.removed).not.toHaveBeenCalled()
+    expect(t.store.read().state?.active[box2.pub]).toBeDefined()
+    expect(t.store.read().looseRemoved ?? []).toEqual([])
+  })
+
+  it('never adopts a suspended key from the log', async () => {
+    t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+    t.calls.adopt.mockClear()
+    t.store.update((f) => ({ ...f, frozen: null }))
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+    expect(t.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === phone.pub)).toBe(false)
+  })
+})
+
+describe('devLogDivergence', () => {
+  const log = new FakeBackend()
+  log.add(box2, 'machine', MID2, 'box2')
+  log.add(phone, 'viewer', '', 'phone')
+  log.add(evil, 'viewer', '', 'evil')
+  const mine = log.state
+  const theirs = (mutate: (h: Array<{ seq: number; hash: string }>) => void) => {
+    const h = hashesOf(mine).map((x) => ({ ...x }))
+    mutate(h)
+    return { head: h.at(-1), hashes: h }
+  }
+
+  it('finds the first position that differs when the one before matches', () => {
+    expect(devLogDivergence(mine, theirs((h) => { h[1].hash = 'x'; h[2].hash = 'y' }))).toBe(2)
+    expect(devLogDivergence(mine, theirs((h) => { h[0].hash = 'x'; h[1].hash = 'y'; h[2].hash = 'z' }))).toBe(1)
+    expect(devLogDivergence(mine, theirs((h) => { h[2].hash = 'z' }))).toBe(3)
+  })
+
+  it('is null when everything matches, or the input is not usable', () => {
+    expect(devLogDivergence(mine, theirs(() => {}))).toBeNull()
+    expect(devLogDivergence(mine, null)).toBeNull()
+    expect(devLogDivergence(mine, { head: mine.head })).toBeNull()
+    expect(devLogDivergence(mine, { head: mine.head, hashes: [{ seq: 1 }] })).toBeNull()
+    expect(devLogDivergence(mine, { head: { seq: 3, hash: 'other' }, hashes: hashesOf(mine) })).toBeNull()
+  })
+
+  it('is null when the window starts at the split (not provable)', () => {
+    const h = hashesOf(mine).slice(1).map((x, i) => (i === 0 ? { ...x, hash: 'x' } : x))
+    expect(devLogDivergence(mine, { head: h.at(-1), hashes: h })).toBeNull()
+  })
+})
+
+describe('DeviceLogSyncer — history', () => {
+  let t: ReturnType<typeof setup>
+  beforeEach(async () => {
+    t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+  })
+
+  it('lists every entry newest first, with who removed what', async () => {
+    t.backend.removeBy(evil.pub, phone)
+    t.backend.removeBy(phone.pub, phone)
+    const h = await t.syncer.history()
+    expect(h.complete).toBe(true)
+    expect(h.rows.map((r) => [r.seq, r.op])).toEqual([[6, 'signedOut'], [5, 'removed'], [4, 'added'], [3, 'added'], [2, 'added'], [1, 'added']])
+    expect(h.rows[1]).toMatchObject({ pub: evil.pub, label: 'evil', by: { pub: phone.pub, label: 'phone' }, active: false })
+    expect(h.rows.find((r) => r.pub === me.pub)).toMatchObject({ thisDevice: true, afterJoin: true })
+    expect(h.rows.find((r) => r.pub === box2.pub)).toMatchObject({ afterJoin: false, active: true })
+    expect(h.rows.find((r) => r.pub === phone.pub)).toMatchObject({ afterJoin: true })
+  })
+
+  it('shows a rename, and marks pending devices', async () => {
+    const renamed = signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'add', pub: phone.pub, kind: 'viewer', machineId: '', label: 'pixel', signer: phone.pub }, 3_000), phone.priv)
+    t.backend.entries.push(renamed)
+    t.backend.state = applyDevLogEntries(t.backend.state, [renamed]).state
+    const h = await t.syncer.history()
+    expect(h.rows[0]).toMatchObject({ op: 'renamed', label: 'pixel', previousLabel: 'phone' })
+    expect(h.rows.find((r) => r.op === 'added' && r.pub === phone.pub)?.pending).toBe(true)
+  })
+
+  it('a second call fetches only what is missing', async () => {
+    await t.syncer.history()
+    t.backend.fetch.mockClear()
+    t.backend.add(key(7), 'viewer', '', 'late')
+    await t.syncer.history()
+    const since = t.backend.fetch.mock.calls.map(([s]) => s)
+    expect(since).toEqual([4, 4]) // the refresh, then the one missing entry — never from 0
+  })
+
+  it('freezes when the backend serves a different entry at a verified position', async () => {
+    const forged = new FakeBackend()
+    forged.add(box2, 'machine', MID2, 'box2')
+    forged.add(me, 'machine', MID_ME, 'my-mac', 9_999) // not what this machine verified at 2
+    t.backend.lie = null
+    const real = t.backend.fetch.getMockImplementation()!
+    t.backend.fetch.mockImplementation(async (since) => {
+      const got = await real(since)
+      return got && since < 2 ? { ...got, entries: got.entries.map((e) => ((e as DevLogEntry).seq === 2 ? forged.entries[1] : e)) } : got
+    })
+    const fresh = setup({ store: t.store, backend: t.backend })
+    const h = await fresh.syncer.history()
+    expect(h.complete).toBe(false)
+    expect(t.store.read().frozen?.reason).toBe('fork')
+  })
+
+  it('offline: what is kept locally, not complete', async () => {
+    t.backend.offline = true
+    const fresh = setup({ store: t.store, backend: t.backend })
+    const h = await fresh.syncer.history()
+    expect(h.complete).toBe(false)
+    expect(h.rows.map((r) => r.seq)).toEqual([4, 3, 2, 1])
+  })
+
+  it('removals applied while frozen carry whileFrozen', async () => {
+    t.backend.lie = t.backend.entries.slice(0, 2)
+    await t.syncer.refresh()
+    t.backend.lie = null
+    t.backend.removeBy(evil.pub, phone)
+    await t.syncer.refresh()
+    const h = await t.syncer.history()
+    expect(h.rows.find((r) => r.op === 'removed')).toMatchObject({ whileFrozen: true, pub: evil.pub })
+  })
+})
+
+describe('DeviceLogSyncer — what the backend cannot bend', () => {
+  let t: ReturnType<typeof setup>
+  beforeEach(() => { t = setup() })
+
+  /** A first page whose head claims far more than the entries it carries. */
+  function inflateFirstPage(claim: number): void {
+    const real = t.backend.fetch.getMockImplementation()!
+    let first = true
+    t.backend.fetch.mockImplementation(async (since) => {
+      const got = await real(since)
+      if (!got || !first) return got
+      first = false
+      return { ...got, head: { seq: claim, hash: 'x'.repeat(64) } }
+    })
+  }
+
+  it('the joined point is the VERIFIED head, never the one the backend claims', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    inflateFirstPage(1000)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen).toBeNull()
+    expect(t.store.read().joinedSeq).toBe(2)
+    // A key forged below the claimed 1000 is still new.
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: evil.pub }))
+    expect(t.store.read().pending).toEqual([evil.pub])
+  })
+
+  it('a head that is not a position is not read at all', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    for (const seq of [1.5, -1, Number.NaN, 2 ** 60]) {
+      const real = t.backend.fetch.getMockImplementation()!
+      t.backend.fetch.mockImplementationOnce(async (since) => {
+        const got = await real(since)
+        return got && { ...got, head: { seq, hash: 'h' } }
+      })
+      await t.syncer.refresh()
+      expect(t.store.read().state).toBeNull()
+    }
+  })
+
+  it('a first read cut short is verified as far as it went (nothing beyond it hides)', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    const real = t.backend.fetch.getMockImplementation()!
+    let calls = 0
+    t.backend.fetch.mockImplementation(async (since) => {
+      const got = await real(since)
+      if (!got) return got
+      calls++
+      return calls === 1 ? { ...got, entries: got.entries.slice(0, 1) } : got
+    })
+    // The page is short; the run goes on reading from where it verified, still as the join.
+    await t.syncer.refresh()
+    expect(t.store.read().joinedSeq).toBe(2)
+    expect(t.calls.announce).not.toHaveBeenCalled()
+  })
+
+  describe('rebaseline(confirm)', () => {
+    beforeEach(async () => {
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh() // frozen (rolled back)
+      t.backend.lie = null
+    })
+
+    it('a key the preview did not show is pending and announced', async () => {
+      const preview = await t.syncer.rebaseline(false) as { head: { seq: number; hash: string } }
+      t.backend.add(evil, 'viewer', '', 'evil') // the backend adds it between preview and confirm
+      const done = await t.syncer.rebaseline(true)
+      expect(done).not.toBeNull()
+      expect(t.store.read().pending).toEqual([evil.pub])
+      expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: evil.pub }))
+      expect(preview.head.seq).toBeLessThan(t.backend.state.head.seq)
+    })
+
+    it('refuses when the backend head is no longer the one previewed', async () => {
+      const preview = await t.syncer.rebaseline(false) as { head: { seq: number; hash: string } }
+      t.backend.add(evil, 'viewer', '', 'evil')
+      expect(await t.syncer.rebaseline(true, preview.head)).toEqual({ error: 'LOG_CHANGED' })
+      expect(t.store.read().frozen).not.toBeNull()
+      expect(t.store.read().state?.active[evil.pub]).toBeUndefined()
+      expect(t.calls.announce).not.toHaveBeenCalled()
+      const again = await t.syncer.rebaseline(false) as { head: { seq: number; hash: string } }
+      expect(await t.syncer.rebaseline(true, again.head)).toMatchObject({ head: t.backend.state.head })
+      expect(t.store.read().frozen).toBeNull()
+    })
+  })
+
+  describe('a fork does not cost the user the devices they reviewed', () => {
+    let other: FakeBackend
+    beforeEach(async () => {
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(phone, 'viewer', '', 'phone') // 3: new since joining, pending
+      await t.syncer.refresh()
+      other = new FakeBackend()
+      other.add(box2, 'machine', MID2, 'box2')
+      other.add(evil, 'viewer', '', 'evil')
+      other.add(phone, 'viewer', '', 'phone')
+    })
+
+    it('a key already marked as seen is not suspended', () => {
+      t.syncer.dismiss({ pubs: [phone.pub] })
+      t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+      expect(t.store.read().frozen?.reason).toBe('fork')
+      expect(t.store.read().suspended).toEqual([])
+      expect(t.calls.suspend).not.toHaveBeenCalled()
+    })
+
+    it('a key let in by a review (rebaseline --yes) is not suspended', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 1)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().pending).toContain(phone.pub)
+      t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+      expect(t.store.read().suspended).toEqual([])
+    })
+
+    it('a key added after the fork was proven is still suspended when it is new here', () => {
+      t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+      expect(t.store.read().suspended).toEqual([phone.pub])
+    })
+
+    it('"It\'s mine" on a suspended key lifts its suspension here; a list that was merely viewed does not', () => {
+      t.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+      t.syncer.dismiss({ pubs: [phone.pub] })
+      expect(t.store.read().suspended).toEqual([phone.pub])
+      expect(t.store.read().pending).toEqual([phone.pub]) // still flagged
+      t.calls.resume.mockClear()
+      t.calls.adopt.mockClear()
+      t.syncer.dismiss({ pub: phone.pub })
+      expect(t.store.read()).toMatchObject({ suspended: [], pending: [] })
+      expect(t.calls.resume).toHaveBeenCalledOnce()
+      expect(t.calls.adopt).toHaveBeenCalledWith([expect.objectContaining({ pub: phone.pub })])
+    })
+  })
+
+  it('two history() calls at once share one walk and freeze nothing', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+    const fresh = setup({ store: t.store, backend: t.backend })
+    const [a, b] = await Promise.all([fresh.syncer.history(), fresh.syncer.history()])
+    expect(t.store.read().frozen).toBeNull()
+    expect(a.complete).toBe(true)
+    expect(b.rows.map((r) => r.seq)).toEqual([4, 3, 2, 1])
+  })
+
+  it('a second history() while one is walking joins it instead of walking again', async () => {
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    const once = setup({ store: t.store, backend: t.backend })
+    t.backend.fetch.mockClear()
+    await once.syncer.history()
+    const single = t.backend.fetch.mock.calls.length
+    const twice = setup({ store: t.store, backend: t.backend })
+    t.backend.fetch.mockClear()
+    const [a, b] = await Promise.all([twice.syncer.history(), twice.syncer.history()])
+    expect(t.backend.fetch.mock.calls.length).toBe(single)
+    expect(a).toBe(b)
+    expect(t.store.read().frozen).toBeNull()
+  })
+
+  it('dismiss with a list clears only what it names (a key accepted since the window read stays pending)', async () => {
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    t.syncer.dismiss({ pubs: [box2.pub] })
+    expect(t.store.read().pending).toEqual([phone.pub])
+  })
+
+  it('keys this machine trusted at joining, whose entry came after the joined point, are in the baseline', async () => {
+    t = setup({ known: [box2.pub] })
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    t.backend.add(box2, 'machine', MID2, 'box2') // seq 2 > joinedSeq 1, but trusted before joining
+    await t.syncer.refresh()
+    expect(t.syncer.list().baseline.sort()).toEqual([box2.pub, phone.pub].sort())
+    expect(t.syncer.list().pending).toEqual([])
+  })
+
+  it('a removal is described by the label and kind the key had, not the remove entry\'s own', async () => {
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    t.syncer.dismiss()
+    const lie = signDevLogEntry(nextDevLogEntry(t.backend.state, {
+      op: 'remove', pub: box2.pub, kind: 'viewer', machineId: '', label: 'Totally Fine', signer: phone.pub,
+    }, 2_000), phone.priv)
+    t.backend.entries.push(lie)
+    t.backend.state = applyDevLogEntries(t.backend.state, [lie]).state
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: box2.pub, label: 'box2', kind: 'machine' }))
+    const h = await t.syncer.history()
+    expect(h.rows[0]).toMatchObject({ op: 'removed', pub: box2.pub, label: 'box2', kind: 'machine' })
+  })
+})
+
+describe('DeviceLogSyncer — departed keys, sign-ins and kept accounts', () => {
+  describe('a new key that leaves before anyone looked stays flagged', () => {
+    let t: ReturnType<typeof setup>
+    beforeEach(async () => {
+      t = setup()
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register() // box2 (1), me (2)
+      t.backend.add(evil, 'viewer', '', 'evil') // 3: new, pending
+      await t.syncer.refresh()
+    })
+    const departedPubs = (s: ReturnType<typeof setup>): string[] => s.syncer.list().departed.map((d) => d.pub)
+
+    it('removed by itself: departed survives a restart, keeps its history row new, and goes on dismiss', async () => {
+      t.backend.removeBy(evil.pub, evil)
+      await t.syncer.refresh()
+      expect(t.syncer.list().pending).toEqual([])
+      expect(t.syncer.list().departed).toEqual([expect.objectContaining({
+        pub: evil.pub, label: 'evil', kind: 'viewer', addedAt: 1_000, removedAt: 2_000, removedBy: evil.pub, selfRemoved: true,
+      })])
+      // A new daemon (or `harness devices`) over the same file.
+      const again = setup({ store: t.store, backend: t.backend })
+      expect(departedPubs(again)).toEqual([evil.pub])
+      const h = await again.syncer.history()
+      expect(h.rows.filter((r) => r.pub === evil.pub).map((r) => [r.op, r.pending])).toEqual([['signedOut', true], ['added', true]])
+      again.syncer.dismiss({ pub: evil.pub })
+      expect(departedPubs(again)).toEqual([])
+      expect((await again.syncer.history()).rows.some((r) => r.pending)).toBe(false)
+    })
+
+    it('removed by another key: says by whom', async () => {
+      t.backend.removeBy(evil.pub, box2)
+      await t.syncer.refresh()
+      expect(t.syncer.list().departed).toEqual([expect.objectContaining({
+        pub: evil.pub, removedBy: box2.pub, removedByLabel: 'box2', selfRemoved: false,
+      })])
+    })
+
+    it('added and removed within one page: announced, and departed', async () => {
+      t.backend.add(phone, 'viewer', '', 'phone')
+      t.backend.removeBy(phone.pub, phone)
+      await t.syncer.refresh()
+      expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+      expect(departedPubs(t)).toEqual([phone.pub])
+    })
+
+    it('removed while the list is frozen: departed too', async () => {
+      t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+      t.backend.removeBy(evil.pub, box2)
+      await t.syncer.refresh()
+      expect(t.store.read().looseRemoved).toHaveLength(1)
+      expect(departedPubs(t)).toEqual([evil.pub])
+    })
+
+    it('a key already marked as seen is not departed', async () => {
+      t.syncer.dismiss({ pub: evil.pub })
+      t.backend.removeBy(evil.pub, evil)
+      await t.syncer.refresh()
+      expect(departedPubs(t)).toEqual([])
+    })
+
+    it('clears for its own pub, a list naming it, or every one — never for the baseline or another key', async () => {
+      t.backend.removeBy(evil.pub, evil)
+      await t.syncer.refresh()
+      t.syncer.dismiss({ baseline: true })
+      t.syncer.dismiss({ pubs: [box2.pub] })
+      t.syncer.dismiss({ pub: box2.pub })
+      expect(departedPubs(t)).toEqual([evil.pub])
+      t.syncer.dismiss({ pubs: [evil.pub] })
+      expect(departedPubs(t)).toEqual([])
+      t.store.update((f) => ({ ...f, departed: [depOf(evil.pub)] }))
+      t.syncer.dismiss()
+      expect(departedPubs(t)).toEqual([])
+    })
+
+    it('kept newest first-in-last-out up to the cap', async () => {
+      for (let i = 10; i < 10 + 33; i++) {
+        const k = key(i)
+        t.backend.add(k, 'viewer', '', `k${i}`)
+        t.backend.removeBy(k.pub, k)
+      }
+      await t.syncer.refresh()
+      const d = t.syncer.list().departed
+      expect(d).toHaveLength(32)
+      expect(d.at(-1)?.label).toBe('k42')
+      expect(d[0].label).toBe('k11')
+    })
+  })
+
+  const depOf = (pub: string) => ({
+    pub, label: 'x', kind: 'viewer' as const, machineId: '', fingerprint: 'F', addedAt: 1, removedAt: 2, removedBy: pub, removedByLabel: '', selfRemoved: true,
+  })
+
+  describe('a sign-in by hand starts the log over only shortly after it was made', () => {
+    it('one made over 10 minutes ago, with no read of its account yet, only freezes', async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user, signInAt: 5_000 - 11 * 60_000 })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(phone, 'viewer', '', 'phone')
+      await s.syncer.refresh()
+      who.user = 'u2'
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: ACCT }, pending: [phone.pub], frozen: { reason: 'invalid' } })
+      expect(s.store.archivedSuspended()).toEqual([])
+    })
+
+    it('one with no time recorded only freezes', async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user, signInAt: null })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      who.user = 'u2'
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+    })
+
+    it('one made just now starts it over', async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user, signInAt: 5_000 - 9 * 60_000 })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      who.user = 'u2'
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, owner: 'u2' })
+    })
+  })
+
+  describe('gossip waits for the new sign-in\'s first read', () => {
+    it('neither judges nor says anything while the file is not this sign-in\'s', async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      const other = FakeBackend.of(ACCT)
+      other.add(evil, 'viewer', '', 'evil')
+      other.add(phone, 'viewer', '', 'phone') // another entry at the same position: a fork
+      who.user = 'u2'
+      expect(s.syncer.gossip()).toBeUndefined()
+      expect(s.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state), tail: other.entries })).toBeUndefined()
+      expect(s.store.read().frozen).toBeNull()
+      expect(s.store.read().state?.head).toEqual(s.backend.state.head)
+      await s.syncer.refresh() // same account: the file is this sign-in's now
+      expect(s.syncer.gossip()).toBeDefined()
+      s.syncer.heard(box2.pub, { head: other.state.head, hashes: hashesOf(other.state) })
+      expect(s.store.read().frozen?.reason).toBe('fork')
+    })
+  })
+
+  describe('a sign-in by hand to the account the backend names starts the log over at any time', () => {
+    const OLD = 5_000 - 11 * 60_000
+    /** Signed in by hand to ACCT long ago (box2 on the log); then to `acct` (recorded as `named`), with
+     *  the backend now serving `acct-2`. */
+    const signedInAgain = async (named: string | null, more: Parameters<typeof setup>[0] = {}) => {
+      const who = { user: 'u1', acct: ACCT as string | null }
+      const s = setup({ signIn: () => who.user, signInAcct: () => who.acct, signInAt: OLD, ...more })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      who.user = 'u2'
+      who.acct = named
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      return { ...s, who }
+    }
+
+    it('long after it was made, when it was made to that account', async () => {
+      const s = await signedInAgain('acct-2')
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, owner: 'u2' })
+    })
+
+    it('made to another account than the backend names, long ago: only freezes', async () => {
+      const s = await signedInAgain('acct-3')
+      expect(s.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+    })
+
+    it('made to another account than the backend names, even just now: only freezes', async () => {
+      // The account the sign-in was made to is known: a different one named minutes later is the
+      // backend's word against it, which the window must not let through.
+      const s = await signedInAgain('acct-3', { signInAt: 5_000 - 60_000 })
+      expect(s.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+    })
+
+    it('the account is not taken from a sign-in that is not new here', async () => {
+      const who = { acct: ACCT }
+      const s = setup({ signIn: () => 'u1', signInAcct: () => who.acct, signInAt: OLD })
+      await s.syncer.register()
+      who.acct = 'acct-2'
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+    })
+
+    it('swaps the trust stores before the new log is written: what it already trusted is the new account\'s', async () => {
+      const seen: Array<{ from: string; to: string; live: string | undefined; archived: boolean }> = []
+      let t!: ReturnType<typeof setup>
+      const switchAccount = vi.fn((from: string, to: string) => {
+        seen.push({ from, to, live: t.store.read().state?.acct, archived: t.store.archivedFile(from) !== null })
+        // What the stores hold once swapped: the new account's own (nothing of box2).
+        t.trusted.splice(0, t.trusted.length, phone.pub)
+      })
+      const who = { user: 'u1', acct: ACCT }
+      t = setup({ signIn: () => who.user, signInAcct: () => who.acct, signInAt: OLD, switchAccount })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.trusted.push(box2.pub)
+      expect(switchAccount).not.toHaveBeenCalled() // the first read keeps what was trusted before the log
+      who.user = 'u2'
+      who.acct = 'acct-2'
+      const other = FakeBackend.of('acct-2')
+      t.backend.fetch.mockImplementation(other.fetch)
+      await t.syncer.refresh()
+      // The departing log is kept before the stores move: an archive that cannot take it stops the switch first.
+      expect(seen).toEqual([{ from: ACCT, to: 'acct-2', live: ACCT, archived: true }])
+      expect(t.store.read()).toMatchObject({ state: { acct: 'acct-2' }, preLog: [phone.pub] })
+      // And back: the kept log comes back, and so do its stores.
+      who.user = 'u3'
+      who.acct = ACCT
+      t.backend.fetch.mockImplementation(async (since) => ({ acct: ACCT, head: t.backend.state.head, entries: t.backend.entries.filter((e) => e.seq > since) }))
+      await t.syncer.refresh()
+      expect(switchAccount).toHaveBeenLastCalledWith('acct-2', ACCT)
+      expect(t.store.read().state?.acct).toBe(ACCT)
+    })
+
+    for (const review of [false, true]) {
+      it(`a switch ${review ? 'by confirmed review' : 'by refresh'} archives the departing device log`, async () => {
+        const who = { epoch: 'u1', acct: ACCT }
+        const s = setup({ signIn: () => who.epoch, signInAcct: () => who.acct })
+        s.backend.add(box2, 'machine', MID2, 'previous owner private device')
+        await s.syncer.register()
+        const old = { ...s.store.read(), suspended: [phone.pub], preLog: [box2.pub] }
+        s.store.write(old)
+        // A copy from an older build gives way to the departing live log.
+        s.store.archive(old)
+        who.epoch = 'u2'
+        who.acct = review ? 'unmatched' : 'acct-2'
+        const other = FakeBackend.of('acct-2')
+        other.add(phone, 'viewer', '', 'new owner phone')
+        s.backend.fetch.mockImplementation(other.fetch)
+        await s.syncer.refresh()
+        if (review) {
+          expect(s.store.read().frozen?.reason).toBe('invalid')
+          await s.syncer.rebaseline(true)
+        }
+        expect(s.store.read().state?.acct).toBe('acct-2')
+        expect(s.store.archivedFile(ACCT)?.state?.active[box2.pub]?.label).toBe('previous owner private device')
+        expect(s.store.archivedSuspended()).toContain(phone.pub)
+      })
+    }
+
+    it('a review of another account\'s list swaps them too', async () => {
+      const switchAccount = vi.fn()
+      const s = await signedInAgain(null, { switchAccount })
+      expect(s.store.read().frozen?.reason).toBe('invalid')
+      expect(switchAccount).not.toHaveBeenCalled()
+      await s.syncer.rebaseline(false)
+      expect(switchAccount).not.toHaveBeenCalled()
+      await s.syncer.rebaseline(true)
+      expect(switchAccount).toHaveBeenCalledWith(ACCT, 'acct-2')
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null })
+    })
+
+    it('the trust group waits until the log is this sign-in\'s and not frozen on another account', async () => {
+      const fresh = setup({ signIn: () => 'u1' })
+      expect(fresh.syncer.current()).toBe(true) // nothing read yet: no account to carry over
+      const who = { user: 'u1', acct: ACCT as string | null }
+      const s = setup({ signIn: () => who.user, signInAcct: () => who.acct, signInAt: OLD })
+      await s.syncer.register()
+      expect(s.syncer.current()).toBe(true)
+      who.user = 'u2'
+      expect(s.syncer.current()).toBe(false)
+      who.acct = 'acct-3'
+      s.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await s.syncer.refresh()
+      expect(s.store.read().frozen?.reason).toBe('invalid')
+      expect(s.syncer.current()).toBe(false)
+    })
+  })
+
+  describe('gossip names its account', () => {
+    it('says it, and a peer of another account is not heard: nothing frozen, no tail taken', async () => {
+      const s = setup()
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      expect(s.syncer.gossip()).toMatchObject({ acct: ACCT })
+      const other = FakeBackend.of('acct-2')
+      other.add(evil, 'viewer', '', 'evil')
+      other.add(phone, 'viewer', '', 'phone') // as long as this log, and different: a fork, were it this account's
+      const head = s.store.read().state!.head
+      expect(s.syncer.heard(evil.pub, { acct: 'acct-2', head: other.state.head, hashes: hashesOf(other.state), tail: other.entries, frozen: true })).toBeUndefined()
+      expect(s.store.read()).toMatchObject({ frozen: null, state: { head } })
+      expect(s.syncer.list().frozenPeers).toEqual([])
+      // The same log, under this account's name (or none, from an older peer), is a fork.
+      expect(s.syncer.heard(evil.pub, { acct: ACCT, head: other.state.head, hashes: hashesOf(other.state) })).toBeDefined()
+      expect(s.store.read().frozen?.reason).toBe('fork')
+    })
+  })
+
+  describe('a suspension kept in another account\'s log shows, and lifts, in this one', () => {
+    /** Signed in to ACCT, where a fork suspended evil; then signed in by hand to acct-2, whose log has evil. */
+    const moved = async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user })
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(evil, 'viewer', '', 'evil')
+      await s.syncer.refresh()
+      s.store.update((f) => ({ ...f, suspended: [evil.pub] }))
+      const b = FakeBackend.of('acct-2')
+      b.add(phone, 'viewer', '', 'phone')
+      b.add(evil, 'viewer', '', 'evil')
+      who.user = 'u2'
+      s.backend.fetch.mockImplementation(b.fetch)
+      s.calls.adopt.mockClear()
+      await s.syncer.refresh()
+      return { s, who, b }
+    }
+
+    it('is suspended and new in the list, never adopted', async () => {
+      const { s } = await moved()
+      expect(s.store.read().state?.acct).toBe('acct-2')
+      expect(s.syncer.list().members.find((m) => m.pub === evil.pub)).toMatchObject({ suspended: true, pending: true })
+      expect(s.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === evil.pub)).toBe(false)
+    })
+
+    it('"It\'s mine" lifts it here and in the kept log', async () => {
+      const { s } = await moved()
+      s.syncer.dismiss({ pub: evil.pub })
+      expect(s.syncer.suspendedKeys()).not.toContain(evil.pub)
+      expect(s.store.archivedSuspended()).not.toContain(evil.pub)
+      expect(s.calls.adopt).toHaveBeenLastCalledWith([expect.objectContaining({ pub: evil.pub })])
+    })
+
+    it('a review does not lift it (it never showed it as suspended): only "It\'s mine" does', async () => {
+      const { s } = await moved()
+      await s.syncer.rebaseline(true)
+      expect(s.syncer.suspendedKeys()).toContain(evil.pub)
+      expect(s.store.archivedSuspended()).toContain(evil.pub)
+      expect(s.syncer.list().members.find((m) => m.pub === evil.pub)).toMatchObject({ suspended: true, pending: true })
+      expect(s.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === evil.pub)).toBe(false)
+    })
+
+  })
+
+  it('a kept log restored is suspended where another kept log says so', async () => {
+    const who = { user: 'u1' }
+    const s = setup({ signIn: () => who.user })
+    const real = s.backend.fetch.getMockImplementation()!
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    await s.syncer.register()
+    s.backend.add(phone, 'viewer', '', 'phone')
+    await s.syncer.refresh()
+    s.syncer.dismiss({ pub: phone.pub })
+    const b = FakeBackend.of('acct-2')
+    b.add(phone, 'viewer', '', 'phone')
+    who.user = 'u2'
+    s.backend.fetch.mockImplementation(b.fetch)
+    await s.syncer.refresh()
+    // A fork in acct-2 suspended phone; then back to ACCT, where phone is on the list.
+    s.store.update((f) => ({ ...f, suspended: [phone.pub] }))
+    who.user = 'u3'
+    s.backend.fetch.mockImplementation(real)
+    await s.syncer.refresh()
+    expect(s.store.read().state?.acct).toBe(ACCT)
+    expect(s.syncer.list().members.find((m) => m.pub === phone.pub)).toMatchObject({ suspended: true, pending: true })
+  })
+
+  it('a review of another account\'s list after a sign-in keeps the one it leaves', async () => {
+    const who = { user: 'u1' }
+    // Made long ago: the new account's list freezes instead of starting over.
+    const t = setup({ signIn: () => who.user, signInAt: 5_000 - 11 * 60_000 })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.store.update((f) => ({ ...f, suspended: ['k'] }))
+    who.user = 'u2'
+    t.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+    await t.syncer.refresh()
+    expect(t.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+    await t.syncer.rebaseline(true)
+    expect(t.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, owner: 'u2' })
+    expect(t.store.archivedSuspended()).toEqual(['k'])
+  })
+
+  describe('another account\'s list under the sign-in the live log belongs to', () => {
+    /** Signed in to ACCT, a new key K pending; the backend then serves an empty "acct-2" under the same sign-in. */
+    const switched = async (signIn: boolean) => {
+      const t = setup(signIn ? { signIn: () => 'u1' } : {})
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(evil, 'viewer', '', 'K')
+      await t.syncer.refresh()
+      expect(t.store.read().pending).toEqual([evil.pub])
+      t.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' } })
+      t.calls.adopt.mockClear(); t.calls.drop.mockClear(); t.calls.announce.mockClear(); t.calls.changed.mockClear(); t.calls.resume.mockClear()
+      return t
+    }
+
+    for (const signIn of [true, false]) {
+      it(`refuses the preview and the confirm (OTHER_ACCOUNT), writing nothing${signIn ? '' : ' (no sign-in recorded)'}`, async () => {
+        const t = await switched(signIn)
+        const before = JSON.stringify(t.store.read())
+        expect(await t.syncer.rebaseline(false)).toEqual({ error: 'OTHER_ACCOUNT' })
+        expect(await t.syncer.rebaseline(true)).toEqual({ error: 'OTHER_ACCOUNT' })
+        expect(await t.syncer.rebaseline(true, FakeBackend.of('acct-2').state.head)).toEqual({ error: 'OTHER_ACCOUNT' })
+        // Said before LOG_CHANGED: a confirm on another head is still about another account.
+        expect(await t.syncer.rebaseline(true, { seq: 99, hash: 'x' })).toEqual({ error: 'OTHER_ACCOUNT' })
+        expect(JSON.stringify(t.store.read())).toBe(before)
+        expect(t.store.archivedFile(ACCT)).toBeNull()
+        expect(t.store.archivedFile('acct-2')).toBeNull()
+        expect(t.syncer.list().pending).toEqual([evil.pub])
+        for (const c of [t.calls.adopt, t.calls.drop, t.calls.announce, t.calls.changed, t.calls.resume]) expect(c).not.toHaveBeenCalled()
+      })
+    }
+
+    it('a file stamped by a sign-in, then this machine taken over by an adopted one: neither goes ahead', async () => {
+      const who = { user: 'u1' }
+      const t = setup({ signIn: () => who.user })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(evil, 'viewer', '', 'K')
+      await t.syncer.refresh()
+      t.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' }, owner: 'u1', pending: [evil.pub] })
+      who.user = `${ADOPTED_SIGN_IN}x` // an older binary refreshed the token: the sign-in by hand is gone
+      const before = JSON.stringify(t.store.read())
+      expect(await t.syncer.rebaseline(false)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(await t.syncer.rebaseline(true)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(JSON.stringify(t.store.read())).toBe(before)
+      expect(t.store.archivedFile(ACCT)).toBeNull()
+      expect(t.store.archivedFile('acct-2')).toBeNull()
+    })
+
+    /** A file no sign-in stamped yet (written before sign-ins were recorded, or by an older version after
+     *  a downgrade) on ACCT with K pending; then the backend serves an empty "acct-2" under `epoch`. */
+    const unstamped = async (epoch: string) => {
+      const t = setup({ signIn: () => epoch, signInAt: 5_000 - 11 * 60_000 })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(evil, 'viewer', '', 'K')
+      await t.syncer.refresh()
+      t.store.update((f) => { const { owner: _o, ...rest } = f; return rest })
+      t.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+      await t.syncer.refresh()
+      expect(t.store.read()).toMatchObject({ state: { acct: ACCT }, frozen: { reason: 'invalid' }, pending: [evil.pub] })
+      expect(t.store.read().owner).toBeUndefined()
+      return t
+    }
+
+    it('an unstamped file under an adopted sign-in (the session it was written under) refuses too', async () => {
+      const t = await unstamped(`${ADOPTED_SIGN_IN}a`)
+      const before = JSON.stringify(t.store.read())
+      expect(await t.syncer.rebaseline(false)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(await t.syncer.rebaseline(true)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(JSON.stringify(t.store.read())).toBe(before)
+      expect(t.store.archivedFile(ACCT)).toBeNull()
+    })
+
+    it('an unstamped file under a sign-in by hand is that sign-in moving accounts: the review goes ahead', async () => {
+      const t = await unstamped('u2')
+      expect(await t.syncer.rebaseline(true)).not.toHaveProperty('error')
+      expect(t.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, owner: 'u2' })
+      expect(t.store.archivedFile(ACCT)?.pending).toEqual([evil.pub])
+    })
+  })
+})
+
+describe('DeviceLogSyncer — a review (rebaseline --yes)', () => {
+  const k5 = key(5), k6 = key(6), k7 = key(7)
+  let t: ReturnType<typeof setup>
+
+  it('after a sign-in to another account it froze on, a key added below the old joined point is news', async () => {
+    const who = { user: 'u1' }
+    // Every sign-in here was made long ago: the backend held the new account's log back past the window.
+    const s = setup({ signIn: () => who.user, signInAt: 5_000 - 11 * 60_000 })
+    s.backend.add(box2, 'machine', MID2, 'box2')
+    s.backend.add(phone, 'viewer', '', 'phone')
+    s.backend.add(k5, 'viewer', '', 'k5')
+    s.backend.add(k6, 'viewer', '', 'k6')
+    await s.syncer.refresh()
+    expect(s.store.read().joinedSeq).toBe(4)
+    const b = FakeBackend.of('acct-2')
+    b.add(k7, 'viewer', '', 'k7')
+    who.user = 'u2'
+    s.backend.fetch.mockImplementation(b.fetch)
+    await s.syncer.refresh()
+    expect(s.store.read().frozen?.reason).toBe('invalid')
+    await s.syncer.rebaseline(true) // "Trust again"
+    expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, joinedSeq: 0 })
+    s.calls.announce.mockClear()
+    b.add(evil, 'viewer', '', 'evil') // seq 2: below the old account's joined point
+    await s.syncer.refresh()
+    expect(s.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: evil.pub }))
+    expect(s.store.read().pending).toContain(evil.pub)
+    expect(s.syncer.list().baseline).not.toContain(evil.pub)
+  })
+
+  it('after a rollback 4 → 1 it was reviewed on, a key added at 2 is news', async () => {
+    t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(k5, 'viewer', '', 'k5')
+    t.backend.add(k6, 'viewer', '', 'k6')
+    await t.syncer.refresh()
+    expect(t.store.read().joinedSeq).toBe(4)
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen?.reason).toBe('rollback')
+    const preview = await t.syncer.rebaseline(false) as DeviceLogRebaseline
+    expect(preview.added).toEqual([])
+    await t.syncer.rebaseline(true, preview.head)
+    expect(t.store.read()).toMatchObject({ frozen: null, joinedSeq: 1 })
+    const rolled = new FakeBackend()
+    rolled.add(box2, 'machine', MID2, 'box2') // the same entry 1
+    rolled.add(evil, 'viewer', '', 'evil')
+    t.backend.lie = null
+    t.backend.fetch.mockImplementation(rolled.fetch)
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: evil.pub }))
+    expect(t.store.read().pending).toEqual([evil.pub])
+  })
+
+  describe('back to an account this machine kept the log of', () => {
+    /** ACCT: phone new and pending, evil suspended by a fork, k7 joined and left before anyone looked;
+     *  then a review after a sign-in to acct-2; then the backend serves ACCT again. Every sign-in was made
+     *  long ago, so a list of another account freezes rather than starts over. */
+    const away = async () => {
+      const who = { user: 'u1' }
+      const s = setup({ signIn: () => who.user, signInAt: 5_000 - 11 * 60_000 })
+      const real = s.backend.fetch.getMockImplementation()!
+      s.backend.add(box2, 'machine', MID2, 'box2')
+      await s.syncer.register()
+      s.backend.add(phone, 'viewer', '', 'phone')
+      s.backend.add(evil, 'viewer', '', 'evil')
+      s.backend.add(k7, 'viewer', '', 'k7')
+      s.backend.removeBy(k7.pub, box2)
+      await s.syncer.refresh()
+      s.store.update((f) => ({ ...f, suspended: [evil.pub] }))
+      const b = FakeBackend.of('acct-2')
+      b.add(k5, 'viewer', '', 'k5')
+      who.user = 'u2'
+      s.backend.fetch.mockImplementation(b.fetch)
+      await s.syncer.refresh()
+      expect(await s.syncer.rebaseline(true)).not.toHaveProperty('error')
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: null, owner: 'u2' })
+      s.backend.fetch.mockImplementation(real) // the backend says ACCT
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: { reason: 'invalid' } })
+      s.calls.announce.mockClear()
+      s.calls.adopt.mockClear()
+      return { s, who }
+    }
+
+    /** …and signed in again (by hand) — the only way back to ACCT. */
+    const back = async () => {
+      const { s, who } = await away()
+      who.user = 'u3'
+      await s.syncer.refresh()
+      expect(s.store.read()).toMatchObject({ state: { acct: 'acct-2' }, frozen: { reason: 'invalid' } })
+      return s
+    }
+
+    it('without a sign-in, neither the preview nor "Trust again" goes back to it', async () => {
+      const { s } = await away()
+      const before = JSON.stringify(s.store.read())
+      expect(await s.syncer.rebaseline(false)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(await s.syncer.rebaseline(true)).toEqual({ error: 'OTHER_ACCOUNT' })
+      expect(JSON.stringify(s.store.read())).toBe(before)
+      expect(s.store.archivedFile(ACCT)?.pending).toEqual(expect.arrayContaining([phone.pub, evil.pub]))
+      expect(s.calls.adopt).not.toHaveBeenCalled()
+    })
+
+    it('the preview compares against the kept log, not the account being left', async () => {
+      const s = await back()
+      const preview = await s.syncer.rebaseline(false) as DeviceLogRebaseline
+      expect(preview.added).toEqual([])
+      expect(preview.removed).toEqual([])
+    })
+
+    it('"Trust again" goes on from its marks: pending, departed, suspended, nothing re-announced', async () => {
+      const s = await back()
+      await s.syncer.rebaseline(true)
+      const f = s.store.read()
+      expect(f).toMatchObject({ state: { acct: ACCT }, frozen: null, owner: 'u3' })
+      expect(f.pending).toEqual(expect.arrayContaining([phone.pub, evil.pub]))
+      expect(f.suspended).toEqual([evil.pub])
+      expect(f.departed?.map((d) => d.pub)).toEqual([k7.pub])
+      expect(s.syncer.list().members.find((m) => m.pub === phone.pub)).toMatchObject({ pending: true, suspended: false })
+      expect(s.syncer.list().members.find((m) => m.pub === evil.pub)).toMatchObject({ pending: true, suspended: true })
+      expect(s.syncer.suspendedKeys()).toContain(evil.pub)
+      expect(s.calls.announce).not.toHaveBeenCalled()
+      expect(s.calls.adopt.mock.calls.flat(2).some((m: { pub: string }) => m.pub === evil.pub)).toBe(false)
+      // Taken out of the archive; the account left is kept there instead.
+      expect(s.store.archivedFile(ACCT)).toBeNull()
+      expect(s.store.archivedFile('acct-2')?.state?.active[k5.pub]).toBeDefined()
+    })
+
+    it('goes on from its marks even when keeping the account left pushes it out of the archive', async () => {
+      const s = await back()
+      const live = s.store.read()
+      for (const acct of ['x1', 'x2', 'x3']) s.store.archive({ ...live, state: { ...live.state!, acct } })
+      await s.syncer.rebaseline(true)
+      const f = s.store.read()
+      expect(f.state?.acct).toBe(ACCT)
+      expect(s.store.archivedFile(ACCT)).toBeNull()
+      expect(f.suspended).toEqual([evil.pub])
+      expect(f.pending).toEqual(expect.arrayContaining([phone.pub, evil.pub]))
+      expect(f.departed?.map((d) => d.pub)).toEqual([k7.pub])
+      expect(s.calls.announce).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('what the reviewed list took out', () => {
+    beforeEach(async () => {
+      t = setup()
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      t.backend.add(k5, 'viewer', '', 'k5')
+      await t.syncer.register()
+      t.backend.add(phone, 'viewer', '', 'phone') // 4: new, pending
+      await t.syncer.refresh()
+      expect(t.store.read().pending).toEqual([phone.pub])
+    })
+
+    it('a pending key the reviewed list does not have stays flagged as departed', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 3)
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('rollback')
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().pending).toEqual([])
+      expect(t.store.read().departed).toEqual([expect.objectContaining({ pub: phone.pub, label: 'phone', removedBy: '', selfRemoved: false })])
+    })
+
+    it('a pending key removed while frozen is departed, with who removed it', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 3)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      t.backend.removeBy(phone.pub, box2)
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().departed).toEqual([expect.objectContaining({ pub: phone.pub, removedBy: box2.pub, removedByLabel: 'box2' })])
+    })
+
+    it('a key added and removed while frozen is departed; a reviewed-out key nobody flagged is not', async () => {
+      t.backend.lie = t.backend.entries.slice(0, 3)
+      await t.syncer.refresh()
+      t.backend.lie = null
+      t.backend.add(evil, 'viewer', '', 'evil')
+      t.backend.removeBy(evil.pub, box2)
+      t.backend.removeBy(k5.pub, box2) // known since joining: not new
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().departed?.map((d) => d.pub)).toEqual([evil.pub])
+      expect(t.store.read().departed?.[0]).toMatchObject({ label: 'evil', removedBy: box2.pub })
+    })
+
+    it('a key that joined and left before the freeze, and was looked at, is not flagged again', async () => {
+      t.backend.add(k6, 'viewer', '', 'k6')
+      t.backend.removeBy(k6.pub, box2)
+      await t.syncer.refresh()
+      expect(t.store.read().departed?.map((d) => d.pub)).toEqual([k6.pub])
+      t.syncer.dismiss({ pub: k6.pub })
+      t.backend.lie = t.backend.entries.slice(0, 5)
+      await t.syncer.refresh()
+      expect(t.store.read().frozen?.reason).toBe('rollback')
+      t.backend.lie = null
+      await t.syncer.rebaseline(true)
+      expect(t.store.read().departed).toEqual([])
+    })
+  })
+})
+
+/** Serve the log one entry per page, as a backend may. */
+function onePerPage(backend: FakeBackend): void {
+  const real = backend.fetch.getMockImplementation()!
+  backend.fetch.mockImplementation(async (since) => { const g = await real(since); return g && { ...g, entries: g.entries.slice(0, 1) } })
+}
+
+describe('DeviceLogSyncer — a log longer than a usual read', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => key(10 + i))
+
+  // The suite's own budget, never a lower one: its 45 verified pages are each a trust write flushed to disk, which took
+  // 12 s on a loaded machine (a 10 s budget here failed).
+  it('a first read goes past the usual page cap, so nothing on the account is announced', async () => {
+    const t = setup()
+    for (const k of many(25)) t.backend.add(k, 'viewer', '', 'app')
+    onePerPage(t.backend)
+    await t.syncer.refresh()
+    expect(t.store.read()).toMatchObject({ joinedSeq: 25, pending: [] })
+    expect(t.store.read().joining).toBeUndefined()
+    expect(t.syncer.list().baseline).toHaveLength(25)
+    expect(t.calls.announce).not.toHaveBeenCalled()
+    // Once joined, a read is back to the usual cap.
+    for (const k of many(50).slice(25)) t.backend.add(k, 'viewer', '', 'app')
+    t.backend.fetch.mockClear()
+    await t.syncer.refresh()
+    expect(t.backend.fetch).toHaveBeenCalledTimes(20)
+    expect(t.store.read().state?.head.seq).toBe(45)
+  })
+
+  it('a review reads a list longer than the usual page cap', async () => {
+    const t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen).not.toBeNull()
+    t.backend.lie = null
+    for (const k of many(25)) t.backend.add(k, 'viewer', '', 'app')
+    onePerPage(t.backend)
+    const done = await t.syncer.rebaseline(true) as DeviceLogRebaseline
+    expect(done.head).toEqual(t.backend.state.head)
+    expect(t.store.read().frozen).toBeNull()
+    expect(t.store.read().state?.head.seq).toBe(27)
+  })
+})
+
+describe('DeviceLogSyncer.remove asked again from its own drop', () => {
+  it('appends one removal and answers ok to both asks', async () => {
+    // The trust group hands a dropped key straight back (`onDropped` → remove) before the first ask's
+    // first await: that second ask must join the first, not append a removal of its own.
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    let again: Promise<unknown> | null = null
+    t.calls.drop.mockImplementation((pub: string) => { again ??= t.syncer.remove(pub) })
+    const first = await t.syncer.remove(phone.pub)
+    expect(first).toEqual({ ok: true })
+    expect(await again).toEqual({ ok: true })
+    expect(t.backend.entries.filter((e) => e.op === 'remove' && e.pub === phone.pub)).toHaveLength(1)
+  })
+})
+
+describe('DeviceLogSyncer — register refusals', () => {
+  it('keeps why the backend refused this machine\'s key, until a register gets through', async () => {
+    const t = setup()
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'TOO_MANY' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('TOO_MANY')
+    await t.syncer.register()
+    expect(t.backend.state.active[me.pub]).toBeDefined()
+    expect(t.syncer.list().registerError).toBeUndefined()
+  })
+
+  it('says a refusal in words by its length, never its words', async () => {
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'peer said /Users/sentinel/x' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('peer said /Users/sentinel/x')
+    expect(lines.join('\n')).not.toContain('sentinel')
+    expect(lines).toContain('[devlog] register refused: text(27)')
+  })
+
+  it('a race (STALE_HEAD) is not a refusal', async () => {
+    const t = setup()
+    t.backend.append.mockImplementation(async () => ({ error: 'STALE_HEAD' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBeUndefined()
+  })
+})
+
+describe('DeviceLogSyncer.sweepStale', () => {
+  const DAY = 24 * 60 * 60_000
+  const NOW = 400 * DAY
+  /** Machine keys whose public key sorts before / after this machine's. */
+  const pool = Array.from({ length: 40 }, (_, i) => key(100 + i))
+  const smaller = pool.find((k) => k.pub < me.pub)!
+  const larger = pool.find((k) => k.pub > me.pub)!
+  let clock: number
+  let seen: Record<string, number> | null
+  /** Since when the backend's record of last uses runs (null: it does not say). */
+  let since: number | null
+  let lines: string[]
+  let t: ReturnType<typeof setup>
+  beforeEach(() => {
+    clock = NOW
+    seen = {}
+    since = 1_000
+    lines = []
+    t = setup({ now: () => clock, seen: async () => seen && { seen, since }, log: (l) => lines.push(l) })
+  })
+  const active = (pub: string): boolean => !!t.backend.state.active[pub]
+
+  it('removes only app keys added and last used over 180 days ago', async () => {
+    const stale = key(50), usedLately = key(51), young = key(52), suspended = key(53)
+    t.backend.add(larger, 'machine', MID2, 'old-box', 1_000)
+    t.backend.add(stale, 'viewer', '', 'old-browser', 1_000)
+    t.backend.add(usedLately, 'viewer', '', 'phone', 1_000)
+    t.backend.add(young, 'viewer', '', 'new-browser', NOW - 10 * DAY)
+    t.backend.add(suspended, 'viewer', '', 'forked', 1_000)
+    seen = { [usedLately.pub]: NOW - DAY, [larger.pub]: 1_000 }
+    await t.syncer.register()
+    t.store.write({ ...t.store.read(), suspended: [suspended.pub] })
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(false)
+    expect([usedLately, young, suspended, larger, me].every((k) => active(k.pub))).toBe(true)
+    expect(t.backend.entries.at(-1)).toMatchObject({ op: 'remove', pub: stale.pub, signer: me.pub })
+    expect(lines).toContain(`[devlog] removed unused device ${fingerprint(b64d(stale.pub))}, not used since 1970-01-01`)
+  })
+
+  it('a key last used over 180 days ago goes whatever the record says of the others', async () => {
+    const old = key(50)
+    t.backend.add(old, 'viewer', '', 'app', 1_000)
+    seen = { [old.pub]: 2_000 }
+    since = null
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect(active(old.pub)).toBe(false)
+    expect(lines).toContain(`[devlog] removed unused device ${fingerprint(b64d(old.pub))}, last used 1970-01-01`)
+  })
+
+  it('a key with no last use is unused only when the record has run since before the cutoff', async () => {
+    // A Redis that came back empty (restart, eviction) answers no last use for anyone: that is "not
+    // known", not "not used" — an app opened once a month must not be signed out by it.
+    const app = key(50)
+    t.backend.add(app, 'viewer', '', 'app', NOW - 200 * DAY)
+    seen = { [app.pub]: NOW - 100 * DAY }
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect(active(app.pub)).toBe(true)
+    seen = {}
+    since = null // the record is gone, or a backend that does not say
+    clock += 7 * 60 * 60_000
+    await t.syncer.sweepStale()
+    expect(active(app.pub)).toBe(true)
+    since = clock - 10 * DAY // the record started again 10 days ago
+    clock += 7 * 60 * 60_000
+    await t.syncer.sweepStale()
+    expect(active(app.pub)).toBe(true)
+    since = NOW - 190 * DAY // it has run for longer than the cutoff, and never saw this key
+    clock += 7 * 60 * 60_000
+    await t.syncer.sweepStale()
+    expect(active(app.pub)).toBe(false)
+  })
+
+  it('the machine with the smallest key goes first; the next takes over a day later', async () => {
+    // A machine before this one in key order (its turn first) that never sweeps — a build from before the
+    // sweep, seen on a rollout — must not keep stale keys on the account for good.
+    const stale = key(50)
+    t.backend.add(smaller, 'machine', MID2, 'other-box', 1_000)
+    t.backend.add(stale, 'viewer', '', 'old-browser', NOW - 180 * DAY - DAY / 2)
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(true) // stale for the first machine, not yet for the second
+    clock += DAY
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(false)
+  })
+
+  it('nothing while the log is frozen, or when last use cannot be asked', async () => {
+    const stale = key(50)
+    t.backend.add(stale, 'viewer', '', 'old-browser', 1_000)
+    await t.syncer.register()
+    seen = null
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(true)
+    t.store.write({ ...t.store.read(), frozen: { reason: 'fork', at: NOW, lastGoodHead: t.store.read().state!.head } })
+    seen = {}
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(true)
+    // Neither counted as a sweep: the next offer runs.
+    t.store.write({ ...t.store.read(), frozen: null })
+    await t.syncer.sweepStale()
+    expect(active(stale.pub)).toBe(false)
+  })
+
+  it('at most 20 per sweep, and one sweep per 6 hours', async () => {
+    const apps = pool.slice(0, 25)
+    for (const k of apps) t.backend.add(k, 'viewer', '', 'app', 1_000)
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect(apps.filter((k) => active(k.pub))).toHaveLength(5)
+    clock += 5 * 60 * 60_000
+    await t.syncer.sweepStale()
+    expect(apps.filter((k) => active(k.pub))).toHaveLength(5)
+    clock += 60 * 60_000
+    await t.syncer.sweepStale()
+    expect(apps.filter((k) => active(k.pub))).toHaveLength(0)
+  })
+
+  it('stops at the first refusal', async () => {
+    const a = key(50), b = key(51)
+    t.backend.add(a, 'viewer', '', 'a', 1_000)
+    t.backend.add(b, 'viewer', '', 'b', 1_000)
+    await t.syncer.register()
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'RATE_LIMITED' }))
+    await t.syncer.sweepStale()
+    expect(active(a.pub) && active(b.pub)).toBe(true)
+    expect(t.backend.append).toHaveBeenCalledTimes(2) // register + the refused removal
+  })
+})
+
+describe('DeviceLogSyncer — "It\'s mine", once for the account', () => {
+  const later = key(5)
+  /** box2 was on the account before this machine joined (trusted, never new); phone joined after (new). */
+  async function joined(opts: Parameters<typeof setup>[0] = {}) {
+    const t = setup({ acks: true, ...opts })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.refresh()
+    expect(t.store.read().pending).toEqual([phone.pub])
+    t.calls.announce.mockClear()
+    t.calls.changed.mockClear()
+    t.backend.fetchAcks.mockClear()
+    return t
+  }
+
+  it('a trusted older device\'s "It\'s mine" takes the new key off the list here, and says on which', async () => {
+    const lines: string[] = []
+    const t = await joined({ log: (l) => lines.push(l) })
+    t.backend.acks.push(t.backend.ack(box2, phone.pub))
+    await t.syncer.refresh()
+    expect(t.store.read().pending).toEqual([])
+    expect(t.syncer.list().members.find((m) => m.pub === phone.pub)).toMatchObject({ pending: false, confirmed: { by: box2.pub, label: 'box2', at: 5_000 } })
+    expect(t.syncer.list().members.find((m) => m.pub === box2.pub)?.confirmed).toBeUndefined()
+    expect(t.calls.changed).toHaveBeenCalled()
+    expect(lines).toContain(`[devlog] ${fingerprint(b64d(phone.pub))} was confirmed as yours on ${fingerprint(b64d(box2.pub))}: no longer new here`)
+    // It stays trusted as it was: an acknowledgement adds no trust and takes none away.
+    expect(t.calls.drop).not.toHaveBeenCalledWith(phone.pub)
+  })
+
+  it('logs the confirmed key and the one that confirmed it by fingerprint, never the names a person gave them', async () => {
+    const lines: string[] = []
+    const t = setup({ acks: true, log: (l) => lines.push(l) })
+    t.backend.add(box2, 'machine', MID2, 'sentinel-box')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'sentinel-phone')
+    await t.syncer.refresh()
+    t.backend.acks.push(t.backend.ack(box2, phone.pub))
+    await t.syncer.refresh()
+    expect(t.syncer.list().members.find((m) => m.pub === phone.pub)?.confirmed).toMatchObject({ label: 'sentinel-box' })
+    expect(lines.join('\n')).not.toContain('sentinel')
+    expect(lines).toContain(`[devlog] ${fingerprint(b64d(phone.pub))} was confirmed as yours on ${fingerprint(b64d(box2.pub))}: no longer new here`)
+  })
+
+  it('asks from just below the oldest key new here, and not at all while nothing is new', async () => {
+    const t = await joined()
+    await t.syncer.refresh()
+    expect(t.backend.fetchAcks).toHaveBeenCalledWith(t.backend.state.active[phone.pub].seq - 1)
+    t.syncer.dismiss({ pub: phone.pub })
+    t.backend.fetchAcks.mockClear()
+    await t.syncer.refresh()
+    expect(t.backend.fetchAcks).not.toHaveBeenCalled()
+  })
+
+  it('a device confirmed while this machine was away is announced once, as every new key is, then taken off the list', async () => {
+    const t = setup({ acks: true })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(later, 'viewer', '', 'later')
+    t.backend.acks.push(t.backend.ack(box2, phone.pub))
+    await t.syncer.refresh()
+    // The one-time "New device" never waits on, or is skipped for, anyone's word.
+    expect(t.calls.announce.mock.calls.map(([m]) => m.pub)).toEqual([phone.pub, later.pub])
+    expect(t.store.read().pending).toEqual([later.pub])
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays as before when the acknowledgements cannot be read, or the read fails', async () => {
+    for (const fail of ['no route', 'throws'] as const) {
+      const lines: string[] = []
+      const t = setup({ acks: true, log: (l) => lines.push(l) })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      if (fail === 'no route') t.backend.acksRoute = false
+      else t.backend.fetchAcks.mockRejectedValueOnce(new Error('down'))
+      t.backend.add(phone, 'viewer', '', 'phone')
+      t.backend.acks.push(t.backend.ack(box2, phone.pub))
+      await t.syncer.refresh()
+      expect(t.calls.announce, fail).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+      expect(t.store.read().pending, fail).toEqual([phone.pub])
+      if (fail === 'throws') expect(lines.some((l) => l.includes('could not read which devices were confirmed: Error'))).toBe(true)
+    }
+  })
+
+  describe('what is ignored', () => {
+    it('a key vouching for itself, a bad signature, the wrong entry, another account, or this machine\'s own', async () => {
+      const t = await joined()
+      const good = t.backend.ack(box2, phone.pub)
+      t.backend.acks.push(
+        t.backend.ack(phone, phone.pub),
+        { ...good, at: good.at + 1 },
+        t.backend.ack(box2, phone.pub, t.backend.state.active[phone.pub].seq - 1),
+        t.backend.ack(box2, phone.pub, undefined, 'acct-2'),
+        t.backend.ack(me, phone.pub),
+        { junk: true },
+      )
+      await t.syncer.refresh()
+      expect(t.store.read().pending).toEqual([phone.pub])
+      expect(t.store.read().confirmed).toBeUndefined()
+      expect(t.calls.changed).not.toHaveBeenCalled()
+    })
+
+    it('a signer that is itself new here: two new devices must not vouch for each other', async () => {
+      const t = await joined()
+      t.backend.add(later, 'viewer', '', 'later')
+      await t.syncer.refresh()
+      t.backend.acks.push(t.backend.ack(later, phone.pub), t.backend.ack(phone, later.pub))
+      await t.syncer.refresh()
+      expect(t.store.read().pending).toEqual([phone.pub, later.pub])
+    })
+
+    it('a signer that is gone (removed, or joined and left before anyone looked)', async () => {
+      const t = await joined()
+      t.backend.add(later, 'viewer', '', 'later')
+      await t.syncer.refresh()
+      const fromLater = t.backend.ack(later, phone.pub)
+      const fromBox2 = t.backend.ack(box2, phone.pub)
+      t.backend.removeBy(later.pub, later)
+      t.backend.removeBy(box2.pub, me)
+      t.backend.acks.push(fromLater, fromBox2)
+      await t.syncer.refresh()
+      expect(t.store.read().departed?.map((d) => d.pub)).toEqual([later.pub])
+      expect(t.store.read().pending).toEqual([phone.pub])
+    })
+
+    it('a signer suspended here, unpaired here, or tombstoned here', async () => {
+      for (const how of ['suspended', 'blocked', 'tombstoned'] as const) {
+        const t = await joined(how === 'blocked' ? { blocked: [box2.pub] } : how === 'tombstoned' ? { tombstoned: [box2.pub] } : {})
+        if (how === 'suspended') t.store.write({ ...t.store.read(), suspended: [box2.pub] })
+        t.backend.acks.push(t.backend.ack(box2, phone.pub))
+        await t.syncer.refresh()
+        expect(t.store.read().pending, how).toEqual([phone.pub])
+      }
+    })
+
+    it('never lifts a suspension: a key a fork suspended here stays new and suspended', async () => {
+      const t = await joined()
+      t.store.write({ ...t.store.read(), suspended: [phone.pub] })
+      t.backend.acks.push(t.backend.ack(box2, phone.pub))
+      await t.syncer.refresh()
+      expect(t.backend.fetchAcks).not.toHaveBeenCalled()
+      expect(t.store.read()).toMatchObject({ pending: [phone.pub], suspended: [phone.pub] })
+      expect(t.calls.resume).not.toHaveBeenCalled()
+    })
+
+    it('nothing at all while the log is frozen here', async () => {
+      const t = await joined()
+      t.store.write({ ...t.store.read(), frozen: { reason: 'fork', at: 1, lastGoodHead: t.backend.state.head } })
+      t.backend.acks.push(t.backend.ack(box2, phone.pub))
+      await t.syncer.refresh()
+      expect(t.backend.fetchAcks).not.toHaveBeenCalled()
+      expect(t.store.read().pending).toEqual([phone.pub])
+    })
+
+    it('a key looked at here while the acknowledgements were on their way is left as the person left it', async () => {
+      const t = await joined()
+      t.backend.acks.push(t.backend.ack(box2, phone.pub))
+      t.backend.fetchAcks.mockImplementationOnce(async () => { t.syncer.dismiss({ pub: phone.pub }); return t.backend.acks })
+      await t.syncer.refresh()
+      expect(t.store.read().confirmed).toBeUndefined()
+      expect(t.calls.changed).toHaveBeenCalledOnce() // the dismissal's own
+    })
+  })
+
+  it('the mark goes with the key: a confirmed key removed later leaves none behind', async () => {
+    const t = await joined()
+    t.backend.acks.push(t.backend.ack(box2, phone.pub))
+    await t.syncer.refresh()
+    expect(t.store.read().confirmed?.[phone.pub]).toBeDefined()
+    t.backend.removeBy(phone.pub, me)
+    await t.syncer.refresh()
+    expect(t.store.read().confirmed).toBeUndefined()
+    // Confirmed, not new: its removal is not a "joined and left before you looked".
+    expect(t.store.read().departed ?? []).toEqual([])
+  })
+
+  describe('"It\'s mine" here is shared', () => {
+    it('for the one device the person pressed it for, signed by this machine for the entry that added it', async () => {
+      for (const opts of [{ pub: phone.pub }, { pubs: [phone.pub] }]) {
+        const t = await joined()
+        expect(await t.syncer.dismiss({ ...opts, confirm: true })).toBe(true)
+        expect(t.store.read().pending).toEqual([])
+        expect(t.backend.acks).toHaveLength(1)
+        expect(t.backend.acks[0]).toMatchObject({ signer: me.pub, pub: phone.pub, addSeq: t.backend.state.active[phone.pub].seq, acct: ACCT })
+        // What every other device checks it against: the same log.
+        expect(checkDevAck(t.backend.state, t.backend.acks[0]).ok).toBe(true)
+      }
+    })
+
+    it('never for a list looked at, every device at once, the baseline, or without "It\'s mine"', async () => {
+      const t = await joined()
+      t.backend.add(later, 'viewer', '', 'later')
+      await t.syncer.refresh()
+      expect(await t.syncer.dismiss({ pubs: [phone.pub, later.pub], confirm: true })).toBe(false)
+      const u = await joined()
+      expect(await u.syncer.dismiss({ pub: phone.pub })).toBe(false)
+      expect(await u.syncer.dismiss({ confirm: true })).toBe(false)
+      expect(await u.syncer.dismiss({ baseline: true, confirm: true })).toBe(false)
+      expect(t.backend.postAck).not.toHaveBeenCalled()
+      expect(u.backend.postAck).not.toHaveBeenCalled()
+    })
+
+    it('never for a key that was not new here, or this machine\'s own', async () => {
+      const t = await joined()
+      expect(await t.syncer.dismiss({ pub: box2.pub, confirm: true })).toBe(false)
+      expect(await t.syncer.dismiss({ pub: me.pub, confirm: true })).toBe(false)
+      t.syncer.dismiss({ pub: phone.pub })
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.backend.postAck).not.toHaveBeenCalled()
+    })
+
+    it('for a suspended key only when "It\'s mine" lifted the suspension here', async () => {
+      const t = await joined()
+      t.store.write({ ...t.store.read(), suspended: [phone.pub] })
+      expect(await t.syncer.dismiss({ pubs: [phone.pub], confirm: true })).toBe(false)
+      expect(t.store.read().suspended).toEqual([phone.pub])
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(true)
+      expect(t.store.read().suspended).toEqual([])
+    })
+
+    it('not from a frozen log, or one this machine is not on — the key is marked seen here all the same', async () => {
+      const t = await joined()
+      t.store.write({ ...t.store.read(), frozen: { reason: 'fork', at: 1, lastGoodHead: t.backend.state.head } })
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.store.read().pending).toEqual([])
+      const u = await joined()
+      const file = u.store.read()
+      const { [me.pub]: _gone, ...others } = file.state!.active
+      u.store.write({ ...file, state: { ...file.state!, active: others } })
+      expect(await u.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.backend.postAck).not.toHaveBeenCalled()
+      expect(u.backend.postAck).not.toHaveBeenCalled()
+    })
+
+    it('says which key it could not vouch for by its fingerprint, never the name a person gave it', async () => {
+      const lines: string[] = []
+      const t = setup({ acks: true, log: (l) => lines.push(l) })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(phone, 'viewer', '', 'sentinel-phone')
+      await t.syncer.refresh()
+      t.backend.acksRoute = false
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(lines.join('\n')).not.toContain('sentinel')
+      expect(lines).toContain(`[devlog] could not tell your other devices that ${fingerprint(b64d(phone.pub))} is yours: they still show it as new`)
+    })
+
+    it('a backend that does not take it (or predates it) leaves the dismissal here, and says so', async () => {
+      const lines: string[] = []
+      const t = await joined({ log: (l) => lines.push(l) })
+      t.backend.acksRoute = false
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.store.read().pending).toEqual([])
+      expect(lines.some((l) => l.includes('could not tell your other devices'))).toBe(true)
+      const u = await joined({ log: (l) => lines.push(l) })
+      u.backend.postAck.mockRejectedValueOnce(new Error('boom'))
+      expect(await u.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(lines.some((l) => l.includes('could not share "It\'s mine": Error'))).toBe(true)
+    })
+
+    it('a machine with nothing to share it with keeps "It\'s mine" here', async () => {
+      const t = setup()
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      await t.syncer.register()
+      t.backend.add(phone, 'viewer', '', 'phone')
+      await t.syncer.refresh()
+      expect(await t.syncer.dismiss({ pub: phone.pub, confirm: true })).toBe(false)
+      expect(t.store.read().pending).toEqual([])
+    })
+
+    it('reaches the other machine: its banner goes, and says where it was confirmed', async () => {
+      // Two machines of one account, each with its own copy of the log, against one backend.
+      const backend = new FakeBackend()
+      backend.add(box2, 'machine', MID2, 'box2')
+      const here = setup({ acks: true, backend })
+      await here.syncer.register()
+      backend.add(phone, 'viewer', '', 'phone')
+      await here.syncer.refresh()
+      const there = new DeviceLogSyncer({
+        store: new DeviceLogStore(join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')),
+        identity: () => box2, signIn: () => null, self: () => ({ machineId: MID2, label: 'box2' }),
+        fetch: backend.fetch, append: backend.append, fetchAcks: backend.fetchAcks, postAck: backend.postAck,
+        adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, blocked: () => false,
+        announce: () => {}, signedOut: () => {}, now: () => 6_000, sleep: async () => {},
+      })
+      // box2 read the log before phone joined: phone is new there too.
+      const real = backend.fetch.getMockImplementation()!
+      backend.fetch.mockImplementationOnce(async () => ({ acct: ACCT, head: backend.state.hashes.length ? { seq: 2, hash: backend.state.hashes[1] } : backend.state.head, entries: backend.entries.slice(0, 2) }))
+      await there.refresh()
+      backend.fetch.mockImplementation(real)
+      await there.refresh()
+      expect(there.list().pending).toEqual([phone.pub])
+      expect(await here.syncer.dismiss({ pubs: [phone.pub], confirm: true })).toBe(true)
+      await there.refresh()
+      expect(there.list().pending).toEqual([])
+      expect(there.list().members.find((m) => m.pub === phone.pub)?.confirmed).toEqual({ by: me.pub, label: 'my-mac', at: 6_000 })
+    })
+  })
+})
+
+describe('DeviceLogSyncer — a log that cannot be read', () => {
+  const TORN = '{"state":{"acct":"'
+  const tornLog = (): string => {
+    const path = join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')
+    writeFileSync(path, TORN)
+    return path
+  }
+
+  // The reader's retries wait on Atomics.wait: recorded, not slept. Its one line per file is the reader's own test.
+  beforeEach(() => {
+    vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('a log that cannot be read stops the syncer, and nothing is written', async () => {
+    const path = tornLog()
+    const log = vi.fn()
+    const t = setup({ store: new DeviceLogStore(path), log, seen: async () => ({ seen: {}, since: 0 }) })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.refresh()
+    expect(log).toHaveBeenCalledWith('[devlog] refresh failed: StateFileUnreadable')
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect(readFileSync(path, 'utf8')).toBe(TORN)
+    expect(t.backend.fetch).not.toHaveBeenCalled()
+    expect(t.backend.append).not.toHaveBeenCalled()
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+    // The trust group swaps no roster, and trusts nobody new, on a log it cannot read.
+    expect(t.syncer.current()).toBe(false)
+    expect(() => t.syncer.suspendedKeys()).toThrow(StateFileUnreadable)
+  })
+
+  it('a removal is refused, not thrown at a caller that started it and walked away', async () => {
+    const t = setup({ store: new DeviceLogStore(tornLog()) })
+    await expect(t.syncer.remove(box2.pub)).resolves.toEqual({
+      ok: false, error: 'UNAVAILABLE', detail: 'devlog.json cannot be read (not valid JSON). Move it aside to start over.',
+    })
+    expect(t.calls.drop).not.toHaveBeenCalled()
+    expect(t.backend.append).not.toHaveBeenCalled()
+  })
+
+  it('an archive that cannot be read stops a switch of accounts before the trust stores move', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')
+    const archive = path.replace(/\.json$/, '.archive.json')
+    const switchAccount = vi.fn()
+    const log = vi.fn()
+    const who = { user: 'u1', acct: ACCT }
+    const t = setup({ store: new DeviceLogStore(path), signIn: () => who.user, signInAcct: () => who.acct, switchAccount, log })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    writeFileSync(archive, TORN)
+    const live = readFileSync(path, 'utf8')
+    who.user = 'u2'
+    who.acct = 'acct-2'
+    t.backend.fetch.mockImplementation(FakeBackend.of('acct-2').fetch)
+    // Run on every read: a switch made and then cut short would move the stores again each time.
+    await t.syncer.refresh()
+    await t.syncer.refresh()
+    expect(log).toHaveBeenCalledWith('[devlog] refresh failed: StateFileUnreadable')
+    expect(switchAccount).not.toHaveBeenCalled()
+    expect(readFileSync(path, 'utf8')).toBe(live)
+    expect(readFileSync(archive, 'utf8')).toBe(TORN)
+  })
+
+  // The head is written before what the page brings is handed on: a step that threw took the rest with it, and the
+  // next read found nothing new, so a NEW DEVICE alert was never shown and a removed key stayed trusted.
+  it('an adoption that throws skips no alert and no removal', async () => {
+    const t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.calls.adopt.mockImplementation(() => { throw new StateFileUnreadable('group.json', 'not valid JSON') })
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.removeBy(box2.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: box2.pub, selfRemoved: true }))
+  })
+
+  it('a kept log that cannot be read trusts nobody new from a page, and skips no alert and no removal', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')
+    const archive = path.replace(/\.json$/, '.archive.json')
+    const t = setup({ store: new DeviceLogStore(path) })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    writeFileSync(archive, TORN)
+    t.calls.adopt.mockClear()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.removeBy(box2.pub, box2)
+    await t.syncer.refresh()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+    expect(t.calls.adopt).not.toHaveBeenCalled()
+    expect(t.store.read().state?.head).toEqual(t.backend.state.head)
+    expect(readFileSync(archive, 'utf8')).toBe(TORN)
+  })
+
+  it('a review whose adoption throws still drops, resumes and announces', async () => {
+    const t = setup()
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.lie = t.backend.entries.slice(0, 1)
+    await t.syncer.refresh() // frozen (rolled back)
+    t.backend.lie = null
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.removeBy(box2.pub, box2)
+    t.calls.adopt.mockImplementation(() => { throw new StateFileUnreadable('group.json', 'not valid JSON') })
+    expect(await t.syncer.rebaseline(true)).toMatchObject({ head: t.backend.state.head })
+    expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
+    expect(t.calls.resume).toHaveBeenCalled()
+    expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+  })
+})

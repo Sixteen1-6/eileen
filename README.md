@@ -94,6 +94,7 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 | Platform | the `windows` crate; zbus for D-Bus and quick-xml for the recent-files list on Linux | MIT or Apache-2.0; MIT; MIT |
 | Video editor | Resolve's own MCP server on 21.1 or later; a Lua bridge run by Resolve's scripting interpreter as the fallback | bridge: Eileen's, MIT |
 | Dictation | Handy's clipboard paste transaction for text insertion (WP5) and SpeakoFlow's cleanup rules and conformance suite (WP4), to be ported with attribution | MIT; MIT |
+| Agents on other computers | OpenHarness, in `mesh/` without its company's services ([D91](docs/DECISIONS.md#d91-mesh-openharness-inside-eileen-without-its-companys-services-built-first)), linked by Eileen's own relay (WP12) | MIT |
 
 [NOTICE](NOTICE) holds the attributions for the native libraries, voices, models and ported code, and the licenses still to confirm before anything that downloads them ships, such as the Pocket TTS archive from sherpa-onnx and the Chatterbox-Nano export. Models will be downloaded and verified by `eileen setup` and are not in the repository. No GPL code goes into release binaries.
 

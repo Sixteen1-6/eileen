@@ -1,0 +1,1215 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/agent_messages/agent_messages.dart';
+import 'package:harness/agent_messages/agent_messages_view.dart';
+import 'package:harness/agent_messages/pane_message_mark.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/browser/browser_panel.dart';
+import 'package:harness/browser/browser_settings.dart';
+import 'package:harness/browser/browser_settings_page.dart';
+import 'package:harness/browser/browser_setup_dialog.dart';
+import 'package:harness/browser/browser_stream.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/devices/device_app.dart';
+import 'package:harness/devices/device_app_offer.dart';
+import 'package:harness/devices/device_app_row.dart';
+import 'package:harness/devices/devices_controller.dart';
+import 'package:harness/devices/devices_screen.dart';
+import 'package:harness/devices/eye_page.dart';
+import 'package:harness/sharing/share_harness_dialog.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/theme/app_type.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/dial_status.dart';
+import 'package:harness/state/harness_share_status.dart';
+import 'package:harness/state/pane_arrangement.dart';
+import 'package:harness/state/pane_preset.dart';
+import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme.dart';
+import 'package:harness/terminal/terminal_theme_store.dart';
+import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/widgets/copied_chip.dart';
+import 'package:harness/widgets/desk_sync_snack_bar.dart';
+import 'package:harness/widgets/desktop_workspace_tab.dart';
+import 'package:harness/widgets/device_app_band.dart';
+import 'package:harness/widgets/layout_palette.dart';
+import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/web_pane_panel.dart';
+import 'package:harness/widgets/workspace_share_button.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'support/device_app.dart';
+import 'support/fake_browser_view.dart';
+import 'swarm_screen_test.dart' show terminal;
+import 'swarm_state_test.dart' show createApp;
+
+/// The elements gallery (desktop-design-system.md, Elements gallery): each
+/// element drawn in light and dark, each section against its own checked-in
+/// image, `test/goldens/elements/<section>-<light|dark>.png`, so a pull request
+/// that changes one element changes only its section's two images. A new or
+/// changed element updates the doc and this gallery in the same pull request.
+///
+/// Update the images with
+/// `flutter test --no-pub --update-goldens test/elements_gallery_test.dart`
+/// and look at them before committing.
+void main() {
+  late GoldenFileComparator previous;
+  setUpAll(() async {
+    // One font file on every host, so the images match on macOS, Linux and
+    // Windows; text is set in the bundled Roboto Mono, icons in Lucide.
+    final mono = rootBundle.load('assets/fonts/roboto-mono/RobotoMono.ttf');
+    for (final family in {AppType.sansFamily, terminalFontFamily, 'Roboto'}) {
+      await (FontLoader(family)..addFont(mono)).load();
+    }
+    await (FontLoader('packages/lucide_icons_flutter/Lucide400')..addFont(
+          rootBundle.load(
+            'packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf',
+          ),
+        ))
+        .load();
+    previous = goldenFileComparator;
+    goldenFileComparator = _NearlyComparator(
+      (previous as LocalFileComparator).basedir.resolve(
+        'elements_gallery_test.dart',
+      ),
+    );
+  });
+  tearDownAll(() => goldenFileComparator = previous);
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'every element matches its section\'s image in ${brightness.name}',
+      (tester) async {
+        final end = await _show(tester, brightness);
+        final sections = _sections();
+        expect(sections, isNotEmpty);
+        final words = _words(tester);
+        // Every section is compared, so one run names every image that moved.
+        final problems = <String>[];
+        for (final id in sections) {
+          final section = find.byKey(_Gallery.section(id));
+          (goldenFileComparator as _NearlyComparator).words = _within(
+            words,
+            tester.getRect(section),
+          );
+          try {
+            await expectLater(
+              section,
+              matchesGoldenFile(_image(id, brightness)),
+            );
+          } on TestFailure catch (e) {
+            problems.add(e.message ?? id);
+          }
+        }
+        await tester.pumpWidget(const SizedBox());
+        await end();
+        expect(problems, isEmpty);
+      },
+    );
+  }
+
+  // A renamed or removed section would leave its old images behind, compared by nothing.
+  testWidgets('the images are exactly the sections\' images', (tester) async {
+    final end = await _show(tester, Brightness.light);
+    final images = {
+      for (final f in Directory('test/goldens/elements').listSync())
+        if (f.path.endsWith('.png'))
+          'goldens/elements/${f.uri.pathSegments.last}',
+    };
+    expect(images, {
+      for (final id in _sections())
+        for (final brightness in Brightness.values) _image(id, brightness),
+    });
+    await tester.pumpWidget(const SizedBox());
+    await end();
+  });
+}
+
+/// The gallery's sections on screen, in order.
+List<String> _sections() => [
+  for (final e in find.byType(RepaintBoundary).evaluate())
+    if (e.widget.key case ValueKey<String>(:final value)
+        when value.startsWith(_Gallery.sectionPrefix))
+      value.substring(_Gallery.sectionPrefix.length),
+];
+
+/// A section's image in [brightness], relative to the test folder.
+String _image(String id, Brightness brightness) =>
+    'goldens/elements/$id-${brightness.name}.png';
+
+/// Shows the gallery. The caller calls what it returns before the test ends:
+/// it disposes the pane marks' controller and ends the List's turn and app,
+/// which ends their timers.
+Future<Future<void> Function()> _show(
+  WidgetTester tester,
+  Brightness brightness,
+) async {
+  final old = grid.AppTheme.brightness.value;
+  final oldPalette = grid.AppTheme.palette.value;
+  // A palette carries its brightness, as the app's does: pane chrome reads it.
+  grid.AppTheme.palette.value = grid.AppTheme.paletteFor(brightness);
+  grid.AppTheme.brightness.value = brightness;
+  addTearDown(() {
+    grid.AppTheme.brightness.value = old;
+    grid.AppTheme.palette.value = oldPalette;
+  });
+  // Faye's Browser settings, as her computer keeps them, and her running browser's screen.
+  final browserApp = _BrowserSettingsApp();
+  addTearDown(browserApp.dispose);
+  WebPanePanel.webviewAvailableForTest = true;
+  addTearDown(() => WebPanePanel.webviewAvailableForTest = null);
+  // The device app's offer, in each state its band and its Devices row draw.
+  Future<DeviceAppOffer> offer(
+    DeviceAppOfferState state, [
+    DeviceAppInstallStep? step,
+  ]) async {
+    final fixture = await DeviceAppFixture.inState(state, step: step);
+    addTearDown(fixture.offer.dispose);
+    return fixture.offer;
+  }
+
+  final deviceAppBands = [
+    await offer(DeviceAppOfferState.offer),
+    await offer(DeviceAppOfferState.installing),
+    await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.download),
+  ];
+  final deviceAppRows = [
+    await offer(DeviceAppOfferState.offer),
+    await offer(DeviceAppOfferState.installing),
+    await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.checksum),
+    await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
+    await offer(DeviceAppOfferState.notRunning),
+  ];
+  final paneApp = createApp();
+  addTearDown(paneApp.dispose);
+  paneApp.machineStates['m']!.nodeOnline = true;
+  for (var i = 0; i < 4; i++) {
+    paneApp.adoptSessionForTest(terminal('a$i', []));
+  }
+  paneApp.setPreset(4, PanePreset.quad);
+  // Sized by hand, so the area keeps its tiles' floor across as well as down.
+  paneApp.activeSwarm.savePaneSizes(
+    '4:manual',
+    PaneArrangement(PanePreset.quad.tilesFor(4)),
+  );
+  // A message from lead to api, a harness's keys in web's pane, and ops
+  // stopped by the rate limit, each as its daemon's frame tells it. The marks
+  // last longer than the test.
+  final paneMarks = AgentMessagesController(
+    read: () async => null,
+    request: (_, _) async => const {},
+    nameOf: (_, agentId) => agentId,
+    // The tab strip names tab app: the message between tabs comes from it.
+    tabNames: () => const {'app': 'app'},
+    markLife: const Duration(days: 1),
+  );
+  paneMarks
+    ..handleEvent({
+      'tabId': 'tab',
+      'messageId': 'm1',
+      'from': {'machineId': 'm', 'agentId': 'lead'},
+      'to': [
+        {'machineId': 'm', 'agentId': 'api', 'state': 'queued'},
+      ],
+    })
+    ..handleEvent({
+      'tabId': 'tab',
+      'messageId': 'm2',
+      'from': {'machineId': 'm', 'agentId': 'lead'},
+      'to': [
+        {'machineId': 'm', 'agentId': 'web', 'state': 'delivered'},
+      ],
+      'keys': ['2', 'Enter'],
+    })
+    ..handleEvent({
+      'limited': {'machineId': 'm', 'agentId': 'ops'},
+    });
+  final (listApp, listClock) = await _listApp();
+  tester.view.devicePixelRatio = 1;
+  // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
+  tester.view.physicalSize = const Size(760, 7600);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: grid.buildAppTheme(brightness: brightness),
+      // A still spinner, so the image holds one frame.
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: _Gallery(
+          browserApp: browserApp,
+          deviceAppBands: deviceAppBands,
+          deviceAppRows: deviceAppRows,
+          paneApp: paneApp,
+          paneMarks: paneMarks,
+          listApp: listApp,
+          listClock: listClock,
+        ),
+      ),
+    ),
+  );
+  // The device cards' photographs, decoded before the image is taken.
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(_Gallery));
+    await Future.wait([
+      for (final image in [
+        'assets/devices/harness-front.webp',
+        'assets/devices/harness-square.png',
+      ])
+        precacheImage(AssetImage(image), context),
+    ]);
+  });
+  await tester.pump();
+  await tester.pump();
+  // The pane area's scrollbar thumbs fade in once their area overflows;
+  // before the Stop below, so its spinner holds its first frame.
+  await tester.pump(const Duration(milliseconds: 300));
+  // One browser is being stopped, as a person presses its Stop; one is being
+  // started and one's Start was refused, as a person presses Start.
+  for (final (agent, button) in [
+    ('faye-stopping', 'swarm-browser-stop'),
+    ('faye-starting', 'swarm-browser-start'),
+    ('faye-refused', 'swarm-browser-start'),
+  ]) {
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(ValueKey('gallery-browser-$agent')),
+        matching: find.byKey(ValueKey(button)),
+      ),
+    );
+  }
+  await tester.pump();
+  // Share, as a person opens it: Options in two forms, Can control chosen in
+  // the second, and in the third People with Lan's History open.
+  Finder inShare(String id, Finder target) => find.descendant(
+    of: find.byKey(ValueKey('gallery-share-$id')),
+    matching: target,
+  );
+  for (final id in ['view', 'control']) {
+    await tester.tap(
+      inShare(id, find.byKey(const ValueKey('share-field-options'))),
+    );
+    await tester.pump();
+  }
+  await tester.tap(
+    inShare('control', find.byKey(const ValueKey('share-field-permission'))),
+  );
+  await tester.pump();
+  await tester.tap(
+    inShare('control', find.byKey(const ValueKey('share-choice-1'))),
+  );
+  await tester.pump();
+  await tester.tap(
+    inShare('people', find.byKey(const ValueKey('share-field-people'))),
+  );
+  await tester.pump();
+  // Lan's, the first.
+  await tester.tap(inShare('people', find.text('History')).first);
+  await tester.pump();
+  await tester.pump();
+  expect(tester.takeException(), isNull);
+  return () async {
+    paneMarks.dispose();
+    await listApp.handleMachineEventForTest('m', {
+      'type': 'turn_ended',
+      'payload': {'agentId': 'a0'},
+    });
+    // After the turn's end, whose preview repaint it cancels.
+    listApp.dispose();
+  };
+}
+
+/// A List tab of four harnesses on Studio and a Finder whose owner is in
+/// another tab: a0 working for 5 minutes and selected (the app and its turn
+/// are the caller's to end), a1 asking for 2, a2
+/// idle for 3 hours, a3 working since a time this window never saw; and the
+/// clock its ages read, held at one moment.
+Future<(AppNotifier, MinuteClock)> _listApp() async {
+  const studio = Machine(
+    machineId: 'm',
+    authMode: MachineAuthMode.remote,
+    name: 'Studio',
+  );
+  // a2 was last active at [idleSince].
+  List<Agent> agents([DateTime? idleSince]) => [
+    for (var i = 0; i < 4; i++)
+      Agent(
+        id: 'a$i',
+        name: 'Agent $i',
+        engine: 'codex',
+        terminalAvailable: true,
+        lastActivityAt: i == 2 ? idleSince : null,
+      ),
+  ];
+  final app = createApp(connected: true);
+  app.machines = [studio];
+  final machine = MachineState(studio)
+    ..nodeOnline = true
+    ..connectionStatus = ConnectionStatus.connected
+    ..agentLoadStatus = AgentLoadStatus.loaded
+    ..agents = agents();
+  app.machineStates['m'] = machine;
+  final panes = [
+    for (var i = 0; i < 4; i++) app.adoptSessionForTest(terminal('a$i', [])),
+  ];
+  app.setPreset(panes.length, PanePreset.list);
+  app.activeSwarm.panes.add(
+    TerminalPane(
+      id: 9001,
+      machineId: 'm',
+      kind: PaneKind.finder,
+      finderRoot: '/work/repo',
+      ownerAgentId: 'a9',
+    ),
+  );
+  app.focusPane(panes.first.id);
+  await app.handleMachineEventForTest('m', {
+    'type': 'turn_started',
+    'payload': {'agentId': 'a0'},
+  });
+  // The turn starts now, so the moment the ages are read from follows it.
+  final now = app
+      .agentWorkingSince('m', 'a0')!
+      .add(const Duration(minutes: 5, seconds: 10));
+  machine
+    ..agents = agents(now.subtract(const Duration(hours: 3)))
+    ..processingAgentIds.add('a3')
+    ..blockedAgents['a1'] = PendingQuestion(
+      machineId: 'm',
+      agentId: 'a1',
+      requestId: 'q-a1',
+      answerKey: 'Continue?',
+      prompt: 'Continue?',
+      options: const ['Yes', 'No'],
+      multi: false,
+      since: now.subtract(const Duration(minutes: 2)),
+    );
+  return (app, MinuteClock(now: () => now));
+}
+
+/// Share's answers for the gallery: Lan may control and has held control
+/// three times today; Minh's invitation is removed, kept for its history.
+Future<Map<String, dynamic>> _shareAnswer(
+  String action,
+  Map<String, dynamic> payload,
+) async {
+  final now = DateTime.now();
+  int at(int hour, int minute) => DateTime(
+    now.year,
+    now.month,
+    now.day,
+    hour,
+    minute,
+  ).millisecondsSinceEpoch;
+  Map<String, dynamic> person(String email, String permission) => {
+    'id': email,
+    'email': email,
+    // Midday, so its day is the same in every time zone.
+    'expiresAt': '2027-01-15T12:00:00.000Z',
+    'permission': permission,
+    'hasHistory': true,
+  };
+  return {
+    'collaboration': true,
+    'shares': [
+      person('lan@example.com', 'write'),
+      person('minh@example.com', 'read')..['removed'] = true,
+    ],
+    if (payload['history'] == 'lan@example.com')
+      'history': {
+        'id': 'lan@example.com',
+        'spans': [
+          {'at': at(15, 1), 'until': null, 'end': null},
+          {
+            'at': at(14, 2),
+            'until': at(14, 30),
+            'end': 'taken',
+            'by': 'MacBook Pro',
+          },
+          {'at': at(9, 5), 'until': at(9, 40), 'end': 'released'},
+        ],
+      },
+  };
+}
+
+/// Everything but words is drawn alike on every host (fills, pills, borders,
+/// where each element sits): at most 38 pixels of a section's image may
+/// differ, so a lost element fails. Words are left out: macOS and Linux smooth
+/// their edges too differently to compare by pixel, and their copy is tested
+/// where they are written.
+const _rest = 38;
+
+/// The words the gallery draws, each a little past its box, where a glyph's
+/// smoothed edge reaches. A field draws its words through an editable, not a
+/// RichText.
+List<Rect> _words(WidgetTester tester) => [
+  for (final text in [
+    ...find.byType(RichText).evaluate(),
+    ...find.byType(EditableText).evaluate(),
+  ])
+    tester.getRect(find.byElementPredicate((e) => e == text)).inflate(2),
+];
+
+/// The [words] inside [section], in its image's coordinates.
+List<Rect> _within(List<Rect> words, Rect section) => [
+  for (final w in words)
+    if (section.overlaps(w)) w.shift(-section.topLeft),
+];
+
+/// Why [actual] does not match [expected], or null when it does. A pixel
+/// differs when a channel moves by more than a quarter; the image outside the
+/// [words] may hold [_rest] such pixels.
+Future<String?> galleryDifference(
+  Uint8List actual,
+  Uint8List expected,
+  List<Rect> words,
+) async {
+  final (a, b) = (await _pixels(actual), await _pixels(expected));
+  if (a.width != b.width || a.height != b.height) {
+    return 'size ${a.width}x${a.height}, expected ${b.width}x${b.height}';
+  }
+  var n = 0;
+  for (var y = 0; y < a.height; y++) {
+    for (var x = 0; x < a.width; x++) {
+      final at = Offset(x + .5, y + .5);
+      if (words.any((w) => w.contains(at))) continue;
+      final i = (y * a.width + x) * 4;
+      for (var c = 0; c < 4; c++) {
+        if ((a.bytes[i + c] - b.bytes[i + c]).abs() > 64) {
+          n++;
+          break;
+        }
+      }
+    }
+  }
+  return n > _rest
+      ? 'the image outside its words: $n pixels differ (limit $_rest)'
+      : null;
+}
+
+Future<({int width, int height, Uint8List bytes})> _pixels(
+  Uint8List png,
+) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final image = (await codec.getNextFrame()).image;
+  final data = await image.toByteData();
+  final pixels = (
+    width: image.width,
+    height: image.height,
+    bytes: data!.buffer.asUint8List(),
+  );
+  image.dispose();
+  codec.dispose();
+  return pixels;
+}
+
+class _Gallery extends StatelessWidget {
+  const _Gallery({
+    required this.browserApp,
+    required this.deviceAppBands,
+    required this.deviceAppRows,
+    required this.paneApp,
+    required this.paneMarks,
+    required this.listApp,
+    required this.listClock,
+  });
+
+  /// Where Browser settings reads Faye's.
+  final AppNotifier browserApp;
+
+  /// The device app's offers its bands draw: offered, installing, failed.
+  final List<DeviceAppOffer> deviceAppBands;
+
+  /// The offers its Devices rows draw: offered, installing, failed, not opened, not running.
+  final List<DeviceAppOffer> deviceAppRows;
+
+  /// Four harnesses in the quad layout, whose pane area overflows its box
+  /// both ways.
+  final AppNotifier paneApp;
+
+  /// lead's message to api, its keys in web's pane and ops' rate limit,
+  /// marking all four; Agent Messages' log reads its names.
+  final AgentMessagesController paneMarks;
+
+  /// A List tab: a row working and selected, one asking, one idle, one
+  /// working since a time unknown, and a viewer whose owner is elsewhere.
+  final AppNotifier listApp;
+
+  /// The moment its rows' ages are read at.
+  final MinuteClock listClock;
+
+  /// Each section's boundary is keyed this prefix and its id, the name of its images.
+  static const sectionPrefix = 'elements/';
+  static ValueKey<String> section(String id) => ValueKey('$sectionPrefix$id');
+
+  @override
+  Widget build(BuildContext context) {
+    grid.AppTheme.watch(context);
+    Widget title(String text) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Text(text, style: Theme.of(context).textTheme.labelLarge),
+    );
+    Widget gap() => const SizedBox(width: 16);
+    // The pane header's title style (TerminalPanel).
+    final headerTitle = workspaceBarTextStyle(
+      color: terminalThemeFor(
+        grid.AppTheme.palette.value,
+        terminalThemeStore.value,
+      ).foreground,
+    );
+    // Each section is its own image, with its own ground, so a pull request that changes one element changes only
+    // its section's images.
+    Widget section(String id, String text, List<Widget> children) =>
+        RepaintBoundary(
+          key: _Gallery.section(id),
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surface,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [title(text), ...children],
+              ),
+            ),
+          ),
+        );
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          section('browser-setup', 'Set up Browser', [
+            const SizedBox(
+              width: 500,
+              child: BrowserSetupPrompt(ownMachine: false),
+            ),
+          ]),
+          section(
+            'browser-settings',
+            'Browser settings: a proxy with a saved password',
+            [
+              SizedBox(
+                width: 420,
+                height: 420,
+                child: BrowserSettingsPage(
+                  app: browserApp,
+                  machineId: 'm',
+                  agentId: 'faye',
+                  onBack: () {},
+                ),
+              ),
+            ],
+          ),
+          section(
+            'browser-pane',
+            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed with its fix on another computer and stopping',
+            [
+              Row(
+                children: [
+                  BrowserButton(open: false, onPressed: () {}),
+                  gap(),
+                  BrowserButton(open: true, onPressed: () {}),
+                  gap(),
+                  BrowserButton(open: false, running: true, onPressed: () {}),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: [
+                  for (final agent in [
+                    'faye-off',
+                    'faye-starting',
+                    'faye-refused',
+                    'faye-ready',
+                    'faye-failed',
+                    'faye-stopping',
+                  ])
+                    SizedBox(
+                      key: ValueKey('gallery-browser-$agent'),
+                      width: 340,
+                      // Tall enough for the failed tile's whole fix, as a tile beside a terminal is.
+                      height: 370,
+                      // In the workspace, whose pane headers are compact.
+                      child: BrowserPanel(
+                        app: browserApp,
+                        machineId: 'm',
+                        agentId: agent,
+                        // The failed one's fix is for another computer, which it names.
+                        thisComputer: agent != 'faye-failed',
+                        compactHeader: true,
+                        onClose: () {},
+                        newView: _Screen.new,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          section('hachi-tab', 'Hachi\'s tab: first, with no ×, beside a tab', [
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                children: [
+                  for (final (hachi, label, hint) in [
+                    (true, 'Hachi', '⇧⌘H'),
+                    (false, 'api', '⌘1'),
+                  ])
+                    SizedBox(
+                      width: 180,
+                      height: 34,
+                      child: DesktopWorkspaceTab(
+                        id: label,
+                        label: label,
+                        selected: hachi,
+                        fixed: hachi,
+                        showShortcuts: const AlwaysStoppedAnimation(true),
+                        shortcutHint: hint,
+                        onSelect: () {},
+                        onClose: hachi ? null : () {},
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ]),
+          section(
+            'desk-sync',
+            'The workspace\'s line when the desk refuses a tab change',
+            [
+              // Without its shadow: a test draws one as a thick black frame,
+              // which no snackbar has, and a real one is not drawn alike on
+              // every host.
+              Theme(
+                data: Theme.of(context).copyWith(
+                  snackBarTheme: Theme.of(context).snackBarTheme
+                      .copyWith(elevation: 0),
+                ),
+                child: SizedBox(
+                  width: 560,
+                  child: deskSyncSnackBar.withAnimation(
+                    kAlwaysCompleteAnimation,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          section(
+            'device-app',
+            'The device app: its band offered, installing and failed; its Devices row offered, installing, failed, not opened and not running; on Windows and Linux, its band and row offered',
+            [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  for (final offer in deviceAppBands)
+                    SizedBox(
+                      width: 720,
+                      // No room for traffic lights, so the image is the same on every host.
+                      child: DeviceAppBand(
+                        offer: offer,
+                        leadingClearance: 0,
+                        platform: TargetPlatform.macOS,
+                      ),
+                    ),
+                  for (final offer in deviceAppRows)
+                    SizedBox(
+                      width: 420,
+                      child: DeviceAppRow(
+                        offer: offer,
+                        platform: TargetPlatform.macOS,
+                      ),
+                    ),
+                  // Offered, in the tray app's words Windows and Linux share.
+                  SizedBox(
+                    width: 720,
+                    child: DeviceAppBand(
+                      offer: deviceAppBands.first,
+                      leadingClearance: 0,
+                      platform: TargetPlatform.linux,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 420,
+                    child: DeviceAppRow(
+                      offer: deviceAppRows.first,
+                      platform: TargetPlatform.linux,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'device-max',
+            'Device cards: a Harness Max\'s drawn bar, a Pro\'s and a round dial\'s photographs',
+            [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  for (final (model, status) in [
+                    (
+                      HarnessDeviceModel.max,
+                      const DialStatus(attached: true, id: 'max', board: 'max'),
+                    ),
+                    (
+                      HarnessDeviceModel.pro,
+                      const DialStatus(
+                        attached: true,
+                        id: 'pro',
+                        hw: 'harness-pro',
+                        board: 'pro',
+                      ),
+                    ),
+                    (
+                      HarnessDeviceModel.harness,
+                      const DialStatus(attached: true, id: 'round'),
+                    ),
+                  ])
+                    SizedBox(
+                      width: 200,
+                      child: DeviceCard(
+                        device: HarnessDevice(
+                          key: model.name,
+                          name: model.label,
+                          model: model,
+                          status: status,
+                        ),
+                        selected: model == HarnessDeviceModel.max,
+                        onPressed: () {},
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'harness-eye',
+            'The Harness Eye: its card selected, and its page with State and '
+                'Activity, newest first',
+            [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  SizedBox(
+                    width: 200,
+                    child: EyeCard(
+                      machineName: 'Mac Studio',
+                      selected: true,
+                      onPressed: () {},
+                    ),
+                  ),
+                  Expanded(
+                    child: EyePage(
+                      eye: HarnessEye(
+                        id: 'eye',
+                        plugged: true,
+                        on: true,
+                        lens: EyeLens.unknown,
+                        aimed: true,
+                        activity: [
+                          for (final (i, kind, secs, outcome) in [
+                            (0, EyeKind.look, null, 'fail-dark'),
+                            (1, EyeKind.listen, 5, 'sent'),
+                            (2, EyeKind.look, null, 'sent'),
+                          ])
+                            EyeActivity(
+                              at: DateTime.utc(2026, 12, 14, 9, 30, i * 40),
+                              agent: 'Builder0${i + 7}',
+                              lab: i == 1 ? 'OpenAI' : 'Anthropic',
+                              kind: kind,
+                              secs: secs,
+                              outcome: outcome,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'pane-area',
+            'The pane area\'s scrollbars, while four panes overflow it both ways',
+            [
+              SizedBox(
+                width: 400,
+                height: 300,
+                child: PaneGrid(notifier: paneApp, swarmMode: true),
+              ),
+            ],
+          ),
+          section(
+            'pane-list',
+            'List: its column, a row working and selected, asking, idle, '
+                'working since a time unknown, and a viewer; the Layout '
+                'palette with List last and the cursor on it; List current',
+            [
+              SizedBox(
+                width: kPaneListWidth,
+                height: 272,
+                child: PaneListColumn(app: listApp, clock: listClock),
+              ),
+              const SizedBox(height: 16),
+              // The palette's strip as it lays out its cards, four over three.
+              SizedBox(
+                width: 4 * 108 + 3 * 10,
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final (i, preset) in PanePreset.paletteFor(
+                      listApp.panes.length,
+                    ).indexed)
+                      SizedBox(
+                        width: 108,
+                        child: LayoutChoiceCard(
+                          preset: preset,
+                          count: listApp.panes.length,
+                          index: i + 1,
+                          selected: i == 0,
+                          cursor: preset == PanePreset.list,
+                          onTap: () {},
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 108,
+                child: LayoutChoiceCard(
+                  preset: PanePreset.list,
+                  count: listApp.panes.length,
+                  index: PanePreset.paletteFor(listApp.panes.length).length,
+                  selected: true,
+                  cursor: false,
+                  onTap: () {},
+                ),
+              ),
+            ],
+          ),
+          section(
+            'pane-marks',
+            'Pane marks: a message out, a message in, a harness\'s keys, '
+                'the rate limit',
+            [
+              for (final agent in ['lead', 'api', 'web', 'ops'])
+                SizedBox(
+                  width: 300,
+                  height: 28,
+                  // A pane header's title, then its mark.
+                  child: Row(
+                    children: [
+                      Text(agent, style: headerTitle),
+                      PaneMessageMarkView(
+                        controller: paneMarks,
+                        machineId: 'm',
+                        agentId: agent,
+                        style: headerTitle,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          section(
+            'share',
+            'Share: Permission Can view, then Can control with what it hands '
+                'over; People with a Can control row, its History open, and a '
+                'removed row',
+            [
+              for (final (id, height) in [
+                ('view', 580.0),
+                ('control', 610.0),
+                ('people', 700.0),
+              ])
+                SizedBox(
+                  key: ValueKey('gallery-share-$id'),
+                  width: 520,
+                  height: height,
+                  child: ShareHarnessDialog(
+                    name: 'Climate dashboard',
+                    engine: 'Claude Code',
+                    manage: _shareAnswer,
+                  ),
+                ),
+            ],
+          ),
+          section(
+            'agent-messages',
+            'Agent Messages: a message delivered, one queued with its file, and one from another tab',
+            [
+              AgentMessagesView(
+                controller: paneMarks,
+                tabId: 'tab',
+                tabName: 'web',
+                load: () async =>
+                    (reached: true, complete: true, messages: _agentMessages),
+                onClose: () {},
+                onOpen: (_) {},
+              ),
+            ],
+          ),
+          section(
+            'copied-chip',
+            'Copied, by the pointer after a mouse selection in a terminal',
+            [
+              // Without the shadow it shares with tooltips: a test draws one
+              // as a black frame.
+              Theme(
+                data: Theme.of(context).copyWith(
+                  tooltipTheme: Theme.of(context).tooltipTheme.copyWith(
+                    decoration:
+                        (Theme.of(context).tooltipTheme.decoration!
+                                as BoxDecoration)
+                            .copyWith(boxShadow: const []),
+                  ),
+                ),
+                child: const CopiedChip(),
+              ),
+            ],
+          ),
+          section(
+            'share-button',
+            'Share in the bottom bar: not shared, shared with 2 people, a '
+                'public link',
+            [
+              ColoredBox(
+                color: grid.AppPalette.swarmField,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final share in const [
+                        null,
+                        HarnessShare(HarnessShareAccess.private, people: 2),
+                        HarnessShare(HarnessShareAccess.public),
+                      ]) ...[
+                        gap(),
+                        WorkspaceShareButton(
+                          label: 'Share',
+                          tooltip: 'Share',
+                          share: share,
+                          onPressed: () {},
+                        ),
+                      ],
+                      gap(),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// lead's review, delivered to api, then its build for qa, queued with the
+/// file it carries, then pm in tab app asking builder here, marked
+/// `from app`. Days past, so each row's time reads the same on any day.
+final _agentMessages = [
+  for (final (id, from, to, text, state, file, otherTabs) in [
+    ('m1', 'lead', 'api', 'Review of 3f2a9c1', 'delivered', null, null),
+    (
+      'm2',
+      'lead',
+      'qa',
+      'The build',
+      'queued',
+      const AgentMessageFile(name: 'build.zip', size: 19293798),
+      null,
+    ),
+    (
+      'm3',
+      'pm',
+      'builder',
+      'Ship the login fix',
+      'delivered',
+      null,
+      (to: false, tabIds: const ['app']),
+    ),
+  ])
+    AgentMessage(
+      id: id,
+      tabId: 'tab',
+      from: AgentMessageParty(machineId: 'm', agentId: from, name: from),
+      to: [AgentMessageParty(machineId: 'm', agentId: to, name: to)],
+      text: text,
+      at: DateTime(2026, 10, 9, 14, 2),
+      statuses: [
+        AgentMessageStatus(
+          machineId: 'm',
+          agentId: to,
+          state: AgentMessageState.parse(state)!,
+          at: DateTime(2026, 10, 9, 14, 2).millisecondsSinceEpoch,
+        ),
+      ],
+      file: file,
+      otherTabs: otherTabs,
+    ),
+];
+
+/// Faye's computer as Browser settings and her Browser panels ask it: a SOCKS5 proxy whose password it keeps.
+class _BrowserSettingsApp extends AppNotifier {
+  _BrowserSettingsApp()
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+      ) {
+    // Her computer, with one agent's browser off, two she starts (one whose agent isn't running), one's running, one's
+    // whose Podman machine has too little memory, with its fix, and one's she is stopping.
+    const machine = Machine(
+      machineId: 'm',
+      authMode: MachineAuthMode.remote,
+      name: 'Ken Mac',
+    );
+    machines = [machine];
+    machineStates['m'] = MachineState(machine)
+      ..nodeOnline = true
+      ..connectionStatus = ConnectionStatus.connected
+      ..agentLoadStatus = AgentLoadStatus.loaded
+      ..agents = const [
+        Agent(id: 'faye-off', name: 'Faye', engine: 'claude'),
+        Agent(id: 'faye-starting', name: 'Faye', engine: 'claude'),
+        Agent(id: 'faye-refused', name: 'Faye', engine: 'claude'),
+        Agent(
+          id: 'faye-ready',
+          name: 'Faye',
+          engine: 'claude',
+          browser: AgentBrowser(state: 'ready'),
+        ),
+        Agent(
+          id: 'faye-failed',
+          name: 'Faye',
+          engine: 'claude',
+          browser: AgentBrowser(
+            state: 'failed',
+            error: 'podman_memory',
+            machine: 'podman-machine-default',
+            platform: 'darwin',
+          ),
+        ),
+        Agent(
+          id: 'faye-stopping',
+          name: 'Faye',
+          engine: 'claude',
+          browser: AgentBrowser(state: 'ready'),
+        ),
+      ];
+  }
+
+  /// A Start her computer has not yet answered, and one it refuses: that agent isn't running.
+  @override
+  Future<void> agentBrowserStart(String machineId, String agentId) =>
+      agentId == 'faye-refused'
+      ? Future.error(
+          const WsRequestFailure(
+            responseType: 'agent_browser_start_result',
+            code: 'NOT_RUNNING',
+          ),
+        )
+      : Completer<void>().future;
+
+  /// A Stop her computer has taken and not yet finished: the browser is still on.
+  @override
+  Future<void> agentBrowserStop(String machineId, String agentId) =>
+      Completer<void>().future;
+
+  /// The running browser's stream, opened as soon as it is asked for.
+  @override
+  BrowserStream browserStream(String machineId, String agentId) {
+    late final BrowserStream stream;
+    stream = BrowserStream(
+      machineId: machineId,
+      agentId: agentId,
+      send: (type, payload) async {
+        if (type == 'agent_browser_open') {
+          scheduleMicrotask(
+            () => stream.handleFrame('agent_browser_open_result', {
+              'requestId': payload['requestId'],
+              'streamId': '0f8fad5b-d9cb-469f-a165-70867728950e',
+            }),
+          );
+        }
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    return stream;
+  }
+
+  @override
+  Future<BrowserSettings> agentBrowserSettings(
+    String machineId,
+    String agentId,
+  ) async => const BrowserSettings(
+    proxy: BrowserProxy(
+      scheme: 'socks5',
+      host: 'proxy.example',
+      port: 1080,
+      username: 'faye',
+      passwordSet: true,
+    ),
+    languages: 'vi-VN, en-US',
+  );
+}
+
+/// A running browser's screen, as its page would draw a site: a page under an address bar.
+class _Screen extends FakeBrowserView {
+  _Screen() : super(ready: true);
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+    key: ValueKey('browser-screen'),
+    color: Color(0xFFFFFFFF),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ColoredBox(color: Color(0xFFDEE1E6), child: SizedBox(height: 28)),
+      ],
+    ),
+  );
+}
+
+/// Matches when [galleryDifference] finds none. A mismatch fails with what
+/// differs and saves the image it drew to the system temp folder, never into
+/// the source tree, where CI's runner would count it as a changed source.
+class _NearlyComparator extends LocalFileComparator {
+  _NearlyComparator(super.testFile);
+
+  /// The words of the image being compared.
+  List<Rect> words = const [];
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final file = File.fromUri(basedir.resolveUri(golden));
+    final problem = file.existsSync()
+        ? await galleryDifference(imageBytes, file.readAsBytesSync(), words)
+        : 'no image yet; make it with --update-goldens';
+    if (problem == null) return true;
+    final drawn = File(
+      '${Directory.systemTemp.createTempSync('elements-gallery-').path}/'
+      '${golden.pathSegments.last}',
+    )..writeAsBytesSync(imageBytes);
+    throw FlutterError('$golden: $problem. What it drew: ${drawn.path}');
+  }
+}
