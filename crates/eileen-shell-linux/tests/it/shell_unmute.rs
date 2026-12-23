@@ -2,12 +2,13 @@
 //! the component as `shell_component` runs it, against the `GlobalShortcuts` portal fake and the
 //! tray watcher fake of `shortcuts` and `tray`, with the HUD's snapshots the test sends as the
 //! core's word on the mute. A press the portal's times vouch for asks `ToggleMute` while the tray
-//! shows the core muted, and nothing else does: not a press before the snapshot, nor one the shell
-//! cannot tell the core's mute for, one from another connection or session, a late or replayed one,
-//! a held key's repeat, a doubled one, one within a second of a mute no press asked for, or the
-//! first of a new session, and nothing at all comes of a session that has closed. The presses, the
-//! mutes and the portal's times go by a `ManualClock` the test moves, so nothing waits in real
-//! time. `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own tests.
+//! shows the core muted, and nothing else does: not a press before the snapshot, nor one while no
+//! watcher has the tray's item, one the shell cannot tell the core's mute for, one from another
+//! connection or session, a late or replayed one, a held key's repeat, a doubled one, one within a
+//! second of a mute no press asked for, or the first of a new session, and nothing at all comes of
+//! a session that has closed. The presses, the mutes and the portal's times go by a `ManualClock`
+//! the test moves, so nothing waits in real time. `host/mute.rs` and `host/shortcuts/times.rs`
+//! hold the rules' own tests.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use eileen_contracts::hud::MicState;
 use eileen_contracts::ids::{Envelope, SessionId};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
 use eileen_dbus_linux::testing::round_trip;
-use eileen_dbus_linux::{DEFAULT_DEADLINE, Signals};
+use eileen_dbus_linux::{DEFAULT_DEADLINE, Names, Signals, owner_changes};
 use eileen_shell_linux::{PRESS_GAP, ShellConfig, component_with_clock};
 use eileen_stdx::clock::{Clock, ManualClock};
 use tokio::sync::{mpsc, watch};
@@ -31,7 +32,7 @@ use crate::shell_shortcuts::bind_of;
 use crate::shortcuts::{
     Bind, FakeShortcuts, Modes, PORTAL_PATH, Report, end_session, press_at, serve_portal_with,
 };
-use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
+use crate::tray::{ITEM, ITEM_PATH, Rig, WATCHER};
 
 /// The portal's name, whose owner answers a round trip.
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -67,9 +68,27 @@ struct Desk {
 
 impl Desk {
     /// The component on `rig`'s bus, following the HUD's snapshots or not, once it has bound the
-    /// mute hotkey and shown the tray.
+    /// mute hotkey and shown the tray, which a watcher takes.
     fn start(mut rig: Rig, follow_hud: bool) -> Self {
         let mut registrations = rig.watcher();
+        Self::start_on(rig, follow_hud, |rig| rig.registered(&mut registrations).service)
+    }
+
+    /// As [`Self::start`], following the snapshots, on a desktop with no tray watcher: the item is
+    /// on the bus under its name, which nothing is told.
+    fn start_with_no_watcher(rig: Rig) -> Self {
+        let named = owner_changes(rig.host(), Names::Namespace("org.kde"));
+        let mut named = rig.runtime.block_on(named).unwrap();
+        Self::start_on(rig, true, |rig| {
+            let item = rig.runtime.block_on(named.next()).unwrap().name.to_string();
+            assert!(item.starts_with(ITEM), "the tray's item, and no watcher: {item}");
+            item
+        })
+    }
+
+    /// The component on `rig`'s bus once it has bound the mute hotkey and `item` has found the
+    /// tray's item.
+    fn start_on(rig: Rig, follow_hud: bool, item: impl FnOnce(&Rig) -> String) -> Self {
         let (portal, mut reports) = replaceable_portal(&rig, RequestNameFlags::empty());
         let config = ShellConfig { follow_hud, ..following(&rig.bus, DEFAULT_DEADLINE) };
         let clock = Arc::new(ManualClock::default());
@@ -89,7 +108,7 @@ impl Desk {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let run = eileen_stdx::thread::spawn_named("component-run", move || runtime.block_on(run));
         let bind = bind_of(&mut reports, 1);
-        let Registration { service: item, .. } = rig.registered(&mut registrations);
+        let item = item(&rig);
         let icons = rig.signals(&item, ITEM_PATH, ITEM, "NewIcon");
         let run = run.unwrap();
         Self {
@@ -173,6 +192,17 @@ impl Desk {
     fn core_is(&mut self, mic: MicState) {
         self.effects.blocking_send(hud(mic)).unwrap();
         self.rig.runtime.block_on(self.icons.next()).unwrap();
+    }
+
+    /// Takes the tray's watcher off the bus, and returns once the shell has heard of it: the bus
+    /// sent it the change before a choice of the mute item made after, which mutes.
+    fn loses_the_watcher(&mut self) {
+        let watchers = owner_changes(self.rig.host(), Names::Name(WATCHER));
+        let mut watchers = self.rig.runtime.block_on(watchers).unwrap();
+        self.rig.stop_watchers();
+        let change = self.rig.runtime.block_on(watchers.next()).unwrap();
+        assert_eq!(change.new, None, "the watcher's name has no owner");
+        assert_eq!(self.chooses_mute(), muted(), "a choice made after the shell heard of it");
     }
 
     /// Shuts the component down: how it ended, how many inputs it offered, and those the queue
@@ -351,6 +381,70 @@ fn a_new_sessions_first_press_only_mutes_and_a_closed_sessions_asks_nothing() {
     desk.rig.runtime.block_on(end);
     desk.sends(&desk.portal, &desk.bind.session, "Activated", desk.time());
     assert_eq!(desk.chooses_mute(), muted(), "the tray's choice alone: the session has closed");
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 5, vec![]), "and nothing else");
+}
+
+#[test]
+fn with_no_watcher_to_show_the_tray_a_press_only_mutes() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut desk = Desk::start_with_no_watcher(rig);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    for mute in ["the press's own", "a spoken one"] {
+        desk.core_is(MicState::Muted);
+        desk.passes(3_000);
+        assert_eq!(desk.presses(), muted(), "3 s after {mute}, which no tray shows");
+        desk.core_is(MicState::Listening);
+    }
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 3, vec![]), "and nothing else");
+}
+
+#[test]
+fn from_the_watchers_going_until_another_has_the_tray_a_press_only_mutes() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut desk = Desk::start(rig, true);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    desk.core_is(MicState::Muted);
+    desk.loses_the_watcher();
+    desk.passes(3_000);
+    assert_eq!(desk.presses(), muted(), "no tray shows the mute any more");
+    // One comes back during the same mute, which no new snapshot repeats.
+    let mut watcher = desk.rig.held_watcher();
+    let call = watcher.call(&desk.rig);
+    desk.passes(3_000);
+    assert_eq!(desk.presses(), muted(), "it is asked, and has not taken the item yet");
+    let (_revision, root) = desk.rig.layout(&desk.item, 0, -1);
+    watcher.answer_then_click(&desk.rig, &call, &desk.item, root.children[0].id);
+    assert_eq!(desk.asked(), muted(), "a choice sent after the watcher's answer");
+    desk.passes(1_000);
+    assert_eq!(desk.presses(), toggle(), "over a second after the tray shows the mute again");
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 6, vec![]), "and nothing else");
+}
+
+#[test]
+fn a_watcher_that_takes_the_item_after_an_unmute_shows_no_mute() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut desk = Desk::start(rig, true);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    desk.core_is(MicState::Muted);
+    assert_eq!(desk.presses_anew(), toggle(), "the user unmutes");
+    desk.core_is(MicState::Listening);
+    desk.loses_the_watcher();
+    let mut watcher = desk.rig.held_watcher();
+    let call = watcher.call(&desk.rig);
+    let (_revision, root) = desk.rig.layout(&desk.item, 0, -1);
+    watcher.answer_then_click(&desk.rig, &call, &desk.item, root.children[0].id);
+    assert_eq!(desk.asked(), muted(), "a choice sent after the watcher's answer");
+    desk.passes(3_000);
+    assert_eq!(desk.presses(), muted(), "the tray shows the microphone on");
     let (outcome, offered, more) = desk.end();
     assert_eq!((outcome, offered, more), (Ok(()), 5, vec![]), "and nothing else");
 }
