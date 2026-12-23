@@ -118,8 +118,8 @@ fn a_path_anywhere_else_is_never_the_jobs() {
     assert!(disk.calls.lock().unwrap().iter().all(|(call, _)| *call != "share"), "no share");
     // Nor when the probe leaves both in the full path.
     let keeps = FakePathProbe::new(PathForm::Linux);
-    let own = "//home/u/job/a";
-    assert_eq!(placed(&keeps, own), one(PathClass::JobFolder, own), "no share");
+    placed(&keeps, "//home/u/job/a");
+    assert!(keeps.calls().iter().all(|(call, _)| *call != "share"), "no share asked about");
 }
 
 #[test]
