@@ -340,7 +340,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
     assert_eq!(config.claude_version, None, "no version without a CLI");
     let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
-    if cfg!(any(windows, target_os = "linux")) {
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
     } else {
         assert!(config.shim_exe.as_os_str().is_empty(), "this OS names no process's image");

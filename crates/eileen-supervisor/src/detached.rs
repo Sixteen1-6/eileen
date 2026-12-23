@@ -86,7 +86,11 @@ pub(crate) fn spawn_reaped(spec: &ChildSpec) -> io::Result<(Detached, JoinHandle
     })?;
     let mut command = base_command(spec);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    #[cfg(not(target_os = "macos"))]
     let child = command.spawn()?;
+    // Alone, as in `crate::spawn`.
+    #[cfg(target_os = "macos")]
+    let child = crate::ipc::macos::alone(|| command.spawn())?;
     let pid = child.id();
     // The thread holds the receiver until it has the child, so this cannot fail.
     let _ignored = hand_over.send(child);
