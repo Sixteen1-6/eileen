@@ -6,7 +6,8 @@
 //!   it, so a session's own folder never reads as Eileen's data.
 //! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
 //!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%`, profile, npm
-//!   prefix and nvm folder, and the process's environment, from which each session's is built.
+//!   prefix and nvm folder, and the process's environment, from which each session's is built,
+//!   with the toolchain folders `toolchain_dirs` finds off Windows for a coding job's `PATH`.
 //!   A part that cannot be found is left empty, which the harness refuses at a session's start,
 //!   and a `harness.unset` warning names it: the rest of Eileen still runs.
 //! - **The stub.** With `--stub-harness` the executable is [`Stub`]'s, no `claude` is looked for,
@@ -30,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
-use eileen_harness::locate::{ClaudeVersion, LocateEnv, locate_claude};
+use eileen_harness::locate::{ClaudeInstall, LocateEnv, locate_claude, toolchain_dirs};
 use eileen_harness::session::HostEnv;
 use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig, SessionEndpoints};
 use eileen_runtime::Component;
@@ -85,13 +86,19 @@ pub fn config(
         tracing::warn!(name: names::HARNESS_UNSET, part = "shim", error = %error);
         PathBuf::new()
     });
-    let (claude_exe, claude_version) = if let Some(stub) = stub {
+    let install = if let Some(stub) = stub {
         vars.push(stub.var());
-        (stub.exe().to_path_buf(), None)
+        None
     } else {
         claude(&vars)
     };
-    let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
+    let mut host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
+    host.toolchain_dirs = toolchain_dirs(&host, install.as_ref());
+    let (claude_exe, claude_version) = match (stub, install) {
+        (Some(stub), _) => (stub.exe().to_path_buf(), None),
+        (None, Some(install)) => (install.exe, install.version),
+        (None, None) => (PathBuf::new(), None),
+    };
     HarnessConfig {
         data_dir,
         shim_exe,
@@ -106,13 +113,13 @@ pub fn config(
     }
 }
 
-/// The located `claude` and its version; an empty path, with a warning, when there is none.
-fn claude(vars: &[(String, String)]) -> (PathBuf, Option<ClaudeVersion>) {
+/// The located `claude`; a warning, when there is none.
+fn claude(vars: &[(String, String)]) -> Option<ClaudeInstall> {
     match locate_claude(&locate_env(vars)) {
-        Ok(install) => (install.exe, install.version),
+        Ok(install) => Some(install),
         Err(error) => {
             tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
-            (PathBuf::new(), None)
+            None
         }
     }
 }

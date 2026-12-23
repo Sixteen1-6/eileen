@@ -141,6 +141,37 @@ pub(super) fn unshared(
     Ok(install)
 }
 
+/// Whether another user could put a file in `folder`, which `dir` leads to, or another folder in
+/// its place. Unlike the folders above it, it may not be a sticky one others write to: they can
+/// take no name away there, and can add one.
+#[cfg(unix)]
+pub(super) fn others_can_add(dir: &Path, folder: &Path, home: Option<&Path>) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let closed = fs::symlink_metadata(folder).is_ok_and(|meta| {
+        only_the_users(meta.uid(), meta.gid(), meta.mode() & !STICKY, owner(home))
+    });
+    !closed || others_can_change(dir, home)
+}
+
+/// As [`others_can_change`] on such a host: every folder counts as others' to write.
+#[cfg(not(unix))]
+pub(super) const fn others_can_add(_dir: &Path, _folder: &Path, _home: Option<&Path>) -> bool {
+    true
+}
+
+/// The user, as the owner of their home folder.
+#[cfg(unix)]
+fn owner(home: Option<&Path>) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    home.and_then(|home| fs::metadata(home).ok()).map(|meta| meta.uid())
+}
+
+/// The mode bit of a folder whose names only their owners may take away.
+#[cfg(unix)]
+const STICKY: u32 = 0o1000;
+
 /// Whether another user could write to the file `found` leads to, or put another in its place: a
 /// link on the way, in any of its folders, counts with the folders above it, as the file and the
 /// folders above that do. One whose owner and mode cannot be read counts as theirs. Follows the
@@ -151,7 +182,7 @@ fn others_can_change(found: &Path, home: Option<&Path>) -> bool {
 
     use super::{MAX_LINKS, first_link, lexical};
 
-    let user = home.and_then(|home| fs::metadata(home).ok()).map(|meta| meta.uid());
+    let user = owner(home);
     let ours = |path: &Path| {
         fs::symlink_metadata(path)
             .is_ok_and(|meta| only_the_users(meta.uid(), meta.gid(), meta.mode(), user))
@@ -187,7 +218,6 @@ const fn only_the_users(owner: u32, group: u32, mode: u32, user: Option<u32>) ->
     const FOLDER: u32 = 0o040_000;
     const LINK: u32 = 0o120_000;
     const FORMAT: u32 = 0o170_000;
-    const STICKY: u32 = 0o1000;
     const GROUP_WRITES: u32 = 0o020;
     const OTHERS_WRITE: u32 = 0o002;
     let ours = owner == 0

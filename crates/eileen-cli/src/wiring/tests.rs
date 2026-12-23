@@ -1,6 +1,6 @@
 //! The Linux zone reader's answer as the core's `LocalTime`, the reader called on the root's
-//! `etc/localtime`, the platform's path probe in the servers' parts, and the `claude` a run finds
-//! off its `PATH`.
+//! `etc/localtime`, the platform's path probe in the servers' parts, and the `claude` and the
+//! toolchain folders a run finds off its `PATH`.
 
 #![cfg(target_os = "linux")]
 
@@ -164,4 +164,35 @@ fn a_run_finds_an_npm_claude_off_its_path() {
 
         assert_eq!(config.claude_exe, prefix.join(PACKAGE), "{variable:?}");
     }
+}
+
+/// A run started at sign-in, whose `PATH` lacks them, has cargo's folder, `~/.local/bin` and the
+/// folder of the npm `claude` it found for its coding jobs.
+#[test]
+fn a_run_has_the_toolchain_folders_its_path_lacks() {
+    const PACKAGE: &str = "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+    let scratch = Root::new("toolchains");
+    let home = fs::canonicalize(&scratch.0).unwrap();
+    let node = home.join(".nvm/versions/node/v26.15.0");
+    let dirs = [home.join(".cargo/bin"), home.join(".local/bin"), node.join("bin")];
+    let exe = node.join(PACKAGE);
+    for folder in dirs.iter().map(PathBuf::as_path).chain(exe.parent()) {
+        fs::create_dir_all(folder).unwrap();
+        for path in folder.ancestors().take_while(|path| path.starts_with(&home)) {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    fs::write(&exe, "binary").unwrap();
+    symlink(Path::new("..").join(PACKAGE), node.join("bin/claude")).unwrap();
+
+    let config = harness::config(
+        home.join("data"),
+        [("HOME".into(), home.clone().into()), ("PATH".into(), "/nowhere".into())],
+        &RoutingConfig::default(),
+        &Jobs::new(),
+        &Doing::default(),
+        None,
+    );
+
+    assert_eq!(config.host.toolchain_dirs, dirs.map(|dir| dir.to_str().unwrap().to_owned()));
 }

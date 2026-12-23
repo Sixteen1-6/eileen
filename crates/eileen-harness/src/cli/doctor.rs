@@ -25,7 +25,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::locate::{
     ClaudeInstall, ClaudeVersion, InstallKind, LocateEnv, LocateError, MIN_CLI, TESTED_CLI,
-    locate_claude,
+    locate_claude, toolchain_dirs,
 };
 use crate::session::{HostEnv, SessionEnv, under_claude_folder, worker_env};
 
@@ -69,8 +69,9 @@ pub struct DoctorInputs {
 
 impl DoctorInputs {
     /// Reads the process's environment and finds the Visual Studio Installer folder. The
-    /// registry's `PATH` and the toolchain folders are left unread, so the `PATH` searched is
-    /// this shell's and the report says so; reading them for a worker is the runtime's (WP2).
+    /// registry's `PATH` and Windows' toolchain folders are left unread, so the `PATH` searched
+    /// is this shell's and the report says so; reading them for a worker is the runtime's (WP2).
+    /// Elsewhere [`doctor`] finds the toolchain folders itself, once it has the CLI.
     /// No running Eileen is asked yet: the status endpoint that reports the running sessions'
     /// versions is WP2's too.
     #[must_use]
@@ -95,12 +96,18 @@ impl DoctorInputs {
 }
 
 /// Where the `PATH` the doctor searched came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathSource {
     /// The registry's system and user `PATH`, as a worker gets it.
     Registry,
     /// The shell `eileen doctor claude` runs in, because the registry's was not read.
     Shell,
+    /// That shell, on a host with no registry, where a worker's is the one Eileen was started
+    /// with.
+    NoRegistry {
+        /// The toolchain folders a coding job's `PATH` ends with, when it lacks them.
+        toolchain_dirs: Vec<String>,
+    },
 }
 
 /// One process the doctor starts, and how long it may take.
@@ -283,8 +290,15 @@ pub enum MsvcCheck {
     NoVswhere,
     /// vswhere failed.
     Failed(String),
-    /// Not a Windows host.
-    NotWindows,
+}
+
+/// What `cargo` links a program with on the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Linker {
+    /// The MSVC toolchain, on Windows.
+    Msvc(MsvcCheck),
+    /// `cc` elsewhere, if a worker would find it.
+    Cc(Option<PathBuf>),
 }
 
 /// The toolchains a worker would find on its `PATH`.
@@ -294,8 +308,8 @@ pub struct Toolchains {
     pub cargo: Option<PathBuf>,
     /// `node`, if a worker would find it.
     pub node: Option<PathBuf>,
-    /// The MSVC toolchain.
-    pub msvc: MsvcCheck,
+    /// What `cargo` links with.
+    pub linker: Linker,
 }
 
 /// What `eileen doctor claude` found.
@@ -331,9 +345,11 @@ pub fn doctor(
     inputs: &DoctorInputs,
     runner: &mut dyn ProbeRunner,
 ) -> Result<DoctorReport, LocateError> {
-    let worker = worker_env(JobKind::Coding, &inputs.host);
-    let locate = locate_env(&worker, inputs.windows);
-    let install = locate_claude(&locate)?;
+    let mut host = inputs.host.clone();
+    let install = locate_claude(&locate_env(&worker_env(JobKind::Coding, &host), inputs.windows))?;
+    // As a run does, after the CLI is found, since the folder npm linked it into is one of them.
+    host.toolchain_dirs.extend(toolchain_dirs(&host, Some(&install)));
+    let worker = worker_env(JobKind::Coding, &host);
     let env: Vec<(String, String)> =
         worker.vars().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
     let auth = auth_status(&install.exe, &env, runner);
@@ -342,22 +358,29 @@ pub fn doctor(
         None if signed_in => ask_version(&install.exe, &env, runner),
         known => known,
     };
-    let toolchains = signed_in.then(|| find_toolchains(inputs, &locate.path_dirs, &env, runner));
+    let toolchains = signed_in.then(|| find_toolchains(inputs, &path_dirs(&worker), &env, runner));
     let version = VersionCheck::of(version);
     let running = running_check(inputs.running.as_deref(), version.version());
-    let path =
-        if inputs.host.registry_path.is_some() { PathSource::Registry } else { PathSource::Shell };
+    let path = if host.registry_path.is_some() {
+        PathSource::Registry
+    } else if inputs.windows {
+        PathSource::Shell
+    } else {
+        PathSource::NoRegistry { toolchain_dirs: host.toolchain_dirs }
+    };
     Ok(DoctorReport { path, install, version, auth, running, toolchains })
+}
+
+/// The folders of a worker's `PATH`, in order.
+fn path_dirs(worker: &SessionEnv) -> Vec<PathBuf> {
+    worker.get("PATH").map(|path| std::env::split_paths(path).collect()).unwrap_or_default()
 }
 
 /// Where to look for the CLI, from a worker's environment: its `PATH`, `%APPDATA%`, home, npm's
 /// prefix and nvm's folder.
 fn locate_env(worker: &SessionEnv, windows: bool) -> LocateEnv {
     LocateEnv {
-        path_dirs: worker
-            .get("PATH")
-            .map(|path| std::env::split_paths(path).collect())
-            .unwrap_or_default(),
+        path_dirs: path_dirs(worker),
         appdata: worker.get("APPDATA").map(PathBuf::from),
         home: worker.get(if windows { "USERPROFILE" } else { "HOME" }).map(PathBuf::from),
         npm_prefix: worker
@@ -409,15 +432,15 @@ fn find_toolchains(
     runner: &mut dyn ProbeRunner,
 ) -> Toolchains {
     let windows = inputs.windows;
-    let msvc = match &inputs.vswhere {
-        _ if !windows => MsvcCheck::NotWindows,
-        Some(vswhere) if vswhere.is_file() => ask_vswhere(vswhere, env, runner),
-        Some(_) | None => MsvcCheck::NoVswhere,
+    let linker = match &inputs.vswhere {
+        _ if !windows => Linker::Cc(on_path(dirs, "cc", windows)),
+        Some(vswhere) if vswhere.is_file() => Linker::Msvc(ask_vswhere(vswhere, env, runner)),
+        Some(_) | None => Linker::Msvc(MsvcCheck::NoVswhere),
     };
     Toolchains {
         cargo: on_path(dirs, "cargo", windows),
         node: on_path(dirs, "node", windows),
-        msvc,
+        linker,
     }
 }
 
@@ -458,13 +481,28 @@ fn ask_vswhere(
     }
 }
 
-/// The first `name` a worker would run from `dirs`: `name.exe` or `name.cmd` on Windows.
+/// The first `name` a worker would run from `dirs`: `name.exe` or `name.cmd` on Windows, and a
+/// file with an execute bit elsewhere, where a shell passes over one with none.
 fn on_path(dirs: &[PathBuf], name: &str, windows: bool) -> Option<PathBuf> {
     let suffixes: &[&str] = if windows { &[".exe", ".cmd"] } else { &[""] };
     dirs.iter()
         .filter(|dir| !under_claude_folder(dir))
         .flat_map(|dir| suffixes.iter().map(move |suffix| dir.join(format!("{name}{suffix}"))))
-        .find(|path| path.is_file())
+        .find(|path| path.is_file() && (windows || executable(path)))
+}
+
+/// Whether `path` has an execute bit.
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+/// A host without execute bits: every file counts.
+#[cfg(not(unix))]
+const fn executable(_path: &Path) -> bool {
+    true
 }
 
 fn running_check(
@@ -489,7 +527,7 @@ fn running_check(
 impl fmt::Display for DoctorReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Claude CLI")?;
-        match self.path {
+        match &self.path {
             PathSource::Registry => {
                 writeln!(f, "  PATH:        the registry's system and user PATH, as a worker's")?;
             }
@@ -498,6 +536,20 @@ impl fmt::Display for DoctorReport {
                 "  PATH:        this shell's; a worker's comes from the registry, so a toolchain \
                  installed since this shell started may show as missing here"
             )?,
+            PathSource::NoRegistry { toolchain_dirs } => {
+                writeln!(
+                    f,
+                    "  PATH:        this shell's; a worker's is the one Eileen was started with, so \
+                     what only this shell's start-up files add may be missing there"
+                )?;
+                if !toolchain_dirs.is_empty() {
+                    writeln!(
+                        f,
+                        "  added last:  {}, where a coding job's PATH lacks them",
+                        toolchain_dirs.join(", ")
+                    )?;
+                }
+            }
         }
         match &self.install.kind {
             InstallKind::NpmShim { shim } => writeln!(f, "  npm shim:    {}", shim.display())?,
@@ -591,7 +643,18 @@ impl fmt::Display for Toolchains {
                 None => writeln!(f, "  {label} not on the worker's PATH")?,
             }
         }
-        match &self.msvc {
+        let msvc = match &self.linker {
+            Linker::Msvc(msvc) => msvc,
+            Linker::Cc(Some(path)) => return writeln!(f, "  cc:          {}", path.display()),
+            Linker::Cc(None) => {
+                return writeln!(
+                    f,
+                    "  cc:          not on the worker's PATH, and cargo links with it (on Ubuntu, \
+                     the build-essential package has it)"
+                );
+            }
+        };
+        match msvc {
             MsvcCheck::Installed(path) => {
                 writeln!(f, "  MSVC:        {} (from vswhere)", path.display())
             }
@@ -603,7 +666,6 @@ impl fmt::Display for Toolchains {
             }
             MsvcCheck::NoVswhere => writeln!(f, "  MSVC:        vswhere is not installed"),
             MsvcCheck::Failed(reason) => writeln!(f, "  MSVC:        vswhere failed: {reason}"),
-            MsvcCheck::NotWindows => Ok(()),
         }
     }
 }
