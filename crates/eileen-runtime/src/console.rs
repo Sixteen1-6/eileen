@@ -200,7 +200,7 @@ impl<W: Write> Console<W> {
             }
             BusEvent::JobAccepted { job, name, kind, route, .. } => {
                 let name = self.remember(*job, name);
-                ("job", format!("{name} accepted: {} on {}", kind_words(*kind), route_name(*route)))
+                ("job", format!("{name} accepted: {} on {}", kind_words(*kind), route_name(route)))
             }
             BusEvent::JobQueued { job, reason } => {
                 ("job", format!("{} queued: waiting for {}", self.name(*job), awaited(*reason)))
@@ -402,14 +402,9 @@ const fn kind_words(kind: JobKind) -> &'static str {
     }
 }
 
-const fn route_name(route: Route) -> &'static str {
-    match route {
-        Route::Claude => "Claude",
-        Route::Codex => "Codex",
-        Route::Grok => "Grok",
-        Route::DeepSeek => "DeepSeek",
-        Route::Local => "a local model",
-    }
+/// The route's name inside a sentence.
+fn route_name(route: &Route) -> &str {
+    if *route == Route::LOCAL { "a local model" } else { route.display_name() }
 }
 
 const fn awaited(reason: QueueReason) -> &'static str {

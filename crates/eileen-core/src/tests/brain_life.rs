@@ -18,7 +18,7 @@ fn ready(instance: u32) -> Input {
     Input::Brain(BrainEvent::Ready {
         which: BrainSlot::Primary,
         instance,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-haiku-5-5".to_owned(),
     })
 }

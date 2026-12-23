@@ -241,7 +241,7 @@ pub struct RoutingConfig {
 
 impl Default for RoutingConfig {
     fn default() -> Self {
-        let model = |name: &str| BackendChoice { backend: Route::Claude, model: name.to_owned() };
+        let model = |name: &str| BackendChoice { backend: Route::CLAUDE, model: name.to_owned() };
         Self {
             models: [("fast", "haiku"), ("mid", "sonnet"), ("strong", "opus")]
                 .into_iter()

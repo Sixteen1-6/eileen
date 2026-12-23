@@ -44,7 +44,7 @@ pub(super) fn report() -> Job {
             chrome: false,
         },
         status: JobStatus::Queued,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "mid".to_owned(),
         session: Some(worker(1)),
         created: WallTime(0),
