@@ -2,7 +2,9 @@
 
 The living plan for work package 10, Linux support with Ubuntu first, which
 [LINUX.md](../LINUX.md) section 8 proposed and pull request #31 added to
-[BUILD.md](../BUILD.md) as section 6.12. The agent doing the work keeps this file current.
+[BUILD.md](../BUILD.md) as section 6.12. The agent doing the work keeps this file current. Each
+pull request records itself in a file of its own in [WP10-linux/](WP10-linux/), as Progress says,
+and this file and those together are WP10's record.
 
 ## Goal
 
@@ -54,18 +56,36 @@ parser of untrusted input. WP10's acceptance is BUILD.md section 6.12 (from #31)
 
 ## Progress
 
-Each pull request records itself here (AGENTS.md, "Making a change", rule 9). The table holds
-what merged through 2026-10-27, in merge order, with each squash commit, and is closed: nothing
-is added to it. Since then a pull request adds one line of its own to the list under the table,
-at its end, and edits no other pull request's line. The line gives the branch, the number once
-the pull request has one, its type, and what it brings, written as what `main` holds once it
-merges, so the line stays true when it merges and no later edit is needed; the merge date is
-GitHub's merge time in UTC, as are the merge dates elsewhere in this file, and the commit is
-git's (`git log --first-parent origin/main`). When two pull requests add their lines at once,
-the second to merge keeps both in the conflict. A pull request that narrows or closes a bullet
-under "Still open", or adds to Surprises, Findings for other packages or Decisions to record,
-edits only those lines. A record pull request, such as `wp10/record-wave-6`, brings the
-rest of this file up to date with `main`: the open pull requests, the plans, the measurements.
+Each pull request records itself (AGENTS.md, "Making a change", rule 9) in a file of its own,
+`docs/wp/WP10-linux/<topic>.md`, named after its branch, `wp10/<topic>`, so no two of them conflict
+there; [record-per-pr.md](WP10-linux/record-per-pr.md) is the first. Its headings are named as in
+this file, and it has only those it needs:
+
+- Progress, always: the branch, the type, what it brings and the acceptance item it advances,
+  written as what `main` holds once it merges, so no later edit is needed;
+- Findings for other packages, Surprises, Decisions to record, and Measured, and not yet
+  verified: what it adds to each. A new finding has a short title and no number, and is cited by
+  its file and that title. A later pull request that settles any of these, or makes it false, says
+  so where it stands, in that file, and keeps its title.
+
+No list names these files, since every pull request would edit it. The squash commit that adds a
+file gives the number and the date, in UTC:
+
+```sh
+TZ=UTC git log --first-parent --date=iso-local --diff-filter=A --name-only origin/main -- docs/wp/WP10-linux/
+```
+
+This file's own lists under those headings are closed: nothing is added, moved or renumbered,
+since code cites the findings by number. Only a pull request opened before `wp10/record-per-pr`
+merged may still bring what its branch added to them, or move that to a file of its own. What
+states the present is still edited here, each pull request only the lines its change concerns:
+Acceptance records, the Still open and Not yet verified lists, and an older finding or decision
+that the change settles or makes false. A record pull request, such as `wp10/record-wave-6`,
+brings the rest of what states the present, such as the plans, up to date with `main`.
+
+The table holds what merged through 2026-10-27, in merge order, with each squash commit, and the
+list under it what came after, until `wp10/record-per-pr` closed it. The merge dates in this file
+are GitHub's merge time in UTC, and the commits are git's (`git log --first-parent origin/main`).
 
 | Order | Pull request | Branch | State |
 |---|---|---|---|
