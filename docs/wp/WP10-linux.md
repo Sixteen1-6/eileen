@@ -2202,8 +2202,8 @@ leads, and what would close each, the last three since the owner's merges in the
 - The run-wide lists. Since #657 the run reads #648's toolchain, credential and browser folders
   once at start on Windows, through `WinPathProbe`
   (`crates/eileen-cli/src/wiring/harness.rs:155-171`), and gave Linux none until
-  `wp10/path-places-linux`, whose Linux layout both read through the probe the servers have
-  (point 42).
+  `wp10/path-places-linux`, which adds Linux's layout and reads either OS's through the probe the
+  servers have (point 42).
 - The zone reader in the run. Since #634 the core speaks the PC's local time on Windows, and
   since #756 on macOS (`crates/eileen-cli/src/wiring.rs:144-170`), and UTC on Linux (`:172-176`),
   though #202's reader is built: #457 (open), which makes the call.
