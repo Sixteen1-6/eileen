@@ -19,7 +19,8 @@
 //! Read on 2026-12-23: Tailscale `control/controlbase/conn.go` (71dd0c8) and rust-libp2p
 //! `transports/noise/src/io` (d1d9a59). Taken: the protocol under the stream is kept free of IO
 //! (libp2p). Better here: silence ends a connection at this layer, so no caller can forget it, and
-//! a goodbye is told apart from a cut, so that only a cut is dialled again.
+//! a goodbye is told apart from a cut, so that only a cut is dialled again soon
+//! ([`crate::redial`]).
 
 mod pipe;
 #[cfg(test)]

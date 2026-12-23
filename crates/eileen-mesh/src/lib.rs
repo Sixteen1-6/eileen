@@ -86,6 +86,7 @@ pub mod fuzz_entry;
 pub mod link;
 pub mod node;
 pub mod ops;
+pub mod redial;
 pub mod roster;
 pub mod session;
 pub mod wire;
