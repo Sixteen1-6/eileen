@@ -1982,6 +1982,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   no device, the placeholder refused (Measured). It advances BUILD.md 6.12 acceptance 3 by what
   `eileen-audio`'s Linux host is to open, which nothing opens yet. That host, in `eileen-audio`,
   comes next, as an amendment, and `SUBSCRIBE` in the client, for the loopback.
+- `wp10/audio-linux-host`, #802 (amendment to WP4's `eileen-audio` and BUILD.md section 3.1): the
+  crate opens the default microphone, loopback and speakers on Linux, through those streams and not
+  cpal; section 3.1's row says Windows and Linux devices.
+  `device/pulse.rs` implements the crate's private `Host` beside `device/wasapi.rs`, so its device
+  thread, its backoff and its conversion to 16 kHz serve both. No server and no default device are
+  `AudioError::NoDevice`, any other refusal keeps its cause, and each `Lost` is the device thread's
+  reason of the same name. The host fills a playback stream's prebuffer with silence of its own,
+  since the server asks for it before the sink runs (Surprises). With no output device there are no
+  speakers, since `eileen-audio-linux` refuses the server's placeholder sink, and the device thread
+  opens them once a device is back (Surprises). Seven tests in
+  `eileen-audio::device::pulse::tests`, two of them on a stand-in server, each host's open and start
+  and the speakers' opens on the placeholder and then on a device, and the three devices by hand
+  against WSLg's PulseAudio 17.0 on null sinks of the measurement's own (Measured). It advances
+  BUILD.md 6.12 acceptance 3 by the devices `eileen run` is to be given, which it gives on no OS
+  yet, and the streams' threads are not registered for real time, which needs the bridge there. The
+  choice is WP10's (Eileen's own client of the audio server, rather than cpal over ALSA or cpal's
+  `pulseaudio` or `pipewire` feature), merged under the owner's word of 2026-12-20 that an amendment
+  may merge once its checks pass; not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2474,8 +2492,9 @@ component's playback, neutral code whose tests run on both, and since #634, #641
 OS's pipes and starts the harness over their registry (its tests run in `logic-linux`, the list
 above), and since the owner's #701 the speech process; device audio, which neither OS's run has
 (`cpal`, `ort` and `sherpa-onnx` are declared under Windows target tables alone; since the
-owner's #724 Windows' microphone, speakers and loopback are built on `cpal`, and no run is given
-them yet, and since #705 `ort` runs speech engines on Windows); and the eight traits neither
+owner's #724 Windows' microphone, speakers and loopback are built on `cpal`, and since
+`wp10/audio-linux-host` Linux's are on Eileen's own client of the audio server, and no run is given
+either yet, and since #705 `ort` runs speech engines on Windows); and the eight traits neither
 serves, in the table's last row. The shell in the run is no longer level: `eileen-cli` gives
 Windows the shell crate's idle component, which drops toasts, and Linux `eileen-shell-linux`'s
 component (#457), whose mutes #629 added, so only Linux's run has a live tray and hotkey.
@@ -3078,8 +3097,11 @@ Not started yet:
   (`wp10/audioserver-defaults`) and the default endpoints from them
   (`wp10/audio-endpoints-defaults`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
-- wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
-  WP5's and WP4's composition;
+- wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
+  `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
+  `wp10/audio-linux-host`, into `eileen run`, which gives no OS its devices yet, with the
+  registration of their threads for real time through `eileen-audio-linux`, which waits for WP4's
+  composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
   slice S1 on Linux) and L3.
 
@@ -3340,10 +3362,12 @@ below).
     `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client` (its row
     is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server client under
     Decisions to record),
-    `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which
-    joins #515's point 22), whose microphone, loopback and speakers `eileen-audio-linux` opens
-    since `wp10/audio-linux-streams`, on the client's record stream (`wp10/audioserver-record`)
-    and its playback stream (`wp10/audioserver-playback`), and which no host opens yet,
+    `eileen-audio`'s capture and playback streams on Linux in `eileen run`, which gives no OS its
+    devices yet (the sentence before point 28, which joins #515's point 22): `eileen-audio` has
+    the microphone, loopback and speakers there since `wp10/audio-linux-host`, through
+    `eileen-audio-linux`'s streams (`wp10/audio-linux-streams`), on the client's record stream
+    (`wp10/audioserver-record`) and its playback stream (`wp10/audioserver-playback`), and none of
+    it has opened a real microphone yet,
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's and the zone
@@ -3399,6 +3423,8 @@ below).
     `eileen-audio-linux::it::streams`, fifteen tests, and
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
+    `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
+    `eileen-audio::device::pulse::tests`, seven tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -4085,12 +4111,12 @@ paths is under #443, above, and the build guard under Still open.
     `eileen-audio-linux`'s `LinuxAudioEndpoints` serves through RealtimeKit (#90, the
     RealtimeKit record below) and `eileen-audio-win` answers `Unavailable` until it is built.
     Asked of WP4: register the audio threads through `AudioEndpoints::register_audio_thread` on
-    every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, not
-    yet in its `Cargo.toml`; or, for a stream whose callbacks run on a thread of the audio-server
-    client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from the thread that
-    opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME` first stays
-    WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread runs
-    without its priority.
+    every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, in its
+    `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
+    the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
+    the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
+    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread
+    runs without its priority.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
@@ -4163,11 +4189,13 @@ From proposing the audio-server client (`wp10/audio-server-proposal`, Decisions 
 `main` at 96a140f: one more point, and a sentence for point 22. Points 20 to 27, above, are
 #514's and #515's (`wp10/shell-physical-activity`, `wp10/neutral-crate-findings`). Point 22
 asks WP4 to register audio threads through `AudioEndpoints` on every OS, which section 3.1 gives
-`eileen-audio` through a Linux target table, not yet in its `Cargo.toml`; this sentence joins it
-there: `eileen-audio`'s crate doc (`src/lib.rs`, its Owns and Boundaries) forbids it any `-linux`
-crate and puts cpal under the Windows target table alone, against section 3.1's `audio-linux
-(Linux target)`, so what holds back Linux streams is section 4.1's rule that allows cpal under
-Windows target tables only, or else a stream path through the audio-server client.
+`eileen-audio` through a Linux target table, not in its `Cargo.toml` then; this sentence joins it
+there: `eileen-audio`'s crate doc (`src/lib.rs`, its Owns and Boundaries) forbade it any `-linux`
+crate and put cpal under the Windows target table alone, against section 3.1's `audio-linux
+(Linux target)`, so what held back Linux streams was section 4.1's rule that allows cpal under
+Windows target tables only, or else a stream path through the audio-server client. #802
+(`wp10/audio-linux-host`, merged) took the second, a choice of WP10's that is open to the owner's
+word (Progress), and brought that crate doc and `Cargo.toml` in line.
 
 28. **No model runtime in the speech process on Linux** (WP4, WP0). `eileen-speech` takes `ort`
     and `sherpa-onnx` under its Windows target table alone (`crates/eileen-speech/Cargo.toml`),
@@ -5131,6 +5159,20 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   refused; with no stream left for the server to move back, a device that returns is found by the
   host's next try. The name alone tells: a null sink of the user's own by another name counts as
   speakers, and so does a filter over the placeholder. Seen on both servers (Measured).
+- A playback stream's first fill says nothing of its sink (`wp10/audio-linux-host`). The server asks
+  for the prebuffer before the sink runs, and for more only as it plays. `eileen-audio`'s device
+  thread counts buffers, and gives a device 5 s for its first and 1 s between any two after it, so
+  a sink that took 2 s to start (a null sink just loaded) was counted from the prebuffer, taken for
+  a quiet one at 1 s and opened a second time. So the host fills the prebuffer itself, with silence.
+- The placeholder sink (above) is no device to `eileen-audio` (`wp10/audio-linux-host`). Its device
+  thread counts buffers, which the placeholder takes as a device does, so on it the core would hear
+  `DeviceChanged` where Windows gives `Stalled`, and a reply would count as played. The refused open
+  is `AudioError::NoDevice`, and the device thread asks again after 0.25 s, then after longer waits
+  of at most 4 s, until a device is back
+  (`eileen-audio::device::pulse::tests::the_speakers_open_once_a_real_sink_replaces_the_servers_placeholder`).
+  `pipewire-pulse`'s own configuration (`pipewire-pulse.conf`) loads the placeholder's module,
+  `module-always-sink`, in 1.0.5 on Ubuntu 24.04 and in 1.6.2 on 26.04: the first is seen on a
+  server (Measured), the second read alone (Not yet verified).
 
 ## Decisions to record
 
@@ -5736,7 +5778,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   that is not a monitor, which #94 answers `Unavailable` with a doc that names
   `eileen-audio-linux` as its reader. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
   need capture, playback and monitor streams on Linux (`crates/eileen-audio/src/stream.rs`),
-  whose production streams are cpal's, under its Windows target table alone.
+  whose production streams were to be cpal's then, under its Windows target table alone.
 - Options, each held to section 2.1's rule 2 (every call to another process has a deadline) and
   to the bridge's rules (zbus keeps the runtime's two blocking threads, and what is not D-Bus
   stays off the bridge's thread, section 3.1's note on the `-linux` crates):
@@ -5790,11 +5832,17 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
      read. It logs through `log`, not `tracing`. Ducking: as option 1, if it leaves a stream's
      properties to its caller [inferred]. Section 4.1 does not pin it.
 
-  With any of them, cpal through ALSA, which PipeWire serves (`pipewire-alsa`), stays WP4's
-  option for capture and playback: cpal 0.18.2 takes `alsa` 0.11 on Linux whatever its features
-  (LINUX.md section 11), and section 4.1 allows cpal under Windows target tables only. The
-  monitor is the audio server's to give, not ALSA's [inferred], so echo cancellation's reference
-  comes through the chosen client either way.
+  With any of them, cpal through ALSA, which PipeWire serves (`pipewire-alsa`), stayed WP4's
+  option for capture and playback, which `wp10/audio-linux-host` does not take: cpal 0.18.2 takes
+  `alsa` 0.11 on Linux whatever its features (LINUX.md section 11), and section 4.1 allows cpal
+  under Windows target tables only. The monitor is the audio server's to give, not ALSA's
+  [inferred], so echo cancellation's reference comes through the chosen client either way. Read in
+  cpal 0.18.2's source on 2026-12-22 for `wp10/audio-linux-host`: its ALSA host opens the device
+  `default`, has no loopback and reports no new default; its `pulseaudio` host opens the default
+  device by its index and has nothing that says the server moved a stream, its `play` waits with no
+  deadline, and its audio callback takes a mutex; its `pipewire` host records a sink's monitor and
+  reports a new default for each stream, the loopback's too, but over libpipewire, and with ALSA
+  linked all the same.
 - Where it lives: section 3.1 gives `eileen-audio-linux` and `eileen-desktop-linux` the same
   dependencies, `platform, contracts, stdx, trace, dbus-linux`, so neither may take the other,
   and `eileen-dbus-linux` holds the D-Bus helpers (its row, and the note after the table). Three
@@ -5846,15 +5894,17 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
   the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults
   (`wp10/audio-endpoints-defaults`), list and watch; then
-  `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
-  choice between cpal and the client, which records since `wp10/audioserver-record`: each stream on
-  a connection and a thread of its own, created corked and started apart, its frames handed to a
-  callback, and deleted on its drop, which waits at most 50 ms for the server's answer
-  (`RecordStream`), and plays the same way since `wp10/audioserver-playback`, each request filled
-  from a callback in whole sample frames (`PlaybackStream`). The codec is Eileen's to keep current
-  with the protocol, as the D-Bus clients are with their specifications. The volume reads as a
-  percent of the server's normal volume, capped at 100. The client sends a cookie of zeros and
-  reads none
+  `SystemVolume` and the microphone check in `eileen-desktop-linux`. `eileen-audio`'s
+  streams are the client's and not cpal's since `wp10/audio-linux-host` (#802), as WP10's choice,
+  merged under the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not
+  an owner decision, and open to the owner's word. The client records since
+  `wp10/audioserver-record`: each stream on a connection and a thread of its own, created
+  corked and started apart, its frames handed to a callback, and deleted on its drop, which waits at
+  most 50 ms for the server's answer (`RecordStream`), and plays the same way since
+  `wp10/audioserver-playback`, each request filled from a callback in whole sample frames
+  (`PlaybackStream`). The codec is Eileen's to keep current with the protocol, as the D-Bus clients
+  are with their specifications. The volume reads as a percent of the server's normal volume, capped
+  at 100. The client sends a cookie of zeros and reads none
   (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
   `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused 21 of
   900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
@@ -7097,6 +7147,24 @@ Measured so far, each where it is recorded:
   `pipewire-pulse`, lookup and all, and filled 203 and 563 buffers in three seconds, the loopback
   recorded, and the microphone was `NotFound` still. With that sink unloaded, the open speakers
   heard `Changed`, `auto_null` was back, and the next open was `NotFound`.
+- For `wp10/audio-linux-host`, on this WSL2 machine (WSLg 1.0.73.2) on 2026-12-22, with
+  `eileen-audio`'s own `microphone()`, `loopback()` and `speakers()` in a scratch test that was not
+  kept, three times, the last with the host as it is. All three ran through a socket of the test's
+  own, which gave the first of two null sinks it had loaded as the default sink and that sink's
+  monitor as the default source, sent the speakers there and refused any other record stream; so
+  no microphone was opened, nothing was heard, and the server's defaults (`RDPSink` and
+  `RDPSource`) read the same before, with the sinks and after. The loopback opened in 5.3 and
+  5.7 ms, and its first buffer came 2.0 s after its start, since the sink was just loaded; the
+  speakers opened in 2.1 ms, before their open looked the default sink up (one connection and one
+  request more). A 1 kHz tone at 0.25 left and 0.125 right came back at 0.1875 in 16 kHz mono,
+  5.8 and 6.3 ms after the first fill, and 15.3 ms after it behind the silent prebuffer. The
+  microphone, whose default source was a monitor, gave no buffer and counted as stalled with no
+  device. When the speakers' stream was moved to the second null sink, as a new
+  default moves it, the device thread heard `Changed` and had opened the new default within 25 ms;
+  that sink started after 2.0 s, and before the host filled the prebuffer itself the stream was
+  opened again at 1.0 s as `Quiet`. The open loopback stayed on the first sink, heard silence and
+  counted as well, and heard the tone again once stopped and started. Each stop returned in under a
+  millisecond, and no buffer or fill came after the loopback's or the speakers'.
 
 Not yet verified:
 
@@ -7144,6 +7212,11 @@ Not yet verified:
   microphone is unplugged while it records gives as its default source, the speakers' monitor by
   the sources of both servers (Surprises), as a server that has had none gives (Measured), which the
   microphone's open is to answer with `NotFound`.
+- The speakers with no output device on Ubuntu 26.04 (`wp10/audio-linux-host`): that
+  `pipewire-pulse` 1.6.2 names its placeholder `auto_null` too, which its configuration does not
+  say: that loads the same module as 1.0.5's (Surprises), and the name was read only in PipeWire
+  1.6.2's `module-fallback-sink`; and that `eileen-audio`'s own device thread opens them on a real
+  server once a device is back, which the stand-in server alone shows.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;

@@ -1,12 +1,13 @@
 //! Real devices as a source and a sink: the default microphone, the default speakers and their
-//! loopback (BUILD.md sections 2.8 and 6.6), through cpal under the Windows target table.
+//! loopback (BUILD.md sections 2.8 and 6.6), through cpal on Windows and Eileen's own client of the
+//! audio server on Linux.
 //!
 //! A [`Device`] is a source or sink whose format never changes, over a device that may. The source
 //! gives 16 kHz mono whatever the endpoint runs at (48, 44.1 or 16 kHz; any other rate is refused,
 //! logged and tried again, since the default device may change), and the sink takes 48 kHz stereo,
-//! which Windows' own converter fits to the endpoint. So a lost or changed device needs no restart
-//! of the component: its device thread ([`keeper`]) opens the new default and the same callback
-//! carries on, with a reply's queued audio still in it.
+//! which Windows or the audio server fits to the endpoint. So a lost or changed device needs no
+//! restart of the component: its device thread ([`keeper`]) opens the new default and the same
+//! callback carries on, with a reply's queued audio still in it.
 //!
 //! Why 48 kHz even on a 44.1 kHz endpoint, where section 6.6 leaves the choice between Windows'
 //! converter and Eileen's 147:80 to this part: playback converts a reply as it queues it, up to
@@ -16,8 +17,9 @@
 //! - [`feed`]: what the audio threads touch. No allocation, free, lock, wait or log.
 //! - [`keeper`]: the device thread, one for each source or sink, which alone calls the device's
 //!   library: open, watch, open again with a bounded backoff, close.
-//! - `wasapi`, on Windows only: the three hosts over cpal. Everything else is tested on every OS
-//!   over a host the tests play (`tests`).
+//! - `wasapi`, on Windows only: the three hosts over cpal; `pulse`, on Linux only: the three over
+//!   `eileen-audio-linux`. Everything else is tested on every OS over a host the tests play
+//!   (`tests`).
 //!
 //! # What the component sees
 //!
@@ -71,6 +73,8 @@
 
 mod feed;
 mod keeper;
+#[cfg(target_os = "linux")]
+mod pulse;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -90,6 +94,8 @@ use crate::stream::{
 };
 use feed::{Run, now};
 use keeper::{Host, Keeper, Order, Orders, Watch};
+#[cfg(target_os = "linux")]
+pub use pulse::{loopback, microphone, speakers};
 #[cfg(windows)]
 pub use wasapi::{loopback, microphone, speakers};
 
