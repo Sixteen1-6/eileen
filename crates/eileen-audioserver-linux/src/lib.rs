@@ -65,7 +65,8 @@
 //! # Do not change without a decision record
 //!
 //! - That it is Eileen's own client on tokio, with no shared memory and no native library
-//!   (WP10's proposed record, accepted by the amendment that added this crate's row).
+//!   (WP10's proposed record; WP10's choice since #627, which added this crate's row, open to
+//!   the owner's word).
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
