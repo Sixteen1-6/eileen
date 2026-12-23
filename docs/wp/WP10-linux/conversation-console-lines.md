@@ -9,8 +9,10 @@
   of the tests failed on the owner's #900, whose console first says that Eileen is starting. Now a
   line that is neither what was heard nor what Eileen says passes, wherever it comes; one of those
   that is not the next answer fails at once; and every line read is in the failure's message, as
-  before. A run refused the owner's pipe is still told as that when the console printed something
-  first, which is what `linux_session::conversation` skips on outside the lane.
+  before. A run refused the owner's pipe, which `linux_session::conversation` skips on outside the
+  lane, prints nothing on the console today, on `main` or with #900, because it takes the pipe
+  before the console starts. The check also accepts lines before the refusal, in case that order
+  changes.
   `run_stop::console_lines` holds all of it with no program. It advances none of BUILD.md 6.12's
   acceptance items; it keeps the tests behind acceptance 3's stub conversation passing on `main`
   and with #900's lines.

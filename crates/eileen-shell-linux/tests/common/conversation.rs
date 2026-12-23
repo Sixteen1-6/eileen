@@ -140,9 +140,9 @@ const LOCK: &str = ".lock";
 /// What starts each console line of the talk: what is heard, and what Eileen says.
 const TALK: [&str; 2] = ["heard", "says"];
 
-/// The lines of the talk the console prints, in order, as `eileen-cli`'s `run::e2e` expects them
-/// (`crates/eileen-cli/tests/it/run/e2e.rs`:243-249): `--console`'s format is `eileen-cli`'s, so
-/// a change to it changes this array and that one alike.
+/// The lines of the talk the console prints, in order, as `expected` has them in `eileen-cli`'s
+/// `run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`: `--console`'s
+/// format is `eileen-cli`'s, so a change to it changes this array and that one alike.
 fn answers() -> [fn(&str) -> bool; 4] {
     [
         |line| line == format!("heard  {}", HEARD[0]),
