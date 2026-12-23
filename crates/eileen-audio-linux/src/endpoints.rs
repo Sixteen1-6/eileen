@@ -10,7 +10,8 @@
 //!   `default_render_loopback`: the default sink's monitor, a source too. The next section says
 //!   how.
 //! - `endpoints` and `watch_endpoints`: the trait's `Unavailable`. They wait for the client's
-//!   requests for the server's sink and source lists, and for its events (`SUBSCRIBE`).
+//!   requests for the server's sink and source lists, and for the devices' events. It subscribes
+//!   to the server's own alone (`DefaultsWatch`), a change of a default, which nothing takes yet.
 //!
 //! # The default endpoints
 //!

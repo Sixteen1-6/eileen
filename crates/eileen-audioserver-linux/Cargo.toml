@@ -34,6 +34,8 @@ tokio.workspace = true
 # (tests/session/lane.rs), as every child does.
 eileen-supervisor.workspace = true
 proptest.workspace = true
+# Paused time, for the bound on the answer a defaults watch waits for (src/defaults.rs).
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -31,7 +31,7 @@ use crate::tagstruct::{Reader, SampleSpec, TagError, Value};
 pub(crate) const NO_INDEX: u32 = u32::MAX;
 
 /// What each request's errors name.
-const SERVER_INFO: &str = "the audio server's information";
+pub(crate) const SERVER_INFO: &str = "the audio server's information";
 const SINK_INFO: &str = "the audio server's sink";
 const SOURCE_INFO: &str = "the audio server's source";
 

@@ -35,10 +35,10 @@
 //! monitor is not the default source while there is a microphone, so with a headset plugged in, the
 //! speakers' stream reports [`Lost::Changed`] while an open loopback goes on recording the old
 //! sink, in silence, whose buffers a host's watch takes for a device at work. The server tells only
-//! a client that asks for its events (`SUBSCRIBE`), which `eileen-audioserver-linux` does not yet;
-//! until it does, a host can take its speakers' report as its loopback's too. With no microphone,
-//! the monitor can be the default source, and then the loopback does move, onto the new sink's
-//! monitor or a microphone just plugged in, and reports it.
+//! a client that asks for its events (`SUBSCRIBE`), as `eileen-audioserver-linux`'s `DefaultsWatch`
+//! does; no stream here takes it yet, and until one does, a host can take its speakers' report as
+//! its loopback's too. With no microphone, the monitor can be the default source, and then the
+//! loopback does move, onto the new sink's monitor or a microphone just plugged in, and reports it.
 //!
 //! # The speakers
 //!
