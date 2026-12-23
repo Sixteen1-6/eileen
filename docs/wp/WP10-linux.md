@@ -3588,6 +3588,8 @@ below).
     its shell found on the session's bus in the desktop lane,
     `eileen-shell-linux::it::run_stop::e2e`, two tests more), `wp10/portal-press-unmutes` (the
     hotkey's second press unmutes that run, and its tray shows the microphone on),
+    `wp10/shown-mute-linux` (that press unmutes only while a tray watcher has the item that shows
+    the mute, `eileen-shell-linux::it::shell_unmute`, three tests more),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
@@ -4549,8 +4551,9 @@ reach the core's input queue in `eileen run` on Linux:
     `eileen-hud-linux`) would take the claim back, and the tray would stop following. Asked of
     WP2, for `wp2/s1-live`, which wires the shell on both OSes: a general way for the shell
     component to follow the core's mute beside a HUD, such as an `Effect` family for the tray or
-    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then Windows'
-    tray says nothing of the mute.
+    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then the
+    tray follows the mute only while nothing else claims `Hud`, on Linux and, since its shell
+    component (#743), on Windows.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -4565,11 +4568,12 @@ reach the core's input queue in `eileen run` on Linux:
     `GlobalShortcuts` and gives its signals their times, as on 26.04 ("The device rule on Linux",
     Decisions to record), so the point is closed there and S1-L's hotkey and tray checks need no
     restart between them (LINUX.md section 7).
-    It stays for 24.04, whose GNOME 46 serves none, and for KDE Plasma, whose kglobalacceld sends
+    It stays for 24.04, whose GNOME 46 serves none, for KDE Plasma, whose kglobalacceld sends
     every signal with the time 0 (`src/component.cpp`, read on 2026-12-23), so that no press
-    there can show that it is new: from the day the store persists the snapshot, a mute there
-    lasts. Asked of WP2: the store's pull request says that on those two desktops a restart no
-    longer unmutes and nothing else does.
+    there can show that it is new, and, since `wp10/shown-mute-linux`, for a desktop with no tray
+    watcher, as GNOME without its `AppIndicator` extension, where nothing shows the mute: from the
+    day the store persists the snapshot, a mute there lasts. Asked of WP2: the store's pull request
+    says that on those desktops a restart no longer unmutes and nothing else does.
 
 For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
 (`wp10/shell-chord-grammar`):
