@@ -248,23 +248,22 @@ fn push_holders(text: &mut String, holders: &[Holder]) {
     }
 }
 
-/// "slot 0", "slots 0 and 1" or "the outer command's slot".
-const fn slots_text(slots: Slots) -> &'static str {
+/// "slot 0", "every slot" or "the outer command's slot".
+fn slots_text(slots: Slots) -> String {
     match slots {
-        Slots::Zero => "slot 0",
-        Slots::One => "slot 1",
-        Slots::Both => "slots 0 and 1",
-        Slots::Nested => "the outer command's slot",
+        Slots::Single(slot) => format!("slot {}", slot.index()),
+        Slots::Exclusive => "every slot".to_owned(),
+        Slots::Nested => "the outer command's slot".to_owned(),
     }
 }
 
-/// The slots field of a log line.
-const fn slots_field(slots: Slots) -> &'static str {
+/// The slots field of a log line. Exclusive work is `0+1` however many slots it holds, so
+/// older lines and newer ones read the same.
+fn slots_field(slots: Slots) -> String {
     match slots {
-        Slots::Zero => "0",
-        Slots::One => "1",
-        Slots::Both => "0+1",
-        Slots::Nested => "nested",
+        Slots::Single(slot) => slot.index().to_string(),
+        Slots::Exclusive => "0+1".to_owned(),
+        Slots::Nested => "nested".to_owned(),
     }
 }
 
@@ -359,7 +358,7 @@ fn log_to(store: &Store, clock: &dyn Clock, entry: &Entry<'_>) {
 #[cfg(test)]
 mod tests {
     use eileen_buildguard::clock::ManualClock;
-    use eileen_buildguard::slots;
+    use eileen_buildguard::slots::{self, Slot};
     use eileen_buildguard::{FakeMemory, MemorySample};
 
     use super::*;
@@ -405,7 +404,7 @@ mod tests {
             avail_mb: Some(1_300),
         };
         let entry = Entry {
-            ticket: Some((Slots::Zero, 2)),
+            ticket: Some((Slots::Single(Slot::Zero), 2)),
             waited_ms: Some(1_500),
             ..Entry::new("cargo xtask test")
         };

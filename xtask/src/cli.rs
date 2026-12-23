@@ -16,7 +16,7 @@ commands:
   check      cargo check (default --workspace --all-targets)
   test       cargo nextest run (default --workspace); --owner runs the owner profile
   clippy     cargo clippy (default --workspace --all-targets)
-  build      cargo build; --timings is cargo's, --release takes both slots
+  build      cargo build; --timings is cargo's, --release takes every slot
   insta      cargo insta test --unreferenced reject; --review is cargo-insta's
   ci         what the pull request lane runs, then the CI-only steps it skipped
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
@@ -42,7 +42,7 @@ commands:
 Options of the commands that take a slot:
   --wait-max <minutes>          how long to wait for a slot (default 30)
   --recheck-wait-max <minutes>  how long a running build waits on its re-check (default 20)
-  --exclusive                   take both slots (speech models, soaks, benchmarks)
+  --exclusive                   take every slot (speech models, soaks, benchmarks)
 Every other argument goes to cargo (or to eileen-sim for `sim`); `--` passes the rest as is.
 
 cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head <rev>] [--author <login>]
@@ -183,7 +183,7 @@ pub(crate) struct GuardOptions {
     pub(crate) wait_max: Duration,
     /// How long a running build waits on its re-check.
     pub(crate) recheck_wait_max: Duration,
-    /// Both slots.
+    /// Every slot.
     pub(crate) exclusive: bool,
 }
 

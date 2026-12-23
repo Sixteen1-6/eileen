@@ -13,7 +13,7 @@ use eileen_buildguard::clock::{Clock, RealClock};
 use eileen_buildguard::samples::{self, Sample, Source};
 use eileen_buildguard::slots::{self, Holder};
 use eileen_buildguard::{
-    MemorySource as _, Reason, Store, SystemMemory, acquire_desktop, pressure,
+    Capacity, MemorySource as _, Reason, Store, SystemMemory, acquire_desktop, pressure,
 };
 
 use crate::cli::{DesktopLockOptions, FetchNativeOptions, SlotsCommand};
@@ -134,7 +134,7 @@ pub(crate) fn slots(command: SlotsCommand, out: &mut dyn Write) -> io::Result<Ex
     let store = Store::machine()?;
     fs::create_dir_all(store.root())?;
     match command {
-        SlotsCommand::List => list_slots(&store, out),
+        SlotsCommand::List => list_slots(&store, &Capacity::of_this_computer(), out),
         SlotsCommand::KillStale => {
             let freed = slots::kill_stale(store.root())?;
             if freed.is_empty() {
@@ -165,9 +165,17 @@ pub(crate) fn slots(command: SlotsCommand, out: &mut dyn Write) -> io::Result<Ex
     }
 }
 
-fn list_slots(store: &Store, out: &mut dyn Write) -> io::Result<ExitCode> {
+/// Lists the slots this computer uses, any other that a process with more processors took, and
+/// the command that is next in line.
+fn list_slots(store: &Store, capacity: &Capacity, out: &mut dyn Write) -> io::Result<ExitCode> {
     let now = RealClock.now_ms();
     for status in slots::list(store.root())? {
+        if !capacity.slots().any(|slot| slot == status.slot)
+            && !status.held
+            && status.holder.is_none()
+        {
+            continue;
+        }
         let state = match (&status.holder, status.held) {
             (Some(holder), true) => format!("held by {}", holder_text(holder, now)),
             (Some(holder), false) => format!(
@@ -178,6 +186,11 @@ fn list_slots(store: &Store, out: &mut dyn Write) -> io::Result<ExitCode> {
             (None, false) => "free".to_owned(),
         };
         writeln!(out, "slot {}: {state}", status.slot.index())?;
+    }
+    if let Some(next) = slots::holder(store.root(), slots::NEXT)
+        && slots::is_held(store.root(), slots::NEXT)?
+    {
+        writeln!(out, "next in line: {}", holder_text(&next, now))?;
     }
     let desktop = match slots::holder(store.root(), slots::DESKTOP) {
         Some(holder) if slots::is_held(store.root(), slots::DESKTOP)? => {
@@ -630,6 +643,37 @@ mod tests {
             report.contains("| Paging, 30 s average (KB/s) | 1000 | 1000 | 1000 | 1000 | 1000 |"),
             "the held samples' 90,000 KB/s is not in the percentiles: {report}"
         );
+    }
+
+    #[test]
+    fn slots_lists_this_computers_slots_and_whoever_holds_another_or_waits_first() {
+        let scratch = ScratchGit::new("list-slots");
+        let store = Store::at(scratch.path().join("eileen"));
+        let listed = |capacity: &Capacity| {
+            let mut out = Vec::new();
+            list_slots(&store, capacity, &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            text.lines()
+                .take_while(|line| !line.starts_with("desktop.lock"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let small = Capacity::of(Some(16_384), Some(22));
+        let two = "slot 0: free\nslot 1: free";
+        assert_eq!(listed(&small), two, "as a 16 GB PC always listed them");
+        let mac = Capacity::of(Some(65_536), Some(18));
+        assert_eq!(listed(&mac), format!("{two}\nslot 2: free"), "and three with more room");
+        let holder = Holder {
+            pid: std::process::id(),
+            worktree: "wt".to_owned(),
+            command: "cargo xtask test".to_owned(),
+            started_ms: 1,
+        };
+        let _build = slots::try_take(store.root(), "build-slot-2", &holder).unwrap().unwrap();
+        let _next = slots::try_take(store.root(), slots::NEXT, &holder).unwrap().unwrap();
+        let text = listed(&small);
+        assert!(text.contains("slot 2: held by pid"), "a held slot is never left out: {text}");
+        assert!(text.contains("next in line: pid"), "{text}");
     }
 
     #[test]
