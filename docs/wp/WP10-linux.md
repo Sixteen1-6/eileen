@@ -1852,6 +1852,24 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   workflow builds or fuzzes them. The choice is WP10's (all nine rows and acceptance 4's list,
   with the count dropped), merged under the owner's word of 2026-12-20 that an amendment may merge
   once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/audioserver-client`, #669 (feature): the crate `eileen-audioserver-linux`, as the row of
+  `wp10/audioserver-crate-row` (#627) has it, with the PulseAudio protocol's
+  codec (`tagstruct`, the tags the handshake, the server's information and the lists use, each
+  length checked before it is taken, and `packet`, the 20-byte descriptor, refusing a frame over
+  4 MiB, an empty one, a shared-memory one and a packet with flags), the `audioserver_packet`
+  fuzz target with 21 seeds, and `AudioServer`, which finds the socket from `$PULSE_SERVER` or
+  `$XDG_RUNTIME_DIR/pulse/native` and, on a named thread with a current-thread runtime, connects
+  and sends `AUTH` (version 35, no shared memory, a cookie of zeros) and `SET_CLIENT_NAME`
+  (`application.name` "Eileen" alone), each tagged, within the caller's deadline; a reply to
+  another tag, a command the server sends unasked and audio are dropped. Against a fake server on
+  a Unix socket, `eileen-audioserver-linux::it::handshake` (eleven tests), and the corpus and
+  the entry under property tests, `it::fuzz_corpus` (three). It turns `SO_PASSCRED` on for its
+  socket before its first write, so the kernel attaches its uid to `AUTH` whenever the server
+  accepts: without it, WSLg's `pulse/native` refused 21 of 900 handshakes (Measured; Surprises).
+  Past the deadline the caller does not join the thread, which may be in the connect's path
+  lookup. `GET_SERVER_INFO`, the lists, the events and the streams come next. It advances
+  BUILD.md 6.12 acceptance 3 by the first code of the client its real microphone and speakers
+  need, and acceptance 4 by a thirteenth target, not yet fuzzed.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2010,7 +2028,7 @@ is WP10's work; each item says what it changes for WP10's files or plans:
   `eileen-supervisor`'s `Child` is for process-wrap's `try_wait` on Unix other than Linux.
 - #350, #370, #389, #405 and #291 (WP0's, as 1f6726a, a81d7d3, 9f1d27f, a148757 and dc0cbd1):
   `lint-repo`'s check 17, which holds each fuzz target to its manifest entry, its crate's
-  `fuzz_entry`, its seeds and a corpus replay, and which WP10's twelve targets pass; check 20,
+  `fuzz_entry`, its seeds and a corpus replay, and which WP10's thirteen targets pass; check 20,
   every workflow's actions pinned by hash and its token read-only, with zizmor's audit of every
   workflow in CI's `hygiene` job beside it, both over the desktop lane's `linux-desktop.yml`,
   whose changes are amendments (#83); check 21, under which a span or named event in a `-linux`
@@ -2762,20 +2780,21 @@ the user's later changes, on 2026-12-13. Still open:
   macOS refuses the first as unknown and counts the second in its job: rows (c) and (d) of
   `wp10/run-callers-table`'s table (`eileen-shell-linux::it::run_callers`), point 44's gap, which
   jobs by proven parents would close (the proposed record of that name, Decisions to record).
-- The twelve Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
+- The thirteen Linux fuzz targets (#109's three, #202's `linux_tzif`, #459's `thumbnail_text`,
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
   `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
-  `linux_mime_database` and `linux_desktop_target`, and `wp10/fuzz-mimeapps`'s
-  `linux_mimeapps`) have never been built or run in CI: no
+  `linux_mime_database` and `linux_desktop_target`, `wp10/fuzz-mimeapps`'s `linux_mimeapps`,
+  and `wp10/audioserver-client`'s `audioserver_packet`) have never been built or run in CI: no
   workflow runs `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built
   and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
-  but for the cargo-fuzz install; the last four have not been built at all. Until WP0 phase B's
+  but for the cargo-fuzz install; the last five have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists all twelve since #205.
-  All twelve entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
-  `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target` and `wp10/fuzz-mimeapps`). Those
-  tests do not run the fuzz targets.
+  there. BUILD.md section 4.7's table lists all thirteen: `audioserver_packet` since
+  `wp10/audioserver-crate-row` (#627) and the rest since #205.
+  All thirteen entries also run under property tests on stable (`wp10/fuzz-entry-proptests`,
+  #486, `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target`, `wp10/fuzz-mimeapps` and
+  `wp10/audioserver-client`). Those tests do not run the fuzz targets.
 - The desktop lane (#83): tests that need input or a clipboard need a compositor with a seat; and
   the owner profile's `all()` filter takes the `linux_session` tests, so it must not run on a
   Linux desktop (it is harmless on the owner's Windows PC, where that binary is empty). Since
@@ -2941,8 +2960,9 @@ Not started yet:
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
-  microphone use elsewhere in `eileen-desktop-linux`, which wait for the code of
-  `eileen-audioserver-linux`, whose row BUILD.md section 3.1 has since
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the server information, lists
+  and events of `eileen-audioserver-linux`, after its codec and handshake
+  (`wp10/audioserver-client`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
@@ -3201,9 +3221,11 @@ below).
     `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`,
     in `main`'s run 50722164280 at 8e4ff4f4).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
-    code of `eileen-audioserver-linux` (its row is in BUILD.md section 3.1 since
-    `wp10/audioserver-crate-row`; the audio-server client under Decisions to record),
-    `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
+    rest of `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client`
+    (its row is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server
+    client under Decisions to record),
+    `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which
+    joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's and the zone
@@ -3241,6 +3263,8 @@ below).
     `eileen run`, `eileen-cli::it::commands::eileen_run_wires_every_component`,
     `eileen-cli::it::commands::eileen_run_claims_each_effect_family_once` and
     `eileen-cli::it::commands::eileen_run_gives_the_core_the_linux_zones_offsets`),
+    `wp10/audioserver-client` (the client's codec and handshake against a fake server,
+    `eileen-audioserver-linux::it::handshake`),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -3333,10 +3357,14 @@ below).
     `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), not built by a
     `cargo fuzz` run either, with the same two property tests
     (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes` and
-    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`).
-    The other eight are exercised on stable by property tests in `logic-linux`, which are not
-    the 10 minutes of `cargo fuzz` this item asks for (Missing): the six of the `-linux` crates
-    on any bytes and on their seeds mutated (`wp10/fuzz-entry-proptests`),
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). And
+    `audioserver_packet` (`wp10/audioserver-client`, 21 seeds,
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
+    section 4.7 is `wp10/audioserver-crate-row`'s, not yet built or fuzzed.
+    The nine others, `audioserver_packet` counted with them, are exercised on stable by property
+    tests in `logic-linux`, which are not the 10 minutes of `cargo fuzz` this item asks for
+    (Missing): the seven of the `-linux` crates on any bytes and on their seeds mutated
+    (`wp10/fuzz-entry-proptests`, and `wp10/audioserver-client` for `audioserver_packet`),
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_any_bytes`,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_holds_for_mutated_seeds`,
     `eileen-shell-linux::it::fuzz_corpus::linux_proc_status_holds_for_any_bytes`,
@@ -3347,8 +3375,10 @@ below).
     `eileen-shell-linux::it::fuzz_corpus::linux_uevent_holds_for_mutated_seeds`,
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_any_bytes`,
     `eileen-apps-linux::it::fuzz_corpus::desktop_entry_holds_for_mutated_seeds`,
-    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_any_bytes` and
-    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_mutated_seeds`; and
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_any_bytes`,
+    `eileen-apps-linux::it::fuzz_corpus::thumbnail_text_holds_for_mutated_seeds`,
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_any_bytes` and
+    `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_holds_for_mutated_seeds`; and
     `eileen-supervisor`'s two on any bytes and on lines and answers as the kernel writes them
     (#486), `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_bytes`,
     `eileen-supervisor::fuzz_entry::tests::linux_proc_stat_holds_for_any_line`,
@@ -3362,11 +3392,11 @@ below).
     verified, has every target's figures and the run's conditions.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI. The item names all twelve
-    since #205, and the last four have not been fuzzed anywhere yet. The local run of 2026-12-18
-    above is not this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml`
-    (BUILD.md section 6.1 says a `long.yml` run on the package's branch meets a "clean for 10
-    minutes" line).
+    `cargo fuzz build`, so the targets have never been built in CI. The item names twelve
+    since #205, all but `audioserver_packet`, and the last five have not been fuzzed anywhere
+    yet. The local run of 2026-12-18 above is not this item's 10 minutes: it ran on a WSL2
+    machine, not in `long.yml` (BUILD.md section 6.1 says a `long.yml` run on the package's
+    branch meets a "clean for 10 minutes" line).
   - Advanced by: #205 (`wp10/tzif-fuzz-row`, merged), the amendment of section 4.7 and of this
     item that adds the nine newer targets, `recent_xbel`, `linux_mime_database`,
     `linux_desktop_target` and `linux_mimeapps` among them. Nothing open builds or runs them.
@@ -4903,6 +4933,19 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   `href="file:///a<NUL>b"` as the path `/a<NUL>b`, where an escaped `%00` was refused, until
   `wp10/recent-xbel-fuzz`, whose property tests found it at about 33,000 cases of seeds mutated.
   The 256 cases of a pull request's run would rarely meet it.
+- WSLg's PulseAudio lets a cookie of zeros in at `$XDG_RUNTIME_DIR/pulse/native` only when the
+  kernel attaches the client's uid to its `AUTH`, and a client that sends no credentials gets
+  that by a race (`wp10/audioserver-client`, Measured). PulseAudio 17.0 lets a client in by the
+  uid of the credentials on its packet before it checks the cookie (`command_auth` in
+  `pulsecore/protocol-native.c`). Linux attaches the sender's credentials to a write when either
+  end has `SO_PASSCRED` on or the server has not yet accepted the connection
+  (`unix_maybe_add_creds` in `net/unix/af_unix.c`, 6.18), and PulseAudio turns the option on
+  for each connection only after accepting it (`pa_iochannel_creds_enable`), so an `AUTH`
+  written in between carries no uid (the overflow uid, 65534) and the cookie of zeros is
+  refused. That explains #522's error 1, access denied, there on 2026-12-18, and the first
+  measurement of this branch, which was let in. libpulse sends `SCM_CREDENTIALS` with its
+  `AUTH`; the client turns `SO_PASSCRED` on for its own socket before its first write, which
+  attaches its uid to every write whatever the server's timing.
 
 ## Decisions to record
 
@@ -5612,19 +5655,21 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
   of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
   the home because three processes' crates share the client and it is not D-Bus.
-- Consequences: Until the crate is built, the default endpoints answer `Unavailable`, `SystemVolume`
-  is not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
+- Consequences: Until the crate serves them, the default endpoints answer `Unavailable`,
+  `SystemVolume` is not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
   the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
   choice between cpal and the client. The codec is Eileen's to keep current with the protocol, as
   the D-Bus clients are with their specifications. The volume reads as a percent of the server's
-  normal volume, capped at 100. Where the server asks for a cookie, the client sends the user's as
-  libpulse does (`PULSE_COOKIE`, then `~/.config/pulse/cookie`) and never logs it: WSLg's
-  `pulse/native` socket refused a cookie of zeros, while the socket `PULSE_SERVER` names took it
-  (Measured), and whether `pipewire-pulse` checks one is to measure on 26.04. A desktop with neither
-  `pipewire-pulse` nor PulseAudio has no default endpoints, as one without rtkit has no real-time
-  threads.
+  normal volume, capped at 100. The client sends a cookie of zeros and reads none
+  (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
+  `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused
+  21 of 900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
+  `pipewire-pulse` lets it in so is to measure on 26.04; a server that does not would need the
+  user's cookie as libpulse reads it (`PULSE_COOKIE`, then `~/.config/pulse/cookie`), which the
+  client does not read. A desktop with neither `pipewire-pulse` nor PulseAudio has no default
+  endpoints, as one without rtkit has no real-time threads.
 - Source: `wp10/audio-server-proposal`; `crates/eileen-audio-linux/src/endpoints.rs`;
   `crates/eileen-platform/src/audio.rs` and `desktop.rs`; `crates/eileen-audio`'s `stream.rs`
   and `Cargo.toml`; #94's `grounding.rs`; BUILD.md sections 2.1, 3.1, 4.1 and 4.7; LINUX.md
@@ -6783,6 +6828,21 @@ Measured so far, each where it is recorded:
   with 1 ms from the start, measured the same way, the most in the first four rows was 1.4, 2.6,
   3.2 and 19.1 ms. Not yet verified: a machine under more load, a release build, the real claude
   CLI with a command below it, and a build tree of many processes with many threads.
+- For `wp10/audioserver-client`, on this WSL2 machine (WSLg 1.0.73.2, kernel 6.18.33.2) on
+  2026-12-21, with the crate's own client in a scratch test that was not kept, and no cookie file
+  read: `AudioServer::connect_to` at `/mnt/wslg/PulseServer` answered version 35 and client
+  index 0, at `/mnt/wslg/runtime-dir/pulse/native` version 35 and index 1, and
+  `AudioServer::connect`, which took `$PULSE_SERVER` (`unix:/mnt/wslg/PulseServer`), version 35
+  and index 2: `AUTH` with a cookie of 256 zero bytes and no `SCM_CREDENTIALS` was let in at
+  both sockets. The same `AUTH` sent with an explicit `SCM_CREDENTIALS` (uid 1000) through
+  rustix's `sendmsg` had the same reply at both, version 35. That first result was luck: a
+  review the same day had `pulse/native` refuse a socket-only `AUTH` 2 times in about 170. Then
+  `AudioServer::connect_to` in batches of 15 at once, 450 handshakes at each socket per run:
+  without `SO_PASSCRED` on the client's socket, two runs had 10 and 11 refusals (error 1, access
+  denied) at `pulse/native` and none at `/mnt/wslg/PulseServer`; with it, two runs had none at
+  either. In every run 1 to 20 connects at each socket failed with `EAGAIN` ("operation would
+  block"), the listening socket's backlog full under 15 connects at once, which libpulse's
+  non-blocking connect meets too; Eileen keeps one connection per process.
 
 Not yet verified:
 

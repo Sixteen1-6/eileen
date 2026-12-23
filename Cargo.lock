@@ -903,6 +903,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "eileen-audioserver-linux"
+version = "0.0.0"
+dependencies = [
+ "eileen-platform",
+ "eileen-stdx",
+ "proptest",
+ "rustix",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "eileen-buildguard"
 version = "0.0.0"
 dependencies = [
