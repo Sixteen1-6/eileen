@@ -13,8 +13,9 @@
 //! every window of the turn, so a word that lands in a pause reaches the core and the vote. A
 //! turn that reaches its longest ends while someone speaks, and the next speech window opens the
 //! next turn at once, with no run to wait for and an ID and a `REPLAYED` mark of its own, so no
-//! window of the speech that goes on is outside a turn. A capture break drops everything, the open turn included, which the
-//! core's `hear` forgets once a new ID arrives; a turn that is over keeps its end and its words.
+//! window of the speech that goes on is outside a turn. A capture break drops everything, the open
+//! turn included, which the core's `hear` forgets once a new ID arrives; a turn that is over keeps
+//! its end and its words.
 //! Barge-in windows, the stricter threshold while Eileen speaks and the input gain from
 //! calibration come in later parts.
 

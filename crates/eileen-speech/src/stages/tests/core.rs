@@ -30,7 +30,7 @@ use eileen_contracts::ports::{
     ShutdownSignal,
 };
 use eileen_contracts::speech::{
-    AUDIO_FRAME_SAMPLES, Frame, FrameBody, LanguageSupport, SpeechHelloFrame,
+    AUDIO_FRAME_SAMPLES, Frame, FrameBody, LanguageSupport, SpeechHelloFrame, VoiceEvent,
 };
 use eileen_contracts::tools::ToolSpec;
 use eileen_core::{Core, CoreConfig, CorePorts};
@@ -440,6 +440,20 @@ async fn a_recognizer_that_is_gone_ends_no_turn_and_the_next_process_hears_it_ag
     assert_eq!(rig.routed().await, BOTH);
 }
 
+/// What the core hears: the events the stages sent, with the microphone taken by another app before
+/// the one at `taken` and given back before the one at `given`.
+fn with_a_call(sent: &[(u64, VoiceEvent)], taken: usize, given: usize) -> Vec<Input> {
+    let voice = |sent: &[(u64, VoiceEvent)]| {
+        sent.iter().map(|(_, event)| Input::Voice(event.clone())).collect::<Vec<_>>()
+    };
+    let mut inputs = voice(&sent[..taken]);
+    inputs.push(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    inputs.extend(voice(&sent[taken..given]));
+    inputs.push(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+    inputs.extend(voice(&sent[given..]));
+    inputs
+}
+
 #[test]
 fn speech_held_behind_a_late_end_through_a_call_goes_to_nobody() {
     // The first command ends at frame 15 and its words are late. A call takes the microphone, the
@@ -454,16 +468,30 @@ fn speech_held_behind_a_late_end_through_a_call_goes_to_nobody() {
     let after = run.sent.len();
     there.send(Heard { text: "first".to_owned(), confidence_pct: 90 }).unwrap();
     run.pump();
-    let voice = |sent: &[(u64, eileen_contracts::speech::VoiceEvent)]| {
-        sent.iter().map(|(_, event)| Input::Voice(event.clone())).collect::<Vec<_>>()
-    };
-    let mut inputs = voice(&run.sent[..call]);
-    inputs.push(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
-    inputs.extend(voice(&run.sent[call..after]));
-    inputs.push(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
-    inputs.extend(voice(&run.sent[after..]));
     // The second command's start leaves long after its frame, so it is marked heard late, and the
     // core keeps call speech it hears late private. The first is lost to the call as well, since
-    // the core judges a call by when an event arrives (docs/wp/WP4-voice.md, open questions).
-    assert_eq!(routed(inputs), Vec::<String>::new());
+    // the core judges a call by when an event arrives, and so is a command said after the call
+    // whose start waits behind a late end (the next test; docs/wp/WP4-voice.md, open questions).
+    assert_eq!(routed(with_a_call(&run.sent, call, after)), Vec::<String>::new());
+}
+
+#[test]
+fn a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well() {
+    // Today's cost of the stopgap above, pinned until the core judges a call by frame number. The
+    // first command's words are late, an app takes the microphone and gives it back, and the
+    // second is said after the call is over. Its start waits behind the first one's end, so it is
+    // marked heard late. The core drops the first as call speech, still thinks late speech may
+    // be from the call, and drops the second too. So it goes for every later turn held behind a
+    // late end, until a turn the core did not mark as call speech ends (docs/wp/WP4-voice.md,
+    // open questions). Privacy first: a missed command is the smaller harm.
+    let mut run = Run::new();
+    let there = run.next_words_late();
+    run.hear(0, 8, true);
+    run.hear(0, 10, false);
+    let call = run.sent.len();
+    run.hear(0, 8, true);
+    run.hear(0, 10, false);
+    there.send(Heard { text: "first".to_owned(), confidence_pct: 90 }).unwrap();
+    run.pump();
+    assert_eq!(routed(with_a_call(&run.sent, call, call)), Vec::<String>::new());
 }

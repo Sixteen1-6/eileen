@@ -1647,7 +1647,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     caused it says `replayed`, as one from a frame the ring replays does. The core judges a call by
     when a start arrives, so speech said during a call and held behind a late end until after it
     would otherwise come as live speech and be routed without the name (acceptance 9). It is a
-    stopgap; see the open questions.
+    stopgap that also drops commands held behind a late end after a call; see the open questions.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
@@ -1664,9 +1664,16 @@ Open questions the speech series has raised, each proposed in its pull request:
 - Speech held through a call (`wp4/s1-speech-outbox`). The core marks a turn as heard during a call
   by when its events arrive. With a late start marked `replayed`, call speech held behind a late end
   stays private, but a command said just before the call whose words come after the call started is
-  dropped as call speech. The fix is in the core: the audio link passes each event frame's number
-  on, and a turn counts as heard during a call when its start's frame is at or after the capture
-  frame at which the microphone was taken. Until then the contract's comment on
+  dropped as call speech. The loss is wider: after any app takes the microphone, even briefly,
+  every turn whose start waits behind a late end is dropped too, a command said after the call
+  included (pinned in
+  `a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well`), until a turn the core
+  did not mark as call speech ends. Late ends are likely after a restart, when live speech can
+  wait up to about 160 s. Privacy wins, so the stopgap stays: a missed command is the smaller harm
+  than call speech reaching the brain. The real fix is in the core, and it is now needed before the
+  first live run: the audio link passes each event frame's number on, and a turn counts as heard
+  during a call when its start's frame is at or after the capture frame at which the microphone
+  was taken. Until then the contract's comment on
   `SpeechStarted.replayed` ("began in a replayed audio frame") should also cover a start sent more
   than 250 ms after its frame, in an amendment.
 - The run that opens a turn. Section 2.2 mints the ID at the first onset and says nothing of a
