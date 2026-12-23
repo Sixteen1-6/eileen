@@ -1827,6 +1827,19 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `status.json` has WP10's four acceptance items judged again from the records below. The notes on
   the steps and on item 3 also count what #457, #512, #516 and #792 gave Linux since. It advances
   none of the items.
+- `wp10/audioserver-crate-row`, #627 (amendment, text only): the amendment that #522's
+  audio-server proposal puts first (Decisions to record), with its recommendation taken. BUILD.md
+  section 3.1 gains `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
+  processes, unsafe forbidden, WP10, on platform, contracts, stdx and trace), which
+  `eileen-audio-linux` and `eileen-desktop-linux` may take, and a sentence in the note on
+  Eileen's own client of the PulseAudio protocol on tokio's `UnixStream`; section 4.7 the row of
+  its parser's fuzz target, `audioserver_packet`; section 6.12's Owns list both planned crates and
+  the target; `.github/CODEOWNERS` the crate's folder and the target's corpus. No code: the crate,
+  its codec, fuzz target and fake server come in pull requests of their own. It advances none of
+  BUILD.md 6.12's acceptance items; acceptance 3's real microphone and speakers need the crate. The
+  choices are WP10's (Eileen's own client rather than a library, a new crate for it, its fuzz row
+  now, and acceptance 4 left as it is), merged under the owner's word of 2026-12-20 that an
+  amendment may merge once its checks pass; not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2919,8 +2932,9 @@ Not started yet:
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
-  microphone use elsewhere in `eileen-desktop-linux`, which wait for the owner's answer on the
-  audio-server proposal (Decisions to record);
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the code of
+  `eileen-audioserver-linux`, whose row BUILD.md section 3.1 has since
+  `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -3178,8 +3192,9 @@ below).
     `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`,
     in `main`'s run 50722164280 at 8e4ff4f4).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
-    owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
-    and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
+    code of `eileen-audioserver-linux` (its row is in BUILD.md section 3.1 since
+    `wp10/audioserver-crate-row`; the audio-server client under Decisions to record),
+    `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's and the zone
@@ -5465,7 +5480,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 
 - Date: 2026-12-18
 - Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
-  recommendation, which the owner can answer yes or no.
+  recommendation, which the owner can answer yes or no. BUILD.md (sections 3.1, 4.7 and 6.12) has
+  that recommendation, option 1 in home 1, since `wp10/audioserver-crate-row` (#627), as WP10's
+  choice, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
+  pass; not an owner decision, and open to the owner's word. The owner numbers the record.
 - Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
   `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
 - Needs: one client of the audio server, for six things in three processes. In the core and the
@@ -5584,8 +5602,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
   of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
   the home because three processes' crates share the client and it is not D-Bus.
-- Consequences: Until the owner answers, the default endpoints answer `Unavailable`, `SystemVolume`
-  is not built, and #94 answers `Unavailable` for the microphone. On yes: the amendments first; then
+- Consequences: Until the crate is built, the default endpoints answer `Unavailable`, `SystemVolume`
+  is not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
   the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
