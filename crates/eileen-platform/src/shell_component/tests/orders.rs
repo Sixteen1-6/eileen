@@ -1,6 +1,7 @@
 //! Every order of a short script of mutes, drawings, pauses and presses, against the one rule
 //! that keeps the microphone off: a press reaches the core as a toggle only at a mute that a
-//! drawing made for that very mute showed, and a full pause lapsed since.
+//! drawing made for that very mute showed, and a full pause lapsed since, both when the user
+//! pressed and when the core takes the press, which a full queue can put off.
 
 use super::super::*;
 use super::{Core, Queue, hud};
@@ -18,13 +19,28 @@ enum Step {
     Press,
     /// A pause ends with nothing new, at any moment: more often than the thread allows.
     Lapse,
+    /// The core's input queue fills up.
+    Full,
+    /// It has room again.
+    Room,
 }
 
-const STEPS: [Step; 6] =
-    [Step::Muted, Step::Listening, Step::Drew, Step::Refused, Step::Press, Step::Lapse];
+const STEPS: [Step; 8] = [
+    Step::Muted,
+    Step::Listening,
+    Step::Drew,
+    Step::Refused,
+    Step::Press,
+    Step::Lapse,
+    Step::Full,
+    Step::Room,
+];
 /// Enough for a late answer that comes after an unmute and a new mute, with the pause and the
-/// press after it.
-const LONGEST: u32 = 7;
+/// press after it, and, from a mute the user knows, for a press the full queue holds while the
+/// core unmutes and mutes again.
+const LONGEST: u32 = 6;
+/// Where a script starts: from nothing, and from a mute the tray showed for a pause.
+const STARTS: [&[Step]; 2] = [&[], &[Step::Muted, Step::Drew, Step::Lapse]];
 
 /// The rule, kept apart from the desk: its own count of mutes, and what the user could see.
 #[derive(Default)]
@@ -37,6 +53,9 @@ struct Rule {
     /// A drawing of the present mute worked, and since then a pause lapsed.
     shown: bool,
     seen: bool,
+    full: bool,
+    /// Presses the core has not taken, and whether the first came at a mute the user had seen.
+    waiting: (u32, bool),
 }
 
 impl Rule {
@@ -47,8 +66,12 @@ impl Rule {
         }
     }
 
-    fn answer(&self) -> UserInput {
-        if self.muted == Some(true) && self.seen {
+    /// What the core should take now for the presses that wait. Only one press, made at a mute
+    /// the user had seen and still at it, may toggle: two the user made without an answer in
+    /// between only mute.
+    fn answer(&mut self) -> UserInput {
+        let (presses, seen_then) = std::mem::take(&mut self.waiting);
+        if presses == 1 && seen_then && self.muted == Some(true) && self.seen {
             UserInput::ToggleMute
         } else {
             UserInput::SetMute(true)
@@ -60,6 +83,7 @@ impl Rule {
 /// broke the rule.
 fn play(script: &[Step]) -> Result<(), String> {
     let core = Core::with_room(usize::MAX);
+    let mut told = 0;
     let desk = Desk::new(Box::new(Queue(Arc::clone(&core))));
     let mut rule = Rule::default();
     // The number the drawing under way carries, from the thread's own work.
@@ -80,16 +104,30 @@ fn play(script: &[Step]) -> Result<(), String> {
                 }
             }
             Step::Press => {
-                desk.ask(UserInput::ToggleMute);
-                let heard = core.heard().pop();
-                if heard != Some(rule.answer()) {
-                    return Err(format!("step {at} reached the core as {heard:?}"));
+                if rule.waiting.0 == 0 {
+                    rule.waiting.1 = rule.muted == Some(true) && rule.seen;
                 }
+                rule.waiting.0 += 1;
+                desk.ask(UserInput::ToggleMute);
             }
             Step::Lapse => {
                 desk.lapse(&mut desk.lock());
-                rule.seen |= rule.shown;
+                // A pause with a press waiting is a short one, so it shows the user nothing.
+                rule.seen |= rule.shown && rule.waiting.0 == 0;
             }
+            Step::Full | Step::Room => {
+                rule.full = matches!(step, Step::Full);
+                core.make_room(if rule.full { 0 } else { usize::MAX });
+            }
+        }
+        let wanted =
+            (matches!(step, Step::Press | Step::Lapse) && rule.waiting.0 > 0 && !rule.full)
+                .then(|| rule.answer());
+        let heard = core.heard();
+        let got = heard.get(told..).unwrap_or_default();
+        told = heard.len();
+        if got != wanted.as_slice() {
+            return Err(format!("step {at} reached the core as {got:?}, not {wanted:?}"));
         }
         if drawing.is_none()
             && let Some(work) = desk.lock().work()
@@ -112,11 +150,14 @@ fn no_order_of_mutes_drawings_pauses_and_presses_lets_a_press_meant_to_mute_unmu
                 script.push(STEPS[code % STEPS.len()]);
                 code /= STEPS.len();
             }
-            if let Err(broke) = play(&script) {
-                panic!("{script:?}: {broke}");
+            for start in STARTS {
+                if let Err(broke) = play(&[start, &script].concat()) {
+                    panic!("{start:?} then {script:?}: {broke}");
+                }
+                played += 1;
             }
-            played += 1;
         }
     }
-    assert_eq!(played, (1..=LONGEST).map(|len| STEPS.len().pow(len)).sum::<usize>(), "every order");
+    let orders = (1..=LONGEST).map(|len| STEPS.len().pow(len)).sum::<usize>();
+    assert_eq!(played, orders * STARTS.len(), "every order");
 }

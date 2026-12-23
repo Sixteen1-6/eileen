@@ -18,13 +18,15 @@
 //!   made for a mute the core has since undone starts none, so a press the host hears late
 //!   because it was drawing is still in time. A press tells nothing of what the user saw, not
 //!   even their own: they may press twice at a tray that never showed the first. The test of
-//!   every order of mutes, drawings, pauses and presses holds the rule. The price: a user who
-//!   says "mute" and within the second presses to unmute stays muted, and so does every press
-//!   while the tray cannot show the mute; the hotkey then only mutes, until a drawing works. One
+//!   every order of mutes, drawings, pauses, presses and a queue that fills and empties holds the
+//!   rule. The price: a user who says "mute" and within the second presses to unmute stays
+//!   muted, and so does every press while the tray cannot show the mute; the hotkey then only
+//!   mutes, until a drawing works, and the log says so ([`Way::MutesOnly`]). One
 //!   press more is the smaller mistake; the other is a microphone that is on while they believe
 //!   it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
-//!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
+//!   [`OFFER_AGAIN`], judged again each time: a mute that changed while it waited makes it
+//!   `SetMute(true)`. Presses that wait together become one mute: the user pressed twice without
 //!   seeing an answer, and stopping the microphone is the reading that is always safe.
 //! - **The tray's truth.** The tray shows the mute of the core's last `Hud` snapshot and nothing
 //!   of its own: a click moves nothing until the core answers, and a core that starts again is
@@ -171,8 +173,11 @@ pub struct Mutes {
 /// One way to mute and unmute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Way {
-    /// It works.
+    /// It mutes and unmutes.
     Ready,
+    /// The hotkey is registered, but the tray is missing: a press undoes only a mute the tray
+    /// has shown, so until a drawing works every press mutes.
+    MutesOnly,
     /// It does not, and why.
     Missing(PlatformError),
 }
@@ -187,6 +192,7 @@ impl fmt::Display for Way {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ready => f.write_str("ready"),
+            Self::MutesOnly => f.write_str("it mutes, and unmutes once the tray shows the mute"),
             Self::Missing(why) => why.fmt(f),
         }
     }
@@ -344,6 +350,12 @@ impl State {
         })
     }
 
+    /// Whether a press may go on as a toggle now: at a mute the core told of, that the tray has
+    /// shown for [`REACTION`].
+    const fn may_toggle(&self) -> bool {
+        matches!((self.muted, self.notice), (Some(true), Notice::Known))
+    }
+
     /// Whether the tray shows a mute the user may not know of yet.
     const fn unseen(&self) -> bool {
         matches!((self.muted, self.notice), (Some(true), Notice::Shown))
@@ -388,8 +400,7 @@ impl Desk {
     /// nothing of what the user saw.
     fn ask(&self, asked: UserInput) {
         let mut state = self.lock();
-        let may_toggle =
-            state.muted == Some(true) && state.notice == Notice::Known && state.waiting.is_none();
+        let may_toggle = state.waiting.is_none() && state.may_toggle();
         self.offer(&mut state, if may_toggle { asked } else { UserInput::SetMute(true) });
         drop(state);
         self.changed.notify_one();
@@ -478,10 +489,12 @@ impl Desk {
         }
     }
 
-    /// A pause ended with nothing new in it.
+    /// A pause ended with nothing new in it. A press that waited is judged again: the mute it
+    /// was made for may have changed since, and a toggle would then open the microphone.
     fn lapse(&self, state: &mut State) {
         match state.waiting.take() {
-            Some(input) => self.offer(state, input),
+            Some(input) if state.may_toggle() => self.offer(state, input),
+            Some(_) => self.offer(state, UserInput::SetMute(true)),
             None if state.unseen() => state.notice = Notice::Known,
             None => state.kept = false,
         }
@@ -581,7 +594,12 @@ impl<H: ShellHost> Keeper<H> {
                 self.hotkey = shown.clone();
             }
             self.drawn = (shown == Way::Ready).then_some(wanted);
-            let ways = Mutes { hotkey: self.hotkey.clone(), tray: shown };
+            let hotkey = if self.hotkey == Way::Ready && shown != Way::Ready {
+                Way::MutesOnly
+            } else {
+                self.hotkey.clone()
+            };
+            let ways = Mutes { hotkey, tray: shown };
             if self.told.as_ref() != Some(&ways) {
                 (self.parts.report)(ShellReport::Mutes(ways.clone()));
                 self.told = Some(ways);

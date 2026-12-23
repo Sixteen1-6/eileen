@@ -1139,7 +1139,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     muted", it is `SetMute(true)`: another mute, a spoken one say, can reach the core first, and the
     driver holds the snapshot that tells of it for up to 100 ms, so a toggle meant to mute could
     open the microphone. A quick second press, made before the first one's answer, therefore mutes
-    too. One the full queue refuses is offered again every 20 ms, and several that wait become one
+    too. One the full queue refuses is offered again every 20 ms, and judged again when it is: if
+    the mute changed while it waited it goes on as `SetMute(true)`. Several that wait become one
     mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
     changes it, also of a core that starts again, and until the first one says "Eileen is starting".
     The tooltip names the chord only while it is registered.
@@ -1157,13 +1158,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     not even a press of their own: the earlier rounds let one count, and each time another order
     of snapshots, drawings and presses turned a press meant to mute into an unmute, the last with
     a press made just before a spoken mute the tray never showed. So the rule is now one fact,
-    and `tests::orders` plays every order of up to 7 steps (about 336 000 scripts, no clock)
-    against it. A `SetMute(true)` from the shell, a posted message nothing vouched for, is no
+    and `tests::orders` plays every order of up to 6 steps, from nothing and from a mute the user
+    knows, with a queue that fills up and empties among them (about 600 000 scripts, no clock),
+    against it, judging a press that waited when the core takes it. The fifth round's check found
+    that hole: a press held by a full queue while the core unmuted and muted again went on as a
+    toggle. A `SetMute(true)` from the shell, a posted message nothing vouched for, is no
     press either; `doubt.rs` judges the same by the press's own message time, and both stay.
     **What it costs:** someone who says "mute" and within that second presses on purpose to unmute
     stays muted. They hear nothing, the icon stays red, and a press a moment later unmutes. With
     no icon at all, the hotkey only mutes until a drawing works, and the tray is asked for again
-    every 30 s. One press more is the smaller mistake: the other is a microphone that is on while
+    every 30 s; the log then reports the hotkey as `Way::MutesOnly` ("it mutes, and unmutes once
+    the tray shows the mute"), not as ready. One press more is the smaller mistake: the other is a microphone that is on while
     they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
     30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,

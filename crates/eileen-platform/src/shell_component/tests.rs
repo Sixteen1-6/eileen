@@ -374,6 +374,18 @@ fn presses_that_wait_together_are_one_and_only_mute() {
 }
 
 #[test]
+fn a_press_that_waits_while_the_core_unmutes_and_mutes_again_only_mutes() {
+    let core = Core::with_room(0);
+    let desk = desk(&core, MicState::Muted);
+    desk.ask(UserInput::ToggleMute);
+    desk.take(hud(MicState::Listening));
+    desk.take(hud(MicState::Muted));
+    core.make_room(9);
+    desk.lapse(&mut desk.lock());
+    assert_eq!(core.heard(), [UserInput::SetMute(true)], "the tray never showed this mute");
+}
+
+#[test]
 fn a_press_made_to_mute_never_opens_the_microphone() {
     let core = Core::with_room(0);
     let desk = desk(&core, MicState::Listening);
@@ -606,8 +618,8 @@ fn a_refused_hotkey_leaves_the_tray_which_does_not_promise_it() {
 fn a_refused_tray_leaves_the_hotkey_and_is_offered_again() {
     let mut bench = Bench::new(controls(), Seen { refuse_tray: true, ..Seen::default() });
     bench.core_says(MicState::Muted);
-    let missing = Mutes { hotkey: Way::Ready, tray: Way::Missing(NO_TASKBAR) };
-    assert_eq!(bench.reports(), [ShellReport::Mutes(missing)]);
+    let missing = Mutes { hotkey: Way::MutesOnly, tray: Way::Missing(NO_TASKBAR) };
+    assert_eq!(bench.reports(), [ShellReport::Mutes(missing)], "the hotkey cannot unmute");
     bench.draws();
     bench.toasts([0]);
     assert_eq!(bench.draws().len(), 1, "offered again with whatever else there is to do");
@@ -743,6 +755,7 @@ fn toasts_are_shown_in_order_up_to_a_bound_and_a_refusal_is_told_until_one_is_sh
 #[test]
 fn a_way_to_mute_reads_as_ready_or_why_not() {
     assert_eq!(Way::Ready.to_string(), "ready");
+    assert_eq!(Way::MutesOnly.to_string(), "it mutes, and unmutes once the tray shows the mute");
     let missing = Way::Missing(TAKEN).to_string();
     assert_eq!(missing, "the hotkey was refused: another app has this chord");
 }
