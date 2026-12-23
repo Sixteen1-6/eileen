@@ -62,7 +62,8 @@ pub(super) struct Unmuting {
 impl Unmuting {
     /// Takes whether the tray shows the core muted, at `now`: the tray holder's word, and
     /// `set_tray`'s for an unmute. A mute that no press of the hotkey asked for, such as a choice of
-    /// the tray's, a spoken one, or one a new watcher shows again, starts the doubt.
+    /// the tray's, a spoken one, or one a new watcher shows again with no press while none did,
+    /// starts the doubt.
     pub(super) fn shown(&mut self, muted: bool, now: MonoTime) {
         if muted == self.muted.is_some() {
             return;
@@ -236,6 +237,20 @@ mod tests {
             "they may have meant it too"
         );
         assert_eq!(unmuting.settle(&press(1, 6_600), at(6_600)), toggle, "again, so they mean it");
+    }
+
+    #[test]
+    fn a_mute_shown_again_is_in_doubt_unless_a_press_came_while_none_showed_it() {
+        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
+        let mut unmuting = muted_since(0);
+        unmuting.shown(false, at(2_000));
+        unmuting.shown(true, at(7_000));
+        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), mute, "no press asked for it");
+        let mut unmuting = muted_since(0);
+        unmuting.shown(false, at(2_000));
+        assert_eq!(unmuting.settle(&press(1, 3_000), at(3_000)), mute, "no tray shows the mute");
+        unmuting.shown(true, at(7_000));
+        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), toggle, "the press asked for it");
     }
 
     #[test]

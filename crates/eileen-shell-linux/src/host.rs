@@ -202,7 +202,8 @@
 //!   the release each time, only a longer pause or a clean release lets a press unmute;
 //! - it is not the first since a mute no press asked for, made before it or within a second after:
 //!   the user may have meant to mute. Their next press may unmute, as `eileen-shell-win`'s
-//!   `doubt.rs` has it. A mute that a new watcher shows again counts from then.
+//!   `doubt.rs` has it. A mute that a new watcher shows again counts from then, but not after a
+//!   press made while no tray showed it: that press asked for the mute, so the next may unmute.
 //!
 //! # Traps
 //!

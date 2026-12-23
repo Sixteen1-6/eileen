@@ -27,7 +27,10 @@
 //!   `Unavailable` and the tray works, and without a tray watcher, as on GNOME without its
 //!   `AppIndicator` extension, the tray is `Unavailable` and the hotkey only mutes, since nothing
 //!   shows that the core is muted. The tray's item stays on the bus and registers once a watcher
-//!   comes, and from then on a press can unmute.
+//!   comes, and from then on a press can unmute. A call that failed before the item was on the
+//!   bus, as past its deadline at a loaded sign-in, leaves none to register, and the tray is
+//!   asked for again only once the mute changes: on a core muted by then the hotkey, which only
+//!   mutes, cannot change it (WP10's record, `WP10-linux/shown-mute-linux.md`).
 //! - **The hotkey's later tries.** At sign-in the autostart entry can start Eileen before the
 //!   portal is ready, and the call then finds no portal, or none that answers within the
 //!   deadline. The thread tells the task, which waits the next of
@@ -73,7 +76,7 @@
 //! names no device, but only the connection that serves the shell's portal session can send one,
 //! so it counts for unmute and for nothing more: approve and deny stay voice only. Without the
 //! portal, as on Ubuntu 24.04, with one that gives its signals no times, as KDE Plasma's does
-//! (kglobalacceld sends every one 0), and while no tray watcher has the item, nothing unmutes but
+//! (kglobalacceld sends every one 0), and while no tray watcher has an item, nothing unmutes but
 //! a restart without `--muted`, and once WP2's store persists the core's snapshot
 //! (`CoreSnapshotV1::muted`) nothing does.
 //!

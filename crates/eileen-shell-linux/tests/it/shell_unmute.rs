@@ -426,3 +426,25 @@ fn from_the_watchers_going_until_another_has_the_tray_a_press_only_mutes() {
     let (outcome, offered, more) = desk.end();
     assert_eq!((outcome, offered, more), (Ok(()), 6, vec![]), "and nothing else");
 }
+
+#[test]
+fn a_watcher_that_takes_the_item_after_an_unmute_shows_no_mute() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut desk = Desk::start(rig, true);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    desk.core_is(MicState::Muted);
+    assert_eq!(desk.presses_anew(), toggle(), "the user unmutes");
+    desk.core_is(MicState::Listening);
+    desk.loses_the_watcher();
+    let mut watcher = desk.rig.held_watcher();
+    let call = watcher.call(&desk.rig);
+    let (_revision, root) = desk.rig.layout(&desk.item, 0, -1);
+    watcher.answer_then_click(&desk.rig, &call, &desk.item, root.children[0].id);
+    assert_eq!(desk.asked(), muted(), "a choice sent after the watcher's answer");
+    desk.passes(3_000);
+    assert_eq!(desk.presses(), muted(), "the tray shows the microphone on");
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 5, vec![]), "and nothing else");
+}
