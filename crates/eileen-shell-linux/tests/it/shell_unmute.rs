@@ -77,12 +77,12 @@ impl Desk {
     /// As [`Self::start`], following the snapshots, on a desktop with no tray watcher: the item is
     /// on the bus under its name, which nothing is told.
     fn start_with_no_watcher(rig: Rig) -> Self {
-        let names = owner_changes(rig.host(), Names::Namespace("org.kde"));
-        let mut names = rig.runtime.block_on(names).unwrap();
+        let named = owner_changes(rig.host(), Names::Namespace("org.kde"));
+        let mut named = rig.runtime.block_on(named).unwrap();
         Self::start_on(rig, true, |rig| {
-            let named = rig.runtime.block_on(names.next()).unwrap().name.to_string();
-            assert!(named.starts_with(ITEM), "the tray's item, and no watcher: {named}");
-            named
+            let item = rig.runtime.block_on(named.next()).unwrap().name.to_string();
+            assert!(item.starts_with(ITEM), "the tray's item, and no watcher: {item}");
+            item
         })
     }
 
