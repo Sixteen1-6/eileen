@@ -366,7 +366,8 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   across mixed scales are **to verify on the owner's Mac**. Refuse a capture if the
   target is ambiguous. Check each player's supported events and each app's editable fields.
 - **The speech library.** That a signed, notarized app loads the re-signed `libonnxruntime.dylib`,
-  and that Nemotron, Smart Turn, Silero and Kokoro meet WP4's bars on arm64, are
+  and that Nemotron, Smart Turn, Silero and Phonon (through `ptts`, decision D101) meet WP4's
+  bars on arm64, are
   **to verify on the owner's Mac**.
 - **Admission and containment.** The memory estimates, visibility of the largest
   outside process, worker memory limits, caller identity across sockets and loopback,
