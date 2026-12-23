@@ -5,10 +5,10 @@
 //!   harness builds each session's own folders from it and the registry places paths against
 //!   it, so a session's own folder never reads as Eileen's data.
 //! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
-//!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and
-//!   the process's environment, from which each session's is built. A part that cannot be
-//!   found is left empty, which the harness refuses at a session's start, and a
-//!   `harness.unset` warning names it: the rest of Eileen still runs.
+//!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%`, profile, npm
+//!   prefix and nvm folder, and the process's environment, from which each session's is built.
+//!   A part that cannot be found is left empty, which the harness refuses at a session's start,
+//!   and a `harness.unset` warning names it: the rest of Eileen still runs.
 //! - **The stub.** With `--stub-harness` the executable is [`Stub`]'s, no `claude` is looked for,
 //!   and the registry's endpoints hand each session the script.
 //! - **Jobs.** The run's registry of jobs, which the servers check callers against: each
@@ -23,7 +23,7 @@
 //! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
 //!   paths and the data folder's); a `paths.partial` warning names the variables it could not
 //!   use and counts the folders it could not resolve. Elsewhere the lists are empty until
-//!   WP10, and every path is `Unknown` anyway, since the classifier reads no Unix path.
+//!   WP10, and every path is `Unknown` anyway, since the placement reads no Unix path.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -129,7 +129,8 @@ pub fn brain(routing: &RoutingConfig) -> BrainSetup {
     }
 }
 
-/// Where to look for the CLI: the process's `PATH`, `%APPDATA%` and profile.
+/// Where to look for the CLI: the process's `PATH`, `%APPDATA%`, profile, npm prefix and nvm
+/// folder.
 fn locate_env(vars: &[(String, String)]) -> LocateEnv {
     let windows = cfg!(windows);
     let get = |wanted: &str| {
@@ -148,6 +149,10 @@ fn locate_env(vars: &[(String, String)]) -> LocateEnv {
             .unwrap_or_default(),
         appdata: get("APPDATA").map(PathBuf::from),
         home: get(if windows { "USERPROFILE" } else { "HOME" }).map(PathBuf::from),
+        npm_prefix: get("NPM_CONFIG_PREFIX")
+            .or_else(|| get("npm_config_prefix"))
+            .map(PathBuf::from),
+        nvm_dir: get("NVM_DIR").map(PathBuf::from),
         windows,
     }
 }

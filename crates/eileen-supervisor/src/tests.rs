@@ -192,10 +192,18 @@ fn helper_entry() {
             ipc::linux::helper_entry(name, &dir);
         }
         // The Linux caller checks' helpers: processes that leave their session or group, or are
-        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        // not dumpable, a job's child with such grandchildren or an orphan, and a loopback client.
         #[cfg(target_os = "linux")]
-        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
-        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
+        name @ ("peer-undumpable"
+        | "peer-own-session"
+        | "peer-own-group"
+        | "peer-parent"
+        | "peer-parent-exits"
+        | "peer-orphans"
+        | "peer-parent-undumpable"
+        | "tcp-client-linux") => {
+            callers::linux::helper_entry(name, &dir);
+        }
         other => panic!("unknown helper {other}"),
     }
 }

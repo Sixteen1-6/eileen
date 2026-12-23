@@ -7,6 +7,7 @@ use std::sync::Arc;
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_harness::{EndpointError, SessionEndpoints as _, SessionGrounds};
+use eileen_runtime::paths::PathForm;
 use eileen_runtime::paths::wide::RunWide;
 use eileen_runtime::sessions::{OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource};
 
@@ -53,7 +54,7 @@ fn a_session_registers_with_its_own_grounds_and_the_runs_folders() {
     let names: Vec<&str> = placed.env.keys().map(String::as_str).collect();
     assert_eq!(names, ["EILEEN_ROLE", "PATH"], "names in ASCII upper case");
     let scope = &placed.scope;
-    assert_eq!(scope.data_dir, DATA);
+    assert_eq!(scope.data_dirs, [DATA]);
     assert_eq!(scope.job_folders, grounds().job_folders);
     assert_eq!(scope.job_temp, grounds().job_temp);
     assert_eq!(scope.git_dirs, grounds().git_dirs);
@@ -61,7 +62,7 @@ fn a_session_registers_with_its_own_grounds_and_the_runs_folders() {
     assert_eq!(scope.credentials, wide.credentials);
     assert_eq!(scope.browser_profiles, wide.browser_profiles);
     assert_eq!(scope.toolchains, wide.toolchains);
-    assert!(!scope.credentials.is_empty() && scope.problem().is_none());
+    assert!(!scope.credentials.is_empty() && scope.problem(PathForm::Windows).is_none());
 }
 
 #[test]

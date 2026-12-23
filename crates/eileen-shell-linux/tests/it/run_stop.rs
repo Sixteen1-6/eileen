@@ -88,7 +88,10 @@ mod e2e {
         for brain in &brains {
             brain.refuses_an_outsiders_hook(&folder).await;
         }
+        run.reaps_orphans(&folder).await;
+        let hooks = brains.len();
         stops_leaving_nothing(run, &sockets, speech, brains).await;
+        folder.knew_outsiders(hooks);
         folder.spoke();
     }
 

@@ -1,15 +1,18 @@
 //! The Linux zone reader's answer as the core's `LocalTime`, the reader called on the root's
-//! `etc/localtime`, and the platform's path probe in the servers' parts.
+//! `etc/localtime`, the platform's path probe in the servers' parts, and the `claude` a run finds
+//! off its `PATH`.
 
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use eileen_contracts::config::RoutingConfig;
 use eileen_contracts::ids::{SessionId, WallTime};
 use eileen_core::{LocalOffset, LocalTime};
+use eileen_harness::Doing;
 use eileen_runtime::cli::Root as RunRoot;
 use eileen_runtime::paths::wide::AT_START;
 use eileen_shell_linux::SysRoot;
@@ -17,8 +20,9 @@ use eileen_shell_linux::zone::{ZoneError, ZoneOffsets};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::{Redactor, names, test_support};
+use rustix::fs::{CWD, Mode, mkfifoat};
 
-use super::{local_time_of, local_time_under, platform, server_parts};
+use super::{harness, local_time_of, local_time_under, platform, server_parts};
 
 /// A root of one test's own under the temporary folder, removed when the guard drops, a failing
 /// test included.
@@ -110,5 +114,54 @@ fn the_servers_probe_reads_a_final_path_on_linux() {
             assert!(read.missing.is_empty(), "every part exists: {:?}", read.missing);
         }
         Err(error) => panic!("the platform's probe reads the folder, not NoProbe: {error}"),
+    }
+}
+
+/// A run started at sign-in, whose `PATH` lacks npm's folder, starts the `claude` npm linked
+/// there: by the prefix the environment names, by `NVM_DIR`, and by the home folder's nvm. nvm's
+/// default alias is a FIFO here, which a start that opened it would wait on for ever.
+#[test]
+fn a_run_finds_an_npm_claude_off_its_path() {
+    const PACKAGE: &str = "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+    let scratch = Root::new("npm-claude");
+    let home = fs::canonicalize(&scratch.0).unwrap();
+    let node = "versions/node/v26.15.0";
+    let prefixes = [home.join("npm"), home.join("nvm").join(node), home.join(".nvm").join(node)];
+    for prefix in &prefixes {
+        let exe = prefix.join(PACKAGE);
+        for file in [&exe, &prefix.join("bin/claude")] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        fs::write(&exe, "binary").unwrap();
+        symlink(Path::new("..").join(PACKAGE), prefix.join("bin/claude")).unwrap();
+        for path in exe.ancestors().take_while(|path| path.starts_with(&home)) {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    for nvm in [home.join("nvm"), home.join(".nvm")] {
+        fs::create_dir_all(nvm.join("alias")).unwrap();
+        mkfifoat(CWD, nvm.join("alias/default"), Mode::RUSR | Mode::WUSR).unwrap();
+    }
+    let [by_prefix, by_nvm_dir, by_home] = &prefixes;
+    for (variable, prefix) in [
+        (Some(("NPM_CONFIG_PREFIX", home.join("npm"))), by_prefix),
+        (Some(("npm_config_prefix", home.join("npm"))), by_prefix),
+        (Some(("NVM_DIR", home.join("nvm"))), by_nvm_dir),
+        (None, by_home),
+    ] {
+        let named = variable.as_ref().map(|(name, folder)| ((*name).into(), folder.into()));
+        let vars = [("HOME".into(), home.clone().into()), ("PATH".into(), "/nowhere".into())];
+        let vars = vars.into_iter().chain(named);
+
+        let config = harness::config(
+            home.join("data"),
+            vars,
+            &RoutingConfig::default(),
+            &Jobs::new(),
+            &Doing::default(),
+            None,
+        );
+
+        assert_eq!(config.claude_exe, prefix.join(PACKAGE), "{variable:?}");
     }
 }
