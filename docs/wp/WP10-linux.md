@@ -1237,11 +1237,11 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`wp10/run-stops-on-sigterm`) tests SIGTERM in `eileen-cli`'s `process.rs`. It adds no
   dependency: `eileen-runtime`, `eileen-core` and `eileen-supervisor`, already Linux
   dev-dependencies, now serve these tests too, and rustix's `process` feature gives
-  `kill_process` and `getppid`. The desktop lane's `pull_request` paths name only
-  `crates/*-linux/tests/session/**`, so a later change to `tests/common/eileen_run.rs` or
-  `core_ports.rs` alone would not run the session case: adding `crates/*-linux/tests/common/**`
-  is a WP0 `.github` amendment (#83). It advances BUILD.md 6.12 acceptance 3 with the start and
-  stop that S1-L's checks rest on.
+  `kill_process` and `getppid`. The desktop lane's `pull_request` paths named only
+  `crates/*-linux/tests/session/**` then, so a later change to `tests/common/eileen_run.rs` or
+  `core_ports.rs` alone would not have run the session case; they name each `-linux` crate
+  whole since `wp10/lane-triggers` (#780), a WP0 `.github` amendment by #83's route. It advances
+  BUILD.md 6.12 acceptance 3 with the start and stop that S1-L's checks rest on.
 - `wp10/machine-probe-primed` (fix): `LinuxMachineProbe::new` reads `/proc/stat`'s `cpu` line
   once, on its caller's thread, and keeps it as the load's baseline, as `MacMachineProbe::new`
   primes its ticks, so the first `load` gives the CPU's busy share since the probe was made, where
