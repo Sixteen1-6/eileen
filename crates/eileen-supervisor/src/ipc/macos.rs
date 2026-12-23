@@ -58,7 +58,7 @@ mod lineage;
 mod tcp;
 
 #[cfg(test)]
-pub(crate) use apart::{POLLS, STARTING};
+pub(crate) use apart::{ASKED, TURN};
 pub(crate) use apart::{accept, alone};
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;
@@ -114,13 +114,19 @@ fn ready(name: &str) -> Result<(), IpcError> {
 /// A new stream socket that never blocks and closes on exec. macOS has no flag that makes it
 /// so at once, so it is made while no child starts. A child's copy would be the same socket, not
 /// an empty one: once this process binds it and listens, the child could take its clients.
-fn new_socket() -> Result<OwnedFd, Errno> {
-    let socket = alone(|| {
+fn new_socket() -> Result<OwnedFd, IpcError> {
+    new_socket_with(|socket| rustix::io::fcntl_setfd(socket, FdFlags::CLOEXEC))
+}
+
+/// [`new_socket`] with `mark` having the socket close on exec.
+fn new_socket_with(mark: impl FnOnce(&OwnedFd) -> Result<(), Errno>) -> Result<OwnedFd, IpcError> {
+    let made = alone(|| {
         let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
-        rustix::io::fcntl_setfd(&socket, FdFlags::CLOEXEC).map(|()| socket)
-    })?;
-    rustix::io::ioctl_fionbio(&socket, true)?;
-    Ok(socket)
+        mark(&socket)?;
+        rustix::io::ioctl_fionbio(&socket, true)?;
+        Ok(socket)
+    });
+    made.map_err(|source| IpcError::Os { call: "socket", source })
 }
 
 /// The device and inode of a file.
@@ -239,7 +245,7 @@ impl Folder {
     fn listen(&self, name: &str, backlog: i32) -> Result<(OwnedFd, FileId), IpcError> {
         let taken = || IpcError::NameTaken { name: name.to_owned() };
         let address = self.address(name).map_err(os("bind"))?;
-        let socket = new_socket().map_err(os("socket"))?;
+        let socket = new_socket()?;
         match rustix::net::bind(&socket, &address) {
             Ok(()) => {}
             Err(Errno::ADDRINUSE) if self.is_stale(name, &address) => {
@@ -412,7 +418,7 @@ impl Conn {
             other => other?,
         };
         let address = folder.address(name).map_err(os("connect"))?;
-        let socket = new_socket().map_err(os("socket"))?;
+        let socket = new_socket()?;
         match rustix::net::connect(&socket, &address) {
             Ok(()) => {}
             Err(Errno::NOENT | Errno::CONNREFUSED) => return Err(no_server()),
@@ -483,7 +489,7 @@ mod tests {
 
     use rustix::fs::{AtFlags, Mode, OFlags};
 
-    use super::{Folder, IpcError};
+    use super::{Folder, IpcError, TURN, new_socket_with};
 
     /// A cache folder for one test, removed however the test ends.
     struct Cache(PathBuf);
@@ -502,6 +508,17 @@ mod tests {
         fn drop(&mut self) {
             let _ignored = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The other half, that no child starts then, is the pipe tests'.
+    #[test]
+    fn a_new_socket_closes_on_exec_before_a_child_can_start() {
+        let mut kept_out = false;
+        let socket = new_socket_with(|_socket| {
+            kept_out = TURN.lock().unwrap().taken;
+            Ok(())
+        });
+        assert!(socket.is_ok() && kept_out, "the mark is part of the turn that makes the socket");
     }
 
     /// Two servers never hold one name through two lock files: one that locked a file its

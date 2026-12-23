@@ -10,7 +10,10 @@
 //! - **Then the process.** [`shim_caller`] admits only Eileen's own `eileen-shim`. A session's
 //!   claim needs it inside that session's job, so a worker that copied the brain's token is
 //!   still in its own job and refused. The owner's claim needs it outside every job Eileen
-//!   started, so no worker reaches the session tools.
+//!   started, which refuses a worker for as long as the OS shows its job. A process that
+//!   outlived the Eileen that started it (macOS), or left its job with `setsid` (Linux), passes
+//!   this check, so there only the owner's token keeps it from the session tools:
+//!   `cli/run/servers.rs` says what must hold before that token is written.
 //!
 //! A [`Refusal`] says what was wrong for the log and holds no text from the hello. The shim is
 //! told nothing: the pipe closes.

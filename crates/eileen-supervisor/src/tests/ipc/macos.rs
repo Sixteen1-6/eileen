@@ -9,8 +9,11 @@ use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::task::Poll;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::{Errno, FdFlags, fcntl_setfd};
@@ -22,9 +25,9 @@ use tokio::time::timeout;
 use super::super::{
     EXITS_WITHIN, TempDir, current_thread, helper, hold_block, read_ready, say_ready,
 };
-use crate::ipc::macos::{POLLS, STARTING, accept};
+use crate::ipc::macos::{ASKED, TURN, accept, alone};
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
-use crate::{spawn, spawn_detached};
+use crate::{SupervisorError, spawn, spawn_detached};
 
 /// The helpers' variable for the socket's name.
 const PIPE_ENV: &str = "EILEEN_SV_PIPE";
@@ -344,11 +347,11 @@ fn a_cache_folder_moved_by_its_variable_is_refused() {
 
 /// Runs `act` on another thread while this one stands inside an accept, between the accept and
 /// the mark that closes the connection on exec, and answers what it gave once that is over. It
-/// must wait for the accept: a writer that waits for the lock keeps new readers out, and an
-/// `act` that takes no lock ends.
+/// must ask for its turn, and wait: an `act` that does not ask ends.
 fn beside_an_accept<T: Send + 'static>(what: &str, act: impl FnOnce() -> T + Send + 'static) -> T {
     let (mut client, accepted) = UnixStream::pair().unwrap();
-    let accepting = STARTING.read().unwrap();
+    let accepting = TURN.lock().unwrap();
+    let asked = ASKED.load(Ordering::Relaxed);
     fcntl_setfd(&accepted, FdFlags::empty()).unwrap();
     let runtime = tokio::runtime::Handle::current();
     let acts = eileen_stdx::thread::spawn_named("test.act", move || {
@@ -356,7 +359,7 @@ fn beside_an_accept<T: Send + 'static>(what: &str, act: impl FnOnce() -> T + Sen
         act()
     });
     let acts = acts.unwrap();
-    while !acts.is_finished() && STARTING.try_read().is_ok() {
+    while !acts.is_finished() && ASKED.load(Ordering::Relaxed) == asked {
         std::thread::yield_now();
     }
     assert!(!acts.is_finished(), "{what} does not wait for the accept");
@@ -393,9 +396,8 @@ fn a_child_starts_only_once_no_socket_is_half_made() {
 
 #[test]
 fn an_accept_keeps_a_child_from_starting_only_while_it_polls() {
-    let cache = TempDir::new("ipc-accept");
     current_thread().block_on(async {
-        let may_start = || STARTING.try_write().is_ok();
+        let may_start = || TURN.try_lock().is_ok();
         let mut polls = 0;
         let accepted = accept(|_cx| {
             assert!(!may_start(), "no child starts while a connection may be half accepted");
@@ -406,13 +408,76 @@ fn an_accept_keeps_a_child_from_starting_only_while_it_polls() {
         let first = poll_fn(|cx| Poll::Ready(accepted.as_mut().poll(cx).is_pending())).await;
         assert!(first && may_start(), "one does while the accept waits for a client");
         accepted.await;
+    });
+}
 
+/// A waker that only records that it was woken.
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A start that hangs, as one of a program on a file system that has stopped answering does.
+#[test]
+fn a_start_that_hangs_holds_no_other_thread_for_good() {
+    let cache = TempDir::new("ipc-hangs");
+    current_thread().block_on(async {
         let mut server = PipeServer::bind_in(&cache.0, NAME, None).unwrap();
         let _client = PipeConn::connect_in(&cache.0, NAME).unwrap();
-        let before = POLLS.load(Ordering::Relaxed);
-        soon("the accept", server.accept()).await.unwrap();
-        assert!(POLLS.load(Ordering::Relaxed) > before, "a server accepts no other way");
+        let (begins, begun) = sync_channel(1);
+        let (end, ends) = sync_channel::<()>(1);
+        let hangs = move || {
+            alone(|| {
+                begins.send(()).unwrap();
+                Ok(ends.recv_timeout(EXITS_WITHIN))
+            })
+        };
+        let hangs = eileen_stdx::thread::spawn_named("test.hangs", hangs).unwrap();
+        begun.recv_timeout(EXITS_WITHIN).unwrap();
+
+        let mut accepted = std::pin::pin!(server.accept());
+        for _ in 0..2 {
+            let moment = timeout(Duration::from_millis(1), accepted.as_mut()).await;
+            assert!(moment.is_err(), "it waits, though a client is there, and a deadline counts");
+        }
+        assert_eq!(
+            TURN.lock().unwrap().kept_out.len(),
+            1,
+            "it is told once, however often it polled"
+        );
+        let refused = spawn(&helper("block", &cache.0));
+        assert!(
+            matches!(&refused, Err(SupervisorError::Spawn { source, .. })
+                if source.kind() == std::io::ErrorKind::TimedOut),
+            "another start gives up: {refused:?}"
+        );
+        assert!(!hangs.is_finished(), "all while the first still hangs");
+        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = Waker::from(Arc::clone(&woken));
+        let pending = accepted.as_mut().poll(&mut Context::from_waker(&waker)).is_pending();
+        assert!(pending, "and still waits for it");
+        end.send(()).unwrap();
+        hangs.join().unwrap().unwrap().unwrap();
+        assert!(woken.0.load(Ordering::Relaxed), "the start's end wakes the accept it kept out");
+        soon("the accept", accepted).await.unwrap();
     });
+}
+
+/// Children started without a pause would shut out an accept that only tried in between.
+#[test]
+fn a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out() {
+    let mut accepted = Box::pin(accept(|_cx| Poll::Ready(())));
+    let mut cx = Context::from_waker(Waker::noop());
+    let kept_out = alone(|| Ok(accepted.as_mut().poll(&mut cx).is_pending())).unwrap();
+    assert!(kept_out, "no accept while a child starts");
+    let asked = Moment::now().as_filetime();
+    let gave_way = alone(|| Ok(Moment::now().as_filetime() - asked)).unwrap();
+    assert!(gave_way >= 50_000, "it had 5 ms to go first, not {gave_way}00 ns");
+    drop(accepted);
+    assert!(TURN.lock().unwrap().kept_out.is_empty(), "one that was dropped is waited for no more");
 }
 
 #[test]

@@ -92,9 +92,13 @@
 //!   folder is
 //!   (`tests::ipc::macos::a_name_fits_however_deep_the_folder_is_and_one_too_long_is_refused`).
 //! - On macOS a child inherits no connection being accepted and no socket being made: it starts
-//!   only once each closes on exec, and an accept holds it up for no longer than one poll
+//!   only once each closes on exec
 //!   (`tests::ipc::macos::a_child_starts_only_once_no_socket_is_half_made`,
-//!   `tests::ipc::macos::an_accept_keeps_a_child_from_starting_only_while_it_polls`).
+//!   `ipc::macos::tests::a_new_socket_closes_on_exec_before_a_child_can_start`). An accept holds
+//!   a start up for no longer than one poll, and a start holds up no accept's thread, whatever
+//!   it does itself (`tests::ipc::macos::an_accept_keeps_a_child_from_starting_only_while_it_polls`,
+//!   `tests::ipc::macos::a_start_that_hangs_holds_no_other_thread_for_good`,
+//!   `tests::ipc::macos::a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out`).
 //! - On macOS a [`Peer`] is never another user's, never started after its connection's moment,
 //!   and still runs the program that had the other end when the connection was accepted
 //!   (`tests::callers::macos::a_process_that_cannot_be_opened_is_refused`,
@@ -166,18 +170,22 @@
 //!   in between passes, as on Linux; an accept that is always waiting keeps that time short. A
 //!   client that runs another program in between is taken for it, which is no more than it could
 //!   have started.
-//! - On macOS a background process whose parent has exited is refused as a caller, in a job or
-//!   not, unless it is of another app than Eileen; Windows accepts it in its job. Before macOS
-//!   15.4 the kernel does not record what shows a parent, so only a job's own child is in it.
+//! - On macOS a background process that started after this Eileen and whose parent has exited is
+//!   refused as a caller, in a job or not, unless it is of another app than Eileen; Windows
+//!   accepts it in its job. One older than this Eileen is outside every job, whoever started it,
+//!   and what outlived an earlier Eileen is among those. Before macOS 15.4 the kernel does not
+//!   record what shows a parent, so only a job's own child is in it.
 //! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
 //!   for 900 processes: call it off the runtime's workers. It counts open descriptors alone, so a
 //!   client that hands its connection on by a Mach file port, or in a message not yet read, is
 //!   still named for it. That takes the client's own doing, and it could relay the bytes as well.
 //! - On macOS no call opens a socket that closes on exec at once, so a child another thread starts
-//!   in the instant between would inherit it. Eileen's pipes and [`spawn`](crate::spawn) keep out
-//!   of each other's way through one lock of the process's own, and a listener that is not a
-//!   [`PipeServer`] does through [`accept_uninherited`]. A socket made in any other way, such as an
-//!   HTTP client's, can still be inherited.
+//!   in the instant between would inherit it. Eileen's pipes and [`spawn`](crate::spawn) take
+//!   turns, one for the whole process, and a listener that is not a [`PipeServer`] does through
+//!   [`accept_uninherited`]. A socket made in any other way, such as an HTTP client's, can still be
+//!   inherited. So a start that hangs, as one of a program or in a folder on a file system that has
+//!   stopped answering may, keeps every accept waiting until it ends, and any other start,
+//!   [`PipeServer::bind`] or [`PipeConn::connect`] meanwhile holds its thread for 2 s and fails.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -454,7 +462,9 @@ impl PipeConn {
     /// not the user's alone; a missing `eileen` folder or socket file, or a socket file nothing
     /// listens on, is [`IpcError::NoServer`], a missing runtime folder [`IpcError::Os`]
     /// (`open`), and a full backlog [`IpcError::Busy`]. On macOS it does the same in the folder
-    /// `bind` uses there, except that a full backlog is [`IpcError::NoServer`] too.
+    /// `bind` uses there, except that a full backlog is [`IpcError::NoServer`] too, and that in a
+    /// process that is starting a child it waits for that, for at most 2 s, and is then
+    /// [`IpcError::Os`] (`socket`).
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }
@@ -602,8 +612,9 @@ impl Peer {
 
 /// The next connection from `poll_accept`, a listener's own, that no child started here inherits:
 /// for a listener that is not a [`PipeServer`]. macOS gives out an accepted socket before it can be
-/// marked to close on exec, so there `poll_accept` runs only while no child is starting, and waits
-/// under a millisecond for one that is. Elsewhere this is `poll_accept` alone.
+/// marked to close on exec, so there `poll_accept` runs only while no child is starting. For one
+/// that is, the future waits as it does for a client, holding no thread, however long the start
+/// takes. Elsewhere this is `poll_accept` alone.
 ///
 /// `poll_accept` must not block, nor start a child. The future is as cancel safe as it is.
 pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> Poll<T>) -> T {

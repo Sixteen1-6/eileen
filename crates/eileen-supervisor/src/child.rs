@@ -266,6 +266,10 @@ pub struct Child {
 /// catches the panic and this returns that error, elsewhere the panic reaches the caller. When
 /// the forwarding cannot start (on Windows, no thread for it) it returns that error too, and
 /// the child it started is killed.
+///
+/// On macOS children start one at a time, so none inherits what another start has half made. One
+/// that waits 2 s for its turn, since an earlier start hangs, is that error too
+/// ([`io::ErrorKind::TimedOut`]) and starts nothing.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };

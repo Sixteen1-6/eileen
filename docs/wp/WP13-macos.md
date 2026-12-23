@@ -115,16 +115,25 @@ steps. The first is the sockets and the process at the other end:
   are signed with the hardened runtime and library validation.
 - **A child inherits no half-made socket.** macOS marks a socket to close on exec only once it
   exists, so a child that started in between kept a copy of another caller's connection for its
-  whole life: 42 and 49 of 4000 children did, with two processes connecting without a pause. One
-  lock of the process's own (`ipc/macos/apart.rs`) keeps the two apart, and then none did. An
-  accept waits for a child's start, under 1 ms, and a start for one poll. The loopback listener takes
-  the same lock through `ipc::accept_uninherited`. A socket another crate opens, such as an HTTP
-  client's, does not. Go has this lock (`syscall.ForkLock`, 0066243b) but accepts without it on
+  whole life: 42 and 49 of 4000 children did, with two processes connecting without a pause.
+  Starts and sockets now take turns, one for the whole process (`ipc/macos/apart.rs`), and then none did. A
+  start waits for an accept's one poll. An accept that finds a child starting waits as it does for
+  a client, holding no thread, and goes before the next start. The loopback listener takes its turn
+  through `ipc::accept_uninherited`. A socket another crate opens, such as an HTTP client's, does
+  not. Starts take turns with each other as well, because Rust's `Command` makes a child's own pipes
+  in the same two steps. Go has this lock (`syscall.ForkLock`, 0066243b) but accepts without it on
   macOS. Chromium (8ea731f8) and libuv (a60e2b55) have the kernel do it
   (`POSIX_SPAWN_CLOEXEC_DEFAULT`), which is better once Rust's `Command` can ask for it.
+- **Left open: a start that hangs.** `posix_spawn` took under 1 ms at most, but a program or a
+  working folder on a file system that has stopped answering can hold it for as long as that does,
+  and nothing here can end it. Until it returns no accept goes through, on any pipe or on the
+  loopback, and their clients wait in the backlog. Every other start, bind and connect holds its
+  thread for 2 s and then fails. The rest of the runtime goes on, and an accept's own deadline or
+  stop still counts. The tests hold the turn in place of such a start; no real one was brought
+  about. `POSIX_SPAWN_CLOEXEC_DEFAULT` needs no turns, so it would close this too.
 - **Rules no test fails without**, each found by taking it out: the check of the caller's user ids,
   the second read of the pin in `Peer::open`, the size of a kernel record, the owner of the sockets'
-  folder, the clock read before the peer, and the lock at the loopback listener's accept. A test of
+  folder, the clock read before the peer, and the turn at the loopback listener's accept. A test of
   one needs a process of another user, another kernel or a moment that cannot be held still.
 - **Token files** are written whole with mode 0600 and an emptied access list, since a new file
   takes the entries its folder marks as inherited.
@@ -153,9 +162,9 @@ connection is (`ipc/macos/tcp.rs`):
   program outside the job to start something for it: launchd (`launchctl`, `open`), a terminal, a
   `tmux` or `ssh` server already running. What that starts is outside. Job Objects have the same
   limit with the Task Scheduler and WMI.
-- **What it costs.** A background process whose parent has exited is refused where Windows
-  accepts it, and before macOS 15.4 the kernel does not record the parent's version, so there
-  only a registered child itself is in its job and a session's shim is refused.
+- **What it costs.** A background process that started after the core and whose parent has
+  exited is refused where Windows accepts it, and before macOS 15.4 the kernel does not record the
+  parent's version, so there only a registered child itself is in its job and a session's shim is refused.
 - **Left by a crash.** A server that is killed leaves its socket and lock file, both empty. The
   next server of that name replaces them, but a session's name never comes back, so they add up
   in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
