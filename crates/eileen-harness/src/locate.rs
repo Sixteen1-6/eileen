@@ -24,7 +24,10 @@ use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
 
+mod toolchains;
 mod unix;
+
+pub use toolchains::toolchain_dirs;
 
 /// The oldest CLI Eileen runs: 2.1.284 neutralises invisible characters and markup imitation in
 /// notes (D77, section 2.10 item 15).
