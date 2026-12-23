@@ -17,7 +17,10 @@
 //!   when the host answers that it drew the mute: a drawing refused, or late past the host's
 //!   deadline, starts none, so a press the host hears late because it was drawing is still in
 //!   time. A `SetMute(true)` from the host is no press here: nothing vouched that the user made
-//!   it, so it does not tell that they know of the mute. The price: a user who says "mute" and
+//!   it, so it does not tell that they know of the mute. Every snapshot that is not muted forgets
+//!   a press made before it: the mute that press asked for may have been undone before a snapshot
+//!   here told of it, and a later mute is then news. A drawing the host answers only after the
+//!   core unmuted shows no mute: a later one waits for its own drawing. The price: a user who says "mute" and
 //!   within the second presses to unmute stays muted, the tray goes on saying so, and their next
 //!   press, however soon, unmutes. One press more is the smaller mistake; the other is a
 //!   microphone that is on while they believe it is off.
@@ -36,7 +39,8 @@
 //!   not put this off: an effect the core made a pause after the first since the last keep, by
 //!   the core's own stamp, brings it, so it comes within three pauses however busy the core is.
 //!   A host that ended by itself says so when the tray is next drawn ([`GONE`]): it is dropped,
-//!   with its hotkey, and the next keep opens another.
+//!   with its hotkey, and another is opened at once. One that answers so at its first drawing
+//!   waits for the next keep, so a host that keeps ending is opened once a pause.
 //! - **Bounds.** One waiting press, one mute, [`TOASTS_MAX`] toasts; a toast past them, or with no
 //!   host to show it, is dropped.
 //! - **The end.** The host is dropped, and the thread joined, before the component's future ends.
@@ -87,7 +91,7 @@ pub const REACTION: Duration = Duration::from_secs(1);
 /// The most toasts that wait for the thread.
 pub const TOASTS_MAX: usize = 16;
 /// What a host answers to every call once it has ended by itself. It is then dropped, and another
-/// is opened after a pause.
+/// is opened at once, or after a pause when it answered so at its first drawing.
 pub const GONE: PlatformError = PlatformError::Unavailable { what: "the shell thread" };
 
 /// What the component claims.
@@ -299,8 +303,8 @@ enum Notice {
     Unshown,
     /// The host said it drew it; after [`REACTION`] the user knows.
     Shown,
-    /// They know: they pressed since the core last was not muted, or have had [`REACTION`] to
-    /// see it.
+    /// They know: they pressed since the core's last snapshot that was not muted, or have had
+    /// [`REACTION`] to see it.
     Known,
 }
 
@@ -408,11 +412,12 @@ impl Desk {
         state.made(effect.mono);
         if let Effect::Hud(hud) = effect.body {
             let muted = hud.mic == MicState::Muted;
+            // Also with no change: a press made since may never have shown here as a mute.
+            if !muted {
+                state.notice = Notice::Unshown;
+            }
             if state.muted != Some(muted) {
                 state.muted = Some(muted);
-                if !muted {
-                    state.notice = Notice::Unshown;
-                }
                 state.news = true;
             }
         } else if let Effect::Notify(toast) = effect.body
@@ -425,12 +430,19 @@ impl Desk {
         self.changed.notify_one();
     }
 
-    /// The tray shows `muted` now, as the host answered. From here the user may see a mute.
+    /// The tray shows `muted` now, as the host answered. From here the user may see the core's
+    /// mute, but not one the core undid while the tray drew it.
     fn drew(&self, muted: bool) {
         let mut state = self.lock();
         if state.notice != Notice::Known {
-            state.notice = if muted { Notice::Shown } else { Notice::Unshown };
+            let shown = muted && state.muted == Some(true);
+            state.notice = if shown { Notice::Shown } else { Notice::Unshown };
         }
+    }
+
+    /// Asks the thread for a keep now, as for a host dropped after it answered [`GONE`].
+    fn keep_now(&self) {
+        self.lock().kept = false;
     }
 
     fn running(&self) -> bool {
@@ -547,7 +559,8 @@ impl<H: ShellHost> Keeper<H> {
 
     /// Does `work`. Each call of the host's may block, so none begins once the component stops.
     fn act(&mut self, work: Work) {
-        if self.host.is_none() && work.keep {
+        let opening = self.host.is_none() && work.keep;
+        if opening {
             self.open();
         }
         let Some(host) = self.host.as_ref().filter(|_| self.desk.running()) else { return };
@@ -572,6 +585,10 @@ impl<H: ShellHost> Keeper<H> {
             }
             if gone {
                 self.host = None;
+                // One that ends at once waits for the next pause.
+                if !opening {
+                    self.desk.keep_now();
+                }
                 return;
             }
         }

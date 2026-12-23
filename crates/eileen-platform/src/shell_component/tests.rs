@@ -136,6 +136,8 @@ struct Seen {
     refuse_toasts: bool,
     /// What it answers to every call once it has ended by itself, until another is opened.
     ended: Option<PlatformError>,
+    /// What each shell opened answers from its first call, as one that has ended already.
+    ending: Option<PlatformError>,
     hotkeys: Vec<(String, u32)>,
     draws: Vec<TrayState>,
     toasts: Vec<String>,
@@ -274,7 +276,7 @@ impl Bench {
         let open: OpenShell<Shell> = Box::new(move |_ask| {
             let mut seen = host.lock().unwrap();
             seen.call();
-            seen.ended = None;
+            seen.ended = seen.ending.clone();
             seen.refuse_start.clone().map_or_else(|| Ok(Shell::new(&host)), Err)
         });
         let parts = ShellParts { open, spawn, report: reporter(&reports), mute };
@@ -406,9 +408,13 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
     desk.take(hud(MicState::Listening));
     assert_eq!(press(), UserInput::SetMute(true), "their own mute");
-    // The first of these was on its way before the press.
-    says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
+    desk.take(hud(MicState::Muted));
     assert_eq!(press(), UserInput::ToggleMute, "is no news to them");
+    desk.take(hud(MicState::Listening));
+    press();
+    // The first may have been on its way before the press, or after a mute that never showed.
+    says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
+    assert_eq!(press(), UserInput::SetMute(true), "either way this mute may be news");
 }
 
 #[test]
@@ -449,6 +455,34 @@ fn a_mute_nothing_vouched_for_leaves_the_user_unaware() {
     desk.ask(UserInput::ToggleMute);
     let forged = [UserInput::SetMute(true), UserInput::SetMute(true)];
     assert_eq!(core.heard(), forged, "a program's mute does not make the next press unmute");
+}
+
+#[test]
+fn a_drawing_that_answers_after_an_unmute_shows_no_later_mute() {
+    let core = Core::with_room(9);
+    let desk = desk(&core, MicState::Listening);
+    desk.take(hud(MicState::Muted));
+    desk.take(hud(MicState::Listening));
+    desk.drew(true);
+    // Neither the unmute nor this mute is drawn: the taskbar refuses, or Explorer hangs.
+    desk.take(hud(MicState::Muted));
+    assert_eq!(desk.lock().pause(), KEEP_EVERY, "the tray drew the mute before the unmute");
+    desk.lapse(&mut desk.lock());
+    desk.ask(UserInput::ToggleMute);
+    assert_eq!(core.heard(), [UserInput::SetMute(true)], "so this mute was never shown");
+}
+
+#[test]
+fn a_press_whose_mute_never_showed_tells_nothing_of_a_later_one() {
+    let core = Core::with_room(9);
+    let desk = desk(&core, MicState::Listening);
+    desk.ask(UserInput::ToggleMute);
+    // Undone within the driver's hold, or lost to a core that started again.
+    desk.take(hud(MicState::Listening));
+    desk.take(hud(MicState::Muted));
+    desk.ask(UserInput::ToggleMute);
+    let mutes = [UserInput::SetMute(true), UserInput::SetMute(true)];
+    assert_eq!(core.heard(), mutes, "the spoken mute after it is news to them");
 }
 
 #[test]
@@ -604,9 +638,19 @@ fn a_shell_that_ends_during_the_run_is_opened_again() {
     let neither = Mutes { hotkey: Way::Missing(GONE), tray: Way::Missing(GONE) };
     assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(neither)), "the hotkey went too");
     bench.draws();
-    bench.a_pause_passes();
-    assert_eq!(bench.tooltips(), ["Eileen: muted (ctrl+alt+m unmutes)"], "another has both");
+    assert!(bench.turn(), "another is opened at once");
+    assert_eq!(bench.tooltips(), ["Eileen: muted (ctrl+alt+m unmutes)"], "and has both");
     assert_eq!(bench.reports(), [both]);
+    let mut seen = bench.seen.lock().unwrap();
+    (seen.ended, seen.ending) = (Some(GONE), Some(GONE));
+    drop(seen);
+    bench.a_pause_passes();
+    assert!(bench.turn(), "opened at once again");
+    let calls = bench.seen.lock().unwrap().calls;
+    assert!(bench.keeper.host.is_none(), "but it ended before its first drawing");
+    assert!(!bench.turn(), "so the one after waits for a pause");
+    bench.a_pause_passes();
+    assert_eq!(bench.seen.lock().unwrap().calls, calls + 3, "one opening, its hotkey, its tray");
 }
 
 #[test]

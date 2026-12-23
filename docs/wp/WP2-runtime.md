@@ -1145,13 +1145,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
     starts only when the shell answers that it drew the mute. A drawing that was refused, or that
     passed its 5 s deadline because Explorer hung, starts none, so a press that waited in Windows'
     queue while the shell thread drew is still in time, however long the drawing took; the next
-    drawing that works starts it, at the next keep (below). A `SetMute(true)` from the shell, a
-    posted message nothing vouched for, does not count as the user's press, so a program's mute does
-    not turn the next press into an unmute; `doubt.rs` judges the same by the press's own message
-    time, and both stay. **What it costs:** someone who says "mute" and within that second presses
-    on purpose to unmute stays muted. They hear nothing, the icon stays red, and their next press,
-    however soon, unmutes. A mute they pressed for has no such second. One press more is the smaller
-    mistake: the other is a microphone that is on while they believe it is off.
+    drawing that works starts it, at the next keep (below). A drawing that answers only after the
+    core unmuted shows no mute, so a mute after that unmute waits for its own drawing. A press made
+    to mute counts only until a snapshot says the core is not muted: the driver's hold can replace
+    the snapshot of that mute, and a core that starts again can lose the press, so the user may
+    never have seen the mute they asked for, and a spoken one later is news. A `SetMute(true)` from
+    the shell, a posted message nothing vouched for, does not count as the user's press, so a
+    program's mute does not turn the next press into an unmute; `doubt.rs` judges the same by the
+    press's own message time, and both stay. **What it costs:** someone who says "mute" and within
+    that second presses on purpose to unmute stays muted. They hear nothing, the icon stays red, and
+    their next press, however soon, unmutes. A mute they pressed for has no such second, unless a
+    snapshot from before it came in between. One press more is the smaller mistake: the other is a
+    microphone that is on while they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
     30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
     and the tray is drawn again. News does not put this off: the stamp of the core's effects says
@@ -1163,10 +1168,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **A shell that ends during the run.** Any program of the same user can post the note that ends
     the shell thread's loop, and the hotkey and the icon go with it. `WinShell` then answers `GONE`,
     since its command queue went too, at the latest when the tray is drawn again at the next keep.
-    The component logs both ways as missing, drops the shell and starts another at the keep after,
-    so both are back within two keeps: about a minute with nothing else going on, three minutes at
-    most when the core keeps sending news. Not at once, so that a shell which keeps ending costs one
-    start every 30 s and no more.
+    The component logs both ways as missing, drops the shell and starts another at once, so both
+    are back within one keep: 30 s with nothing else going on, about 90 s at most when the core
+    keeps sending news. A shell that answers `GONE` already at its first drawing is not started again
+    until the next keep, so one that keeps ending costs one start every 30 s and no more.
   - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
     `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
     refused add every later change failed. `set_tray` now writes the tooltip each time, which fails
@@ -1197,7 +1202,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (28), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (30), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
     core, a press made to mute keeps the microphone off when another mute came first, whether its
     snapshot had arrived or not, and the next physical press turns it on. On Windows' desktop, in
