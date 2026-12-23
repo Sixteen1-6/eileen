@@ -176,8 +176,8 @@ impl Grounding for LinuxDesktop {
     }
 
     /// `Unavailable`: the audio server knows which apps capture from the microphone, and no client
-    /// of it is built yet. WP10's record proposes one for this crate and `eileen-audio-linux` to
-    /// share ("The audio-server client on Linux").
+    /// of it is built yet. `eileen-audioserver-linux` is to be one, which BUILD.md section 3.1 lets
+    /// this crate and `eileen-audio-linux` share.
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
         Err(PlatformError::Unavailable { what: MIC })
     }
