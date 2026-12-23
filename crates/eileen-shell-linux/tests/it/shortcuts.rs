@@ -371,7 +371,8 @@ pub(super) async fn respond(
 }
 
 /// Emits the portal's `member`, `Activated` or `Deactivated`, for the shortcut `id` of
-/// `session`, from `conn` to `caller`.
+/// `session`, from `conn` to `caller`. Its time is always the same, so for a hotkey that may
+/// unmute each after a session's first is a replay.
 pub(super) async fn press(
     conn: &zbus::Connection,
     caller: &str,
@@ -379,7 +380,19 @@ pub(super) async fn press(
     session: &OwnedObjectPath,
     id: &str,
 ) {
-    let body = (session, id, 7_u64, HashMap::<&str, Variant<'_>>::new());
+    press_at(conn, caller, member, session, id, 7).await;
+}
+
+/// As [`press`], with the signal's own `time`, in milliseconds.
+pub(super) async fn press_at(
+    conn: &zbus::Connection,
+    caller: &str,
+    member: &str,
+    session: &OwnedObjectPath,
+    id: &str,
+    time: u64,
+) {
+    let body = (session, id, time, HashMap::<&str, Variant<'_>>::new());
     conn.emit_signal(Some(caller), PORTAL_PATH, SHORTCUTS, member, &body).await.unwrap();
 }
 
@@ -573,7 +586,7 @@ async fn only_this_sessions_signals_from_the_portal_are_events() {
     );
     press(&portal, &to, "Activated", &ours, "hotkey-1").await;
     press(&portal, &to, "Deactivated", &ours, "hotkey-1").await;
-    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned()));
+    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned(), 7));
     assert_eq!(events.next().await, down, "the session's own press");
     let up = Some(ShortcutEvent::Deactivated("hotkey-1".to_owned()));
     assert_eq!(events.next().await, up, "and its release, in order");
@@ -605,7 +618,7 @@ async fn only_this_sessions_shortcuts_changed_is_a_change_with_the_new_triggers(
         "another session's change and a malformed one are passed over, and this session's \
          comes before the press sent after it, with the desktop's new words for the trigger"
     );
-    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned()));
+    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned(), 7));
     assert_eq!(events.next().await, down, "then the press");
 }
 
@@ -622,7 +635,7 @@ async fn the_sessions_close_ends_its_events() {
     let theirs = handle("session", ":1.999", "other");
     portal.emit_signal(Some(&*to), &theirs, SESSION, "Closed", &no_details).await.unwrap();
     press(&portal, &to, "Activated", &ours, "hotkey-1").await;
-    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned()));
+    let down = Some(ShortcutEvent::Activated("hotkey-1".to_owned(), 7));
     assert_eq!(events.next().await, down, "another session's close is passed over");
     portal.emit_signal(Some(&*to), &ours, SESSION, "Closed", &no_details).await.unwrap();
     assert_eq!(events.next().await, Some(ShortcutEvent::Closed), "the session's own close");

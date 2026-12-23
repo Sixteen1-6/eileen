@@ -85,13 +85,34 @@ pub(crate) fn npm_layout(scratch: &Scratch, version: &str) -> (PathBuf, PathBuf)
     (shim, exe)
 }
 
+/// What `npm install -g` of a package with the CLI's `bin` leaves under `prefix`, a folder of
+/// `scratch`'s, as npm 11.21.3 does with `--prefix` and with `NPM_CONFIG_PREFIX`: the link in
+/// `bin/` and the binary it leads to, writable by the user alone whatever the umask.
+#[cfg(unix)]
+pub(crate) fn npm_global(scratch: &Scratch, prefix: &Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let package = Path::new("lib/node_modules/@anthropic-ai/claude-code");
+    let exe = prefix.join(package).join("bin/claude.exe");
+    let link = prefix.join("bin/claude");
+    for file in [&exe, &link] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    fs::write(&exe, "binary").unwrap();
+    fs::write(prefix.join(package).join("package.json"), "{\"version\":\"2.1.304\"}").unwrap();
+    symlink(Path::new("..").join(package).join("bin/claude.exe"), &link).unwrap();
+    for path in exe.ancestors().take_while(|path| path.starts_with(scratch.path())) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (link, exe)
+}
+
 /// A Windows host whose `PATH` is `dirs`, with no npm or native folder of its own.
 pub(crate) fn windows_env(dirs: &[&Path]) -> LocateEnv {
     LocateEnv {
         path_dirs: dirs.iter().map(|dir| dir.to_path_buf()).collect(),
-        appdata: None,
-        home: None,
         windows: true,
+        ..LocateEnv::default()
     }
 }
 
@@ -127,6 +148,7 @@ fn malformed_shims_cannot_select_the_package_binary() {
         assert_eq!(
             locate_claude(&env),
             Err(LocateError::NoUsableCli {
+                windows: true,
                 refused: vec![Refusal {
                     path: shim.clone(),
                     reason: RefusalReason::ShimWithoutBinary,
@@ -230,6 +252,7 @@ fn a_shim_that_runs_a_node_script_is_refused() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: shim, reason: RefusalReason::ShimWithoutBinary }],
         }),
         "a package without a native binary has no real executable to run"
@@ -265,6 +288,7 @@ fn the_desktop_app_copy_is_refused() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: exe, reason: RefusalReason::DesktopApp }],
         }),
         "the copy bundled with the Claude desktop app is never run"
@@ -304,6 +328,7 @@ fn a_shim_that_leads_into_the_desktop_app_is_refused() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: shim, reason: RefusalReason::DesktopApp }],
         }),
         "the shim's target is checked as well as the shim"
@@ -323,9 +348,34 @@ fn a_missing_cli_is_a_typed_error() {
         found,
         Err(LocateError::NotFound {
             searched: vec![empty, scratch.path().join("Roaming").join("npm")],
+            windows: true,
         }),
         "every folder searched is named, PATH first and then the npm folder"
     );
+}
+
+#[test]
+fn a_missing_cli_off_windows_names_the_native_installer() {
+    let missing = |windows| locate_claude(&LocateEnv { windows, ..LocateEnv::default() });
+    assert_eq!(
+        missing(false).unwrap_err().to_string(),
+        "no claude CLI was found (searched 0 folders); Claude Code's native installer puts one in \
+         ~/.local/bin, which Eileen always searches",
+        "the install Eileen finds whatever PATH it was started with"
+    );
+    assert_eq!(
+        missing(true).unwrap_err().to_string(),
+        "no claude CLI was found (searched 0 folders)",
+        "on Windows npm's folder is as good a route"
+    );
+    let unusable = |windows| LocateError::NoUsableCli { refused: Vec::new(), windows }.to_string();
+    assert_eq!(
+        unusable(false),
+        "no usable claude CLI was found (0 passed over); Claude Code's native installer puts one \
+         in ~/.local/bin, which Eileen always searches",
+        "the same route when every claude found was passed over"
+    );
+    assert_eq!(unusable(true), "no usable claude CLI was found (0 passed over)", "on Windows");
 }
 
 #[test]
@@ -339,6 +389,7 @@ fn a_folder_under_the_users_claude_folder_is_never_searched() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: local, reason: RefusalReason::UnderClaudeFolder }],
         }),
         "a PATH folder under .claude is refused before anything in it is looked at"
@@ -446,6 +497,7 @@ fn a_shim_in_the_native_folder_is_not_taken_for_the_native_install() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: shim, reason: RefusalReason::UnknownInstall }],
         }),
         "the native installer writes no shims, so where it leads decides"
@@ -464,6 +516,7 @@ fn a_shim_that_names_a_binary_outside_the_npm_package_is_passed_over() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: shim, reason: RefusalReason::UnknownInstall }],
         }),
         "a shim is accepted only when it leads into npm's package"
@@ -483,6 +536,7 @@ fn a_shim_that_leads_under_a_claude_folder_is_refused_before_anything_there_is_l
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: true,
             refused: vec![Refusal { path: shim, reason: RefusalReason::UnderClaudeFolder }],
         }),
         "refused by name: the target does not even exist, so no check of it ran first"
@@ -513,6 +567,7 @@ fn a_link_into_the_desktop_app_is_refused() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: link, reason: RefusalReason::DesktopApp }],
         }),
         "the link's target is checked, not only the link"
@@ -534,6 +589,7 @@ fn a_link_into_a_claude_folder_is_refused_without_following_it() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: link, reason: RefusalReason::UnderClaudeFolder }],
         }),
         "refused by the target's name: the target does not exist, so nothing followed the link"
@@ -554,6 +610,7 @@ fn a_folder_link_on_the_way_is_followed_too() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: link.join("claude"), reason: RefusalReason::DesktopApp }],
         }),
         "a linked folder, like a Windows junction, is resolved before the desktop check"
@@ -574,6 +631,7 @@ fn a_path_folder_linked_into_a_claude_folder_is_refused() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: link, reason: RefusalReason::UnderClaudeFolder }],
         }),
         "the folder's link is read, and its target refused by name before anything in it"
@@ -610,6 +668,7 @@ fn a_unix_claude_outside_both_layouts_is_passed_over() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: stray, reason: RefusalReason::UnknownInstall }],
         }),
         "neither npm's link nor the native installer's"
@@ -632,6 +691,7 @@ fn a_link_in_the_native_folder_to_another_binary_is_passed_over() {
     assert_eq!(
         found,
         Err(LocateError::NoUsableCli {
+            windows: false,
             refused: vec![Refusal { path: link, reason: RefusalReason::UnknownInstall }],
         }),
         "the folder the link sits in does not make what it leads to the native install"

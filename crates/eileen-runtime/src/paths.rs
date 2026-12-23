@@ -67,15 +67,14 @@
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
 //! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. [`wide`] reads the
-//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Both
-//! still read Windows' form alone, so a Linux path is `Unknown` before it is classified. Not
-//! here yet: the `Notes` class, which waits for WP7's amendment of D77's shapes, `runs_code`
-//! and `opens_web`.
+//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Both take
+//! the same form. Not here yet: the `Notes` class, which waits for WP7's amendment of D77's
+//! shapes, `runs_code` and `opens_web`.
 
 use eileen_contracts::core_io::PathClass;
-/// The grammar [`classify`] and [`PathScope::problem`] take, named here so the composition root
-/// reaches it through the crate that places its paths.
-pub use eileen_platform::PathForm;
+/// The grammar [`classify`] and [`PathScope::problem`] take, and what reads a path's final path,
+/// named here so the composition root reaches them through the crate that places its paths.
+pub use eileen_platform::{PathForm, PathProbe};
 
 pub mod place;
 pub mod wide;
@@ -485,6 +484,14 @@ impl Parsed {
 
 fn is_dot(part: &str) -> bool {
     part == "." || part == ".."
+}
+
+/// What a path of `form` is joined with.
+const fn separator(form: PathForm) -> char {
+    match form {
+        PathForm::Windows => '\\',
+        PathForm::Linux => '/',
+    }
 }
 
 /// The root a path's first component names, and the rest: a drive letter needs a separator

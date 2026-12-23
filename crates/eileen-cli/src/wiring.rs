@@ -14,7 +14,8 @@
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
-//!   CLI. Their files are made last, by [`Routes::make`].
+//!   CLI. Their files are made last, by [`Routes::make`], and then, on Linux, the default
+//!   speakers for a run given no capture.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
@@ -27,6 +28,7 @@
 //!   warning says so. On any other OS the core speaks UTC.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
@@ -36,7 +38,6 @@ use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
 use eileen_runtime::bootstrap::SliceResolver;
 use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
-use eileen_runtime::sessions::Sessions;
 
 pub mod endpoints;
 pub mod harness;
@@ -44,6 +45,7 @@ pub mod routes;
 mod servers;
 pub mod speech;
 
+use endpoints::Registry;
 use routes::stub::Stub;
 use routes::{Routes, Sound};
 pub use servers::parts as server_parts;
@@ -61,6 +63,7 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let platform = platform(root.data_dir)?;
     let (parts, doing) = server_parts(root, &platform);
+    let probe = Arc::clone(&parts.probe);
     let made = servers(root, parts)?;
     let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;
     // Last of all that can fail here: a run refused for a port or a pipe makes no file, and
@@ -68,28 +71,29 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
     let config = core_config();
-    let models = models(args, root, made.sessions, &config.config.routing, &doing, stub);
+    let registry = Registry { sessions: made.sessions, probe };
+    let models = models(args, root, registry, &config.config.routing, &doing, stub);
     let mut wired = core(&platform, config, models, speech, sound);
     wired.components.extend(made.components);
     Ok(wired)
 }
 
 /// What answers the core's brain and worker effects: the recording's responder under
-/// `--replay-models`, otherwise the harness over `sessions` with the core's `routing`, which
+/// `--replay-models`, otherwise the harness over `registry` with the core's `routing`, which
 /// records in `doing` what each session is on and starts `stub` in place of `claude` when there
 /// is one.
 #[must_use]
 pub fn models(
     args: &RunArgs,
     root: &Root<'_>,
-    sessions: Sessions,
+    registry: Registry,
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, sessions, routing, doing, stub),
+        None => harness::component(root, registry, routing, doing, stub),
     }
 }
 
@@ -183,9 +187,9 @@ fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     vec![eileen_shell_win::component(&eileen_shell_win::ShellConfig)]
 }
 
-/// The shell on the platform's bridge: toasts, the tray's mute item and the mute hotkey, each of
-/// which only mutes, and the core's mute on the tray. Its module doc says what it leaves out
-/// (unmute, approve, deny) and why.
+/// The shell on the platform's bridge: toasts, the tray's mute item, which only mutes, the mute
+/// hotkey, which unmutes too, and the core's mute on the tray. Its module doc says what it leaves
+/// out (approve, deny, an unmute from the tray) and why.
 #[cfg(target_os = "linux")]
 fn platform_components(platform: &Platform) -> Vec<Box<dyn Component>> {
     let config = eileen_shell_linux::ShellConfig {

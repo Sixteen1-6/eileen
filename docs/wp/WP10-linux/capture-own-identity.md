@@ -2,10 +2,10 @@
 
 ## Progress
 
-- `wp10/capture-own-identity` (amendment: WP10's own crates, and a stand-in server in the tests of
-  WP4's `eileen-audio`): what the user sets on Eileen's microphone or its loopback in a mixer stays
-  with that stream, and a microphone that the server puts on a sink's monitor is opened on the
-  default microphone instead. The client's `RecordSpec` says which of the two a stream is
+- `wp10/capture-own-identity`, #858 (amendment: WP10's own crates, and a stand-in server in the
+  tests of WP4's `eileen-audio`): what the user sets on Eileen's microphone or its loopback in a
+  mixer stays with that stream, and a microphone that the server puts on a sink's monitor is opened
+  on the default microphone instead. The client's `RecordSpec` says which of the two a stream is
   (`RecordIdentity`): the loopback has an `application.id` of its own, `eileen.loopback`, and the
   name "Echo cancellation" in a mixer, and the microphone keeps what it had, known by
   `application.name` "Eileen" and named "Recording", so a choice already saved for it holds. The

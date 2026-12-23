@@ -1,14 +1,15 @@
 //! The harness `eileen run` starts: its configuration from this machine, the runtime's session
 //! registry as its [`Endpoints`], and the trace guard's redactor.
 //!
-//! - **Data folder.** One string for both: a full path and, on Windows, its final path. The
-//!   harness builds each session's own folders from it and the registry places paths against
+//! - **Data folder.** One string for both: a full path and, on Windows and Linux, its final path.
+//!   The harness builds each session's own folders from it and the registry places paths against
 //!   it, so a session's own folder never reads as Eileen's data.
 //! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
-//!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%` and profile, and
-//!   the process's environment, from which each session's is built. A part that cannot be
-//!   found is left empty, which the harness refuses at a session's start, and a
-//!   `harness.unset` warning names it: the rest of Eileen still runs.
+//!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%`, profile, npm
+//!   prefix and nvm folder, and the process's environment, from which each session's is built,
+//!   with the toolchain folders `toolchain_dirs` finds off Windows for a coding job's `PATH`.
+//!   A part that cannot be found is left empty, which the harness refuses at a session's start,
+//!   and a `harness.unset` warning names it: the rest of Eileen still runs.
 //! - **The stub.** With `--stub-harness` the executable is [`Stub`]'s, no `claude` is looked for,
 //!   and the registry's endpoints hand each session the script.
 //! - **Jobs.** The run's registry of jobs, which the servers check callers against: each
@@ -20,44 +21,45 @@
 //!   the harness keeps what it resolved when the install layout records one (for the run only
 //!   otherwise). The harness resolves a name when the first session naming it starts, so
 //!   nothing here waits on the CLI.
-//! - **Run-wide folders.** Read once here on Windows ([`RunWide::read`], then their final
-//!   paths and the data folder's); a `paths.partial` warning names the variables it could not
-//!   use and counts the folders it could not resolve. Elsewhere the lists are empty until
-//!   WP10, and every path is `Unknown` anyway, since the placement reads no Unix path.
+//! - **Run-wide folders.** Read once here on Windows and Linux, in the OS's own layout
+//!   ([`RunWide::read`], then their final paths and the data folder's, through the servers'
+//!   probe); a `paths.partial` warning names the variables it could not use and counts the
+//!   folders it could not resolve. Elsewhere the lists are empty, and every path is `Unknown`
+//!   anyway, since no probe reads it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
-use eileen_harness::locate::{ClaudeVersion, LocateEnv, locate_claude};
+use eileen_harness::locate::{ClaudeInstall, LocateEnv, locate_claude, toolchain_dirs};
 use eileen_harness::session::HostEnv;
 use eileen_harness::{BrainModel, BrainSetup, Doing, HarnessConfig, SessionEndpoints};
 use eileen_runtime::Component;
 use eileen_runtime::cli::{Root, shim_path};
+use eileen_runtime::paths::PathProbe;
 use eileen_runtime::paths::wide::RunWide;
-use eileen_runtime::sessions::Sessions;
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::names;
 
-use super::endpoints::Endpoints;
+use super::endpoints::{Endpoints, Registry};
 use super::routes::stub::{Scripted, Stub};
 
-/// The harness over `sessions`, for the run `root` describes, with the core's `routing`,
+/// The harness over `registry`, for the run `root` describes, with the core's `routing`,
 /// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
 /// one.
 #[must_use]
 pub fn component(
     root: &Root<'_>,
-    sessions: Sessions,
+    registry: Registry,
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
 ) -> Box<dyn Component> {
-    let (data_dir, wide) = run_wide(root);
+    let (data_dir, wide) = run_wide(root, &*registry.probe);
     let folder = PathBuf::from(&data_dir);
     let cfg = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
-    let endpoints = Endpoints::new(sessions, data_dir, wide);
+    let endpoints = Endpoints::new(registry, data_dir, wide);
     let endpoints: Arc<dyn SessionEndpoints> = match stub {
         Some(stub) => Arc::new(Scripted { endpoints, stub }),
         None => Arc::new(endpoints),
@@ -85,13 +87,19 @@ pub fn config(
         tracing::warn!(name: names::HARNESS_UNSET, part = "shim", error = %error);
         PathBuf::new()
     });
-    let (claude_exe, claude_version) = if let Some(stub) = stub {
+    let install = if let Some(stub) = stub {
         vars.push(stub.var());
-        (stub.exe().to_path_buf(), None)
+        None
     } else {
         claude(&vars)
     };
-    let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
+    let mut host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
+    host.toolchain_dirs = toolchain_dirs(&host, install.as_ref());
+    let (claude_exe, claude_version) = match (stub, install) {
+        (Some(stub), _) => (stub.exe().to_path_buf(), None),
+        (None, Some(install)) => (install.exe, install.version),
+        (None, None) => (PathBuf::new(), None),
+    };
     HarnessConfig {
         data_dir,
         shim_exe,
@@ -106,13 +114,13 @@ pub fn config(
     }
 }
 
-/// The located `claude` and its version; an empty path, with a warning, when there is none.
-fn claude(vars: &[(String, String)]) -> (PathBuf, Option<ClaudeVersion>) {
+/// The located `claude`; a warning, when there is none.
+fn claude(vars: &[(String, String)]) -> Option<ClaudeInstall> {
     match locate_claude(&locate_env(vars)) {
-        Ok(install) => (install.exe, install.version),
+        Ok(install) => Some(install),
         Err(error) => {
             tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
-            (PathBuf::new(), None)
+            None
         }
     }
 }
@@ -129,7 +137,8 @@ pub fn brain(routing: &RoutingConfig) -> BrainSetup {
     }
 }
 
-/// Where to look for the CLI: the process's `PATH`, `%APPDATA%` and profile.
+/// Where to look for the CLI: the process's `PATH`, `%APPDATA%`, profile, npm prefix and nvm
+/// folder.
 fn locate_env(vars: &[(String, String)]) -> LocateEnv {
     let windows = cfg!(windows);
     let get = |wanted: &str| {
@@ -148,18 +157,23 @@ fn locate_env(vars: &[(String, String)]) -> LocateEnv {
             .unwrap_or_default(),
         appdata: get("APPDATA").map(PathBuf::from),
         home: get(if windows { "USERPROFILE" } else { "HOME" }).map(PathBuf::from),
+        npm_prefix: get("NPM_CONFIG_PREFIX")
+            .or_else(|| get("npm_config_prefix"))
+            .map(PathBuf::from),
+        nvm_dir: get("NVM_DIR").map(PathBuf::from),
         windows,
     }
 }
 
-/// Eileen's data folder as the classifier compares it, and the run-wide lists.
-#[cfg(windows)]
-fn run_wide(root: &Root<'_>) -> (String, RunWide) {
+/// Eileen's data folder as the classifier compares it, and the run-wide lists, both read through
+/// `probe`.
+#[cfg(any(windows, target_os = "linux"))]
+fn run_wide(root: &Root<'_>, probe: &dyn PathProbe) -> (String, RunWide) {
+    use eileen_runtime::paths::PathForm;
     use eileen_runtime::paths::wide::AT_START;
 
-    let probe = eileen_shell_win::WinPathProbe::new(Arc::clone(root.clock));
-    let mut wide = RunWide::read(var).finals(&probe, AT_START);
-    let data_dir = wide.data_folder(absolute(root.data_dir), &probe, AT_START);
+    let mut wide = RunWide::read(PathForm::NATIVE, var).finals(probe, AT_START);
+    let data_dir = wide.data_folder(absolute(root.data_dir), probe, AT_START);
     if !wide.unread.is_empty() || wide.unresolved > 0 {
         tracing::warn!(
             name: names::PATHS_PARTIAL,
@@ -172,14 +186,14 @@ fn run_wide(root: &Root<'_>) -> (String, RunWide) {
 
 /// The process's variable `name`: a function, not `std::env::var_os` itself, so it takes a
 /// name of any lifetime.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn var(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
 
-/// Eileen's data folder, and no run-wide lists until WP10 reads Linux's.
-#[cfg(not(windows))]
-fn run_wide(root: &Root<'_>) -> (String, RunWide) {
+/// Eileen's data folder, and no run-wide lists on an OS whose layout is not written yet.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn run_wide(root: &Root<'_>, _probe: &dyn PathProbe) -> (String, RunWide) {
     (absolute(root.data_dir), RunWide::default())
 }
 
@@ -188,3 +202,6 @@ fn run_wide(root: &Root<'_>) -> (String, RunWide) {
 fn absolute(path: &Path) -> String {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
 }
+
+#[cfg(test)]
+mod tests;

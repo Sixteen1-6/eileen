@@ -1,5 +1,6 @@
 //! The inputs `LinuxShell::with_inputs` hands the core: the mute hotkey's press and the tray's
-//! mute item, each a mute and nothing more, through a bridge on the private bus, against the
+//! mute item, each a mute and nothing more while no `set_tray` says that the core is muted
+//! (`shell_unmute` has the presses that unmute), through a bridge on the private bus, against the
 //! `GlobalShortcuts` portal fake and the tray watcher fake, with `shell_host`'s, `shell_shortcuts`'
 //! and `tray`'s rigs. The hotkeys' presses are timed by a `ManualClock` the test moves.
 
@@ -60,7 +61,10 @@ fn the_mute_hotkey_mutes_once_for_each_press_and_no_other_hotkey_asks_anything()
     for (member, id) in held.into_iter().chain(other).chain(again) {
         send(member, id);
     }
-    let (mute, other) = (LinuxShellEvent::Hotkey(MUTE_HOTKEY), LinuxShellEvent::Hotkey(2));
+    let (mute, other) = (
+        LinuxShellEvent::Hotkey { id: MUTE_HOTKEY, made: None },
+        LinuxShellEvent::Hotkey { id: 2, made: None },
+    );
     assert_eq!(
         presses(&mut events, 4),
         [mute.clone(), other.clone(), mute, other],
@@ -103,8 +107,8 @@ fn a_mute_press_whose_release_never_came_leaves_the_next_press_muting() {
         let mut heard = Vec::new();
         loop {
             match events.blocking_recv().unwrap() {
-                LinuxShellEvent::Hotkey(2) => return heard,
-                LinuxShellEvent::Hotkey(id) => heard.push(id),
+                LinuxShellEvent::Hotkey { id: 2, .. } => return heard,
+                LinuxShellEvent::Hotkey { id, .. } => heard.push(id),
                 LinuxShellEvent::ShortcutsBound(_)
                 | LinuxShellEvent::ShortcutsRefused(_)
                 | LinuxShellEvent::TrayChoice(_) => {}

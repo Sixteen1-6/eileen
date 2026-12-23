@@ -5,10 +5,8 @@
 //!   call gets its turn's authority or its job, and one from a session doing nothing is
 //!   refused. Under `--replay-models` no session runs, and the record stays empty.
 //! - **Path probe.** `eileen-shell-win`'s on Windows, and on Linux the platform's
-//!   `LinuxPathProbe`, the same one the platform gives every caller. On Linux it changes no
-//!   answer yet: the runtime's placement reads Windows' grammar alone, so a Unix path a
-//!   worker's tool names still reads as unknown and is never allowed until it reads Unix paths
-//!   too, as the classifier after it does. On any other OS none, with the same effect.
+//!   `LinuxPathProbe`, the same one the platform gives every caller. On any other OS none, so
+//!   every path a worker's tool names reads as unknown there and is never allowed.
 
 use std::sync::Arc;
 
