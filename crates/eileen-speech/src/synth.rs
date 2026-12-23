@@ -5,7 +5,7 @@
 //! which hands it one clause at a time. The next `Say` goes only once the [`Piece::End`] of the
 //! one before is there, so a queue of one never refuses it.
 
-#![expect(dead_code, reason = "the voice's thread uses it once it lands")]
+#![cfg_attr(not(test), expect(dead_code, reason = "the first voice engine uses the rest of it"))]
 
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -173,6 +173,13 @@ impl Stop {
         } else {
             stopping.hook = Some(Box::new(hook));
         }
+    }
+
+    /// Takes the hook out without running it: whether the run before had set one, for the suite
+    /// every voice has to pass.
+    #[cfg(test)]
+    pub(crate) fn take_hook(&self) -> bool {
+        self.lock().hook.take().is_some()
     }
 
     /// No hook runs under the lock, so none holds up whoever else asks.

@@ -700,6 +700,46 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
 
+- `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
+  runs on, with no voice behind them yet, so `eileen-speech` does what it did before.
+  - **Speaking.** `speaking::Speaking` takes `Speak`, `Cancel` and `Resume` on the connection's task
+    and owes the core an answer to every clause, in order: its sound, then `ClauseReady`, and a
+    `SpeakDone` after each `Speak`. Clauses are numbered on over the commands of one reply, as the
+    stub does (a test compares the two). At most 256 clauses wait; one more is ready at once with no
+    samples, and the core shows its words; a `Speak` none of whose clauses waits is done at once, so
+    each `SpeakDone` that waits comes after its own clauses. Sound goes in frames of at most 1 s, at
+    most 15 s ahead of playback, and only while there is room for it.
+  - **The end of a clause leaves with its `ClauseReady`**, 0.1 s or more of it, or silence when the
+    voice stopped short (decision below).
+  - **The thread.** `voice::Voice::start` runs any `Synth` on `eileen-voice`, one clause at a time.
+    The thread never waits for room, and a clause that is taken back is stopped and read to its end
+    before the next one goes. Dropping `Speaking` stops the clause and closes the queue, and
+    `VoiceThread::join_by` waits for the thread until a time that all engines' threads share.
+  - **A voice that does not work** costs its sound and nothing else. A run gets 6 times what its
+    length took on a quiet PC, between 10 and 20 s. One that takes longer is stopped, and until it
+    comes back each clause is only shown. After three failures in a row the voice is not asked any
+    more. `Speaking::fit` then ends the process so that the next one loads it again: after 10 s in
+    which nobody said anything and no answer was owed, and not before `repair_from`, which the run
+    sets.
+  - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises:
+    the order of the runs, about 24 kHz mono, a stop before and between runs, a hook on the stop for
+    each run, words that make no sound, the limit of a run, one beat a run, and which run is called
+    the last. It passes on a scripted voice and names the broken promise for each of 20 ways to
+    break one. It cannot tell a near rate (22.05 kHz passed on as 24 kHz) from the pace of speech,
+    nor that a hook really ends the model soon, so the first real voice (Phonon, by the owner's
+    choice of 2026-12-23) calls it with its model and also asserts its model's rate and times a stop
+    in the middle of a long run.
+  - **For the parts that follow.** The run starts the voice, gives `speak`, `cancel` and `resume`
+    their commands, joins `ready`, `pump` and `fit` with listening's, drops `Speaking`, and then
+    waits for the threads. `Speaking::fit` is told whether a turn is open or an event waits, and
+    remembers for how long that was not so.
+  - **Evidence.** `speaking::tests` (paused time, the thread played by hand),
+    `speaking::tests::connection` (a real thread that hangs behind a whole connection, which goes on
+    hearing the core for a minute) and `voice::tests`. Each rule above was broken on purpose and a
+    test failed.
+  - **Still to come.** The run that uses it, the first real voice, and remembering the last repair
+    beyond the process (open question below). No sound has been heard from it yet.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
@@ -1614,12 +1654,52 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
     frame too, because a replay brings minutes of audio between two ticks.
 
+- What Eileen says next, and when (`wp4/s1-speech-speaking`): paced by what is left to play, one
+  clause at a time, with the end of each clause tied to the word that it is ready.
+  - **Read.** LiveKit agents'
+    [stream_pacer.py](https://github.com/livekit/agents/blob/14f22c9bf4e2d02a7d96141126df797816d893f5/livekit-agents/livekit/agents/tts/stream_pacer.py),
+    `fallback_adapter.py` and `voice/room_io/_output.py` (Apache-2.0); Pipecat's
+    [base_output.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/transports/base_output.py)
+    and `services/kokoro/tts.py` (BSD-2-Clause); sherpa-onnx's
+    [offline-tts-kokoro-impl.h](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/offline-tts-kokoro-impl.h)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** What is left to play is reckoned from what was sent (LiveKit). The tail of a reply
+    is filled up with silence and leaves before the word that it is over (Pipecat). A long clause is
+    several runs of the model, and between two of them it can be dropped (sherpa-onnx). A voice that
+    failed is asked again later (LiveKit).
+  - **Better here.** LiveKit looks every 0.2 to 0.5 s whether more is needed; here the bell or the
+    exact time wakes the task, and a pause of playback is counted. Pipecat takes a silence of a fixed
+    length for the end of speech; here the core is told each clause's samples. In sherpa-onnx, text
+    that cannot be turned into sound gives an empty result without a word, and a run cannot be
+    stopped; here a failure is named, counted and shown, and a stop reaches into the run. LiveKit
+    gives up a request to a voice service after a time, which does not free a thread inside a local
+    model, and neither sherpa-onnx's Kokoro nor Pipecat's sets a limit, as read. Here the clause is
+    answered at the limit, the listening goes on, and the voice is used again if its run comes back.
+  - **Why the end is held back.** The core counts a `Drained` for the clauses it knows to be ready.
+    Tried on `Turns`: a clause whose sound had all played before its `ClauseReady` came kept the
+    floor after `SpeakDone`, until some later sound ran dry. A voice knows its last run only if it
+    is told, so when the clause ends on a run that was not marked last, 0.1 s of silence goes with
+    the word instead and is counted in its samples.
+  - **A late run is no broken voice.** A PC that slept or ran out of memory brings a run back after
+    its limit. So the voice is asked again then, and only three failures in a row give it up. A
+    voice that is not installed is an answer and counts as no failure: loading the engine again
+    would not find it.
+  - **Ending only in quiet.** The end of the process takes with it whatever was said and has not
+    left, also the end of a turn. So 10 s have to pass in which no turn was open, no event waited,
+    and nothing was said, owed or played, well over the 2 s a write may take.
+
 Open questions the speech series has raised, each proposed in its pull request:
 
 - Setup's fuzz target (`wp4/s1-speech-setup`). Section 4.7's table does not list `download_head`;
   an amendment should add it, and section 4.2 could name `curl` as what fetches the models.
 - The Silero entry's revision. `v6.2` is a tag, which its owner can move. The SHA-256 makes a moved
   one fail, not pass, but a commit in the address would keep the download working.
+- When the voice was last loaded again (`wp4/s1-speech-speaking`). At most once an hour, but the
+  process that ends forgets it. Proposed: the run notes the time in the data folder, so a voice that
+  breaks in a process's first hour is repaired at once. Until then an hour counts from the start.
+- The rest of a clause whose voice fails in the middle (`wp4/s1-speech-speaking`). The core shows a
+  clause's words only when it had no samples, so the part that was not spoken is neither heard nor
+  shown. It is at most one clause. Proposed: a flag on `ClauseReady` that says it was cut short.
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
   section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
   section 6.6 should say so in an amendment.
