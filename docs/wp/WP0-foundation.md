@@ -39,6 +39,7 @@ records when they exist.
 | 16 | `claude/project-thread-o80c2e` | Check 20's delegated half, from 2026-12-13: `hygiene` runs zizmor 1.31.1 through zizmor-action 0.7.1 over `.github` on every pull request, online audits included, with findings as annotations. Its config assertion, `workflows::tests::zizmor`, fails alone on each rule. Offline, zizmor finds nothing in today's workflows; the nightly end-to-end fixture waits for `nightly.yml` |
 | 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
 | 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
+| 19 | `wp0/guard-roomy` | More builds at once on a computer with room, from 2026-12-21: two to four build slots by memory and processors, no wait for the memory peak when free memory covers every running build whole, a waiting line, and older two-slot guards safe beside it. A 16 GB PC with at least 12 logical processors keeps every rule it had. Tests in `eileen-buildguard::it::roomy` and `capacity::tests`; the decision entry and the measurements below give the reasons. Its amendment of BUILD.md section 6.1 and D54 is separate |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -949,6 +950,46 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   `vm.overcommit_memory` as `eileen-shell-linux` reads it (`CommitLimit` minus `Committed_AS` under
   strict overcommit, else `MemAvailable` plus `SwapFree`), so the guard's samples and the runtime's
   agree.
+- Buildguard, more builds at once (`wp0/guard-roomy`, 2026-12-21). The slots stay and their number
+  follows the computer (`capacity::Capacity`): one per 16 GB of memory, with 2 GB allowed for what
+  firmware keeps, and per 6 logical processors, at least 2 and at most 4. The compile jobs of all
+  builds never exceed the logical processors: a running build is counted at 6, the most one gets,
+  because the holder record names no job count and its format stays. So on fewer than 12 processors
+  a second build gets the ones left over, and on 6 or fewer it waits; the owner's 16 GB PC has 22.
+  From 32 GB (the figure section 2.16 uses for two build-heavy jobs) two more rules apply, where the
+  number of processors is known. The room rule: no wait for the peak when available memory and the
+  window's lowest commit headroom both cover 4 GB for every running build, this build's estimate and
+  the floor, which is 10 GB for a second build and 14 GB for a third with 6 jobs. It counts what the
+  running builds already use twice, so it errs towards waiting. The waiting line: until now every
+  waiting command looked each 5 s and a new one at once, so nothing kept later ones from overtaking
+  without end, only chance.
+  Now one command, refused for want of a slot or of processors, holds `build-next.lock`; the others
+  wait behind it, all of them looking every second, for at most 2 minutes at a time. It then lets
+  the place go and asks for it again a second later, after the others had their look, so turns go
+  round while many wait. The rest of the order stays chance, and exclusive work behind builds that
+  outlast every turn can still wait long. The command next in line also samples memory every 5 s,
+  because builds shorter than their own 10 s tick add no samples and a lapse costs the next one
+  25 s. The ones behind it read no samples: the file holds a day, and reading it took 17 ms a look
+  with 11,400 lines and 57 ms near the size at which it is trimmed.
+  Guards from before this, in other worktrees and in an installed Eileen, know slots 0 and 1 only.
+  Their exclusive work is recognised by one record in both slots, looked for before and after a
+  third slot is taken; their second build applies the old rule to whichever lower slot is held; and
+  a build in slot 2 or 3 moves down at its next 10 s tick once a lower slot is free, so an old guard
+  finds both free only when nothing builds. The gap left: when both lower builds end within one tick
+  of the third, an old guard can start exclusive work beside it for the rest of its run. The job sum
+  holds with old guards there, since they take the lower slots and the count is by slot.
+  Judged and not chosen: one jobserver for the whole computer, as GNU make and cargo have. It would
+  share processors more finely, but it counts processes and not memory; jobserver-rs returns no
+  token for a killed process, and this guard ends every build by killing it; old guards would not
+  see it; and cargo ignores `-j` under one. Read in code for this: bazelbuild/bazel 1d29529
+  (`actions/ResourceManager.java`), facebook/buck2 7559fff (`host_sharing/src/host_sharing.rs`,
+  `priority_gate.rs`), ninja-build/ninja c81aa3f (`src/real_command_runner.cc`, `src/state.h`,
+  `src/jobserver.h`), mirror/make c63a5bc (`src/job.c`, `src/posixos.c`), rust-lang/cargo 6467ce4
+  (`src/compiler/build_runner/mod.rs`), rust-lang/jobserver-rs 3a2a60a (`src/lib.rs`) and
+  mozilla/sccache 9933152 (`src/jobserver.rs`). From Bazel comes admission by the sum of whole
+  estimates, from Buck2 the single request that later ones may not overtake. Better here: every
+  running build is counted whole, with no window in which a new one is trusted, and the place in
+  line ends by itself, so a stopped command cannot hold the rest up.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the
@@ -1097,6 +1138,27 @@ the owner's PC writes its percentiles between these markers and its thresholds t
 <!-- baseline:start -->
 Not measured yet.
 <!-- baseline:end -->
+
+The build guard with room for more builds (`wp0/guard-roomy`, 2026-12-21, on a Mac with 64 GB and
+18 logical processors, about 80 percent of memory free). Six commands started together on a lock
+folder of their own, with a stand-in for cargo that only waits, after 30 s of samples:
+
+| Each build | Before | After |
+|---|---|---|
+| 10 s | 85.2 s from the first start to the last end | 22.2 and 23.2 s |
+| 5 s | 61.2 s | 13.2 and 12.2 s |
+
+One run before and two after, beside other agents' builds. Before, every build ran alone. In the
+guard's log of the day before, slot 1 had served 40 of about 2,300 commands, and 17.2 of the 19.1
+hours spent waiting had ended on the peak rule. On the same folder, with builds of the old guard
+beside the new one: an old exclusive command kept new builds out, a new one kept an old build out,
+and a build that had started in slot 2 kept old exclusive work waiting to its end.
+
+The waiting line under load, with the same stand-in: one build of 150 s, an exclusive command 3 s
+after it, then a build of 20 s asked for every 7 s, 34 in all. The exclusive command kept the others
+out for its two minutes, let them go, and started 326 s after it was asked for: 27 of the later
+builds went first and 7 still waited behind it. So nothing is held up for long, and exclusive work
+in a steady stream of builds waits for a turn that comes by chance.
 
 ## Outcome
 
