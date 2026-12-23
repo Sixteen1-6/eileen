@@ -65,25 +65,26 @@ this file, and it has only those it needs:
   written as what `main` holds once it merges, so no later edit is needed;
 - Findings for other packages, Surprises, Decisions to record, and Measured, and not yet
   verified: what it adds to each. A new finding has a short title and no number, and is cited by
-  its file and that title.
+  its file and that title. A later pull request that settles any of these, or makes it false, says
+  so where it stands, in that file, and keeps its title.
 
 No list names these files, since every pull request would edit it. The squash commit that adds a
-file gives the number and the date:
+file gives the number and the date, in UTC:
 
 ```sh
-git log --first-parent --diff-filter=A --name-only origin/main -- docs/wp/WP10-linux/
+TZ=UTC git log --first-parent --date=iso-local --diff-filter=A --name-only origin/main -- docs/wp/WP10-linux/
 ```
 
 This file's own lists under those headings are closed: nothing is added, moved or renumbered,
 since code cites the findings by number. Only a pull request opened before `wp10/record-per-pr`
 merged may still bring what its branch added to them, or move that to a file of its own. What
 states the present is still edited here, each pull request only the lines its change concerns:
-Acceptance records, the Still open list, and an older finding or decision that the change settles
-or makes false. A record pull request, such as `wp10/record-wave-6`, brings the rest of what
+Acceptance records, the Still open and Not yet verified lists, and an older finding or decision
+that the change settles or makes false. A record pull request, such as `wp10/record-wave-6`, brings the rest of what
 states the present, such as the plans, up to date with `main`.
 
 The table holds what merged through 2026-10-27, in merge order, with each squash commit, and the
-list under it what came after. The merge dates in this file are GitHub's merge time in UTC, and
+list under it what came after, until `wp10/record-per-pr` closed it. The merge dates in this file are GitHub's merge time in UTC, and
 the commits are git's (`git log --first-parent origin/main`).
 
 | Order | Pull request | Branch | State |
