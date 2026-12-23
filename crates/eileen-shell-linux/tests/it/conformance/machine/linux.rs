@@ -199,7 +199,7 @@ fn an_unreadable_fact_is_named_in_degraded_never_a_real_zero() {
 fn load_gives_a_busy_percent_within_0_to_100() {
     let mut stage = OnAFixture::new("conformance_load_range");
     let verdict = suite::load_gives_a_busy_percent_within_0_to_100(&mut stage);
-    assert_eq!(verdict, Verdict::Kept, "the share since boot, then the same again");
+    assert_eq!(verdict, Verdict::Kept, "no tick since the probe was made: 0, then the same again");
 }
 
 #[test]

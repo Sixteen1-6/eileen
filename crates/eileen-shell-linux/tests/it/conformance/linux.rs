@@ -284,7 +284,7 @@ impl ShellStage for OnFakeServices {
         self.press(&bind, "Activated", &id);
         self.press(&bind, "Deactivated", &id);
         loop {
-            if let LinuxShellEvent::Hotkey(heard) = self.rig.event(&mut self.events) {
+            if let LinuxShellEvent::Hotkey { id: heard, .. } = self.rig.event(&mut self.events) {
                 return Ok(heard);
             }
         }

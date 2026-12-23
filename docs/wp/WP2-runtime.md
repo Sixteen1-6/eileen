@@ -915,7 +915,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   still stops within 2 s and the last log lines are written. `--audio-source`, `--audio-sink`,
   `--stub-harness`, `--console`, `--test-harness`, `--muted` (the core starts unmuted until a
   run can start from a snapshot) and `--replay-models` (the responder reads no recording yet)
-  now say they are not built rather than being ignored. If the OS will not deliver Ctrl+C,
+  now say they are not built rather than being ignored (`wp2/run-flags` builds all but
+  `--test-harness` and `--replay-models`). If the OS will not deliver Ctrl+C,
   `signal.unheard` says so. Not handled yet: Windows' console close, log off and shut down
   events, which end the process without the driver's stop. Prior
   art read: Vector's `src/app.rs` (commit d34b1fc3b6), which prepares the process, starts its
@@ -1117,6 +1118,99 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::speech::speech` itself: `speech::tests::os` proves the same path with a `Setup` of
     its own, so a launch given another `Jobs` or pipe name here would pass today's tests. The
     machine link's channels (section 6.6).
+- `wp2/run-flags` (feature, a part of W1 order item 13, after `wp2/run-origins` and
+  `wp2/run-speech`): `eileen run` takes the flags a conversation with no sound card, no models and
+  no account needs, which it refused before. `eileen-cli`'s `wiring::routes` reads them all before
+  a port or a pipe is made: `--audio-source wav:<file>` and `--audio-sink capture:<file>` are the
+  two ends of the audio component (`WavSource`, `CaptureSink`), `--stub-speech <file>` gives the
+  speech process its transcripts, and `--stub-harness <script>` starts `eileen-stub-harness` in
+  place of `claude`. `--console` adds the bus and prints its events with `Console::follow`, and
+  `--muted` resumes the core from a snapshot that holds only the mute. `--replay-models` and
+  `--test-harness` still say they are not built.
+  - **The transcript stub's flag.** BUILD.md sections 3.5 and 4.7 (amended by #730) name it, what
+    its file holds and what each stub needs before a run accepts it.
+  - **Never by accident.** Only the command line opens a route. A stub needs a data folder named
+    for the run, and `eileen run` refuses one a run without `--data-dir` would use, by whatever
+    path, before it writes there, so no scripted conversation lands among the user's. With
+    `EILEEN_DATA_DIR` set for tests in one terminal, Eileen's default folder is refused as well:
+    the folder each of the variables gives counts, not only the one in use. A folder that only
+    another terminal's variable names cannot be known. Scripted words need a recording, since
+    beside a live microphone any noise would speak the next line; and the stub of `claude` stands
+    only in a build folder. The speech stub is part of `eileen-speech`, so an installed Eileen
+    takes `--stub-speech` too, beside the real `claude` as well, as section 4.7 allows. Each route
+    in use is one `test.route` warning.
+  - **Checked at the start.** A recording must hold sound, at a rate the audio component converts
+    (16, 44.1 or 48 kHz): with any other the run would stay up and hear nothing. A stub's file is
+    read once and held to what the stub itself takes. A capture goes only into a folder that is
+    there, where nothing is yet, so it never replaces an earlier capture, a file of the run's own
+    or anything else. The cost: the same command run twice needs another name for its capture, or
+    the old file gone.
+  - **Made last.** Reading the flags writes nothing. The capture, and the copies of the stubs'
+    files that each start of a stub plays, are made once the port, the pipes and the speech parts
+    are. The run then holds the owner's pipe, so a second one that is refused, for a flag or
+    because the first holds that pipe, changes nothing the first plays and leaves only its log. The
+    copies keep one name for every run, since the model probe finds its own in a folder the harness
+    fixes. Two runs that no pipe keeps apart (on macOS until #733, or on Linux with two runtime
+    folders) need a data folder each, as section 4.7 asks of every run with a stub.
+  - **Nothing weaker.** The speech stub is the same `eileen-speech` behind the same pipe, token
+    and caller checks. `eileen-harness` does not know the stub exists: it gets another executable,
+    and the endpoints given to it put the script in each session's scratch folder, where the stub
+    looks for one, since a brain's environment is an allowlist that drops the stub's variable.
+    The stub has no version, so no model id it answers with is kept for a later run.
+  - **Read** (ideas only; no code was copied): Pipecat (commit f5ebf3e39d:
+    `src/pipecat/evals/suite.py` and `transport.py`, `src/pipecat/runner/run.py`), LiveKit Agents
+    (commit 8be63d8b8f: `tests/fake_session.py`, `fake_stt.py` and `fake_io.py`), Home Assistant
+    (commit e9d82199c0: `homeassistant/components/assist_pipeline/run.py` and its tests'
+    `conftest.py`) and Zed (commit 424843ec7f: `crates/language_model/src/registry.rs`,
+    `crates/zed_env_vars` and `crates/zed/src/visual_test_runner.rs`).
+  - **Taken.** Pipecat's evaluations start the real bot as a process, check each run's files
+    before they start that run's bot, and stop it within a bound; Zed's fake model is not in the
+    shipped program, and its visual tests never touch the user's data.
+  - **Better here.** Pipecat's development server takes an evaluation on the route it always has,
+    open to any connection unless it is told to ask for a token or an origin, and Zed's variable
+    for a run without saved data works in released builds: here a route opens only for the run
+    whose command line names it. LiveKit's and Home Assistant's fakes replace the speech parts
+    inside the test's own process: here the recording passes the real audio component, pipe and
+    speech process. Home Assistant's recording queue has no bound, and its writer ends itself
+    after 5 s without audio, whatever comes later: here the capture has a maximum and goes on in
+    silence until the run ends. A write that fails, as on a full disk, is not reported yet (below).
+  - **Tests.** `wiring::routes::tests` (nine), `wiring::routes::stub::tests` (four),
+    `wiring::speech::tests::a_recording_reaches_the_speech_process_and_its_voice_the_capture`,
+    `it::commands::a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording`,
+    `it::process::a_flag_with_a_missing_file_ends_the_run_at_its_start`,
+    `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`,
+    `it::run::a_run_started_muted_first_tells_the_microphone_to_stop` and
+    `it::run::e2e::a_run_refused_for_a_pipe_makes_no_capture_and_no_copy` in `eileen-cli`;
+    `cli::run::view::tests` (three), `cli::run::tests`,
+    `cli::incident::tests::the_data_override_takes_precedence_over_the_default_state_directory` and
+    `cli::run::speech::tests::the_speech_process_is_given_a_stub_only_when_the_run_names_one` in
+    `eileen-runtime`.
+  - **The conversation** (`it::run::e2e` in `eileen-cli`, which every pull request runs on Windows
+    and Linux; a commit of its own). The real `eileen` starts with these flags, an emptied
+    environment and a folder of its own, and hears a recording of two sounds. Its console prints
+    "Eileen, what time is it?", the time, "Eileen, when is my next meeting?" and the first answer
+    of the brain's script, so the time took no turn of the brain's. Then the signal of Ctrl+C
+    ends it, the capture is a whole WAV with a voice in it, and the log names each route. Each
+    line is waited for with a deadline, never for a length of time, where LiveKit's sessions wait
+    out a fixed delay. A speech process that is started again hears its script from the first
+    line, so a machine that stood still for seconds can give a turn the wrong words: the failure
+    shows every line so far and how often `eileen-speech` was started. A second test, on every
+    Unix, starts a muted run with the scripted `claude` and stops it.
+  - **macOS.** The conversation's test asks whether this OS can say who a pipe's caller is. Where
+    Eileen has no pipes at all it checks that a run with scripted words refuses to start, and
+    where it has them but cannot name a caller yet it says so; the day it can, the conversation
+    runs there with no change. The pipes of #733 are in a folder no variable moves, so there, as
+    on Windows, a second Eileen, another worktree's test included, holds the owner's pipe and the
+    run is refused: the test then says that.
+  - **Not here.** A clean stop on Windows: Ctrl+C goes to a whole console there, so the test kills
+    the run and does not read its capture. A way for another process to end a run (the tray's
+    Quit, or a command) closes that. The shim and the hooks: the stub harness plays neither yet
+    (WP3's list), so acceptance 1's tool calls and approvals wait for it. A worker's job and an
+    interruption: the same flags carry them, each with a recording and a script of its own. The
+    room's echo: `RoomMixer` has no flag. Two lines of other packages, each for a pull request
+    there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
+    failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
+    `component.rs` still says that `eileen run` refuses `--muted` (WP10).
 
 ## Surprises
 
