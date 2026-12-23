@@ -2586,15 +2586,15 @@ dispatcher, the shim, `eileen-mcp`, the speech process on its stand-in and the a
 component's playback, neutral code whose tests run on both, and since #634, #641 and #657
 `eileen run` itself, which starts the core, makes the hooks endpoint and the dispatcher on each
 OS's pipes and starts the harness over their registry (its tests run in `logic-linux`, the list
-above), and since the owner's #701 the speech process; device audio, which neither OS's run has
-(`cpal` and `sherpa-onnx` are declared under Windows target tables alone; since the
-owner's #724 Windows' microphone, speakers and loopback are built on `cpal`, and since
-`wp10/audio-linux-host` Linux's are on Eileen's own client of the audio server, and no run is given
-either yet; `ort` runs speech engines on Windows since #705, and on Linux x64 since
-`wp10/speech-engines-linux`); and the eight traits neither
-serves, in the table's last row. The shell in the run is no longer level: `eileen-cli` gives
-Windows the shell crate's idle component, which drops toasts, and Linux `eileen-shell-linux`'s
-component (#457), whose mutes #629 added, so only Linux's run has a live tray and hotkey.
+above), and since the owner's #701 the speech process; the real microphone, which neither OS's run
+has, though Linux's has its speakers since `wp10/run-speakers-linux` and Windows' not yet (`cpal`
+and `sherpa-onnx` are declared under Windows target tables alone; since the owner's #724 Windows'
+microphone, speakers and loopback are built on `cpal`, and since `wp10/audio-linux-host` Linux's
+are on Eileen's own client of the audio server; `ort` runs speech engines on Windows since #705,
+and on Linux x64 since `wp10/speech-engines-linux`); and the eight traits neither serves, in the
+table's last row. The shell in the run is no longer level: `eileen-cli` gives Windows the shell
+crate's idle component, which drops toasts, and Linux `eileen-shell-linux`'s component (#457),
+whose mutes #629 added, so only Linux's run has a live tray and hotkey.
 
 Open on 2026-12-18, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
@@ -3205,9 +3205,9 @@ Not started yet:
   `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
   `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
-  `wp10/audio-linux-host`, into `eileen run`, which gives no OS its devices yet, with the
-  registration of their threads for real time through `eileen-audio-linux`, which waits for WP4's
-  composition;
+  `wp10/audio-linux-host`, into `eileen run`, which has the speakers since
+  `wp10/run-speakers-linux` and gives no OS its microphone yet, with the registration of their
+  threads for real time through `eileen-audio-linux`, which waits for WP4's composition;
 - opening the loopback again when the default sink changes on PulseAudio, which tells the open one
   nothing (Surprises): the client's `DefaultsWatch` hears of the change since
   `wp10/audioserver-subscribe`, and neither `eileen-audio-linux`'s streams nor `eileen-audio`'s
@@ -3473,12 +3473,12 @@ below).
     `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client` (its row
     is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server client under
     Decisions to record),
-    `eileen-audio`'s capture and playback streams on Linux in `eileen run`, which gives no OS its
-    devices yet (the sentence before point 28, which joins #515's point 22): `eileen-audio` has
-    the microphone, loopback and speakers there since `wp10/audio-linux-host`, through
-    `eileen-audio-linux`'s streams (`wp10/audio-linux-streams`), on the client's record stream
-    (`wp10/audioserver-record`) and its playback stream (`wp10/audioserver-playback`), and none of
-    it has opened a real microphone yet,
+    `eileen-audio`'s capture stream on Linux in `eileen run`, which plays through the speakers
+    there since `wp10/run-speakers-linux` and gives no OS its microphone yet (the sentence before
+    point 28, which joins #515's point 22): `eileen-audio` has the microphone, loopback and
+    speakers there since `wp10/audio-linux-host`, through `eileen-audio-linux`'s streams
+    (`wp10/audio-linux-streams`), on the client's record stream (`wp10/audioserver-record`) and its
+    playback stream (`wp10/audioserver-playback`), and none of it has opened a real microphone yet,
     and the speech process's recognizer, voice and engines at work, which S1-L's real recognition
     and voice need and the first live run's stand-in does not; Silero and Smart Turn load on Linux
     x64 since `wp10/speech-engines-linux` (point 28, both in Findings for other packages),
@@ -3536,7 +3536,9 @@ below).
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
-    `eileen-audio::device::pulse::tests`, seven tests),
+    `eileen-audio::device::pulse::tests`, seven tests), `wp10/run-speakers-linux` (those speakers in
+    `eileen run`, where no sink is named,
+    `eileen-cli::wiring::routes::tests::a_run_given_no_sink_plays_through_the_speakers_on_linux_alone`),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
     echo reference needs to follow it on PulseAudio, `eileen-audioserver-linux::it::defaults`, nine
     tests),
@@ -4278,8 +4280,9 @@ paths is under #443, above, and the build guard under Still open.
     `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
     the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
-    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread
-    runs without its priority.
+    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
+    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, which runs
+    at normal priority until something does.
 23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
     `wp10/open-linux-code-files`, before any Linux path classes as a document in a run: the
     runtime's `place` still reads Windows' form (`wp10/path-classes-linux`). `eileen-apps`'

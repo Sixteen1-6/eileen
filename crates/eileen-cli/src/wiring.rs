@@ -14,7 +14,8 @@
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
-//!   CLI. Their files are made last, by [`Routes::make`].
+//!   CLI. Their files are made last, by [`Routes::make`], and then, on Linux, the default
+//!   speakers for a run given no capture.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's

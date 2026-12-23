@@ -156,8 +156,10 @@ async fn eileen_run_under_nohup_leaves_sighup_ignored() {
 /// Starts `eileen run`, through `wrapper` when one is given, in a fresh folder of its own named
 /// by `name` and this process, and waits until the run is wired, and so listening: its owner's
 /// socket in the run's own runtime folder says so. The run gets a `PATH` and home with no
-/// `claude` in them, so it starts no Claude session. Linux only: elsewhere the run makes no
-/// sockets.
+/// `claude` in them, so it starts no Claude session. Its emptied environment has no `PULSE_SERVER`
+/// and its runtime folder no `pulse/native`, the two places the audio server's client looks, so
+/// the speakers it plays through never reach those of whoever runs the test. Linux only: elsewhere
+/// the run makes no sockets.
 #[cfg(target_os = "linux")]
 async fn wired_run(name: &str, wrapper: Option<&str>) -> (Child, std::path::PathBuf) {
     use std::ffi::OsStr;
