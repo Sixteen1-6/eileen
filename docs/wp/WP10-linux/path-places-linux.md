@@ -37,5 +37,5 @@
   refuses a text that starts or ends with a character JavaScript's `trim` removes, U+FEFF among
   them (`trimmed` in `crates/eileen-runtime/src/paths/place.rs`). Asked of WP2: the same rule in
   Windows' form, left as it is here since Windows' verdicts were not to change. Not checked with
-  `WinPathProbe` over real files, nor against the CLI versions Eileen accepts (2.1.284 or later),
+  `WinPathProbe` over real files, nor against the CLI versions Eileen accepts (2.1.295 or later),
   whose code is not published as text.

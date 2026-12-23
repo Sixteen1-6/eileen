@@ -9,8 +9,14 @@ use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
+use crate::support;
+
 /// A guard against a hung binary, far above anything a working one needs.
 const HANG: Duration = Duration::from_secs(20);
+
+/// What keeps a run that is refused at its start from the speakers, had it not been: a capture
+/// that is never made, since the refusal comes first.
+const SILENT: [&str; 2] = ["--audio-sink", "capture:never-made.wav"];
 
 /// Runs `eileen` with `args` and returns its exit success, stdout and stderr. Stderr comes as
 /// the raw pipe (`raw_stderr`), which the supervisor would otherwise forward into tracing. Both
@@ -25,11 +31,21 @@ async fn run_in(args: &[&str], root: &Path) -> (bool, String, String) {
 }
 
 async fn run_with(args: &[&str], vars: &[(&str, &Path)]) -> (bool, String, String) {
+    support::no_real_device(args.iter().copied());
+    start("eileen", args, vars).await
+}
+
+/// Runs `program`, `eileen` or one beside it, as [`eileen`] does.
+async fn start(
+    program: &'static str,
+    args: &[&str],
+    vars: &[(&str, &Path)],
+) -> (bool, String, String) {
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    let file = Path::new(env!("CARGO_BIN_EXE_eileen")).with_file_name(file);
     let spec = ChildSpec {
         raw_stderr: true,
-        ..ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
-            .args(args.iter().copied())
-            .envs(vars.iter().copied())
+        ..ChildSpec::new(program, file).args(args.iter().copied()).envs(vars.iter().copied())
     };
     let (status, stdout, stderr) = ended(spawn(&spec).unwrap()).await;
     (status.success(), stdout, stderr)
@@ -73,8 +89,9 @@ async fn eileen_run_says_why_it_cannot_start() {
     let file = root.join("not-a-folder");
     fs::write(&file, "").unwrap();
     let data_dir = file.join("eileen");
-    let (success, _, stderr) =
-        run_in(&["run", "--data-dir", data_dir.to_str().unwrap()], &root).await;
+    // The flag comes after the data folder in a run's start, so its value is never looked at.
+    let run = ["run", "--data-dir", data_dir.to_str().unwrap(), "--audio-sink", "capture:unused"];
+    let (success, _, stderr) = run_in(&run, &root).await;
     assert!(!success, "a run that cannot start exits with a failure");
     assert!(stderr.contains("Eileen could not start: the data folder"), "it said: {stderr}");
     assert!(!stderr.contains("not-a-folder"), "the path stays out of the message: {stderr}");
@@ -83,7 +100,16 @@ async fn eileen_run_says_why_it_cannot_start() {
 #[tokio::test]
 async fn a_flag_with_a_missing_file_ends_the_run_at_its_start() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-without-its-file");
-    let run = ["run", "--data-dir", root.to_str().unwrap(), "--audio-source", "wav:not-there.wav"];
+    let data_dir = root.to_str().unwrap();
+    let run = [
+        "run",
+        "--data-dir",
+        data_dir,
+        "--audio-source",
+        "wav:not-there.wav",
+        SILENT[0],
+        SILENT[1],
+    ];
     let (success, _, stderr) = run_in(&run, &root).await;
     assert!(!success, "a run without its recording exits with a failure");
     let expected = "Eileen could not start: --audio-source: its file cannot be read";
@@ -113,7 +139,8 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
     ];
     for stub in stubs {
         for (folder, refused) in cases {
-            let run = [&["run", "--data-dir", folder.to_str().unwrap()][..], stub].concat();
+            let run =
+                [&["run", "--data-dir", folder.to_str().unwrap()][..], stub, &SILENT].concat();
             let (success, _, stderr) = run_with(&run, &vars).await;
             assert!(!success && stderr.contains(refused), "{folder:?} {stub:?}: {stderr}");
         }
@@ -156,10 +183,10 @@ async fn eileen_run_under_nohup_leaves_sighup_ignored() {
 /// Starts `eileen run`, through `wrapper` when one is given, in a fresh folder of its own named
 /// by `name` and this process, and waits until the run is wired, and so listening: its owner's
 /// socket in the run's own runtime folder says so. The run gets a `PATH` and home with no
-/// `claude` in them, so it starts no Claude session. Its emptied environment has no `PULSE_SERVER`
-/// and its runtime folder no `pulse/native`, the two places the audio server's client looks, so
-/// the speakers it plays through never reach those of whoever runs the test. Linux only: elsewhere
-/// the run makes no sockets.
+/// `claude` in them, so it starts no Claude session. It plays into a capture of its own, and its
+/// emptied environment has no `PULSE_SERVER` and its runtime folder no `pulse/native`, the two
+/// places the audio server's client looks, so nothing it does reaches the devices of whoever runs
+/// the test. Linux only: elsewhere the run makes no sockets.
 #[cfg(target_os = "linux")]
 async fn wired_run(name: &str, wrapper: Option<&str>) -> (Child, std::path::PathBuf) {
     use std::ffi::OsStr;
@@ -176,9 +203,15 @@ async fn wired_run(name: &str, wrapper: Option<&str>) -> (Child, std::path::Path
         fs::create_dir_all(dir).unwrap();
     }
     let eileen = OsStr::new(env!("CARGO_BIN_EXE_eileen"));
+    let capture = format!("capture:{}", root.join("says.wav").display());
     let run = [OsStr::new("run"), OsStr::new("--data-dir"), data_dir.as_os_str()];
+    let run = support::no_real_device(
+        run.into_iter().chain([OsStr::new(SILENT[0]), OsStr::new(&capture)]),
+    );
     let base = match wrapper {
-        Some(wrapper) => ChildSpec::new("eileen", wrapper).args([eileen].into_iter().chain(run)),
+        Some(wrapper) => {
+            ChildSpec::new("eileen", wrapper).args(std::iter::once(eileen.to_owned()).chain(run))
+        }
         None => ChildSpec::new("eileen", eileen).args(run),
     };
     let spec = ChildSpec {
@@ -223,6 +256,45 @@ fn received(signal: &str) -> impl Fn(&str) -> bool {
     let fields = format!(r#""fields":{{"signal":"{signal}"}}"#);
     move |line| line.contains(&fields) && line.contains(r#""level":"INFO""#)
 }
+
+/// Two programs of their own, each with its own copy of the rule: a model fetched by hand must be
+/// where Eileen starts the speech process.
+#[tokio::test]
+async fn setup_by_hand_and_a_run_find_the_same_data_folder() {
+    if !support::beside_eileen(&["eileen-speech"]) {
+        return;
+    }
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("same-{}", std::process::id()));
+    let _left_by_a_crash = fs::remove_dir_all(&root);
+    // The later ones count only off Windows, and there each only without those before it.
+    let known = ["EILEEN_DATA_DIR", "LOCALAPPDATA", "XDG_DATA_HOME", "HOME"];
+    let known = if cfg!(windows) { &known[..2] } else { &known[..] };
+    let empty = Path::new("");
+    for (index, variable) in known.iter().enumerate() {
+        let home = root.join(variable);
+        let vars: Vec<(&str, &Path)> = ["EILEEN_DATA_DIR", "LOCALAPPDATA", "XDG_DATA_HOME", "HOME"]
+            .into_iter()
+            .map(|name| (name, if known[index..].contains(&name) { &*home } else { empty }))
+            .collect();
+        // It asks for a yes that nobody gives, so it fetches nothing. Should it ever go on
+        // without one, this proxy, a port nobody serves, keeps it from the network.
+        let nobody = ["HTTPS_PROXY", "https_proxy"].map(|name| (name, Path::new(NOBODY)));
+        let offline = [&vars[..], &nobody, &[("NO_PROXY", empty), ("no_proxy", empty)]].concat();
+        let (_, said, _) = start("eileen-speech", &["setup"], &offline).await;
+        let folder = said.lines().next().and_then(|line| line.split_once(" go to "));
+        let folder = Path::new(folder.expect("the folder of the models").1).parent().unwrap();
+        assert!(folder.starts_with(&home) && !folder.exists(), "{variable}: {folder:?}");
+        // The run makes its data folder, then finds that its recording is not there.
+        let run = ["run", "--audio-source", "wav:not-there.wav", SILENT[0], SILENT[1]];
+        let (_, _, refused) = run_with(&run, &vars).await;
+        assert!(refused.contains("--audio-source: its file cannot be read"), "{refused}");
+        assert!(folder.join("logs").is_dir(), "{variable}: the run used another folder");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A port nobody serves.
+const NOBODY: &str = "http://127.0.0.1:1";
 
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
 const OLDER: &str = "inc_01K82Q9V7T0J4X3M2N8A5B6C7D";

@@ -55,6 +55,7 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
     for (reason, name) in [
         (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
+        (WorkerRefusal::CliTooOld, "cli_too_old"),
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
