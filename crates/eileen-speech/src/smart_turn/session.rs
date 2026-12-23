@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime. Windows only, as BUILD.md section 4.1 keeps `ort`.
+//! The network on ONNX Runtime, on the targets `onnx` names.
 
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -20,9 +20,15 @@ impl OnnxSmartTurn {
     ///
     /// # Errors
     ///
-    /// When ONNX Runtime refuses it, or it is not a graph with v3's input and output.
+    /// When ONNX Runtime is not there or refuses it, or it is not a graph with v3's input and output.
     pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
         Ok(Self(onnx::session(model, THREADS, &["input_features"], &["logits"])?))
+    }
+}
+
+impl From<onnx::LoadError> for NetworkError {
+    fn from(error: onnx::LoadError) -> Self {
+        Self::Failed(error.to_string())
     }
 }
 

@@ -160,7 +160,7 @@ fn scope() -> PathScope {
         job_temp: vec![r"C:\tmp\job".to_owned()],
         git_dirs: vec![r"C:\job\.git".to_owned()],
         snapshot: None,
-        data_dir: r"C:\Users\u\AppData\Local\eileen".to_owned(),
+        data_dirs: vec![r"C:\Users\u\AppData\Local\eileen".to_owned()],
         toolchains: Vec::new(),
         credentials: vec![r"C:\Users\u\.ssh".to_owned()],
         browser_profiles: Vec::new(),

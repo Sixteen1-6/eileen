@@ -120,7 +120,8 @@ pub use eileen_dbus_linux::{Bridge, DbusError};
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
-    MUTE_HOTKEY, MUTE_ITEM, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId, ShortcutNames, mute_input,
+    MUTE_HOTKEY, MUTE_ITEM, PORTAL_RETRY_AFTER, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId,
+    ShortcutNames, mute_input,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use kit::LinuxPlatform;
