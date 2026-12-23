@@ -200,7 +200,7 @@ impl Spans {
             names::JOB,
             job_id = %job,
             kind = ?kind,
-            route = ?route,
+            route = %route,
             origin_turn = %turn,
         );
         self.jobs.insert(job, JobSpans { session: None, job: span });
@@ -211,7 +211,7 @@ impl Spans {
         if let Some(spans) = self.jobs.get_mut(&job) {
             let parent = spans.job.id();
             spans.session =
-                Some(tracing::info_span!(parent: parent, names::WORKER_SESSION, route = ?route));
+                Some(tracing::info_span!(parent: parent, names::WORKER_SESSION, route = %route));
         }
     }
 
