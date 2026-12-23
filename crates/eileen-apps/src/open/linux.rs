@@ -4,17 +4,23 @@
 //!
 //! # Where the entries come from
 //!
-//! - shared-mime-info 2.4 gives each extension its type, and GNOME's defaults on Ubuntu 24.04
+//! - Extensions: shared-mime-info 2.4 gives each its type, and GNOME's defaults on Ubuntu 24.04
 //!   (`gnome-mimeapps.list`, and the desktop entries of `gnome-software`, `libreoffice-common`,
-//!   `yelp`, `apturl` and `icedtea-netx`) the program that takes the type.
-//! - `GVfs` 1.54's `*.mount` files list its schemes.
+//!   `yelp`, `apturl` and `icedtea-netx`) the program that takes the type. `.bash`, `.zsh`,
+//!   `.ksh`, `.run` and `.bin` have no type there and are listed by name.
+//! - Schemes: those desktop entries, snapd's, GNOME Software 48's, and `GVfs` 1.54's `*.mount`
+//!   files.
+//! - Apps: WP10's own choice of names, not a list Ubuntu keeps.
 //!
 //! # Left out
 //!
 //! - Files that only an editor opens: other languages' sources (`.pl`, `.rb`, `.lua`, `.php`),
 //!   `.service` and `.theme`. A shell script opens in GNOME's editor too, and stays listed for
 //!   being a script, as `.ps1` is.
-//! - Archives (`.tar.gz`, `.gem`, `.crx`) and disk images (`.iso`, `.img`), which open as a folder.
+//! - Archives (`.tar.gz`, `.gem`) and disk images (`.iso`, `.img`), which open as a folder.
+//! - `appstream:`, which shows an app's page in the software centre and installs nothing by itself,
+//!   as `ms-windows-store:` does, and LibreOffice's `ms-word:` and its siblings, which are Office's
+//!   own on Windows. A setting has to approve each first.
 //! - The execute bit, which no name shows (`docs/wp/WP10-linux.md`, Findings, point 9).
 
 /// Extensions that install or run something when opened, and shell scripts.
@@ -84,6 +90,7 @@ pub(super) const INTERPRETERS: &[&str] = &[
     "javaws",
     "mono",
     "wine",
+    "wineconsole",
     // Programs that run another program.
     "env",
     "sudo",
@@ -102,8 +109,10 @@ pub(super) const INTERPRETERS: &[&str] = &[
     "flatpak",
     "snap",
     "bwrap",
-    // Openers, which pick the program themselves.
+    // Openers, which pick the program themselves. `open` and `browse` are `xdg-open` on Ubuntu.
     "xdg-open",
+    "open",
+    "browse",
     "gio",
     "gtk-launch",
     "kde-open",
@@ -111,8 +120,12 @@ pub(super) const INTERPRETERS: &[&str] = &[
     // Terminals whose argument is the program to run.
     "x-terminal-emulator",
     "xterm",
+    "uxterm",
+    "lxterm",
+    "koi8rxterm",
     "kitty",
     "foot",
+    "footclient",
 ];
 
 /// Schemes no setting can approve, beside those that are every OS's.
@@ -150,25 +163,45 @@ pub(super) const NEVER_ALLOWED: &[&str] = &[
     "help",
     "info",
     "man",
-    // Installers, Java Web Start and LibreOffice's commands.
+    // LibreOffice, which opens files on other machines and runs its own commands.
+    "vnd.libreoffice.cmis",
+    "vnd.libreoffice.command",
+    "vnd.sun.star.webdav",
+    "vnd.sun.star.webdavs",
+    // Installers and Java Web Start. `snap:` installs the snap store to open the link in.
     "apt",
     "apt+http",
+    "flatpak+https",
+    "snap",
     "jnlp",
     "jnlps",
-    "vnd.libreoffice.command",
 ];
 
 /// The app a lowercase `with_app` file name stands for. An app's id on Linux is its desktop
-/// entry's file name (`org.gnome.TextEditor.desktop`), so on a bare name the suffix says nothing;
-/// in a path it names the file, which is a launcher and stays one.
+/// entry's file name (`org.gnome.TextEditor.desktop`), so on a bare name the suffix says nothing,
+/// even twice (Telegram's is `org.telegram.desktop.desktop`); in a path it names the file, which
+/// is a launcher and stays one.
 pub(super) fn app_name(name: &str, in_a_path: bool) -> &str {
-    if in_a_path { name } else { name.strip_suffix(".desktop").unwrap_or(name) }
+    if in_a_path { name } else { name.trim_end_matches(".desktop") }
 }
 
-/// A program's name without the version Linux writes after it: `ruby3.2` and `perl5.38.2` are
-/// `ruby` and `perl`.
-pub(super) fn unversioned(name: &str) -> &str {
-    name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'))
+/// The names a table may list a lowercase program name or app id under:
+///
+/// - the program without `.exe` or `.com`, and without the `-stable` of Ubuntu's Wine;
+/// - what stands before its version: `perl5.38-x86_64-linux-gnu` and `lua54` are `perl` and `lua`;
+/// - an id's last part, after `.` or a snap's `_`: `org.codeberg.dnkl.foot` is `foot`;
+/// - that part's last word: `debian-xterm` and `openjdk-21-java` are `xterm` and `java`.
+pub(super) fn listed_names(name: &str) -> [&str; 4] {
+    let program = name.strip_suffix(".exe").or_else(|| name.strip_suffix(".com")).unwrap_or(name);
+    let program = program.strip_suffix("-stable").unwrap_or(program);
+    let version = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-');
+    let unversioned = program
+        .split_once(|c: char| c.is_ascii_digit())
+        .map_or(program, |(before, _)| before.trim_end_matches(version));
+    let id = program.trim_end_matches(version);
+    let part = id.rsplit(['.', '_']).next().unwrap_or(id);
+    let word = part.rsplit('-').next().unwrap_or(part);
+    [program, unversioned, part, word]
 }
 
 #[cfg(test)]
@@ -191,14 +224,15 @@ mod tests {
         rpm flatpak xdgapp flatpakref flatpakrepo snap cab oxt xpi jnlp";
     /// Every app.
     const APPS: &str = "dash ash rbash ksh mksh csh tcsh fish busybox perl ruby irb lua luajit \
-        php tclsh wish expect gjs awk gawk mawk nodejs deno bun java javaws mono wine env sudo su \
-        doas pkexec run0 runuser setsid nohup nice timeout xargs systemd-run dbus-run-session \
-        flatpak snap bwrap xdg-open gio gtk-launch kde-open exo-open x-terminal-emulator xterm \
-        kitty foot";
+        php tclsh wish expect gjs awk gawk mawk nodejs deno bun java javaws mono wine \
+        wineconsole env sudo su doas pkexec run0 runuser setsid nohup nice timeout xargs \
+        systemd-run dbus-run-session flatpak snap bwrap xdg-open open browse gio gtk-launch \
+        kde-open exo-open x-terminal-emulator xterm uxterm lxterm koi8rxterm kitty foot footclient";
     /// Every scheme.
     const SCHEMES: &str = "admin afc afp archive burn cdda computer dav davs dav+sd davs+sd \
         dns-sd ftps ftpis google-drive gphoto2 localtest mtp network nfs onedrive recent sftp ssh \
-        trash wsdd ghelp help info man apt apt+http jnlp jnlps vnd.libreoffice.command";
+        trash wsdd ghelp help info man vnd.libreoffice.cmis vnd.libreoffice.command \
+        vnd.sun.star.webdav vnd.sun.star.webdavs apt apt+http flatpak+https snap jnlp jnlps";
 
     const DOC: &str = "/home/me/notes.txt";
 
@@ -288,6 +322,16 @@ mod tests {
             "wine64",
             "kde-open5",
             "bash-5.2",
+            "perl5.38-x86_64-linux-gnu",
+            "/usr/bin/wine-stable",
+            "regsvr32-stable",
+            "lua54.exe",
+            r"C:\lua\lua5.4.exe",
+            "perl5.38.2.exe",
+            "tclsh86.exe",
+            "wish86.exe",
+            "php8.3.exe",
+            "busybox64.exe",
         ] {
             let opened = open(DOC, Some(app), &[fact(PathClass::Elsewhere, DOC)]);
             assert_eq!(opened, hud_only(OpenPathReason::Interpreter), "{app}");
@@ -303,6 +347,18 @@ mod tests {
             ("python3.12.desktop", OpenPathReason::Interpreter),
             ("setup.sh.desktop", OpenPathReason::Interpreter),
             ("/home/me/Downloads/editor.desktop", OpenPathReason::Interpreter),
+            (r"C:\d\editor.desktop", OpenPathReason::Interpreter),
+            // Ids as Ubuntu 24.04's packages, Telegram, WineHQ and snaps write them.
+            ("org.telegram.desktop.desktop", OpenPathReason::Document),
+            ("telegram-desktop_telegram-desktop.desktop", OpenPathReason::Document),
+            ("snap-store_snap-store.desktop", OpenPathReason::Document),
+            ("org.codeberg.dnkl.foot.desktop", OpenPathReason::Interpreter),
+            ("org.codeberg.dnkl.footclient.desktop", OpenPathReason::Interpreter),
+            ("debian-xterm.desktop", OpenPathReason::Interpreter),
+            ("debian-uxterm.desktop", OpenPathReason::Interpreter),
+            ("openjdk-21-java.desktop", OpenPathReason::Interpreter),
+            ("org.winehq.Wine.desktop", OpenPathReason::Interpreter),
+            ("ruby_irb.desktop", OpenPathReason::Interpreter),
         ] {
             let opened = open(DOC, Some(app), &[fact(PathClass::Elsewhere, DOC)]);
             assert_eq!(opened.reason, reason, "{app}");

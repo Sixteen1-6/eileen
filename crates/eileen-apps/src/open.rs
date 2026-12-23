@@ -192,11 +192,12 @@ fn is_interpreter(app: &str) -> bool {
         None => (name, None),
     };
     let script = ext.is_some_and(|ext| !matches!(ext, "exe" | "com") && runs_code_extension(ext));
-    script
-        || stem.starts_with("python")
-        || [stem, linux::unversioned(name)]
-            .iter()
-            .any(|name| INTERPRETERS.contains(name) || linux::INTERPRETERS.contains(name))
+    let listed = |name: &str| {
+        name.starts_with("python")
+            || INTERPRETERS.contains(&name)
+            || linux::INTERPRETERS.contains(&name)
+    };
+    script || listed(stem) || linux::listed_names(name).into_iter().any(listed)
 }
 
 /// The last component of a path, with Windows' trailing dots and spaces removed.
