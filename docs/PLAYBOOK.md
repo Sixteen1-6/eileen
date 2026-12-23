@@ -945,6 +945,18 @@ Covered in [§2.6](#26-model-aliases-in-configuration) and [§2.2](#22-plug-in-t
 
 **Sources.** [BUILD §2.11](BUILD.md#211-settings-by-voice-and-configuration); [D29](DECISIONS.md#d29-settings-by-voice-in-versioned-toml).
 
+### 10.6 Open names, and a format number on everything saved
+
+**Practice.** Let a name that others may extend, such as which agent ran a job, be any text that keeps a rule, with constants for the ones you know. Put a format number on everything saved and read back later. Read an older format by steps up to today's, never save over what you cannot read, and write a new format only once the release before it could read it. Let a database say which older release may still open it.
+
+**Why it works.** A closed list turns each newcomer into a change of the contract, and one unknown name makes a whole saved row unreadable. An update that can be undone needs the previous release to read what the new one wrote ([D102](DECISIONS.md#d102-routes-are-open-names-and-everything-saved-says-its-format)).
+
+**Adopt it.** Do both before the first user saves anything, while they cost nothing. Make each step go both ways, so the release that adds a format can still write the old one, and test that a saved row reads back the same. Keep samples of every format in the tests for good, and never edit a released step or sample. Never infer from a name what it may do: an unknown one gets no permission of its own. Shut an older release out of a database that holds personal data where its "forget" would not look.
+
+**In Eileen.** `Route`, and the `format` column, `meta.compatible` and samples of `eileen.db` ([BUILD §2.15](BUILD.md#215-data-directory); [D102](DECISIONS.md#d102-routes-are-open-names-and-everything-saved-says-its-format)).
+
+**Sources.** [D102](DECISIONS.md#d102-routes-are-open-names-and-everything-saved-says-its-format), which links the projects read.
+
 ## 11. Safety and credentials
 
 The rules that no setting, skill or model output can override, from [BUILD §2.12](BUILD.md#212-permission-tiers-and-security) and the decisions it cites.
