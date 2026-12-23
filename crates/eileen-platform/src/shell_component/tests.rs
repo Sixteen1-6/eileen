@@ -1,6 +1,7 @@
 //! The component's rules over a shell the test holds: what reaches the core, what the tray says,
 //! what is asked again and when, and how the thread ends.
 
+mod orders;
 mod ports;
 mod running;
 
@@ -382,7 +383,11 @@ fn a_press_made_to_mute_never_opens_the_microphone() {
     desk.lapse(&mut desk.lock());
     assert_eq!(core.heard(), [UserInput::SetMute(true)], "another mute came before the press did");
     desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard().last(), Some(&UserInput::ToggleMute), "a press made at that mute");
+    assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "the tray has not shown it");
+    desk.drew(seq(&desk));
+    desk.lapse(&mut desk.lock());
+    desk.ask(UserInput::ToggleMute);
+    assert_eq!(core.heard().last(), Some(&UserInput::ToggleMute), "it has, for a second");
     let starting = Desk::new(Box::new(Queue(Arc::clone(&core))));
     starting.ask(UserInput::ToggleMute);
     assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "nobody knows yet");
@@ -401,21 +406,20 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     desk.drew(seq(&desk));
     assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
     assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
-    assert_eq!(desk.lock().pause(), KEEP_EVERY, "and know now");
-    assert_eq!(press(), UserInput::ToggleMute, "so the next one unmutes, however soon");
-    says([MicState::Listening, MicState::Muted]);
-    assert_eq!(press(), UserInput::SetMute(true), "each such mute is news again");
-    says([MicState::Listening, MicState::Muted]);
-    desk.drew(seq(&desk));
+    assert_eq!(press(), UserInput::SetMute(true), "a press tells nothing of what they saw");
     desk.lapse(&mut desk.lock());
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "they had the time");
     assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
+    says([MicState::Listening, MicState::Muted]);
+    assert_eq!(press(), UserInput::SetMute(true), "each mute is news again");
     desk.take(hud(MicState::Listening));
     assert_eq!(press(), UserInput::SetMute(true), "their own mute");
     desk.take(hud(MicState::Muted));
-    assert_eq!(press(), UserInput::ToggleMute, "is no news to them");
-    desk.take(hud(MicState::Listening));
-    press();
+    assert_eq!(press(), UserInput::SetMute(true), "waits for its drawing as well");
+    desk.drew(seq(&desk));
+    desk.lapse(&mut desk.lock());
+    desk.take(hud(MicState::Muted));
+    assert_eq!(press(), UserInput::ToggleMute, "and a snapshot of the same mute keeps it");
     // The first may have been on its way before the press, or after a mute that never showed.
     says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
     assert_eq!(press(), UserInput::SetMute(true), "either way this mute may be news");

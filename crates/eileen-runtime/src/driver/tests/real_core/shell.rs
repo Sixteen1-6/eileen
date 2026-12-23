@@ -1,10 +1,12 @@
 //! The shell component of every OS (`eileen_platform::shell_component`) behind the driver and
 //! the real core, over a shell the test holds: a mute from elsewhere shows in the tray, a
-//! physical press undoes it, one made as that mute arrives does not, and what nothing vouches
-//! for never does.
+//! physical press undoes it once the tray has shown it, and what nothing vouches for never does.
+//! That the presses within the second only mute is the component's own tests' to show, on no
+//! real clock.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eileen_contracts::core_io::{Toast, UserInput};
 use eileen_platform::shell_component::{AskSink, MuteControls, ShellParts, component};
@@ -74,6 +76,23 @@ async fn next(drawn: &mut Receiver<TrayState>) -> Option<String> {
     Some(state.tooltip)
 }
 
+/// How long one press waits for the drawing it may bring.
+const TRY: Duration = Duration::from_millis(100);
+
+/// Presses until the tray is drawn again, as a user does who sees no answer: a press within the
+/// second after the drawing only mutes, so the core is already muted and nothing changes.
+async fn press_until_drawn(presses: &Presses, drawn: &mut Receiver<TrayState>) -> Option<String> {
+    for _try in 0..100 {
+        press(presses, UserInput::ToggleMute);
+        if let Ok(state) = timeout(TRY, drawn.recv()).await {
+            let state = state?;
+            assert_eq!(state.menu[0].checked, Some(state.muted), "the mark and the icon agree");
+            return Some(state.tooltip);
+        }
+    }
+    None
+}
+
 /// On real time, since the shell's thread is real: the paused clock would run past it.
 #[tokio::test]
 async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoes_it() {
@@ -104,13 +123,13 @@ async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoe
     mute();
     press(UserInput::ToggleMute);
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "both meant to mute");
-    press(UserInput::ToggleMute);
-    assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: not muted"), "a physical press");
+    let unmuted = press_until_drawn(&presses, &mut drawn).await;
+    assert_eq!(unmuted.as_deref(), Some("Eileen: not muted"), "a physical press");
     reaching.store(true, Ordering::SeqCst);
     mute();
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "and a press with it");
-    press(UserInput::ToggleMute);
-    assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: not muted"), "the press after");
+    let unmuted = press_until_drawn(&presses, &mut drawn).await;
+    assert_eq!(unmuted.as_deref(), Some("Eileen: not muted"), "the presses after");
     press(UserInput::SetMute(true));
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "a program's press");
     press(UserInput::SetMute(true));

@@ -10,21 +10,19 @@
 //!   and so for a call of the host's that is under way.
 //! - **Mute and unmute.** The host has already decided whether a device made a press or a click:
 //!   `ToggleMute` when one did, `SetMute(true)` when nothing vouches for it. A toggle goes on only
-//!   when the core last said it was muted and the user can know it; any other press goes on as
-//!   `SetMute(true)`. A press made to mute can come after another mute, a spoken one say, and a
-//!   toggle would then open the microphone. So the first press after a mute that no press here
-//!   asked for only mutes, until the tray has said so for [`REACTION`]. The second starts only
-//!   when the host answers that it drew the mute: a drawing refused, or late past the host's
-//!   deadline, starts none, so a press the host hears late because it was drawing is still in
-//!   time. A `SetMute(true)` from the host is no press here: nothing vouched that the user made
-//!   it, so it does not tell that they know of the mute. Every snapshot that is not muted forgets
-//!   a press made before it: the mute that press asked for may have been undone before a snapshot
-//!   here told of it, and a later mute is then news. A drawing the host answers only after the
-//!   core unmuted, or muted again, shows no mute: each mute waits for a drawing of its own,
-//!   though the icon looks the same. The price: a user who says "mute" and within the second
-//!   presses to unmute stays muted, the tray goes on saying so, and their next press, however
-//!   soon, unmutes. One press more is the smaller mistake; the other is a microphone that is on
-//!   while they believe it is off.
+//!   at a mute the core told of, that the tray has shown for [`REACTION`]; any other press goes on
+//!   as `SetMute(true)`. A press made to mute can come after another mute, a spoken one say, and a
+//!   toggle would then open the microphone. Each change of the core's mute is numbered, a drawing
+//!   carries the number of the mute it was made for, and the second starts only when the host
+//!   answers that it drew that very mute: a drawing refused, late past the host's deadline, or
+//!   made for a mute the core has since undone starts none, so a press the host hears late
+//!   because it was drawing is still in time. A press tells nothing of what the user saw, not
+//!   even their own: they may press twice at a tray that never showed the first. The test of
+//!   every order of mutes, drawings, pauses and presses holds the rule. The price: a user who
+//!   says "mute" and within the second presses to unmute stays muted, and so does every press
+//!   while the tray cannot show the mute; the hotkey then only mutes, until a drawing works. One
+//!   press more is the smaller mistake; the other is a microphone that is on while they believe
+//!   it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
 //!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
 //!   seeing an answer, and stopping the microphone is the reading that is always safe.
@@ -86,8 +84,8 @@ pub const OFFER_AGAIN: Duration = Duration::from_millis(20);
 /// How often the tray, and a host or a hotkey that was refused, are asked for again while nothing
 /// changes.
 pub const KEEP_EVERY: Duration = Duration::from_secs(30);
-/// The least time the tray says a mute that no press here asked for before the first press
-/// unmutes: until then the user may still be answering a microphone that was on.
+/// The least time the tray says a mute before a press unmutes: until then the user may still be
+/// answering a microphone that was on.
 pub const REACTION: Duration = Duration::from_secs(1);
 /// The most toasts that wait for the thread.
 pub const TOASTS_MAX: usize = 16;
@@ -306,8 +304,7 @@ enum Notice {
     Unshown,
     /// The host said it drew it; after [`REACTION`] the user knows.
     Shown,
-    /// They know: they pressed since the core's last snapshot that was not muted, or have had
-    /// [`REACTION`] to see it.
+    /// They know: the tray showed this mute for [`REACTION`].
     Known,
 }
 
@@ -387,15 +384,12 @@ impl Desk {
     }
 
     /// What the user asked, from the thread that heard it. Only a press at a mute the core has
-    /// told of, and the user knows of, may go on as a toggle. A mute nothing vouched for does not
-    /// tell that the user knows.
+    /// told of, and the tray has shown for [`REACTION`], may go on as a toggle. A press tells
+    /// nothing of what the user saw.
     fn ask(&self, asked: UserInput) {
         let mut state = self.lock();
         let may_toggle =
             state.muted == Some(true) && state.notice == Notice::Known && state.waiting.is_none();
-        if asked == UserInput::ToggleMute {
-            state.notice = Notice::Known;
-        }
         self.offer(&mut state, if may_toggle { asked } else { UserInput::SetMute(true) });
         drop(state);
         self.changed.notify_one();
@@ -417,13 +411,10 @@ impl Desk {
         state.made(effect.mono);
         if let Effect::Hud(hud) = effect.body {
             let muted = hud.mic == MicState::Muted;
-            // Also with no change: a press made since may never have shown here as a mute.
-            if !muted {
-                state.notice = Notice::Unshown;
-            }
             if state.muted != Some(muted) {
                 state.muted = Some(muted);
                 state.mute_seq += 1;
+                state.notice = Notice::Unshown;
                 state.news = true;
             }
         } else if let Effect::Notify(toast) = effect.body

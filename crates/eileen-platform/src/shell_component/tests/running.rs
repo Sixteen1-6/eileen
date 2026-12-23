@@ -96,8 +96,8 @@ fn a_started_shell_draws_hears_and_is_gone_when_the_component_ends() {
     for _press in 0..2 {
         run.presses.lock().unwrap().as_ref().unwrap()(UserInput::ToggleMute);
     }
-    let heard = run.core.heard();
-    assert_eq!(heard.last(), Some(&UserInput::ToggleMute), "at the latest the second unmutes");
+    // Which of them may unmute hangs on the real second since the drawing: the desk's tests say.
+    assert_eq!(run.core.heard().len(), 2, "both reach the core at once");
     assert_eq!(run.dropped.load(Ordering::SeqCst), 0, "still there");
     run.ends();
     assert_eq!(run.dropped.load(Ordering::SeqCst), 1, "icon and hotkey went before it ended");

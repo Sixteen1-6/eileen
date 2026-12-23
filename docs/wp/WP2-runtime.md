@@ -1138,27 +1138,28 @@ Every pull request also meets the rules section 6.1 sets for every package.
     mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
     changes it, also of a core that starts again, and until the first one says "Eileen is starting".
     The tooltip names the chord only while it is registered.
-  - **A press just after another mute.** The first press after a mute that no press here asked for
-    only mutes, until the tray has said so for 1 s (`REACTION`), as `doubt.rs` already had it after
-    a mute nothing vouched for. The user may say "Eileen, mute" and reach for the hotkey as well,
-    and their press, arriving just after the muted snapshot, would open the microphone. The second
-    starts only when the shell answers that it drew the mute. A drawing that was refused, or that
-    passed its 5 s deadline because Explorer hung, starts none, so a press that waited in Windows'
-    queue while the shell thread drew is still in time, however long the drawing took; the next
-    drawing that works starts it, at the next keep (below). Each change of the mute is numbered,
-    and a drawing starts only the second of the mute it was made for: one that answers after the
-    core unmuted, or unmuted and muted again, shows no mute, and a mute after that unmute is drawn
-    for itself, though the icon was red throughout. A press made
-    to mute counts only until a snapshot says the core is not muted: the driver's hold can replace
-    the snapshot of that mute, and a core that starts again can lose the press, so the user may
-    never have seen the mute they asked for, and a spoken one later is news. A `SetMute(true)` from
-    the shell, a posted message nothing vouched for, does not count as the user's press, so a
-    program's mute does not turn the next press into an unmute; `doubt.rs` judges the same by the
-    press's own message time, and both stay. **What it costs:** someone who says "mute" and within
-    that second presses on purpose to unmute stays muted. They hear nothing, the icon stays red, and
-    their next press, however soon, unmutes. A mute they pressed for has no such second, unless a
-    snapshot from before it came in between. One press more is the smaller mistake: the other is a
-    microphone that is on while they believe it is off.
+  - **A press just after another mute.** A press goes on as a toggle only at a mute the tray has
+    shown for 1 s (`REACTION`); before that, and while the tray cannot show it, every press only
+    mutes, as `doubt.rs` already had it after a mute nothing vouched for. The user may say "Eileen,
+    mute" and reach for the hotkey as well, and their press, arriving just after the muted
+    snapshot, would open the microphone. Each change of the mute is numbered, a drawing carries
+    the number of the mute it was made for, and the second starts only when the shell answers that
+    it drew that very mute. A drawing that was refused, that passed its 5 s deadline because
+    Explorer hung, or that answers after the core unmuted, or unmuted and muted again, starts none,
+    though the icon was red throughout; a press that waited in Windows' queue while the shell
+    thread drew is still in time, however long the drawing took, and the next drawing that works
+    starts it, at the latest at the next keep (below). A press tells nothing of what the user saw,
+    not even a press of their own: the earlier rounds let one count, and each time another order
+    of snapshots, drawings and presses turned a press meant to mute into an unmute, the last with
+    a press made just before a spoken mute the tray never showed. So the rule is now one fact,
+    and `tests::orders` plays every order of up to 7 steps (about 336 000 scripts, no clock)
+    against it. A `SetMute(true)` from the shell, a posted message nothing vouched for, is no
+    press either; `doubt.rs` judges the same by the press's own message time, and both stay.
+    **What it costs:** someone who says "mute" and within that second presses on purpose to unmute
+    stays muted. They hear nothing, the icon stays red, and a press a moment later unmutes. With
+    no icon at all, the hotkey only mutes until a drawing works, and the tray is asked for again
+    every 30 s. One press more is the smaller mistake: the other is a microphone that is on while
+    they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
     30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
     and the tray is drawn again. News does not put this off: the stamp of the core's effects says
@@ -1205,10 +1206,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (30), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (33), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
-    core, a press made to mute keeps the microphone off when another mute came first, whether its
-    snapshot had arrived or not, and the next physical press turns it on. On Windows' desktop, in
+    core, a mute from elsewhere shows in the tray, a physical press turns the microphone on once
+    the tray has shown the mute, and a program's press never does. On Windows' desktop, in
     CI, `component::tests::the_component_runs_the_shell_and_leaves_nothing_of_it` and
     `tray::tests::a_shell_whose_thread_ended_says_so_and_another_can_start`.
   - **Not verified.** CI's Windows lane compiles and lints the crate and runs its desktop tests.
