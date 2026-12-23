@@ -3,7 +3,10 @@
 //! a forget asks for, and what the store loads at start.
 //!
 //! Each row is kept whole as JSON in a `row` column, beside the columns a query or a purge
-//! selects on, so a contract change needs no migration of its own. Every string of a row, keys
+//! selects on and a `format` column that says which shape the JSON has (see [`formats`]), so a
+//! contract change needs no migration of its own. A row this Eileen cannot read stays where it
+//! is. An older Eileen opens a newer one's file when the file says it may ([`Migration`]), so
+//! going back a release does not lock the user out of their jobs. Every string of a row, keys
 //! included, passes through the `Redactor` before it is written, so a secret in a transcript, a
 //! progress line or a tool output never reaches the file. Numbers are kept as they are:
 //! Eileen's own times pass the card rule (a `MonoTime` after about two days, a `WallTime` from
@@ -35,17 +38,38 @@ use eileen_trace::Redactor;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Map, Value};
 
+mod formats;
+
+use formats::{Format, Unread};
+
 /// How long a statement waits for another connection's lock before it fails: shorter under
 /// test, so a test that holds a reader open does not wait 2 s at each try.
 const BUSY_DEADLINE: Duration =
     if cfg!(test) { Duration::from_millis(250) } else { Duration::from_secs(2) };
 /// The most purge reports that wait for the WAL to empty; past it the oldest is dropped.
 const OWED_MOST: usize = 64;
+/// How many migrations have run once the `meta` table exists.
+const META_SINCE: usize = 2;
 
-/// The migrations, in order: the database's `user_version` is how many have run.
-const MIGRATIONS: &[&str] = &[
-    // 1: the tables of section 2.15.
-    "CREATE TABLE jobs (
+/// One change to the tables.
+struct Migration {
+    sql: &'static str,
+    /// The oldest Eileen that can still use the file afterwards, as the number of migrations it
+    /// knows. A change that older statements do not notice (a new table or index, or a column
+    /// that is nullable or has a default) keeps the number of the migration before it. Any
+    /// other change gives its own, and so does a table or column that a purge or a prune must
+    /// reach: an older Eileen would report a forget done with that part left, and leaves such a
+    /// column stale in the rows it writes.
+    compatible: usize,
+}
+
+/// The migrations, in order: the database's `user_version` is how many have run. A released
+/// one never changes.
+const MIGRATIONS: &[Migration] = &[
+    // The tables of section 2.15.
+    Migration {
+        compatible: 1,
+        sql: "CREATE TABLE jobs (
         id TEXT PRIMARY KEY,
         status TEXT NOT NULL,
         created INTEGER NOT NULL,
@@ -91,6 +115,22 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         row TEXT NOT NULL
     ) STRICT;",
+    },
+    // Each row's format, and which Eileen may open the file. The Eileen before this one looks
+    // at `user_version` alone, so it is not among them.
+    Migration {
+        compatible: 2,
+        sql: "ALTER TABLE jobs ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE events ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE approvals ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE settings_versions ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE journal ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE plan_usage ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value INTEGER NOT NULL
+    ) STRICT;",
+    },
 ];
 
 /// Why the store could not do something. The SQLite message names no path or row.
@@ -105,7 +145,8 @@ pub(crate) enum StoreError {
     /// A row could not be written as JSON.
     #[error("a row could not be encoded: {0}")]
     Encode(#[from] serde_json::Error),
-    /// The file was written by a newer Eileen, so it is left untouched.
+    /// A newer Eileen wrote the file and changed it in a way this one cannot work with, so it
+    /// is left untouched.
     #[error("the database is at version {found}, and this Eileen knows {known}")]
     TooNew {
         /// The file's `user_version`.
@@ -113,6 +154,9 @@ pub(crate) enum StoreError {
         /// How many migrations this build has.
         known: usize,
     },
+    /// The row is in a format only a newer Eileen reads, so it was not written over.
+    #[error("a newer Eileen's row is kept, not written over")]
+    NewerRow,
     /// SQLite answered a journal mode other than WAL.
     #[error("the database did not switch to WAL")]
     NoWal,
@@ -136,11 +180,14 @@ impl From<rusqlite::Error> for StoreError {
 /// What the store holds at start, for `StoreEvent::Loaded`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Loaded {
-    /// Every job, oldest first; rows that no longer parse are left out and counted.
+    /// Every job, oldest first; the rows counted below are left out, and left in the file.
     pub jobs: Vec<Job>,
     /// The newest settings version, 0 before the first.
     pub settings_version: u64,
-    /// Job rows that did not parse.
+    /// Job rows in a format only a newer Eileen reads.
+    pub newer: usize,
+    /// Job rows that are not what their format says, or hold a value this build has no name
+    /// for.
     pub unreadable: usize,
 }
 
@@ -173,7 +220,8 @@ impl std::fmt::Debug for Database {
 
 impl Database {
     /// Opens or creates the database at `path` and runs the migrations it lacks. A file from a
-    /// newer Eileen is refused before anything is written to it, the journal mode included.
+    /// newer Eileen is opened as it is when it says this one may use it, and otherwise refused
+    /// before anything is written to it, the journal mode included.
     /// Events are written under `session`, since each run's input queue starts its `seq` again.
     pub(crate) fn open(
         path: &Path,
@@ -182,7 +230,10 @@ impl Database {
     ) -> Result<Self, StoreError> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_DEADLINE)?;
-        too_new(&conn)?;
+        let found = usable(&conn)?;
+        if found > MIGRATIONS.len() {
+            tracing::info!(found, known = MIGRATIONS.len(), "eileen.db is a newer Eileen's");
+        }
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(StoreError::NoWal);
@@ -351,21 +402,32 @@ impl Database {
 
     /// The jobs and the settings version, for `StoreEvent::Loaded`.
     pub(crate) fn loaded(&self) -> Result<Loaded, StoreError> {
-        let mut statement = self.conn.prepare("SELECT row FROM jobs ORDER BY created, id")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut statement =
+            self.conn.prepare("SELECT format, row FROM jobs ORDER BY created, id")?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
         let mut jobs = Vec::new();
-        let mut unreadable = 0_usize;
+        let (mut newer, mut unreadable) = (0_usize, 0_usize);
         for row in rows {
-            match serde_json::from_str::<Job>(&row?) {
+            let (format, row) = row?;
+            let row = formats::JOBS.read(format, &row);
+            match row.and_then(|row| serde_json::from_value(row).map_err(|_| Unread::Damaged)) {
                 Ok(job) => jobs.push(job),
-                Err(_) => unreadable = unreadable.saturating_add(1),
+                Err(Unread::Newer) => newer = newer.saturating_add(1),
+                Err(Unread::Damaged) => unreadable = unreadable.saturating_add(1),
             }
         }
         let newest: Option<i64> =
             self.conn
                 .query_row("SELECT max(version) FROM settings_versions", [], |row| row.get(0))?;
         let settings_version = newest.and_then(|version| u64::try_from(version).ok()).unwrap_or(0);
-        Ok(Loaded { jobs, settings_version, unreadable })
+        Ok(Loaded { jobs, settings_version, newer, unreadable })
+    }
+
+    /// A row in today's shape as the text that is saved, and the format it is in.
+    fn saved(&self, format: &Format, row: Value) -> (String, i64) {
+        let (row, format) = format.written(row);
+        (self.redacted(row), format)
     }
 
     /// `value` as JSON text, with every secret the redactor knows replaced in its strings.
@@ -375,14 +437,24 @@ impl Database {
     }
 
     fn job(&self, job: &Job) -> Result<(), StoreError> {
-        let row = self.redacted(serde_json::to_value(job)?);
+        let (row, format) = self.saved(&formats::JOBS, serde_json::to_value(job)?);
         let status = name_of(serde_json::to_value(job.status)?);
-        self.conn.execute(
-            "INSERT INTO jobs (id, status, created, updated, row) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (id) DO UPDATE SET status = ?2, updated = ?4, row = ?5",
-            params![job.id.to_string(), status, job.created.0, job.updated.0, row],
+        let written = self.conn.execute(
+            "INSERT INTO jobs (id, status, created, updated, row, format)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (id) DO UPDATE SET status = ?2, updated = ?4, row = ?5, format = ?6
+             WHERE format <= ?7",
+            params![
+                job.id.to_string(),
+                status,
+                job.created.0,
+                job.updated.0,
+                row,
+                format,
+                formats::JOBS.newest(),
+            ],
         )?;
-        Ok(())
+        replaced(written)
     }
 
     fn event(&self, event: &Envelope<BusEvent>) -> Result<(), StoreError> {
@@ -392,10 +464,10 @@ impl Database {
         // An event about a job names it in its body even when its context does not, and a
         // purge of the job finds it by this column.
         let job = ctx.job.as_ref().map(ToString::to_string).or_else(|| body_job(&row));
-        let row = self.redacted(row);
+        let (row, format) = self.saved(&formats::EVENTS, row);
         self.conn.execute(
-            "INSERT INTO events (session, seq, at, turn, job, call, kind, row)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO events (session, seq, at, turn, job, call, kind, row, format)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 self.session.to_string(),
                 i64::try_from(event.seq).unwrap_or(i64::MAX),
@@ -405,86 +477,135 @@ impl Database {
                 ctx.call.as_ref().map(ToString::to_string),
                 kind,
                 row,
+                format,
             ],
         )?;
         Ok(())
     }
 
     fn approval(&self, approval: &ApprovalRow) -> Result<(), StoreError> {
-        let row = self.redacted(serde_json::to_value(approval)?);
-        self.conn.execute(
-            "INSERT INTO approvals (id, job, asked, resolved, row) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (id) DO UPDATE SET resolved = ?4, row = ?5",
+        let (row, format) = self.saved(&formats::APPROVALS, serde_json::to_value(approval)?);
+        let written = self.conn.execute(
+            "INSERT INTO approvals (id, job, asked, resolved, row, format)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (id) DO UPDATE SET resolved = ?4, row = ?5, format = ?6
+             WHERE format <= ?7",
             params![
                 approval.approval.to_string(),
                 approval.job.as_ref().map(ToString::to_string),
                 approval.asked.0,
                 approval.resolved.map(|at| at.0),
                 row,
+                format,
+                formats::APPROVALS.newest(),
             ],
         )?;
-        Ok(())
+        replaced(written)
     }
 
     fn journal(&self, journal: &JournalRow) -> Result<(), StoreError> {
-        let row = self.redacted(serde_json::to_value(journal)?);
-        self.conn.execute(
-            "INSERT INTO journal (call, job, at, row) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (call) DO UPDATE SET row = ?4",
-            params![journal.call.to_string(), journal.job.to_string(), journal.at.0, row],
+        let (row, format) = self.saved(&formats::JOURNAL, serde_json::to_value(journal)?);
+        let written = self.conn.execute(
+            "INSERT INTO journal (call, job, at, row, format) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (call) DO UPDATE SET row = ?4, format = ?5 WHERE format <= ?6",
+            params![
+                journal.call.to_string(),
+                journal.job.to_string(),
+                journal.at.0,
+                row,
+                format,
+                formats::JOURNAL.newest(),
+            ],
         )?;
-        Ok(())
+        replaced(written)
     }
 
     fn settings(&self, version: &SettingsVersion) -> Result<(), StoreError> {
-        let row = self.redacted(serde_json::to_value(version)?);
-        self.conn.execute(
-            "INSERT INTO settings_versions (version, at, row) VALUES (?1, ?2, ?3)
-             ON CONFLICT (version) DO UPDATE SET at = ?2, row = ?3",
-            params![i64::try_from(version.version).unwrap_or(i64::MAX), version.at.0, row],
+        let (row, format) = self.saved(&formats::SETTINGS, serde_json::to_value(version)?);
+        let written = self.conn.execute(
+            "INSERT INTO settings_versions (version, at, row, format) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (version) DO UPDATE SET at = ?2, row = ?3, format = ?4
+             WHERE format <= ?5",
+            params![
+                i64::try_from(version.version).unwrap_or(i64::MAX),
+                version.at.0,
+                row,
+                format,
+                formats::SETTINGS.newest(),
+            ],
         )?;
-        Ok(())
+        replaced(written)
     }
 
+    /// The one row is the newest usage, so it replaces whatever is there, in any format.
     fn plan_usage(&self, usage: &PlanUsage) -> Result<(), StoreError> {
-        let row = self.redacted(serde_json::to_value(usage)?);
+        let (row, format) = self.saved(&formats::PLAN_USAGE, serde_json::to_value(usage)?);
         self.conn.execute(
-            "INSERT INTO plan_usage (id, row) VALUES (1, ?1)
-             ON CONFLICT (id) DO UPDATE SET row = ?1",
-            params![row],
+            "INSERT INTO plan_usage (id, row, format) VALUES (1, ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET row = ?1, format = ?2",
+            params![row, format],
         )?;
         Ok(())
     }
 }
 
-/// How many migrations the database has run: its `user_version`.
-fn version(conn: &Connection) -> Result<usize, StoreError> {
+/// An upsert's outcome, by how many rows it wrote: none when the row there is in a newer
+/// format than this build reads.
+const fn replaced(rows: usize) -> Result<(), StoreError> {
+    if rows == 0 { Err(StoreError::NewerRow) } else { Ok(()) }
+}
+
+/// How many migrations the database has run, its `user_version`, when this Eileen can use it;
+/// reads only. A newer Eileen's file, with more migrations than this one knows, says in `meta`
+/// which older ones may.
+fn usable(conn: &Connection) -> Result<usize, StoreError> {
     let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let known = MIGRATIONS.len();
-    match usize::try_from(found) {
-        Ok(done) if done <= known => Ok(done),
-        _ => Err(StoreError::TooNew { found, known }),
+    let refused = StoreError::TooNew { found, known };
+    let Ok(done) = usize::try_from(found) else { return Err(refused) };
+    if done <= known {
+        return Ok(done);
     }
-}
-
-/// Refuses a database from a newer Eileen, reading only.
-fn too_new(conn: &Connection) -> Result<(), StoreError> {
-    version(conn).map(drop)
+    let meta: bool = conn.query_row(
+        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !meta {
+        return Err(refused);
+    }
+    let oldest: Option<i64> =
+        conn.query_row("SELECT max(value) FROM meta WHERE key = 'compatible'", [], |row| {
+            row.get(0)
+        })?;
+    match oldest.and_then(|oldest| usize::try_from(oldest).ok()) {
+        Some(oldest) if oldest <= known => Ok(done),
+        Some(_) | None => Err(refused),
+    }
 }
 
 /// Runs each migration the database lacks in a transaction of its own that also sets its
-/// version, reading the version again inside it, so two Eileens opening the file at once never
-/// run the same migration twice. A database with every migration takes no lock.
+/// version and which Eileen may still use it, reading the version again inside it, so two
+/// Eileens opening the file at once never run the same migration twice. A database with every
+/// migration, a newer Eileen's among them, takes no lock.
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
-    while version(conn)? < MIGRATIONS.len() {
+    while usable(conn)? < MIGRATIONS.len() {
         let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let done = version(&transaction)?;
+        let done = usable(&transaction)?;
         let Some(migration) = MIGRATIONS.get(done) else { return Ok(()) };
-        let next = i64::try_from(done.saturating_add(1)).unwrap_or(i64::MAX);
-        transaction.execute_batch(migration)?;
-        transaction.pragma_update(None, "user_version", next)?;
+        let next = done.saturating_add(1);
+        transaction.execute_batch(migration.sql)?;
+        if next >= META_SINCE {
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES ('compatible', ?1)
+                 ON CONFLICT (key) DO UPDATE SET value = ?1",
+                params![i64::try_from(migration.compatible).unwrap_or(i64::MAX)],
+            )?;
+        }
+        let version = i64::try_from(next).unwrap_or(i64::MAX);
+        transaction.pragma_update(None, "user_version", version)?;
         transaction.commit()?;
-        tracing::info!(version = next, "eileen.db migrated");
+        tracing::info!(version, "eileen.db migrated");
     }
     Ok(())
 }
