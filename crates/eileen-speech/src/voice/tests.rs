@@ -64,8 +64,10 @@ fn a_scripted_voice_keeps_every_promise_and_each_broken_one_is_named() {
         (Fault::IgnoresTheLimit, "no run is longer than its limit"),
         (Fault::AlwaysInShortRuns, "a higher limit gives fewer runs"),
         (Fault::BackToFront, "its runs come in the clause's order"),
+        (Fault::SwapsTheFirstTwo, "its runs come in the clause's order"),
         (Fault::NoBeat, "its model is called through the beat, and never the sink"),
         (Fault::OneBeatForAll, "its model is called through the beat, and never the sink"),
+        (Fault::BeatsOnlyTheFirstRun, "its model is called through the beat, and never the sink"),
         (Fault::NeverHooks, "a stop ends the clause soon"),
         (Fault::FailsOnNothing, "words that make no sound are no failure"),
         (Fault::SoundForNothing, "words that make no sound have none"),
@@ -78,12 +80,25 @@ fn a_scripted_voice_keeps_every_promise_and_each_broken_one_is_named() {
     ] {
         assert_eq!(check(&mut scripted(fault), Ids::Kept, &clock), Err(rule), "{fault:?}");
     }
+    // Without runs of ids to count, a run is still not heard before the model was called.
+    let unbeaten = check(&mut scripted(Fault::NoBeat), Ids::Unused, &clock);
+    assert_eq!(unbeaten, Err("its model is called through the beat, and never the sink"));
 }
 
 #[test]
 fn a_voice_that_streams_frames_keeps_every_promise_too() {
     let clock = Arc::new(ManualClock::new(WallTime(0)));
-    assert_eq!(check(&mut Streamed, Ids::Unused, &clock), Ok(()));
+    let streamed = |letting_go, ends_after_a_stop| Streamed {
+        model: Arc::clone(&clock),
+        letting_go,
+        ends_after_a_stop,
+    };
+    let quick = Duration::from_millis(10);
+    assert_eq!(check(&mut streamed(quick, false), Ids::Unused, &clock), Ok(()));
+    let slow = check(&mut streamed(Duration::from_secs(1), false), Ids::Unused, &clock);
+    assert_eq!(slow, Err("a stop ends the clause soon"), "letting go of the stream takes a second");
+    let late = check(&mut streamed(quick, true), Ids::Unused, &clock);
+    assert_eq!(late, Err("nothing comes after a stop"), "a stop on the stream's last call");
 }
 
 #[test]

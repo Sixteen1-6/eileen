@@ -39,12 +39,14 @@ pub(crate) enum Fault {
     SpeaksNoLanguage,
     HalfTheRate,
     BackToFront,
+    SwapsTheFirstTwo,
     SaysNothingAloud,
     IgnoresTheLimit,
     AlwaysInShortRuns,
     NeverLast,
     LastTwice,
     OneBeatForAll,
+    BeatsOnlyTheFirstRun,
     NoBeat,
     NeverHooks,
     GoesOnAfterAStop,
@@ -131,7 +133,8 @@ impl Scripted {
             if self.fault == Fault::FailsIn(run) {
                 return Err(SynthError::Failed("no memory".to_owned()));
             }
-            let unbeaten = matches!(self.fault, Fault::NoBeat | Fault::OneBeatForAll);
+            let unbeaten = matches!(self.fault, Fault::NoBeat | Fault::OneBeatForAll)
+                || (self.fault == Fault::BeatsOnlyTheFirstRun && run > 0);
             let samples = if unbeaten {
                 self.run(run, text, span.clone(), stop)
             } else {
@@ -178,10 +181,22 @@ pub(crate) fn sound(run: usize, ids: usize) -> Vec<i16> {
     (0..ids * PER_ID).map(|at| if at / 50 % 2 == 0 { height } else { -height }).collect()
 }
 
+/// What the model takes for a frame of [`Streamed`].
+const MODEL_PER_FRAME: Duration = Duration::from_millis(5);
+
 /// A voice shaped like one that streams: it calls its model once to start, once a frame of 80 ms
-/// and once to end, sends pieces that grow from a frame to a second with the rest held back for
-/// the last, has no runs of ids and sets no hook, since each call is short.
-pub(crate) struct Streamed;
+/// and once to let go, sends pieces that grow from a frame to a second with the rest held back for
+/// the last, has no runs of ids and sets no hook, since each call is short. It reads the stop
+/// after each call, so a stop that lands on the call which ends the stream sends no last piece.
+pub(crate) struct Streamed {
+    /// Moved on by the model's time in each call.
+    pub(crate) model: Arc<ManualClock>,
+    /// What letting go of the stream takes, as a stream's workers are joined.
+    pub(crate) letting_go: Duration,
+    /// Sends the last piece though the stop landed on the call that ended the stream, the one
+    /// call a stop can fall on and still be missed.
+    pub(crate) ends_after_a_stop: bool,
+}
 
 impl Synth for Streamed {
     fn say(
@@ -201,8 +216,15 @@ impl Synth for Streamed {
         let sound = speech(&text, 0..text.len(), 0, 1);
         let mut frames = beat.call(|| sound.chunks(1_920).map(<[i16]>::to_vec));
         let (mut held, mut piece) = (Vec::new(), 1_920);
-        while !stop.stopped() {
-            let Some(frame) = beat.call(|| frames.next()) else {
+        loop {
+            let frame = beat.call(|| {
+                self.model.advance(MODEL_PER_FRAME);
+                frames.next()
+            });
+            if stop.stopped() && (frame.is_some() || !self.ends_after_a_stop) {
+                break;
+            }
+            let Some(frame) = frame else {
                 sink(held, true);
                 break;
             };
@@ -215,7 +237,10 @@ impl Synth for Streamed {
                 piece = (2 * piece).min(24_000);
             }
         }
-        beat.call(|| drop(frames));
+        beat.call(|| {
+            self.model.advance(self.letting_go);
+            drop(frames);
+        });
         Ok(())
     }
 
@@ -265,6 +290,9 @@ impl Synth for Scripted {
         }
         if self.fault == Fault::BackToFront {
             spans.reverse();
+        }
+        if self.fault == Fault::SwapsTheFirstTwo && spans.len() > 1 {
+            spans.swap(0, 1);
         }
         if self.fault == Fault::OneBeatForAll {
             return beat.call(|| self.runs(&text, &spans, beat, stop, sink));

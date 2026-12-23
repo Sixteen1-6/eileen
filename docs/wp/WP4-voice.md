@@ -714,14 +714,19 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises,
     for an engine that runs its model once a run of ids with a hook on the stop as well as for one
     that streams frames in short calls (Phonon's shape). A run is a call of the sink, not of the
-    beat. It checks about 24 kHz mono; the order of the runs, by where the sound's longest pause
-    falls (the one between the clause's two sentences); that every model call goes through the
-    beat and no run reaches the sink inside one; that a stop as a call begins ends the clause
-    within 0.3 s with nothing after it; words that make no sound; and which run is called the
-    last. The limit of a run in ids is checked only for an engine that says it keeps it
-    (`conformance::Ids::Kept`). It passes on the scripted voice and on a streaming one
-    (`scripted::Streamed`, whose calls are short and which sets no hook), and names the broken
-    promise for each of 20 ways to break one. It cannot tell a near rate (22.05 kHz passed on as
+    beat. It checks about 24 kHz mono; the order of the runs, by where the sound's two longest
+    pauses fall (the clause's two sentence ends, one early and one late, each within a tenth of
+    the sound); that model calls go through the beat and no run reaches the sink before the first
+    or inside one (and, for an engine that keeps the limit, a call for each run at least); that a
+    stop as any call of the clause begins ends it within 0.3 s with nothing after it; words that
+    make no sound; and which run is called the last. The limit of a run in ids is checked only for
+    an engine that says it keeps it (`conformance::Ids::Kept`). It passes on the scripted voice and
+    on a streaming one (`scripted::Streamed`, Phonon's shape: short calls, no hook, model time on
+    the clock for each frame and for letting go), and names the broken promise for each of 22 ways
+    to break one on the scripted voice and 2 on the streaming one: letting go that takes a second,
+    and a last piece sent though the stop landed on the call that ended the stream. Phonon's
+    `speak()` on its branch has that second fault (`None => sink(last, true)` with no stop read
+    after the call), so it has to read the stop after each call before it runs through the suite. It cannot tell a near rate (22.05 kHz passed on as
     24 kHz) from the pace of speech, nor time a stop in the middle of a long call, so a real voice
     calls it with its model and also asserts its model's rate and times such a stop. Phonon is not
     on `main` yet, so no real engine has run through it.

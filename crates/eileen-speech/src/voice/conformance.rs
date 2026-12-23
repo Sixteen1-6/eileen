@@ -5,14 +5,25 @@
 //! short calls and needs none: a run is a call of the sink, not of the beat.
 //!
 //! It reads no meaning into the sound, so it tells the order of a clause by where its sentences
-//! pause and the rate by how long the words take. It says nothing of how a voice sounds.
+//! pause: the two longest pauses have to fall, each within a tenth of the sound, where the text's
+//! two sentence ends are, one early and one late, so that a run moved before or after another
+//! moves one of them. It tells the rate by how long the words take. It says nothing of how a voice
+//! sounds.
+//!
+//! Every model call goes through the beat, and no run reaches the sink before the first call or
+//! inside one; an engine that runs its model over ids (`Ids::Kept`) makes a call for each run at
+//! least. A stop is tried as each call of the clause begins, also the one that ends a stream and
+//! the one that lets it go, and after it no run may come and the clause has to end within 0.3 s on
+//! the clock the suite is given.
 //!
 //! **What it cannot tell.** From the pace of speech it finds a rate that is off by half or more (two
 //! channels, 48 kHz, 12 kHz), not a near one: a 22.05 kHz model passed on as 24 kHz plays 9 % fast
-//! and passes. The stop comes as a call begins, never in its middle, and the clause has to end
-//! within 0.3 s of it on the clock the suite is given; a real engine's own test asserts its model's
-//! rate and times a stop in the middle of a long call. An engine whose own pauses inside a sentence
-//! are longer than the one between two sentences fails the order rule.
+//! and passes. The stop comes as a call begins, never in its middle; a real engine's own test
+//! asserts its model's rate and times a stop in the middle of a long call. A streaming engine that
+//! makes some of its calls outside the beat passes, as long as one comes before its first run. An
+//! engine whose own pauses inside a sentence are longer than those between sentences, or whose
+//! pace changes by more than a tenth across the clause, fails the order rule. A run swapped with
+//! one of the same sound and no pause is not seen.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,10 +36,10 @@ use eileen_stdx::clock::Clock;
 use crate::lane::Beat;
 use crate::synth::{Clause, Stop, Synth, SynthError};
 
-/// A long sentence and a short one: at 60 ids a run several runs, and at 200 ids fewer. The pause
-/// between them is the longest, and late in the sound.
-const WORDS: &str = "The build on the main branch has finished and every test in it passed so \
-                     the new version is ready for you to look at whenever you like. All good.";
+/// Three sentences: at 60 ids several runs, and at 200 ids fewer. The two pauses between them are
+/// the longest, one early in the sound and one late, so runs out of order move one of them.
+const WORDS: &str = "The build is done. The tests on the main branch have all passed so the new \
+                     version is ready for you to look at whenever you like. All good.";
 
 /// The characters of a second of speech, slow and fast. A voice at half the rate, or one with two
 /// channels, is slower than that, and one at 12 kHz faster; one at 22.05 kHz is not.
@@ -39,6 +50,9 @@ const STOP_MAX: Duration = Duration::from_millis(300);
 
 /// A hundredth of a second at 24 kHz, the window in which a pause is looked for.
 const WINDOW: usize = 240;
+
+/// How far, in thousandths of the spoken sound, a pause may fall from where its text is.
+const PAUSE_OFF: usize = 100;
 
 /// Whether an engine cuts its runs by [`Clause::ids_max`]. One that streams frames need not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +101,8 @@ struct Heard {
     /// Each run's sound, and whether it was called the last.
     runs: Vec<(Vec<i16>, bool)>,
     calls: usize,
-    /// A run came to the sink while a call into the model was still running.
-    inside: bool,
+    /// A run came to the sink before the first call into the model, or while one was running.
+    unbeaten: bool,
     /// How long the clause went on after the stop, and the runs heard before it.
     stopped: Option<(Duration, usize)>,
 }
@@ -114,24 +128,38 @@ impl Heard {
     }
 }
 
-/// Where the longest quiet inside `sound` begins: windows whose peak is under a twentieth of the
-/// sound's, between the first and the last that are not.
-fn pause(sound: &[i16]) -> Option<usize> {
-    let peak = sound.iter().map(|sample| sample.unsigned_abs()).max()?;
+/// Where the quiet stretches inside `sound` begin, the longest first, in thousandths of the sound
+/// from its first loud window to its last: windows whose peak is under a twentieth of the sound's.
+fn pauses(sound: &[i16]) -> Vec<usize> {
+    let peak = sound.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
     let quiet: Vec<bool> = sound
         .chunks(WINDOW)
         .map(|window| window.iter().all(|sample| sample.unsigned_abs() < peak / 20))
         .collect();
-    let (first, last) = (quiet.iter().position(|q| !q)?, quiet.iter().rposition(|q| !q)?);
-    let (mut longest, mut at) = (None::<(usize, usize)>, first);
+    let (Some(first), Some(last)) = (quiet.iter().position(|q| !q), quiet.iter().rposition(|q| !q))
+    else {
+        return Vec::new();
+    };
+    let (mut found, mut at) = (Vec::new(), first);
     while at < last {
         let length = quiet[at..last].iter().take_while(|&&q| q).count();
-        if length > longest.map_or(0, |(most, _)| most) {
-            longest = Some((length, at));
+        if length > 0 {
+            found.push((length, (at - first) * 1_000 / (last - first)));
         }
         at += length.max(1);
     }
-    longest.map(|(_, at)| at * WINDOW)
+    found.sort_by_key(|&(length, _)| std::cmp::Reverse(length));
+    found.into_iter().map(|(_, at)| at).collect()
+}
+
+/// Whether the longest pauses of `sound` fall, in order, where the sentences of [`WORDS`] end.
+fn in_order(sound: &[i16]) -> bool {
+    let ends: Vec<usize> =
+        WORDS.match_indices(". ").map(|(at, _)| at * 1_000 / WORDS.len()).collect();
+    let mut found: Vec<usize> = pauses(sound).into_iter().take(ends.len()).collect();
+    found.sort_unstable();
+    found.len() == ends.len()
+        && found.iter().zip(&ends).all(|(at, end)| at.abs_diff(*end) <= PAUSE_OFF)
 }
 
 /// A voice at work.
@@ -155,11 +183,11 @@ impl Subject<'_> {
             stopped: Mutex::new(None),
         });
         let beat = Beat::new(Arc::<Watch>::clone(&watch));
-        let (mut runs, mut inside) = (Vec::new(), false);
+        let (mut runs, mut unbeaten) = (Vec::new(), false);
         let clause = Clause { text: text.to_owned(), voice: self.voice.to_owned(), ids_max };
         let how = self.synth.say(&clause, &beat, &stop, &mut |samples, last| {
             watch.asking.store(true, Ordering::Relaxed);
-            inside |= beat.running().is_some();
+            unbeaten |= beat.running().is_some() || watch.calls.load(Ordering::Relaxed) == 0;
             watch.asking.store(false, Ordering::Relaxed);
             watch.heard.fetch_add(1, Ordering::Relaxed);
             runs.push((samples, last));
@@ -172,7 +200,7 @@ impl Subject<'_> {
             .unwrap()
             .map(|(at, heard)| (Duration::from_nanos(ended.saturating_sub(at.0)), heard));
         let calls = watch.calls.load(Ordering::Relaxed);
-        Heard { how, runs, calls, inside, stopped }
+        Heard { how, runs, calls, unbeaten, stopped }
     }
 
     fn all(&mut self, ids_max: usize) -> Heard {
@@ -203,9 +231,10 @@ pub(crate) fn check(
     let longest = short.runs.iter().map(|(samples, _)| samples.len()).max().unwrap_or(0);
     let within = ids == Ids::Unused || longest <= 60 * 24_000 / PACE.start();
     holds("no run is longer than its limit", within)?;
-    let late = pause(&sound).is_some_and(|at| 3 * at > 2 * sound.len());
-    holds("its runs come in the clause's order", late)?;
-    let beaten = short.calls > 0 && !short.inside;
+    holds("its runs come in the clause's order", in_order(&sound))?;
+    // An engine that runs its model over ids makes a call for each run at least.
+    let each = ids == Ids::Unused || short.calls >= short.runs.len();
+    let beaten = !short.unbeaten && each;
     holds("its model is called through the beat, and never the sink", beaten)?;
     if ids == Ids::Kept {
         let long = subject.all(200);
@@ -221,11 +250,13 @@ pub(crate) fn check(
 
     let unwanted = subject.say(WORDS, 60, 1, None);
     holds("it goes on only while more is wanted", unwanted.cut_after(1))?;
-    // A call in the middle is the one that is stopped, then the first.
-    for call in [short.calls / 2, 0] {
+    // A stop may come as any call begins, also one after the last run.
+    for call in 0..short.calls {
         let stopped = subject.say(WORDS, 60, usize::MAX, Some(call));
         holds("a stop is no failure", stopped.how.is_ok())?;
-        let cut = stopped.stopped.is_some_and(|(_, heard)| stopped.cut_after(heard));
+        // The call a stop waits for never came: the clause is shorter than it was the first time.
+        holds("a clause is whole whatever became of the last", stopped.stopped.is_some())?;
+        let cut = stopped.stopped.is_some_and(|(_, heard)| stopped.runs.len() == heard);
         holds("nothing comes after a stop", cut)?;
         let soon = stopped.stopped.is_some_and(|(after, _)| after <= STOP_MAX);
         holds("a stop ends the clause soon", soon)?;
