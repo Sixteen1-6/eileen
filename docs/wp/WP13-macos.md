@@ -153,10 +153,15 @@ less the device's own latency, safety offset and stream latency as well, read at
 127 ms on an iPhone used as the microphone, which the first stamps left out.
 
 `cargo xtask lint-repo` holds the frameworks where #873 put them: under check 10, a `#[link]`
-(plain or under `cfg_attr`) passes only in a `-mac` crate's `ffi` module and only for CoreAudio,
-AudioToolbox or AVFoundation as frameworks, or `objc`; anything else is reported
+(however spaced, inner or outer, under any depth of `cfg_attr`) passes only in the `ffi` module
+of a `-mac` crate directly under `crates/`, and only for CoreAudio, AudioToolbox or AVFoundation
+as frameworks, or `objc`, its keys in any order and spacing; anything else is reported
 (`lint_repo::code::tests::a_native_link_outside_a_mac_crates_ffi_module_or_list_fails`), and
-`eileen-audio-mac`'s four links pass (`the_mac_audio_crates_own_links_pass`).
+`eileen-audio-mac`'s four links pass (`the_mac_audio_crates_own_links_pass`). A build script
+that prints `rustc-link-lib`, `rustc-link-arg` or `rustc-flags`, and a `.cargo/config` whose
+`rustflags` pass `-l` or a `link-arg`, are reported too
+(`a_build_script_or_cargo_config_that_links_fails`). Not seen: a `link` a macro pastes into an
+attribute, and a workflow's `RUSTFLAGS`.
 
 What was read, with commits, is in the module doc of
 [`device/coreaudio.rs`](../../crates/eileen-audio/src/device/coreaudio.rs): cpal 0.18.2's

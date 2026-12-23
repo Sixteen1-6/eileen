@@ -42,8 +42,30 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
         "/// `#[link(name = \"z\")]` in a doc\nconst S: &str = \"#[link(name = \\\"z\\\")]\";\n\
          unsafe extern \"C\" {\n    #[link_name = \"y\"]\n    fn x();\n}\n",
     );
+    tree.set(
+        "crates/demo/src/calls.rs",
+        "fn link(a: u8) {}\nfn g(x: X) {\n    x.link(1);\n    X::link(2);\n    \
+         assert_eq!(link(3), link(4));\n    f(a, link(5));\n    \
+         let v = vec![link(6)];\n    let w = [link(7), link(8)];\n    \
+         cfg_attr(a, link(9));\n}\n",
+    );
     tree.set("crates/demo-mac/src/io.rs", audio);
     tree.set("crates/demo-win/src/ffi.rs", audio);
+    tree.set("crates/demo/nested-mac/src/ffi.rs", "#[link(name = \"objc\")]\n");
+    tree.set(
+        "crates/demo/src/a.rs",
+        "# [link(name = \"z\")]\nunsafe extern \"C\" {}\n# ! [ link(name = \"y\")]\n",
+    );
+    tree.set("crates/demo/src/b.rs", "#[ cfg_attr(unix, link(name = \"z\"))]\n");
+    tree.set(
+        "crates/demo/src/e.rs",
+        "#[cfg_attr(a, cfg_attr(b, link(name = \"z\")))]\n#![cfg_attr(all(a, b), inline, link(name = \"z\"))]\n",
+    );
+    tree.set(
+        "crates/demo-mac/src/ffi/spaced.rs",
+        "#[link(name=\"objc\")]\n#[link( kind = \"framework\" , name = \"CoreAudio\" )]\n\
+         #[link(name = \"objc\", modifiers = \"+verbatim\")]\n#[link(name = \"z\", name = \"objc\")]\n",
+    );
     tree.set(
         "crates/demo-mac/src/ffi/gl.rs",
         "#[link(name = \"OpenGL\", kind = \"framework\")]\nunsafe extern \"C\" {}\n\
@@ -61,8 +83,61 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
              not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:5 links `name = \"z\"`, \
              not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/spaced.rs:3 links `name = \"objc\", modifiers = \
+             \"+verbatim\"`, not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/spaced.rs:4 links `name = \"z\", name = \"objc\"`, not one \
+             of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/io.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
             "crates/demo-win/src/ffi.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/nested-mac/src/ffi.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/src/a.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/src/a.rs:3 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/src/b.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/src/e.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo/src/e.rs:2 a `#[link]` outside a `-mac` crate's `ffi` module",
+        ],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_build_script_or_cargo_config_that_links_fails() {
+    let mut tree = MemTree::clean();
+    tree.set(
+        "crates/demo/build.rs",
+        "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    \
+         println!(\"cargo:rustc-link-lib=framework=OpenGL\");\n}\n",
+    );
+    tree.set("crates/other/Cargo.toml", "[package]\nname = \"other\"\nbuild = \"make.rs\"\n");
+    tree.set(
+        "crates/other/make.rs",
+        "fn main() {\n    println!(\"cargo::rustc-link-arg=-lz\");\n}\n",
+    );
+    tree.set(
+        "crates/quiet/build.rs",
+        "fn main() {\n    println!(\"cargo:rerun-if-changed=x\");\n}\n",
+    );
+    tree.set(
+        ".cargo/config.toml",
+        "[target.x86_64-pc-windows-msvc]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n\n\
+         [target.aarch64-apple-darwin]\nrustflags = [\"-l\", \"framework=OpenGL\"]\n\n\
+         [build]\nrustflags = \"-C link-arg=-lz\"\n",
+    );
+    tree.set("crates/demo/.cargo/config", "[target.x.foo]\nrustc-link-lib = [\"z\"]\n");
+    let found: Vec<String> =
+        found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
+    assert_eq!(
+        found,
+        [
+            ".cargo/config.toml:0 `rustflags` links `link-arg=-lz` outside a `-mac` crate's \
+             `ffi` module",
+            ".cargo/config.toml:0 `rustflags` links `-l` outside a `-mac` crate's `ffi` module",
+            "crates/demo/.cargo/config:0 `rustc-link-lib` links outside a `-mac` crate's `ffi` \
+             module",
+            "crates/demo/build.rs:3 a build script links `rustc-link-lib` outside a `-mac` \
+             crate's `ffi` module",
+            "crates/other/make.rs:2 a build script links `rustc-link-arg` outside a `-mac` \
+             crate's `ffi` module",
         ],
         "{found:?}"
     );

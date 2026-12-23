@@ -7,7 +7,8 @@
 //! - check 4, every `cargo xtask <command>` a guidance file names exists ([`guidance`]);
 //! - check 6, the house style's character rules and the hashed denylist ([`style`]);
 //! - check 10, unsafe code only in `ffi` modules, the workspace lints that hold the rest, and a
-//!   native `#[link]` only for Apple's frameworks in a `-mac` crate's `ffi` module ([`code`]);
+//!   native `#[link]` only for Apple's frameworks in a `-mac` crate's `ffi` module, with no link
+//!   from a build script or cargo's configuration ([`code`]);
 //! - check 12, the decision log's records in the grammar of the existing ones ([`decisions`]);
 //! - check 14, the credential boundary, process spawns and the sanctioned
 //!   `#[expect(clippy::disallowed_methods)]` sites ([`code`]);
