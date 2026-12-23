@@ -54,6 +54,128 @@ fn helper() {
     eileen_run::helper(core_ports::ports);
 }
 
+/// What `conversation.rs` makes of the lines a run's console prints, from lines written here: no
+/// program runs, and the clock is paused.
+mod console_lines {
+    use std::future::pending;
+    use std::time::Duration;
+
+    use eileen_runtime::cli::OWNER_PIPE;
+    use tokio::time::{Instant, advance};
+
+    use super::conversation::{HANG, Line, answered, refused};
+
+    /// The console's lines that are no answer, as #900 has it print them.
+    const STARTING: &str = "eileen starting: speech and the brain load first, up to a minute";
+    const LISTENING: &str = "mic    listening: say her name, then what you want";
+    const READY: &str = "brain  ready: claude-opus-4-8";
+    /// The answers.
+    const ASKS_THE_TIME: &str = "heard  Eileen, what time is it?";
+    const TIME: &str = "says   It's 3:05 pm.";
+    const ASKS_THE_BRAIN: &str = "heard  Eileen, when is my next meeting?";
+    const BRAIN: &str = "says   It is half past three.";
+
+    /// What `answered` makes of a console that prints `lines` and then nothing more.
+    async fn read(lines: &[&str]) -> Result<(), Vec<Line>> {
+        let mut lines = lines.iter();
+        answered(async || match lines.next() {
+            Some(line) => Ok((*line).to_owned()),
+            None => pending().await,
+        })
+        .await
+    }
+
+    /// The lines read before the one that failed, and that one.
+    fn split(read: Result<(), Vec<Line>>) -> (Vec<String>, Line) {
+        let mut lines = read.expect_err("not the answers");
+        let failed = lines.pop().unwrap();
+        (lines.into_iter().map(Result::unwrap).collect(), failed)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_answers_alone_are_the_answers() {
+        assert_eq!(read(&[ASKS_THE_TIME, TIME, ASKS_THE_BRAIN, BRAIN]).await, Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_consoles_other_lines_pass_before_and_between_the_answers() {
+        let lines = [
+            STARTING,
+            LISTENING,
+            ASKS_THE_TIME,
+            TIME,
+            READY,
+            ASKS_THE_BRAIN,
+            "brain  still starting: the answer comes once it is ready",
+            BRAIN,
+        ];
+        assert_eq!(read(&lines).await, Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn talk_that_is_not_the_next_answer_fails_at_once_with_every_line_read() {
+        for talk in [
+            &[ASKS_THE_TIME, "says   Sorry, I could not get an answer to that."][..],
+            &[ASKS_THE_TIME, TIME, ASKS_THE_BRAIN, "says   It is half past four."],
+            // Out of order, twice, and with one left out.
+            &[TIME],
+            &[ASKS_THE_BRAIN],
+            &[ASKS_THE_TIME, ASKS_THE_TIME],
+            &[ASKS_THE_TIME, TIME, BRAIN],
+            &[ASKS_THE_TIME, TIME, ASKS_THE_BRAIN, TIME],
+        ] {
+            let (wrong, right) = talk.split_last().unwrap();
+            let before = [&[STARTING, LISTENING], right, &[READY]].concat();
+            let start = Instant::now();
+            // The right answers after it do not make up for it.
+            let after = [wrong, ASKS_THE_TIME, TIME, ASKS_THE_BRAIN, BRAIN];
+            let (passed, failed) = split(read(&[&before[..], &after[..]].concat()).await);
+            assert_eq!(
+                (passed, failed),
+                (before.iter().map(ToString::to_string).collect(), Ok(wrong.to_string()))
+            );
+            assert_eq!(start.elapsed(), Duration::ZERO, "at once");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_answer_fails_after_hang_however_many_other_lines_come() {
+        // Nothing more comes.
+        let start = Instant::now();
+        let (passed, failed) = split(read(&[STARTING, ASKS_THE_TIME, TIME, READY]).await);
+        assert_eq!(passed, [STARTING, ASKS_THE_TIME, TIME, READY]);
+        assert!(failed.is_err() && start.elapsed() >= HANG, "{failed:?}");
+        // A line each second for ever, and an answer now and then.
+        let start = Instant::now();
+        let mut said = [ASKS_THE_TIME, TIME, ASKS_THE_BRAIN].into_iter();
+        let mut count = 0;
+        let read = answered(async || {
+            advance(Duration::from_secs(1)).await;
+            count += 1;
+            let answer = if count % 15 == 0 { said.next() } else { None };
+            Ok(answer.unwrap_or(READY).to_owned())
+        });
+        let (passed, failed) = split(read.await);
+        assert!(failed.is_err() && passed.contains(&TIME.to_owned()), "{failed:?}: {passed:?}");
+        assert_eq!(start.elapsed(), HANG, "all the answers within it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_refused_the_owners_pipe_is_told_from_one_that_ended_otherwise() {
+        let held = format!("eileen ended: cannot serve {OWNER_PIPE}: it is in use");
+        let ended = async |lines: &[&str], why: &str| {
+            let mut lines = lines.iter().map(|line| Ok((*line).to_owned())).collect::<Vec<Line>>();
+            lines.push(Err(why.to_owned()));
+            let mut lines = lines.into_iter();
+            answered(async || lines.next().unwrap()).await.unwrap_err()
+        };
+        assert_eq!(refused(&ended(&[], &held).await), Some(held.as_str()));
+        assert_eq!(refused(&ended(&[STARTING], &held).await), Some(held.as_str()));
+        assert_eq!(refused(&ended(&[STARTING, ASKS_THE_TIME], &held).await), None);
+        assert_eq!(refused(&ended(&[STARTING], "eileen ended: ").await), None);
+    }
+}
+
 mod e2e {
     use std::ffi::OsStr;
     use std::future::Future;
