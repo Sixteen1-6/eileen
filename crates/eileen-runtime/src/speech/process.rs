@@ -26,6 +26,10 @@ const TOKEN: &str = "EILEEN_SPEECH_TOKEN";
 /// against before it sends its token.
 const CORE_PID: &str = "EILEEN_CORE_PID";
 
+/// The variable that names the run's data folder, in whose `models` folder the speech process
+/// finds what `eileen-speech setup` put there.
+const DATA_DIR: &str = "EILEEN_DATA_DIR";
+
 /// Starts speech processes: the supervisor in a running Eileen, stand-ins in a test.
 pub trait Launch: Send + Sync {
     /// Starts one that proves itself with `token`.
@@ -58,6 +62,9 @@ pub struct OsLaunch {
     pub args: Vec<OsString>,
     /// The pipe's name.
     pub pipe: String,
+    /// The run's data folder, a full path. The process is told it even when it is the usual one,
+    /// so that the two never look in different folders.
+    pub data_dir: PathBuf,
     /// Where its job is entered: the registry the pipe's [`crate::pipes::OsPipe`] reads.
     pub jobs: Jobs,
 }
@@ -67,7 +74,8 @@ impl Launch for OsLaunch {
         let mut spec = ChildSpec::new(BINARY, &self.program)
             .args(&self.args)
             .args(["--pipe", &self.pipe])
-            .envs([(TOKEN, token.expose()), (CORE_PID, &std::process::id().to_string())]);
+            .envs([(TOKEN, token.expose()), (CORE_PID, &std::process::id().to_string())])
+            .envs([(DATA_DIR, &self.data_dir)]);
         spec.piped = false;
         spec.jobs = Some(self.jobs.clone());
         spec.job_key = Some(JobKey::Sidecar(SidecarId::Speech));

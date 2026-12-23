@@ -3,25 +3,27 @@
 //! streams ("VAD, ASR and barge-in state are keyed by `source`"), one end-of-turn detector they
 //! share, and one source of turn IDs.
 //!
-//! Each event goes out stamped with the audio frame that caused it, so an `EndOfTurn` tells the
+//! Every event passes through one [`Outbox`], which keeps their order while an end of turn waits
+//! for its words and stamps each with the audio frame that caused it, so an `EndOfTurn` tells the
 //! core's ring which audio is done; the ring does not tell sources apart yet, which matters once
-//! the core sends more than the PC microphone (docs/wp/WP4-voice.md). Each `Pong` reports a
-//! turn while any source has one open or opening, since the ring keeps everything after the
-//! frames a `Pong` with no turn confirms. At most [`MAX_SOURCES`] sources are heard; frames from
-//! another are dropped unheard. A `Listening` serves one connection, so a replay after a
-//! reconnect meets fresh listeners. Commands are taken and answered with nothing until the parts
-//! that serve them land (synthesis, `SetMode`, hotwords, embeddings, checks and models); `Embed`
-//! and `Check` expect a reply, so these stages alone serve only a core that sends neither.
-//! Events carry an empty trace context and span 0 until the speech spans land.
+//! the core sends more than the PC microphone (docs/wp/WP4-voice.md). Each `Pong` reports the
+//! oldest turn of any source that is opening, open, or over without the core having its end, since
+//! the ring drops everything up to a `Pong` with no turn. At most [`MAX_SOURCES`] sources are
+//! heard; frames from another are dropped unheard. A `Listening` serves one connection, so a
+//! replay after a reconnect meets fresh listeners. Commands are taken and answered with nothing
+//! until the parts that serve them land (synthesis, `SetMode`, hotwords, embeddings, checks and
+//! models); `Embed` and `Check` expect a reply, so these stages alone serve only a core that sends
+//! neither. Events carry an empty trace context and span 0 until the speech spans land.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use eileen_contracts::ids::{TraceCtx, TurnId};
-use eileen_contracts::speech::{SpeechCommandFrame, SpeechEventFrame, VoiceEvent};
+use eileen_contracts::ids::TurnId;
+use eileen_contracts::speech::SpeechCommandFrame;
 
 use crate::lane::Unfit;
 use crate::listen::{Listener, MintTurn, Recognizer, VoiceActivity};
+use crate::outbox::Outbox;
 use crate::pipe::{AudioIn, Replies, Stages};
 use crate::turn::TurnDetector;
 
@@ -41,7 +43,9 @@ pub(crate) trait Engines {
     /// Waits until a recognizer has new words, as [`Stages::ready`] does: its thread's
     /// [`Bell`](crate::lane::Bell).
     fn ready(&self) -> impl Future<Output = ()>;
-    /// Whether the recognizers' thread still works, as [`Stages::fit`] asks.
+    /// Whether the recognizers' thread still works, as [`Stages::fit`] asks. A thread that is gone
+    /// or going has to be unfit before the words it owes are given up
+    /// ([`Final::Awaited`](crate::listen::Final::Awaited)).
     fn fit(&self) -> Result<(), Unfit>;
 }
 
@@ -51,8 +55,7 @@ pub(crate) struct Listening<E: Engines, D, M> {
     detector: D,
     mint: M,
     listeners: BTreeMap<u16, Listener<E::Vad, E::Asr>>,
-    /// The events one frame caused, kept to save an allocation per frame.
-    events: Vec<VoiceEvent>,
+    outbox: Outbox,
 }
 
 impl<E, D, M> Listening<E, D, M>
@@ -62,7 +65,7 @@ where
     M: MintTurn,
 {
     pub(crate) const fn new(engines: E, detector: D, mint: M) -> Self {
-        Self { engines, detector, mint, listeners: BTreeMap::new(), events: Vec::new() }
+        Self { engines, detector, mint, listeners: BTreeMap::new(), outbox: Outbox::new() }
     }
 }
 
@@ -82,30 +85,31 @@ where
             }
             Entry::Vacant(_) => return,
         };
-        listener.hear(&frame, &mut self.detector, &mut self.mint, &mut self.events);
-        for event in self.events.drain(..) {
-            let frame = SpeechEventFrame { ctx: TraceCtx::default(), span: 0, event };
-            // The pipe hands over a frame only while no more than its maximum waits, and an
-            // event may go up to a megabyte past that, more than one frame's two events take,
-            // so no refusal is expected; were one to come, the frame's later events go unsent.
-            if replies.event(frame).is_err() {
-                break;
-            }
-        }
+        listener.hear(&frame, &mut self.detector, &mut self.mint, &mut self.outbox);
+        self.outbox.send(replies, || self.engines.fit());
     }
 
     fn command(&mut self, _frame: SpeechCommandFrame, _replies: &mut Replies<'_>) {}
 
     fn open_turn(&self) -> Option<TurnId> {
-        self.listeners.values().find_map(Listener::open_turn)
+        let listening = self.listeners.values().filter_map(Listener::open_turn);
+        self.outbox.open_turns().chain(listening).min().map(|(_, turn)| turn)
     }
 
     fn ready(&self) -> impl Future<Output = ()> {
-        self.engines.ready()
+        let more = self.outbox.more();
+        let engines = self.engines.ready();
+        async move {
+            if !more {
+                engines.await;
+            }
+        }
     }
 
-    /// Nothing waits here yet: words that come between two frames go out with the next.
-    fn pump(&mut self, _replies: &mut Replies<'_>) -> Result<(), Unfit> {
+    /// Sends the ends whose words have come and what waited behind them. A partial that comes
+    /// between two frames goes out with the next.
+    fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit> {
+        self.outbox.send(replies, || self.engines.fit());
         Ok(())
     }
 
