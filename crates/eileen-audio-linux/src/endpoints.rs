@@ -6,8 +6,9 @@
 //!   [`LinuxAudioEndpoints::register_thread`] is the same for any thread of this process, named by
 //!   its kernel id, which the trait has no method for.
 //! - `set_communications_ducking`: nothing to do to opt out, and nothing to opt back into.
-//! - `default_capture`: the audio server's default source; `default_render_loopback`: the default
-//!   sink's monitor, a source too. The next section says how.
+//! - `default_capture`: the audio server's default source, where it is a microphone;
+//!   `default_render_loopback`: the default sink's monitor, a source too. The next section says
+//!   how.
 //! - `endpoints` and `watch_endpoints`: the trait's `Unavailable`. They wait for the client's
 //!   requests for the server's sink and source lists, and for its events (`SUBSCRIBE`).
 //!
@@ -16,9 +17,12 @@
 //! Each reads the server's defaults, then the device by name: the default source, or the default
 //! sink and then its monitor source. It answers the source's name as the endpoint's id, its
 //! description, else its name, as the friendly name, and its sample spec's rate and channels as
-//! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`,
-//! as a machine with no microphone does. The category is not read: `PipeWire` and `PulseAudio`
-//! have one default source and no communications endpoint of their own, as Windows has.
+//! the mix format. A server with no such default, or a sink with no monitor, answers `NotFound`.
+//! So does a default source that is a sink's monitor, the one a server falls back to on a machine
+//! with no microphone, since it hears what the speakers play, and a default sink that is the
+//! server's placeholder, `auto_null`, the one it holds while there is no output device, since
+//! nothing is heard there. The category is not read: `PipeWire` and `PulseAudio` have one default
+//! source and no communications endpoint, as Windows has.
 //!
 //! The endpoints keep one [`AudioServer`], since each connection is a thread and a handshake. It
 //! is made on a call's first use, at the socket [`LinuxAudioEndpoints::with_audio_server`] names,
@@ -105,8 +109,14 @@ pub const REVERT_WAIT: Duration = Duration::from_secs(1);
 const REGISTER: &str = "audio thread registration";
 const REVERT: &str = "audio thread revert";
 const CAPTURE: &str = "default capture endpoint";
+const RENDER: &str = "default render endpoint";
 const LOOPBACK: &str = "default render loopback";
 const DUCKING: &str = "communications ducking";
+
+/// The sink a server holds while it has no other, so that it always has a default one: `PulseAudio`
+/// 17.0's `module-always-sink` and `PipeWire` 1.4.0's `module-fallback-sink` both name it so. It
+/// takes audio as a device does, and plays it into nothing.
+const PLACEHOLDER: &str = "auto_null";
 
 /// The detail of a registration whose promoter task ended without answering: it panicked, or
 /// the bridge stopped.
@@ -247,24 +257,20 @@ impl LinuxAudioEndpoints {
 }
 
 impl AudioEndpoints for LinuxAudioEndpoints {
-    /// The audio server's default source, whatever `category` is: the server has one default
-    /// source, and no communications endpoint of its own (the module's doc).
+    /// The audio server's default source, where it is a microphone, whatever `category` is: the
+    /// server has one default source, and no communications endpoint of its own (the module's doc).
     fn default_capture(&self, _category: StreamCategory) -> Result<EndpointInfo, PlatformError> {
         self.audio.ask(self.settings.deadline, |server, budget| {
-            let source = server.server_info(budget.left())?.default_source;
-            let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
-            Ok(endpoint(server.source_by_name(&source, budget.left())?))
+            Ok(endpoint(default_microphone(server, budget)?))
         })
     }
 
     /// The default sink's monitor, the source that records what the sink plays: the far-end
-    /// reference echo cancellation needs, as WASAPI's loopback is on Windows.
+    /// reference echo cancellation needs, as WASAPI's loopback is on Windows. A server with no
+    /// output device has none, though its placeholder has a monitor (the module's doc).
     fn default_render_loopback(&self) -> Result<EndpointInfo, PlatformError> {
         self.audio.ask(self.settings.deadline, |server, budget| {
-            let sink = server.server_info(budget.left())?.default_sink;
-            let sink = sink.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
-            let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
-            let monitor = monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })?;
+            let monitor = default_monitor(server, budget)?;
             Ok(endpoint(server.source_by_name(&monitor, budget.left())?))
         })
     }
@@ -284,6 +290,52 @@ impl AudioEndpoints for LinuxAudioEndpoints {
     fn register_audio_thread(&self) -> Result<ThreadTicket, PlatformError> {
         self.register_thread(ThreadId::current())
     }
+}
+
+/// `server`'s default source, within `budget`: `NotFound` when there is none, or it is a sink's
+/// monitor (the module's doc). The microphone's stream asks it too (`streams.rs`).
+pub(crate) fn default_microphone(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<SourceInfo, AudioServerError> {
+    let source = server.server_info(budget.left())?.default_source;
+    let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
+    let source = server.source_by_name(&source, budget.left())?;
+    if source.monitor_of_sink.is_some() {
+        return Err(AudioServerError::NotFound { what: CAPTURE });
+    }
+    Ok(source)
+}
+
+/// The name of `server`'s default sink, within `budget`: `NotFound` when there is none, or it is
+/// the server's placeholder (the module's doc). The speakers' stream asks it (`streams.rs`).
+pub(crate) fn default_speakers(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    default_sink(server, budget, RENDER)
+}
+
+/// The name of the source that records what `server`'s default sink plays, its monitor, within
+/// `budget`: `NotFound` when there is no such sink, it is the server's placeholder, or it has no
+/// monitor. The loopback's stream opens on it too (`streams.rs`).
+pub(crate) fn default_monitor(
+    server: &AudioServer,
+    budget: &Budget,
+) -> Result<String, AudioServerError> {
+    let sink = default_sink(server, budget, LOOPBACK)?;
+    let monitor = server.sink_by_name(&sink, budget.left())?.monitor_source_name;
+    monitor.ok_or(AudioServerError::NotFound { what: LOOPBACK })
+}
+
+/// The name of `server`'s default sink, or `NotFound` of `what` when no device is behind it.
+fn default_sink(
+    server: &AudioServer,
+    budget: &Budget,
+    what: &'static str,
+) -> Result<String, AudioServerError> {
+    let sink = server.server_info(budget.left())?.default_sink;
+    sink.filter(|name| name != PLACEHOLDER).ok_or(AudioServerError::NotFound { what })
 }
 
 /// The endpoint `source` is: its name as the id, its description, else its name, as the friendly
@@ -376,19 +428,19 @@ impl KeptServer {
 
 /// What is left of a call's deadline, which its connect and its requests share. In real time,
 /// as the client waits, whatever clock a tokio runtime around the call keeps.
-struct Budget {
+pub(crate) struct Budget {
     started: MonoTime,
     deadline: Deadline,
 }
 
 impl Budget {
     /// A budget of `deadline` from now.
-    fn start(deadline: Deadline) -> Self {
+    pub(crate) fn start(deadline: Deadline) -> Self {
         Self { started: clock::system().mono(), deadline }
     }
 
     /// The deadline of the next step: what is left, at least nothing.
-    fn left(&self) -> Deadline {
+    pub(crate) fn left(&self) -> Deadline {
         let spent = Duration::from_nanos(clock::system().mono().0.saturating_sub(self.started.0));
         Deadline::after(self.deadline.budget().saturating_sub(spent))
     }
