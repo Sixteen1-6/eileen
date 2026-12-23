@@ -7,17 +7,23 @@
 //!   0.5 GB per compile job of the ticket), stays at or above the floor over the last 30 s, and
 //!   the 30 s paging average is at or under the slot-0 limit, whatever the available figure.
 //! - **Slot 1's rule**, the second-build rule ([`decide_second_build`]), for a build that
-//!   starts while another holds a slot (whichever index is free: slot 0's build may finish
+//!   starts while others hold slots (whichever index is free: slot 0's build may finish
 //!   while slot 1's runs), admits it only when available memory is at least 1.5 GB plus
-//!   0.5 GB per compile job, the same headroom rule holds, and the running build has been
-//!   sampled past its peak (its memory has stopped rising for 30 s).
+//!   0.5 GB per compile job, the same headroom rule holds, and the running builds have been
+//!   sampled past their peak (their memory has stopped rising for 30 s).
+//! - **The room rule**, on a computer with at least 32 GB ([`Capacity::roomy`]): the wait for
+//!   the peak is there because the running build's coming memory is unknown, so there is none
+//!   when available memory and commit headroom both cover the whole estimate of every running
+//!   build, as if none of it were in use yet, this build's own and the floor.
 //! - The ticket's job count is [`jobs_for`]: `min(6, max(2, floor((available_gb - 1.5) /
-//!   0.5)))`, ceiling 8 when one holder has both slots, and from WP0 phase B never above the
-//!   PC's logical core count ([`logical_cores`]), which no memory figure changes (sections 2.16
-//!   and 6.1); it never falls as memory rises.
+//!   0.5)))`, ceiling 8 for exclusive work, and from WP0 phase B never above the PC's logical
+//!   core count ([`logical_cores`]), which no memory figure changes (sections 2.16 and 6.1);
+//!   it never falls as memory rises. A build beside others gets at most the cores they leave,
+//!   each counted at the most jobs a build gets, since the holder record names no job count.
 
 use std::fmt;
 
+use crate::capacity::{Capacity, MAX_JOBS};
 use crate::disk::MIN_FREE_DISK_GB;
 use crate::samples::{Baseline, Sample};
 
@@ -74,11 +80,23 @@ impl Thresholds {
     }
 }
 
+/// The most compile jobs exclusive work gets.
+const MAX_EXCLUSIVE_JOBS: u32 = 8;
+
+/// The builds that run while another asks to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Running {
+    /// How many there are, at least one.
+    pub builds: u32,
+    /// Whether all of them are past their memory peak ([`past_peak`]).
+    pub past_peak: bool,
+}
+
 /// The compile jobs a ticket gets at `avail_mb` of available memory, never more than
 /// `logical_cores` (at least one) when the core count is known.
 #[must_use]
-pub fn jobs_for(avail_mb: u32, both_slots: bool, logical_cores: Option<u32>) -> u32 {
-    let cap = if both_slots { 8 } else { 6 };
+pub fn jobs_for(avail_mb: u32, exclusive: bool, logical_cores: Option<u32>) -> u32 {
+    let cap = if exclusive { MAX_EXCLUSIVE_JOBS } else { MAX_JOBS };
     let by_memory = (avail_mb.saturating_sub(1_536) / 512).clamp(2, cap);
     cap_jobs(by_memory, logical_cores)
 }
@@ -188,11 +206,18 @@ pub enum Reason {
     },
     /// A second build waits until the running build is past its peak.
     SecondBuildBeforePeak,
+    /// The running builds may use every logical processor between them.
+    CoresTaken {
+        /// The PC's logical processors.
+        cores: u32,
+    },
     /// The running build's lock is held but its holder record is not there (a take in progress
     /// or another command's brief probe), so its start is unknown and the next tick decides.
     HolderUnknown,
-    /// Both slots are held (or, for exclusive work, at least one is).
+    /// Every slot is held (or, for exclusive work, at least one is), or exclusive work runs.
     SlotsTaken,
+    /// On a roomy computer, a command that has waited longer is next in line for a slot.
+    InLine,
     /// Another desktop test or manual desktop session holds `desktop.lock`.
     DesktopTaken,
     /// The volume has less than 20 GB free.
@@ -227,10 +252,14 @@ impl fmt::Display for Reason {
             Self::SecondBuildBeforePeak => {
                 f.write_str("a second build waits until the running build is past its memory peak")
             }
+            Self::CoresTaken { cores } => {
+                write!(f, "the running builds may use all {cores} logical processors")
+            }
             Self::HolderUnknown => f.write_str(
                 "the running build's holder record is not written yet, so its start is unknown",
             ),
             Self::SlotsTaken => f.write_str("the build slots are taken"),
+            Self::InLine => f.write_str("a command that has waited longer is next in line"),
             Self::DesktopTaken => f.write_str("another desktop session holds desktop.lock"),
             Self::Disk { free_gb } => {
                 write!(f, "only {free_gb} GB of disk is free; builds need {MIN_FREE_DISK_GB} GB")
@@ -254,7 +283,7 @@ pub enum Decision {
     Refuse(Reason),
 }
 
-/// The headroom rule shared by both slots.
+/// The headroom rule every build meets, in whichever slot.
 const fn headroom_ok(view: &View, jobs: u32, t: &Thresholds) -> Result<(), Reason> {
     let estimate_mb = estimated_commit_mb(jobs);
     if view.min_headroom_mb.saturating_sub(estimate_mb) < t.headroom_floor_mb
@@ -291,17 +320,34 @@ pub fn decide_slot0(view: &View, t: &Thresholds, cores: Option<u32>) -> Decision
     }
 }
 
-/// The second-build rule (slot 1's rule in section 6.1), for a build that starts while
-/// another holds a slot, whichever slot is free, given whether the running build is past its
-/// peak, on a PC with `cores` logical processors when known.
+/// Whether `view` covers the whole estimate of every running build, this one's and the floor.
+/// What the running builds already use is missing from the figures and is counted again here,
+/// so the answer errs towards waiting. Both figures must cover it: on Windows commit headroom
+/// can be the lower one while standby memory is plentiful.
+const fn has_room(view: &View, builds: u32, jobs: u32, t: &Thresholds) -> bool {
+    let running = builds.saturating_mul(estimated_commit_mb(MAX_JOBS));
+    let needs =
+        running.saturating_add(estimated_commit_mb(jobs)).saturating_add(t.headroom_floor_mb);
+    view.latest_avail_mb >= needs && view.min_headroom_mb >= needs
+}
+
+/// The second-build rule (slot 1's rule in section 6.1), for a build that starts while others
+/// hold slots, whichever slot is free, with the room rule on a computer that has it. The jobs
+/// of all builds together never exceed the logical processors: the running ones are counted at
+/// [`MAX_JOBS`] each, and a build none are left for waits.
 #[must_use]
 pub fn decide_second_build(
     view: &View,
-    running_past_peak: bool,
+    running: Running,
     t: &Thresholds,
-    cores: Option<u32>,
+    capacity: &Capacity,
 ) -> Decision {
-    let jobs = jobs_for(view.latest_avail_mb, false, cores);
+    let taken = running.builds.saturating_mul(MAX_JOBS);
+    let left = capacity.logical_cores().map(|cores| cores.saturating_sub(taken));
+    if let (Some(0), Some(cores)) = (left, capacity.logical_cores()) {
+        return Decision::Refuse(Reason::CoresTaken { cores });
+    }
+    let jobs = jobs_for(view.latest_avail_mb, false, left);
     let needs_mb = second_build_needs_mb(jobs);
     if view.latest_avail_mb < needs_mb {
         let avail_mb = view.latest_avail_mb;
@@ -310,13 +356,14 @@ pub fn decide_second_build(
     if let Err(reason) = headroom_ok(view, jobs, t) {
         return Decision::Refuse(reason);
     }
-    if !running_past_peak {
+    let room = capacity.roomy() && has_room(view, running.builds, jobs, t);
+    if !room && !running.past_peak {
         return Decision::Refuse(Reason::SecondBuildBeforePeak);
     }
     Decision::Admit { jobs }
 }
 
-/// Exclusive work's rule (both slots free): slot 0's rule and slot 1's memory requirement,
+/// Exclusive work's rule (every slot free): slot 0's rule and slot 1's memory requirement,
 /// with the job ceiling at 8, on a PC with `cores` logical processors when known.
 #[must_use]
 pub fn decide_exclusive(view: &View, t: &Thresholds, cores: Option<u32>) -> Decision {
@@ -375,8 +422,10 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        Decision, Reason, Thresholds, View, decide_second_build, decide_slot0, jobs_for, past_peak,
+        Decision, Reason, Running, Thresholds, View, decide_second_build, decide_slot0, jobs_for,
+        past_peak,
     };
+    use crate::capacity::Capacity;
     use crate::memory::MacPages;
     use crate::samples::{Sample, Source};
 
@@ -451,27 +500,28 @@ mod tests {
         assert_eq!(jobs_for(gb(30), false, None), 3, "3.0 GB");
         assert_eq!(jobs_for(gb(45), false, None), 6, "4.5 GB");
         assert_eq!(jobs_for(gb(90), false, None), 6, "capped at 6");
-        assert_eq!(jobs_for(gb(90), true, None), 8, "8 with both slots");
+        assert_eq!(jobs_for(gb(90), true, None), 8, "8 when exclusive");
         assert_eq!(jobs_for(0, false, None), 2, "never under 2");
     }
 
     proptest! {
         #[test]
-        fn jobs_never_fall_as_memory_rises(a: u32, b: u32, both: bool) {
+        fn jobs_never_fall_as_memory_rises(a: u32, b: u32, exclusive: bool) {
             let (low, high) = if a <= b { (a, b) } else { (b, a) };
-            prop_assert!(jobs_for(low, both, None) <= jobs_for(high, both, None), "monotonic");
+            let (fewer, more) = (jobs_for(low, exclusive, None), jobs_for(high, exclusive, None));
+            prop_assert!(fewer <= more, "monotonic: {fewer} then {more}");
         }
 
         #[test]
         fn jobs_never_exceed_logical_cores_and_never_fall_as_memory_rises(
             a in any::<u32>(),
             b in any::<u32>(),
-            both in any::<bool>(),
+            exclusive in any::<bool>(),
         ) {
             let (low, high) = if a <= b { (a, b) } else { (b, a) };
             for cores in [2, 4, 8, 22] {
-                let fewer = jobs_for(low, both, Some(cores));
-                let more = jobs_for(high, both, Some(cores));
+                let fewer = jobs_for(low, exclusive, Some(cores));
+                let more = jobs_for(high, exclusive, Some(cores));
                 prop_assert!(more <= cores, "{more} jobs on {cores} logical processors");
                 prop_assert!(fewer <= more, "monotonic on {cores} cores: {fewer} then {more}");
                 prop_assert!(fewer >= 2, "never under 2 on {cores} cores");
@@ -483,9 +533,9 @@ mod tests {
     fn a_four_core_pc_never_runs_six_compile_jobs() {
         let plenty = 9_000;
         assert_eq!(jobs_for(plenty, false, Some(4)), 4, "capped at the 4 logical processors");
-        assert_eq!(jobs_for(plenty, true, Some(4)), 4, "both slots too");
+        assert_eq!(jobs_for(plenty, true, Some(4)), 4, "exclusive work too");
         assert_eq!(jobs_for(plenty, false, Some(22)), 6, "22 leave the memory cap of 6");
-        assert_eq!(jobs_for(plenty, true, Some(22)), 8, "and of 8 with both slots");
+        assert_eq!(jobs_for(plenty, true, Some(22)), 8, "and of 8 when exclusive");
         assert_eq!(jobs_for(plenty, false, Some(0)), 1, "a count of 0 still runs one job");
         assert_eq!(
             decide_slot0(&view(plenty, 20_000, 100), &Thresholds::DEFAULT, Some(4)),
@@ -519,22 +569,120 @@ mod tests {
 
     #[test]
     fn slot1_needs_memory_and_a_past_peak() {
-        let low = decide_second_build(&view(2_000, 9_000, 100), true, &Thresholds::DEFAULT, None);
+        let decide = |avail_mb, past_peak| {
+            let running = Running { builds: 1, past_peak };
+            let small = Capacity::of(None, None);
+            decide_second_build(&view(avail_mb, 9_000, 100), running, &Thresholds::DEFAULT, &small)
+        };
+        let low = decide(2_000, true);
         assert_eq!(
             low,
             Decision::Refuse(Reason::SecondBuildMemory { avail_mb: 2_000, needs_mb: 2_560 }),
             "below"
         );
-        let early =
-            decide_second_build(&view(5_000, 9_000, 100), false, &Thresholds::DEFAULT, None);
+        let early = decide(5_000, false);
         assert_eq!(early, Decision::Refuse(Reason::SecondBuildBeforePeak), "before the peak");
-        assert!(
-            matches!(
-                decide_second_build(&view(5_000, 9_000, 100), true, &Thresholds::DEFAULT, None),
-                Decision::Admit { .. }
-            ),
-            "admitted"
-        );
+        assert!(matches!(decide(5_000, true), Decision::Admit { .. }), "admitted");
+    }
+
+    /// `gb` of memory as MB.
+    const fn gb(gb: u32) -> u32 {
+        gb * 1_024
+    }
+
+    /// The owner's PC: 16 GB and 22 logical processors.
+    fn owners_pc() -> Capacity {
+        Capacity::of(Some(gb(16)), Some(22))
+    }
+
+    #[test]
+    fn with_room_for_every_whole_estimate_a_build_waits_for_no_peak() {
+        let mac = Capacity::of(Some(gb(64)), Some(18));
+        let decide = |builds, avail_mb, headroom_mb, capacity: &Capacity| {
+            let running = Running { builds, past_peak: false };
+            let view = view(avail_mb, headroom_mb, 100);
+            decide_second_build(&view, running, &Thresholds::DEFAULT, capacity)
+        };
+        let peak = Decision::Refuse(Reason::SecondBuildBeforePeak);
+        // Two whole estimates of 4 GB each and the 2 GB floor, then three and the floor.
+        for (builds, needs_mb) in [(1, 10_240), (2, 14_336)] {
+            let admitted = Decision::Admit { jobs: 6 };
+            assert_eq!(decide(builds, needs_mb, needs_mb, &mac), admitted, "covered: {builds}");
+            assert_eq!(decide(builds, needs_mb - 1, needs_mb, &mac), peak, "1 MB short: {builds}");
+            assert_eq!(decide(builds, 60_000, needs_mb - 1, &mac), peak, "commit: {builds}");
+        }
+        assert_eq!(decide(1, 60_000, 60_000, &owners_pc()), peak, "a 16 GB PC always waits");
+    }
+
+    /// The second-build rule as it was while every computer had two slots.
+    fn two_slot_rule(view: &View, past_peak: bool, cores: Option<u32>) -> Decision {
+        let t = &Thresholds::DEFAULT;
+        let jobs = jobs_for(view.latest_avail_mb, false, cores);
+        let needs_mb = super::second_build_needs_mb(jobs);
+        if view.latest_avail_mb < needs_mb {
+            let avail_mb = view.latest_avail_mb;
+            return Decision::Refuse(Reason::SecondBuildMemory { avail_mb, needs_mb });
+        }
+        if let Err(reason) = super::headroom_ok(view, jobs, t) {
+            return Decision::Refuse(reason);
+        }
+        if !past_peak {
+            return Decision::Refuse(Reason::SecondBuildBeforePeak);
+        }
+        Decision::Admit { jobs }
+    }
+
+    proptest! {
+        #[test]
+        fn a_16_gb_pc_decides_as_it_did_with_two_slots(
+            avail_mb in 0..=gb(16),
+            headroom_mb in 0..=gb(48),
+            past_peak in any::<bool>(),
+            // From 12 logical processors two builds of 6 jobs fit; the owner's PC has 22.
+            cores in 12_u32..=64,
+        ) {
+            let view = view(avail_mb, headroom_mb, 100);
+            let running = Running { builds: 1, past_peak };
+            let capacity = Capacity::of(Some(gb(16)), Some(cores));
+            let now = decide_second_build(&view, running, &Thresholds::DEFAULT, &capacity);
+            prop_assert_eq!(now, two_slot_rule(&view, past_peak, Some(cores)));
+            prop_assert_eq!(capacity.slots().count(), 2);
+        }
+
+        #[test]
+        fn all_builds_together_never_have_more_jobs_than_the_cores(
+            physical_mb in any::<u32>(),
+            cores in 1_u32..=64,
+            avail_mb in any::<u32>(),
+        ) {
+            let capacity = Capacity::of(Some(physical_mb), Some(cores));
+            let view = view(avail_mb, u32::MAX, 100);
+            let mut jobs = 0;
+            for builds in 0..capacity.slots().count() {
+                let builds = u32::try_from(builds).unwrap();
+                let running = Running { builds, past_peak: true };
+                let decision = if builds == 0 {
+                    decide_slot0(&view, &Thresholds::DEFAULT, Some(cores))
+                } else {
+                    decide_second_build(&view, running, &Thresholds::DEFAULT, &capacity)
+                };
+                if let Decision::Admit { jobs: more } = decision {
+                    jobs += more;
+                }
+                prop_assert!(jobs <= cores, "{jobs} jobs on {cores} logical processors");
+            }
+        }
+    }
+
+    #[test]
+    fn a_build_waits_when_the_running_one_may_use_every_core() {
+        let decide = |cores| {
+            let running = Running { builds: 1, past_peak: true };
+            let capacity = Capacity::of(Some(gb(16)), Some(cores));
+            decide_second_build(&view(9_000, 20_000, 100), running, &Thresholds::DEFAULT, &capacity)
+        };
+        assert_eq!(decide(6), Decision::Refuse(Reason::CoresTaken { cores: 6 }), "none left");
+        assert_eq!(decide(8), Decision::Admit { jobs: 2 }, "the two it leaves");
     }
 
     #[test]

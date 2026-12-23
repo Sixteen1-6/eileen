@@ -60,7 +60,10 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 
 - `cargo xtask slots` lists the holders; `cargo xtask slots --kill-stale` frees the records of
   holders that are gone.
-- Release builds, speech-model tests, soaks and benchmarks take both slots with `--exclusive`.
+- A computer has one slot per 16 GB of memory and per 6 logical processors, at least 2 and at
+  most 4. From 32 GB on, a build starts beside others without waiting for their memory peak when
+  free memory covers all of them whole.
+- Release builds, speech-model tests, soaks and benchmarks take every slot with `--exclusive`.
 - A cold build can outlast a 10-minute foreground tool call. Agents start guarded builds in the
   background and wait for them.
 - On the owner's PC, `cargo xtask slots --baseline` samples a typical working day and writes the
