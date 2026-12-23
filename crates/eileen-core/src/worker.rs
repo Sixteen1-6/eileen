@@ -196,6 +196,9 @@ impl Core {
                     WorkerRefusal::MemoryPathReported => {
                         "the worker reported a notes folder Eileen did not give it"
                     }
+                    WorkerRefusal::CliTooOld => {
+                        "the worker's program needs an update before Eileen can use it safely"
+                    }
                 };
                 End::Failed { why: why.to_owned() }
             }
