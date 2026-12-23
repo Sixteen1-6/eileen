@@ -4477,8 +4477,9 @@ off Windows and Linux; it could read "Off Windows and Linux".
     `install.cjs`, hard-links the native executable of `@anthropic-ai/claude-code-linux-x64` over
     it (`wp10/measure-cli-bash-session`, with 2.1.353), and the script's own text says npm 12 and
     later skip install scripts by default: the locator takes that placeholder for the binary. And
-    only `eileen doctor claude` holds the version found to the D77 floor
-    (`VersionCheck::of`, `cli/doctor.rs`); `eileen run` starts an older one.
+    only `eileen doctor claude` holds the version found to the floor before a start
+    (`VersionCheck::of`, `cli/doctor.rs`); `eileen run` starts an older one and ends the session at
+    its first init, since `wp3/guard-floor`.
 
     WP10's own machine has no claude CLI Eileen can use, measured on 2026-12-20 and still so on
     2026-12-22: none is on `PATH`, under nvm or in `~/.local/bin`, and the one binary is the
