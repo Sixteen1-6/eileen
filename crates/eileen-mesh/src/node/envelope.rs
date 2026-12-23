@@ -5,6 +5,8 @@
 //! - `{"id": 7, "ok": {…}}` or `{"id": 7, "no": {"code": "…", "text": "…"}}`
 //! - `{"event": "…", "with": {…}}`
 //!
+//! A node with nothing else to say sends the event `alive` ([`crate::conn`]).
+//!
 //! What is missing but not needed reads as empty; what is not known is passed over.
 
 use std::collections::BTreeMap;
