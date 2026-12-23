@@ -130,8 +130,8 @@ S1_LINUX = {
         ("wp4/s1-audio-devices", "wp10/audioserver-crate-row", "wp10/audioserver-client",
          "wp10/audioserver-defaults", "wp10/audioserver-record", "wp10/audioserver-playback",
          "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host"),
-        "The device thread is neutral, but the microphone, loopback and speakers open on Windows "
-        "alone until Linux's audio-server client and streams merge."),
+        "The device thread is neutral, and Linux's microphone, loopback and speakers open through "
+        "Eileen's own audio-server client. No run is given the devices yet, on either system."),
     "wp4/s1-audio": (("wp4/s1-audio",), "Complete on Linux only with its real devices too."),
     "wp4/s1-speech-turn": (SHARED, "The turn rules are neutral code."),
     "wp4/s1-speech-vad": (
