@@ -3,6 +3,7 @@
 //! core's codec.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::pin::pin;
 use std::rc::Rc;
 use std::task::{Context, Waker};
@@ -10,16 +11,18 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{SpeakId, TraceCtx, TurnId};
 use eileen_contracts::speech::{
-    AUDIO_FRAME_SAMPLES, AudioFlags, Frame, FrameBody, FrameReader, LanguageSupport, SpeechCmd,
-    SpeechCommandFrame, VoiceEvent,
+    AUDIO_FRAME_SAMPLES, AudioFlags, FrameBody, LanguageSupport, SpeechCmd, SpeechCommandFrame,
+    VoiceEvent,
 };
+use tokio::sync::oneshot;
 
 use super::{Engines, Listening, MAX_SOURCES};
 use crate::lane::{Bell, Unfit};
 use crate::listen::{Final, Heard, MintTurn, Partial, Recognizer, VoiceActivity};
-use crate::pipe::{AudioIn, Replies, Stages};
+use crate::pipe::{AudioIn, Replies, Stages, decode};
 use crate::turn::{Ballot, TurnDetector, Vote};
 
+mod core;
 mod deaf;
 
 /// Speech wherever a window has sound after its first sample, which holds the window's number.
@@ -49,10 +52,12 @@ impl VoiceActivity for Loud {
     }
 }
 
-/// Hears "go" from its first window.
+/// Hears "go" from its first window. Its finals are the ones the test gives all sources, then its
+/// own.
 #[derive(Default)]
 struct Go {
     text: String,
+    finals: Rc<RefCell<VecDeque<Final>>>,
 }
 
 impl Recognizer for Go {
@@ -67,7 +72,9 @@ impl Recognizer for Go {
     }
 
     fn finish(&mut self) -> Final {
-        Final::Ready(Heard { text: std::mem::take(&mut self.text), confidence_pct: 90 })
+        let text = std::mem::take(&mut self.text);
+        let given = self.finals.borrow_mut().pop_front();
+        given.unwrap_or(Final::Ready(Heard { text, confidence_pct: 90 }))
     }
 
     fn reset(&mut self) {
@@ -89,6 +96,7 @@ impl Recognizer for Go {
 struct Fakes {
     opened: Vec<u16>,
     failures: Vec<Rc<Cell<u32>>>,
+    finals: Rc<RefCell<VecDeque<Final>>>,
     bell: Bell,
     unfit: RefCell<Option<Unfit>>,
 }
@@ -101,7 +109,7 @@ impl Engines for Fakes {
         self.opened.push(source);
         let loud = Loud::default();
         self.failures.push(Rc::clone(&loud.failures));
-        (loud, Go::default())
+        (loud, Go { finals: Rc::clone(&self.finals), ..Go::default() })
     }
 
     fn ready(&self) -> impl Future<Output = ()> {
@@ -170,12 +178,35 @@ impl Run {
             let frame = AudioIn { flags, source, seq: self.seq, samples };
             let mut out = Vec::new();
             self.stages.audio(frame, &mut Replies::stamped(self.seq, &mut out));
-            for frame in decode(&out) {
-                let FrameBody::Event(event) = frame.body else { panic!("not an event") };
-                assert_eq!((event.ctx, event.span), (TraceCtx::default(), 0));
-                self.sent.push((frame.seq, event.event));
-            }
+            self.read(&out);
         }
+    }
+
+    /// Lets the stages send what is ready between two frames.
+    fn pump(&mut self) {
+        let mut out = Vec::new();
+        assert_eq!(self.stages.pump(&mut Replies::stamped(self.seq, &mut out)), Ok(()));
+        self.read(&out);
+    }
+
+    fn read(&mut self, out: &[u8]) {
+        for frame in decode(out) {
+            let FrameBody::Event(event) = frame.body else { panic!("not an event") };
+            assert_eq!((event.ctx, event.span), (TraceCtx::default(), 0));
+            self.sent.push((frame.seq, event.event));
+        }
+    }
+
+    /// The next turn's words come when the test sends them.
+    fn next_words_late(&self) -> oneshot::Sender<Heard> {
+        let (there, words) = oneshot::channel();
+        self.stages.engines.finals.borrow_mut().push_back(Final::Awaited(words));
+        there
+    }
+
+    /// Whether the stages say they have something to send.
+    fn ready(&self) -> bool {
+        pin!(self.stages.ready()).poll(&mut Context::from_waker(Waker::noop())).is_ready()
     }
 
     /// The events without partials: the frame each was stamped with, its kind, turn and source.
@@ -195,19 +226,6 @@ impl Run {
             })
             .collect()
     }
-}
-
-/// Every frame in `bytes`, read as the core reads them once the `Hello` is in.
-fn decode(bytes: &[u8]) -> Vec<Frame> {
-    let mut reader = FrameReader::for_core_after_hello();
-    let mut frames = Vec::new();
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let (taken, frame) = reader.feed(rest).unwrap();
-        frames.extend(frame);
-        rest = &rest[taken..];
-    }
-    frames
 }
 
 #[test]
@@ -335,12 +353,79 @@ fn a_source_whose_voice_activity_fails_for_a_second_makes_the_stages_unfit() {
 #[test]
 fn the_recognizers_thread_is_heard_through_the_stages() {
     let run = Run::new();
-    let ready =
-        || pin!(run.stages.ready()).poll(&mut Context::from_waker(Waker::noop())).is_ready();
-    assert!(!ready());
+    assert!(!run.ready());
     run.stages.engines.bell.ring();
-    assert!(ready());
+    assert!(run.ready());
     let stuck = Unfit::Stuck { engine: "the recognizer" };
     *run.stages.engines.unfit.borrow_mut() = Some(stuck.clone());
     assert_eq!(run.stages.fit(), Err(stuck));
+}
+
+#[test]
+fn words_that_come_between_two_frames_go_out_before_the_next_turn_starts() {
+    let mut run = Run::new();
+    let there = run.next_words_late();
+    run.hear(0, 8, true);
+    run.hear(0, 10, false);
+    run.hear(0, 10, true); // the next turn starts at frame 26
+    assert_eq!(run.moments().last().map(|moment| moment.1), Some("ended"), "the end waits");
+    assert!(!run.ready(), "for the bell, not for room");
+    there.send(Heard { text: "go on".to_owned(), confidence_pct: 70 }).unwrap();
+    run.pump();
+    assert_eq!(
+        run.moments()[2..],
+        [(15, "end of turn", id(1), Some(0)), (26, "started", id(2), Some(0))]
+    );
+}
+
+#[test]
+fn an_end_nobody_answers_stays_while_the_recognizer_hangs() {
+    let mut run = Run::new();
+    drop(run.next_words_late());
+    *run.stages.engines.unfit.borrow_mut() = Some(Unfit::Stuck { engine: "the recognizer" });
+    run.hear(0, 8, true);
+    run.hear(0, 20, false);
+    run.pump();
+    // The connection goes on, so nothing but this keeps an empty end from the core.
+    assert_eq!(run.moments().last().map(|moment| moment.1), Some("ended"));
+    assert_eq!(run.stages.open_turn(), Some(id(1)));
+    *run.stages.engines.unfit.borrow_mut() = None;
+    run.pump();
+    assert_eq!(run.moments().last(), Some(&(15, "end of turn", id(1), Some(0))));
+}
+
+#[test]
+fn each_pong_names_the_oldest_turn_the_core_has_no_end_of() {
+    let mut run = Run::new();
+    // Source 3 speaks first, and its turn has the lower ID here only because it does.
+    let there = run.next_words_late();
+    run.hear(3, 8, true);
+    run.hear(0, 8, true);
+    assert_eq!(run.stages.open_turn(), Some(id(1)), "source 3's, though source 0 is listed first");
+    run.hear(3, 7, false);
+    assert_eq!(run.stages.open_turn(), Some(id(1)), "over, but its words are on their way");
+    run.hear(3, 8, true);
+    run.hear(0, 7, false);
+    assert_eq!(run.stages.open_turn(), Some(id(1)));
+    there.send(Heard::default()).unwrap();
+    run.pump();
+    assert_eq!(run.stages.open_turn(), Some(id(3)), "source 3's second");
+    run.hear(3, 7, false);
+    assert_eq!(run.stages.open_turn(), None);
+}
+
+#[test]
+fn what_is_left_for_lack_of_room_needs_no_bell() {
+    let mut run = Run::new();
+    run.hear(0, 7, true);
+    // The core has taken none of the last megabytes.
+    let mut out = vec![0; 3 * 1024 * 1024];
+    let samples = Box::new([1_000; AUDIO_FRAME_SAMPLES]);
+    let frame = AudioIn { flags: AudioFlags::NONE, source: 0, seq: 8, samples };
+    run.stages.audio(frame, &mut Replies::stamped(8, &mut out));
+    assert_eq!(out.len(), 3 * 1024 * 1024);
+    assert!(run.ready());
+    run.pump();
+    assert_eq!(run.moments(), [(8, "started", id(1), Some(0))]);
+    assert!(!run.ready());
 }

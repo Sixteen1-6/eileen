@@ -74,6 +74,7 @@ fn real(what: &str) -> (Rig, String, Arc<Telling>) {
             program: current_exe().unwrap(),
             args: args.map(OsString::from).to_vec(),
             pipe: pipe.clone(),
+            data_dir: temp_dir(),
             jobs: jobs.clone(),
         },
         token: Mutex::default(),
