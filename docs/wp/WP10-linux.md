@@ -1935,6 +1935,28 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   acceptance 3 by the stream the spoken answers and barge-in need on the real speakers, and
   acceptance 4 by the decoders under the thirteenth target, not yet fuzzed. A subscription for
   the default sink's changes (`SUBSCRIBE`) comes next.
+- `wp10/audio-endpoints-defaults`, #773 (feature):
+  `LinuxAudioEndpoints` serves `default_capture`, the audio server's default source, and
+  `default_render_loopback`, the default sink's monitor, through `eileen-audioserver-linux`,
+  which it now takes, as its row in BUILD.md section 3.1 allows, with `eileen-contracts`
+  for `Personal` and `eileen-stdx`, until now its tests' alone, for a call's clock. Each answers
+  the source's name as the id, its description, else its name, as the friendly name, and its
+  sample spec's rate and channels; a server with no such default, or a default sink with no
+  monitor, answers `NotFound`, no server `Unavailable`, and the category is not read. The
+  endpoints keep one connection, made on a call's first use at the socket `with_audio_server`
+  names, else the environment's, and again once a request finds it has ended (the client's new
+  `AudioServer::is_closed`), when the call asks once more; an `Io` the server answers with a
+  code, on a live connection, is the call's answer and keeps it. A call's connect and requests
+  share the settings' deadline, measured in real time. The client's sink and source decoders
+  keep the description, `None` for the null string or an empty one, whose place the fuzz
+  entry checks. Against a fake audio server on a Unix socket, written with the client's codec,
+  eleven new tests in `eileen-audio-linux::it::endpoints::defaults`, and the `AudioEndpoints`
+  suite's two default-endpoint cases, kept on `LinuxAudioEndpoints` now, whose list cases stay
+  unchecked;
+  `eileen-audioserver-linux::it::info`, two tests more. It advances BUILD.md 6.12 acceptance
+  3 by the microphone and the far-end reference that the slice's capture and barge-in need,
+  not yet read from a real PipeWire, and acceptance 4 by one more field under the thirteenth
+  target, not yet fuzzed. The endpoint list and its watch come next.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2352,7 +2374,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
   (`wp10/device-rule-linux`) proposes ("The device rule on Linux", Decisions to record).
 
 Linux against Windows on `main` at 9c12b35 with WP10's #624, #625, #629, #623, #626 and #622
-(their lines above) merged after it, on 2026-12-20, recounted from the code: which of section
+(their lines above) merged after it, on 2026-12-20, recounted from the code, with the default
+endpoints of `wp10/audio-endpoints-defaults` added since: which of section
 3.4's trait methods each OS answers. A method counts for an OS when the implementation
 `main` has there answers something other than `PlatformError::Unavailable` where the service it
 reads runs, whether or not anything composes it (nothing did then, on either OS; since #641
@@ -2372,15 +2395,15 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `SystemMemory` (1) | 0 | 1, `LinuxSystemMemory` (#64) |
 | `MachineIdentity` (1) | 0 | 1, `FileMachineIdentity` |
 | `MachineProbe` (3) | 0: there is no type | 3, `LinuxMachineProbe` (#307) |
-| `AudioEndpoints` (6) | 0 | 2: `register_audio_thread` (#90) and `set_communications_ducking` |
+| `AudioEndpoints` (6) | 0 | 4: `register_audio_thread` (#90), `set_communications_ducking`, and, since `wp10/audio-endpoints-defaults`, `default_capture` and `default_render_loopback` |
 | `Input` (4) | 0 | 1: `user_idle_ms` (#524) |
 | `Apps` (6) | 0 | 5: all but `main_window` (#66, #528, #538) |
 | `MediaSessions` (3) | 0 | 3, `LinuxMedia` (#65) |
 | `RecentSources` (3) | 0 | 3, `LinuxRecent` (#66, #453, #459) |
 | `SecretStore` (3), `SystemVolume` (2), `Grounding` (10), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore`, `Grounding` and `Automation` are the drafts #111, #94 and #112, and there is no Linux `AppHost` or `SystemVolume` type, nor an `eileen-hud-linux` crate |
-| All (67) | 7 | 34 |
+| All (67) | 7 | 36 |
 
-Linux answers every method Windows answers, and 27 more. Each trait it serves but `Input` runs
+Linux answers every method Windows answers, and 29 more. Each trait it serves but `Input` runs
 its conformance suite in CI's `logic-linux` (Acceptance records), and `Input` is tested against
 a fake idle monitor (`eileen-desktop-linux::it::input`); Windows' crates run no conformance
 suite, though since #626 the `PathProbe` suite's case of another host's network mount checks
@@ -3024,11 +3047,11 @@ Not started yet:
   `RecentSources`, `PathProbe` and `MachineIdentity` run on theirs (LINUX.md section 6;
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
-- the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
-  microphone use elsewhere in `eileen-desktop-linux`, which wait for the lists and events of
-  `eileen-audioserver-linux`, after its codec and handshake (`wp10/audioserver-client`) and its
-  server information and devices by name (`wp10/audioserver-defaults`), on which the default
-  endpoints come next; BUILD.md section 3.1 has the crate's row since
+- the endpoint list and its watch, and `SystemVolume` and #94's microphone use elsewhere in
+  `eileen-desktop-linux`, which wait for the lists and events of `eileen-audioserver-linux`, after
+  its codec and handshake (`wp10/audioserver-client`), its server information and devices by name
+  (`wp10/audioserver-defaults`) and the default endpoints from them
+  (`wp10/audio-endpoints-defaults`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
@@ -3286,10 +3309,12 @@ below).
     and
     `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`,
     in `main`'s run 50722164280 at 8e4ff4f4).
-  - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
-    rest of `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client`
-    and whose defaults by name are `wp10/audioserver-defaults` (its row is in BUILD.md section 3.1
-    since `wp10/audioserver-crate-row`; the audio-server client under Decisions to record),
+  - Missing: the default audio endpoints read from a real PipeWire, which
+    `wp10/audio-endpoints-defaults` serves against a fake server from the defaults by name of
+    `wp10/audioserver-defaults`, and `SystemVolume`, which waits for the rest of
+    `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client` (its row
+    is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server client under
+    Decisions to record),
     `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which
     joins #515's point 22; the client's record stream is `wp10/audioserver-record` and its
     playback stream `wp10/audioserver-playback`, which nothing takes yet)
@@ -3340,6 +3365,10 @@ below).
     `wp10/audioserver-playback` (a playback stream to the default sink or a named one, filled as
     the server asks and deleted on its drop, against a fake server,
     `eileen-audioserver-linux::it::playback`, eight tests),
+    `wp10/audio-endpoints-defaults` (`LinuxAudioEndpoints`' default capture endpoint and its
+    loopback, the default sink's monitor, against a fake server,
+    eleven new tests in `eileen-audio-linux::it::endpoints::defaults`, and two cases of the
+    `AudioEndpoints` suite),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -3434,7 +3463,8 @@ below).
     (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes` and
     `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). And
     `audioserver_packet` (`wp10/audioserver-client`, 21 seeds, 25 since
-    `wp10/audioserver-defaults`, whose entry runs the three info replies' decoders too, 31 since
+    `wp10/audioserver-defaults`, whose entry runs the three info replies' decoders too, and
+    checks a device's description since `wp10/audio-endpoints-defaults`, 31 since
     `wp10/audioserver-record`, whose entry runs the record stream's creation and event decoders,
     35 since `wp10/audioserver-playback`, with the playback stream's creation, requests and events,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
@@ -5733,10 +5763,12 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
   of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
   the home because three processes' crates share the client and it is not D-Bus.
-- Consequences: Until the crate serves them, the default endpoints answer `Unavailable`,
-  `SystemVolume` is not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
+- Consequences: The default endpoints answer from the crate since `wp10/audio-endpoints-defaults`;
+  until it serves the rest, the endpoint list and its watch answer `Unavailable`, `SystemVolume` is
+  not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
-  the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
+  the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults
+  (`wp10/audio-endpoints-defaults`), list and watch; then
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
   choice between cpal and the client, which records since `wp10/audioserver-record`: each stream on
   a connection and a thread of its own, created corked and started apart, its frames handed to a

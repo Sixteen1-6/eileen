@@ -91,9 +91,14 @@ fn decoders_agree(body: &Reader<'_>) -> Result<(), &'static str> {
         Some(Value::String(name)) => Some(info::named(name)),
         _ => None,
     };
-    let device_at = |index, name: &str, spec| {
+    let described_at = |place| match at(place) {
+        Some(Value::String(description)) => Some(info::described(description)),
+        _ => None,
+    };
+    let device_at = |index, name: &str, description, spec| {
         at(0) == Some(Value::U32(index))
             && at(1) == Some(Value::String(Some(name.to_owned())))
+            && described_at(2) == Some(description)
             && at(3) == Some(Value::SampleSpec(spec))
     };
     if let Ok(server) = info::server_info(&mut body.clone())
@@ -104,14 +109,14 @@ fn decoders_agree(body: &Reader<'_>) -> Result<(), &'static str> {
         return Err("the server's information takes a field from another place");
     }
     if let Ok(sink) = info::sink_info(&mut body.clone())
-        && !(device_at(sink.index, &sink.name, sink.sample_spec)
+        && !(device_at(sink.index, &sink.name, sink.description, sink.sample_spec)
             && at(4) == Some(Value::ChannelMap(sink.channel_map))
             && name_at(9) == Some(sink.monitor_source_name))
     {
         return Err("a sink's information takes a field from another place");
     }
     if let Ok(source) = info::source_info(&mut body.clone())
-        && !(device_at(source.index, &source.name, source.sample_spec)
+        && !(device_at(source.index, &source.name, source.description, source.sample_spec)
             && at(8) == Some(Value::U32(source.monitor_of_sink.unwrap_or(NO_INDEX))))
     {
         return Err("a source's information takes a field from another place");
