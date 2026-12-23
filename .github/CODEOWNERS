@@ -15,3 +15,12 @@
 /fuzz/corpus/linux_proc_status/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/desktop_entry/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/audioserver_packet/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_tzif/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_uevent/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/thumbnail_text/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_proc_stat/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_sock_diag/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/recent_xbel/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_mime_database/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_desktop_target/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/linux_mimeapps/ @Sixteen1-6 @ayhamyousef

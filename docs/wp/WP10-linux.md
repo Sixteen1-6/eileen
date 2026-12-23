@@ -352,8 +352,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `/proc` lines (WSL2's `init(Ubuntu-24.` and `Relay(2426)` names hold parentheses, and a process
   named itself `x) S 1 2 3 4 (y`) and five kernel answers a test captures with `EILEEN_SV_SEEDS`;
   tests also run every process's `stat` and the kernel's live answers through the entries.
-  BUILD.md section 4.7's table lists neither target until #205, the amendment of 4.7, adds the
-  rows. Advances acceptance 4 (Acceptance records).
+  BUILD.md section 4.7's table lists both since #205, the amendment of 4.7. Advances
+  acceptance 4 (Acceptance records).
 - `wp10/conformance-recent-thumbnail`, #487 (feature, merged on 2026-12-17 as 8be9778): the
   `RecentSources` suite's `thumbnail` cases, six in place of one: the edge bounds the longer side,
   at each edge from a pixel to past the shell's own thumbnail, and an edge of 0 holds no pixel;
@@ -1277,8 +1277,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases found a raw NUL in an `href` reaching the path (Surprises): `local_path` refuses it now,
   as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
   `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
-  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
-  4.7's table lists it once #205 carries its row.
+  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target;
+  BUILD.md 4.7's table lists it since #205.
 - `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
   folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
   no sign-in or network, starts each Bash command's shell as its own child in a session and process
@@ -1449,8 +1449,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes`,
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). It
-  advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them,
-  and BUILD.md 4.7's table lists them once #205 carries their rows.
+  advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them;
+  BUILD.md 4.7's table lists them since #205.
 - `wp10/jobs-by-parents-proposal` (docs): a proposed record for the owner, "On Linux, a caller's
   job is the one its proven parents reach, with the core as subreaper" (Decisions to record),
   which answers point 44's question, whether S1-L's Claude job waits for the cgroup scope. A
@@ -1544,8 +1544,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   property tests the other entries have
   (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes`,
   `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). It advances
-  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it, and BUILD.md
-  4.7's table lists it once #205 carries its row.
+  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it; BUILD.md
+  4.7's table lists it since #205.
 - `wp10/record-nits-w28` (feature): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
   done and moved here, so that line again says only what its own pull request brought. The
   `recent_xbel` corpus gains the two seeds of the owner's unfinished branch
@@ -1840,6 +1840,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   choices are WP10's (Eileen's own client rather than a library, a new crate for it, its fuzz row
   now, and acceptance 4 left as it is), merged under the owner's word of 2026-12-20 that an
   amendment may merge once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/tzif-fuzz-row`, #205 (amendment, text only): BUILD.md section 4.7's fuzz table gains the
+  rows of WP10's nine newer targets, `linux_tzif` (#202), `thumbnail_text` (#459), `linux_uevent`
+  (#471), `linux_proc_stat` and `linux_sock_diag` (#486), `recent_xbel` (#715),
+  `linux_mime_database` and `linux_desktop_target` (#774) and `linux_mimeapps` (#794), and the
+  paragraph after it counts no WP10 targets, so a later one fits. Section 6.12's Owns list and
+  acceptance item 4 name the nine beside the first three. `fuzz/Cargo.toml`'s comment and
+  `fuzz/README.md` no longer say the table leaves them out, `fuzz/AGENTS.md` says where WP10's
+  entries may be, and `.github/CODEOWNERS` names Ayham beside the owner on the nine corpora. It
+  widens BUILD.md 6.12 acceptance 4 from three targets to twelve, and the item stays partial: no
+  workflow builds or fuzzes them. The choice is WP10's (all nine rows and acceptance 4's list,
+  with the count dropped), merged under the owner's word of 2026-12-20 that an amendment may merge
+  once its checks pass; not an owner decision, and open to the owner's word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2395,12 +2407,11 @@ merged, merged after it in that order (their lines above).
     both images at one head. Its CI runs 49064588381 at 774cf80 (2026-12-13), 50117894911 at
     727bb18 and 50169465311 at 143dfdc (both 2026-12-17), and 50316385825 at its head, fb50168,
     which merges `main` at 31dca73 (2026-12-18), passed, `logic-linux-2404` among their jobs.
-  - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, free of conflicts with it since it merged
-    `main` at 6abe75b, head 45025ed): section 4.7's rows, and section 6.12's Owns list and
-    acceptance 4, for WP10's five newer Linux fuzz targets, `linux_tzif`, `thumbnail_text`,
-    `linux_uevent`, `linux_proc_stat` and `linux_sock_diag`, all on `main` since #486, with their
-    lines in `fuzz/AGENTS.md`, `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main`
-    once #202 merged.
+  - #205 (`wp10/tzif-fuzz-row`, a draft then, merged since, its line above): section 4.7's
+    rows, and section 6.12's Owns list and acceptance 4, for WP10's five newer Linux fuzz
+    targets, `linux_tzif`, `thumbnail_text`, `linux_uevent`, `linux_proc_stat` and
+    `linux_sock_diag`, all on `main` since #486, with their lines in `fuzz/AGENTS.md`,
+    `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main` once #202 merged.
   - #204 (`wp10/zbus-6-pin`, a draft then, merged since, its line above): section 4.1's zbus
     6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which named a type zbus 6 no
     longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; it was
@@ -2476,7 +2487,8 @@ Planned, not yet opened:
     leaves a window from the client's connect to the accept, plus a clock tick); the token files
     of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`, which the runtime makes, the rest of `run/`
     staying under the data folder (point 29 of Findings for other packages); and L1's measurement
-    of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open, above);
+    of `tcp_client_pid`'s walk. The fuzz targets' rows are in section 4.7's
+    table since #205 (above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -2593,8 +2605,8 @@ the user's later changes, on 2026-12-13. Still open:
   `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs) and `shortcut_target`'s reading
   of an entry have the fuzz targets `linux_mime_database` and `linux_desktop_target`
   (`wp10/fuzz-mime-desktop-target`), and the `mimeapps.list` files' `linux_mimeapps`
-  (`wp10/fuzz-mimeapps`), whose BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines follow
-  by amendment (Findings for other packages); the order `handler` takes those files in, and its
+  (`wp10/fuzz-mimeapps`), with their BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines
+  since #205 (Findings for other packages); the order `handler` takes those files in, and its
   two readings of their associations, are tested over fixture folders, not fuzzed;
   the cap on the threads hung walks keep
   (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and
@@ -2741,9 +2753,7 @@ the user's later changes, on 2026-12-13. Still open:
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
   peer's pidfd (`SO_PEERPIDFD`), which waits for its `getsockopt` (Planned above), so until then
   a process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
-  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that #486 added,
-  which the amendment #205 adds (Findings for other packages, point 15); the sockets' folder from
+  after, passes; the sockets' folder from
   the runtime's data directory, an error of its own for an unsafe folder, and the clock a
   `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
   `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that LINUX.md
@@ -2762,8 +2772,7 @@ the user's later changes, on 2026-12-13. Still open:
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
   but for the cargo-fuzz install; the last four have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists the six newer ones, `recent_xbel` among them, once
-  their amendment, #205, merges, and the last three once #205 carries their rows too.
+  there. BUILD.md section 4.7's table lists all twelve since #205.
   All twelve entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
   `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target` and `wp10/fuzz-mimeapps`). Those
   tests do not run the fuzz targets.
@@ -3287,7 +3296,7 @@ below).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
-    three the item names: `linux_mountinfo` (#32, #109; 11 seeds,
+    first three: `linux_mountinfo` (#32, #109; 11 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`), whose invariants #298
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
@@ -3348,18 +3357,19 @@ below).
     Built and fuzzed locally, outside CI (`wp10/fuzz-local-10m`): on 2026-12-18 at f8499449,
     under WSL2 on Ubuntu 24.04, `cargo fuzz run` ran each of the eight for 600 s with
     AddressSanitizer, from a copy of its seeds, and each ended with exit 0 and no crash input
-    written, the three the item names among them: `linux_mountinfo` (1,209,336 runs),
+    written, the first three among them: `linux_mountinfo` (1,209,336 runs),
     `linux_proc_status` (5,605,978) and `desktop_entry` (2,204,186). Measured, and not yet
     verified, has every target's figures and the run's conditions.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI; and BUILD.md section 4.7's
-    table and this item name only the first three. The local run of 2026-12-18 above is not
-    this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
-    says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
-  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the six
-    newer targets, `recent_xbel` among them, and should add `linux_mime_database`,
-    `linux_desktop_target` and `linux_mimeapps` too. Nothing open builds or runs them.
+    `cargo fuzz build`, so the targets have never been built in CI. The item names all twelve
+    since #205, and the last four have not been fuzzed anywhere yet. The local run of 2026-12-18
+    above is not this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml`
+    (BUILD.md section 6.1 says a `long.yml` run on the package's branch meets a "clean for 10
+    minutes" line).
+  - Advanced by: #205 (`wp10/tzif-fuzz-row`, merged), the amendment of section 4.7 and of this
+    item that adds the nine newer targets, `recent_xbel`, `linux_mime_database`,
+    `linux_desktop_target` and `linux_mimeapps` among them. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -3760,7 +3770,7 @@ fuzz target. The reading of a desktop entry's target (a `file:` URL's decoding, 
 program's unquoting, the rule against a key written twice) and, since `wp10/path-probe-handler`
 reads them, the MIME database's reading have theirs in `eileen-shell-linux` since
 `wp10/fuzz-mime-desktop-target`, before their rows, as `recent_xbel` (check 17 reads no table).
-The 4.7 rows and the CODEOWNERS corpus lines follow by amendment: `linux_desktop_target`, a
+The 4.7 rows and the CODEOWNERS corpus lines are there since #205: `linux_desktop_target`, a
 desktop entry file into `shortcut_target`'s reading and `handler`'s reading of an application,
 and `linux_mime_database`, an extension and `globs2`, `aliases` and `subclasses` files into the
 MIME database's reading, `fnmatch`'s globs among it, both WP10 (`eileen-shell-linux`). So do
@@ -3801,7 +3811,7 @@ one. Three more:
     of each, and BUILD.md section 4.7's table lists every target. #486 added `linux_proc_stat`
     and `linux_sock_diag` to `fuzz/`, reached through a hidden `fuzz_entry` module of
     `eileen-supervisor` built on Linux only, as `eileen-shell-linux` serves its
-    `linux_proc_status`; #205, the amendment of 4.7, adds their rows: `linux_proc_stat`,
+    `linux_proc_status`; #205, the amendment of 4.7, added their rows: `linux_proc_stat`,
     `/proc/<pid>/stat` into the caller checks' parser (process names are user-controlled), and
     `linux_sock_diag`, the kernel's `sock_diag` answers into `tcp_client_pid`'s parser, both
     WP10 (`eileen-supervisor`, D86), and section 6.12's acceptance 4 names them.
@@ -5374,7 +5384,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   a confinement that refuses netlink (a strict snap) it does not open. Each watch keeps a reader
   thread, because tokio 1.53.3 puts a raw socket on its reactor only through the `unsafe`
   `AsyncFd::register` and the crate forbids `unsafe` (Surprises). The message parser is the
-  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table waits for an amendment.
+  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table came with #205.
 - Source: `wp10/machine-displays`; BUILD.md section 2.16; LINUX.md section 4;
   `lib/kobject_uevent.c` and `drivers/gpu/drm/drm_sysfs.c` in Linux 6.8.
 
