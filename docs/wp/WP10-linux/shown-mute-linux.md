@@ -13,17 +13,17 @@
   - The tray's holder tells the hotkey (`host/tray.rs`, `Shown`): when it draws a state, before any
     host hears of it, and whenever the item is registered, asked for again, refused, stalled or
     left by its watcher, or the holder ends. `set_tray` tells it of an unmute alone, at once. Its
-    answer is not used: the component asks again only when the mute changes, while a watcher comes
-    and goes by itself, so a watcher that returned during a mute would have left the hotkey
-    mute-only. The rules in `host/mute.rs` are as they were.
+    answer is not used for this: with the item on the bus the component asks again only when the
+    mute changes, while a watcher comes and goes by itself, so a watcher that returned during a mute
+    would have left the hotkey mute-only. The rules in `host/mute.rs` are as they were.
   - What it costs: where no tray watcher runs, as on GNOME without its `AppIndicator` extension,
     the hotkey now only mutes, as on Windows while the icon cannot be drawn. No other way to unmute
     is left in a run there: the microphone is off, so no spoken "unmute" is heard, `eileen say` may
     not unmute (`eileen-core::tests::eileen_say_cannot_unmute`), the tray's item only mutes,
     `--console` takes no input, and no HUD runs on Linux. A restart without `--muted` unmutes, until
     WP2's store persists the core's snapshot (point 35 of Findings for other packages in
-    [WP10-linux.md](../WP10-linux.md)), and so does a press once a watcher has come, unless the
-    tray's own call failed (last section).
+    [WP10-linux.md](../WP10-linux.md)), and so does a press once a watcher has come. A tray
+    whose own call failed is asked for again since `wp10/tray-retry-linux` (last section).
   - The choices are WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge
     once its checks pass; not an owner decision, and open to the owner's word: that the hotkey only
     mutes there, that a watcher which has the item counts as a tray that shows it, and that Windows'
@@ -60,12 +60,10 @@
   counts as shown there. Whether to ask the watcher for its host (`IsStatusNotifierHostRegistered`)
   is open.
 - A `set_tray` that fails before the item is on the bus, its connect or first calls refused or cut
-  off at the deadline (5.5 s), as at a loaded sign-in, leaves no item for a later watcher, and the
-  component asks again only once the mute changes. On a core muted by then, as by `eileen run
-  --muted`, the hotkey only mutes, so the mute never changes and only a restart unmutes. Before this
-  change a press unmuted there, with nothing showing the mute [inferred: read, and not run]. The
-  way out is for the component to ask for the tray again on bounded waits, as it does for the
-  hotkey: a change of its own, still open.
+  off at the deadline (5.5 s), as at a loaded sign-in, leaves no item for a later watcher. With this
+  change alone the component asked again only once the mute changed, so on a core muted by then, as
+  by `eileen run --muted`, only a restart unmuted. [`wp10/tray-retry-linux`](tray-retry-linux.md)
+  asks again on bounded waits, as for the hotkey, and says what is left once they have run out.
 - A watcher that restarts also makes the shell forget that its last press unmuted. Should it do so
   before the tray has drawn that unmute, which a toast on a slow server can hold back, and something
   else mute the core meanwhile, a press over a second after the watcher returned unmutes. The tray

@@ -483,6 +483,12 @@ impl LinuxShell {
         (asks, Some(Holder { asks: taken, deadline, retry_after, app_id, sink, clock }))
     }
 
+    /// Whether a tray holder is there: its item is on the bus, or a call is about to put it there.
+    pub(crate) fn holds_tray(&self) -> bool {
+        let held = self.tray.lock().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref().is_some_and(|asks| !asks.is_closed())
+    }
+
     /// The tray holder's asks, and, when there is no holder yet or the last has ended, a new one
     /// to start on them.
     fn tray(&self) -> (mpsc::Sender<tray::Ask>, Option<tray::Holder>) {
