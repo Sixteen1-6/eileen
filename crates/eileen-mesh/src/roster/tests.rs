@@ -127,7 +127,7 @@ fn a_file_that_does_not_read_whole_is_refused() {
         ("its own key pinned", changed(&three, &hex(key(1).as_bytes()))),
         ("cut in the middle", Roster::read(&FORMAT_1.as_bytes()[..FORMAT_1.len() / 2])),
         ("empty", Roster::read(b"")),
-        ("huge", Roster::read(format!("{FORMAT_1:MAX_FILE_BYTES$} ").as_bytes())),
+        ("huge", Roster::read((FORMAT_1.to_owned() + &" ".repeat(MAX_FILE_BYTES)).as_bytes())),
         ("two keys of its own", Roster::read(twice.to_string().as_bytes())),
     ];
     for (name, read) in cases {
