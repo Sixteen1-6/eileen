@@ -17,13 +17,15 @@
 //!
 //! **Two streams of one source.** A source's new [`Stream`] replaces the old one, whose turn is
 //! older: the thread takes only a turn with a larger number for a new one, and passes over what
-//! comes of an older turn, so a stream that goes never touches the turn of the one after it.
+//! comes of an older turn, so a stream that goes never touches the turn of the one after it. A
+//! stream breaks a turn only once it has sent a window of it: a number with none may be larger.
 //!
 //! **Pauses.** A settle decodes a copy to the end, so its words are whole while the speaker may
 //! still go on. When more speech comes, the copy is given up between two runs of the model, and
 //! the turn goes on from the state that heard no padding; the settled words stand until new ones
 //! come. When the turn ends instead, a settle that is still running is finished, since the final
-//! needs the same words: the end of a turn is decoded once, whichever of the two asked first. If
+//! needs the same words: the end of a turn is decoded once, whichever of the two asked first, and a
+//! break gives the settle up only when it drops the turn, not for a false start after the end. If
 //! the settle was done before that, [`Recognizer::finish`] answers from it at once. Settled words
 //! are `current` but never `stable`: when the speaker goes on, even their last word may change.
 //!
@@ -234,7 +236,7 @@ impl Stream {
         let Self { source, turn, .. } = *self;
         if !self.lost && !self.queue.push(Item { source, turn, work }) {
             self.lost = true;
-            self.queue.forget(source, turn);
+            self.forget();
         }
         !self.lost
     }
@@ -440,13 +442,15 @@ impl Queue {
         self.came.notify_one();
     }
 
-    /// Whether the end of turn `number` is still worth decoding on a copy: it is not forgotten,
-    /// and nothing of it waits, or its final, which needs the same words.
+    /// Whether the end of turn `number` is still worth decoding on a copy: no break drops it (one
+    /// drops it as [`Worker::reset`] does), and nothing of it waits, or its final, which needs the
+    /// same words.
     fn wants_settled(&self, source: u16, number: u64) -> bool {
         let waiting = self.lock();
         let mut behind = waiting.behind(source).filter(|item| !matches!(item.work, Work::Settle));
+        let kept = waiting.behind(source).any(|item| item.turn == number);
         waiting.over.is_none()
-            && waiting.forgotten.get(&source).is_none_or(|&forgotten| forgotten < number)
+            && waiting.forgotten.get(&source).is_none_or(|&forgotten| forgotten < number || kept)
             && behind.next().is_none_or(|item| match &item.work {
                 Work::Finish(answer) => !answer.is_closed(),
                 Work::Window(_) | Work::Settle | Work::Reset => false,

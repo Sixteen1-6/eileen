@@ -521,6 +521,46 @@ fn a_break_with_nothing_behind_it_gives_up_the_settle_that_runs() {
 }
 
 #[test]
+fn an_empty_end_of_a_replaced_stream_leaves_the_turn_of_the_new_one() {
+    let rig = Rig::new();
+    let (mut old, mut new, mut tablet) = (rig.asr.stream(7), rig.asr.stream(7), rig.asr.stream(2));
+    give(&mut new, [5]);
+    rig.through(&[window([5])]);
+    assert_eq!(awaited(old.finish()).blocking_recv(), Ok(Heard::default()));
+    give(&mut tablet, [2]);
+    rig.stands_at(&window([2]));
+    give(&mut tablet, (0..WAITING_MAX).map(|_| 2));
+    // A turn with no windows that finds no room has no state to free.
+    assert_eq!(ready(old.finish()), Heard::default());
+    tablet.reset();
+    rig.go(Go::On);
+    give(&mut tablet, [9]);
+    rig.stands_at(&window([9]));
+    assert_eq!(rig.states(), 2, "the new one's and the tablet's");
+    rig.go(Go::On);
+    give(&mut new, [6]);
+    rig.through(&[window([5, 6])]);
+}
+
+#[test]
+fn a_break_of_the_next_turn_leaves_the_settle_that_the_final_waits_on() {
+    let mut rig = Rig::new();
+    let mut asr = rig.asr.stream(0);
+    give(&mut asr, [1, 2]);
+    rig.through(&[window([1]), window([1, 2])]);
+    asr.settle();
+    rig.stands_at(&flush([1, 2]));
+    let words = awaited(asr.finish());
+    // A false start right after the end.
+    give(&mut asr, [3]);
+    asr.reset();
+    rig.go(Go::On);
+    rig.free();
+    assert_eq!(words.blocking_recv(), Ok(whole("1 2")));
+    assert_eq!(rig.end(), [flush([1, 2]), dropped()], "the end of the turn is decoded once");
+}
+
+#[test]
 fn a_stream_that_goes_frees_its_turn_also_when_a_new_one_is_there() {
     let rig = Rig::new();
     let (mut old, mut tablet) = (rig.asr.stream(7), rig.asr.stream(2));

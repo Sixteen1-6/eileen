@@ -703,7 +703,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     break is a mark of its own beside the queue, one number for each source, which the thread
     reads first. When a source's new `Stream` replaces the old one, only a window of a larger turn
     number opens a new turn, and what the old one sends or drops of its older turn touches nothing
-    of the new one's. `Asr::fit` says `Failing` after
+    of the new one's: a turn of the old one that has no window frees nothing, even when the queue
+    has no room for its end. `Asr::fit` says `Failing` after
     three such failures in a row or when the thread is gone, and `Stuck` while one call takes over
     30 s. A final that the end cuts short closes without an answer, never with empty words.
   - **How it ends.** `Asr::ended` stops the thread and is done when it and the decoder are gone.
@@ -719,7 +720,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     awaited: `listen.rs` today reads an awaited final once with `try_recv` and drops it, and such
     a turn is then not decoded at all, so a replay costs nothing and has no words until the outbox
     part waits for them.
-  - **Evidence.** `asr::tests`, 30 tests on a real thread whose decoder stops before each run of
+  - **Evidence.** `asr::tests`, 32 tests on a real thread whose decoder stops before each run of
     its model until the test lets it go on. Nothing in them sleeps or waits for time. Each rule
     was broken once to see a test fail; one break goes unseen, because only the memory shows it:
     a settle's copy that is dropped after its words went out.
@@ -1652,7 +1653,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     takes its windows back. A channel does none of these, and emptying one into a second queue
     would need a second limit. The lock is held for a look, never during a call into the model.
   - **The end of a turn is decoded once.** A settle that runs when the final is asked for goes on,
-    since both need the same words, and one that has more work behind it does not start.
+    since both need the same words, and one that has more work behind it does not start. A break
+    gives up a running settle only when it drops the turn, so the break of a false start right
+    after the end leaves the settle that the final waits on.
   - **Words that stand.** A turn's own state is up to 560 ms behind a settle. Its words are shown
     again only once they change, so a sentence that goes on does not first lose its last words.
   - **An error in a settle costs the turn too**, though the state it was copied from is whole. The
