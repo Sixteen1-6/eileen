@@ -1716,7 +1716,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   (`paths/wide/linux.rs`: `HOME`, the XDG base folders, nono's Linux groups, the snap and Flatpak
   browsers), through the servers' probe, and `eileen-cli` registers a Linux session with its
   environment as spelled and its own folders as final paths (`RunWide::place_job`), but for one the
-  probe cannot read, one in Eileen's data folder and one that would turn the home into the job's.
+  probe cannot read, one in Eileen's data folder and one that would turn the home or Eileen's data
+  into the job's.
   The end that matters, a worker's `Write` into its own folder reaching the core as one it passes
   and a `Write` or `Read` anywhere else refused, holds from the hook the CLI posts to the real
   core's answer, over real files with `LinuxPathProbe` (`eileen-shell-linux::it::path_places`), and
@@ -5672,9 +5673,9 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   `wp10/path-places-linux`: choices 1 (a), 4 and 6 in `place`, choice 3 (a), with the form in
   place of the harness's flag, choice 5 (i) in Linux's form alone, since Windows' verdicts were
   not to change, and choice 7's lists. That part goes past the text below in three places, each
-  stricter: a session's folder in Eileen's data folder, or whose final path is the root or holds
-  the home, keeps its written form; a `HEAD` that is a link counts though its target does not
-  exist; and a desktop entry's target is placed. Still open: choice 4's checked conversions, whose
+  stricter: a session's folder in Eileen's data folder, or whose final path is the root, holds
+  the home or meets Eileen's data folder, keeps its written form; a `HEAD` that is a link counts
+  though its target does not exist; and a desktop entry's target is placed. Still open: choice 4's checked conversions, whose
   gap the classifier closes by refusing U+FFFD; the runtime folder and the machine root in
   `data_dirs` (6); and choice 8's cases for the probe's suite. The choice
   is WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge once its

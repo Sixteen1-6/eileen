@@ -224,6 +224,9 @@ fn a_job_folder_that_cannot_be_read_or_leads_too_far_stays_as_written() {
         ("/home/u/settings", Ok(found("/home/u/.config", &[]))),
         // A folder Eileen made is a final path already: a link there replaced one.
         (own, Ok(found("/home/u/other", &[]))),
+        // The folder of another session, or all of them, is no job's.
+        ("/home/u/stash", Ok(found("/home/u/.local/share/eileen/run/s2/cwd", &[]))),
+        ("/home/u/data", Ok(found("/home/u/.local/share/eileen", &[]))),
     ];
     let wide = session(&[]);
     for (folder, answer) in rows {
@@ -232,6 +235,25 @@ fn a_job_folder_that_cannot_be_read_or_leads_too_far_stays_as_written() {
     }
     let linked = placed_job(&wide, &probe, "/home/u/job");
     assert_eq!(linked.job_folders, ["/home/u/job"], "a folder that is its own final path");
+}
+
+#[test]
+fn a_job_folder_that_leads_to_the_homes_final_path_or_above_eileens_data_stays_as_written() {
+    let probe = FakePathProbe::new(PathForm::Linux);
+    // `/home` is a link itself, as on an ostree system.
+    probe.set_final_path(HOME, Ok(found("/var/home/u", &[])));
+    probe.set_final_path("/home/u/me", Ok(found("/var/home/u", &[])));
+    let wide = session(&[]).finals(&probe, AT_START);
+    assert_eq!(placed_job(&wide, &probe, "/home/u/me").job_folders, ["/home/u/me"]);
+
+    probe.set_final_path("/home/u/disk", Ok(found("/srv", &[])));
+    let scope = PathScope {
+        job_folders: vec!["/home/u/disk".to_owned()],
+        data_dirs: vec!["/srv/eileen".to_owned()],
+        ..PathScope::default()
+    };
+    let placed = wide.place_job(scope, &probe, AT_START);
+    assert_eq!(placed.job_folders, ["/home/u/disk"], "it holds Eileen's data");
 }
 
 #[test]

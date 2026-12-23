@@ -292,9 +292,10 @@ async fn a_file_call_anywhere_else_keeps_the_cores_refusal() {
 }
 
 #[test]
-fn a_job_behind_a_link_is_the_jobs_own_and_one_that_leads_to_the_home_is_not() {
+fn a_job_behind_a_link_is_the_jobs_own_and_one_that_leads_to_the_home_or_eileens_data_is_not() {
     let tree = home("place-link");
     tree.folder("disk/repo").link("u/repo", &tree.at("disk/repo")).link("u/all", ".");
+    tree.link("u/runs", ".local/share/eileen/run");
     let probe = probe(&tree);
     let class = |folder: &str, text: &str| {
         let cwd = tree.at(folder);
@@ -308,6 +309,8 @@ fn a_job_behind_a_link_is_the_jobs_own_and_one_that_leads_to_the_home_is_not() {
     assert_eq!(class("u/repo", &tree.at("disk/repo/new.txt")), own, "by its final path");
     let other = [(PathClass::Elsewhere, tree.at("u/other/new.txt"))];
     assert_eq!(class("u/all", "other/new.txt"), other, "a link to the home is no job folder");
+    let data = [(PathClass::EileenData, tree.at("u/.local/share/eileen/run/s2/cwd/a.txt"))];
+    assert_eq!(class("u/runs", "s2/cwd/a.txt"), data, "nor one to the sessions' folders");
 }
 
 #[test]

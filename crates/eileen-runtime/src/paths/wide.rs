@@ -64,7 +64,8 @@ pub struct RunWide {
     /// The folders [`RunWide::finals`] could not read, or whose final path a list could not
     /// take.
     pub unresolved: usize,
-    /// The profile folders the toolchains may not hold.
+    /// The profile folders no toolchain may hold, nor a session's own folder lead to. In Linux's
+    /// form [`RunWide::finals`] adds their final paths.
     bases: Vec<String>,
 }
 
@@ -353,14 +354,20 @@ impl RunWide {
     /// The lists with each folder's final path through `probe`: added beside the written path
     /// for credentials and browser profiles, in its place for toolchains. A folder the probe
     /// cannot read keeps its written path and is counted in [`RunWide::unresolved`]; so is a
-    /// toolchain whose final path is too wide to lower, which is dropped.
+    /// toolchain whose final path is too wide to lower, which is dropped. In Linux's form the
+    /// home and the XDG folders are read too, so a folder that leads to the home by its final
+    /// path is known for one.
     #[must_use]
     pub fn finals(self, probe: &dyn PathProbe, deadline: Deadline) -> Self {
         let (form, mut unresolved) = (self.form, self.unresolved);
         let ask = Ask { form, probe, deadline };
         let credentials = beside(self.credentials, ask, &mut unresolved);
         let browser_profiles = beside(self.browser_profiles, ask, &mut unresolved);
-        let guarded = [&self.bases, &credentials, &browser_profiles];
+        let bases = match form {
+            PathForm::Windows => self.bases,
+            PathForm::Linux => beside(self.bases, ask, &mut unresolved),
+        };
+        let guarded = [&bases, &credentials, &browser_profiles];
         let mut toolchains = Vec::with_capacity(self.toolchains.len());
         for path in self.toolchains {
             match ask.final_of(&path) {
@@ -372,7 +379,7 @@ impl RunWide {
                 }
             }
         }
-        Self { toolchains, credentials, browser_profiles, unresolved, ..self }
+        Self { toolchains, credentials, browser_profiles, unresolved, bases, ..self }
     }
 
     /// Eileen's data folder `path`, a full path, as the scope holds it: its final path through
@@ -402,7 +409,8 @@ impl RunWide {
     /// - it lies in one of `scope`'s data folders: those are final paths already, and Eileen
     ///   makes the folders in them itself, so a link there was put in the place of one;
     /// - its final path is the root, or holds the user's home or one of its XDG folders, all of
-    ///   which would turn into the job's.
+    ///   which would turn into the job's;
+    /// - its final path lies in a data folder or holds one, where other sessions' folders are.
     #[must_use]
     pub fn place_job(
         &self,
@@ -421,8 +429,12 @@ impl RunWide {
             if data.iter().any(|data| written.within(data, Match::Broad)) {
                 return path;
             }
-            let found = ask.final_of(&path);
-            found.filter(|found| !too_wide(found, [&self.bases], self.form)).unwrap_or(path)
+            let found = ask.final_of(&path).filter(|found| {
+                let at = Parsed::new(found, self.form);
+                !too_wide(found, [&self.bases, &scope.data_dirs], self.form)
+                    && !data.iter().any(|data| at.within(data, Match::Broad))
+            });
+            found.unwrap_or(path)
         };
         let all = |paths: Vec<String>| paths.into_iter().map(place).collect();
         PathScope {
