@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; simulator scenarios, the key store and TCP are next |
-| S2, node and Claude | not started; needs the node's messages, below |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); the requests, `MeshBackend`, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -67,18 +67,26 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/relay`, bc15df2) | `crypto.ts`, `encrypted-channel.ts` | refusing an all-zero key agreement | keys with forward secrecy on both sides, counters instead of random nonces, and the listener proves itself before the dialer sends anything |
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 
-## What comes next, and what it must keep open
+## What nodes say to each other
 
-Two computers are never updated at the same moment, so the layer above the link has to bend too:
+Two computers are never updated at the same moment, so the layer above the link has to bend too.
+`eileen_mesh::node` holds what every message shares; its module docs have the rules and the prior art.
 
-1. The first message each way names the node protocol's version and capabilities, apart from the link's.
-   An unknown field is ignored, an unknown request is answered "not supported", and an unknown event is
-   never fatal. A test replays the last release's recorded messages against the current node.
-2. A machine is a random id that owns keys, and a pin is stored as the machine's id, the key's type and
-   its bytes. A key or an algorithm can then change without pairing again.
-3. An agent's route is an open string that a node advertises with its version and capabilities. Nothing
-   in the messages or in `MeshBackend` is one vendor's or OpenHarness's own.
-4. The relay forwards by an opaque id and a length, and reads nothing else.
+1. **Built.** The first message each way names the versions of this layer, apart from the link's, and what
+   the node can do, as open names with a version each. What a node does not know is passed over, a request
+   it does not serve is answered `not_supported`, and neither ends the line. `node::tests` pins the bytes of
+   version 1 and plays an earlier and a later release. Once a release ships, its recorded messages join
+   `fuzz/corpus/mesh_node/`.
+2. **Built, but for the store.** A machine is a random id that owns keys. The key store, next, keeps a pin
+   as the machine's id, the key's type and its bytes, so a key or an algorithm can change without pairing
+   again. The greeting's id is checked against the pin's.
+3. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
+   contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
+   or OpenHarness's own.
+4. **Stage S4.** The relay forwards by an opaque id and a length, and reads nothing else.
+
+Section 6.13's acceptance 4 wants the node protocol's types in `eileen-contracts`, pinned by snapshots. The
+requests' types go there, by amendment. The envelope stays here, since only this crate reads it.
 
 ## Not covered
 
