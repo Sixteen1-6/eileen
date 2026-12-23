@@ -3537,8 +3537,8 @@ below).
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
     `wp10/capture-own-identity` (what the user sets on the loopback in a mixer kept from the
-    microphone, and no microphone where the server puts its stream on a monitor,
-    `eileen-audio-linux::it::streams`, five tests more),
+    microphone, and the default microphone opened where the server puts the stream on a monitor,
+    `eileen-audio-linux::it::streams`, six tests more),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
