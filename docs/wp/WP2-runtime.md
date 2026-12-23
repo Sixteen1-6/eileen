@@ -1248,7 +1248,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **What a person is told.** A missing, refused, lost or returned device is a `sound.device`
     warning in plain words, once per change, read from the stream's health the audio component
     already asks for; no device name, since one can hold a person's. What was told last is kept
-    across a mute, so an unmute with the microphone still missing says nothing again. A stream
+    across a mute, so an unmute with the microphone still missing says nothing again, whether it
+    was missing from the start or lost before the mute; its return is then told as "again". A stream
     counts as stalled after 2 s, but the device thread gives a first buffer 5 s (a Bluetooth
     headset changes profile), so a device with no buffer yet is told as missing only after those
     5 s, on the run's clock; the 5 s is a copy of `eileen-audio`'s private constant, which that
@@ -1274,11 +1275,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     device to the UI; here the words say what to do and name no device. LiveKit keeps its device
     tests behind a cargo feature, which an all-features build turns on; here no feature or
     variable can open a device in a test, and a test's command line that could is a failing test.
-  - **Tests.** `wiring::sound::tests` (seven), `it::support::only_a_run_with_a_capture_may_start_here`,
+  - **Tests.** `wiring::sound::tests` (ten), `it::support::only_a_run_with_a_capture_may_start_here`,
     `it::run::a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted`,
     `it::run::e2e::a_capture_alone_hears_nobody`,
     `it::process::setup_by_hand_and_a_run_find_the_same_data_folder`; in `eileen-runtime`,
-    `speech::tests::starting::a_real_speech_process_looks_in_the_data_folder_of_its_run` and
+    `speech::tests::starting::the_speech_process_is_given_the_data_folder_of_its_run` and
     `cli::run::speech::tests::the_speech_process_is_told_the_run_s_data_folder_by_its_full_path`;
     in `eileen-speech`, `setup::tests::the_data_folder_follows_section_2_15_on_each_os`.
   - **Not verified.** The Windows lines (`sound::devices` under `cfg(windows)`) were read, not

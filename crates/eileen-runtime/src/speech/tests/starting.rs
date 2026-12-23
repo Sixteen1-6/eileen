@@ -81,7 +81,7 @@ fn speech_process_in_its_data_folder() {
 }
 
 #[tokio::test]
-async fn a_real_speech_process_looks_in_the_data_folder_of_its_run() {
+async fn the_speech_process_is_given_the_data_folder_of_its_run() {
     let data_dir = temp_dir().join(format!("eileen-speech-data-{}", std::process::id()));
     fs::create_dir_all(&data_dir).unwrap();
     let child = "speech::tests::starting::speech_process_in_its_data_folder";

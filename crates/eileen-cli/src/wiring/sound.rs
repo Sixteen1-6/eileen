@@ -361,12 +361,16 @@ enum State {
 impl Words {
     /// Tells the person of `state` if it is news to them.
     fn tell(&self, state: State) {
-        let before = lock(&self.told).replace(state);
+        let mut told = lock(&self.told);
+        let before = *told;
         let (name, said) = match (before, state) {
             (None | Some(State::Works), State::Works)
             | (Some(State::NeverWorked), State::NeverWorked)
-            | (Some(State::Stopped), State::Stopped) => return,
-            (None | Some(State::Works | State::Stopped), State::NeverWorked) => {
+            // After a stop, a stream that has never had a device is still news to nobody: an
+            // unmute makes a fresh stream, but it is the same missing device, and its return is
+            // told as "again".
+            | (Some(State::Stopped), State::Stopped | State::NeverWorked) => return,
+            (None | Some(State::Works), State::NeverWorked) => {
                 ("never_worked", self.never.as_str())
             }
             (None | Some(State::Works | State::NeverWorked), State::Stopped) => {
@@ -375,6 +379,8 @@ impl Words {
             (Some(State::NeverWorked), State::Works) => ("works", self.now),
             (Some(State::Stopped), State::Works) => ("works", self.back),
         };
+        *told = Some(state);
+        drop(told);
         // A warning when it works again too: the terminal shows no less, and it told the rest.
         tracing::warn!(name: names::SOUND_DEVICE, device = self.device, state = name, "{said}");
     }

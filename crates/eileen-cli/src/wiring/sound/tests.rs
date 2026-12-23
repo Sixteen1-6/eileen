@@ -352,3 +352,34 @@ fn a_microphone_still_missing_after_an_unmute_is_not_told_again() {
     let states: Vec<_> = said.iter().filter_map(|event| event.fields["state"].as_str()).collect();
     assert_eq!(states, ["never_worked", "works"], "once each: {said:?}");
 }
+
+#[test]
+fn a_microphone_lost_before_a_mute_is_not_told_again_as_missing_after_the_unmute() {
+    let (microphone, _, devices) = machine();
+    let at = clock();
+    let sound = of_at(&at, &RunArgs::default(), Sound::default(), true, || devices);
+    let source = sound.capture.expect("a microphone");
+    let ((), log) = capture(|| {
+        // It works, then is unplugged.
+        let mut hears = listen(&source);
+        microphone.does(false, 1);
+        hears.health();
+        microphone.does(true, 1);
+        hears.health();
+        hears.stop();
+        // Muted and unmuted with it still unplugged: the new stream has never had a device.
+        let mut hears = listen(&source);
+        microphone.does(true, 0);
+        at.advance(FIRST_BUFFER);
+        hears.health();
+        // Plugged in again.
+        microphone.does(false, 1);
+        hears.health();
+        hears.stop();
+    });
+    let said = log.events_named(names::SOUND_DEVICE);
+    let states: Vec<_> = said.iter().filter_map(|event| event.fields["state"].as_str()).collect();
+    assert_eq!(states, ["stopped", "works"], "once each: {said:?}");
+    let back = said.last().map(|event| event.fields["message"].to_string()).unwrap_or_default();
+    assert!(back.contains("again"), "it had worked before: {back}");
+}

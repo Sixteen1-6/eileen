@@ -8,8 +8,9 @@
 //!   the file is there is not asked here. A start that fails is the core's to try again, at most
 //!   60 s apart, so a run without the file goes on without speech and hears once it is there.
 //! - **The data folder.** The process is told the run's own, with `--data-dir` as without it, so
-//!   its models are found where `eileen-speech setup` put them. Run by hand with no variable set,
-//!   setup finds the folder a run without `--data-dir` uses.
+//!   that the models can be found where `eileen-speech setup` put them, once the speech process
+//!   loads them (today only setup reads the variable). Run by hand with no variable set, setup
+//!   finds the folder a run without `--data-dir` uses.
 //! - **The transcript stub.** With `--stub-speech`, and never without it, the process is started
 //!   with `--stub <file>`, so it hears that file's lines instead of loading its models. It is the
 //!   same executable behind the same pipe, image and token checks.
