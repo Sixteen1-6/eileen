@@ -6,9 +6,10 @@
 //!
 //! - **The input.** The contracts have no input for "the run has started", and [`Core::step`]
 //!   is the core's one way in, so the driver sends [`RUN_STARTED`], a timer no core sets: the
-//!   core does nothing for a timer it does not know. It says nothing untrue about the user or
-//!   the PC, as a memory reading, a key press or an empty `StoreEvent::Loaded` would, and
-//!   timers are the one family the driver makes itself. It takes `seq` 1 and its time as every
+//!   core does nothing for a timer it does not know. `TimerId(0)` stands for the run's start
+//!   until an amendment names it; this constant is the one place that does so. It says nothing
+//!   untrue about the user or the PC, as a memory reading, a key press or an empty
+//!   `StoreEvent::Loaded` would, and timers are the one family the driver makes itself. It takes `seq` 1 and its time as every
 //!   input does and is recorded, so a strict replay, which begins before the core's first
 //!   input, takes the same first step (section 3.3.16). A trimmed scenario leaves it out with
 //!   every other timer, so a replayer that starts a fresh core gives it a first step of its own.
@@ -43,7 +44,9 @@ use eileen_rt::channel::{self, Sender};
 
 use super::{Effects, Flow, Inputs, Run, RunError, Task};
 
-/// The timer that gives the core its first step. The core numbers its own from 1.
+/// The timer that gives the core its first step. `TimerId(0)` stands for the run's start until
+/// an amendment names it in the contracts: `TimerId`'s own comment says "a timer the core set",
+/// and the core never set this one. The core numbers its own from 1, so 0 is never one of them.
 pub(super) const RUN_STARTED: TimerId = TimerId(0);
 
 impl Run {

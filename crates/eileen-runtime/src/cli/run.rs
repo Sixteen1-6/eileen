@@ -28,9 +28,10 @@
 //! - **Flags.** `--muted` resumes the core from a snapshot that holds only the mute: its first
 //!   step, which the driver gives it before any component starts, turns capture off before it
 //!   starts the speech process, so the microphone is not opened until the user unmutes.
-//!   `--console` runs the view of [`view`]. The composition root reads the flags that put a test's part in place of a real one (`--audio-source`, `--audio-sink`,
-//!   `--stub-speech` and `--stub-harness`). `--replay-models` and `--test-harness` say they are
-//!   not built yet rather than being ignored.
+//!   `--console` runs the view of [`view`]. The composition root reads the flags that put a
+//!   test's part in place of a real one (`--audio-source`, `--audio-sink`, `--stub-speech` and
+//!   `--stub-harness`). `--replay-models` and `--test-harness` say they are not built yet rather
+//!   than being ignored.
 //!
 //! Prior art read: Vector's `src/app.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken), which
 //! prepares the process (options, tracing, configuration), starts its topology, waits on the

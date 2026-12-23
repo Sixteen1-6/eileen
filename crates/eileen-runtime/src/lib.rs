@@ -108,7 +108,9 @@
 //!   assertion): the queue's receiving end in the driver stamps them as it hands the input to the
 //!   core, and stamps a fired timer the same way, never through its own queue.
 //! - The first input of every run is the driver's own `Timer(TimerId(0))`, `seq` 1: a test that
-//!   counts steps or reads a recording sees it before anything a component sends.
+//!   counts steps or reads a recording sees it before anything a component sends. `TimerId(0)`
+//!   stands for the run's start until an amendment names it, so a reader of a recording must not
+//!   take that first timer for one the core set.
 //! - A full component queue holds the driver, and the core with it, until there is room: no
 //!   input is stepped and no timer fires meanwhile, the core's own deadlines included, though
 //!   shutdown and any component's end still end the run. So a component keeps taking effects

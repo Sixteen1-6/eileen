@@ -1221,7 +1221,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   off for `--muted`, on its first step, whatever the input. So the models, which take 10 to 20 s to
   load, began loading only when the brain reported `Ready` or something else sent an input, and a
   muted run could capture until then. The new `driver::start` closes that.
-  - **The input.** `Timer(TimerId(0))`. The contracts have no input for "the run has started" and
+  - **The input.** `Timer(TimerId(0))`, which stands for the run's start until an amendment names
+    it (see the decision below). The contracts have no input for "the run has started" and
     `Core::step` is the core's one way in (section 3.3.3). The core numbers its own timers from 1
     and does nothing for one it does not know, and timers are the one family the driver makes
     itself. An empty `Store` `Loaded`, a reading or a key press would each say something untrue. It
@@ -1650,8 +1651,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   gives a timer of its own (`driver::tests::starting` holds it to that). `TimerId`'s comment says "a
   timer the core set", so this stretches it. Proposed as an amendment: an `Input` variant for the
   start of a run in section 3.3.3, or a sentence there that keeps number 0 for it, and in section
-  3.3.16 that a scenario's fresh core gets the same first step. Until then the driver's constant is
-  the one place that names it.
+  3.3.16 that a scenario's fresh core gets the same first step. Until then `TimerId(0)` stands for
+  the run's start, a reader of a recording must not take that first timer for one the core set,
+  and the driver's constant is the one place that names it.
 
 ## Outcome
 

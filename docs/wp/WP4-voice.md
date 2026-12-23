@@ -648,7 +648,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
 - `wp2/first-step` (WP2's, two of this package's files): the audio component takes a mute that
-  already waits for it before it opens the microphone, so a run that starts muted never opens it
+  already waits for it before it opens the microphone, so a run that starts muted does not open it
+  until the user unmutes
   (`it::speech_pipe::a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted`).
 
 - `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
