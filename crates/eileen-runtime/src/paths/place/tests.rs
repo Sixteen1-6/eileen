@@ -7,20 +7,21 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::{PathAccess, PathClass};
 use eileen_platform::{
-    Deadline, FakePathProbe, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind,
-    path_allow_listed, path_fully_qualified,
+    Deadline, FakePathProbe, FileHandler, FinalPath, PathForm, PathProbe, PlatformError, ShareKind,
 };
 use serde_json::json;
 
 use super::{MAX_DEPTH, MAX_NAMES, Place, Placed, place, tool_facts};
-use crate::paths::PathScope;
+use crate::paths::{PathScope, separator};
+
+mod linux;
 
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
 
-/// A disk of drive paths, spelled exactly as tests write them: the paths that exist, the
-/// links and junctions among them, and what the other probe calls answer.
-#[derive(Default)]
+/// A disk of one form's paths, a drive's by default, spelled exactly as tests write them: the
+/// paths that exist, the links and junctions among them, and what the other probe calls answer.
 struct Disk {
+    form: PathForm,
     exists: BTreeSet<String>,
     links: BTreeMap<String, String>,
     shares: BTreeMap<String, ShareKind>,
@@ -29,13 +30,31 @@ struct Disk {
     calls: Mutex<Vec<(&'static str, String)>>,
 }
 
+impl Default for Disk {
+    fn default() -> Self {
+        Self::new(PathForm::Windows)
+    }
+}
+
 impl Disk {
+    fn new(form: PathForm) -> Self {
+        Self {
+            form,
+            exists: BTreeSet::new(),
+            links: BTreeMap::new(),
+            shares: BTreeMap::new(),
+            names: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
+            calls: Mutex::default(),
+        }
+    }
+
     /// Makes `path` and every folder above it exist.
     fn add(&mut self, path: &str) -> &mut Self {
         let mut at = String::new();
-        for (n, part) in path.split('\\').enumerate() {
+        for (n, part) in path.split(separator(self.form)).enumerate() {
             if n > 0 {
-                at.push('\\');
+                at.push(separator(self.form));
             }
             at.push_str(part);
             if n > 0 {
@@ -54,7 +73,7 @@ impl Disk {
     /// Makes `folder` a git directory.
     fn git_dir(&mut self, folder: &str) -> &mut Self {
         for entry in ["HEAD", "objects", "refs"] {
-            self.add(&format!(r"{folder}\{entry}"));
+            self.add(&format!("{folder}{}{entry}", separator(self.form)));
         }
         self
     }
@@ -78,29 +97,47 @@ impl Disk {
 impl PathProbe for Disk {
     fn full_path(&self, path: &str) -> Result<String, PlatformError> {
         self.record("full_path", path);
-        path_fully_qualified(path)?;
-        Ok(path.replace('/', "\\"))
+        self.form.fully_qualified(path)?;
+        Ok(match self.form {
+            PathForm::Windows => path.replace('/', "\\"),
+            // As Linux's probe answers: `..` is kept for the walk.
+            PathForm::Linux => {
+                let names = path.split('/').filter(|name| !name.is_empty() && *name != ".");
+                format!("/{}", names.collect::<Vec<_>>().join("/"))
+            }
+        })
     }
 
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.record("final_path", path);
-        path_allow_listed(path)?;
+        self.form.allow_listed(path)?;
+        let separator = separator(self.form);
+        let join = |parts: &[String]| parts.join(separator.to_string().as_str());
         // Under these prefixes Windows applies nothing: a slash is part of a name.
         let path = [r"\\?\", r"\??\"]
             .into_iter()
             .find_map(|prefix| path.strip_prefix(prefix))
             .unwrap_or(path);
-        let mut parts: Vec<String> = path.split('\\').map(str::to_owned).collect();
+        let mut parts: Vec<String> = path.split(separator).map(str::to_owned).collect();
         let mut at = 1;
         while at < parts.len() {
-            let here = parts.iter().take(at + 1).cloned().collect::<Vec<_>>().join("\\");
+            if parts[at] == ".." {
+                // The folder reached, which the root is for itself.
+                let folder = at.max(2) - 1;
+                parts.drain(folder..=at);
+                at = folder;
+                continue;
+            }
+            let here = join(&parts[..=at]);
             if let Some(target) = self.links.get(&here) {
-                path_allow_listed(target)?;
-                let mut resolved: Vec<String> = target.split('\\').map(str::to_owned).collect();
+                self.form.allow_listed(target)?;
+                let mut resolved: Vec<String> =
+                    target.split(separator).map(str::to_owned).collect();
                 let depth = resolved.len();
                 resolved.extend(parts.drain(at + 1..));
                 parts = resolved;
-                at = depth;
+                // A drive's targets all exist here; Linux's are walked, as its probe does.
+                at = if self.form == PathForm::Linux { 1 } else { depth };
                 continue;
             }
             if !self.exists.contains(&here) {
@@ -108,14 +145,14 @@ impl PathProbe for Disk {
             }
             at += 1;
         }
-        let existing = parts.iter().take(at).cloned().collect::<Vec<_>>().join("\\");
-        let existing = if at == 1 { format!(r"{existing}\") } else { existing };
+        let existing = join(&parts[..at]);
+        let existing = if at == 1 { format!("{existing}{separator}") } else { existing };
         Ok(FinalPath { existing, missing: parts.iter().skip(at).cloned().collect() })
     }
 
     fn link_names(&self, path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
         self.record("link_names", path);
-        path_allow_listed(path)?;
+        self.form.allow_listed(path)?;
         Ok(self.names.get(path).cloned().unwrap_or_else(|| vec![path.to_owned()]))
     }
 
@@ -141,7 +178,7 @@ impl PathProbe for Disk {
         _deadline: Deadline,
     ) -> Result<Option<String>, PlatformError> {
         self.record("shortcut_target", path);
-        path_allow_listed(path)?;
+        self.form.allow_listed(path)?;
         Ok(self.shortcuts.get(path).cloned())
     }
 
@@ -183,7 +220,7 @@ fn disk() -> Disk {
 /// Each name `text` reaches, as (class, `git_component`, canonical).
 fn placed(disk: &dyn PathProbe, text: &str) -> Vec<(PathClass, bool, String)> {
     let (scope, env) = (scope(), env());
-    let at = Place { cwd: r"C:\job", env: &env, scope: &scope };
+    let at = Place { form: PathForm::Windows, cwd: r"C:\job", env: &env, scope: &scope };
     let all = place(text, at, disk, DEADLINE);
     all.into_iter()
         .map(|Placed { class, git_component, canonical }| (class, git_component, canonical))
@@ -434,7 +471,7 @@ fn a_file_with_too_many_names_or_too_many_probe_calls_is_unknown() {
 #[test]
 fn each_file_tool_s_path_argument_becomes_its_facts() {
     let (disk, scope, env) = (disk(), scope(), env());
-    let at = Place { cwd: r"C:\job", env: &env, scope: &scope };
+    let at = Place { form: PathForm::Windows, cwd: r"C:\job", env: &env, scope: &scope };
     let facts = |tool: &str, input: serde_json::Value| {
         tool_facts(tool, &input, at, &disk, DEADLINE)
             .into_iter()
