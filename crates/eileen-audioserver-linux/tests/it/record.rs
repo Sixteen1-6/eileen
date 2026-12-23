@@ -9,7 +9,8 @@ use eileen_audioserver_linux::packet::{DELETE_RECORD_STREAM, RECORD_STREAM_KILLE
 use eileen_audioserver_linux::packet::{RECORD_STREAM_MOVED, RECORD_STREAM_SUSPENDED};
 use eileen_audioserver_linux::tagstruct::{SampleSpec, Value, Writer};
 use eileen_audioserver_linux::{
-    AudioServerError, Channels, Rate, RecordSpec, RecordStream, STOP_WITHIN, Trouble,
+    AudioServerError, Channels, Rate, RecordIdentity, RecordSpec, RecordStream, STOP_WITHIN,
+    Trouble,
 };
 use eileen_platform::Deadline;
 use eileen_stdx::clock::{self, Clock};
@@ -30,8 +31,12 @@ const CHANNEL: u32 = 3;
 const OTHER: u32 = 7;
 
 /// The microphone as the speech pipe takes it: the default source, 16 kHz mono.
-const MICROPHONE: RecordSpec =
-    RecordSpec { source: None, rate: Rate::Hz16000, channels: Channels::Mono };
+const MICROPHONE: RecordSpec = RecordSpec {
+    source: None,
+    identity: RecordIdentity::Microphone,
+    rate: Rate::Hz16000,
+    channels: Channels::Mono,
+};
 
 /// 10 ms of it, in bytes: 160 floats.
 const FRAGMENT: u32 = 640;
@@ -135,7 +140,7 @@ fn frames_reach_the_callback_in_order_with_their_samples() {
         }
         deleted_then_hung_up(client)
     });
-    let spec = RecordSpec { source: None, rate: Rate::Hz48000, channels: Channels::Stereo };
+    let spec = RecordSpec { rate: Rate::Hz48000, channels: Channels::Stereo, ..MICROPHONE };
     let (threads, thread) = sync_channel(1);
     let (buffers, audio) = sync_channel(64);
     let on_audio = move |samples: &[f32]| {
@@ -203,6 +208,7 @@ fn an_opened_stream_sends_nothing_until_started() {
     let Value::Proplist(properties) = &create[16] else { panic!("the properties: {create:?}") };
     assert_eq!(properties.text("media.name"), Some("Recording"), "the stream's name");
     assert_eq!(properties.text("media.role"), None, "and no role to duck for");
+    assert_eq!(properties.text("application.id"), None, "known by the client's name alone");
     assert_eq!(create.len(), 28, "every field to version 22's, as version 35 reads them");
     let (command, _, values) = next.expect("deleted before the connection closed");
     assert_eq!((command, values), (DELETE_RECORD_STREAM, vec![Value::U32(CHANNEL)]), "no start");
@@ -365,6 +371,74 @@ fn a_named_source_is_asked_for_and_a_nul_refused_before_anything_is_sent() {
         ),
         "refused before a connect: {refused:?}"
     );
+}
+
+#[test]
+fn a_loopback_has_a_name_and_an_id_of_its_own() {
+    let server = FakeServer::start(|client| {
+        client.shake_hands();
+        let create = client.create_record(CHANNEL, FRAGMENT);
+        let _deleted = deleted_then_hung_up(client);
+        create
+    });
+    let (stream, _heard) =
+        open(&server, RecordSpec { identity: RecordIdentity::Loopback, ..MICROPHONE });
+    drop(stream);
+    let create = server.finish();
+    let Value::Proplist(properties) = &create[16] else { panic!("the properties: {create:?}") };
+    let texts = ["application.id", "media.name", "media.role"].map(|key| properties.text(key));
+    assert_eq!(texts, [Some("eileen.loopback"), Some("Echo cancellation"), None]);
+}
+
+/// The index of the reply's source among [`fake::record_reply`]'s values; its name comes next.
+const SOURCE: usize = 6;
+
+#[test]
+fn an_open_stream_says_which_source_the_server_gave_it() {
+    let monitor = "alsa_output.usb-Headset.analog-stereo.monitor";
+    let named = [Value::U32(2), Value::String(Some(monitor.to_owned()))];
+    // As pipewire-pulse names no source.
+    let unnamed = [Value::U32(u32::MAX), Value::String(None)];
+    for (source, expected) in [(named, Some(monitor)), (unnamed, None)] {
+        let server = FakeServer::start(move |client| {
+            client.shake_hands();
+            let (_, tag, _) = client.read();
+            let mono = SampleSpec { format: 5, channels: 1, rate: 16_000 };
+            let mut reply = fake::record_reply(CHANNEL, FRAGMENT, mono, &[0]);
+            reply[SOURCE..SOURCE + 2].clone_from_slice(&source);
+            client.reply(tag, &reply);
+            deleted_then_hung_up(client)
+        });
+        let (stream, _heard) = open(&server, MICROPHONE);
+        assert_eq!(stream.source(), expected, "though the stream asked for the default");
+        drop(stream);
+        assert!(server.finish(), "{expected:?}: deleted, then closed");
+    }
+}
+
+#[test]
+fn a_reply_cut_before_the_end_of_its_source_is_refused() {
+    // Cut before the channel map, the source's index and its name, then inside the name.
+    for (values, tail) in [(5, &b""[..]), (6, b""), (7, b""), (7, b"talsa_input")] {
+        let server = FakeServer::start(move |client| {
+            client.shake_hands();
+            let (_, tag, _) = client.read();
+            let mono = SampleSpec { format: 5, channels: 1, rate: 16_000 };
+            let reply = fake::record_reply(CHANNEL, FRAGMENT, mono, &[0]);
+            client.reply_then(tag, &reply[..values], tail);
+            client.hung_up()
+        });
+        let refused = RecordStream::open_at(server.socket(), MICROPHONE, DEADLINE, ignore, drop);
+        let what = "the audio server's CREATE_RECORD_STREAM";
+        let detail = "the payload ends inside a value".to_owned();
+        assert_eq!(
+            refused.unwrap_err(),
+            AudioServerError::Invalid { what, detail },
+            "{values} values, then {} bytes",
+            tail.len()
+        );
+        assert!(server.finish(), "and the connection closed");
+    }
 }
 
 #[test]

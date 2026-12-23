@@ -1,10 +1,11 @@
 //! A fake audio server for `LinuxAudioEndpoints` and the streams, written with the client's own
 //! codec (`eileen_audioserver_linux::packet` and `tagstruct`): a Unix socket in a folder of the
-//! test's own, removed when the fake drops, and a named thread that runs the test's script on
-//! each client in the order they connect. It holds a USB headset's speakers, their monitor and its
-//! microphone, a display's speakers with theirs, and the placeholder that stands in for speakers
-//! where there are none, as `PulseAudio` 17.0 and `pipewire-pulse` describe them. Its scripts can
-//! answer requests and serve a stream.
+//! test's own, removed when the fake drops, and a named thread for each client, which runs the
+//! test's script on it, so a client is served while another's stream is open. It holds a USB
+//! headset's speakers, their monitor and its microphone, a webcam's microphone, a display's
+//! speakers with their monitor, and the placeholder that stands in for speakers where there are
+//! none, as `PulseAudio` 17.0 and `pipewire-pulse` describe them. Its scripts can answer requests
+//! and serve a stream.
 
 use std::io::{Read, Write};
 use std::net::Shutdown;
@@ -21,12 +22,15 @@ use eileen_audioserver_linux::packet::{CORK_PLAYBACK_STREAM, CORK_RECORD_STREAM}
 use eileen_audioserver_linux::packet::{CREATE_PLAYBACK_STREAM, CREATE_RECORD_STREAM};
 use eileen_audioserver_linux::packet::{DELETE_PLAYBACK_STREAM, DELETE_RECORD_STREAM};
 use eileen_audioserver_linux::packet::{GET_SERVER_INFO, GET_SINK_INFO, GET_SOURCE_INFO};
-use eileen_audioserver_linux::tagstruct::{SampleSpec, Value};
+use eileen_audioserver_linux::tagstruct::{Proplist, SampleSpec, Value};
 
 /// The headset's devices, by name.
 pub(super) const SINK: &str = "alsa_output.usb-Headset-00.analog-stereo";
 pub(super) const MONITOR: &str = "alsa_output.usb-Headset-00.analog-stereo.monitor";
 pub(super) const SOURCE: &str = "alsa_input.usb-Headset-00.mono-fallback";
+
+/// The webcam's microphone, by name.
+pub(super) const WEBCAM: &str = "alsa_input.usb-Webcam-00.mono-fallback";
 
 /// The display's speakers and their monitor, by name.
 pub(super) const DISPLAY: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo";
@@ -50,19 +54,39 @@ const MONO: SampleSpec = SampleSpec { format: 3, channels: 1, rate: 48_000 };
 /// closes ends its script rather than holding the fake.
 const READ_WAIT: Duration = Duration::from_secs(10);
 
-/// What the server holds: its default sink and source, whether its devices are described, and
-/// whether the sink has a monitor.
+/// The source the server gives a record stream. But for `Always`, one that names its own keeps it.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Given {
+    /// The default one.
+    Default,
+    /// This one, which it has saved for the stream, as it saves a user's choice in a mixer.
+    Saved(&'static str),
+    /// This one, whatever source the stream names, as no server here does.
+    Always(&'static str),
+    /// One its reply does not name, as `pipewire-pulse`'s does not when the stream is linked to
+    /// another app's that plays on no sink.
+    Unnamed,
+}
+
+/// What the server holds: its default sink and source, whether its devices are described, whether
+/// the sink has a monitor, and the source a record stream that names none gets.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Machine {
     pub(super) sink: Option<&'static str>,
     pub(super) source: Option<&'static str>,
     pub(super) described: bool,
     pub(super) monitored: bool,
+    pub(super) given: Given,
 }
 
 /// The headset's speakers, with their monitor, and microphone as the defaults, each described.
-pub(super) const HEADSET: Machine =
-    Machine { sink: Some(SINK), source: Some(SOURCE), described: true, monitored: true };
+pub(super) const HEADSET: Machine = Machine {
+    sink: Some(SINK),
+    source: Some(SOURCE),
+    described: true,
+    monitored: true,
+    given: Given::Default,
+};
 
 /// What a client sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,8 +106,9 @@ pub(super) struct FakeAudioServer {
 }
 
 impl FakeAudioServer {
-    /// Listens in a fresh folder, and runs `script` on each client with its number, from 0.
-    pub(super) fn start(script: impl Fn(&mut Client, u32) + Send + 'static) -> Self {
+    /// Listens in a fresh folder, and runs `script` on each client with its number, from 0, in the
+    /// order they connect.
+    pub(super) fn start(script: impl Fn(&mut Client, u32) + Send + Sync + 'static) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         // Under the temporary folder, since a socket's path has at most 108 bytes.
@@ -94,14 +119,22 @@ impl FakeAudioServer {
         let listener = UnixListener::bind(&socket).unwrap();
         let (stop, clients) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
         let (stopped, counted) = (Arc::clone(&stop), Arc::clone(&clients));
+        let script = Arc::new(script);
         let thread = eileen_stdx::thread::spawn_named("fake-audio-server", move || {
+            let mut scripts = Vec::new();
             for stream in listener.incoming() {
                 if stopped.load(Ordering::SeqCst) {
                     break;
                 }
                 let stream = stream.unwrap();
                 stream.set_read_timeout(Some(READ_WAIT)).unwrap();
-                script(&mut Client(stream), counted.fetch_add(1, Ordering::SeqCst));
+                let (script, n) = (Arc::clone(&script), counted.fetch_add(1, Ordering::SeqCst));
+                let client = move || script(&mut Client(stream), n);
+                scripts
+                    .push(eileen_stdx::thread::spawn_named("fake-audio-client", client).unwrap());
+            }
+            for script in scripts {
+                script.join().unwrap();
             }
         });
         Self { socket, stop, clients, thread: Some(thread.unwrap()) }
@@ -126,7 +159,8 @@ impl FakeAudioServer {
 impl Drop for FakeAudioServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        // Wakes the thread's accept. A client still connected keeps its script until it closes.
+        // Wakes the thread's accept. A client still connected keeps its script until it closes,
+        // and the thread waits for each.
         drop(UnixStream::connect(&self.socket));
         let ended = self.thread.take().map(JoinHandle::join);
         let _ignored = std::fs::remove_dir_all(self.socket.parent().unwrap());
@@ -209,21 +243,26 @@ impl Client {
         let _ignored = self.0.write_all(&packet::command(command, tag, values).unwrap());
     }
 
-    /// Answers `AUTH` and `SET_CLIENT_NAME` as a server of protocol version 35.
-    pub(super) fn shake_hands(&mut self) {
-        self.shake_hands_after(None);
+    /// Answers `AUTH` and `SET_CLIENT_NAME` as a server of protocol version 35, and gives the
+    /// properties the client named itself with.
+    pub(super) fn shake_hands(&mut self) -> Proplist {
+        self.shake_hands_after(None)
     }
 
     /// Answers `AUTH`, after waiting `late` if given, as a busy server might, then
-    /// `SET_CLIENT_NAME`, as a server of protocol version 35.
-    pub(super) fn shake_hands_after(&mut self, late: Option<Duration>) {
-        for (answer, late) in [(35, late), (7, None)] {
-            let (_, tag, _) = self.read().unwrap();
-            if let Some(late) = late {
-                self.idle(late);
-            }
-            self.send(REPLY, tag, &[Value::U32(answer)]);
+    /// `SET_CLIENT_NAME`, as [`Client::shake_hands`] does.
+    pub(super) fn shake_hands_after(&mut self, late: Option<Duration>) -> Proplist {
+        let (_, auth, _) = self.read().unwrap();
+        if let Some(late) = late {
+            self.idle(late);
         }
+        self.send(REPLY, auth, &[Value::U32(35)]);
+        let (_, name, values) = self.read().unwrap();
+        self.send(REPLY, name, &[Value::U32(7)]);
+        let [Value::Proplist(properties)] = values.as_slice() else {
+            panic!("the client's properties alone: {values:?}")
+        };
+        properties.clone()
     }
 
     /// Waits `wait` for a packet that the client, which waits for an answer, does not send: a
@@ -316,20 +355,22 @@ fn reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>>
         (GET_SOURCE_INFO, DUMMY_MONITOR) => {
             device(7, DUMMY_MONITOR, "Monitor of Dummy Output", STEREO, &[Value::U32(6)])
         }
+        (GET_SOURCE_INFO, WEBCAM) => device(8, WEBCAM, "Webcam", MONO, &[Value::U32(u32::MAX)]),
         _ => None,
     }
 }
 
 /// The reply to a stream's `command` with `values` as `machine` has it, as far as the decoders
 /// read, or `None` for a device it lacks. A stream gets the spec it asks for, in 10 ms fragments,
-/// and a playback stream's creation asks for its first 10 ms.
+/// a record stream's reply names the source it is given, and a playback stream's creation asks for
+/// its first 10 ms.
 fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<Value>> {
     if matches!(command, CORK_RECORD_STREAM | CORK_PLAYBACK_STREAM)
         || matches!(command, DELETE_RECORD_STREAM | DELETE_PLAYBACK_STREAM)
     {
         return Some(Vec::new());
     }
-    let [Value::SampleSpec(spec), Value::ChannelMap(_), Value::U32(_), Value::String(name), ..] =
+    let [Value::SampleSpec(spec), Value::ChannelMap(map), Value::U32(_), Value::String(name), ..] =
         values
     else {
         return None;
@@ -339,9 +380,22 @@ fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<
     let (channel, spec) = (Value::U32(CHANNEL), Value::SampleSpec(*spec));
     match command {
         CREATE_RECORD_STREAM => {
-            let sources = [SOURCE, MONITOR, DISPLAY_MONITOR, DUMMY_MONITOR];
-            let source = name.as_deref().or(machine.source)?;
-            sources.contains(&source).then(|| vec![channel, Value::U32(41), most, bytes, spec])
+            let source = match (name.as_deref(), machine.given) {
+                (_, Given::Always(source)) | (None, Given::Saved(source)) => Some(source),
+                (Some(name), _) => Some(name),
+                (None, Given::Default) => Some(machine.source?),
+                (None, Given::Unnamed) => None,
+            };
+            // Its index and name, as a lookup by its name gives them.
+            let given = match source {
+                Some(source) => {
+                    let by_name = [Value::U32(u32::MAX), Value::String(Some(source.to_owned()))];
+                    reply(machine, GET_SOURCE_INFO, &by_name)?[..2].to_vec()
+                }
+                None => vec![Value::U32(u32::MAX), Value::String(None)],
+            };
+            let head = [channel, Value::U32(41), most, bytes, spec, Value::ChannelMap(map.clone())];
+            Some([&head[..], &given].concat())
         }
         CREATE_PLAYBACK_STREAM => {
             assert_eq!(*name, None, "the default sink, which no name asks for");
