@@ -404,6 +404,27 @@ as one pull request, so the lanes that read and write the profile build against 
 
 The WP1 and WP2 matches must stay exhaustive when the variants land. The changes to those
 packages need a separate owner-reviewed amendment before #191 can merge (section 6.1).
+- `wp0/open-route` (feature, decision D102): `eileen_contracts::jobs::Route` is an open name of
+  at most 31 bytes held inline, so it stays `Copy`, instead of a list of five. `Route::CLAUDE`,
+  `CODEX`, `GROK`, `DEEPSEEK` and `LOCAL` are constants and the text on the wire is unchanged. A
+  name that breaks `^[a-z][a-z0-9-]{0,30}$` is refused where it is read; one this build does not
+  know is kept and shown by its own name, `worker_for` and `brain_for` answer `RouteUnavailable`
+  for it, and the user can say it to pick a job ("GitHub Copilot's job" for `github-copilot`).
+  The brain's tool schema gives the known names as examples, no longer as the only values. Read
+  first: `Method` in the `http` crate (constants over an open name), the ACP registry's id rule
+  (46 agents on 2026-12-23, the longest id 18 characters), Zed's `AgentId` and the "unknown"
+  members of the AWS SDK's enums. Better here: a name has one form only, so a known route can
+  never also be an unknown one with the same text. Tests:
+  `jobs::route::tests::{route_names_are_defined_once_and_only_claude_is_built,
+  a_route_this_build_does_not_know_is_read_and_written_back_whole,
+  a_name_outside_the_rule_is_refused, the_schema_and_the_error_state_the_length_that_is_read,
+  names_that_keep_the_rule_round_trip_and_sort_as_text}`,
+  `eileen-harness`'s `tests::only_the_claude_route_has_a_worker_driver` and `eileen-core`'s
+  `lifecycle::tests::plain_words_drop_articles_filler_and_possessives`. Still open: drivers for
+  any route but Claude; the sound of a name that is not said as it is written; a warning with the
+  setting's line when a configured route has no driver (WP7's settings loader), since a mistyped
+  name now parses; and a name that looks like an API key (`sk-` and 20 more characters), which the
+  store's redactor would blank, so its job could not be read back.
 
 ## Acceptance records
 

@@ -412,7 +412,7 @@ fn text_from_another_instance_or_turn_is_dropped() {
     h.step(Input::Brain(BrainEvent::Ready {
         which: BrainSlot::Primary,
         instance: 2,
-        route: eileen_contracts::jobs::Route::Claude,
+        route: eileen_contracts::jobs::Route::CLAUDE,
         model: "fast-model".to_owned(),
     }));
     let turn = ask_brain(&mut h, "Eileen, tell me something");

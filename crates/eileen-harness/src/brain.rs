@@ -209,7 +209,7 @@ impl ClaudeBrain {
             return Err(DriverError::AlreadyStarted);
         }
         let mut cli = ClaudeSession::new();
-        let started = if spec.route != Route::Claude
+        let started = if spec.route != Route::CLAUDE
             || !is_brain(&spec)
             || spec.chrome
             || spec.resume_session.is_some()
@@ -237,14 +237,14 @@ impl ClaudeBrain {
             turn: None,
         }));
         self.pending =
-            Some(BrainEvent::Ready { which, instance, route: Route::Claude, model: spec.model });
+            Some(BrainEvent::Ready { which, instance, route: Route::CLAUDE, model: spec.model });
         Ok(())
     }
 }
 
 impl BrainBackend for ClaudeBrain {
     fn route(&self) -> Route {
-        Route::Claude
+        Route::CLAUDE
     }
 
     fn languages(&self) -> LanguageSupport {
@@ -357,25 +357,25 @@ macro_rules! stub_brain {
 stub_brain!(
     /// The Codex brain, a designed slot.
     CodexBrain,
-    Route::Codex,
+    Route::CODEX,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Codex }
+    DriverError::RouteUnavailable { route: Route::CODEX }
 );
 
 stub_brain!(
     /// The `DeepSeek` brain, a designed slot (configuration only in v0.1).
     DeepSeekBrain,
-    Route::DeepSeek,
+    Route::DEEPSEEK,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::DeepSeek }
+    DriverError::RouteUnavailable { route: Route::DEEPSEEK }
 );
 
 stub_brain!(
     /// A local model as the brain, a designed slot.
     LocalBrain,
-    Route::Local,
+    Route::LOCAL,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Local }
+    DriverError::RouteUnavailable { route: Route::LOCAL }
 );
 
 /// Every brain backend, dispatched by variant.
@@ -476,19 +476,18 @@ impl BrainBackend for AnyBrain {
     }
 }
 
-/// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1. The
+/// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1, a name
+/// no build knows included. The
 /// harness component holds up to three, one per `BrainSlot`, and stamps every event with its
 /// process's instance.
 pub fn brain_for(route: Route, cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
     match route {
-        Route::Claude => Ok(AnyBrain::Claude(ClaudeBrain {
+        Route::CLAUDE => Ok(AnyBrain::Claude(ClaudeBrain {
             cfg: Box::new(cfg.clone()),
             active: None,
             pending: None,
         })),
-        Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
-            Err(DriverError::RouteUnavailable { route })
-        }
+        _ => Err(DriverError::RouteUnavailable { route }),
     }
 }
 

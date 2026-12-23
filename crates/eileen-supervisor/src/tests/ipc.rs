@@ -1,13 +1,15 @@
 //! Tests of the `ipc` module's pipes. The Windows tests make real pipes, named after this
 //! process so two runs never share one; the client of
 //! `a_connection_names_the_process_at_each_end` is this test binary run again as a helper.
-//! The Linux tests, in `linux`, make real Unix sockets in a folder of each test's own. Every
-//! wait has a bound, and nothing sleeps.
+//! The Linux tests, in `linux`, and the macOS tests, in `macos`, make real Unix sockets in a
+//! folder of each test's own. Every wait has a bound, and nothing sleeps.
 
 use crate::ipc::{IpcError, MAX_PIPE_NAME, ServerFacts, pipe_path};
 
 #[cfg(target_os = "linux")]
 pub(super) mod linux;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
 
 #[test]
 fn a_pipe_name_is_one_plain_path_component() {
@@ -70,7 +72,7 @@ fn a_server_is_ours_only_by_its_name_in_our_own_folder() {
 }
 
 /// The facts a client in this process reads of a server in this process, over `client`.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn assert_names_this_process(client: &crate::ipc::PipeConn) {
     let facts = ServerFacts::ask(client).unwrap()().unwrap();
     assert_eq!(facts.pid, std::process::id(), "the server is this process");
@@ -81,7 +83,7 @@ fn assert_names_this_process(client: &crate::ipc::PipeConn) {
     assert!(!facts.runs_beside_us("eileen"), "{facts:?}");
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn every_call_answers_unsupported_off_windows_and_linux() {
     use crate::ipc::{PipeConn, PipeServer};

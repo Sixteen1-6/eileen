@@ -30,7 +30,7 @@ fn accepted(job: JobId, name: &str, kind: JobKind) -> BusEvent {
         name: name.to_owned(),
         ordinal: Some(1),
         kind,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "a-model".to_owned(),
         reason: "the default route".to_owned(),
     }
