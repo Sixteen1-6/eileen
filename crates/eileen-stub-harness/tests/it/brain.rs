@@ -55,7 +55,7 @@ fn brain(dir: &Path, lines: &str) -> (AnyBrain, SessionSpec) {
         init_deadline: HANG,
         ..HarnessConfig::default()
     };
-    (brain_for(Route::Claude, &cfg).unwrap(), spec)
+    (brain_for(Route::CLAUDE, &cfg).unwrap(), spec)
 }
 
 async fn next(brain: &mut AnyBrain) -> Option<BrainEvent> {
@@ -69,7 +69,7 @@ async fn ready(dir: &Path, lines: &str) -> AnyBrain {
     timeout(HANG, brain.start(spec, SLOT, INSTANCE, &redactor)).await.unwrap().unwrap();
     assert_eq!(
         next(&mut brain).await,
-        Some(BrainEvent::Ready { which: SLOT, instance: INSTANCE, route: Route::Claude, model }),
+        Some(BrainEvent::Ready { which: SLOT, instance: INSTANCE, route: Route::CLAUDE, model }),
         "the control exchange gives Ready before any user line"
     );
     brain

@@ -1,0 +1,17 @@
+{
+  "version": 4,
+  "at": 1798032321000000,
+  "source": {
+    "profile": "work"
+  },
+  "utterance": "use my work profile",
+  "approval": "appr_01MAHH7XD0JMRNV7E9Z0C1HT0H",
+  "diff": [
+    {
+      "key": "routing.models.mid",
+      "from": "\"sonnet\"",
+      "to": "\"opus\""
+    }
+  ],
+  "snapshot_toml": "[routing.models]\nmid = \"opus\"\n"
+}

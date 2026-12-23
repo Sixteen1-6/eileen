@@ -172,7 +172,7 @@ pub(super) fn spec() -> SessionSpec {
         session,
         pool: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-haiku-5-5".to_owned(),
         effort: None,
         cwd: format!("run/{session}/cwd"),

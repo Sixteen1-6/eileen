@@ -49,7 +49,9 @@ use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
-use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PeerFacts, tcp_client_pid};
+use eileen_supervisor::ipc::{
+    IpcError, Jobs, Moment, Peer, PeerFacts, accept_uninherited, tcp_client_pid,
+};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
@@ -141,8 +143,7 @@ pub enum CallerUnknown {
 }
 
 /// The OS's answer, through `eileen_supervisor::ipc`: the connection's owner opened once and
-/// checked against the registry's jobs. Off Windows every check is `Unsupported`, so no hook is
-/// taken there until WP10.
+/// checked against the registry's jobs. Where a check is `Unsupported` no hook is taken.
 #[derive(Debug, Clone)]
 pub struct OsCallers(pub Jobs);
 
@@ -303,7 +304,7 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, mut stopped: watch::
     loop {
         let conn = tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => break,
-            conn = listener.accept() => conn,
+            conn = accept_uninherited(|cx| listener.poll_accept(cx)) => conn,
         };
         let (mut conn, started) = match conn {
             Ok((conn, _)) => (conn, Started { moment: Moment::now(), at: Instant::now() }),
