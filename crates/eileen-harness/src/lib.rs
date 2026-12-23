@@ -113,10 +113,13 @@
 //!   entry names.
 //! - The CLI found is npm's package binary or the native installer's, never the Claude desktop
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
-//!   a `PATH` folder under one is refused before anything in it is looked at
+//!   a `PATH` folder under one is refused before anything in it is looked at. On Unix a folder
+//!   searched off `PATH`, npm's prefix or nvm's, is an absolute one, and a CLI there that another
+//!   user could change, or lead to another file, is passed over
 //!   (`locate::tests::the_desktop_app_copy_is_refused`,
 //!   `locate::tests::a_bare_claude_exe_in_another_folder_is_passed_over`,
-//!   `locate::tests::a_folder_under_the_users_claude_folder_is_never_searched`).
+//!   `locate::tests::a_folder_under_the_users_claude_folder_is_never_searched`,
+//!   `locate::unix::tests::a_claude_another_user_could_change_is_passed_over_off_path_alone`).
 //! - `eileen doctor claude` reads `claude auth status` by its exit code only, never its output,
 //!   and any exit code but 0 gets the `claude auth login` suggestion with nothing else started
 //!   (`cli::doctor::tests::a_signed_out_cli_gets_the_login_suggestion_and_nothing_else_runs`,
