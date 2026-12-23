@@ -98,7 +98,7 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - #743, `wp2/shell-win-component`: `eileen run` starts the Windows tray and the mute hotkey.
 - #744, `wp4/s1-speech-seams`: the joints that let slow engines run beside listening. On top of it:
   the recognizer's thread, the voice's thread, and the order of what is sent to the core.
-- #735, `wp4/s1-speech-phonemes`: turning a reply's text into the sounds the voice model reads.
+- #735, `wp4/s1-speech-phonemes`: paused. The voice is now Phonon 31M, which needs no phonemes.
 - `wp4/s1-speech-native`: one ONNX Runtime for Windows and macOS, opened by its full path.
 - `wp1/clause-cut`: cutting a reply where a person would pause.
 - #733 and #734: Eileen's own sockets and caller checks on macOS. Without them `eileen run` on a
@@ -110,7 +110,9 @@ and then attacked by a critic. Each slow engine gets a thread of its own, so a s
 never blocks listening, the heartbeat or "stop". Every engine runs through one library, `ort`, on
 Windows and macOS, and sherpa-onnx is dropped (D98, which replaces that part of D24 and D58). The
 reason is that the core uses a confidence to decide when to doubt what it heard, and sherpa-onnx's
-Rust interface gives none for streaming recognition.
+Rust interface gives none for streaming recognition. The voice is the one exception since
+2026-12-23: Phonon 31M replaces Kokoro and runs through its maker's own pure-Rust crate, which
+keeps its text handling and sampling up to date and adds no native library (D101).
 
 ## Next
 
@@ -131,9 +133,6 @@ Rust interface gives none for streaming recognition.
 
 - May the four speech models (about 1 GB unpacked) be downloaded to a development machine, so that
   the engines are tested against them before the live run? Asked 2026-12-21.
-- S1 asks for a Claude job that writes a file "in the scratch repo", but a job works in its run's own
-  hidden folder. Which folder should Eileen's first jobs write to? Recommended: one folder named in
-  the settings.
 - "Trust and receipts only" while away: for handed-off models only, as D97 applies it, or for
   Eileen's own Claude workers too?
 

@@ -28,9 +28,12 @@ The [connector type](../crates/eileen-contracts/src/connectors.rs) includes `Pla
 The [platform crate](../crates/eileen-platform/src/lib.rs) has 16 of the 18 planned traits.
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
-WP13 adds five crates, each gated by `#![cfg(target_os = "macos")]`. Native dependencies
-go only in macOS target tables. The first native dependency of a `-mac` crate still needs an
-amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
+WP13 adds five crates, each gated by `#![cfg(all(target_os = "macos", target_arch = "aarch64"))]`.
+A `-mac` crate links macOS' own frameworks itself, with `#[link]` in its private `ffi` module, and
+needs no crate for them: `eileen-audio-mac` links CoreAudio, AudioToolbox, AVFoundation and the
+Objective-C runtime. Any other native dependency goes only in a macOS target table, and the first
+one still needs an amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which
+AGENTS.md rule 11 follows.
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
 One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
@@ -87,7 +90,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 
 | Trait | Crate | System interface and work |
 |---|---|---|
-| `AudioEndpoints` | `eileen-audio-mac` | Core Audio HAL for microphone input, speaker output, formats, defaults and device changes. A private [process tap][tap] on the output mix supplies the echo reference. Use [Audio Workgroups][workgroup] for cooperating audio threads. Report unsupported ducking modes. |
+| `AudioEndpoints` | `eileen-audio-mac` | Core Audio HAL for microphone input, speaker output, formats, defaults and device changes. The streams are an AUHAL unit on each default device, not cpal ([BUILD.md section 4.1](BUILD.md#41-dependency-pins) says why), and no device's rate is ever changed: capture runs at the device's own rate and also takes a headset's 24 kHz, and render opens at 48 kHz stereo, which AUHAL converts to the device's rate on the way out. A private [process tap][tap] on the output mix supplies the echo reference. Use [Audio Workgroups][workgroup] for cooperating audio threads. Report unsupported ducking modes. |
 | `SystemVolume` | `eileen-desktop-mac` | Core Audio volume and mute properties on the default output device. Report fixed volume or missing controls. Output mute is separate from microphone mute. |
 | `SystemMemory` | `eileen-shell-mac` | `sysctl` for physical memory, Mach [host_statistics64][vm] with `HOST_VM_INFO64` for VM counters. Use the host page size when converting counter deltas to KB/s. |
 | `MachineIdentity` | `eileen-shell-mac` | Read the [platform UUID][uuid] (`IOPlatformUUID`) through IOKit. Return `None` when there is no usable ID. Only the neutral [machine hash](../crates/eileen-platform/src/machine.rs) combines it with the salt and random install ID. Never persist or log the raw UUID. |
@@ -164,7 +167,8 @@ Keep the desktop input lock and block Eileen's own hotkeys and windows as in
 **Paths.** Use the volume's case and Unicode rules and check every existing component
 before opening a target. An unresolved name, unaccounted hard link, missing handler
 information or timeout gives the classifier `Unknown`. WP2 must cover Mac path forms
-and protected folders before S1's worker can write to the scratch repository.
+and protected folders before S1's worker can write to the jobs folder, `~/.eileen/jobs`
+([BUILD.md section 2.15](BUILD.md#215-data-directory)).
 
 ## 5. Processes, IPC and security on macOS
 
@@ -298,7 +302,7 @@ test ends. Use only windows and devices the test created or the owner agreed to.
 1. For [slice S1](BUILD.md#64-wp2-runtime-binaries-shell-and-the-first-slice), run
    `eileen run --console` with real speakers and microphone. Ask the time on the fast
    path, interrupt speech with "stop", get a brain answer and have one Claude job write
-   `hi` to `hello.txt` in a scratch repository. Check the file and completion announcement.
+   `hi` to `hello.txt` in the jobs folder. Check the file and completion announcement.
    Record end of speech to first sound, time to silence on barge-in and idle CPU and memory.
 2. With Eileen the only mic user, mute once by hotkey and once from the menu, resuming
    between trials. Each time, recognition receives no more audio after one frame,
@@ -366,7 +370,8 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   across mixed scales are **to verify on the owner's Mac**. Refuse a capture if the
   target is ambiguous. Check each player's supported events and each app's editable fields.
 - **The speech library.** That a signed, notarized app loads the re-signed `libonnxruntime.dylib`,
-  and that Nemotron, Smart Turn, Silero and Kokoro meet WP4's bars on arm64, are
+  and that Nemotron, Smart Turn, Silero and Phonon (through `ptts`, decision D101) meet WP4's
+  bars on arm64, are
   **to verify on the owner's Mac**.
 - **Admission and containment.** The memory estimates, visibility of the largest
   outside process, worker memory limits, caller identity across sockets and loopback,

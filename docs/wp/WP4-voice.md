@@ -6,10 +6,11 @@ dictation, voices and the first-run recording. The agent doing the work keeps it
 ## Goal
 
 Audio capture, render and loopback with echo cancellation; the speech process (VAD, Nemotron,
-end of turn, Kokoro with its espeak-free front end, barge-in windows); the cloning voices (Pocket
-TTS and Chatterbox); tier-0 dictation cleanup; consent enrollment and the speaker check; the
-first-run calibration; the embedding model; the machine profile's speech part; and `models.toml`
-with the speech part of `eileen setup`.
+end of turn, the voice, barge-in windows), where the voice is Phonon 31M through its maker's
+pure-Rust crate `ptts` (decision D101); the cloning voices (Pocket TTS and Chatterbox); tier-0
+dictation cleanup; consent enrollment and the speaker check; the first-run calibration; the
+embedding model; the machine profile's speech part; and `models.toml` with the speech part of
+`eileen setup`.
 
 Its first work is slice S1's and comes before everything else, as two series of small pull
 requests (BUILD.md section 6.6), each part under section 6.1's size and merged in order. The last
@@ -19,8 +20,8 @@ part of each series is the branch named here:
   buffer, playback accounting, the energy barge-in fallback and the core end of the speech pipe
   (decision D81).
 - `wp4/s1-speech` (parts `wp4/s1-speech-<part>`): the speech process's end of the pipe, VAD,
-  Nemotron, end of turn, Kokoro with its front end, barge-in windows and the transcript-injection
-  stub.
+  Nemotron, end of turn, the voice (Phonon through `ptts`), barge-in windows and the
+  transcript-injection stub.
 
 ## Branch, dependencies and files
 
@@ -47,8 +48,9 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    1.25 GB resident, recorded with the machine state.
 4. End of turn: half-finished sentences do not end early on the synthetic set, nor on the
    owner's consented recordings once they exist.
-5. Speech timings measured with the exclusive slot: Kokoro, int8 against fp32, Parakeet against
-   Nemotron, the embedding round trip and the first command after 30 idle minutes.
+5. Speech timings measured with the exclusive slot: Phonon through `ptts`, quiet and under load,
+   on Windows as on macOS, Parakeet against Nemotron, the embedding round trip and the first
+   command after 30 idle minutes.
 6. The owner's head-to-head of Pocket TTS, Chatterbox-Nano and Chatterbox-Turbo, and the engine
    per voice through the settings flow with the `VoiceRealtime` check.
 7. Enrollment refuses another speaker's consent clip and an unconsented dropped clip, and
@@ -825,6 +827,18 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 
 ## Decisions
 
+- Phonon 31M is the voice, run by `ptts` 0.8.2 (decision D101, `amend/phonon-voice`,
+  2026-12-23). Phonemes are paused: #735 (`wp4/s1-speech-phonemes`) waits, and `phonemes.rs`
+  and `kokoro.rs` hold their plan only until a part takes them out. Where an entry below or a
+  brief names Kokoro as the engine behind `Synth`, read the voice. What was read for it: the
+  `ptts` repository, `gradium-ai/xn-ptts` at commit `3b4ddd9` (`ptts/Cargo.toml`), and the 0.8.2
+  crate (`src/checkpoint.rs`, `src/loader.rs`, `src/hub.rs`, `src/preprocess.rs`, `src/lib.rs`,
+  `src/synth.rs`), with `xn` 0.2.15's `src/threadpool.rs`; what it gives Eileen that the ONNX
+  export would not is in D101. For the voice's part: build the `Synth` with
+  `Normalize::for_lang(Lang::En)` and call no `normalize_text` beside it; start the `xn` pool once
+  with `start_pool_with`, never `set_num_threads`; time each thread count in a process of its own;
+  hold `xn` at 0.2.15 in the lock until 2026-12-28; and measure how long a cancel waits for
+  `ptts`'s two threads to join.
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
   the speech process's life.
 - D82: the callbacks' code runs inside `allocation_counter::measure` in tests, which assert an
