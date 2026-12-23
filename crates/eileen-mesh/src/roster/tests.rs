@@ -1,0 +1,143 @@
+use super::*;
+
+/// A file as the first release writes it. Never change it: a later format gets a sample of its
+/// own beside this one.
+const FORMAT_1: &str = include_str!("format-1.json");
+
+fn roster() -> Roster {
+    Roster::new([1; 16], [1; KEY_BYTES]).unwrap()
+}
+
+fn key(seed: u8) -> PublicKey {
+    MachineKeys::from_secret([seed; KEY_BYTES]).unwrap().public()
+}
+
+fn machine(seed: u8) -> MachineId {
+    MachineId::from_random([seed; 16])
+}
+
+/// The sample with one change.
+fn changed(from: &str, to: &str) -> Result<Roster, RosterError> {
+    assert_eq!(FORMAT_1.matches(from).count(), 1, "{from} is there once");
+    Roster::read(FORMAT_1.replace(from, to).as_bytes())
+}
+
+#[test]
+fn format_1_reads_and_is_written_as_it_always_was() {
+    let mut written = roster();
+    written.pair(key(2), "Desk PC").unwrap();
+    written.met(key(2), &machine(2)).unwrap();
+    written.pair(key(3), "Laptop").unwrap();
+    assert_eq!(String::from_utf8(written.write()).unwrap(), FORMAT_1);
+
+    let read = Roster::read(FORMAT_1.as_bytes()).unwrap();
+    assert_eq!((read.machine(), read.keys().public()), (&machine(1), key(1)));
+    assert_eq!(read.paired(), written.paired());
+    assert_eq!(read.pinned(), [key(2), key(3)]);
+    let desk = read.find(key(2)).unwrap();
+    assert_eq!(
+        (desk.label(), desk.machine(), desk.key()),
+        ("Desk PC", Some(&machine(2)), Some(key(2)))
+    );
+    assert_eq!(read.find(key(3)).unwrap().machine(), None, "it has not greeted yet");
+    assert_eq!(read.find(key(4)), None);
+}
+
+#[test]
+fn an_id_is_held_to_the_key_that_first_greeted_with_it() {
+    let mut roster = roster();
+    roster.pair(key(2), "two").unwrap();
+    roster.pair(key(3), "three").unwrap();
+    assert_eq!(roster.met(key(2), &machine(1)), Err(RosterError::WrongMachine), "this one's id");
+    assert_eq!(roster.met(key(2), &machine(2)), Ok(true), "new, so write it");
+    assert_eq!(roster.met(key(2), &machine(2)), Ok(false), "nothing to write");
+    assert_eq!(roster.met(key(2), &machine(9)), Err(RosterError::WrongMachine), "it changed");
+    assert_eq!(roster.met(key(3), &machine(2)), Err(RosterError::WrongMachine), "another's");
+    assert_eq!(roster.met(key(4), &machine(4)), Err(RosterError::Unknown));
+    assert_eq!(roster.find(key(3)).unwrap().machine(), None, "a refused id is not kept");
+}
+
+#[test]
+fn pairing_again_keeps_the_computer_and_forgetting_removes_it() {
+    let mut roster = roster();
+    assert_eq!(roster.pair(key(1), "me"), Err(RosterError::Itself));
+    roster.pair(key(2), "old name").unwrap();
+    roster.met(key(2), &machine(2)).unwrap();
+    roster.pair(key(2), "new\nname").unwrap();
+    assert_eq!(roster.paired().len(), 1);
+    let peer = roster.find(key(2)).unwrap();
+    assert_eq!((peer.label(), peer.machine()), ("newname", Some(&machine(2))));
+    assert_eq!(roster.forget(key(2)).unwrap().label(), "newname");
+    assert_eq!(roster.forget(key(2)), Err(RosterError::Unknown));
+    assert!(roster.pinned().is_empty(), "a listener no longer answers it");
+}
+
+#[test]
+fn no_more_computers_pair_than_a_listener_tries() {
+    let mut roster = roster();
+    for seed in (2_u8..).take(MAX_PEERS) {
+        roster.pair(key(seed), &"é".repeat(MAX_LABEL_BYTES)).unwrap();
+    }
+    assert_eq!(roster.pair(key(99), "one more"), Err(RosterError::Full));
+    assert_eq!(roster.pair(key(2), "there already"), Ok(()));
+    assert_eq!(roster.paired()[1].label().len(), MAX_LABEL_BYTES, "whole characters");
+    let bytes = roster.write();
+    assert!(bytes.len() < MAX_FILE_BYTES, "a full roster reads back");
+    assert_eq!(Roster::read(&bytes).unwrap().paired(), roster.paired());
+}
+
+#[test]
+fn a_key_type_of_a_later_release_is_kept_and_not_used() {
+    let mut file: Value = serde_json::from_str(FORMAT_1).unwrap();
+    let own = file["keys"][0].clone();
+    file["keys"] = json!([{"type": "ml-kem", "secret": "own later"}, own]);
+    file["paired"][1]["colour"] = json!(3);
+    file["paired"][1]["keys"][0] = json!({"type": "ml-kem", "public": "their later"});
+    let mut roster = Roster::read(file.to_string().as_bytes()).unwrap();
+    assert_eq!(roster.keys().public(), key(1), "its own key of a known type is found");
+    assert_eq!(roster.paired()[1].key(), None, "nothing to dial with");
+    assert_eq!(roster.pinned(), [key(2)], "nor to answer to");
+    roster.pair(key(5), "five").unwrap();
+    let written: Value = serde_json::from_slice(&roster.write()).unwrap();
+    assert_eq!(written["keys"][1], json!({"type": "ml-kem", "secret": "own later"}));
+    assert_eq!(written["paired"][1]["keys"], json!([{"type": "ml-kem", "public": "their later"}]));
+}
+
+#[test]
+fn a_file_that_does_not_read_whole_is_refused() {
+    let later = changed("\"format\": 1", "\"format\": 2").unwrap_err();
+    assert_eq!(later, RosterError::Later(2), "a newer Eileen's");
+    let (own, two) = ("01".repeat(16), "02".repeat(16));
+    let secret = "01".repeat(KEY_BYTES);
+    let three = hex(key(3).as_bytes());
+    let mut twice: Value = serde_json::from_str(FORMAT_1).unwrap();
+    let own_key = twice["keys"][0].clone();
+    twice["keys"] = json!([own_key, own_key]);
+    let cases = [
+        ("no format", changed("\"format\": 1", "\"form\": 1")),
+        ("format 0", changed("\"format\": 1", "\"format\": 0")),
+        ("no list", changed("\"paired\"", "\"pared\"")),
+        ("no own id", changed(&format!("\"{own}\""), "null")),
+        ("an id that is none", changed(&format!("\"{two}\""), "\"../x\"")),
+        ("an id twice", changed(&two, &own)),
+        ("a secret cut short", changed(&secret, &secret.replacen("01", "", 1))),
+        ("a secret with a wrong digit", changed(&secret, &secret.replacen('0', "g", 1))),
+        ("a pin cut short", changed(&three, &three.replacen("5d", "", 1))),
+        ("a pin twice", changed(&three, &hex(key(2).as_bytes()))),
+        ("its own key pinned", changed(&three, &hex(key(1).as_bytes()))),
+        ("cut in the middle", Roster::read(&FORMAT_1.as_bytes()[..FORMAT_1.len() / 2])),
+        ("empty", Roster::read(b"")),
+        ("huge", Roster::read(format!("{FORMAT_1:MAX_FILE_BYTES$} ").as_bytes())),
+        ("two keys of its own", Roster::read(twice.to_string().as_bytes())),
+    ];
+    for (name, read) in cases {
+        assert!(matches!(read, Err(RosterError::Damaged(_))), "{name}: {read:?}");
+    }
+}
+
+#[test]
+fn printing_a_roster_shows_no_secret() {
+    let shown = format!("{:?}", Roster::read(FORMAT_1.as_bytes()).unwrap());
+    assert!(!shown.contains(&"01".repeat(KEY_BYTES)), "{shown}");
+    assert!(!shown.contains("1, 1, 1"), "{shown}");
+}

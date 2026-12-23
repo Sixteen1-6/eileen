@@ -6,7 +6,7 @@
 //!
 //! # Owns
 //!
-//! - The link: pairing by code, pinned keys, its versions and its records ([`link`]).
+//! - The link: pairing by code, its versions and records ([`link`]); the saved keys ([`roster`]).
 //! - The greeting and envelope two nodes speak over a link, its own version ([`node`]).
 //! - The client of the `OpenHarness` daemon's local socket, version 1 ([`ws`], [`wire`], [`ops`],
 //!   [`session`]), and the `mesh_*` targets in `fuzz_entry`.
@@ -85,6 +85,7 @@ pub mod fuzz_entry;
 pub mod link;
 pub mod node;
 pub mod ops;
+pub mod roster;
 pub mod session;
 pub mod wire;
 pub mod ws;
