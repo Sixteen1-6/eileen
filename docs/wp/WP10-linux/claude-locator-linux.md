@@ -2,7 +2,7 @@
 
 ## Progress
 
-- `wp10/claude-locator-linux` (amendment to WP3's `eileen-harness` and one function of WP2's
+- `wp10/claude-locator-linux`, #847 (amendment to WP3's `eileen-harness` and one function of WP2's
   `eileen-cli`): on Unix the search for `claude` goes on after `PATH` and `~/.local/bin` to the
   `bin/` of the npm prefix `NPM_CONFIG_PREFIX` names and to nvm's node versions, so a run started
   at sign-in finds an npm `claude` its `PATH` lacks. In nvm's folder (`NVM_DIR`, else `~/.nvm`) the

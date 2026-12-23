@@ -49,8 +49,9 @@ eileen-platform = { workspace = true, features = ["fake"] }
 # `eileen run` does (tests/it/core_mute.rs), the run's hooks endpoint with its session registry
 # (tests/it/run_admission.rs), the run's three servers, that endpoint and the dispatcher's two
 # pipes (tests/it/run_callers.rs), `eileen run` itself, its `cli::run` and servers, in the helpers
-# of tests/it/run_stop.rs and tests/session/linux_session/run.rs, and the names of the run's
-# pipes, by which the stub conversation finds the real run's (tests/common/conversation.rs).
+# of tests/it/run_stop.rs and tests/session/linux_session/run.rs, the names of the run's pipes,
+# by which the stub conversation finds the real run's (tests/common/conversation.rs), and the
+# path classes, read over real files through the path probe (tests/it/path_classes.rs).
 eileen-runtime.workspace = true
 # The desktop lane's test of where the core's sockets are found
 # (tests/session/linux_session/runtime_dir.rs): the `ipc` module's server and client, run in this

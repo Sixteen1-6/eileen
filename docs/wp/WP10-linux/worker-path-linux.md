@@ -2,8 +2,8 @@
 
 ## Progress
 
-- `wp10/worker-path-linux` (amendment to BUILD.md section 2.12, WP3's `eileen-harness` and WP2's
-  `wiring/harness.rs` in `eileen-cli`): off Windows a coding worker's `PATH` ends with the
+- `wp10/worker-path-linux`, #851 (amendment to BUILD.md section 2.12, WP3's `eileen-harness` and
+  WP2's `wiring/harness.rs` in `eileen-cli`): off Windows a coding worker's `PATH` ends with the
   toolchain folders it lacks, in this order: `$CARGO_HOME/bin`, or else `~/.cargo/bin`;
   `~/.local/bin`; and the folder npm linked `claude` into, when the locator found it there, which
   under nvm holds `node` and `npm`. Each must be absolute with no `..` in it, exist when Eileen
@@ -12,8 +12,10 @@
   for `cc`, and passes over a `cargo`, `node` or `cc` with no execute bit. It closes point 30 of
   Findings for other packages in [WP10-linux.md](../WP10-linux.md). It advances BUILD.md 6.12
   acceptance 3, the Claude job, by the toolchains a job of a run started at sign-in can use;
-  nothing is checked on Ubuntu 26.04. Merged under the owner's word of 2026-12-20 that an amendment
-  may merge once its checks pass; not an owner decision, and open to the owner's word.
+  nothing is checked on Ubuntu 26.04. The choices are WP10's: these three folders, their order, the
+  end of `PATH` they go to, and the check of who can write them. Merged under the owner's word of
+  2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open to
+  the owner's word.
 
 ## Decisions to record
 
