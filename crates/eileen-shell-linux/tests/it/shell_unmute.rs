@@ -10,6 +10,7 @@
 //! the test moves, so nothing waits in real time. `host/mute.rs` and `host/shortcuts/times.rs`
 //! hold the rules' own tests.
 
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -19,20 +20,22 @@ use eileen_contracts::core_io::{Effect, Input, UserInput};
 use eileen_contracts::hud::MicState;
 use eileen_contracts::ids::{Envelope, SessionId};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
-use eileen_dbus_linux::testing::round_trip;
-use eileen_dbus_linux::{DEFAULT_DEADLINE, Names, Signals, owner_changes};
-use eileen_shell_linux::{PRESS_GAP, ShellConfig, component_with_clock};
+use eileen_dbus_linux::testing::{PrivateBus, round_trip};
+use eileen_dbus_linux::{Buses, DEFAULT_DEADLINE, Names, Signals, owner_changes};
+use eileen_shell_linux::{PRESS_GAP, ShellConfig, TraySettings, component_with_clock};
 use eileen_stdx::clock::{Clock, ManualClock};
 use tokio::sync::{mpsc, watch};
 use zbus::OwnedObjectPath;
 use zbus::fdo::RequestNameFlags;
 
-use crate::shell_component::{Effects, Inputs, Shutdown, following, hud, muted};
+use crate::shell_component::{
+    BOUND, Effects, Inputs, MUTED, Shutdown, following, hud, muted, shown,
+};
 use crate::shell_shortcuts::bind_of;
 use crate::shortcuts::{
     Bind, FakeShortcuts, Modes, PORTAL_PATH, Report, end_session, press_at, serve_portal_with,
 };
-use crate::tray::{ITEM, ITEM_PATH, Rig, WATCHER};
+use crate::tray::{HeldWatcher, ITEM, ITEM_PATH, Rig, WATCHER};
 
 /// The portal's name, whose owner answers a round trip.
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -40,10 +43,43 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const HOTKEY: &str = "hotkey-1";
 /// The base of the portal's times, which the shell is not told.
 const BASE: u64 = 7_000_000;
+/// A wait before a later try that a test lets pass, and one that none does.
+const SOON: Duration = Duration::from_millis(20);
+const NEVER: Duration = Duration::from_secs(3_600);
+/// How long a test waits for a later try's item before it says that none came.
+const NO_ITEM: Duration = Duration::from_secs(10);
 
 /// What a press that unmutes asks of the core.
 fn toggle() -> Input {
     Input::User(UserInput::ToggleMute)
+}
+
+/// A private bus whose address leads to a socket of the test's own, so that each new connection
+/// waits there for the test, while those made before go on.
+struct Detour {
+    listener: UnixListener,
+    socket: PathBuf,
+    aside: PathBuf,
+}
+
+impl Detour {
+    fn new(bus: &PrivateBus) -> Self {
+        let path = bus.address().strip_prefix("unix:path=").unwrap();
+        let socket = PathBuf::from(path.split(',').next().unwrap());
+        let aside = socket.with_extension("aside");
+        std::fs::rename(&socket, &aside).unwrap();
+        Self { listener: UnixListener::bind(&socket).unwrap(), socket, aside }
+    }
+
+    /// The next connection made. It waits for its handshake until it is dropped, which fails it.
+    fn next(&self) -> UnixStream {
+        self.listener.accept().unwrap().0
+    }
+
+    /// Has each connection from here on reach the bus.
+    fn end(self) {
+        std::fs::rename(&self.aside, &self.socket).unwrap();
+    }
 }
 
 /// A running component and the desktop around it.
@@ -89,8 +125,65 @@ impl Desk {
     /// The component on `rig`'s bus once it has bound the mute hotkey and `item` has found the
     /// tray's item.
     fn start_on(rig: Rig, follow_hud: bool, item: impl FnOnce(&Rig) -> String) -> Self {
-        let (portal, mut reports) = replaceable_portal(&rig, RequestNameFlags::empty());
+        let portal = replaceable_portal(&rig, RequestNameFlags::empty());
         let config = ShellConfig { follow_hud, ..following(&rig.bus, DEFAULT_DEADLINE) };
+        Self::start_with(rig, portal, config, |_effects| {}, item)
+    }
+
+    /// The component of `config`, muted from its first snapshot, whose first tray call fails
+    /// before the item is on the bus: `held` holds its connection past the config's deadline, and
+    /// otherwise the test closes it. The item a later try brings shows the mute, and a watcher
+    /// has taken it, which holds it while it lives. The hotkey's first call fails too, and its next
+    /// binds it.
+    fn start_without_its_first_tray(
+        rig: Rig,
+        config: ShellConfig,
+        held: bool,
+    ) -> (Self, HeldWatcher) {
+        let portal = replaceable_portal(&rig, RequestNameFlags::empty());
+        let mut watcher = rig.held_watcher();
+        let named = owner_changes(rig.host(), Names::Namespace("org.kde"));
+        let mut named = rig.runtime.block_on(named).unwrap();
+        // The session bus is there, as the thread's first call finds it.
+        let connect = |buses: Buses| async move { Ok(drop(buses.session().await?)) };
+        config.bridge.as_ref().unwrap().call("session bus", DEFAULT_DEADLINE, connect).unwrap();
+        let detour = Detour::new(&rig.bus);
+        let mut kept = None;
+        let meanwhile = |effects: &mpsc::Sender<Envelope<Effect>>| {
+            let hotkeys = detour.next();
+            // The effects channel holds one, so the third is sent once the component has taken
+            // the second, after it handled the first.
+            for _ in 0..3 {
+                effects.blocking_send(hud(MicState::Muted)).unwrap();
+            }
+            drop(hotkeys);
+            let trays = detour.next();
+            detour.end();
+            kept = held.then_some(trays);
+        };
+        let mut desk = Self::start_with(rig, portal, config, meanwhile, |rig| {
+            let named = async { tokio::time::timeout(NO_ITEM, named.next()).await };
+            let item = rig.runtime.block_on(named).expect("no later try brought the item");
+            item.unwrap().name.to_string()
+        });
+        let call = watcher.call(&desk.rig);
+        let icon = TraySettings::default().muted_icon;
+        assert_eq!(shown(&desk.rig, &desk.item), (icon, MUTED.to_owned()), "the mute as it is now");
+        let (_revision, root) = desk.rig.layout(&desk.item, 0, -1);
+        watcher.answer_then_click(&desk.rig, &call, &desk.item, root.children[0].id);
+        assert_eq!(desk.asked(), muted(), "a choice sent after the watcher's answer");
+        (desk, watcher)
+    }
+
+    /// The component of `config` with the hotkey's `portal`, once `meanwhile` has met its start,
+    /// it has bound the mute hotkey and `item` has found the tray's item.
+    fn start_with(
+        rig: Rig,
+        (portal, mut reports): (zbus::Connection, mpsc::Receiver<Report>),
+        config: ShellConfig,
+        meanwhile: impl FnOnce(&mpsc::Sender<Envelope<Effect>>),
+        item: impl FnOnce(&Rig) -> String,
+    ) -> Self {
         let clock = Arc::new(ManualClock::default());
         let shell = component_with_clock(&config, Arc::<ManualClock>::clone(&clock));
         // The component holds the bridge's last handle.
@@ -107,6 +200,7 @@ impl Desk {
         });
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let run = eileen_stdx::thread::spawn_named("component-run", move || runtime.block_on(run));
+        meanwhile(&effects);
         let bind = bind_of(&mut reports, 1);
         let item = item(&rig);
         let icons = rig.signals(&item, ITEM_PATH, ITEM, "NewIcon");
@@ -447,4 +541,41 @@ fn a_watcher_that_takes_the_item_after_an_unmute_shows_no_mute() {
     assert_eq!(desk.presses(), muted(), "the tray shows the microphone on");
     let (outcome, offered, more) = desk.end();
     assert_eq!((outcome, offered, more), (Ok(()), 5, vec![]), "and nothing else");
+}
+
+/// As at a loaded sign-in, with `eileen run --muted`: no snapshot changes the mute, so nothing but
+/// the wait has the tray asked for again.
+#[test]
+fn a_tray_whose_first_call_failed_is_shown_after_the_first_wait_and_a_press_then_unmutes() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let config = ShellConfig {
+        hotkey_retry_after: vec![SOON],
+        tray_retry_after: vec![SOON, NEVER],
+        ..following(&rig.bus, DEFAULT_DEADLINE)
+    };
+    let (mut desk, _watcher) = Desk::start_without_its_first_tray(rig, config, false);
+    assert_eq!(desk.presses(), muted(), "the session's first press");
+    assert_eq!(desk.presses_anew(), toggle(), "over 600 ms after, and the tray shows the mute");
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 3, vec![]), "and nothing else");
+}
+
+/// The call's job may still be held in its connect when its caller gives up at the deadline.
+#[test]
+fn a_tray_whose_first_call_passed_its_deadline_is_shown_after_a_wait() {
+    let rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    // As many waits as a loaded machine needs to answer within the deadline.
+    let waits = vec![SOON; 1_000];
+    let config = ShellConfig {
+        hotkey_retry_after: waits.clone(),
+        tray_retry_after: waits,
+        ..following(&rig.bus, BOUND)
+    };
+    let (desk, _watcher) = Desk::start_without_its_first_tray(rig, config, true);
+    let (outcome, offered, more) = desk.end();
+    assert_eq!((outcome, offered, more), (Ok(()), 1, vec![]), "the choice's mute alone");
 }
