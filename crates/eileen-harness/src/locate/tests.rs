@@ -439,10 +439,10 @@ fn desktop_app_paths_are_recognised_in_windows_form_on_any_os() {
 }
 
 #[test]
-fn versions_compare_by_number_and_the_floor_is_2_1_284() {
+fn versions_compare_by_number_and_the_floor_is_2_1_295() {
     assert!(version("2.1.99") < version("2.1.100"), "by number, not by text");
-    assert!(version("2.1.283") < MIN_CLI, "under the floor");
-    assert_eq!(MIN_CLI, version("2.1.284"), "the D77 floor");
+    assert!(version("2.1.294") < MIN_CLI, "under the floor");
+    assert_eq!(MIN_CLI, version("2.1.295"), "the first that reads `onFailure`");
     assert_eq!(
         ClaudeVersion::parse_version_output("2.1.304 (Claude Code)\n"),
         Some(version("2.1.304")),
