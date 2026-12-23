@@ -42,7 +42,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-stdx` | lib | neutral | Clock and ID ports, named threads and sleep, the seeded RNG, assertions, fault points, checked casts |
 | `eileen-trace` | lib | neutral | Tracing setup, span names and their parent table, redaction and the scenario privacy rules, the flight recorder ring |
 | `eileen-rt` | lib | neutral | The named task wrappers, bounded channels |
-| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes |
+| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes; the shell component's rules, over any of their shells |
 | `eileen-supervisor` | lib | neutral, Windows module | Spawning children in kill-on-close Job Objects it makes itself; process QoS; the pipes, caller checks, Job Object registry and user-only token files (`ipc`) |
 | `eileen-buildguard` | lib | neutral, Windows module | Build slots admitted by free memory, shared by `cargo xtask` and build-heavy coding jobs |
 | `eileen-core` | lib | neutral | The sans-IO state machine that makes every decision |
@@ -59,7 +59,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-guard` | bin | neutral, Windows module | Minidump server and core watchdog |
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
-| `eileen-mesh` | lib | neutral | The Mesh daemon's local socket protocol (its frames are built); the supervised daemon, its events as contract types and the Mesh tools to come |
+| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers and the client of an OpenHarness daemon (both built without IO); the node, its messages and the Mesh tools to come |
 | `eileen-audio` | lib | neutral logic, Windows and Linux devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
