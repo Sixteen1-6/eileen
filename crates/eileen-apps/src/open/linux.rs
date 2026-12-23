@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_after_an_apps_name_hides_nothing() {
+    fn a_version_or_a_prefix_on_an_apps_name_hides_nothing() {
         for app in [
             "perl5.38.2",
             "/usr/bin/ruby3.2",
@@ -332,6 +332,7 @@ mod tests {
             "wish86.exe",
             "php8.3.exe",
             "busybox64.exe",
+            r"C:\Program Files\Git\git-bash.exe",
         ] {
             let opened = open(DOC, Some(app), &[fact(PathClass::Elsewhere, DOC)]);
             assert_eq!(opened, hud_only(OpenPathReason::Interpreter), "{app}");
