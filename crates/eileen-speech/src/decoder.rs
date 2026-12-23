@@ -6,8 +6,6 @@
 //! words so far come at once, and a speaker who goes on is heard from the state that no padding
 //! has touched.
 
-#![expect(dead_code, reason = "the recognizer's thread uses it once it lands")]
-
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
 use tokio::sync::oneshot;
 
@@ -19,6 +17,7 @@ use crate::listen::Heard;
 pub(crate) struct DecodeError(pub(crate) String);
 
 /// Whether a flush came to the end of its audio.
+#[cfg_attr(not(test), expect(dead_code, reason = "the first real decoder answers so"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flushed {
     /// [`Decoder::heard`] has every word.
@@ -57,9 +56,9 @@ pub(crate) trait Decoder: Send + 'static {
 pub(crate) struct Item {
     /// The audio source, which has one state on the thread.
     pub(crate) source: u16,
-    /// The number of the source's turn this belongs to. A number the thread has not met opens a
-    /// fresh state, whatever became of the turn before: with a queue that can be full, its
-    /// `Finish` or `Reset` may never have come, and two turns must not run together.
+    /// The number of the source's turn this belongs to. A window of a larger number than the open
+    /// turn's opens a fresh state, so that two turns never run together; anything of a smaller one
+    /// is of a stream the source has replaced, and touches nothing.
     pub(crate) turn: u64,
     pub(crate) work: Work,
 }

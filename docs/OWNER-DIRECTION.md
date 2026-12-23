@@ -199,6 +199,8 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 ## 2026-12-23
 
 - **The first jobs write into `.eileen`.** Asked which folder Eileen's first jobs should write to, since slice S1's job said "in the scratch repo" while a job works in its run's own hidden folder, the owner said: "yeah in .eileen or something". So a general job, S1's among them, writes into a folder of its own inside one jobs folder, `~/.eileen/jobs` by default, which one setting changes (BUILD.md section 2.15).
+- **An AI does not have to ask permission.** Asked whether an AI that does not always ask permission may work on a copy of the files until the owner accepts the result, the owner said, spelling tidied: "yes, AI don't have to have permission, that's fine." Read back as "they can work freely on a copy of your files, and nothing touches your real files until you accept it. Tell me if you meant something looser", it drew no objection (decision D104).
+- **Eileen's own format for notes.** Asked "should Eileen keep your notes in her own format?", so that any AI can use them, the owner said "yes thats fine" (decision D103).
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 

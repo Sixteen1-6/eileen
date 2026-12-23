@@ -82,7 +82,7 @@ impl ClaudeWorker {
 
 impl WorkerDriver for ClaudeWorker {
     fn route(&self) -> Route {
-        Route::Claude
+        Route::CLAUDE
     }
 
     fn languages(&self) -> LanguageSupport {
@@ -257,17 +257,17 @@ macro_rules! stub_worker {
 stub_worker!(
     /// The Codex app-server worker, a designed slot.
     CodexWorker,
-    Route::Codex,
+    Route::CODEX,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Codex }
+    DriverError::RouteUnavailable { route: Route::CODEX }
 );
 
 stub_worker!(
     /// The ACP worker, for Grok and other ACP agents, a designed slot.
     AcpWorker,
-    Route::Grok,
+    Route::GROK,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Grok }
+    DriverError::RouteUnavailable { route: Route::GROK }
 );
 
 /// Every worker driver, dispatched by variant.
@@ -332,18 +332,16 @@ impl WorkerDriver for AnyWorker {
 }
 
 /// The worker driver for `route`; `RouteUnavailable` unless v0.1 builds it, which is Claude
-/// alone. Claude's runs `cfg.claude_exe` and redacts with `redactor`, the process's own.
+/// alone, so a name no build knows is refused the same way. Claude's runs `cfg.claude_exe` and redacts with `redactor`, the process's own.
 pub fn worker_for(
     route: Route,
     cfg: &HarnessConfig,
     redactor: &Arc<Redactor>,
 ) -> Result<AnyWorker, DriverError> {
     match route {
-        Route::Claude => {
+        Route::CLAUDE => {
             Ok(AnyWorker::Claude(Box::new(ClaudeWorker::new(cfg.clone(), Arc::clone(redactor)))))
         }
-        Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
-            Err(DriverError::RouteUnavailable { route })
-        }
+        _ => Err(DriverError::RouteUnavailable { route }),
     }
 }

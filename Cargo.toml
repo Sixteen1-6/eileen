@@ -123,6 +123,12 @@ agent-client-protocol = { version = "=3.4.0", default-features = false }   # dec
 # (RFC 6455's Sec-WebSocket-Accept) in eileen-mesh's own sans-IO client, which needs no HTTP
 # stack. It is past the cooling-off period, and so are the digest 0.10 crates it takes.
 sha1 = { version = "0.10.7", default-features = false }
+# snow 0.10.3 (2026-12-01, Apache-2.0 OR MIT) is the Noise protocol under Mesh's link (decision D96).
+# RUSTSEC-2026-0626 (a failed handshake message left the cipher's key and nonce behind, which could
+# disclose a static key in XXpsk3, Mesh's pairing pattern) affects 0.10.0 and 0.10.1; 0.10.3 also
+# refuses keys of the wrong length. Only the one suite Mesh speaks is built, without use-getrandom:
+# eileen-mesh hands snow its ephemeral keys, so the link replays in the simulator (rule 9).
+snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-chacha20poly1305", "use-blake2"] }
 
 # Processes
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"] }
