@@ -4378,11 +4378,12 @@ word (Progress), and brought that crate doc and `Cargo.toml` in line.
     path and checks by its commit. What was measured on this machine is under Measured, and not
     yet verified. No sherpa-onnx is built for Linux and no `native.yml` is written (D98). What is
     left is WP4's, on every OS: `wp4/s1-speech-native` gives Windows and macOS `load-dynamic` and
-    makes the two target tables of `eileen-speech` one; the recognizer's model, Kokoro's voice and
-    the speech process that loads the engines, without which it runs #603's stand-in alone. So
-    S1-L's acceptance (acceptance 3) still waits for real recognition and Kokoro's voice: section
-    6.4's S1 live answers the fast path through `SpeechCmd::Speak`, its latency including
-    Kokoro's first clause, on the real microphone and speakers. Then WP10 measures the engines'
+    makes the two target tables of `eileen-speech` one; the recognizer's model, the voice (Phonon
+    through `ptts` since D101, in place of Kokoro) and the speech process that loads the engines,
+    without which it runs #603's stand-in alone. So S1-L's acceptance (acceptance 3) still waits
+    for real recognition and the voice: section 6.4's S1 live answers the fast path through
+    `SpeechCmd::Speak`, its latency including the voice's first clause, on the real microphone and
+    speakers. Then WP10 measures the engines'
     bars on Ubuntu 26.04. Check 15 reads the new table once WP0 builds it. Linux aarch64 is not
     pinned: the same release's `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
     `f020b3d31106cc7db03889b4a5c21e7c38ce4a09ad26119c11d1ad6d3fa0ec04` by the release API, not
