@@ -4,7 +4,11 @@
 //! - Check 10: the `unsafe` keyword only in a module named `ffi` (`ffi.rs`, or a file under
 //!   `ffi/`), and the workspace lints that hold the rest (`unsafe_code`,
 //!   `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` denied); clippy enforces
-//!   the safety comments and one operation per block.
+//!   the safety comments and one operation per block. A `#[link]` (plain or under `cfg_attr`)
+//!   only in a `-mac` crate's `ffi` module, and only for one of `MAC_LINKS`: Apple's
+//!   `CoreAudio`, `AudioToolbox` or `AVFoundation` framework, or the Objective-C runtime (BUILD.md
+//!   sections 3.1 and 4.1). Any other native library needs a crate and a row in section 4.1's
+//!   table (check 15, not built yet).
 //! - Check 14: no source names a vendor credential path or the persistent MCP registration
 //!   command; `Command::new` and `#[expect(clippy::disallowed_methods)]` only at the sites
 //!   `xtask/tidy/disallowed-methods.toml` lists (section 4b.2's exemptions).
@@ -41,6 +45,7 @@ pub(crate) fn check(
         if extension == "rs" {
             let code = lex(&text).code;
             check_unsafe(path, &code, findings);
+            check_links(path, &text, &code, findings);
             check_spawns(path, &code, tidy, findings);
             check_tests(path, &code, findings);
             let lines = text.lines().count();
@@ -103,6 +108,68 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
             "move it into the crate's private `ffi` module, declared with \
              `#[expect(unsafe_code, reason = \"...\")] mod ffi;`, behind a safe function",
         ));
+    }
+}
+
+/// The native libraries a `-mac` crate's `ffi` module may link, each as its `#[link]` reads.
+const MAC_LINKS: [&str; 4] = [
+    r#"name = "CoreAudio", kind = "framework""#,
+    r#"name = "AudioToolbox", kind = "framework""#,
+    r#"name = "AVFoundation", kind = "framework""#,
+    r#"name = "objc""#,
+];
+
+/// Whether `path` is an `ffi` module in the sources of a crate named `-mac`.
+fn is_mac_ffi(path: &str) -> bool {
+    let crate_module = path.strip_prefix("crates/").and_then(|rest| rest.split_once("/src/"));
+    crate_module.is_some_and(|(name, module)| name.ends_with("-mac") && is_ffi(module))
+}
+
+fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) {
+    for at in find_word(code, "link") {
+        let after = code.get(at + 4..).unwrap_or_default();
+        let open = at + 4 + after.len() - after.trim_start().len();
+        let head = code.get(..at).unwrap_or_default();
+        let in_attribute = head.rfind("#[").and_then(|start| code.get(start + 2..at));
+        let in_attribute = in_attribute.is_some_and(|head| {
+            !head.contains(']') && (head.trim().is_empty() || head.starts_with("cfg_attr"))
+        });
+        if code.get(open..open + 1) != Some("(") || !in_attribute {
+            continue;
+        }
+        let line = Some(line_of(code, at));
+        if !is_mac_ffi(path) {
+            findings.push(Finding::new(
+                Check::Unsafe,
+                path,
+                line,
+                "a `#[link]` outside a `-mac` crate's `ffi` module",
+                "call the library through a crate with a row in BUILD.md section 4.1's native \
+                 table; only a `-mac` crate's private `ffi` module links Apple's frameworks",
+            ));
+            continue;
+        }
+        // The lexer blanks each character of a literal to one space, so the code and the text
+        // agree by characters, not by bytes.
+        let close = matching_paren(code, open);
+        let skip = code.get(..open + 1).map_or(0, |before| before.chars().count());
+        let take = code.get(open + 1..close).map_or(0, |inner| inner.chars().count());
+        let inner: String = text.chars().skip(skip).take(take).collect();
+        let args = inner.trim_end_matches(']').trim_end_matches(')');
+        let args: Vec<&str> =
+            args.split(',').map(str::trim).filter(|arg| !arg.is_empty()).collect();
+        let args = args.join(", ");
+        if !MAC_LINKS.contains(&args.as_str()) {
+            findings.push(Finding::new(
+                Check::Unsafe,
+                path,
+                line,
+                format!("links `{args}`, not one of the libraries a `-mac` crate may link"),
+                "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
+                 or `name = \"objc\"`; any other native library needs a crate and a row in \
+                 BUILD.md section 4.1's native table",
+            ));
+        }
     }
 }
 

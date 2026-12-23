@@ -367,7 +367,7 @@ The audio series after the amendment:
    Since 2026-12-21 WP13 runs the same layer on macOS over Core Audio (`device/coreaudio.rs`,
    [WP13](WP13-macos.md)), which has no loopback yet. For it `StreamHealth` gained `refused` and
    `blank`, which serve every OS, and capture a 24 kHz conversion, `up` 2 and `down` 3, offered
-   on macOS alone until the plan lists the rate.
+   on macOS alone, as BUILD.md section 2.8 lists it since #873.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles

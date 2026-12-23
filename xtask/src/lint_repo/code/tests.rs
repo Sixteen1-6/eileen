@@ -29,6 +29,60 @@ fn unsafe_code_outside_an_ffi_module_fails() {
 }
 
 #[test]
+fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
+    let audio = "#[link(name = \"CoreAudio\", kind = \"framework\")]\nunsafe extern \"C\" {}\n";
+    let mut tree = MemTree::clean();
+    tree.set("crates/demo-mac/src/ffi/hal.rs", audio);
+    tree.set(
+        "crates/demo-mac/src/ffi.rs",
+        "// \u{e9}t\u{e9}: a wide letter before the line\n#[link(name = \"objc\")]\nunsafe extern \"C\" {}\n",
+    );
+    tree.set(
+        "crates/demo/src/doc.rs",
+        "/// `#[link(name = \"z\")]` in a doc\nconst S: &str = \"#[link(name = \\\"z\\\")]\";\n\
+         unsafe extern \"C\" {\n    #[link_name = \"y\"]\n    fn x();\n}\n",
+    );
+    tree.set("crates/demo-mac/src/io.rs", audio);
+    tree.set("crates/demo-win/src/ffi.rs", audio);
+    tree.set(
+        "crates/demo-mac/src/ffi/gl.rs",
+        "#[link(name = \"OpenGL\", kind = \"framework\")]\nunsafe extern \"C\" {}\n\
+         #[link(name = \"objc\", kind = \"framework\")]\nunsafe extern \"C\" {}\n\
+         #[cfg_attr(target_os = \"macos\", link(name = \"z\"))]\nunsafe extern \"C\" {}\n",
+    );
+    let found: Vec<String> =
+        found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
+    assert_eq!(
+        found,
+        [
+            "crates/demo-mac/src/ffi/gl.rs:1 links `name = \"OpenGL\", kind = \"framework\"`, \
+             not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/gl.rs:3 links `name = \"objc\", kind = \"framework\"`, \
+             not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/gl.rs:5 links `name = \"z\"`, \
+             not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/io.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/demo-win/src/ffi.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
+        ],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_mac_audio_crates_own_links_pass() {
+    let mut tree = MemTree::clean();
+    let mut links = 0;
+    for module in ["hal", "objc", "unit"] {
+        let path = format!("crates/eileen-audio-mac/src/ffi/{module}.rs");
+        let text = std::fs::read_to_string(crate::repo_root().join(&path)).unwrap();
+        links += text.matches("#[link(").count();
+        tree.set(&path, &text);
+    }
+    assert_eq!(links, 4, "CoreAudio, AudioToolbox, AVFoundation and objc");
+    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
+}
+
+#[test]
 fn the_workspace_must_deny_unsafe_code_and_undocumented_blocks() {
     let mut tree = MemTree::clean();
     tree.set(

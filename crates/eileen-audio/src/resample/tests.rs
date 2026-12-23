@@ -305,7 +305,7 @@ fn a_short_output_is_refused_before_any_input_is_taken() {
 }
 
 #[test]
-fn capture_from_24k_is_offered_on_macos_only_until_the_plan_lists_it() {
+fn capture_from_24k_is_offered_on_macos_only_as_section_2_8_lists_it() {
     let offered = Conversion::between(24_000, 16_000);
     let macos = cfg!(target_os = "macos");
     assert_eq!(offered, macos.then_some(Conversion::From24kTo16k));

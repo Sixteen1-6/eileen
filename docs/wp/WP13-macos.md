@@ -144,13 +144,19 @@ state. `eileen-audio`'s device layer (WP4 part 10) runs on it unchanged but for 
 needs and every OS can test: a refused microphone stays closed and is named in the log and
 in the stream's health, one that gives exact zeros for 5 s is told from a quiet room, and a
 microphone at 24 kHz, a Bluetooth headset's rate, has a conversion of its own, offered on
-macOS alone until BUILD.md sections 2.8 and 6.6 list the rate.
+macOS alone, as BUILD.md sections 2.8 and 6.6 list the rate since #873.
 
 After review (2026-12-23): a panic in a callback is caught at the edge of the frameworks' C,
 where it would have ended the whole core, and that stream gives no more buffers, so the device
 thread opens another after about a second of silence (1 to 1.5 s). A captured buffer is stamped
 less the device's own latency, safety offset and stream latency as well, read at the open: some
 127 ms on an iPhone used as the microphone, which the first stamps left out.
+
+`cargo xtask lint-repo` holds the frameworks where #873 put them: under check 10, a `#[link]`
+(plain or under `cfg_attr`) passes only in a `-mac` crate's `ffi` module and only for CoreAudio,
+AudioToolbox or AVFoundation as frameworks, or `objc`; anything else is reported
+(`lint_repo::code::tests::a_native_link_outside_a_mac_crates_ffi_module_or_list_fails`), and
+`eileen-audio-mac`'s four links pass (`the_mac_audio_crates_own_links_pass`).
 
 What was read, with commits, is in the module doc of
 [`device/coreaudio.rs`](../../crates/eileen-audio/src/device/coreaudio.rs): cpal 0.18.2's
@@ -169,7 +175,7 @@ the start, a stop in 2 to 12 ms and no callback after it.
 Left for A2: the wiring into `eileen run`, with the moment that asks for the microphone; the
 process tap as the echo reference; `AudioEndpoints`; the global mute, the menu-bar item and
 the mute key; a microphone at 8 kHz (an older hands-free headset), 32, 88.2 or 96 kHz, all
-refused and logged today; the amendment that lists 24 kHz capture. Not verified: everything
+refused and logged today. Not verified: everything
 that needs an open microphone, a headset, or a default device that changes. The owner tests in
 `device::coreaudio::owner_pc` say how to run what a person has to watch.
 

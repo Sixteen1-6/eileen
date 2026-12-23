@@ -17,7 +17,7 @@
 //! `down` 80, which Eileen keeps so that the render path need not rely on Windows' own converter,
 //! whose quality this crate cannot measure on CI. On macOS too a capture stream runs only at the
 //! device's own rate, which is 24 kHz for many a Bluetooth headset's microphone: `up` 2, `down` 3,
-//! offered on macOS alone until the plan lists that rate, so Windows and Linux still refuse it.
+//! offered on macOS alone, as BUILD.md section 2.8 lists it, so Windows and Linux still refuse it.
 //!
 //! Each conversion meets the bar of section 6.6, measured in `tests` through `realfft`: a capture
 //! conversion is flat within 0.1 dB up to 7 kHz and at least 60 dB down from 9 kHz up, so nothing
@@ -102,7 +102,7 @@ impl Conversion {
         match (input_hz, output_hz) {
             (48_000, 16_000) => Some(Self::From48kTo16k),
             (44_100, 16_000) => Some(Self::From44k1To16k),
-            // Only on macOS until the plan lists the rate (BUILD.md sections 2.8 and 6.6).
+            // Only on macOS, as BUILD.md sections 2.8 and 6.6 list the rate.
             (24_000, 16_000) if cfg!(target_os = "macos") => Some(Self::From24kTo16k),
             (24_000, 48_000) => Some(Self::From24kTo48k),
             (24_000, 44_100) => Some(Self::From24kTo44k1),
