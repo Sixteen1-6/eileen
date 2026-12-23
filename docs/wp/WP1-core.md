@@ -564,6 +564,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::deep_answer::a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own`
   and
   `eileen-sim::it::jobs::deep_answer::a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet`.
+- `wp1/call-by-frame`: `call_frames::CallFrames`, which capture frames another app held the
+  microphone in, so a turn counts as call speech when any frame it was heard in meets a call,
+  whatever order its events arrive in: from 10 frames before its start (the recognizer's
+  pre-roll) to its end's frame. A span runs from 16 frames before a take's stamp (the operating
+  system reports a grab late) to its release's stamp; a release with no take counts back to the
+  last span or the first frame; at most 32 spans, the oldest two merging over their gap. No frame
+  reaches the core yet, so `Core::step` keeps judging by arrival. Pending as its own amendment
+  pull request: `SpeechStarted.frame` (the frame its turn's ID was minted at),
+  `EndOfTurn.frame` (the turn's last frame), `AudioCmd::MicElsewhere(bool)` and
+  `VoiceEvent::MicElsewhereAt { held, frame }`, which the audio component stamps with the next
+  frame it captures and forwards in order with the speech process's events. Once it lands the
+  core changes so: `Hearing` keeps the start's frame and the turn is judged at its end by
+  `CallFrames::during_call(start, end)`; `mark_call_overlap` stays for a turn open when a call
+  begins; a turn whose start was lost during a call stays call speech; and today's arrival rule
+  (any start or end that arrives while the microphone flag is set) stays beside the frame rule,
+  either saying "call" wins, because a turn whose end arrives before the take's stamp is judged
+  without that call. For the same reason the outbox's late mark stays until the grab notice's
+  latency is measured on each OS (`TAKE_GUARD` assumes under 16 frames); only then can
+  `replay_may_include_call` and the late mark go. Tests: `call_frames::tests::*`, among them
+  `every_arrival_order_keeps_call_speech_private_and_other_speech_live` (4,000 seeds, 8 arrival
+  orders each, under the order the audio link guarantees: an edge before every event caused at or
+  after its frame), `a_turn_that_ends_in_the_guard_before_the_take_is_judged_by_which_came_first`
+  and `a_take_stamped_later_than_the_guard_misses_speech_after_the_grab`, which pin the limits
+  above. Prior art: Pipecat's user mute strategies judge by arrival
+  (`src/pipecat/turns/user_mute/`, `bf3cf086`); LiveKit Agents rebuilds a start as wall time
+  from VAD and recognizer durations (`livekit-agents/livekit/agents/voice/audio_recognition.py`,
+  `9592e041`); Home Assistant's assist pipeline numbers chunks by stream position
+  (`assist_pipeline/audio_input.py`, `825424ff`). Eileen takes the stream position, already exact
+  in D81's frame numbers, and judges the call's edges in the same numbers rather than in time.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

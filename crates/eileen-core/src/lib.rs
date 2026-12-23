@@ -173,6 +173,7 @@ mod addressee;
 mod announce;
 mod app_task;
 mod brain;
+pub mod call_frames;
 mod clauses;
 mod clock;
 mod control;
