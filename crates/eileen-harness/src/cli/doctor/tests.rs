@@ -8,10 +8,12 @@ use eileen_contracts::jobs::JobKind;
 use eileen_supervisor::{ChildClass, ChildSpec};
 
 use super::{
-    AUTH_STATUS_DEADLINE, AuthCheck, BLOCKING_THREADS, DoctorInputs, MsvcCheck, PathSource, Probe,
-    ProbeError, ProbeOutput, ProbeRunner, RunningCheck, SupervisedRunner, VERSION_DEADLINE,
-    VSWHERE_DEADLINE, VersionCheck, doctor,
+    AUTH_STATUS_DEADLINE, AuthCheck, BLOCKING_THREADS, DoctorInputs, LocateReport, MsvcCheck,
+    PathSource, Probe, ProbeError, ProbeOutput, ProbeRunner, RunningCheck, SupervisedRunner,
+    VERSION_DEADLINE, VSWHERE_DEADLINE, VersionCheck, doctor,
 };
+#[cfg(unix)]
+use crate::locate::tests::npm_global;
 use crate::locate::tests::{Scratch, TRUNCATED_SHIM, npm_layout};
 use crate::locate::{ClaudeVersion, LocateError};
 use crate::session::{HostEnv, worker_env};
@@ -278,10 +280,57 @@ fn a_missing_cli_is_a_typed_error_and_nothing_runs() {
 
     assert_eq!(
         found,
-        Err(LocateError::NotFound { searched: vec![scratch.path().to_path_buf()] }),
+        Err(LocateError::NotFound { searched: vec![scratch.path().to_path_buf()], windows: true }),
         "no claude anywhere"
     );
     assert!(runner.asked.is_empty(), "nothing was started");
+}
+
+#[test]
+fn a_missing_cli_names_npm_on_windows_and_the_native_installer_elsewhere() {
+    for (windows, route) in [
+        (true, "Install Claude Code with npm or its native installer, sign in by running"),
+        (
+            false,
+            "Install Claude Code with its native installer, whose ~/.local/bin Eileen searches",
+        ),
+    ] {
+        for error in [
+            LocateError::NotFound { searched: Vec::new(), windows },
+            LocateError::NoUsableCli { refused: Vec::new(), windows },
+        ] {
+            let text = LocateReport(&error).to_string();
+            assert!(text.contains(route), "windows {windows}: {text}");
+        }
+    }
+}
+
+/// The doctor reads the variables a run reads, so it names the CLI a run starts.
+#[cfg(unix)]
+#[test]
+fn the_doctor_finds_what_npm_linked_off_path() {
+    let scratch = Scratch::new();
+    let (by_prefix, by_nvm) = (scratch.path().join("npm"), scratch.path().join("nvm"));
+    let version = by_nvm.join("versions").join("node").join("v26.15.0");
+    for prefix in [&by_prefix, &version] {
+        npm_global(&scratch, prefix);
+    }
+    for (name, folder, prefix) in [
+        ("NPM_CONFIG_PREFIX", &by_prefix, &by_prefix),
+        ("npm_config_prefix", &by_prefix, &by_prefix),
+        ("NVM_DIR", &by_nvm, &version),
+    ] {
+        let vars = vec![
+            ("HOME".into(), scratch.path().to_str().unwrap().into()),
+            (name.into(), folder.to_str().unwrap().into()),
+        ];
+        let host = HostEnv { vars, ..HostEnv::default() };
+        let inputs = DoctorInputs { host, windows: false, vswhere: None, running: None };
+
+        let report = doctor(&inputs, &mut FakeRunner::new([Ok(exit(1))])).unwrap();
+
+        assert!(report.install.exe.starts_with(prefix), "{name}: {:?}", report.install);
+    }
 }
 
 #[test]
