@@ -10,11 +10,12 @@
 //! 3. The folder npm linked `claude` into, when that is how the CLI was found: with nvm it holds
 //!    `node` and `npm` too.
 //!
-//! The harness puts them last on the worker's `PATH`, where nothing planted in one runs in place
-//! of a system tool (`with_toolchains` in `session/env.rs` says why). A folder counts only when
-//! it is absolute, exists and is this user's or root's alone to write.
+//! The harness puts those the worker's `PATH` lacks last on it, where nothing planted in one runs
+//! in place of a system tool (`with_toolchains` in `session/env.rs` says why); one already there
+//! keeps its place. A folder counts only when it is absolute, has no `..` in it, exists and is
+//! this user's or root's alone to write.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::{ClaudeInstall, InstallKind, resolve, unix};
 use crate::session::HostEnv;
@@ -55,9 +56,14 @@ pub fn toolchain_dirs(host: &HostEnv, install: Option<&ClaudeInstall>) -> Vec<St
 }
 
 /// `dir` as `PATH` would hold it, when it fits there. A `:` in its name would make two folders of
-/// it, the second a relative one, which is looked up in whatever folder a command runs in.
+/// it, the second a relative one, which is looked up in whatever folder a command runs in. After
+/// a link, a `..` leads elsewhere for the OS than by name, as the checks below read it, so a
+/// folder with one is left out.
 fn usable(dir: &Path, home: Option<&Path>) -> Option<String> {
     let text = dir.to_str().filter(|text| dir.is_absolute() && !text.contains(':'))?;
+    if dir.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
     let folder = resolve(dir).ok().filter(|folder| folder.is_dir())?;
     (!unix::others_can_add(dir, &folder, home)).then(|| text.to_owned())
 }

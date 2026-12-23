@@ -109,10 +109,10 @@
 //!   turns auto-compaction off, loads its `eileen` tools up front (`alwaysLoad`), and gets no
 //!   built-in tool and no third-party MCP server; the brain and the librarian get only the
 //!   constructed allowlist, a worker the user's environment minus the denylist, and a coding one
-//!   the toolchain folders its `PATH` lacks, last off Windows, so that none can shadow a system
-//!   tool (sections 2.3, 2.5 and 2.12; `session::tests`). Every path a session is given is
-//!   absolute and none lies under a `.claude` folder. A third-party MCP server reaches only the
-//!   job kinds its config entry names.
+//!   the toolchain folders its `PATH` lacks, last off Windows, where no folder added can shadow a
+//!   system tool; one already on `PATH` keeps its place (sections 2.3, 2.5 and 2.12;
+//!   `session::tests`). Every path a session is given is absolute and none lies under a `.claude`
+//!   folder. A third-party MCP server reaches only the job kinds its config entry names.
 //! - The CLI found is npm's package binary or the native installer's, never the Claude desktop
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
 //!   a `PATH` folder under one is refused before anything in it is looked at. On Unix a folder

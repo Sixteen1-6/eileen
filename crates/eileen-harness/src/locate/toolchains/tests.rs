@@ -152,6 +152,13 @@ fn a_folder_another_user_could_put_a_program_in_is_left_out() {
     }
     mode(&machine.at("store"), 0o1757);
     assert_eq!(found(), both, "a sticky folder above it, as /tmp is");
+
+    // By name this is `home/shared/bin`, the user's alone; the OS follows the link first.
+    machine.folder("home/shared/bin");
+    mode(&machine.folder("srv/shared/bin"), 0o777);
+    symlink(machine.folder("srv/a"), machine.at("home/link")).unwrap();
+    let past_a_link = machine.host(&[("CARGO_HOME", &machine.text("home/link/../shared"))]);
+    assert_eq!(toolchain_dirs(&past_a_link, None), both[1..], "a `..` after a link");
 }
 
 #[test]
