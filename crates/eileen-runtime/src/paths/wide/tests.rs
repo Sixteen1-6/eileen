@@ -8,7 +8,7 @@ use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PlatformError};
 
 use super::{AT_START, RunWide};
-use crate::paths::{Located, PathScope, classify};
+use crate::paths::{Located, PathForm, PathScope, classify};
 
 const PROFILE: &str = r"C:\Users\u";
 const ROAMING: &str = r"C:\Users\u\AppData\Roaming";
@@ -32,11 +32,12 @@ fn pc(more: &[(&str, &str)]) -> RunWide {
 fn class_in(wide: &RunWide, path: &str) -> PathClass {
     let scope = wide.clone().into_scope(PathScope {
         job_folders: vec![r"D:\work\job".to_owned()],
-        data_dir: format!(r"{LOCAL}\eileen"),
+        data_dirs: vec![format!(r"{LOCAL}\eileen")],
         ..PathScope::default()
     });
-    assert_eq!(scope.problem(), None, "every entry is a full path");
-    classify(Located { written: path, final_path: path, under_git_dir: false }, &scope).class
+    assert_eq!(scope.problem(PathForm::Windows), None, "every entry is a full path");
+    let located = Located { written: path, final_path: path, under_git_dir: false };
+    classify(located, &scope, PathForm::Windows).class
 }
 
 #[test]

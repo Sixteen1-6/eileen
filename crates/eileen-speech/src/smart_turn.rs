@@ -36,7 +36,7 @@ use crate::mel::{LogMel, MelError};
 use crate::stages::MAX_SOURCES;
 use crate::turn::{Ballot, TurnDetector, Vote};
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 mod session;
 
 /// The score, in whole percent, from which the speaker has finished.

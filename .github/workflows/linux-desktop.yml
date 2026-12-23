@@ -27,11 +27,11 @@ on:
       # XDG_RUNTIME_DIR (logind's /run/user/<uid>), which the runtime_dir, run and conversation
       # tests check, but not the pipes of other OSes; `eileen run`'s start and stop, which the
       # run and conversation tests drive, but not the other subcommands; and eileen-cli's
-      # wiring, which composes the real `eileen` that the conversation test starts, and where
-      # WP10 adds Linux's shell, path probe and zone reader. That test also starts eileen-speech
-      # and eileen-stub-harness. They are not here: what it runs of them is the same on every OS
-      # but for eileen-speech's socket, which is eileen-supervisor's ipc, and ci.yml's
-      # logic-linux runs the same conversation.
+      # wiring, which composes the real `eileen` that the conversation test starts, with Linux's
+      # shell, path probe and zone reader. That test also starts eileen-speech and
+      # eileen-stub-harness. They are not here: what it runs of them is the same on every OS but
+      # for eileen-speech's socket, which is eileen-supervisor's ipc, and ci.yml's logic-linux
+      # runs the same conversation.
       - crates/eileen-cli/src/wiring.rs
       - crates/eileen-cli/src/wiring/**
       - crates/eileen-runtime/src/cli.rs
@@ -68,8 +68,9 @@ jobs:
       # What .github/linux-desktop/session.sh starts. The package cache's key hashes this list.
       APT_PACKAGES: >-
         at-spi2-core gnome-keyring libglib2.0-bin libpam-systemd libsecret-tools mpv mpv-mpris
-        notification-daemon pipewire pipewire-bin polkitd power-profiles-daemon upower weston
-        wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xvfb
+        notification-daemon pipewire pipewire-bin pipewire-pulse polkitd power-profiles-daemon
+        pulseaudio-utils tumbler upower weston wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
+        xvfb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

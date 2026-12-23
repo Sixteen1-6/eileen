@@ -9,6 +9,7 @@
 //! `LinuxShell` on a bridge to that bus, against the same fakes and a fake of GNOME's idle
 //! monitor for `watch_input`'s physical activity (`shell_activity`), with the mutes it hands
 //! the core (`shell_inputs`), and the shell component there, driven as the runtime drives it,
+//! both when their portal crashes, restarts or starts late (`portal_returns`),
 //! and with the real core behind `eileen-runtime`'s driver (`core_mute`, on the stand-in ports
 //! of `tests/common/`), and inside `eileen run` itself, as the Linux arm of `eileen-cli`'s wiring
 //! composes it, in this binary run again and stopped at SIGINT (`run_stop`, which also holds
@@ -22,7 +23,8 @@
 //! and, over a fixture tree, from uevents the test sends on sockets it gives the probe
 //! (`displays`); the local time zone under a root of each test's own, with this machine's zones as
 //! its own `zdump` has them and its local time as its `date` gives it (`zone`); the path probe and
-//! its handlers over real trees and fixture XDG folders in folders a guard removes; and
+//! its handlers over real trees and fixture XDG folders in folders a guard removes, and the
+//! runtime's path classes over the same trees through that probe (`path_classes`); and
 //! `eileen run`'s hooks endpoint with the real caller check, for a client this binary starts again
 //! in a session's job or in none (`run_admission`), and with the dispatcher's two pipes, all three
 //! called from each place a caller can stand, as MACOS.md section 6's table lists them
@@ -63,7 +65,11 @@ mod memory;
 #[cfg(test)]
 mod notifications;
 #[cfg(test)]
+mod path_classes;
+#[cfg(test)]
 mod paths;
+#[cfg(test)]
+mod portal_returns;
 #[cfg(test)]
 mod run_admission;
 #[cfg(test)]

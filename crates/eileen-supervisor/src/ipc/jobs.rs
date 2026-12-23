@@ -1,6 +1,7 @@
 //! The registry of the Job Objects [`crate::spawn`] made, and the facts a caller check reads
-//! from it (BUILD.md section 3.1, decision D86). On Linux a child's job is the session it leads
-//! (LINUX.md section 5): its entry holds the session's id and a pidfd of the child.
+//! from it (BUILD.md section 3.1, decision D86). On Linux a child's job is the child and every
+//! process that descends from it by living parents (LINUX.md section 5): its entry holds the
+//! child's process id and a pidfd of it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,8 +25,9 @@ pub struct PeerFacts {
     /// also `None` when the process has no executable to name, or its file was removed or
     /// replaced since it started.
     pub image: Option<String>,
-    /// The keys of the registry's jobs it is in, in key order, each once. On Linux a job is
-    /// its child's session, which a member can leave with `setsid`, though none can join one.
+    /// The keys of the registry's jobs it is in, in key order, each once. On Linux a job is its
+    /// child and what descends from it, which a member cannot leave alone, so there is one key at
+    /// most; a process whose job cannot be shown has no facts, only an error.
     pub jobs: Vec<JobKey>,
     /// Whether it is in any job the registry holds, keyed or not.
     pub in_any_job: bool,
@@ -41,33 +43,32 @@ struct Entry {
     leader: Arc<Leader>,
 }
 
-/// A Linux child's job: the session it leads, whose id is the child's own process id, and a
-/// pidfd of the child, which says whether the child is still unreaped.
+/// The leader of a Linux child's job, the child itself: its process id, and a pidfd of it, which
+/// says whether it is still unreaped.
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) struct Leader {
-    session: u32,
+    pid: u32,
     pidfd: std::os::fd::OwnedFd,
 }
 
 #[cfg(target_os = "linux")]
 impl Leader {
-    /// The leader `session`, which is the process `pidfd` refers to.
-    pub(crate) const fn new(session: u32, pidfd: std::os::fd::OwnedFd) -> Self {
-        Self { session, pidfd }
+    /// The leader `pid`, which is the process `pidfd` refers to.
+    pub(crate) const fn new(pid: u32, pidfd: std::os::fd::OwnedFd) -> Self {
+        Self { pid, pidfd }
     }
 
-    /// Whether a process whose session is `session`, read before this call, is in this job.
-    /// The kernel frees a number only once no process holds it as its id, its group's or its
-    /// session's, so while the leader is unreaped (running, or a zombie) the number is its
-    /// session's. Once it is reaped, a new process can take the number and lead a session of
-    /// its own with it, so a reaped leader's job matches no session. The pidfd is the
-    /// supervisor's own child's, so `waitid` with `WNOWAIT` reads that without reaping it.
-    pub(crate) fn holds_session(&self, session: u32) -> bool {
+    /// Whether a process that had the id `pid`, read since this leader entered the registry and
+    /// before this call, is this leader. While the leader is unreaped (running, or a zombie) its
+    /// number is its own. Once it is reaped a new process can take the number, so a reaped
+    /// leader's job holds no process. The pidfd is the supervisor's own child's, so `waitid` with
+    /// `WNOWAIT` reads that without reaping it.
+    pub(crate) fn holds_id(&self, pid: u32) -> bool {
         use rustix::process::{WaitId, WaitIdOptions, waitid};
 
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        session == self.session
+        pid == self.pid
             && waitid(WaitId::PidFd(std::os::fd::AsFd::as_fd(&self.pidfd)), options).is_ok()
     }
 }
@@ -136,8 +137,8 @@ impl Jobs {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Enters a child's `job` under `key`, until the returned entry drops: on Linux its
-    /// session's `leader`. Where the OS has neither, the entry holds only the key, so the
+    /// Enters a child's `job` under `key`, until the returned entry drops: on Linux the child as
+    /// its `leader`. Where the OS has neither, the entry holds only the key, so the
     /// counts still follow the children.
     pub(crate) fn enter(
         &self,
@@ -168,7 +169,7 @@ impl Jobs {
         self.lock().entries.values().map(|e| (e.key, Arc::clone(&e.job))).collect()
     }
 
-    /// Each entry's key and session leader, taken under the lock and read after it.
+    /// Each entry's key and leader, taken under the lock and read after it.
     #[cfg(target_os = "linux")]
     pub(crate) fn snapshot(&self) -> Vec<(Option<JobKey>, Arc<Leader>)> {
         self.lock().entries.values().map(|e| (e.key, Arc::clone(&e.leader))).collect()

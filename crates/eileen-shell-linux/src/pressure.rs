@@ -156,7 +156,7 @@ pub(crate) fn parse_majfaults(text: &str) -> Option<u64> {
 /// The fields of `/proc/<pid>/status` the largest-process scan uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Status {
-    /// `Name`: the command, cut to 15 bytes by the kernel.
+    /// `Name`: the command, cut to 15 bytes by the kernel; a character it cut through is U+FFFD.
     pub(crate) name: String,
     /// `PPid`.
     pub(crate) ppid: u32,
@@ -195,7 +195,7 @@ fn read_statuses(root: &SysRoot) -> BTreeMap<u32, Status> {
         .iter()
         .filter_map(|entry| entry.parse::<u32>().ok())
         .filter_map(|pid| {
-            Some((pid, parse_status(&root.read(&format!("proc/{pid}/status")).ok()?)?))
+            Some((pid, parse_status(&root.read_lossy(&format!("proc/{pid}/status")).ok()?)?))
         })
         .collect()
 }
