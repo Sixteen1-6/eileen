@@ -21,7 +21,15 @@
 //! [`Beat::call`], since that joins `ptts`'s two workers after the operation they are in.
 //! `ids_max` is Kokoro's and is not used: Phonon gives sound frame by frame whatever the length.
 //! Text is normalized once, by `ptts` inside the stream; text with nothing left to say is
-//! silence.
+//! silence, and so is text with no letter or digit, which `ptts` would pass to the model as it is
+//! ("..." came out as 2.4 s of breath). A stop that comes in the call that ends the stream leaves
+//! the last piece unsaid.
+//!
+//! # Held to the voice suite
+//!
+//! `phonon::tests::owner_pc` runs it through `voice::conformance` with the model. On two threads
+//! a stop ended a clause within 0.50 s: the call it finds waits for the decode it is in, about
+//! 0.23 s for 16 frames, and dropping the stream waits for one more.
 //!
 //! # Cost of a clause
 //!
@@ -233,6 +241,9 @@ impl Synth for Phonon {
         if stop.stopped() {
             return Ok(());
         }
+        if !has_words(&clause.text) {
+            return Ok(());
+        }
         let voice = if clause.voice.is_empty() { DEFAULT_VOICE } else { clause.voice.as_str() };
         let session = self.session(voice, beat)?;
         match started(beat.call(|| session.stream(&clause.text)))? {
@@ -248,6 +259,13 @@ impl Synth for Phonon {
     fn measured_cost(&self) -> Option<Duration> {
         self.cost
     }
+}
+
+/// Whether `text` has a letter or a digit to say. `ptts` keeps punctuation alone, such as "..." or
+/// "?!", and the model makes one to three seconds of breath of it, where a clause of no words has
+/// to be silence.
+fn has_words(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
 }
 
 /// What `ptts`'s own normalization says when nothing is left of a clause's text.
@@ -277,6 +295,8 @@ fn speak<E: std::fmt::Display>(
             break Ok(());
         }
         match beat.call(|| frames.next()) {
+            // A stop that came while the stream was ending leaves the last piece unsaid.
+            None if stop.stopped() => break Ok(()),
             None => {
                 if let Some(last) = gather.finish() {
                     sink(last, true);
