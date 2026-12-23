@@ -462,6 +462,99 @@ fn a_source_that_goes_takes_its_turn_with_it() {
 }
 
 #[test]
+fn a_stream_that_goes_leaves_the_turn_of_the_one_that_replaced_it() {
+    let rig = Rig::new();
+    let (mut old, mut new, mut tablet) = (rig.asr.stream(7), rig.asr.stream(7), rig.asr.stream(2));
+    give(&mut new, [5]);
+    rig.through(&[window([5])]);
+    // What the old one still sends is of a turn older than the open one.
+    give(&mut old, [1]);
+    old.settle();
+    give(&mut tablet, [9]);
+    rig.through(&[window([9])]);
+    let words = awaited(old.finish());
+    drop(old);
+    give(&mut tablet, [10]);
+    rig.stands_at(&window([9, 10]));
+    assert_eq!(rig.states(), 2, "the new one's and the tablet's");
+    assert_eq!(words.blocking_recv(), Ok(Heard::default()), "its turn was lost");
+    rig.go(Go::On);
+    give(&mut new, [6]);
+    rig.through(&[window([5, 6])]);
+}
+
+#[test]
+fn a_new_stream_of_a_source_starts_a_turn_of_its_own() {
+    let rig = Rig::new();
+    let mut old = rig.asr.stream(7);
+    give(&mut old, [1]);
+    rig.through(&[window([1])]);
+    let (mut new, mut tablet) = (rig.asr.stream(7), rig.asr.stream(2));
+    give(&mut new, [5]);
+    rig.stands_at(&window([5]));
+    assert_eq!(rig.states(), 1, "the old turn is gone");
+    rig.go(Go::On);
+    // Its end comes when nothing of the new turn waits.
+    drop(old);
+    give(&mut tablet, [9]);
+    rig.stands_at(&window([9]));
+    assert_eq!(rig.states(), 2, "the new turn stays");
+    rig.go(Go::On);
+    give(&mut new, [6]);
+    rig.through(&[window([5, 6])]);
+}
+
+#[test]
+fn a_break_with_nothing_behind_it_gives_up_the_settle_that_runs() {
+    let rig = Rig::new();
+    let (mut asr, mut tablet) = (rig.asr.stream(0), rig.asr.stream(2));
+    give(&mut asr, [1]);
+    rig.through(&[window([1])]);
+    asr.settle();
+    rig.stands_at(&flush([1]));
+    asr.reset();
+    give(&mut tablet, [9]);
+    rig.go(Go::On);
+    rig.stands_at(&window([9]));
+    assert_eq!(rig.states(), 1, "only the tablet's");
+    assert_eq!(rig.end(), [dropped()]);
+}
+
+#[test]
+fn a_stream_that_goes_frees_its_turn_also_when_a_new_one_is_there() {
+    let rig = Rig::new();
+    let (mut old, mut tablet) = (rig.asr.stream(7), rig.asr.stream(2));
+    give(&mut old, [1]);
+    rig.through(&[window([1])]);
+    let new = rig.asr.stream(7);
+    drop(old);
+    give(&mut tablet, [9]);
+    rig.stands_at(&window([9]));
+    assert_eq!(rig.states(), 1, "only the tablet's");
+    drop(new);
+    assert_eq!(rig.end(), [dropped()]);
+}
+
+#[test]
+fn a_stream_that_goes_while_the_queue_is_full_frees_its_turn() {
+    let rig = Rig::new();
+    let (mut phone, mut tablet, mut watch) =
+        (rig.asr.stream(1), rig.asr.stream(2), rig.asr.stream(3));
+    give(&mut phone, [1]);
+    rig.through(&[window([1])]);
+    give(&mut tablet, [2]);
+    rig.stands_at(&window([2]));
+    give(&mut tablet, (0..WAITING_MAX).map(|_| 2));
+    drop(phone);
+    tablet.reset();
+    give(&mut watch, [3]);
+    rig.go(Go::On);
+    rig.stands_at(&window([3]));
+    assert_eq!(rig.states(), 1, "only the watch's");
+    assert_eq!(rig.end(), [dropped()]);
+}
+
+#[test]
 fn the_microphone_goes_first_and_no_source_hears_another() {
     let rig = Rig::new();
     let (mut desk, mut phone, mut tablet) =
@@ -499,14 +592,14 @@ fn a_turn_whose_end_was_lost_does_not_run_into_the_next() {
     give(&mut other, [2]);
     rig.stands_at(&window([2]));
     give(&mut other, (0..WAITING_MAX).map(|_| 2));
-    // No place for the break's own item.
+    // The break needs no place in the queue.
     asr.reset();
     assert_eq!(rig.asr.queue.lock().microphone.len(), 0);
     other.reset();
     give(&mut asr, [3]);
     rig.go(Go::On);
     rig.stands_at(&window([3]));
-    assert_eq!(rig.states(), 2, "one for each source");
+    assert_eq!(rig.states(), 1, "both breaks freed their turns");
 }
 
 #[test]

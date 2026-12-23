@@ -56,9 +56,9 @@ pub(crate) trait Decoder: Send + 'static {
 pub(crate) struct Item {
     /// The audio source, which has one state on the thread.
     pub(crate) source: u16,
-    /// The number of the source's turn this belongs to. A number the thread has not met opens a
-    /// fresh state, whatever became of the turn before: with a queue that can be full, its
-    /// `Finish` or `Reset` may never have come, and two turns must not run together.
+    /// The number of the source's turn this belongs to. A window of a larger number than the open
+    /// turn's opens a fresh state, so that two turns never run together; anything of a smaller one
+    /// is of a stream the source has replaced, and touches nothing.
     pub(crate) turn: u64,
     pub(crate) work: Work,
 }

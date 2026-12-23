@@ -699,7 +699,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     goes on. A turn that ends on settled words has its final at once; any other is told when it is
     there. A turn that finds the queue full, or that the decoder fails on, has no words, and no
     other turn is touched. A final whose receiver is dropped takes its turn's waiting windows with
-    it, undecoded, and a dropped `Stream` takes its turn's state. `Asr::fit` says `Failing` after
+    it, undecoded, and a dropped `Stream` takes its turn's state, also when the queue is full: a
+    break is a mark of its own beside the queue, one number for each source, which the thread
+    reads first. When a source's new `Stream` replaces the old one, only a window of a larger turn
+    number opens a new turn, and what the old one sends or drops of its older turn touches nothing
+    of the new one's. `Asr::fit` says `Failing` after
     three such failures in a row or when the thread is gone, and `Stuck` while one call takes over
     30 s. A final that the end cuts short closes without an answer, never with empty words.
   - **How it ends.** `Asr::ended` stops the thread and is done when it and the decoder are gone.
@@ -715,7 +719,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     awaited: `listen.rs` today reads an awaited final once with `try_recv` and drops it, and such
     a turn is then not decoded at all, so a replay costs nothing and has no words until the outbox
     part waits for them.
-  - **Evidence.** `asr::tests`, 25 tests on a real thread whose decoder stops before each run of
+  - **Evidence.** `asr::tests`, 30 tests on a real thread whose decoder stops before each run of
     its model until the test lets it go on. Nothing in them sleeps or waits for time. Each rule
     was broken once to see a test fail; one break goes unseen, because only the memory shows it:
     a settle's copy that is dropped after its words went out.

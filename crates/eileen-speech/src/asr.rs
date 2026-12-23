@@ -4,14 +4,20 @@
 //! **The queue.** At most [`WAITING_MAX`] items of all sources wait, the microphone's before all
 //! others and each source's in their order. It is a queue of its own and not a channel, because
 //! both ends have to look into it: the thread asks whether a pause it settles has already ended,
-//! and a turn that is lost takes back what waits of it. A turn that finds the queue full is lost
-//! and has no words; the turns before it keep theirs, and the next one finds the room it left.
+//! and a turn that is lost takes back what waits of it. Its break is not an item but a mark beside
+//! the queue, one for each source, which the thread reads first, so it needs no room. A turn that
+//! finds the queue full is lost and has no words; the turns before it keep theirs, and the next
+//! one finds the room it left.
 //!
 //! **A turn's state** is about 7.7 MB with the real model. It is made at the turn's first window
 //! and gone with its last answer, so between turns there is none, nor once its [`Stream`] is
-//! dropped. The one copy is made for a
-//! settle that nothing waits behind, and dropped before its words go out. A final decodes the
-//! state itself: no window can follow it.
+//! dropped, even when the queue is full: the thread is told without a place in it. The one copy is
+//! made for a settle that nothing waits behind, and dropped before its words go out. A final
+//! decodes the state itself: no window can follow it.
+//!
+//! **Two streams of one source.** A source's new [`Stream`] replaces the old one, whose turn is
+//! older: the thread takes only a turn with a larger number for a new one, and passes over what
+//! comes of an older turn, so a stream that goes never touches the turn of the one after it.
 //!
 //! **Pauses.** A settle decodes a copy to the end, so its words are whole while the speaker may
 //! still go on. When more speech comes, the copy is given up between two runs of the model, and
@@ -233,6 +239,14 @@ impl Stream {
         !self.lost
     }
 
+    /// Has the thread drop the turn, if it can hold it: a turn number the stream has sent no
+    /// window of could be larger than the open turn of a stream that replaced this one.
+    fn forget(&self) {
+        if self.given > 0 {
+            self.queue.forget(self.source, self.turn);
+        }
+    }
+
     fn next_turn(&mut self) {
         self.turn = self.queue.new_turn();
         self.given = 0;
@@ -243,7 +257,7 @@ impl Stream {
 impl Drop for Stream {
     /// A source that goes takes its turn with it, and its words' channel.
     fn drop(&mut self) {
-        self.queue.forget(self.source, self.turn);
+        self.forget();
         let mut waiting = self.queue.lock();
         let ours = waiting.partials.get(&self.source).map(watch::Sender::subscribe);
         let partials = if ours.is_some_and(|ours| ours.same_channel(&self.words)) {
@@ -284,7 +298,7 @@ impl Recognizer for Stream {
         let last = self.words.borrow().clone();
         let words = if last.turn == self.turn && last.covers == Some(self.given) {
             // The thread still holds the turn's state.
-            self.queue.forget(self.source, self.turn);
+            self.forget();
             Final::Ready(last.heard)
         } else {
             let (answer, words) = oneshot::channel();
@@ -299,7 +313,7 @@ impl Recognizer for Stream {
     }
 
     fn reset(&mut self) {
-        self.queue.forget(self.source, self.turn);
+        self.forget();
         self.next_turn();
     }
 
@@ -331,6 +345,9 @@ struct Waiting {
     refused: u64,
     /// Where each source's words go.
     partials: BTreeMap<u16, watch::Sender<Words>>,
+    /// The last turn of each source whose state the thread is to drop. It takes no place in the
+    /// queue, so a turn is freed also when the queue is full, and holds one number for each source.
+    forgotten: BTreeMap<u16, u64>,
     /// Why the thread takes no more, once it does not. Nothing waits from then on.
     over: Option<String>,
 }
@@ -389,10 +406,17 @@ impl Queue {
     /// Waits for the thread's next item; `None` is the end.
     fn next(&self) -> Option<Item> {
         let nothing = |waiting: &mut Waiting| {
-            waiting.over.is_none() && waiting.microphone.is_empty() && waiting.others.is_empty()
+            waiting.over.is_none()
+                && waiting.forgotten.is_empty()
+                && waiting.microphone.is_empty()
+                && waiting.others.is_empty()
         };
         let mut waiting =
             self.came.wait_while(self.lock(), nothing).unwrap_or_else(PoisonError::into_inner);
+        if let Some((source, turn)) = waiting.forgotten.pop_first() {
+            // Before all else: nothing of the turn waits any more.
+            return Some(Item { source, turn, work: Work::Reset });
+        }
         let mut next = waiting.microphone.pop_front().or_else(|| waiting.others.pop_front());
         if let Some(Item { source, turn, work: work @ Work::Window(_) }) = &mut next
             && waiting.given_up(*source, *turn)
@@ -406,19 +430,23 @@ impl Queue {
         next
     }
 
-    /// Takes back what waits of a turn, and has the thread drop its state. Without room for that
-    /// the state stays until the source's next turn.
+    /// Takes back what waits of a turn, and has the thread drop its state, full queue or not.
     fn forget(&self, source: u16, turn: u64) {
-        self.lock().of(source).retain(|item| (item.source, item.turn) != (source, turn));
-        self.push(Item { source, turn, work: Work::Reset });
+        let mut waiting = self.lock();
+        waiting.of(source).retain(|item| (item.source, item.turn) != (source, turn));
+        let last = waiting.forgotten.entry(source).or_default();
+        *last = (*last).max(turn);
+        drop(waiting);
+        self.came.notify_one();
     }
 
-    /// Whether the end of a turn is still worth decoding on a copy: nothing of the turn waits, or
-    /// its final, which needs the same words.
-    fn wants_settled(&self, source: u16) -> bool {
+    /// Whether the end of turn `number` is still worth decoding on a copy: it is not forgotten,
+    /// and nothing of it waits, or its final, which needs the same words.
+    fn wants_settled(&self, source: u16, number: u64) -> bool {
         let waiting = self.lock();
         let mut behind = waiting.behind(source).filter(|item| !matches!(item.work, Work::Settle));
         waiting.over.is_none()
+            && waiting.forgotten.get(&source).is_none_or(|&forgotten| forgotten < number)
             && behind.next().is_none_or(|item| match &item.work {
                 Work::Finish(answer) => !answer.is_closed(),
                 Work::Window(_) | Work::Settle | Work::Reset => false,
@@ -478,16 +506,50 @@ struct Worker<D: Decoder> {
 impl<D: Decoder> Worker<D> {
     fn run(mut self) {
         while let Some(Item { source, turn, work }) = self.queue.next() {
-            if self.turns.get(&source).is_some_and(|open| open.number != turn) {
-                // Its end never came: the queue was full.
-                self.turns.remove(&source);
-            }
             match work {
-                Work::Window(window) => self.window(source, turn, &window),
-                Work::Settle => self.settle(source),
-                Work::Finish(answer) => self.finish(source, answer),
-                Work::Reset => drop(self.turns.remove(&source)),
+                Work::Window(window) if self.opens(source, turn) => {
+                    self.window(source, turn, &window);
+                }
+                Work::Settle if self.open(source).is_none_or(|open| open == turn) => {
+                    self.settle(source);
+                }
+                Work::Finish(answer) => {
+                    self.answer = Some(answer);
+                    if self.open(source).is_none_or(|open| open == turn) {
+                        self.finish(source);
+                    } else {
+                        // Of a stream that a new one of the source replaced: its turn is gone.
+                        self.answered(Heard::default());
+                    }
+                }
+                Work::Reset => self.reset(source, turn),
+                Work::Window(_) | Work::Settle => {}
             }
+        }
+    }
+
+    /// The number of the source's open turn.
+    fn open(&self, source: u16) -> Option<u64> {
+        self.turns.get(&source).map(|open| open.number)
+    }
+
+    /// Whether a window of `turn` goes on: it is of the open turn, or of a new one, which ends the
+    /// open one. Only a larger number is new; an older turn is of a stream that a new one of the
+    /// source replaced.
+    fn opens(&mut self, source: u16, turn: u64) -> bool {
+        let open = self.open(source);
+        if open.is_some_and(|open| open < turn) {
+            self.turns.remove(&source);
+        }
+        open.is_none_or(|open| open <= turn)
+    }
+
+    /// Drops the source's open turn if it is no later than `turn` and its end does not wait. A
+    /// reset goes before all else in the queue, so what waits of an older turn still comes.
+    fn reset(&mut self, source: u16, turn: u64) {
+        let Some(open) = self.open(source) else { return };
+        if open <= turn && !self.queue.lock().behind(source).any(|item| item.turn == open) {
+            self.turns.remove(&source);
         }
     }
 
@@ -523,7 +585,7 @@ impl<D: Decoder> Worker<D> {
         }
         let number = turn.number;
         let mut copy = state.clone();
-        let mut go_on = || self.queue.wants_settled(source);
+        let mut go_on = || self.queue.wants_settled(source, number);
         match self.beat.call(|| self.decoder.flush(&mut copy, &mut go_on)) {
             Ok(Flushed::Whole) => {
                 let heard = self.decoder.heard(&copy);
@@ -538,8 +600,9 @@ impl<D: Decoder> Worker<D> {
         }
     }
 
-    fn finish(&mut self, source: u16, answer: oneshot::Sender<Heard>) {
-        let answer = self.answer.insert(answer);
+    /// Ends the source's turn, whose answer waits in `answer`.
+    fn finish(&mut self, source: u16) {
+        let Some(answer) = &self.answer else { return };
         // Kept until the words are out: a state takes a moment to free.
         let mut turn = self.turns.remove(&source);
         let mut heard = Heard::default();
@@ -557,6 +620,10 @@ impl<D: Decoder> Worker<D> {
                 Err(error) => self.failed(source, &error),
             }
         }
+        self.answered(heard);
+    }
+
+    fn answered(&mut self, heard: Heard) {
         if let Some(answer) = self.answer.take() {
             // It comes back when nobody waits any more.
             drop(answer.send(heard));
