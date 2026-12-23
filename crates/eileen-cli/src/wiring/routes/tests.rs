@@ -9,7 +9,7 @@ use eileen_runtime::cli::{CliError, RunArgs};
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
-use super::{HARNESS, Routes, SINK, SOURCE, SPEECH, read, runs};
+use super::{CAPTURED, HARNESS, Routes, SINK, SOURCE, SPEECH, read, runs};
 
 pub(super) const SCRIPT: &str =
     include_str!("../../../../../tests/harness-scripts/brain-two-turns.ndjson");
@@ -78,19 +78,52 @@ impl Drop for Folder {
     }
 }
 
+/// The format of what `routes` plays through, if anything, which tells the capture's one channel
+/// from the speakers' two. It asks the sink and never starts it: a start would open the default
+/// device of whoever runs the tests.
+fn plays_in(routes: &Routes) -> Option<StreamFormat> {
+    routes.sound.playback.as_ref().map(|sink| sink.lock().unwrap().format())
+}
+
 #[test]
 fn a_run_without_the_flags_opens_no_route_and_logs_none() {
     let folder = Folder::new("none");
-    let (mut routes, log) = capture(|| {
+    let (routes, log) = capture(|| {
         let nobody = || -> io::Result<PathBuf> { panic!("a normal run looks for no stub") };
-        read(&RunArgs::default(), &folder.data(), nobody).unwrap()
+        let mut routes = read(&RunArgs::default(), &folder.data(), nobody).unwrap();
+        routes.make().unwrap();
+        routes
     });
-    routes.make().unwrap();
-    let Routes { sound, transcripts, stub, .. } = routes;
-    assert!(sound.capture.is_none() && sound.playback.is_none(), "no recording and no capture");
+    // What it plays through is no stand-in: the test below has it.
+    let Routes { sound, transcripts, stub, captured } = routes;
+    assert!(sound.capture.is_none() && captured.is_none(), "no recording and no capture");
     assert!(transcripts.is_none() && stub.is_none(), "no stub");
     assert_eq!(log.events_named(names::TEST_ROUTE).len(), 0, "and the log names none");
     assert!(!folder.data().exists(), "nothing was written");
+}
+
+#[test]
+fn a_run_given_no_sink_plays_through_the_speakers_on_linux_alone() {
+    let folder = Folder::new("speakers");
+    let speakers = StreamFormat { sample_rate_hz: 48_000, channels: 2 };
+    let expected = cfg!(target_os = "linux").then_some(speakers);
+    let others = RunArgs { audio_sink: None, ..folder.args() };
+    for (run, args) in [("a normal run", RunArgs::default()), ("the other flags", others)] {
+        let mut routes = folder.read(&args).unwrap();
+        routes.make().unwrap();
+        assert_eq!(plays_in(&routes), expected, "{run}");
+    }
+}
+
+#[test]
+fn there_is_nothing_to_play_through_until_the_runs_files_are_made() {
+    let folder = Folder::new("unplayed");
+    fs::write(folder.data(), "in the way").unwrap();
+    let args = RunArgs { audio_sink: None, ..folder.args() };
+    let mut routes = folder.read(&args).unwrap();
+    assert_eq!(plays_in(&routes), None, "the flags alone were read");
+    routes.make().unwrap_err();
+    assert_eq!(plays_in(&routes), None, "a copy could not be written");
 }
 
 #[test]
@@ -101,7 +134,8 @@ fn each_flag_opens_its_route_and_is_named_in_the_log() {
     assert_eq!(made(), [false; 2], "no file until nothing else can refuse the run");
     routes.make().unwrap();
     assert_eq!(made(), [true; 2]);
-    assert!(routes.sound.capture.is_some() && routes.sound.playback.is_some());
+    assert!(routes.sound.capture.is_some());
+    assert_eq!(plays_in(&routes), Some(CAPTURED), "the file, on every OS");
     let shown = format!("{routes:?}");
     assert!(!shown.contains("what time") && !shown.contains("said"), "no words: {shown}");
     assert_eq!(routes.stub.expect("a stub").exe(), folder.stub(), "beside eileen");
