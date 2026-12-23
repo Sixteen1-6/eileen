@@ -1138,8 +1138,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     device's press toggles only when the core last said it was muted, and before that, or at "not
     muted", it is `SetMute(true)`: another mute, a spoken one say, can reach the core first, and the
     driver holds the snapshot that tells of it for up to 100 ms, so a toggle meant to mute could
-    open the microphone. A quick second press, made before the first one's answer, therefore mutes
-    too. One the full queue refuses is offered again every 20 ms, and judged again when it is: if
+    open the microphone. A quick second press, made before the core answers the first, mutes too:
+    once the core takes a toggle, no press toggles until a snapshot answers it and the tray has
+    shown that answer for 1 s, since a mute from elsewhere (a program, the HUD, the CLI) can come
+    between, held and merged with the answer, and a second toggle would undo it unseen. One the
+    full queue refuses is offered again every 20 ms, and judged again when it is: if
     the mute changed while it waited it goes on as `SetMute(true)`. Several that wait become one
     mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
     changes it, also of a core that starts again, and until the first one says "Eileen is starting".
@@ -1159,15 +1162,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
     of snapshots, drawings and presses turned a press meant to mute into an unmute, the last with
     a press made just before a spoken mute the tray never showed. So the rule is now one fact,
     and `tests::orders` plays every order of up to 6 steps, from nothing and from a mute the user
-    knows, with a queue that fills up and empties among them (about 600 000 scripts, no clock),
-    against it, judging a press that waited when the core takes it. The fifth round's check found
+    knows, with a queue that fills up and empties and a mute from elsewhere whose snapshot is held
+    among them (about 1.2 million scripts, no clock), against it, judging a press that waited when
+    the core takes it. Beside the desk it plays the core's own mute: a toggle the core takes while
+    it is muted must undo the very mute the user saw. The fifth round's check found
     that hole: a press held by a full queue while the core unmuted and muted again went on as a
     toggle. A `SetMute(true)` from the shell, a posted message nothing vouched for, is no
     press either; `doubt.rs` judges the same by the press's own message time, and both stay.
     **What it costs:** someone who says "mute" and within that second presses on purpose to unmute
-    stays muted. They hear nothing, the icon stays red, and a press a moment later unmutes. With
-    no icon at all, the hotkey only mutes until a drawing works, and the tray is asked for again
-    every 30 s; the log then reports the hotkey as `Way::MutesOnly` ("it mutes, and unmutes once
+    stays muted. They hear nothing, the icon stays red, and a press a moment later unmutes. While
+    the icon cannot be drawn, the hotkey only mutes: a refused drawing, or a shell found gone,
+    forgets the mute the tray showed, even one the user knew, so a drawing that works and 1 s more
+    come first, and the tray is asked for again every 30 s; the log then reports the hotkey as `Way::MutesOnly` ("it mutes, and unmutes once
     the tray shows the mute"), not as ready. One press more is the smaller mistake: the other is a microphone that is on while
     they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
@@ -1192,7 +1198,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     without an icon, and then makes the icon again. The timer of every second only waits for the
     taskbar, because tray-icon prints a line for each missing icon it removes.
   - **When it cannot start** (no window, no Raw Input, more than 5 s on a PC still busy with the
-    sign-in), the log has one `shell.unserved` for each new reason, the run goes on, and the shell
+    sign-in), the log has one `shell.unserved` for each new reason, and again for an old one after a
+    start that worked, the run goes on, and the shell
     is tried again every 30 s. Only a component thread that does not start is not tried again.
     `shell.mutes` says at start, and after each change, which of the hotkey and the tray work.
   - **At shutdown** the shell is dropped and the thread joined before the component ends. The thread
@@ -1216,7 +1223,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (33), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (35), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
     core, a mute from elsewhere shows in the tray, a physical press turns the microphone on once
     the tray has shown the mute, and a program's press never does. On Windows' desktop, in

@@ -1,7 +1,9 @@
 //! Every order of a short script of mutes, drawings, pauses and presses, against the one rule
 //! that keeps the microphone off: a press reaches the core as a toggle only at a mute that a
 //! drawing made for that very mute showed, and a full pause lapsed since, both when the user
-//! pressed and when the core takes the press, which a full queue can put off.
+//! pressed and when the core takes the press, which a full queue can put off. Beside it, the
+//! core's own mute is played, which the desk learns only from snapshots: a toggle the core takes
+//! while it is muted must undo the very mute the user saw.
 
 use super::super::*;
 use super::{Core, Queue, hud};
@@ -23,9 +25,13 @@ enum Step {
     Full,
     /// It has room again.
     Room,
+    /// Something besides the shell mutes the core (a program, the HUD, the CLI), and the
+    /// snapshot that tells of it is held, as the driver holds and merges them for a moment. A
+    /// press the core took is likewise in flight until the next `Muted` or `Listening`.
+    Elsewhere,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step::Muted,
     Step::Listening,
     Step::Drew,
@@ -34,10 +40,12 @@ const STEPS: [Step; 8] = [
     Step::Lapse,
     Step::Full,
     Step::Room,
+    Step::Elsewhere,
 ];
 /// Enough for a late answer that comes after an unmute and a new mute, with the pause and the
 /// press after it, and, from a mute the user knows, for a press the full queue holds while the
-/// core unmutes and mutes again.
+/// core unmutes and mutes again, and for a drawing that answers after a toggle and a mute from
+/// elsewhere, with the pause and the press after it.
 const LONGEST: u32 = 6;
 /// Where a script starts: from nothing, and from a mute the tray showed for a pause.
 const STARTS: [&[Step]; 2] = [&[], &[Step::Muted, Step::Drew, Step::Lapse]];
@@ -50,28 +58,60 @@ struct Rule {
     mute: u64,
     /// The mute the drawing under way was made for, as the rule counts.
     drawing: Option<(u64, bool)>,
-    /// A drawing of the present mute worked, and since then a pause lapsed.
+    /// A drawing of the present mute worked; once a pause lapses after it, the user saw it.
     shown: bool,
-    seen: bool,
+    /// A toggle went to the core, and no snapshot came after it: what the tray shows may be a
+    /// mute the core has left, so no drawing shows the user anything.
+    asked: bool,
     full: bool,
     /// Presses the core has not taken, and whether the first came at a mute the user had seen.
     waiting: (u32, bool),
+    /// The core's own mute, and a count of its changes.
+    core: (bool, u64),
+    /// The core's count at the last snapshot.
+    snap: u64,
+    /// The core's count at the snapshot of the mute the user saw, while it is the present one.
+    saw: Option<u64>,
 }
 
 impl Rule {
     fn says(&mut self, muted: bool) {
+        self.core_mutes(muted);
+        (self.snap, self.asked) = (self.core.1, false);
         if self.muted != Some(muted) {
-            (self.muted, self.mute, self.shown, self.seen) =
-                (Some(muted), self.mute + 1, false, false);
+            (self.muted, self.mute, self.shown, self.saw) =
+                (Some(muted), self.mute + 1, false, None);
         }
+    }
+
+    /// The core's own mute is now `muted`.
+    fn core_mutes(&mut self, muted: bool) {
+        if self.core.0 != muted {
+            self.core = (muted, self.core.1 + 1);
+        }
+    }
+
+    /// The core takes `input`: a toggle may undo only the mute the user saw.
+    fn core_takes(&mut self, input: &UserInput) -> Result<(), String> {
+        if *input == UserInput::ToggleMute {
+            if self.core.0 && self.saw != Some(self.core.1) {
+                return Err("a toggle undid a mute the user never saw".to_owned());
+            }
+            self.core_mutes(!self.core.0);
+        } else if let UserInput::SetMute(muted) = input {
+            self.core_mutes(*muted);
+        }
+        Ok(())
     }
 
     /// What the core should take now for the presses that wait. Only one press, made at a mute
     /// the user had seen and still at it, may toggle: two the user made without an answer in
-    /// between only mute.
+    /// between only mute. A toggle the core takes is about to change the mute the user saw, so
+    /// until a snapshot answers it and a drawing after that shows it, every press only mutes.
     fn answer(&mut self) -> UserInput {
         let (presses, seen_then) = std::mem::take(&mut self.waiting);
-        if presses == 1 && seen_then && self.muted == Some(true) && self.seen {
+        if presses == 1 && seen_then && self.muted == Some(true) && self.saw.is_some() {
+            (self.asked, self.shown, self.saw) = (true, false, None);
             UserInput::ToggleMute
         } else {
             UserInput::SetMute(true)
@@ -96,16 +136,20 @@ fn play(script: &[Step]) -> Result<(), String> {
                 desk.take(hud(if muted { MicState::Muted } else { MicState::Listening }));
             }
             Step::Drew | Step::Refused => {
-                if let (Some(number), Some((mute, muted))) = (drawing.take(), rule.drawing.take())
-                    && matches!(step, Step::Drew)
-                {
-                    desk.drew(number);
-                    rule.shown |= muted && mute == rule.mute;
+                if let (Some(number), Some((mute, muted))) = (drawing.take(), rule.drawing.take()) {
+                    if matches!(step, Step::Drew) {
+                        desk.drew(Some(number));
+                        rule.shown |= muted && mute == rule.mute && !rule.asked;
+                    } else {
+                        // The tray may have lost the icon: what it showed is gone.
+                        desk.drew(None);
+                        (rule.shown, rule.saw) = (false, None);
+                    }
                 }
             }
             Step::Press => {
                 if rule.waiting.0 == 0 {
-                    rule.waiting.1 = rule.muted == Some(true) && rule.seen;
+                    rule.waiting.1 = rule.muted == Some(true) && rule.saw.is_some();
                 }
                 rule.waiting.0 += 1;
                 desk.ask(UserInput::ToggleMute);
@@ -113,19 +157,25 @@ fn play(script: &[Step]) -> Result<(), String> {
             Step::Lapse => {
                 desk.lapse(&mut desk.lock());
                 // A pause with a press waiting is a short one, so it shows the user nothing.
-                rule.seen |= rule.shown && rule.waiting.0 == 0;
+                if rule.shown && rule.waiting.0 == 0 && rule.saw.is_none() {
+                    rule.saw = Some(rule.snap);
+                }
             }
+            Step::Elsewhere => rule.core_mutes(true),
             Step::Full | Step::Room => {
                 rule.full = matches!(step, Step::Full);
                 core.make_room(if rule.full { 0 } else { usize::MAX });
             }
         }
-        let wanted =
-            (matches!(step, Step::Press | Step::Lapse) && rule.waiting.0 > 0 && !rule.full)
-                .then(|| rule.answer());
         let heard = core.heard();
         let got = heard.get(told..).unwrap_or_default();
         told = heard.len();
+        for input in got {
+            rule.core_takes(input).map_err(|broke| format!("step {at}: {broke}"))?;
+        }
+        let wanted =
+            (matches!(step, Step::Press | Step::Lapse) && rule.waiting.0 > 0 && !rule.full)
+                .then(|| rule.answer());
         if got != wanted.as_slice() {
             return Err(format!("step {at} reached the core as {got:?}, not {wanted:?}"));
         }

@@ -80,7 +80,7 @@ impl InputSink for Queue {
 fn desk(core: &Arc<Core>, mic: MicState) -> Desk {
     let desk = Desk::new(Box::new(Queue(Arc::clone(core))));
     desk.take(hud(mic));
-    desk.drew(seq(&desk));
+    desk.drew(Some(seq(&desk)));
     desk.lapse(&mut desk.lock());
     desk
 }
@@ -396,7 +396,7 @@ fn a_press_made_to_mute_never_opens_the_microphone() {
     assert_eq!(core.heard(), [UserInput::SetMute(true)], "another mute came before the press did");
     desk.ask(UserInput::ToggleMute);
     assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "the tray has not shown it");
-    desk.drew(seq(&desk));
+    desk.drew(Some(seq(&desk)));
     desk.lapse(&mut desk.lock());
     desk.ask(UserInput::ToggleMute);
     assert_eq!(core.heard().last(), Some(&UserInput::ToggleMute), "it has, for a second");
@@ -415,7 +415,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     };
     let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| desk.take(hud(mic)));
     desk.take(hud(MicState::Muted));
-    desk.drew(seq(&desk));
+    desk.drew(Some(seq(&desk)));
     assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
     assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
     assert_eq!(press(), UserInput::SetMute(true), "a press tells nothing of what they saw");
@@ -428,7 +428,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     assert_eq!(press(), UserInput::SetMute(true), "their own mute");
     desk.take(hud(MicState::Muted));
     assert_eq!(press(), UserInput::SetMute(true), "waits for its drawing as well");
-    desk.drew(seq(&desk));
+    desk.drew(Some(seq(&desk)));
     desk.lapse(&mut desk.lock());
     desk.take(hud(MicState::Muted));
     assert_eq!(press(), UserInput::ToggleMute, "and a snapshot of the same mute keeps it");
@@ -455,9 +455,9 @@ fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
     bench.core_says(MicState::Muted);
     assert_eq!(bench.desk.lock().pause(), REACTION, "counted from the drawing's answer");
     bench.desk.lapse(&mut bench.desk.lock());
-    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw it for a second");
     bench.a_pause_passes();
-    assert_eq!(press(&bench), UserInput::ToggleMute, "drawing it again takes nothing back");
+    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw it for a second, drawn again");
+    assert_eq!(press(&bench), UserInput::SetMute(true), "until the core answers, a press mutes");
     bench.desk.take(hud(MicState::Listening));
     bench.desk.take(hud(MicState::Muted));
     assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "a new mute is not shown until drawn");
@@ -484,7 +484,7 @@ fn a_drawing_that_answers_after_an_unmute_shows_no_later_mute() {
     desk.take(hud(MicState::Muted));
     let drawn = seq(&desk);
     desk.take(hud(MicState::Listening));
-    desk.drew(drawn);
+    desk.drew(Some(drawn));
     // Neither the unmute nor this mute is drawn: the taskbar refuses, or Explorer hangs.
     desk.take(hud(MicState::Muted));
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "the tray drew the mute before the unmute");
@@ -501,7 +501,7 @@ fn a_drawing_that_answers_after_an_unmute_and_a_mute_shows_neither_mute() {
     let first = seq(&desk);
     desk.take(hud(MicState::Listening));
     desk.take(hud(MicState::Muted));
-    desk.drew(first);
+    desk.drew(Some(first));
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "the icon was red, but for the first");
     desk.lapse(&mut desk.lock());
     desk.ask(UserInput::ToggleMute);
@@ -631,6 +631,19 @@ fn a_refused_tray_leaves_the_hotkey_and_is_offered_again() {
 }
 
 #[test]
+fn a_tray_that_loses_the_icon_forgets_the_mute_it_showed() {
+    let mut bench = Bench::new(controls(), Seen::default());
+    bench.core_says(MicState::Muted);
+    bench.a_pause_passes();
+    bench.seen.lock().unwrap().refuse_tray = true;
+    bench.a_pause_passes();
+    let missing = Mutes { hotkey: Way::MutesOnly, tray: Way::Missing(NO_TASKBAR) };
+    assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(missing)));
+    bench.desk.ask(UserInput::ToggleMute);
+    assert_eq!(bench.core.heard(), [UserInput::SetMute(true)], "as the log says, it only mutes");
+}
+
+#[test]
 fn a_tray_that_was_drawn_is_drawn_again_after_a_pause() {
     let mut bench = Bench::new(controls(), Seen::default());
     bench.core_says(MicState::Muted);
@@ -657,6 +670,15 @@ fn a_shell_that_does_not_start_is_told_once_and_tried_again() {
     assert_eq!(bench.seen.lock().unwrap().calls, 6, "four openings, the hotkey and the tray");
     bench.a_pause_passes();
     assert_eq!(bench.seen.lock().unwrap().calls, 7, "a shell that is there is only drawn again");
+    let mut seen = bench.seen.lock().unwrap();
+    (seen.ended, seen.refuse_start) = (Some(GONE), Some(TAKEN));
+    drop(seen);
+    bench.reports();
+    bench.a_pause_passes();
+    bench.turn();
+    let gone = Mutes { hotkey: Way::Missing(GONE), tray: Way::Missing(GONE) };
+    let told = [ShellReport::Mutes(gone), ShellReport::NotStarted(TAKEN)];
+    assert_eq!(bench.reports(), told, "a reason told before a start that worked is news again");
 }
 
 #[test]
@@ -673,6 +695,8 @@ fn a_shell_that_ends_during_the_run_is_opened_again() {
     assert!(bench.keeper.host.is_none(), "dropped at once: two may not run");
     let neither = Mutes { hotkey: Way::Missing(GONE), tray: Way::Missing(GONE) };
     assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(neither)), "the hotkey went too");
+    bench.desk.ask(UserInput::ToggleMute);
+    assert_eq!(bench.core.heard(), [UserInput::SetMute(true)], "the icon is gone, so it mutes");
     bench.draws();
     assert!(bench.turn(), "another is opened at once");
     assert_eq!(bench.tooltips(), ["Eileen: muted (ctrl+alt+m unmutes)"], "and has both");
