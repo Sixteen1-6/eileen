@@ -19,7 +19,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 
 | Stage | State |
 |---|---|
-| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz targets, simulator scenarios, key store and TCP are next |
+| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; simulator scenarios, the key store and TCP are next |
 | S2, node and Claude | not started; needs the node's messages, below |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
@@ -50,6 +50,10 @@ study left open:
   and the next offer waits 5 s, doubling to 5 minutes, until a pairing works.
 - **Typing mistakes.** Letters that look alike read as one. A wrong but valid letter costs the code its
   one attempt. A check letter would catch it, but would take 5 of the 100 bits.
+
+The `mesh_link` fuzz target feeds either end a stranger's bytes, and lets the input drive two honest ends
+with someone on the path. It cannot yet play a paired machine that breaks the rules, nor one that is
+wrong in the same way at both ends; the unit tests in `link::tests` hold those.
 
 ## Prior art
 
