@@ -202,9 +202,12 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
-    /// The OS would not deliver a stop signal, so only a component's failure or a kill from
-    /// outside ends the run.
+    /// The OS would not deliver the stop signal `signal` names, so the run does not stop at it:
+    /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
+    /// The run heard a stop signal: `sigint`, `sigterm` or `sighup` on Unix, `ctrl_c` elsewhere.
+    /// The first asks the components to stop; then a second Ctrl+C drops the run at once.
+    SIGNAL_RECEIVED = "signal.received", Event, "core", parents: [Any], outlives: false, fields: ["signal"];
     /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
     /// can connect.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
@@ -218,6 +221,10 @@ names! {
     /// The ways the user has to mute and unmute besides speech, at start and after each change:
     /// `ready`, or why not.
     SHELL_MUTES = "shell.mutes", Event, "core", parents: [Any], outlives: false, fields: ["hotkey", "tray"];
+    /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
+    /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
+    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];

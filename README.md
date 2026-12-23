@@ -85,9 +85,9 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 | Layer | Project | License |
 |---|---|---|
-| Speech runtime | sherpa-onnx; ONNX Runtime through `ort` | Apache-2.0; MIT |
+| Speech runtime | ONNX Runtime through `ort` | MIT |
 | Hearing | Silero VAD, Nemotron streaming ASR (default), Parakeet v3 (selectable), Smart Turn | MIT; NVIDIA Open Model License; CC-BY-4.0; BSD-2-Clause |
-| Voices | Kokoro (default); Pocket TTS by Kyutai (default cloner, through sherpa-onnx); Chatterbox-Turbo (per voice, through `ort`) | Apache-2.0; code MIT, weights CC-BY-4.0; MIT |
+| Voices | Kokoro (default); Pocket TTS by Kyutai (default cloner); Chatterbox-Turbo (per voice) | Apache-2.0; code MIT, weights CC-BY-4.0; MIT |
 | Echo cancellation | sonora (WebRTC AEC3 in Rust) | BSD-3-Clause |
 | Faces | YuNet, for the video-editor benchmark | MIT |
 | MCP | rmcp, the official Rust SDK | Apache-2.0 |

@@ -21,7 +21,7 @@ that loads a model, the whole PC.
   at start that the loaded one is the shipped version.
 - Models are listed in `models.toml` with URL, size, SHA256, license and residency, downloaded by
   `eileen-speech setup` into the data folder and verified. Never commit a model file.
-- Any test or benchmark that loads a speech model takes both build slots (`--exclusive`), in a
+- Any test or benchmark that loads a speech model takes every build slot (`--exclusive`), in a
   `owner_pc::` module when it needs the owner's PC.
 - Consented recordings of the owner's or anyone's voice are never committed; test fixtures are
   synthetic or stock audio with a recorded license.

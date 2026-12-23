@@ -1,25 +1,34 @@
 //! `AudioEndpoints` on Linux: `LinuxAudioEndpoints` through a bridge on the private bus, against
 //! the fake rtkit of the client's tests. The test's thread registers as an audio thread does,
-//! blocking; the fake runs on a runtime of its own, whose workers serve it meanwhile.
+//! blocking; the fake runs on a runtime of its own, whose workers serve it meanwhile. Its default
+//! endpoints, against the fake audio server, are in `defaults`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_audio_linux::{
-    LinuxAudioEndpoints, LinuxAudioSettings, RealtimePolicy, Scheduling, ThreadId,
+    LinuxAudioEndpoints, LinuxAudioSettings, REVERT_WAIT, RealtimePolicy, Scheduling, ThreadId,
 };
 use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
-use eileen_platform::{AudioEndpoints, Deadline, PlatformError, StreamCategory};
+use eileen_platform::{AudioEndpoints, Deadline, PlatformError};
+use eileen_stdx::thread::spawn_named;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::time::Instant;
 use tokio::time::error::Elapsed;
 
 use crate::rtkit::{
     Call, DEFAULTS, FakeRtkit, Gate, Limits, RTKIT, RTKIT_PATH, this_nice, this_thread,
 };
+use crate::thread::read_once_unlisted;
+
+mod defaults;
 
 /// The deadline of a registration whose fake holds its answer: it passes whatever its length,
 /// and a short one keeps the test short.
@@ -92,6 +101,47 @@ fn lower_priority() -> i32 {
     nice
 }
 
+/// A living thread of the test's own, as an audio client's stream keeps one, one nice level lower in
+/// priority than the test's thread. It tells its kernel id, then only waits for this to drop, which
+/// waits for its end.
+pub(super) struct OtherThread {
+    /// Its kernel id, as it told it.
+    pub(super) id: u64,
+    /// Its nice level.
+    pub(super) nice: i32,
+    stop: Option<SyncSender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl OtherThread {
+    pub(super) fn start() -> Self {
+        let (told, tells) = sync_channel(1);
+        let (stop, stopped) = sync_channel::<()>(0);
+        let thread = spawn_named("other", move || {
+            told.send((this_thread(), lower_priority())).unwrap();
+            // Nothing is sent: it ends when the other end drops, a panicking test's included.
+            let _dropped = stopped.recv();
+        });
+        let (id, nice) = tells.recv().unwrap();
+        Self { id, nice, stop: Some(stop), thread: Some(thread.unwrap()) }
+    }
+}
+
+impl Drop for OtherThread {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        let _ignored = self.thread.take().map(JoinHandle::join);
+    }
+}
+
+/// Registers the thread of kernel id `id`, as whoever was told an id does.
+fn register(
+    endpoints: &LinuxAudioEndpoints,
+    id: u64,
+) -> Result<eileen_platform::ThreadTicket, PlatformError> {
+    endpoints.register_thread(ThreadId::of_this_process(id)?)
+}
+
 #[test]
 fn register_audio_thread_promotes_the_calling_thread_and_its_ticket_reverts_it() {
     let bus = PrivateBus::start();
@@ -152,6 +202,134 @@ fn a_refused_registration_falls_back_to_high_priority_and_its_ticket_reverts_it(
         Ok(Call::HighPriority(thread, nice)),
         "back to the nice level it had"
     );
+}
+
+#[test]
+fn register_thread_promotes_the_thread_an_id_names_and_its_ticket_reverts_it() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let other = OtherThread::start();
+    let ticket = register(&endpoints, other.id).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit real-time", "as the fake grants");
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(other.id, 10)), "the thread named, at 10");
+    assert_eq!(fake.raised(), BTreeSet::from([other.id]), "and not the calling thread");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(other.id, other.nice)),
+        "back to the nice level it had, not the calling thread's, from the calling thread"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "with no call for the calling thread");
+    assert_eq!(fake.resume(), [], "and forgotten, so a resume after a suspend leaves it alone");
+}
+
+#[test]
+fn a_refused_thread_named_by_its_id_falls_back_to_high_priority_and_is_reverted() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    fake.refuse_realtime.store(true, Ordering::SeqCst);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let other = OtherThread::start();
+    let ticket = register(&endpoints, other.id).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit high priority", "as the fake grants");
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(other.id, 10)), "real-time first");
+    assert_eq!(calls.try_recv(), Ok(Call::HighPriority(other.id, -11)), "then high priority");
+    assert_eq!(fake.raised(), BTreeSet::from([other.id]), "and not the calling thread");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(other.id, other.nice)),
+        "back to the nice level it had"
+    );
+}
+
+#[test]
+fn an_id_no_thread_of_this_process_has_is_refused_with_no_call() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    let _fakes = Fakes::serve(&bus, fake);
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+    let parent = rustix::process::getppid().unwrap().as_raw_pid().unsigned_abs();
+    let cases = [
+        ("another process's", u64::from(parent)),
+        ("no thread's: the kernel's largest is 4194304", u64::from(i32::MAX.unsigned_abs())),
+        ("0, which rtkit takes for the main thread", 0),
+    ];
+    for (whose, id) in cases {
+        let refused = register(&endpoints, id).unwrap_err();
+        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "{whose}: not a limit's read");
+        assert_eq!(
+            refused,
+            PlatformError::NotFound { what: "a thread of this process" },
+            "{whose}"
+        );
+    }
+}
+
+#[test]
+fn a_ticket_whose_thread_has_ended_reverts_no_other_and_does_not_hold_its_drop() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    // The live reads, which fail once the thread has ended.
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+    let other = OtherThread::start();
+    let (thread, nice) = (ThreadId::of_this_process(other.id).unwrap(), other.nice);
+    let ticket = endpoints.register_thread(thread).unwrap();
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(thread.get(), 10)), "real-time at 10");
+    drop(other);
+    read_once_unlisted(thread).unwrap_err();
+    fake.report_reads.store(true, Ordering::SeqCst);
+    let before = Instant::now();
+    drop(ticket);
+    let waited = before.elapsed();
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(thread.get(), nice)),
+        "asked for the thread that ended, which rtkit does not find"
+    );
+    assert_eq!(calls.try_recv(), Ok(Call::Read("RTTimeUSecMax")), "and the read after it");
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing for any other thread");
+    assert!(waited < REVERT_WAIT, "rtkit's answer ends the wait, not its bound: {waited:?}");
+    assert_eq!(
+        endpoints.register_thread(thread).unwrap_err(),
+        PlatformError::Os { call: "getpriority", code: 3 },
+        "ESRCH: its id, taken while it lived, registers nothing now"
+    );
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "with no call");
+}
+
+#[test]
+fn a_ticket_leaves_a_new_thread_that_has_its_threads_id_as_it_is() {
+    // After a grant, and after the fallback of a refusal.
+    for refused in [false, true] {
+        let bus = PrivateBus::start();
+        let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+        fake.refuse_realtime.store(refused, Ordering::SeqCst);
+        let _fakes = Fakes::serve(&bus, fake.clone());
+        // The live reads. The fake's calls change nothing the kernel does, so at the revert they
+        // find the thread as they would a new one that the kernel gave the id to: on SCHED_OTHER,
+        // at a nice level of its own.
+        let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
+        let other = OtherThread::start();
+        let ticket = register(&endpoints, other.id).unwrap();
+        assert_eq!(calls.try_recv(), Ok(Call::Realtime(other.id, 10)), "real-time ({refused})");
+        if refused {
+            assert_eq!(calls.try_recv(), Ok(Call::HighPriority(other.id, -11)), "the fallback");
+        }
+        fake.report_reads.store(true, Ordering::SeqCst);
+        drop(ticket);
+        assert_eq!(
+            calls.try_recv(),
+            Ok(Call::Read("RTTimeUSecMax")),
+            "no revert, only the read that follows one ({refused})"
+        );
+        assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and nothing after it ({refused})");
+    }
 }
 
 #[test]
@@ -309,6 +487,48 @@ fn a_thread_already_real_time_registers_unchanged_and_its_ticket_reverts_nothing
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "no call, a limit's read included");
     drop(ticket);
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no revert");
+}
+
+#[test]
+fn a_thread_named_by_its_id_that_is_already_real_time_is_left_as_it_is() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    fake.report_reads.store(true, Ordering::SeqCst);
+    let _fakes = Fakes::serve(&bus, fake);
+    let other = OtherThread::start();
+    let named = ThreadId::of_this_process(other.id).unwrap();
+    // The thread named alone is real-time, not the calling one.
+    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE).reading_scheduling_with(move |thread| {
+        if thread == named { fifo(thread) } else { Ok(Scheduling::Other) }
+    });
+    let ticket = endpoints.register_thread(named).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit unchanged", "the policy of the thread named");
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "no call, a limit's read included");
+    drop(ticket);
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no revert");
+}
+
+#[test]
+fn a_real_time_thread_registers_another_that_is_not() {
+    let bus = PrivateBus::start();
+    let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
+    let _fakes = Fakes::serve(&bus, fake.clone());
+    let other = OtherThread::start();
+    let (this, policy) = (ThreadId::current(), fake.clone());
+    // The calling thread alone is real-time; the fake says how any other runs.
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake)
+        .reading_scheduling_with(move |thread| {
+            if thread == this { fifo(thread) } else { policy.scheduling(thread) }
+        });
+    let ticket = register(&endpoints, other.id).unwrap();
+    assert_eq!(ticket.task(), "RealtimeKit real-time", "whatever the calling thread has");
+    assert_eq!(calls.try_recv(), Ok(Call::Realtime(other.id, 10)), "the thread named, at 10");
+    drop(ticket);
+    assert_eq!(
+        calls.try_recv(),
+        Ok(Call::HighPriority(other.id, other.nice)),
+        "back to the nice level it had"
+    );
 }
 
 #[test]
@@ -488,24 +708,6 @@ fn a_ticket_that_holds_the_bridges_last_handle_leaves_a_slow_revert_to_finish() 
         "and the read after it, which only a promoter that outlived the ticket's wait sends"
     );
     assert_eq!(fake.resume(), [], "so the thread is off real-time and forgotten");
-}
-
-#[test]
-fn the_endpoint_methods_answer_unavailable() {
-    let bus = PrivateBus::start();
-    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
-    for category in [StreamCategory::Speech, StreamCategory::Communications] {
-        assert_eq!(
-            endpoints.default_capture(category),
-            Err(PlatformError::Unavailable { what: "default capture endpoint" }),
-            "PipeWire's graph is not on D-Bus: {category:?}"
-        );
-    }
-    assert_eq!(
-        endpoints.default_render_loopback(),
-        Err(PlatformError::Unavailable { what: "default render loopback" }),
-        "nor is the default sink's monitor"
-    );
 }
 
 #[test]

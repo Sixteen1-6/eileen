@@ -174,8 +174,11 @@ fn check_delayed_cancel(continuation: Option<&str>) {
     h.wait(end + 12_000 - h.now_ms);
     assert_eq!(h.now_ms, end + 12_000, "the tool call arrives after the window closes");
     let effects = h.step(control(turn, json!({ "job": { "name": "it" }, "action": "cancel" })));
+    let mut events = events(&effects);
+    // Unnamed, the turn was unsure: acting on it says it was for Eileen, so its words are known.
+    events.retain(|event| !matches!(event, BusEvent::Heard { .. }));
     assert_eq!(
-        events(&effects),
+        events,
         [&BusEvent::JobCancelled { job: report, by: CancelSource::Voice }],
         "only the job announced when the user spoke"
     );

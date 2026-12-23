@@ -61,10 +61,10 @@ const MAX_PATHS: usize = 4096;
 /// The longest extension, a file name's limit (`NAME_MAX`).
 const MAX_EXTENSION: usize = 255;
 
-const DEFAULTS: &str = "Default Applications";
-const ADDED: &str = "Added Associations";
-const REMOVED: &str = "Removed Associations";
-const CACHE: &str = "MIME Cache";
+pub(crate) const DEFAULTS: &str = "Default Applications";
+pub(crate) const ADDED: &str = "Added Associations";
+pub(crate) const REMOVED: &str = "Removed Associations";
+pub(crate) const CACHE: &str = "MIME Cache";
 
 /// What the refusals of the files name.
 const DATABASE: &str = "MIME database";
@@ -266,7 +266,7 @@ struct Level {
 
 /// The lines of every group called `name` in `file`, each key once with the IDs of its last
 /// line, as `GLib` reads a key written twice; a localized key is not one of them.
-fn group(file: &KeyFile, name: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn group(file: &KeyFile, name: &str) -> Vec<(String, Vec<String>)> {
     let mut lines: Vec<(String, Vec<String>)> = Vec::new();
     let mut places: BTreeMap<&str, usize> = BTreeMap::new();
     let found = file.groups.iter().filter(|(group, _)| group == name).flat_map(|(_, lines)| lines);
@@ -283,7 +283,7 @@ fn group(file: &KeyFile, name: &str) -> Vec<(String, Vec<String>)> {
 }
 
 /// The IDs `lines` list for `mime`, whose keys may be its aliases.
-fn ids(lines: &[(String, Vec<String>)], database: &Database, mime: &str) -> Vec<String> {
+pub(crate) fn ids(lines: &[(String, Vec<String>)], database: &Database, mime: &str) -> Vec<String> {
     let matching = lines.iter().filter(|(key, _)| database.canonical(key) == mime);
     matching.flat_map(|(_, ids)| ids.iter().cloned()).collect()
 }

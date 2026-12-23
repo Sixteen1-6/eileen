@@ -567,8 +567,44 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   committed. That test has not run on Windows. On the owner's Mac, with `ort` moved out of the
   Windows table for the trial only, it passed against ONNX Runtime 1.30.0 and 1.32.0, at most
   5e-7 from the reference. The model came from a package cache already on that Mac and has the
-  pinned hash. Still to come: the run that loads it, `eileen-speech setup`, the start-up check of
-  `onnxruntime.dll`, the time per window, and what the process does when the model keeps failing.
+  pinned hash. Still to come: the run that loads it, the start-up check of `onnxruntime.dll`, the
+  time per window, and what the process does when the model keeps failing.
+
+- `wp4/s1-speech-setup` (the download of the models): `eileen-speech setup` lists every model of
+  `models.toml` with its size, its license, its address and the hosts it may be sent on to, asks
+  once (or takes `--yes`), and puts each missing file into the data folder's `models` folder when
+  its size and SHA-256 are the listed ones. A license whose entry has `terms` is accepted by a yes
+  of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
+  every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
+  user's yes is missing, as it is when the question or the answer would not be on a terminal. The
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, and on Linux, since
+  `wp10/speech-setup-data-dir`, `eileen run`'s own: `$XDG_DATA_HOME/eileen`, else
+  `~/.local/share/eileen`.
+  `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
+  `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
+  Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
+  `curl` against a server on the same machine, with made-up bytes), `setup::tests`,
+  `it::process::setup_with_nobody_to_ask_says_what_it_would_fetch_and_makes_nothing` and the fuzz
+  target `download_head`. No model was downloaded: the answers for the Silero and Smart Turn files
+  were read by their heads only, and have the listed sizes and hosts. Hugging Face picks the host
+  it sends a download on to: from the Mac this was built on it is `us.aws.cdn.hf.co`. A user sent
+  elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
+  have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
+  by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
+  this command, which has to hand it `EILEEN_DATA_DIR` on macOS: there setup has no folder of its
+  own accord, while `eileen run` falls back to one.
+
+- `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
+  frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
+  which stand behind the `transducer::Network` trait. `Shape::read` checks the encoder's metadata
+  and `Tokens::read` the token list; loading also runs each network once. A `State` is one turn,
+  about 7.7 MB with the real model's caches, and `flush` decodes it to its end, on a copy when the
+  turn may go on, giving up between encoder runs when told to. Evidence: `transducer::tests`, on
+  a toy network whose words are written into its mel frames. No real model has run in it:
+  Nemotron's files wait for the owner's yes. Still to come: the three sessions on `ort`, which
+  also have to check the graphs' own input shapes, and the word error rate of the whole recognizer.
+  `MAX_TOKENS` counts on a turn of at most 120 s, which `listen` does not enforce yet: it has to end
+  a longer one with `MaxLength` before the engine that uses this loop, or a long turn is lost.
 
 - `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
   microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
@@ -606,10 +642,51 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     runs), the same for a turn of 1 s and of 8 s, and the copy of 8 s of audio 3 microseconds,
     which is all that is left on the connection's task. The model itself is unmeasured here:
     section 4.3's 70 to 100 ms, up to about 250 ms on a busy PC, stand until the test above runs.
-  - **Still to come.** The run that loads it, `eileen-speech setup`, the `turn.detect` span, votes
-    that keep up with a replay (decision below), and acceptance 4, on the synthetic set and on real
-    sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
+  - **Still to come.** The run that loads it, the `turn.detect` span, votes that keep up with a
+    replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
+
+- `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
+  voice's threads will use, with no engine behind them yet, so the core sees what it saw before.
+  - **The pipe.** `pipe::Stages` has three more calls. `ready` waits until an engine rings, `pump`
+    sends what it has, between two reads, and `fit`, asked once a second and after each audio
+    frame, says whether the engines still work. An engine and the core's audio take turns, so a
+    replay does not hold up the engine's words and an engine that rings without end does not hold
+    up the audio. A call that hangs stops the `Pong`s and nothing else, and they come back when it
+    does; an engine that keeps failing ends the connection, and the process with it.
+    `Replies::event_at` stamps an event that waited with the number of the audio frame that caused
+    it, and `Replies::has_room` is what a pump asks before each reply, since a refused one is gone.
+  - **The threads.** `lane` has what every engine's thread shares: the `Bell` it rings, the `Beat`
+    around each call into its model, and `Unfit`. `decoder` and `synth` have what the two threads
+    are given and what they drive, `Decoder` and `Synth`, with the `Stop` that takes a clause back
+    and the `Pieces` it answers through, which always have a place left for the clause's end.
+  - **Listening.** `listen::Recognizer` answers with a `Partial`, which says whether it covers every
+    window heard, and with a `Final`, the words or the place they will come to. Until the outbox
+    part, an end whose words are not there goes out without them; no recognizer does that yet.
+  - **Voice activity that keeps failing** now ends the connection: 30 windows in a row, about a
+    second, that could not be scored. The next process hears what the core's ring still holds, so
+    until then nothing may tell the core that such audio is done with. A replay can bring all of it
+    between two ticks of the clock, so `fit` is asked after each frame too. And a window that was
+    not scored now reads as the one before it, not as silence: as silence it ended the turn of
+    someone who spoke on, after 0.2 s with a vote of "complete" and after 1.2 s without.
+  - **The contract.** Which `seq` an event carries that waited for an engine, and from when until
+    when a turn counts as open for `turn`, are in `FrameHeader`'s comments by
+    `amend/speech-through-ort` (decision D98). No field, type or byte changed.
+  - **For the parts that follow.** Each later module is in `lib.rs` as a file that holds its plan
+    only (`outbox`, `asr`, `nemotron`, `speaking`, `voice`, `kokoro`, `phonemes`, `engines`), so
+    none of them edits `lib.rs`. `lane`, `decoder` and `synth` each expect `dead_code` at their
+    top, and the part that first uses one takes that line out.
+  - **Evidence.** `pipe::tests::engines` (paused time, one of them with a real thread inside a
+    real call that hangs), `stages::tests::deaf` (voice activity that breaks in a full replay and
+    at each point of live speech, over a real connection), `lane::tests`, `synth::tests`, and new
+    tests in `listen::tests`, `stages::tests` and `silero::tests`. The stub's tests are unchanged
+    but for a check, made as it compiles, that its script can move to another thread.
+  - **Still to come.** The engines' threads themselves; the pipe leaving a replay unread while a
+    question asked on it is open (Smart Turn's decision below); `Listening::open_turn` naming the
+    oldest open turn over all sources, not the first source's (the outbox part), which matters once
+    the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
+    open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
+    before the 30th, under a second of audio, with the start of a sentence if one began just then.
 
 ## Surprises
 
@@ -1274,11 +1351,63 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Better here.** The start. A replay can begin right on a word, and with an empty memory 17
     of 198 words that began at once were missed; after two windows of silence none was. A cleared memory stays
     empty, because a warmed one takes music for speech about three times as often.
-  - A window that fails, a score outside 0 to 1 or a memory that is not a number counts as silence
-    and starts the source afresh. It is logged once until 5 s of good windows have passed. As
+  - A window that fails, a score outside 0 to 1 or a memory that is not a number is not scored
+    and starts the source afresh; `listen` takes it as the window before it. It is logged once until 5 s of good windows have passed. As
     read, none of the others checks the memory for this.
   - These are synthetic voices in clean audio. The owner's consented recordings (acceptance 4)
     still decide the thresholds, the 5 s and the run of 8.
+
+- The recognizer's search and its confidence (`wp4/s1-speech-transducer`): greedy, begun and ended
+  in silence, and as certain as its least certain word.
+  - **Read.** NVIDIA NeMo's
+    [rnnt_greedy_decoding.py](https://github.com/NVIDIA-NeMo/NeMo/blob/8e1deee609bf5cbf59f993c51c7d15378ec9d5f9/nemo/collections/asr/parts/submodules/rnnt_greedy_decoding.py),
+    `streaming_utils.py`, `conformer_encoder.py`, `features.py` and `asr_confidence_utils.py`
+    (Apache-2.0); sherpa-onnx's
+    [greedy search](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-transducer-greedy-search-nemo-decoder.cc),
+    `online-transducer-nemo-model.cc`, `symbol-table.cc` and the model's `export_onnx.py`
+    (Apache-2.0); NVIDIA's
+    [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/6315159a53bb17472d36e0e08b38c805aa45a30d/src/asr/runner.cpp)
+    (Apache-2.0); parakeet-rs's
+    [nemotron.rs](https://github.com/altunenes/parakeet-rs/blob/ddf25e46963f8defea4ffe3170f0852abd5c52f0/src/nemotron.rs)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** 56 new mel frames behind 9 old ones, 7 encoder frames a run, 10 tokens a frame at
+    most, the blank as the last token and as the prediction network's first input.
+  - **The first window.** The exported graph always drops the two encoder frames its old mel frames
+    make. sherpa-onnx starts a stream with real sound in their place, so the first 80 ms or more
+    of a word have no encoder frame of their own, and parakeet-rs fills it with 0.0, which is loud
+    in this mel. Here it is the mel's own silence, -16.6355, as NeMo pads.
+  - **The end.** A word can come out some encoder frames after its sound. sherpa-onnx pads once, by
+    a length that differs: 0.3 s in this model's C example, 0.4 s in its Node one, 0.66 s in
+    `online-decode-files.py`, 0.8 s in the command line tool and 1 s in the test script of this
+    model's QNN export. NeMo-Speech.cpp pads 121 mel frames, enough for two runs, at the end of
+    the stream only, because words can come out in them alone; it leaves a pause unpadded, since
+    padding there can delete words from the next sentence. Here the late words come at a pause
+    too, because a copy is padded. They have at least a whole run of silence, 560 ms, to come out
+    in: a flush ends when a run of silence alone gave nothing, after two runs at most. So nearly
+    every pause costs two encoder runs. Whether one would do has to be measured with the real
+    model.
+  - **The confidence** is not a mean of the tokens' probabilities. Laptev and Ginsburg
+    ([arXiv 2212.08703](https://arxiv.org/abs/2212.08703), the basis of NeMo's confidence)
+    measured a Conformer transducer on LibriSpeech's test-other. The area under the curve for
+    telling a wrong word is 21 with probabilities, multiplied, and 47 with entropy of order 1/3
+    and the minimum. At a cost of 5 percent of the right words, that finds 39 percent of the
+    words heard in noise, against 18. NeMo offers the entropy in forms that rank a token the same.
+    Its default, Tsallis with an exponential, reads low: a calibration error of 29 percent and a
+    normalised cross entropy of -2.2, where 0 is a guess. Rényi's, linear, has 0.14, the best of
+    the eight forms compared, and 6 percent, so it is used here. Its price is that the useful
+    thresholds lie closer together.
+  - **The minimum, not a mean.** In that paper the minimum (47) also beats the mean of the same
+    entropy (33). In a short command the reason is plain: six tokens with the probabilities .99,
+    .98, .99, .35, .99 and .98 have a geometric mean of .83, and one of them is the wrong word.
+    Punctuation is left out, since a doubtful comma says nothing about the words.
+  - **What it cannot say.** Words the model left out leave no trace. A long turn scores lower than
+    a short one, having more tokens to be the least. The number depends on how the int8 joiner
+    spreads its smallest scores: a token of 0.9999 reads 88 when the other thousand stand 22 below
+    it, and 55 when they stand 15 below. So a threshold has to be measured with this model and
+    this measure.
+  - **Trust.** Softmax takes the highest score off first and sums in f64, so no score overflows;
+    one that is not finite ends the turn with an error, as does a turn of over 2,000 tokens, so
+    the text of any turn fits its `EndOfTurn` event. As read, none of the others checks its scores.
 
 - The recognizer's log-mel (`wp4/s1-speech-nemo-mel`) follows NeMo, which trained the model, where
   sherpa-onnx, which exported it, differs.
@@ -1374,9 +1503,79 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **What these numbers do not say.** LiveKit ran the model's full-precision build, not the 8-bit
     one Eileen ships, on conversations and not on commands to a PC. The owner's recordings
     (acceptance 4) still decide.
+- How setup fetches (`wp4/s1-speech-setup`): the OS's `curl`, checked by Eileen.
+  - **Read.** rustup's
+    [download/mod.rs](https://github.com/rust-lang/rustup/blob/8a5817139a439da992c1e28a65fb3fd94352dae0/src/download/mod.rs)
+    and `dist/download.rs` (Apache-2.0 or MIT), Ollama's
+    [download.go](https://github.com/ollama/ollama/blob/8a71c43b48a2f3adc89651b62d0ee95060f08cea/server/download.go)
+    and `transfer/redirect.go` (MIT), and huggingface_hub's
+    [file_download.py](https://github.com/huggingface/huggingface_hub/blob/be0facfca4a5ef2237a728ae1a51cdfc7e623465/src/huggingface_hub/file_download.py)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The client.** Section 4.1 does not use `hyper`, which rules out `reqwest`; `ureq` is in the
+    lock only for a build script, and `deny.toml` bans it elsewhere. Section 2.5 already runs
+    `curl.exe` through the supervisor for its registry query, so setup does the same: no HTTP or
+    TLS crate to pin, and the OS keeps `curl` patched. Its price is a process for each request and
+    an answer's head to read, which is why `download_head` exists.
+  - **The same.** From rustup, hashing a partial file again before going on, starting once more when
+    a resumed file has the wrong hash, and 1 MiB as the progress a try has to make. rustup does not
+    count a try that made it; here the count of five starts again, but a try that threw bytes away
+    stays in it, so a server that serves no ranges and keeps cutting is given up after five
+    requests. From Ollama, giving up a silent connection and judging a redirect before following it.
+  - **Better here.** The size is known beforehand, so a wrong one is refused before the first byte
+    and no byte over it is written. Each entry names the hosts it may be sent on to, compared
+    exactly; rustup and huggingface_hub follow a redirect to any host. Each MiB has 64 s to come,
+    which is 16 KiB/s, so a server that sends a little now and then is given up after five tries,
+    with what came kept for the next run. A connection just above that is not, nor one that breaks
+    off after each MiB, so 464 MB can still take 8 hours or more. `curl` also ends itself after 30 s
+    under that speed, since on macOS Ctrl+C leaves it running. One lock covers the folder: after its
+    yes, a second run says so and touches nothing.
+  - **Refused, not worked with.** An answer that names no length, since the size could then be judged
+    only after the bytes. A proxy that strips the length is told so in plain words.
+  - `curl` gets no configuration file and only the variables for the proxy, the certificates and
+    Windows' own TLS. All a server learns is the user agent `eileen-setup`.
+
+- How slow engines meet the pipe (`wp4/s1-speech-seams`): each on a thread of its own, heard
+  through a bell, and watched from the connection's task.
+  - **Read.** Chromium's
+    [hang_watcher](https://github.com/chromium/chromium/blob/0cbe3453ec86d231fd41483b85653289e5c02cc0/base/threading/hang_watcher.h)
+    (BSD-3-Clause); Kyutai's Moshi server,
+    [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs),
+    `asr.rs` and `tts.rs` (Apache-2.0 for the Rust code); LiveKit agents'
+    [supervised_proc.py](https://github.com/livekit/agents/blob/8be63d8b8f2c15ce26892e99e5728f823ac4836f/livekit-agents/livekit/agents/ipc/supervised_proc.py)
+    and `inference_proc_lazy_main.py` (Apache-2.0); llama.cpp's
+    [server-queue.h](https://github.com/ggml-org/llama.cpp/blob/d106dbe71754139eb02cee17317ee915e8ffc0cd/tools/server/server-queue.h)
+    (MIT); .NET's
+    [CancellationTokenSource](https://github.com/dotnet/runtime/blob/ed5178e2e200b3a083d37757e93b8cbc28f458d9/src/libraries/System.Private.CoreLib/src/System/Threading/CancellationTokenSource.cs)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** The model runs on a thread of its own, and work for a listener who has gone is
+    dropped (Moshi). The watched thread only notes a time, and another one compares (Chromium). A
+    hook set on a clause that is already stopped runs at once (.NET), so a stop between two runs of
+    a model is never missed.
+  - **Better here.** As read, LiveKit answers its pings from an event loop beside the model, and
+    Moshi pings its client whatever the model's thread does, so a model that hangs still looks
+    alive in both. Here a hung call stops the `Pong`s, which is what the core already acts on.
+    Only the call counts, never time in a queue, so an engine that is behind is not taken for one
+    that hangs. Chromium has to set scopes aside after the PC slept; here the question is asked
+    afresh every second and nothing is remembered, so a call that comes back is forgiven. Moshi
+    looks for new work every 2 ms over channels without a limit; here a bell wakes the task, and
+    every queue has a maximum.
+  - **Turns, not a fixed order.** Putting the engines before the read keeps a replay from holding
+    them up, but alone it lets an engine that always has more keep the core from being heard. So an
+    engine that had its say waits for the next read, unless there is nothing to read.
+  - **Asked by the clock.** The question whether the engines work is asked on the one second tick
+    and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
+    frame and each pump too, because a replay brings minutes of audio between two ticks, and
+    because what an engine said before it failed must not leave.
+  - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
+    again therefore waits until no turn was open and nothing was said for longer than the 2 s a
+    write may take, or it swallows a turn that had just ended.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
+- Setup's fuzz target (`wp4/s1-speech-setup`). Section 4.7's table does not list `download_head`;
+  an amendment should add it, and section 4.2 could name `curl` as what fetches the models.
+- The Silero entry's revision. `v6.2` is a tag, which its owner can move. The SHA-256 makes a moved
+  one fail, not pass, but a commit in the address would keep the download working.
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
   section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
   section 6.6 should say so in an amendment.
@@ -1395,6 +1594,11 @@ Open questions the speech series has raised, each proposed in its pull request:
   First numbers (`wp4/s1-speech-vad`, clean synthetic voices): every "no", "stop" and "yes" from
   a warm memory gave a run of at least 8 windows, but some only just, so a quick or quiet word
   can fall short. That speaks for a run of 5 or 6 once real recordings can confirm it.
+- What the recognizer's confidence is compared with (`wp4/s1-speech-transducer`). BUILD.md
+  section 2.8's accent check records the "mean token confidence" and has 0.80 as a placeholder.
+  The recognizer gives its least certain token instead (decision above), whose usual values are
+  not known yet, so an amendment should say "the recognizer's confidence" and drop the 0.80. Until
+  the 10th percentile is measured with the real model, nothing should act on the percent.
 - What a middling end-of-turn score does (`wp4/s1-speech-smart-turn`). Section 2.8 knows only
   "complete" and "not complete". On the same eot-bench file, ending at once from 95 and after 600 ms
   of silence from 50 cuts off about as many hesitations as one bar at 90 (21.6% and 21.7%) with
@@ -1406,9 +1610,6 @@ Open questions the speech series has raised, each proposed in its pull request:
   the spoken numbers cut off at least once, at a bar of 50, from 28% to 5% in English (30% to 8%
   with Hindi) and held back 6% of real ends; its audio is read speech at 8 kHz. Proposed as a part of its
   own in `turn`.
-- Voice activity that keeps failing. Each window then counts as silence, so Eileen is deaf with a
-  live heartbeat. `Stages` has no way to end the connection, which would make the core start the
-  process again; the run that loads the models should add one.
 - A turn dropped by a capture break. The contract has no event for it, so the core stays in
   its hearing phase until the next speech brings a new ID (above). An `EndOfTurn` reason for a
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.

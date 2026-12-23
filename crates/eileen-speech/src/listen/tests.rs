@@ -9,20 +9,33 @@ use eileen_contracts::speech::{
     AUDIO_FRAME_SAMPLES, AudioFlags, LanguageSupport, TurnEndReason, VoiceEvent,
 };
 
-use super::{Heard, Listener, MintTurn, OPEN_AFTER, PRE_ROLL, Recognizer, VoiceActivity};
+use tokio::sync::oneshot;
+
+use super::{
+    Final, Heard, Listener, MintTurn, OPEN_AFTER, PRE_ROLL, Partial, Recognizer, VoiceActivity,
+};
 use crate::pipe::AudioIn;
 use crate::turn::{Ballot, TurnDetector, Vote};
 
-/// Speech probabilities, one per window, then silence.
+/// Speech probabilities, one per window, then silence. [`LOST`] is a window it cannot score.
 #[derive(Default)]
 struct Script {
     probabilities: VecDeque<f32>,
+    failures: u32,
     resets: usize,
 }
 
+const LOST: f32 = -1.0;
+
 impl VoiceActivity for Script {
     fn speech_probability(&mut self, _window: &[i16; AUDIO_FRAME_SAMPLES]) -> f32 {
-        self.probabilities.pop_front().unwrap_or(0.0)
+        let probability = self.probabilities.pop_front().unwrap_or(0.0);
+        self.failures = if probability < 0.0 { self.failures + 1 } else { 0 };
+        probability.max(0.0)
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
     }
 
     fn reset(&mut self) {
@@ -47,18 +60,21 @@ fn words(count: usize) -> String {
 
 /// Hears window ids (each window's first sample). Its partial gains a word for every `per`
 /// windows heard in the turn, up to four, and is stable from the 40th. Settling decodes a part
-/// window's worth as a word too, as a streaming recognizer pads its last chunk.
+/// window's worth as a word too, as a streaming recognizer pads its last chunk. `finals` answer
+/// for its first turns.
 struct Words {
     per: usize,
     heard: Vec<i16>,
     turn: usize,
     resets: usize,
     text: String,
+    finals: VecDeque<Final>,
 }
 
 impl Words {
     fn every(per: usize) -> Self {
-        Self { per, heard: Vec::new(), turn: 0, resets: 0, text: String::new() }
+        let finals = VecDeque::new();
+        Self { per, heard: Vec::new(), turn: 0, resets: 0, text: String::new(), finals }
     }
 }
 
@@ -73,14 +89,15 @@ impl Recognizer for Words {
         self.text = words(self.turn.div_ceil(self.per));
     }
 
-    fn partial(&self) -> (&str, bool) {
-        (&self.text, self.turn >= 40)
+    fn partial(&mut self) -> Partial {
+        Partial { text: self.text.clone(), stable: self.turn >= 40, current: true }
     }
 
-    fn finish(&mut self) -> Heard {
+    fn finish(&mut self) -> Final {
         let text = std::mem::take(&mut self.text);
         self.turn = 0;
-        Heard { text, confidence_pct: 87 }
+        let heard = Final::Ready(Heard { text, confidence_pct: 87 });
+        self.finals.pop_front().unwrap_or(heard)
     }
 
     fn reset(&mut self) {
@@ -151,7 +168,8 @@ struct Run {
 
 impl Run {
     fn build(probabilities: impl IntoIterator<Item = f32>, complete: bool, per: usize) -> Self {
-        let vad = Script { probabilities: probabilities.into_iter().collect(), resets: 0 };
+        let probabilities = probabilities.into_iter().collect();
+        let vad = Script { probabilities, ..Script::default() };
         Self {
             listener: Listener::new(3, vad, Words::every(per)),
             detector: Detector { complete, votes: Vec::new() },
@@ -361,6 +379,20 @@ fn hysteresis_keeps_a_wavering_voice_in_one_stretch_of_speech() {
 }
 
 #[test]
+fn a_window_that_cannot_be_scored_reads_as_the_one_before_it() {
+    let lost = || std::iter::repeat_n(LOST, 20);
+    // Lost in quiet, then in speech, then in the pause that ends the turn at its seventh window.
+    let mut run = Run::new(
+        lost().chain(speech(9)).chain(lost()).chain(speech(1)).chain(quiet(2)).chain(lost()),
+    );
+    run.hear(72, 1_000, AudioFlags::NONE);
+    assert_eq!(
+        run.moments(),
+        [(28, "started", id(1)), (51, "ended", id(1)), (57, "end of turn", id(1))]
+    );
+}
+
+#[test]
 fn speech_after_a_pause_continues_the_turn_and_the_next_turn_gets_a_new_id() {
     let probabilities =
         speech(8).chain(quiet(3)).chain(speech(2)).chain(quiet(20)).chain(speech(8));
@@ -478,6 +510,25 @@ fn words_the_recognizer_settles_in_a_pause_go_out_and_reach_the_vote() {
         (text.get().as_str(), *reason, *silence_ms),
         ("turn", TurnEndReason::SmartTurn, 224)
     );
+}
+
+#[test]
+fn an_end_goes_out_with_the_words_that_are_there() {
+    let (there, first) = oneshot::channel();
+    there.send(Heard { text: "from the thread".to_owned(), confidence_pct: 61 }).unwrap();
+    let (_late, second) = oneshot::channel();
+    let (gone, third) = oneshot::channel();
+    drop(gone);
+    for (words, expected) in [(first, ("from the thread", 61)), (second, ("", 0)), (third, ("", 0))]
+    {
+        let mut run = Run::new(speech(8));
+        run.listener.asr.finals.push_back(Final::Awaited(words));
+        run.hear(8 + 20, 1_000, AudioFlags::NONE);
+        let VoiceEvent::EndOfTurn { text, asr_confidence_pct, .. } = run.end_of_turn() else {
+            panic!("not an end of turn");
+        };
+        assert_eq!((text.get().as_str(), *asr_confidence_pct), expected);
+    }
 }
 
 #[test]
