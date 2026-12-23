@@ -1,5 +1,5 @@
 //! The inputs `LinuxShell::with_inputs` hands the core: the mute hotkey's press and the tray's
-//! mute item, each a mute and nothing more while no `set_tray` says that the core is muted
+//! mute item, each a mute and nothing more while the tray does not show the core muted
 //! (`shell_unmute` has the presses that unmute), through a bridge on the private bus, against the
 //! `GlobalShortcuts` portal fake and the tray watcher fake, with `shell_host`'s, `shell_shortcuts`'
 //! and `tray`'s rigs. The hotkeys' presses are timed by a `ManualClock` the test moves.

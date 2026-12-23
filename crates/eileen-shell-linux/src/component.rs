@@ -25,8 +25,9 @@
 //!   the config's deadline, and its answer goes unlogged, so neither stops the other:
 //!   without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, the hotkey is
 //!   `Unavailable` and the tray works, and without a tray watcher, as on GNOME without its
-//!   `AppIndicator` extension, the tray is `Unavailable` and the hotkey works. The tray's item
-//!   stays on the bus and registers once a watcher comes.
+//!   `AppIndicator` extension, the tray is `Unavailable` and the hotkey only mutes, since nothing
+//!   shows that the core is muted. The tray's item stays on the bus and registers once a watcher
+//!   comes, and from then on a press can unmute.
 //! - **The hotkey's later tries.** At sign-in the autostart entry can start Eileen before the
 //!   portal is ready, and the call then finds no portal, or none that answers within the
 //!   deadline. The thread tells the task, which waits the next of
@@ -48,9 +49,8 @@
 //!   and hands the thread a job only when it changed, so a new `Hearing` level draws nothing.
 //!   The thread reads the channel before each job and at start, and calls `set_tray` within the
 //!   config's deadline when it changed: a change that finds the queue full shows once the job
-//!   under way ends, and a core that starts muted, once WP2's store resumes
-//!   `CoreSnapshotV1::muted`, shows muted from its first snapshot (`eileen run` refuses
-//!   `--muted` until then). The claim is opt-in because the driver refuses a family two
+//!   under way ends, and a core that starts muted, as `eileen run --muted`'s does, shows muted
+//!   from its first snapshot. The claim is opt-in because the driver refuses a family two
 //!   components claim, and no HUD runs on Linux yet: a root sets it only while nothing else it
 //!   starts claims `Hud` (WP10's record, point 34).
 //! - **Each toast** is one bridge call within the config's deadline: a [`Notifier`] made on the
@@ -72,9 +72,10 @@
 //! as the owner's Windows shell has it for a click nothing vouches for. A portal shortcut's press
 //! names no device, but only the connection that serves the shell's portal session can send one,
 //! so it counts for unmute and for nothing more: approve and deny stay voice only. Without the
-//! portal, as on Ubuntu 24.04, and with one that gives its signals no times, as KDE Plasma's does
-//! (kglobalacceld sends every one 0), nothing unmutes but a restart, and once WP2's store persists
-//! the core's snapshot (`CoreSnapshotV1::muted`) nothing does.
+//! portal, as on Ubuntu 24.04, with one that gives its signals no times, as KDE Plasma's does
+//! (kglobalacceld sends every one 0), and while no tray watcher has the item, nothing unmutes but
+//! a restart without `--muted`, and once WP2's store persists the core's snapshot
+//! (`CoreSnapshotV1::muted`) nothing does.
 //!
 //! Traps:
 //!
