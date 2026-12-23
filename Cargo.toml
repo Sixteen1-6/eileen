@@ -192,6 +192,15 @@ sonora = "0.2.0"
 sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }   # static fails to link on MSVC 14.42
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "copy-dylibs"] }   # rc.14 and rc.15 are too new; copy-dylibs puts the DLLs beside test binaries
 realfft = "3.5.0"
+# ptts 0.8.2 (2026-12-08, MIT OR Apache-2.0): Phonon 31M's maker's own pure-Rust runtime on the xn
+# tensor crate, the newest release past the cooling-off period on 2026-12-23. Exact, so a lock
+# never takes 0.8.5 or later before they pass it. Default features off: never `hub` (downloads);
+# `hf` reads the model's tokenizer.json. Decision D101 records the choice.
+ptts = { version = "=0.8.2", default-features = false, features = ["hf"] }
+# xn 0.2.15 (2026-11-20, MIT OR Apache-2.0), the tensor crate under ptts, named only for
+# `threadpool::start_pool_with`, which sizes its pool with no environment variable. Not exact:
+# the lock holds 0.2.15 until 0.2.16 (2026-12-14) passes the cooling-off period on 2026-12-28.
+xn = { version = "0.2.15", default-features = false }
 # rtrb: the newest non-yanked release crates.io listed on 2026-10-21 (0.4.0, released 2026-08-17;
 # 0.3.5 is a later backport on the 0.3 line)
 rtrb = "0.4.0"
