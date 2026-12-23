@@ -13,11 +13,14 @@
 //!   when the core last said it was muted and the user can know it; any other press goes on as
 //!   `SetMute(true)`. A press made to mute can come after another mute, a spoken one say, and a
 //!   toggle would then open the microphone. So the first press after a mute that no press here
-//!   asked for only mutes, until the tray has said so for [`REACTION`]. That is counted from the
-//!   end of the drawing, so a press the host hears late because it was drawing is still in time.
-//!   The price: a user who says "mute" and within the second presses to unmute stays muted, the
-//!   tray goes on saying so, and their next press, however soon, unmutes. One press more is the
-//!   smaller mistake; the other is a microphone that is on while they believe it is off.
+//!   asked for only mutes, until the tray has said so for [`REACTION`]. The second starts only
+//!   when the host answers that it drew the mute: a drawing refused, or late past the host's
+//!   deadline, starts none, so a press the host hears late because it was drawing is still in
+//!   time. A `SetMute(true)` from the host is no press here: nothing vouched that the user made
+//!   it, so it does not tell that they know of the mute. The price: a user who says "mute" and
+//!   within the second presses to unmute stays muted, the tray goes on saying so, and their next
+//!   press, however soon, unmutes. One press more is the smaller mistake; the other is a
+//!   microphone that is on while they believe it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
 //!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
 //!   seeing an answer, and stopping the microphone is the reading that is always safe.
@@ -29,9 +32,11 @@
 //!   [`KEEP_EVERY`] a host that did not open is opened again, a refused hotkey is asked for again
 //!   and the tray is drawn again, refused or not: a PC too busy at sign-in, a chord another app
 //!   gives back and an icon the taskbar lost unnoticed all mend by themselves. A hotkey that was
-//!   registered is not asked for twice, since a host may refuse a chord it already has. A host
-//!   that ended by itself says so when the tray is next drawn ([`GONE`]): it is dropped, with its
-//!   hotkey, and the pause after opens another, so both are back within two pauses.
+//!   registered is not asked for twice, since a host may refuse a chord it already has. News does
+//!   not put this off: an effect the core made a pause after the first since the last keep, by
+//!   the core's own stamp, brings it, so it comes within three pauses however busy the core is.
+//!   A host that ended by itself says so when the tray is next drawn ([`GONE`]): it is dropped,
+//!   with its hotkey, and the next keep opens another.
 //! - **Bounds.** One waiting press, one mute, [`TOASTS_MAX`] toasts; a toast past them, or with no
 //!   host to show it, is dropped.
 //! - **The end.** The host is dropped, and the thread joined, before the component's future ends.
@@ -229,7 +234,7 @@ async fn run<H: ShellHost + 'static>(
             Poll::Pending => next.as_mut().poll(cx),
         });
         let Some(effect) = effect.await else { break };
-        desk.take(effect.body);
+        desk.take(effect);
     }
     drop(stopping);
     poll_fn(|cx| desk.poll_ended(cx)).await;
@@ -272,17 +277,31 @@ struct State {
     waiting: Option<UserInput>,
     /// The mute of the core's last snapshot; `None` before the first.
     muted: Option<bool>,
-    /// The user knows of the mute: they pressed since the core last was not muted, or have had
-    /// [`REACTION`] to see it.
-    aware: bool,
+    /// What the user can know of the mute.
+    notice: Notice,
     toasts: VecDeque<Toast>,
     /// The mute or the toasts changed since the thread last looked.
     news: bool,
     /// What is missing, and the tray, have been asked for since the last pause ended.
     kept: bool,
+    /// When the core made the first effect since then, by its stamp.
+    news_since: Option<MonoTime>,
     phase: Phase,
     /// Wakes the component's task when its thread ends.
     waker: Option<Waker>,
+}
+
+/// What the user can know of the mute.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    /// The tray has not shown it, as far as the host answered.
+    #[default]
+    Unshown,
+    /// The host said it drew it; after [`REACTION`] the user knows.
+    Shown,
+    /// They know: they pressed since the core last was not muted, or have had [`REACTION`] to
+    /// see it.
+    Known,
 }
 
 /// Where the component's thread is.
@@ -309,6 +328,9 @@ impl State {
     fn work(&mut self) -> Option<Work> {
         let (news, kept) = (self.news, self.kept);
         (self.news, self.kept) = (false, true);
+        if !kept {
+            self.news_since = None;
+        }
         (news || !kept).then(|| Work {
             muted: self.muted,
             toasts: std::mem::take(&mut self.toasts),
@@ -316,9 +338,22 @@ impl State {
         })
     }
 
-    /// Whether the core is muted and the user may not know it yet.
+    /// Whether the tray shows a mute the user may not know of yet.
     const fn unseen(&self) -> bool {
-        matches!(self.muted, Some(true)) && !self.aware
+        matches!((self.muted, self.notice), (Some(true), Notice::Shown))
+    }
+
+    /// An effect the core made at `made` puts the keep off by no more than [`KEEP_EVERY`] from
+    /// the first since the last. A stamp from before it is a core that started again.
+    fn made(&mut self, made: MonoTime) {
+        match self.news_since {
+            Some(since) if since <= made => {
+                if Duration::from_nanos(made.0 - since.0) >= KEEP_EVERY {
+                    self.kept = false;
+                }
+            }
+            Some(_) | None => self.news_since = Some(made),
+        }
     }
 
     /// How long the thread waits when there is nothing to do.
@@ -343,11 +378,15 @@ impl Desk {
     }
 
     /// What the user asked, from the thread that heard it. Only a press at a mute the core has
-    /// told of, and the user knows of, may go on as a toggle.
+    /// told of, and the user knows of, may go on as a toggle. A mute nothing vouched for does not
+    /// tell that the user knows.
     fn ask(&self, asked: UserInput) {
         let mut state = self.lock();
-        let may_toggle = state.muted == Some(true) && state.aware && state.waiting.is_none();
-        state.aware = true;
+        let may_toggle =
+            state.muted == Some(true) && state.notice == Notice::Known && state.waiting.is_none();
+        if asked == UserInput::ToggleMute {
+            state.notice = Notice::Known;
+        }
         self.offer(&mut state, if may_toggle { asked } else { UserInput::SetMute(true) });
         drop(state);
         self.changed.notify_one();
@@ -364,16 +403,19 @@ impl Desk {
     }
 
     /// An effect from the core. The runtime routes only the families in [`CLAIMS`].
-    fn take(&self, effect: Effect) {
+    fn take(&self, effect: Envelope<Effect>) {
         let mut state = self.lock();
-        if let Effect::Hud(hud) = effect {
+        state.made(effect.mono);
+        if let Effect::Hud(hud) = effect.body {
             let muted = hud.mic == MicState::Muted;
             if state.muted != Some(muted) {
                 state.muted = Some(muted);
-                state.aware &= muted;
+                if !muted {
+                    state.notice = Notice::Unshown;
+                }
                 state.news = true;
             }
-        } else if let Effect::Notify(toast) = effect
+        } else if let Effect::Notify(toast) = effect.body
             && state.toasts.len() < TOASTS_MAX
         {
             state.toasts.push_back(toast);
@@ -381,6 +423,14 @@ impl Desk {
         }
         drop(state);
         self.changed.notify_one();
+    }
+
+    /// The tray shows `muted` now, as the host answered. From here the user may see a mute.
+    fn drew(&self, muted: bool) {
+        let mut state = self.lock();
+        if state.notice != Notice::Known {
+            state.notice = if muted { Notice::Shown } else { Notice::Unshown };
+        }
     }
 
     fn running(&self) -> bool {
@@ -422,7 +472,7 @@ impl Desk {
     fn lapse(&self, state: &mut State) {
         match state.waiting.take() {
             Some(input) => self.offer(state, input),
-            None if state.unseen() => state.aware = true,
+            None if state.unseen() => state.notice = Notice::Known,
             None => state.kept = false,
         }
     }
@@ -524,6 +574,9 @@ impl<H: ShellHost> Keeper<H> {
                 self.host = None;
                 return;
             }
+        }
+        if let Some(drawn) = &self.drawn {
+            self.desk.drew(drawn.muted);
         }
         for toast in work.toasts.into_iter().take_while(|_| self.desk.running()) {
             let shown = Way::from(host.toast(&toast));

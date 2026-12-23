@@ -2,6 +2,7 @@
 //! what is asked again and when, and how the thread ends.
 
 mod ports;
+mod running;
 
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -74,15 +75,27 @@ impl InputSink for Queue {
     }
 }
 
-/// A desk where the core said `mic`, and nothing else for a while.
+/// A desk where the core said `mic`, the tray showed it, and nothing else came for a while.
 fn desk(core: &Arc<Core>, mic: MicState) -> Desk {
     let desk = Desk::new(Box::new(Queue(Arc::clone(core))));
+    let muted = mic == MicState::Muted;
     desk.take(hud(mic));
+    desk.drew(muted);
     desk.lapse(&mut desk.lock());
     desk
 }
 
-fn hud(mic: MicState) -> Effect {
+/// `body` as the core made it, `secs` after its start.
+fn made_at(secs: u64, body: Effect) -> Envelope<Effect> {
+    let mono = MonoTime(secs * 1_000_000_000);
+    Envelope { seq: 1, at: WallTime(0), mono, ctx: TraceCtx::default(), body }
+}
+
+fn hud(mic: MicState) -> Envelope<Effect> {
+    made_at(0, hud_body(mic))
+}
+
+fn hud_body(mic: MicState) -> Effect {
     let layout = HudLayout {
         corner: Corner::default(),
         scale_pct: 100,
@@ -224,6 +237,14 @@ impl ShellHost for Shell {
     }
 }
 
+fn spawn(name: &'static str, work: ThreadWork) -> io::Result<JoinHandle<()>> {
+    eileen_stdx::thread::spawn_named(name, work)
+}
+
+fn toast(title: usize) -> Effect {
+    Effect::Notify(Toast { title: title.to_string(), body: String::new(), job: None })
+}
+
 fn controls() -> MuteControls {
     MuteControls { chord: Some(CHORD.to_owned()), hotkey: HOTKEY, item: "mute" }
 }
@@ -288,11 +309,7 @@ impl Bench {
     /// Queues these toasts and shows them.
     fn toasts(&mut self, titles: impl IntoIterator<Item = usize>) {
         for title in titles {
-            self.desk.take(Effect::Notify(Toast {
-                title: title.to_string(),
-                body: String::new(),
-                job: None,
-            }));
+            self.desk.take(made_at(0, toast(title)));
         }
         self.turn();
     }
@@ -375,6 +392,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     };
     let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| desk.take(hud(mic)));
     desk.take(hud(MicState::Muted));
+    desk.drew(true);
     assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
     assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "and know now");
@@ -382,6 +400,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     says([MicState::Listening, MicState::Muted]);
     assert_eq!(press(), UserInput::SetMute(true), "each such mute is news again");
     says([MicState::Listening, MicState::Muted]);
+    desk.drew(true);
     desk.lapse(&mut desk.lock());
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "they had the time");
     assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
@@ -390,6 +409,63 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     // The first of these was on its way before the press.
     says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
     assert_eq!(press(), UserInput::ToggleMute, "is no news to them");
+}
+
+#[test]
+fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
+    let mut bench = Bench::new(controls(), Seen { refuse_tray: true, ..Seen::default() });
+    let press = |bench: &Bench| {
+        bench.desk.ask(UserInput::ToggleMute);
+        bench.core.heard().pop().unwrap()
+    };
+    bench.core_says(MicState::Listening);
+    bench.core_says(MicState::Muted);
+    assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "the tray never said so");
+    bench.desk.lapse(&mut bench.desk.lock());
+    assert_eq!(press(&bench), UserInput::SetMute(true), "a refused or late drawing is no second");
+    bench.draws();
+    bench.seen.lock().unwrap().refuse_tray = false;
+    bench.core_says(MicState::Listening);
+    bench.core_says(MicState::Muted);
+    assert_eq!(bench.desk.lock().pause(), REACTION, "counted from the drawing's answer");
+    bench.desk.lapse(&mut bench.desk.lock());
+    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw it for a second");
+    bench.a_pause_passes();
+    assert_eq!(press(&bench), UserInput::ToggleMute, "drawing it again takes nothing back");
+    bench.desk.take(hud(MicState::Listening));
+    bench.desk.take(hud(MicState::Muted));
+    assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "a new mute is not shown until drawn");
+    bench.turn();
+    assert_eq!(bench.draws().len(), 3, "the icon was muted throughout and is not drawn again");
+    assert_eq!(bench.desk.lock().pause(), REACTION, "still the second starts");
+}
+
+#[test]
+fn a_mute_nothing_vouched_for_leaves_the_user_unaware() {
+    let core = Core::with_room(9);
+    let desk = desk(&core, MicState::Listening);
+    desk.ask(UserInput::SetMute(true));
+    desk.take(hud(MicState::Muted));
+    desk.ask(UserInput::ToggleMute);
+    let forged = [UserInput::SetMute(true), UserInput::SetMute(true)];
+    assert_eq!(core.heard(), forged, "a program's mute does not make the next press unmute");
+}
+
+#[test]
+fn news_does_not_put_off_the_keep() {
+    let mut bench = Bench::new(controls(), Seen::default());
+    bench.core_says(MicState::Muted);
+    assert_eq!(bench.draws().len(), 1);
+    let news = |bench: &mut Bench, secs| {
+        bench.desk.take(made_at(secs, toast(0)));
+        bench.turn();
+        bench.draws().len()
+    };
+    assert_eq!([news(&mut bench, 10), news(&mut bench, 39)], [0, 0], "not a pause yet");
+    assert_eq!(news(&mut bench, 40), 1, "a toast a pause after the first is a keep");
+    assert_eq!(news(&mut bench, 45), 0, "counted again from there");
+    assert_eq!([news(&mut bench, 5), news(&mut bench, 34)], [0, 0], "a core that started again");
+    assert_eq!(news(&mut bench, 35), 1, "is counted from its own start");
 }
 
 #[test]
@@ -583,214 +659,4 @@ fn a_way_to_mute_reads_as_ready_or_why_not() {
     assert_eq!(Way::Ready.to_string(), "ready");
     let missing = Way::Missing(TAKEN).to_string();
     assert_eq!(missing, "the hotkey was refused: another app has this chord");
-}
-
-/// A component running on a thread of the test's own, and the ends the test holds.
-struct Running {
-    core: Arc<Core>,
-    effects: Arc<Mutex<(VecDeque<Effect>, Option<Waker>)>>,
-    stop: Stop,
-    drawn: Receiver<TrayState>,
-    presses: Arc<Mutex<Option<AskSink>>>,
-    dropped: Arc<AtomicUsize>,
-    reports: Reports,
-    outcome: Receiver<Result<(), ComponentError>>,
-}
-
-fn spawn(name: &'static str, work: ThreadWork) -> io::Result<JoinHandle<()>> {
-    eileen_stdx::thread::spawn_named(name, work)
-}
-
-/// The component over a shell that opens as `opening` says, its future, and the test's ends.
-fn made(
-    mut opening: impl FnMut(Shell) -> Result<Shell, PlatformError> + Send + 'static,
-    spawn: SpawnThread,
-) -> (Running, impl Future<Output = Done>) {
-    let core = Core::with_room(9);
-    let (draw, drawn) = sync_channel(64);
-    let (dropped, presses) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
-    let (reports, stop) = (Reports::default(), Stop::default());
-    let (hold, drops) = (Arc::clone(&presses), Arc::clone(&dropped));
-    let shell = component(ShellParts {
-        open: Box::new(move |ask| {
-            *hold.lock().unwrap() = Some(ask);
-            let mut shell = Shell::new(&Arc::default());
-            (shell.drawn, shell.dropped) = (Some(draw.clone()), Arc::clone(&drops));
-            opening(shell)
-        }),
-        spawn,
-        report: reporter(&reports),
-        mute: controls(),
-    });
-    assert_eq!(shell.name(), "shell");
-    assert_eq!(shell.accepts(), [EffectFamily::Notify, EffectFamily::Hud]);
-    let effects = Arc::default();
-    let ctx = ComponentCtx {
-        inputs: Box::new(Queue(Arc::clone(&core))),
-        effects: Box::new(Effects { queue: Arc::clone(&effects) }),
-        data_dir: "data".into(),
-        session: SessionId::from_parts(1, 1),
-        shutdown: Box::new(stop.clone()),
-    };
-    let (_never, outcome) = sync_channel(1);
-    let running = Running { core, effects, stop, drawn, presses, dropped, reports, outcome };
-    (running, shell.start(ctx))
-}
-
-type Done = Result<(), ComponentError>;
-
-fn running(opening: impl FnMut(Shell) -> Result<Shell, PlatformError> + Send + 'static) -> Running {
-    let (mut running, future) = made(opening, spawn);
-    let mut future = Box::pin(future);
-    let (done, outcome) = sync_channel(1);
-    running.outcome = outcome;
-    let _runs = eileen_stdx::thread::spawn_named("test-executor", move || {
-        let (bell, rung) = sync_channel(1);
-        let waker = Waker::from(Arc::new(Bell(bell)));
-        loop {
-            if let Poll::Ready(result) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
-                return done.send(result).unwrap();
-            }
-            rung.recv_timeout(SOON).unwrap();
-        }
-    })
-    .unwrap();
-    running
-}
-
-impl Running {
-    fn core_says(&self, mic: MicState) {
-        let mut held = self.effects.lock().unwrap();
-        held.0.push_back(hud(mic));
-        if let Some(waker) = held.1.take() {
-            waker.wake();
-        }
-    }
-
-    fn ends(&self) {
-        self.stop.trigger();
-        assert_eq!(self.outcome.recv_timeout(SOON), Ok(Ok(())), "it ends cleanly");
-    }
-}
-
-#[test]
-fn a_started_shell_draws_hears_and_is_gone_when_the_component_ends() {
-    let run = running(Ok);
-    assert_eq!(run.drawn.recv_timeout(SOON).unwrap().tooltip, "Eileen is starting");
-    run.core_says(MicState::Muted);
-    assert!(run.drawn.recv_timeout(SOON).unwrap().muted, "the core's mute");
-    for _press in 0..2 {
-        run.presses.lock().unwrap().as_ref().unwrap()(UserInput::ToggleMute);
-    }
-    let heard = run.core.heard();
-    assert_eq!(heard.last(), Some(&UserInput::ToggleMute), "at the latest the second unmutes");
-    assert_eq!(run.dropped.load(Ordering::SeqCst), 0, "still there");
-    run.ends();
-    assert_eq!(run.dropped.load(Ordering::SeqCst), 1, "icon and hotkey went before it ended");
-}
-
-#[test]
-fn a_press_the_full_queue_refused_arrives_by_itself() {
-    let run = running(Ok);
-    assert!(run.drawn.recv_timeout(SOON).is_ok(), "the shell is up");
-    run.core.make_room(0);
-    run.presses.lock().unwrap().as_ref().unwrap()(UserInput::SetMute(true));
-    assert_eq!(run.core.heard(), [], "refused");
-    run.core.make_room(1);
-    assert_eq!(run.core.hears(), [UserInput::SetMute(true)], "with no other press or snapshot");
-    run.ends();
-}
-
-#[test]
-fn a_run_whose_shell_does_not_start_goes_on() {
-    let (opened, openings) = sync_channel(1);
-    let run = running(move |_shell| {
-        opened.send(()).unwrap();
-        Err(NO_TASKBAR)
-    });
-    openings.recv_timeout(SOON).unwrap();
-    run.core_says(MicState::Muted);
-    assert!(run.outcome.try_recv().is_err(), "the component takes its effects until shutdown");
-    run.ends();
-    assert!(run.drawn.try_recv().is_err(), "nothing is drawn");
-    assert_eq!(*run.reports.lock().unwrap(), [ShellReport::NotStarted(NO_TASKBAR)]);
-}
-
-#[test]
-fn a_thread_that_does_not_start_is_told_and_the_run_goes_on() {
-    let (run, future) = made(Ok, |_name, _work| Err(io::Error::from(io::ErrorKind::OutOfMemory)));
-    let mut future = Box::pin(future);
-    let mut cx = Context::from_waker(Waker::noop());
-    run.core_says(MicState::Muted);
-    assert!(future.as_mut().poll(&mut cx).is_pending(), "the component outlives its thread");
-    assert!(run.effects.lock().unwrap().0.is_empty(), "and still takes its effects");
-    run.stop.trigger();
-    assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())), "until shutdown");
-    let reports = run.reports.lock().unwrap().clone();
-    let why = PlatformError::io(THREAD, &io::Error::from(io::ErrorKind::OutOfMemory));
-    assert_eq!(reports, [ShellReport::NotStarted(why)]);
-}
-
-#[test]
-fn a_shell_that_panics_leaves_the_run_going() {
-    let run = running(|_shell| panic!("the shell's thread"));
-    assert!(run.drawn.recv_timeout(SOON).is_err(), "it is gone");
-    assert!(run.outcome.try_recv().is_err(), "the component is not");
-    run.ends();
-}
-
-#[test]
-fn a_component_dropped_before_its_end_takes_the_shell_with_it() {
-    let (run, future) = made(Ok, spawn);
-    let mut future = Box::pin(future);
-    let first = future.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    assert!(first.is_pending(), "it runs");
-    assert!(run.drawn.recv_timeout(SOON).is_ok(), "with its tray");
-    drop(future);
-    while run.drawn.recv_timeout(SOON).is_ok() {}
-    assert_eq!(run.dropped.load(Ordering::SeqCst), 1, "an aborted run leaves no icon behind");
-}
-
-#[test]
-fn a_shell_slow_to_go_holds_no_worker_of_the_runtime() {
-    let (release, held) = sync_channel(1);
-    let mut held = Some(Mutex::new(held));
-    let slow = move |mut shell: Shell| {
-        shell.held = held.take();
-        Ok(shell)
-    };
-    let (run, future) = made(slow, spawn);
-    let mut future = Box::pin(future);
-    let (bell, rung) = sync_channel(1);
-    let waker = Waker::from(Arc::new(Bell(bell)));
-    let mut cx = Context::from_waker(&waker);
-    assert!(future.as_mut().poll(&mut cx).is_pending(), "it runs");
-    assert!(run.drawn.recv_timeout(SOON).is_ok(), "with its tray");
-    run.stop.trigger();
-    rung.recv_timeout(SOON).unwrap();
-    assert!(future.as_mut().poll(&mut cx).is_pending(), "it waits, and gives the worker back");
-    release.send(()).unwrap();
-    rung.recv_timeout(SOON).unwrap();
-    assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())), "woken once the shell is gone");
-    assert_eq!(run.dropped.load(Ordering::SeqCst), 1, "gone");
-}
-
-#[test]
-fn the_component_ends_after_its_thread() {
-    static OVER: AtomicUsize = AtomicUsize::new(0);
-    let (run, future) = made(Ok, |name, work| {
-        eileen_stdx::thread::spawn_named(name, move || {
-            work();
-            // Time enough for a component that did not join it to end first.
-            (0..1_000).for_each(|_| std::thread::yield_now());
-            OVER.store(1, Ordering::SeqCst);
-        })
-    });
-    let mut future = Box::pin(future);
-    let mut cx = Context::from_waker(Waker::noop());
-    run.stop.trigger();
-    while future.as_mut().poll(&mut cx).is_pending() {
-        std::thread::yield_now();
-    }
-    assert_eq!(OVER.load(Ordering::SeqCst), 1, "the thread it started has ended");
 }

@@ -1142,22 +1142,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
     only mutes, until the tray has said so for 1 s (`REACTION`), as `doubt.rs` already had it after
     a mute nothing vouched for. The user may say "Eileen, mute" and reach for the hotkey as well,
     and their press, arriving just after the muted snapshot, would open the microphone. The second
-    is counted from the end of the drawing, so a press that waited in Windows' queue while the shell
-    thread drew is still in time. **What it costs:** someone who says "mute" and within that second
+    starts only when the shell answers that it drew the mute. A drawing that was refused, or that
+    passed its 5 s deadline because Explorer hung, starts none, so a press that waited in Windows'
+    queue while the shell thread drew is still in time, however long the drawing took; the next
+    drawing that works, 30 s later at most, starts it. A `SetMute(true)` from the shell, a posted
+    message nothing vouched for, does not count as the user's press, so a program's mute does not
+    turn the next press into an unmute; `doubt.rs` judges the same by the press's own message time,
+    and both stay. **What it costs:** someone who says "mute" and within that second
     presses on purpose to unmute stays muted. They hear nothing, the icon stays red, and their next
     press, however soon, unmutes. A mute they pressed for has no such second. One press more is the
     smaller mistake: the other is a microphone that is on while they believe it is off.
   - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
     30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
-    and the tray is drawn again. A chord that is registered is not asked for again, not even after
+    and the tray is drawn again. News does not put this off: the stamp of the core's effects says
+    when 30 s have passed since the first of them after the last keep, so a core that sends a
+    toast every 20 s still gets one within 90 s. The component reads no clock of its own. A chord that is registered is not asked for again, not even after
     sleep or a restart of Explorer: Microsoft's page names no end to a registration but
     `UnregisterHotKey`, and neither PowerToys nor EarTrumpet does it. Not checked on a PC that
     slept.
   - **A shell that ends during the run.** Any program of the same user can post the note that ends
     the shell thread's loop, and the hotkey and the icon go with it. `WinShell` then answers `GONE`,
-    since its command queue went too, at the latest when the tray is drawn again after 30 s. The
-    component logs both ways as missing, drops the shell and starts another 30 s later, so both are
-    back in about a minute at most. Not at once, so that a shell which keeps ending costs one start
+    since its command queue went too, at the latest when the tray is drawn again at the next keep.
+    The component logs both ways as missing, drops the shell and starts another at the keep after,
+    so both are back within two keeps: about a minute with nothing else going on, three minutes at
+    most when the core keeps sending news. Not at once, so that a shell which keeps ending costs one start
     every 30 s and no more.
   - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
     `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
@@ -1189,7 +1197,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
     shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
     show its dialog each time; it is WP10's merged file, so it stays as it is here.
-  - **Tests.** `shell_component::tests` in `eileen-platform` (25), and
+  - **Tests.** `shell_component::tests` in `eileen-platform` (28), and
     `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
     core, a press made to mute keeps the microphone off when another mute came first, whether its
     snapshot had arrived or not, and the next physical press turns it on. On Windows' desktop, in
