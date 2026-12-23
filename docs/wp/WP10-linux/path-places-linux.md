@@ -2,7 +2,7 @@
 
 ## Progress
 
-- `wp10/path-places-linux` (amendment to WP2's `eileen-runtime` and `eileen-cli` and BUILD.md
+- `wp10/path-places-linux`, #855 (amendment to WP2's `eileen-runtime` and `eileen-cli` and BUILD.md
   section 2.12, on the classes of `wp10/path-classes-linux`, #822): the runtime's placement takes a
   `PathForm`, the second part of the proposed record "The runtime's path classes on Linux"
   ([WP10-linux.md](../WP10-linux.md), Decisions to record, whose Status says which choices it builds

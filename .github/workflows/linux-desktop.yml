@@ -2,12 +2,12 @@
 # crates' tests inside a headless desktop session on ubuntu-26.04, then their `linux_session`
 # tests (section 4.7) against that session's real services. .github/linux-desktop/session.sh
 # makes the session, checks each service and records what it found in the run's summary. It
-# runs nightly, on demand, and on pull requests that change the lane or a -linux crate's session
-# tests, so those show it running. It is not a required check: a failed night shows in this
-# workflow's runs until WP0's nightly.yml reports failures as issues. The session's packages
-# come from an Actions cache keyed by the runner image and the package list, so a slow Ubuntu
-# mirror costs a cache restore and not the run; runs that are not pull requests save a key they
-# missed (BUILD.md section 4.6, "Cache budget").
+# runs nightly, on demand, and on pull requests that change what it runs (the paths below), so
+# such a change shows it running before it merges and not at the next night. It is not a
+# required check: a failed night shows in this workflow's runs until WP0's nightly.yml reports
+# failures as issues. The session's packages come from an Actions cache keyed by the runner
+# image and the package list, so a slow Ubuntu mirror costs a cache restore and not the run;
+# runs that are not pull requests save a key they missed (BUILD.md section 4.6, "Cache budget").
 name: Linux desktop
 
 on:
@@ -15,10 +15,32 @@ on:
     - cron: "41 3 * * *" # 03:41 UTC, off the hour, when scheduled runs bunch up
   workflow_dispatch:
   pull_request:
+    # The lane, the nextest profiles it runs, and each -linux crate whole: its own tests run
+    # inside the session too, and its session tests run its src/ and include files from its
+    # tests/common/ and tests/conformance/ by #[path].
     paths:
       - .github/workflows/linux-desktop.yml
       - .github/linux-desktop/**
-      - crates/*-linux/tests/session/**
+      - .config/nextest.toml
+      - crates/*-linux/**
+      # Other packages' code that the session tests run: where the run's sockets go without
+      # XDG_RUNTIME_DIR (logind's /run/user/<uid>), which the runtime_dir, run and conversation
+      # tests check, but not the pipes of other OSes; `eileen run`'s start and stop, which the
+      # run and conversation tests drive, but not the other subcommands; and eileen-cli's
+      # wiring, which composes the real `eileen` that the conversation test starts, with Linux's
+      # shell, path probe and zone reader. That test also starts eileen-speech and
+      # eileen-stub-harness. They are not here: what it runs of them is the same on every OS but
+      # for eileen-speech's socket, which is eileen-supervisor's ipc, and ci.yml's logic-linux
+      # runs the same conversation.
+      - crates/eileen-cli/src/wiring.rs
+      - crates/eileen-cli/src/wiring/**
+      - crates/eileen-runtime/src/cli.rs
+      - crates/eileen-runtime/src/cli/run.rs
+      - crates/eileen-runtime/src/cli/run/**
+      - crates/eileen-supervisor/src/ipc.rs
+      - crates/eileen-supervisor/src/ipc/**
+      - "!crates/eileen-supervisor/src/ipc/win.rs"
+      - "!crates/eileen-supervisor/src/ipc/other.rs"
 
 permissions:
   contents: read
@@ -46,8 +68,9 @@ jobs:
       # What .github/linux-desktop/session.sh starts. The package cache's key hashes this list.
       APT_PACKAGES: >-
         at-spi2-core gnome-keyring libglib2.0-bin libpam-systemd libsecret-tools mpv mpv-mpris
-        notification-daemon pipewire pipewire-bin polkitd power-profiles-daemon tumbler upower
-        weston wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xvfb
+        notification-daemon pipewire pipewire-bin pipewire-pulse polkitd power-profiles-daemon
+        pulseaudio-utils tumbler upower weston wireplumber xdg-desktop-portal xdg-desktop-portal-gtk
+        xvfb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

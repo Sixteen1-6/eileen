@@ -171,7 +171,9 @@ impl Rig {
         let answer = answer_of(&mut self.events);
         assert!(matches!(answer, LinuxShellEvent::ShortcutsBound(_)), "bound again: {answer:?}");
         key(&self.fakes, portal, &again, "Activated", "hotkey-1");
-        assert_eq!(self.events.blocking_recv(), Some(LinuxShellEvent::Hotkey(1)), "and it works");
+        let press = self.events.blocking_recv();
+        let first = LinuxShellEvent::Hotkey { id: 1, made: None };
+        assert_eq!(press, Some(first), "and it works, its first press not one that may unmute");
     }
 }
 

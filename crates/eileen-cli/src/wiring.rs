@@ -14,7 +14,8 @@
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
-//!   CLI. Their files are made last, by [`Routes::make`].
+//!   CLI. Their files are made last, by [`Routes::make`], and then, on Linux, the default
+//!   speakers for a run given no capture.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
@@ -186,9 +187,9 @@ fn platform_components(_platform: &Platform) -> Vec<Box<dyn Component>> {
     vec![eileen_shell_win::component(&eileen_shell_win::ShellConfig)]
 }
 
-/// The shell on the platform's bridge: toasts, the tray's mute item and the mute hotkey, each of
-/// which only mutes, and the core's mute on the tray. Its module doc says what it leaves out
-/// (unmute, approve, deny) and why.
+/// The shell on the platform's bridge: toasts, the tray's mute item, which only mutes, the mute
+/// hotkey, which unmutes too, and the core's mute on the tray. Its module doc says what it leaves
+/// out (approve, deny, an unmute from the tray) and why.
 #[cfg(target_os = "linux")]
 fn platform_components(platform: &Platform) -> Vec<Box<dyn Component>> {
     let config = eileen_shell_linux::ShellConfig {
