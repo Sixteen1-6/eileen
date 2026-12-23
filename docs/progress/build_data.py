@@ -109,9 +109,10 @@ S1_LINUX = {
         "can mute but not unmute. The proposed rule lets the hotkey unmute on Ubuntu 26.04; the tray "
         "would stay mute-only, and 24.04 gains nothing."),
     "wp2/s1-live": (
-        ("wp2/s1-live", "wp10/cli-wire-shell-linux"),
-        "On Linux this also needs every Linux branch of the steps it is built from. If it wires the "
-        "microphone and speakers for Windows alone, Linux needs a branch for that too."),
+        ("wp2/s1-live", "wp10/cli-wire-shell-linux", "wp10/run-speakers-linux"),
+        "On Linux this also needs every Linux branch of the steps it is built from. A Linux run "
+        "plays through its speakers since wp10/run-speakers-linux. If wp2/s1-live wires the "
+        "microphone for Windows alone, Linux needs a branch for that too."),
     "wp3/worker-ready": (SHARED, "The worker's ready and refused states are neutral code."),
     "wp3/worker-brain": (
         ("wp3/worker-brain", "wp10/brain-env-unix"),
@@ -131,7 +132,7 @@ S1_LINUX = {
          "wp10/audioserver-defaults", "wp10/audioserver-record", "wp10/audioserver-playback",
          "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host"),
         "The device thread is neutral, and Linux's microphone, loopback and speakers open through "
-        "Eileen's own audio-server client. No run is given the devices yet, on either system."),
+        "Eileen's own audio-server client. Of these a run is given Linux's speakers alone so far."),
     "wp4/s1-audio": (("wp4/s1-audio",), "Complete on Linux only with its real devices too."),
     "wp4/s1-speech-turn": (SHARED, "The turn rules are neutral code."),
     "wp4/s1-speech-vad": (
