@@ -381,14 +381,19 @@ async fn a_capture_alone_hears_nobody() {
     let capture = [SINK.to_owned(), format!("capture:{}", folder.file("says.wav").display())];
     let stub = [HARNESS.to_owned(), script.display().to_string()];
     let mut run = folder.run(capture.into_iter().chain(stub));
-    let started = async {
+    let mut started = std::pin::pin!(async {
         while !folder.has_a_session() {
             tokio::task::yield_now().await;
         }
-    };
-    tokio::select! {
-        () = started => {}
-        line = run.line() => panic!("the run did not start: {line:?}"),
+    });
+    // The console's lines, such as that she starts, are no failure; only the end of the run is.
+    loop {
+        tokio::select! {
+            () = &mut started => break,
+            line = run.line() => if let Err(why) = line {
+                panic!("the run did not start: {why}");
+            },
+        }
     }
     run.stops().await;
     assert_eq!(folder.routes(), [SINK, HARNESS]);
