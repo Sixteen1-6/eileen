@@ -16,8 +16,9 @@
 #             session bus of every service below and of the tests.
 #   services  On that bus: checks that bwrap starts glycin's sandbox, starts the compositor and
 #             the services, waits up to 20 s for each to answer (the thumbnail service by making
-#             one thumbnail), prints what the session is, runs the command, says whether the
-#             thumbnail service still runs, and stops what it started.
+#             one thumbnail; the PulseAudio server by naming the microphone its default source),
+#             prints what the session is, runs the command, says whether the thumbnail service
+#             still runs, and stops what it started.
 # The exit status is the command's, or 1 naming what did not come up.
 #
 # weston's headless backend offers no seat (no keyboard or pointer), which GTK warns about and
@@ -46,6 +47,12 @@ thumbnailer=org.freedesktop.thumbnails.Thumbnailer1
 picture=none
 thumbnail=none
 queued=
+# The microphone feed's monitor, as the PulseAudio server names it, and the session's microphone,
+# the server's default source, which the services step remaps from that monitor. The monitor itself
+# would not do: Eileen's microphone (#790) refuses a source that is a sink's monitor, which is what
+# the default source is on a machine with no microphone.
+feed=eileen-mic-feed.monitor
+microphone=eileen-microphone
 
 # Retries a check until it passes, for up to 20 s; else ends the step, naming what did not come
 # up and showing the end of each service's log.
@@ -122,6 +129,9 @@ bus() {
   # Set before the bus starts, so the services it starts find the compositor.
   export WAYLAND_DISPLAY="$wayland"
   unset DISPLAY
+  # Two null sinks: Eileen's speakers, and a microphone feed, which plays into the session's
+  # microphone. WirePlumber makes the sink of highest priority.session the default, and of two
+  # equal ones the first it finds, so the speakers' priority is the higher.
   cat >"$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/50-eileen-null-sink.conf" <<'CONF'
 context.objects = [
   { factory = adapter
@@ -131,6 +141,17 @@ context.objects = [
       node.description = "Eileen null sink"
       media.class      = "Audio/Sink"
       audio.position   = [ FL FR ]
+      priority.session = 1000
+    }
+  }
+  { factory = adapter
+    args = {
+      factory.name     = support.null-audio-sink
+      node.name        = "eileen-mic-feed"
+      node.description = "Eileen microphone feed"
+      media.class      = "Audio/Sink"
+      audio.position   = [ FL FR ]
+      priority.session = 500
     }
   }
 ]
@@ -178,6 +199,24 @@ null_sink_is_default() {
   local sink
   sink="$(timeout 5 wpctl inspect @DEFAULT_AUDIO_SINK@)" &&
     [[ "$sink" == *'node.name = "eileen-null-sink"'* ]]
+}
+
+# pactl on the session's PulseAudio socket. Naming the server keeps libpulse from starting a
+# PulseAudio of its own when the socket does not answer.
+pulse() { timeout 5 pactl --server="unix:$XDG_RUNTIME_DIR/pulse/native" "$@"; }
+
+# Whether the PulseAudio server lists the microphone feed's monitor among its sources.
+feed_listed() { [[ "$(pulse list short sources)" == *$'\t'"$feed"$'\t'* ]]; }
+
+# Whether the PulseAudio server lists $microphone as a source that is no sink's monitor.
+microphone_made() {
+  pulse list sources | sed -n "/^\tName: $microphone\$/,/^\tMonitor of Sink: /p" |
+    grep -Fx $'\tMonitor of Sink: n/a'
+}
+
+# Asks the PulseAudio server for $microphone as its default source, and whether it is.
+microphone_is_default() {
+  pulse set-default-source "$microphone" && [ "$(pulse get-default-source)" = "$microphone" ]
 }
 
 # The accessibility bus's address, from at-spi-bus-launcher, which starts the bus on the call.
@@ -268,7 +307,7 @@ row() {
 }
 
 inventory() {
-  local package
+  local package info
   printf '### The headless session, for: %s\n\n| What | Found |\n|---|---|\n' "$*"
   row OS "$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release), kernel $(uname -r)"
   row "logind session" "$(loginctl show-session "$XDG_SESSION_ID" --property=Id --property=Type \
@@ -287,9 +326,14 @@ inventory() {
     /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile 2>&1)"
   row "thumbnail service" "$(thumbnail_service 2>&1)"
   row "its thumbnail of weston's background" "$(thumbnail_found 2>&1)"
+  row "PulseAudio socket" "$(ls -l "$XDG_RUNTIME_DIR/pulse/native" 2>&1)"
+  info="$(pulse info 2>&1)" || true
+  row "PulseAudio server (pactl info)" "$(grep -E \
+    '^(Server Name|Server Version|Default Sink|Default Source):' <<<"$info" || printf '%s' "$info")"
   for package in systemd libpam-systemd polkitd dbus-daemon weston xvfb pipewire wireplumber \
-    at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk notification-daemon bubblewrap \
-    glycin-loaders gnome-keyring mpv mpv-mpris upower power-profiles-daemon tumbler; do
+    pipewire-pulse pulseaudio-utils at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk \
+    notification-daemon bubblewrap glycin-loaders gnome-keyring mpv mpv-mpris upower \
+    power-profiles-daemon tumbler; do
     row "$package" "$(dpkg-query --show --showformat="\${Version}" "$package" 2>&1)"
   done
   echo
@@ -312,6 +356,19 @@ services() {
   await "PipeWire's sockets" pipewire_listens
   start wireplumber wireplumber
   await "the null sink as the default sink (PipeWire and WirePlumber)" null_sink_is_default
+  start pipewire-pulse pipewire-pulse
+  await "the PulseAudio socket (pipewire-pulse)" test -S "$XDG_RUNTIME_DIR/pulse/native"
+  await "the microphone feed among the PulseAudio sources (pipewire-pulse)" feed_listed
+  # The module also takes a master that is not there, so the feed is checked first. The source always
+  # processes: otherwise, when a recording ends while the feed plays, it keeps its last buffer and
+  # the next recording begins with that old sound.
+  if ! said="$(pulse load-module module-remap-source source_name="$microphone" \
+    master="$feed" source_properties=node.always-process=true 2>&1)"; then
+    echo "session.sh: pipewire-pulse cannot remap $microphone from $feed: $said" >&2
+    exit 1
+  fi
+  await "the microphone, remapped from its feed (pipewire-pulse)" microphone_made
+  await "the microphone as the default source (pipewire-pulse)" microphone_is_default
   await "the accessibility bus (at-spi-bus-launcher)" a11y_address
   await "the accessibility registry (at-spi2-registryd)" busctl --address="$(a11y_address)" \
     --timeout=5 call org.a11y.atspi.Registry /org/a11y/atspi/registry org.freedesktop.DBus.Peer Ping
