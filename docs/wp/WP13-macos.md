@@ -170,7 +170,7 @@ steps. The first is the sockets and the process at the other end:
   whole life: 42 and 49 of 4000 children did, with two processes connecting without a pause.
   Starts and sockets now take turns, one for the whole process (`ipc/macos/apart.rs`), and then none did. A
   start waits for an accept's one poll. An accept that finds a child starting waits as it does for
-  a client, holding no thread, and goes before the next start. The loopback listener takes its turn
+  a client, holding no thread, and goes before the next start if it polls within 5 ms. The loopback listener takes its turn
   through `ipc::accept_uninherited`. A socket another crate opens, such as an HTTP client's, does
   not. Starts take turns with each other as well, because Rust's `Command` makes a child's own pipes
   in the same two steps. Go has this lock (`syscall.ForkLock`, 0066243b) but accepts without it on

@@ -35,8 +35,9 @@
 //! current-thread runtime there is no other thread, and a start blocks it as any blocking call
 //! does.
 //!
-//! Accepts that a start kept out go before the next start, or children started without a pause
-//! would shut them out.
+//! Accepts that a start kept out go before the next start if they poll within 5 ms, or children
+//! started without a pause would shut them out. Tests give way for 200 ms, so the real 5 ms is
+//! not tested.
 //!
 //! # Prior art
 //!

@@ -64,7 +64,7 @@ use crate::ffi::{self, Kin};
 use crate::ipc::IpcError;
 
 /// The most parents a chain is followed through, far above any real one (8 in the measurement
-/// above); a longer one is unknown.
+/// above); a longer one is unknown, unless the coalition check finds it outside.
 const MOST_PARENTS: usize = 256;
 
 /// The leader of a job: the number of the child it was made for, which no other process gets,
