@@ -54,13 +54,17 @@ fn end_of_turn(world: &mut World, turn: TurnId, text: &str) {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
 }
 
 fn speech_started(world: &mut World, n: u128) -> TurnId {
     let turn = TurnId::from_parts(world.now_ms(), n);
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     turn
 }
 
@@ -571,7 +575,10 @@ fn a_replayed_call_command_with_a_leading_alias_stays_private() {
     settle(&mut world, 1_000 + LOAD_MS);
     end_of_turn(&mut world, old, "mute");
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true, frame: 0 }),
+    );
     end_of_turn(&mut world, turn, "Blue Sky, what time is it?");
     let routes: Vec<_> = world
         .published()

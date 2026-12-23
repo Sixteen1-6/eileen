@@ -370,6 +370,10 @@ impl Link {
             AudioCmd::Record { .. } => {
                 unserved("Record", "recording for the first run and enrollment is W2 work");
             }
+            AudioCmd::MicElsewhere(_) => unserved(
+                "MicElsewhere",
+                "the answer stamped with a frame comes with the core's call judgment by frame (D105)",
+            ),
         }
     }
 

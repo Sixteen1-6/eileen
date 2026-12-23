@@ -571,6 +571,7 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
             reason: TurnEndReason::SmartTurn,
             source: 3,
             level_db: -28,
+            frame: 0,
         })
     };
     let live = [

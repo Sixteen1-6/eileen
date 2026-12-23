@@ -718,7 +718,7 @@ Resident memory with the default models loaded was about 1.25 GB with Kokoro; Ph
 5. When the user is alone (no call, no other audio, and one voice if the speaker gate is on), an unnamed request gets the local addressee score, `eileen_core::addressee::score`, a pure, table-tested function of these features, one point each: it refers to the screen ("make that bigger", "this window"), it is in the imperative form, it uses the focused app's vocabulary from introspection, and, inside the conversation window, it resolves as a follow-up (rule 3; two points). At `conversation.addressee_min_points` (default 2) it goes to the brain marked `[addressee: unsure]`, and the brain may answer `---ignore---`. **The speech level** can only take a turn away: with a reference, a turn whose level (`VoiceEvent::EndOfTurn.level_db`) is more than `conversation.level_margin_db` (default 6 dB) under it fails the score whatever its points, because a person speaking to the PC is louder and closer than one speaking across the room; within the margin the level changes nothing. The reference is the first-run calibration's `level_ref_db` (below), which reaches the core in `CoreConfig.calibration` at start and as `VoiceEvent::Calibration` when it is measured or removed; without one, the median level of the last 20 name-led turns once there are 10 (kept in the core's snapshot); with neither, the level feature is off. Rule 3 uses the same score, so the level applies inside the conversation window too.
 6. Otherwise the HUD shows the words greyed for 30 s, or until newer words that were not for Eileen replace them, and they are never stored. While they show, "that was for you" or a physical click on the greyed line runs them.
 
-**During a call** (owner answer 19: listen only for the name and stay silent). While another app uses the microphone, only an utterance that begins with the assistant's name is addressed (rule 1); rules 2 to 5 do not apply, open questions included, and nothing heard is stored. Eileen says nothing at all: replies to named requests, clarifying questions, confirmations, earcons, narration, announcements and approvals go to the HUD only (a question waits there for a click or the user's next named reply), and the phrase cache is not played. Simulator invariant 9 checks both halves.
+**During a call** (owner answer 19: listen only for the name and stay silent). While another app uses the microphone, only an utterance that begins with the assistant's name is addressed (rule 1); rules 2 to 5 do not apply, open questions included, and nothing heard is stored. Whether a turn was heard during a call is judged by the capture frames it was heard in, not by when its events arrive (decision D105). On `MicInUseElsewhere` the core sends `AudioCmd::MicElsewhere`; the audio component answers with `MicElsewhereAt`, stamped with the next frame it will capture, and the core keeps the spans (at most 32, the oldest two merging) from 16 frames before each take's stamp up to its release's stamp. A turn is call speech when any frame it was heard in, from the recognizer's pre-roll before its start's frame to its end's frame, meets a span, whatever order its events arrive in. A release with no take before it counts back to the last span, or to the first frame. The arrival rule stays beside it: a start or end that arrives while another app holds the microphone is call speech too. Eileen says nothing at all: replies to named requests, clarifying questions, confirmations, earcons, narration, announcements and approvals go to the HUD only (a question waits there for a click or the user's next named reply), and the phrase cache is not played. Simulator invariant 9 checks both halves.
 
 **Speech heard late.** A turn whose speech began in replayed audio (`SpeechStarted.replayed`, section 3.3.7: captured while the speech process was loading, restarting or reloading, and recognised from the core's ring once it was back) is addressed only by rule 1, when it begins with the name. It never answers an open question, a clarifying choice, an approval or a `confirm` step, any of which it may have begun before, and the HUD marks its line as heard late. Simulator invariant 7 checks the approval half.
 
@@ -1689,13 +1689,15 @@ pub enum Input {
 
 pub enum VoiceEvent {
     SpeechStarted { turn: TurnId, source: u16,
-                    replayed: bool },             // the speech began in a replayed frame (3.3.7): heard late (2.8)
+                    replayed: bool,               // the speech began in a replayed frame (3.3.7): heard late (2.8)
+                    frame: u64 },                 // the Audio seq its ID was minted at, however late it is sent (D105)
     Partial { turn: TurnId, text: Personal<String>, stable: bool },
     SpeechEnded { turn: TurnId },
     EndOfTurn { turn: TurnId, text: Personal<String>, smart_turn_pct: u8, silence_ms: u32,
                 asr_confidence_pct: u8, reason: TurnEndReason, source: u16,
-                level_db: i16 },                  // active speech level: median RMS of the turn's VAD-speech frames,
+                level_db: i16,                    // active speech level: median RMS of the turn's VAD-speech frames,
                                                   // echo-cancelled, before Eileen's input gain, in dBFS
+                frame: u64 },                     // the Audio seq of the turn's last frame, however late it is sent (D105)
     Calibration(Option<VoiceCalibration>),        // after the first-run clip is measured; None after "forget my voice"
     BargeInWindow { speak: SpeakId, window: u8, prob_pct: u8 },     // only while Eileen speaks
     ClauseReady { speak: SpeakId, clause: u16, chars: u32, samples: u32 },
@@ -1707,6 +1709,9 @@ pub enum VoiceEvent {
     Bench(MachineBench),                                           // a short benchmark (2.16); the runtime forwards it
                                                                    // to the core as MachineEvent::Bench
     Providers { names: Vec<String> },                              // the ONNX Runtime execution providers, at start (2.16)
+    MicElsewhereAt { held: bool, frame: u64 },                     // from the audio component, not the speech process:
+                                                                   // the answer to AudioCmd::MicElsewhere, from frame on
+                                                                   // (D105, 2.8)
 }
 /// The listening half of the first run's calibration (section 2.8), as stored in calibration.toml: the addressee
 /// score's level reference, the name matcher's extra aliases and whether the clip enrolled the speaker check reach
@@ -1873,7 +1878,9 @@ pub enum Effect {
                                 // so nothing captured before a mute is sent or replayed after it, section 6.6),
                                 // Duck { db } (Eileen's own playback, invariant 2; never other apps),
                                 // Unduck, Pause { speak }, Resume { speak }, Stop { speak }, Earcon(Earcon); served from W2
-                                // (section 6.6): PlayPhrase { key, voice }, Record { seconds, purpose }
+                                // (section 6.6): PlayPhrase { key, voice }, Record { seconds, purpose };
+                                // MicElsewhere(bool) (another app took or gave back the microphone: the audio component
+                                // answers with VoiceEvent::MicElsewhereAt, in order with the events it forwards, D105)
     Brain(BrainCmd),            // Turn { slot, turn, message, authority }, Interrupt { slot }, Recycle { slot, summary },
                                 // Promote { slot } (the spare becomes the primary; the old primary is killed, a new spare
                                 // starts), Start { slot }, Stop { slot } (the fallback slot: started on first need,
@@ -2100,6 +2107,9 @@ Named pipe `\\.\pipe\eileen-speech-<session>` (on Linux a Unix socket under `$XD
 // D98: the frame of an EndOfTurn carries in seq the window that ended the turn instead: later windows may have been
 //   read while its words were made, and they belong to the next turn. A Pong's turn is the oldest one whose
 //   EndOfTurn has not been sent, even when its speech is over
+// D105: SpeechStarted carries in frame the seq of the Audio frame its turn's ID was minted at, and EndOfTurn the seq
+//   of the turn's last frame, however late each is sent; the core judges a call by them, against the spans the audio
+//   component stamps with MicElsewhereAt (section 2.8)
 // D81: flags are set on Audio frames only, each one true of its frame: replayed (written more than 250 ms after
 //   capture: from the ring after a new connection, or after the speech process stopped reading); break (frames
 //   are missing before it, because capture stopped or the ring dropped some, so voice activity and recognition
@@ -5248,3 +5258,4 @@ Open risks (each has an owner package that measures it):
 - 2026-12-23, amendment from `amend/open-routes-saved-formats`, for `wp0/open-route` and `wp2/saved-formats` (decision D102). A review of what in Eileen would become hard to replace found two closed forms in the contracts that cost least to open before anyone has saved data. `Route` was a list of five, so a saved job, a setting or another computer naming a sixth could not be read; it is now an open name (3.3.2). A saved row said nothing of its shape, and a database from a newer Eileen was refused whole; section 2.15 now gives everything saved a format number, steps between formats, a sample of each kept in the tests, and a word on which older Eileen may open the file. The owner approved the change on 2026-12-23. The names on the wire do not change, and saved rows without a number read as format 1. The messages between two computers are WP12's, which gives them their own version.
 - 2026-12-23, amendment from `amend/notes-format-and-copies`. The owner answered the two questions the review behind D102 left open. Section 2.10 item 15 now makes the person's notes Eileen's own, with Claude's format as a rendering (decision D103, which amends D77), and section 2.12 says how a worker that Eileen cannot stop before each action runs: on a copy, until the user accepts (decision D104). Nothing in slice S1 changes.
 - 2026-12-23, amendment from `amend/guard-cli-floor`, for `wp3/guard-floor`. The guard stops a tool call when Eileen does not answer only because of `onFailure: "block"`, which the CLI reads from 2.1.295 on, while the plan accepted 2.1.284 and only `eileen doctor` checked it. On a CLI between the two, a guard that timed out or could not be reached would let the call run. The oldest CLI is now 2.1.295 (sections 2.5, 2.10 and 6.5), every session's first and later inits are held to it, and `WorkerRefusal` gains `CliTooOld` with its sentence (3.3.3). A CLI that gives no version it can read is refused too, because nothing then shows that its guard blocks. Every recorded init in the repository gives one.
+- 2026-12-23, amendment from `amend/call-frame`, for the core's call judgment by frame (`wp1/call-by-frame`, decision D105). The core marked a turn as heard during a call by when its events arrived, but the speech process can hold a start behind an earlier turn's late words, so call speech could arrive after the call as if live, and a command said after a call could arrive behind a late end and be dropped. `SpeechStarted` and `EndOfTurn` now carry `frame`, the Audio `seq` the turn's ID was minted at and the seq of its last frame, however late each is sent (sections 3.3.3 and 3.3.7); `AudioCmd::MicElsewhere` asks the audio component to stamp a grab or release, and it answers with `VoiceEvent::MicElsewhereAt`, in order with the events it forwards. Section 2.8 judges a turn by overlap: any frame from the recognizer's pre-roll before its start to its end that meets a call's span makes it call speech, and the rule by arrival stays beside it. The speech process fills both frames; the audio component logs `MicElsewhere` as not served yet and the core ignores `MicElsewhereAt` until the core's wiring lands. The outbox's late mark stays until the grab notice's latency is measured on each OS.
