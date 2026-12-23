@@ -7,6 +7,10 @@
 //!   the program that is started and the one image the pipe admits, by one spelling. Whether
 //!   the file is there is not asked here. A start that fails is the core's to try again, at most
 //!   60 s apart, so a run without the file goes on without speech and hears once it is there.
+//! - **The data folder.** The process is told the run's own, with `--data-dir` as without it, so
+//!   that the models can be found where `eileen-speech setup` put them, once the speech process
+//!   loads them (today only setup reads the variable). Run by hand with no variable set, setup
+//!   finds the folder a run without `--data-dir` uses.
 //! - **The transcript stub.** With `--stub-speech`, and never without it, the process is started
 //!   with `--stub <file>`, so it hears that file's lines instead of loading its models. It is the
 //!   same executable behind the same pipe, image and token checks.
@@ -59,20 +63,27 @@ pub fn speech(
     };
     let program = beside_eileen(BINARY)
         .map_err(|reason| CliError::Wiring(format!("the speech process's folder: {reason}")))?;
-    let launch = OsLaunch {
-        program: PathBuf::from(&program),
-        args: arguments(stub),
-        pipe,
-        jobs: root.jobs.clone(),
-    };
     let setup = Setup {
+        launch: Arc::new(launch(root, &program, stub, pipe)?),
         image: Image::new(program),
-        launch: Arc::new(launch),
         random: Arc::new(OsRandom),
         redactor: Arc::clone(root.redactor),
         limits: Limits::default(),
     };
     Ok(Some(new(Box::new(door), setup)))
+}
+
+/// How the speech process `program` of the run `root` describes is started.
+fn launch(
+    root: &Root<'_>,
+    program: &str,
+    stub: Option<&Path>,
+    pipe: String,
+) -> Result<OsLaunch, CliError> {
+    let data_dir = std::path::absolute(root.data_dir)
+        .map_err(|error| CliError::Start("the data folder", error.kind()))?;
+    let (program, args) = (PathBuf::from(program), arguments(stub));
+    Ok(OsLaunch { program, args, pipe, data_dir, jobs: root.jobs.clone() })
 }
 
 /// The speech process's arguments before the pipe's: none, or the transcript stub's.
@@ -84,25 +95,36 @@ fn arguments(stub: Option<&Path>) -> Vec<OsString> {
 mod tests {
     use std::path::Path;
 
+    use eileen_contracts::ids::SessionId;
+
+    use crate::cli::run::tests::with_root;
+
+    const SESSION: SessionId = SessionId::from_parts(1_790_000_000_000, 7);
+
+    #[test]
+    fn the_speech_process_is_told_the_run_s_data_folder_by_its_full_path() {
+        let started = |root: &super::Root<'_>| super::launch(root, "speech", None, "p".to_owned());
+        let launch = with_root(SESSION, started).unwrap();
+        // The run's folder is written `data`, and the process may start in another folder.
+        assert_eq!(launch.data_dir, std::path::absolute("data").unwrap());
+        assert!(launch.data_dir.is_absolute());
+    }
+
     #[test]
     fn the_speech_process_is_given_a_stub_only_when_the_run_names_one() {
         assert!(super::arguments(None).is_empty(), "a normal run loads the models");
         assert_eq!(super::arguments(Some(Path::new("said.txt"))), ["--stub", "said.txt"]);
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     #[test]
     fn an_os_with_no_pipes_runs_without_speech_and_says_so_once() {
-        use eileen_contracts::ids::SessionId;
         use eileen_trace::{names, test_support::capture};
 
-        use crate::cli::run::tests::with_root;
-
-        let session = SessionId::from_parts(1_790_000_000_000, 7);
-        let (made, log) = capture(|| with_root(session, |root| super::speech(root, None)));
+        let (made, log) = capture(|| with_root(SESSION, |root| super::speech(root, None)));
         assert!(made.unwrap().is_none(), "no pipe, so no process to start");
         assert_eq!(log.events_named(names::SPEECH_UNSERVED).len(), 1);
-        let stub = with_root(session, |root| super::speech(root, Some(Path::new("said.txt"))));
+        let stub = with_root(SESSION, |root| super::speech(root, Some(Path::new("said.txt"))));
         let refused = stub.unwrap_err().to_string();
         assert!(refused.contains("--stub-speech: this OS has no pipes"), "{refused}");
     }

@@ -103,13 +103,16 @@ fn fetcher<T>(
     Ok(Fetcher { transport, models, waits: Waits::default() })
 }
 
-/// Eileen's data folder (BUILD.md section 2.15): `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
-/// On Linux `LOCALAPPDATA` is not read, and the folder is the one `eileen run` takes: in
-/// `XDG_DATA_HOME` when that is an absolute path, else in `~/.local/share`.
+/// Eileen's data folder (BUILD.md section 2.15), found as an `eileen run` without `--data-dir`
+/// finds it: `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen` on Windows; off Windows, where
+/// `LOCALAPPDATA` is not read, in `XDG_DATA_HOME` when that is an absolute path, else in
+/// `~/.local/share`. The two programs share no code, so
+/// `it::process::setup_by_hand_and_a_run_find_the_same_data_folder` in `eileen-cli` holds one to
+/// the other. One started by Eileen is always given the first variable.
 fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let base = || {
-        if !cfg!(target_os = "linux") {
+        if cfg!(windows) {
             return set("LOCALAPPDATA");
         }
         let absolute = |name| set(name).filter(|base| base.is_absolute());

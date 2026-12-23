@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use eileen_cli::wiring::routes::Sound;
+use eileen_cli::wiring::sound::Sound;
 use eileen_cli::wiring::speech::Speech;
 use eileen_cli::{Cli, run, wiring};
 use eileen_contracts::config::{BackendChoice, RoutingConfig};
@@ -24,10 +24,12 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
 use eileen_trace::Redactor;
 
+use crate::support;
+
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
-    &["run", "--console", "--test-harness"],
-    &["run", "--replay-models", "models", "--muted", "--no-hud"],
+    &["run", "--console", "--test-harness", "--audio-sink", "capture:never-made.wav"],
+    &["run", "--replay-models", "models", "--muted", "--no-hud", "--audio-sink", "capture:x.wav"],
     &["say", "what time is it"],
     &["bench", "brain", "--backend", "claude"],
     &["status"],
@@ -146,6 +148,7 @@ fn every_built_command_parses() {
 fn every_command_of_section_3_5_says_not_built_yet() {
     for args in COMMANDS {
         let line = args.join(" ");
+        support::no_real_device(args.iter().copied());
         let cli = Cli::try_parse_from(std::iter::once("eileen").chain(args.iter().copied()))
             .unwrap_or_else(|error| panic!("`eileen {line}` does not parse: {error}"));
         let Err(error) = run(cli) else { panic!("`eileen {line}` should not be built yet") };
@@ -332,7 +335,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     assert_eq!(config.doing, doing, "the record the dispatcher reads, not another one");
     assert_eq!(config.jobs, Some(jobs), "the run's registry, the one the servers check");
     assert_eq!(config.data_dir, data, "the data folder the registry places paths with");
-    let brain = |model: &str| BrainModel { route: Route::Claude, model: model.to_owned() };
+    let brain = |model: &str| BrainModel { route: Route::CLAUDE, model: model.to_owned() };
     let expected = BrainSetup { primary: brain("mid"), fallback: Some(brain("fast")) };
     assert_eq!(config.brain, Some(expected), "the core's brain");
     assert_eq!(config.models.get("tiny").map(String::as_str), Some("claude-tiny-1"));
@@ -340,7 +343,7 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
     assert!(config.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
     assert_eq!(config.claude_version, None, "no version without a CLI");
     let shim = format!("eileen-shim{}", std::env::consts::EXE_SUFFIX);
-    if cfg!(any(windows, target_os = "linux")) {
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         assert!(config.shim_exe.ends_with(shim), "beside eileen, as the OS names its image");
     } else {
         assert!(config.shim_exe.as_os_str().is_empty(), "this OS names no process's image");
@@ -352,16 +355,16 @@ fn the_harness_is_configured_from_the_run_and_the_environment() {
 #[test]
 fn the_brain_is_the_routings_and_a_fallback_only_when_it_differs() {
     let mut routing = RoutingConfig::default();
-    let fast = BrainModel { route: Route::Claude, model: "fast".to_owned() };
+    let fast = BrainModel { route: Route::CLAUDE, model: "fast".to_owned() };
     let same = wiring::harness::brain(&routing);
     assert_eq!(same, BrainSetup { primary: fast.clone(), fallback: None }, "the defaults");
     routing.fallback_brain.model = "claude-haiku-5-5".to_owned();
-    let other = BrainModel { route: Route::Claude, model: "claude-haiku-5-5".to_owned() };
+    let other = BrainModel { route: Route::CLAUDE, model: "claude-haiku-5-5".to_owned() };
     let differs = wiring::harness::brain(&routing);
     let expected = BrainSetup { primary: fast.clone(), fallback: Some(other) };
     assert_eq!(differs, expected, "its own model");
-    routing.fallback_brain = BackendChoice { backend: Route::Codex, model: "fast".to_owned() };
-    let codex = BrainModel { route: Route::Codex, model: "fast".to_owned() };
+    routing.fallback_brain = BackendChoice { backend: Route::CODEX, model: "fast".to_owned() };
+    let codex = BrainModel { route: Route::CODEX, model: "fast".to_owned() };
     let route = wiring::harness::brain(&routing);
     assert_eq!(route, BrainSetup { primary: fast, fallback: Some(codex) }, "its own route");
 }

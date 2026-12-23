@@ -2,9 +2,10 @@
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
 //! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
-//! listening (`stages`, `listen`, `silero`), the end of a turn (`turn`, `smart_turn`, `mel`), the
-//! models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`, `decoder`,
-//! `synth`), the recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice `phonon`, and plans.
+//! listening (`stages`, `listen`, `outbox`, `silero`), the end of a turn (`turn`, `smart_turn`,
+//! `mel`), the models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`,
+//! `decoder`, `synth`), the recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice
+//! `phonon`, and plans.
 //!
 //! # Owns
 //!
@@ -22,9 +23,9 @@
 //! # Invariants
 //!
 //! - Nothing is sent before the OS has named the pipe's server as the core (`connect::tests`).
-//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read
-//!   (an event that waited for an engine, the one that caused it); a `Pong` goes only after the
-//!   stages took the audio read with its `Ping`, and names a turn while one is open or opening.
+//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read, a
+//!   listening event the one that caused it; a `Pong` goes after the stages took the audio read
+//!   with its `Ping`, and names the oldest turn with an unsent end, which its source waits for.
 //! - A connection ends on a frame the codec refuses, when an engine keeps failing, when the core
 //!   takes no byte for 2 s while some wait, and when it sends nothing for 5 s while this end reads.
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
@@ -36,7 +37,7 @@
 //! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
 //!   WP4 acceptance 11 for the native libraries).
 //! - `turn::Turn` counts silence in the source's audio; one vote per pause ends a turn early only
-//!   when the partial has words and does not end on a continuation cue; a break resets it all.
+//!   when the partial is whole and ends on a word that is no continuation cue; 120 s end any turn.
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
@@ -51,9 +52,10 @@
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
 //!   `eileen-trace`; `ort`, which no build links or downloads, under the target table of Windows,
 //!   macOS and Linux x64; `eileen-audio-win` under the Windows one.
-//! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
-//!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
-//!   or `-linux` crate, or on `ort` or `eileen-audio-win` outside those tables (check 15).
+//! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio` (tests aside), which it
+//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any
+//!   other `-win` or `-linux` crate, or on `ort` or `eileen-audio-win` outside those tables
+//!   (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing

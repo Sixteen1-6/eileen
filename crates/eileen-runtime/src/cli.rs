@@ -89,10 +89,12 @@ pub struct RunArgs {
     /// Use this data directory instead of the default.
     #[arg(long, value_name = "D")]
     pub data_dir: Option<PathBuf>,
-    /// Read the microphone from a WAV file instead, as `wav:<file>`.
+    /// For tests: hear a WAV file instead of the microphone, as `wav:<file>`. The answers play
+    /// through the speakers unless `--audio-sink` is given too.
     #[arg(long, value_name = "wav:F")]
     pub audio_source: Option<String>,
-    /// Write what Eileen says to a new WAV file instead of the speakers, as `capture:<file>`.
+    /// For tests: write what Eileen says to a new WAV file instead of the speakers, as
+    /// `capture:<file>`. Nothing is heard unless `--audio-source` is given too.
     #[arg(long, value_name = "capture:F")]
     pub audio_sink: Option<String>,
     /// For tests: hear a line of this file for each turn of the recording, with a tone for a

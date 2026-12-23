@@ -209,6 +209,10 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             WorkerRefusal::MemoryPathReported,
             "the worker reported a notes folder Eileen did not give it",
         ),
+        (
+            WorkerRefusal::CliTooOld,
+            "the worker's program needs an update before Eileen can use it safely",
+        ),
     ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, create a file");
@@ -437,7 +441,7 @@ fn a_dispatch_is_refused_with_a_sentence_unless_an_addressed_brain_turn_asked() 
     let session = WorkerSessionId::from_parts(7, 7);
     let worker = Caller::Shim { connection: 2, role: ShimRole::Worker(session) };
     let from_worker =
-        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::Claude };
+        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::CLAUDE };
     let with = |extra: Value| {
         let mut args = hello();
         if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {

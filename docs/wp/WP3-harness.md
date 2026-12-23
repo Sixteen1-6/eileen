@@ -215,13 +215,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   report); the report names the code. Signed out, it prints the `claude auth login` suggestion
   and starts nothing else; signed in, it asks `claude --version` when the layout gave no
   version and looks for `cargo` and `node` on the worker's `PATH` and the MSVC tools through
-  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.284) and the tested
+  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.295) and the tested
   release (`TESTED_CLI`, 2.1.304), names the npm shim or the native installer and the
   executable, and compares the running sessions' versions with the installed one once WP2's
   status endpoint can report them (until then it says it did not check). The tests run against
   fake npm and native layouts in a temporary folder, a scripted probe runner, and the real
   supervised runner against this test binary run again as a chatty child. This is acceptance 5
-  and the doctor half of the D77 floor. The owner's PC has the native installer (2.1.316 when
+  and the doctor half of the CLI floor. The owner's PC has the native installer (2.1.316 when
   this was written), so its run should report the native installer, the `.localin`
   executable, a version newer than the tested one, and signed in. Still to do there: that run,
   and recording here the exit code `claude auth status` gives when signed out.
@@ -300,7 +300,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
   read has no deadline, since a tool call can run for minutes in silence; the core's cancel
   ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
-  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::Claude)`
+  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::CLAUDE)`
   returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
   `initialize` (with an empty response) and `mcp_status` (with its script's first init's
   servers). Its runs against the stub are in `eileen-stub-harness::it::worker`, because Cargo
@@ -784,6 +784,24 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
   `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
   and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
+- A session on a CLI that may let a tool call past a failed guard is refused
+  (`wp3/guard-floor`, with `amend/guard-cli-floor`). The guard blocks when Eileen does not answer
+  only through `onFailure: "block"`, which the CLI reads from 2.1.295 on (its hooks page and its
+  changelog), while the floor was 2.1.284 and only `eileen doctor` compared it. `MIN_CLI` is now
+  2.1.295, and `check_init` compares `claude_code_version` first at every init of every worker and
+  brain, before the model's first message. A version it cannot read is refused too, since nothing
+  then shows that the guard blocks; every recorded init gives one. The version comes from the init
+  and not from the located install, because the native installer's layout does not always give one
+  and the CLI may update itself between the two. A worker whose first turn gives output before an
+  init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
+  cannot parse does not skip the check; a failed `result` still passes, because it ends the job
+  and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
+  which the core says as a sentence; a brain gives its exit and the log has the reason. Not
+  reproduced on a CLI between the two versions. Tests:
+  `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
+  `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
+  `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
+  and `eileen-stub-harness::it::brain::a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text`.
 
 ## Surprises
 

@@ -55,7 +55,7 @@ fn brain(dir: &Path, lines: &str) -> (AnyBrain, SessionSpec) {
         init_deadline: HANG,
         ..HarnessConfig::default()
     };
-    (brain_for(Route::Claude, &cfg).unwrap(), spec)
+    (brain_for(Route::CLAUDE, &cfg).unwrap(), spec)
 }
 
 async fn next(brain: &mut AnyBrain) -> Option<BrainEvent> {
@@ -69,7 +69,7 @@ async fn ready(dir: &Path, lines: &str) -> AnyBrain {
     timeout(HANG, brain.start(spec, SLOT, INSTANCE, &redactor)).await.unwrap().unwrap();
     assert_eq!(
         next(&mut brain).await,
-        Some(BrainEvent::Ready { which: SLOT, instance: INSTANCE, route: Route::Claude, model }),
+        Some(BrainEvent::Ready { which: SLOT, instance: INSTANCE, route: Route::CLAUDE, model }),
         "the control exchange gives Ready before any user line"
     );
     brain
@@ -320,6 +320,17 @@ async fn a_memory_path_on_the_first_turn_stops_the_brain_before_its_text() {
     let dir = Scratch::new();
     let lines =
         TURNS.replacen(r#""tools":[]"#, r#""tools":[],"memory_paths":{"auto":"unexpected"}"#, 1);
+    let mut brain = ready(&dir, &lines).await;
+    brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+    exited(&mut brain).await;
+}
+
+#[tokio::test]
+async fn a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text() {
+    let dir = Scratch::new();
+    let lines =
+        TURNS.replace(r#""claude_code_version":"2.1.304""#, r#""claude_code_version":"2.1.294""#);
+    assert_ne!(lines, TURNS, "the script names the CLI it was recorded on");
     let mut brain = ready(&dir, &lines).await;
     brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
     exited(&mut brain).await;

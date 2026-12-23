@@ -196,6 +196,9 @@ impl Core {
                     WorkerRefusal::MemoryPathReported => {
                         "the worker reported a notes folder Eileen did not give it"
                     }
+                    WorkerRefusal::CliTooOld => {
+                        "the worker's program needs an update before Eileen can use it safely"
+                    }
                 };
                 End::Failed { why: why.to_owned() }
             }
@@ -219,7 +222,7 @@ impl Core {
                 End::Failed { why: "the worker stopped before it finished".to_owned() }
             }
             WorkerEvent::AuthFailed { .. } => {
-                End::Failed { why: format!("{} is not signed in", Route::Claude.display_name()) }
+                End::Failed { why: format!("{} is not signed in", Route::CLAUDE.display_name()) }
             }
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }

@@ -119,7 +119,7 @@ impl Core {
         };
         // The row needs a route; no model runs an app task.
         let routed = Routed {
-            route: Route::Claude,
+            route: Route::CLAUDE,
             model: String::new(),
             depth: Depth::Instant,
             reason: format!("{app} reported a render"),
