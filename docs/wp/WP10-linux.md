@@ -3535,6 +3535,9 @@ below).
     `eileen-audio-linux::it::streams`, fifteen tests, and
     `it::endpoints::defaults::a_default_source_that_is_a_monitor_is_no_microphone` and
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
+    `wp10/capture-own-identity` (what the user sets on the loopback in a mixer kept from the
+    microphone, and no microphone where the server puts its stream on a monitor,
+    `eileen-audio-linux::it::streams`, five tests more),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
@@ -5232,9 +5235,10 @@ For WP4, from opening ONNX Runtime on Linux (`wp10/speech-engines-linux`):
   user's, so `default_capture` and `CaptureStream::microphone` answer `NotFound` for a default
   source that monitors a sink (`SourceInfo::monitor_of_sink`), and a microphone that has moved
   hands on no more audio, so its host opens it again and the check runs again. A default that turns
-  into a monitor between that check and the stream's creation is not seen. Read in the sources, and
-  the default source of a server with no microphone seen on both (Measured); an unplugged one is not
-  (Not yet verified).
+  into a monitor between that check and the stream's creation was not seen until
+  `wp10/capture-own-identity`, whose open looks up the source its stream was given too. Read in the
+  sources, and the default source of a server with no microphone seen on both (Measured); an
+  unplugged one is not (Not yet verified).
 - An open loopback stays on the old sink when the default sink changes, while there is a microphone,
   and nothing says so (`wp10/audio-linux-streams`). PulseAudio 17.0 moves only the streams of the
   old default to the new one: a new default sink takes the old sink's inputs
