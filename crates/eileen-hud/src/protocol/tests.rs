@@ -1,7 +1,7 @@
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, FirstRunChoice, FirstRunView, HeardLine, HudApproval, HudInput, HudJob, HudLayout,
-    HudPanel, HudState, Indicators, MicState,
+    HudPanel, HudState, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
@@ -42,6 +42,7 @@ fn busy_state() -> HudState {
             high_contrast: false,
         },
         mic: MicState::Hearing { level_pct: 62 },
+        mute: MuteMark::default(),
         conversation: Some(8),
         heard: Some(HeardLine {
             text: Personal::new("move this to the left half\r\nplease".to_owned()),

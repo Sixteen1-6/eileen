@@ -2323,7 +2323,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "UserInput": {
-      "description": "Input from the user's own hands and keyboard, never from screen or model text. The shell\nemits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from a hotkey or the tray\nonly when Raw Input saw the keys or the click come from a device.",
+      "description": "Input from the user's own hands and keyboard, never from screen or model text. The shell\nemits `Approve`, `Deny` and `MutePress` from a hotkey or the tray only when Raw Input saw the\nkeys or the click come from a device; a press nothing vouches for is `SetMute(true)`. A\n`MutePress` unmutes only when `seen` is muted and its epoch is the core's mute now. On Linux\nthe shell emits none but the mute hotkey's `ToggleMute` (section 2.9), the plain flip.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -2340,8 +2340,41 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "toggle_mute",
-          "description": "Toggle mute.",
+          "description": "Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and\nfor the Windows shell until each moves to `MutePress`; a later amendment removes it.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A press of the mute hotkey or a click of the tray's mute item that a device made. It\nunmutes only when `seen` is a mute whose `epoch` is the core's mute now; every other press\nmutes. A press nothing vouches for stays `SetMute(true)`.",
+          "properties": {
+            "mute_press": {
+              "properties": {
+                "press": {
+                  "$ref": "#/$defs/PressId",
+                  "description": "The press, so that `MuteMark::answers` can name it."
+                },
+                "seen": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/MuteSeen"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What the tray had shown for `REACTION`, or `None` when it showed nothing it could\nvouch for."
+                }
+              },
+              "required": [
+                "press"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "mute_press"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,

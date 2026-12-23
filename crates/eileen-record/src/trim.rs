@@ -72,7 +72,9 @@ pub enum SetupKind {
 pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
     match input {
         Input::User(user) => match user {
-            UserInput::SetMute(_) | UserInput::ToggleMute => Some(SetupKind::Mute),
+            UserInput::SetMute(_) | UserInput::ToggleMute | UserInput::MutePress { .. } => {
+                Some(SetupKind::Mute)
+            }
             UserInput::Approve(_)
             | UserInput::Deny(_)
             | UserInput::CancelJob(_)

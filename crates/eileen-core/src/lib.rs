@@ -636,6 +636,9 @@ impl Core {
                 let muted = !self.turns.muted();
                 self.set_mute(cx, muted, false);
             }
+            // Until the core compares what the press saw with its own mute, every press mutes,
+            // which never opens the microphone.
+            UserInput::MutePress { .. } => self.set_mute(cx, true, false),
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),

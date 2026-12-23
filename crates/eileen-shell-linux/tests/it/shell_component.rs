@@ -25,7 +25,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
-use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState};
+use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState, MuteMark};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
@@ -332,6 +332,7 @@ pub(super) fn hud(mic: MicState) -> Envelope<Effect> {
         v: 1,
         layout,
         mic,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,

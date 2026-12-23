@@ -571,7 +571,7 @@ async fn unless_ended(
 mod tests {
     use std::task::{Context, Waker};
 
-    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
+    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
     use eileen_contracts::ports::Backpressure;
     use eileen_stdx::soft_assert::{self, Mode};
 
@@ -599,6 +599,7 @@ mod tests {
             v: 1,
             layout,
             mic: MicState::Muted,
+            mute: MuteMark::default(),
             conversation: None,
             heard: None,
             speaking: None,
