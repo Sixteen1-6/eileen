@@ -1,6 +1,7 @@
-//! The private bus, the silent bus and the one that never answers `Hello`, the method timeout (a
-//! private bus's, and a bus's at an address), the connect's bound and a connect outside a
-//! runtime, the addresses a bus at an address refuses, and the round-trip barrier.
+//! The private bus, the one that starts a program for a name, the silent bus and the one that
+//! never answers `Hello`, the method timeout (a private bus's, and a bus's at an address), the
+//! connect's bound and a connect outside a runtime, the addresses a bus at an address refuses, and
+//! the round-trip barrier.
 
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
@@ -58,6 +59,27 @@ async fn a_private_bus_carries_a_call_to_a_fake_service() {
         client.call_method(Some(NAME), PATH, Some(INTERFACE), "Echo", &("hello",)).await.unwrap();
     let text: String = reply.body().deserialize().unwrap();
     assert_eq!(text, "echo: hello", "the fake service answered over the private bus");
+}
+
+#[tokio::test]
+async fn an_activating_bus_runs_its_program_for_a_call_to_its_service_alone() {
+    let marker = format!("{}/activated-{}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+    let marker = std::path::Path::new(&marker);
+    let _ignored = std::fs::remove_file(marker);
+    let command = format!("/bin/sh -c \"touch '{}'; exit 1\"", marker.display());
+    let bus = PrivateBus::start_activating(NAME, &command);
+    let client = bus.connect().await;
+    let call = async |name: &'static str| {
+        let error = client.call_method(Some(name), PATH, Some(INTERFACE), "Echo", &("hello",));
+        DbusError::from_zbus("the call", &error.await.unwrap_err())
+    };
+    let absent = DbusError::Unavailable { what: "the call" };
+    assert_eq!(call("org.eileen.Other").await, absent, "a name with no service file");
+    assert!(!marker.exists(), "starts nothing");
+    // The bus answers once the program has exited, so the marker is there by then.
+    assert_eq!(call(NAME).await, absent, "a program that exits with an error fails the call");
+    assert!(marker.exists(), "the bus ran the program for its service's name");
+    std::fs::remove_file(marker).unwrap();
 }
 
 #[tokio::test]
