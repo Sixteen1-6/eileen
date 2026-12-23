@@ -20,10 +20,10 @@ use rustix::fs::{AtFlags, CWD, FileType, Mode, StatxFlags};
 const SOON: Deadline = Deadline::after(Duration::from_secs(10));
 
 /// A folder of one test's own, by its final path, removed when the guard drops.
-struct Tree(PathBuf);
+pub(super) struct Tree(pub(super) PathBuf);
 
 impl Tree {
-    fn new(test: &str) -> Self {
+    pub(super) fn new(test: &str) -> Self {
         let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("paths");
         fs::create_dir_all(&base).unwrap();
         let dir = fs::canonicalize(base).unwrap().join(test);
@@ -33,27 +33,27 @@ impl Tree {
     }
 
     /// `rel` under the tree, as a string.
-    fn at(&self, rel: &str) -> String {
+    pub(super) fn at(&self, rel: &str) -> String {
         let path = self.0.join(rel);
         path.to_str().unwrap().to_owned()
     }
 
     /// The tree itself, as a string.
-    fn root(&self) -> String {
+    pub(super) fn root(&self) -> String {
         self.0.to_str().unwrap().to_owned()
     }
 
-    fn folder(&self, rel: &str) -> &Self {
+    pub(super) fn folder(&self, rel: &str) -> &Self {
         fs::create_dir_all(self.0.join(rel)).unwrap();
         self
     }
 
-    fn file(&self, rel: &str) -> &Self {
+    pub(super) fn file(&self, rel: &str) -> &Self {
         fs::write(self.0.join(rel), b"x").unwrap();
         self
     }
 
-    fn link(&self, rel: &str, target: &str) -> &Self {
+    pub(super) fn link(&self, rel: &str, target: &str) -> &Self {
         symlink(target, self.0.join(rel)).unwrap();
         self
     }
@@ -191,7 +191,11 @@ fn mount_id(path: &Path) -> u64 {
 /// A root whose `proc/self/mountinfo` is this machine's with the line of `tree`'s mount
 /// replaced by what `rewrite` makes of its fields (none to leave it out), `extra` lines added,
 /// and `proc/sys/kernel/hostname` holding `myhost`.
-fn recorded(tree: &Tree, rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>, extra: &[u8]) -> SysRoot {
+pub(super) fn recorded(
+    tree: &Tree,
+    rewrite: impl Fn(&[&str]) -> Option<Vec<u8>>,
+    extra: &[u8],
+) -> SysRoot {
     recorded_with(tree, mount_id(&tree.0), rewrite, extra)
 }
 
@@ -222,7 +226,11 @@ fn recorded_with(
 }
 
 /// The tree's mount line rewritten with `fstype`, `source` and `options`, at its own point.
-fn as_mount(fstype: &str, source: &str, options: &str) -> impl Fn(&[&str]) -> Option<Vec<u8>> {
+pub(super) fn as_mount(
+    fstype: &str,
+    source: &str,
+    options: &str,
+) -> impl Fn(&[&str]) -> Option<Vec<u8>> {
     let tail = format!("- {fstype} {source} {options}");
     move |fields| {
         Some(
@@ -444,7 +452,7 @@ fn a_mount_missing_from_mountinfo_or_written_in_other_than_utf8_is_refused() {
 }
 
 /// The fields of the line of `tree`'s mount in this machine's `mountinfo`.
-fn mount_line(tree: &Tree) -> Vec<String> {
+pub(super) fn mount_line(tree: &Tree) -> Vec<String> {
     let id = mount_id(&tree.0).to_string();
     let table = fs::read_to_string("/proc/self/mountinfo").unwrap();
     let line = table.lines().find(|line| line.split(' ').next() == Some(id.as_str())).unwrap();

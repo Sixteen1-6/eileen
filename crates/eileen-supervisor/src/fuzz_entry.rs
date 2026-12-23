@@ -1,12 +1,12 @@
 //! Entry points for the fuzz targets of the Linux caller checks (BUILD.md section 4.7; decision
 //! D86 gives WP10 the Linux forms of [`crate::ipc`]): `linux_proc_stat` (`/proc/<pid>/stat`,
-//! whose second field the process names itself, into the parser [`crate::ipc::Peer`] reads
-//! the session and the start with) and `linux_sock_diag` (the kernel's `sock_diag` answer into
-//! the parser behind [`crate::ipc::tcp_client_pid`]). The seed corpora under
-//! `fuzz/corpus/<target>/` replay through these functions as ordinary tests (`it::fuzz_corpus`).
-//! Each returns `Ok` for every input that keeps the invariants it guards and `Err` naming the
-//! broken one; it never panics. The test and the cargo-fuzz targets turn an `Err` into a
-//! failure.
+//! whose second field the process names itself, into the parser [`crate::ipc::Peer`] reads the
+//! parent and the start with, and the kill of a child's tree the state and the parent) and
+//! `linux_sock_diag` (the kernel's `sock_diag` answer into the parser behind
+//! [`crate::ipc::tcp_client_pid`]). The seed corpora under `fuzz/corpus/<target>/` replay through
+//! these functions as ordinary tests (`it::fuzz_corpus`). Each returns `Ok` for every input that
+//! keeps the invariants it guards and `Err` naming the broken one; it never panics. The test and
+//! the cargo-fuzz targets turn an `Err` into a failure.
 //!
 //! The layout of a netlink answer is written here from `netlink(7)` and `sock_diag(7)`, apart
 //! from the parser's own constants, so a wrong offset there shows as a broken invariant. The
@@ -42,7 +42,7 @@ const OTHER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8_080);
 /// closes the name the process gave itself: the same text after it with another number and name
 /// before it gives the same, and a line with no `)` gives nothing. And no name changes what the
 /// rest of a line says: the input as a process's name, in a line as the kernel writes one, with
-/// a session and a start taken from the input's first bytes, gives that session and start.
+/// a state, a parent, a session and a start taken from the input's first bytes, gives those.
 pub fn linux_proc_stat(data: &[u8]) -> Result<(), &'static str> {
     proc_stat_holds(stat::parse, data)
 }
@@ -69,15 +69,20 @@ fn proc_stat_holds(parse: impl Fn(&[u8]) -> Option<Stat>, data: &[u8]) -> Result
                 return Err("what comes before a stat line's last `)` changed what it gives");
             }
         }
-        None if read.is_some() => return Err("a stat line with no `)` gave a session and start"),
+        None if read.is_some() => return Err("a stat line with no `)` gave a process's fields"),
         None => {}
     }
-    let session = u32::from_le_bytes(bytes_at(data, 0));
-    let start = u64::from_le_bytes(bytes_at(data, 4));
-    if parse(&kernel_line(data, session, start)) == Some(Stat { session, start }) {
+    let [state] = bytes_at(data, 16);
+    let told = Stat {
+        state: b'A' + state % 26,
+        parent: u32::from_le_bytes(bytes_at(data, 12)),
+        session: u32::from_le_bytes(bytes_at(data, 0)),
+        start: u64::from_le_bytes(bytes_at(data, 4)),
+    };
+    if parse(&kernel_line(data, &told)) == Some(told) {
         Ok(())
     } else {
-        Err("a process's name changed the session or the start its stat line gives")
+        Err("a stat line's fields are not those the kernel wrote, or its name changed them")
     }
 }
 
@@ -90,13 +95,15 @@ fn bytes_at<const N: usize>(data: &[u8], at: usize) -> [u8; N] {
     out
 }
 
-/// A `stat` line as the kernel writes one for a process named `name`, in session `session`,
-/// that started `start` clock ticks after boot; its other fields are a `cat`'s on Ubuntu 24.04.
-fn kernel_line(name: &[u8], session: u32, start: u64) -> Vec<u8> {
+/// A `stat` line as the kernel writes one for a process named `name` with the fields `told`
+/// gives; its other fields are a `cat`'s on Ubuntu 24.04.
+fn kernel_line(name: &[u8], told: &Stat) -> Vec<u8> {
     let mut line = b"4242 (".to_vec();
     line.extend_from_slice(name);
+    let Stat { state, parent, session, start } = *told;
+    let state = char::from(state);
     let rest = format!(
-        ") R 4241 4242 {session} 0 -1 4194304 103 0 0 0 0 0 0 0 20 0 1 0 {start} 3358720 417 \
+        ") {state} {parent} 4242 {session} 0 -1 4194304 103 0 0 0 0 0 0 0 20 0 1 0 {start} 3358720 417 \
          18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 11 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
     );
     line.extend_from_slice(rest.as_bytes());
@@ -260,7 +267,12 @@ mod tests {
         let close = text.iter().position(|&byte| byte == b')')?;
         let rest = std::str::from_utf8(text.get(close + 1..)?).ok()?;
         let fields: Vec<&str> = rest.split_ascii_whitespace().collect();
-        Some(Stat { session: fields.get(3)?.parse().ok()?, start: fields.get(19)?.parse().ok()? })
+        Some(Stat {
+            state: *fields.first()?.as_bytes().first()?,
+            parent: fields.get(1)?.parse().ok()?,
+            session: fields.get(3)?.parse().ok()?,
+            start: fields.get(19)?.parse().ok()?,
+        })
     }
 
     /// `bytes` with every message given the sequence number of the request, so the parser
@@ -301,8 +313,23 @@ mod tests {
         );
         assert_eq!(
             proc_stat_holds(after_the_first_parenthesis, b"x) 1 2 3 4 5 6 7 8 9 (y"),
-            Err("a process's name changed the session or the start its stat line gives"),
+            Err("a stat line's fields are not those the kernel wrote, or its name changed them"),
             "and a name that holds `)` and numbers forges them"
+        );
+    }
+
+    #[test]
+    fn a_parser_that_takes_the_process_group_for_the_parent_breaks_linux_proc_stat() {
+        let group = |text: &[u8]| {
+            let read = super::stat::parse(text)?;
+            let close = text.iter().rposition(|&byte| byte == b')')?;
+            let rest = std::str::from_utf8(text.get(close + 1..)?).ok()?;
+            Some(Stat { parent: rest.split_ascii_whitespace().nth(2)?.parse().ok()?, ..read })
+        };
+        assert_eq!(
+            proc_stat_holds(group, STAT),
+            Err("a stat line's fields are not those the kernel wrote, or its name changed them"),
+            "the fields after the name are not where it counts them"
         );
     }
 
@@ -389,11 +416,14 @@ mod tests {
         #[test]
         fn linux_proc_stat_holds_for_any_line(
             name in proptest::collection::vec(any::<u8>(), 0..80),
-            session: u32,
+            state in proptest::char::range('A', 'Z'),
+            ids: (u32, u32),
             start: u64,
             tail in proptest::collection::vec(any::<u8>(), 0..40),
         ) {
-            let mut line = kernel_line(&name, session, start);
+            let (parent, session) = ids;
+            let told = Stat { state: u8::try_from(state).unwrap(), parent, session, start };
+            let mut line = kernel_line(&name, &told);
             line.extend_from_slice(&tail);
             prop_assert_eq!(linux_proc_stat(&line), Ok(()));
         }

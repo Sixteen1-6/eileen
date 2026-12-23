@@ -35,7 +35,8 @@
 //! says; a tool that resolved it against another folder would open another file, so the
 //! tracked folder must be the one the session's tools use. Grep over a folder is placed at the
 //! folder only: links and hard links inside it are read unplaced. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path` reads,
-//! and the paths in a shell command line.
+//! and the paths in a shell command line. Every step here reads Windows' form, so a Linux path
+//! is `Unknown` on any OS, though [`super::classify`] takes Linux's form too.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,7 +49,7 @@ use eileen_platform::{
 };
 use serde_json::Value;
 
-use super::{Located, PathScope, classify};
+use super::{Located, PathForm, PathScope, classify};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
@@ -225,8 +226,8 @@ fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut V
     let Ok(under_git_dir) = git_dir_above(&found, probe, deadline) else {
         return all.push(unknown(&final_path));
     };
-    let classified =
-        classify(Located { written: &written, final_path: &final_path, under_git_dir }, at.scope);
+    let located = Located { written: &written, final_path: &final_path, under_git_dir };
+    let classified = classify(located, at.scope, PathForm::Windows);
     all.push(Placed {
         class: classified.class,
         git_component: classified.git_component,

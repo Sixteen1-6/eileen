@@ -4,17 +4,17 @@
 //! `ComponentCtx` of the test's own (`shell_component`'s parts). The client is this test binary
 //! started again through `eileen_supervisor::spawn`, from an empty environment and in the Claude
 //! session class, as the harness starts a session's CLI, inside the registry under a session's
-//! key or in no job at all. It posts a worker's `Stop` hook for session `ws(1)` as the CLI does,
+//! key or in no registry at all. It posts a worker's `Stop` hook for session `ws(1)` as the CLI does,
 //! with the session's header and its bearer token, and says each answer's status line and body.
 //!
 //! - From inside `ws(1)`'s own job the hook is acknowledged and reaches the core as one
 //!   `Input::Hook` naming `ws(1)`.
-//! - From outside every job, and from inside `ws(2)`'s job with `ws(1)`'s token, it is refused
-//!   with 403: first with its head alone, so before any body is read, then whole, and nothing
-//!   reaches the core.
+//! - From a child of the run in no registry, whose job cannot be shown, and from inside `ws(2)`'s
+//!   job with `ws(1)`'s token, it is refused with 403: first with its head alone, so before any
+//!   body is read, then whole, and nothing reaches the core.
 //!
-//! So a hook rests on the owner of its connection that `sock_diag` names and the session field of
-//! that process's `/proc` stat against the registry's entry for the session, through `OsCallers`
+//! So a hook rests on the owner of its connection that `sock_diag` names and on that process's
+//! parents, as `/proc` names them, up to the registry's entry for the session, through `OsCallers`
 //! and `hook_caller`, and a client started before the accept passes the start check against the
 //! accept's moment (`eileen-supervisor`'s `ipc::linux`, whose own tests refuse a peer too new).
 //! It is tested here, not beside the endpoint, since D86's Linux forms are WP10's: the endpoint's
@@ -82,10 +82,10 @@ fn ws(n: u128) -> WorkerSessionId {
     WorkerSessionId::from_parts(1_790_000_000_000, n)
 }
 
-/// Where the client is started: in no job, or in the run's registry under a session's key.
+/// Where the client is started: in no registry, or in the run's registry under a session's key.
 #[derive(Debug, Clone, Copy)]
 enum Placed {
-    Outside,
+    Unregistered,
     In(WorkerSessionId),
 }
 
@@ -99,8 +99,8 @@ async fn a_hook_from_inside_its_sessions_job_reaches_the_core() {
 }
 
 #[tokio::test]
-async fn the_same_hook_from_outside_every_job_is_refused() {
-    let (said, offered, taken) = Endpoint::new().serve(Placed::Outside, "head,whole").await;
+async fn the_same_hook_from_a_child_in_no_registry_is_refused() {
+    let (said, offered, taken) = Endpoint::new().serve(Placed::Unregistered, "head,whole").await;
     assert_eq!(said, [REFUSED, REFUSED], "refused before its body, and with it");
     assert_eq!(offered, 0, "the endpoint offered the core nothing");
     assert_eq!(taken, [], "so the core's queue took nothing");
@@ -226,7 +226,7 @@ struct Client {
 
 impl Client {
     /// Starts the client for `ws(1)`'s endpoint on `port` with `token`, from an empty
-    /// environment, in `jobs` under the key `placed` names, or in no job.
+    /// environment, in `jobs` under the key `placed` names, or in no registry.
     fn start(port: u16, token: &str, jobs: &Jobs, placed: Placed, posts: &str) -> Self {
         let (port, session) = (port.to_string(), ws(1).to_string());
         let mut spec = ChildSpec::new("test.run_admission", current_exe().unwrap())

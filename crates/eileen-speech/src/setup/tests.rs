@@ -47,10 +47,22 @@ fn three() -> (BTreeMap<String, Model>, Files) {
     (list, files)
 }
 
-/// Runs setup with what the person types, or with no terminal. Returns all it printed too.
+/// Runs setup in `folder` with what the person types, or with no terminal. Returns all it printed
+/// too.
 async fn run(
     (list, files): &(BTreeMap<String, Model>, Files),
     folder: &Folder,
+    args: &[&str],
+    typed: Option<&str>,
+) -> (Result<(), SetupError>, String) {
+    let models = folder.0.join("models");
+    let fetcher = Fetcher { transport: files, models, waits: Waits::default() };
+    run_with(list, &fetcher, args, typed).await
+}
+
+async fn run_with(
+    list: &BTreeMap<String, Model>,
+    fetcher: &Fetcher<&Files>,
     args: &[&str],
     typed: Option<&str>,
 ) -> (Result<(), SetupError>, String) {
@@ -61,15 +73,13 @@ async fn run(
     else {
         panic!("not setup")
     };
-    let models = folder.0.join("models");
-    let fetcher = Fetcher { transport: files, models, waits: Waits::default() };
     let mut out = Vec::new();
     let mut typed = typed.map(str::as_bytes);
     let answers: Option<&mut dyn BufRead> = match &mut typed {
         Some(typed) => Some(typed),
         None => None,
     };
-    let ended = setup(list, &args, &fetcher, &mut Talk { out: &mut out, answers }).await;
+    let ended = setup(list, &args, fetcher, &mut Talk { out: &mut out, answers }).await;
     (ended, String::from_utf8(out).unwrap())
 }
 
@@ -197,15 +207,115 @@ async fn a_large_file_says_how_far_it_is() {
     assert_eq!(steps, expected);
 }
 
+/// A case's label, its environment by name and value, and the data folder it gives on Linux and
+/// elsewhere, `None` for [`SetupError::NoDataFolder`] (BUILD.md 2.15).
+type Case = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// On Linux, the answers of `eileen run` (`cli::incident::data_dir` in `eileen-runtime`).
+const CASES: &[Case] = &[
+    (
+        "EILEEN_DATA_DIR comes first",
+        &[
+            ("EILEEN_DATA_DIR", "test"),
+            ("LOCALAPPDATA", "local"),
+            ("XDG_DATA_HOME", "/data"),
+            ("HOME", "/home/sam"),
+        ],
+        Some("test"),
+        Some("test"),
+    ),
+    (
+        "an empty EILEEN_DATA_DIR counts as unset",
+        &[("EILEEN_DATA_DIR", ""), ("LOCALAPPDATA", "local"), ("XDG_DATA_HOME", "/data")],
+        Some("/data/eileen"),
+        Some("local/eileen"),
+    ),
+    (
+        "an absolute XDG_DATA_HOME before HOME, and never the state folder",
+        &[("XDG_DATA_HOME", "/data"), ("XDG_STATE_HOME", "/state"), ("HOME", "/home/sam")],
+        Some("/data/eileen"),
+        None,
+    ),
+    (
+        "a relative XDG_DATA_HOME is ignored",
+        &[("XDG_DATA_HOME", "data"), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        None,
+    ),
+    (
+        "an empty XDG_DATA_HOME is ignored",
+        &[("XDG_DATA_HOME", ""), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        None,
+    ),
+    (
+        "LOCALAPPDATA is not read on Linux",
+        &[("LOCALAPPDATA", "local"), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        Some("local/eileen"),
+    ),
+    ("LOCALAPPDATA alone", &[("LOCALAPPDATA", "local")], None, Some("local/eileen")),
+    ("no HOME", &[("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "/state")], None, None),
+    ("a relative HOME", &[("HOME", "home")], None, None),
+    ("nothing set", &[], None, None),
+];
+
 #[test]
-fn the_data_folder_is_the_variables_else_windows_own() {
-    let with = |set: &'static [(&str, &str)]| {
-        data_folder(|name| set.iter().find(|(key, _)| *key == name).map(|(_, value)| value.into()))
-    };
-    assert_eq!(with(&[("EILEEN_DATA_DIR", "a"), ("LOCALAPPDATA", "b")]), Some("a".into()));
-    assert_eq!(
-        with(&[("EILEEN_DATA_DIR", ""), ("LOCALAPPDATA", "b")]),
-        Some(PathBuf::from("b").join("eileen"))
-    );
-    assert_eq!(with(&[]), None);
+fn the_data_folder_follows_section_2_15_on_each_os() {
+    let wrong: Vec<_> = CASES
+        .iter()
+        .filter_map(|&(case, vars, on_linux, elsewhere)| {
+            let expected = if cfg!(target_os = "linux") { on_linux } else { elsewhere };
+            let expected = expected.map(PathBuf::from);
+            let found = data_folder(|key| {
+                vars.iter().find(|(name, _)| *name == key).map(|(_, value)| value.into())
+            });
+            (found != expected).then(|| format!("{case}: {found:?}, not {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Setup as [`super::run`] does it, but for the transport, with nothing set but `XDG_DATA_HOME`.
+/// The folders are made and followed as `eileen run` makes and follows its own: with the mode the
+/// umask gives, through a link, and with no change to one that is there.
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn on_linux_the_models_go_where_the_run_keeps_its_data() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let flags = ["--yes", "--accept-license", NVIDIA];
+    for linked in [false, true] {
+        let (world, folder) = (three(), Folder::new("xdg"));
+        let (base, elsewhere) = (folder.0.join("share"), folder.0.join("elsewhere"));
+        let data = base.join("eileen");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let usual = mode(&elsewhere);
+        if linked {
+            fs::create_dir_all(&base).unwrap();
+            fs::set_permissions(&elsewhere, PermissionsExt::from_mode(0o700)).unwrap();
+            symlink(&elsewhere, &data).unwrap();
+        }
+        let var = |name: &str| (name == "XDG_DATA_HOME").then(|| base.clone().into_os_string());
+        let (ended, said) =
+            run_with(&world.0, &fetcher(var, &world.1).unwrap(), &flags, None).await;
+        ended.unwrap();
+        let models = data.join("models");
+        assert!(said.starts_with(&format!("Eileen's speech models go to {}\n", models.display())));
+        // An engine is given its model by the same call.
+        for (name, model) in &world.0 {
+            model.read(&models).unwrap_or_else(|error| panic!("{name}, linked {linked}: {error}"));
+        }
+        assert_eq!(fs::symlink_metadata(&data).unwrap().is_symlink(), linked, "left as it was");
+        assert_eq!(elsewhere.join("models").is_dir(), linked, "through the link alone");
+        assert_eq!(mode(&data), if linked { 0o700 } else { usual }, "linked {linked}");
+        assert_eq!(mode(&models), usual, "linked {linked}");
+    }
 }
