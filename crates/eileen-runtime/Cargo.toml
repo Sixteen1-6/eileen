@@ -39,5 +39,10 @@ eileen-trace = { workspace = true, features = ["testing"] }
 insta.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+# rustix's process feature gives kill and getpid, with which `eileen run`'s stop test sends
+# its own process SIGINT, SIGTERM and SIGHUP.
+rustix = { workspace = true, features = ["process"] }
+
 [lints]
 workspace = true

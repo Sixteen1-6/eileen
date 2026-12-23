@@ -10,9 +10,11 @@
 /crates/eileen-dbus-linux/ @Sixteen1-6 @ayhamyousef
 /crates/eileen-audio-linux/ @Sixteen1-6 @ayhamyousef
 /crates/eileen-desktop-linux/ @Sixteen1-6 @ayhamyousef
+/crates/eileen-audioserver-linux/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_mountinfo/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_proc_status/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/desktop_entry/ @Sixteen1-6 @ayhamyousef
+/fuzz/corpus/audioserver_packet/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_tzif/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/linux_uevent/ @Sixteen1-6 @ayhamyousef
 /fuzz/corpus/thumbnail_text/ @Sixteen1-6 @ayhamyousef

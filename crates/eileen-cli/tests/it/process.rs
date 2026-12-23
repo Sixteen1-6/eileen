@@ -2,9 +2,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::ExitStatus;
 use std::time::Duration;
 
-use eileen_supervisor::{ChildSpec, spawn};
+use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
@@ -30,7 +31,12 @@ async fn run_with(args: &[&str], vars: &[(&str, &Path)]) -> (bool, String, Strin
             .args(args.iter().copied())
             .envs(vars.iter().copied())
     };
-    let mut child = spawn(&spec).unwrap();
+    let (status, stdout, stderr) = ended(spawn(&spec).unwrap()).await;
+    (status.success(), stdout, stderr)
+}
+
+/// Reads `child`'s stdout and stderr to their end, then waits for it to exit.
+async fn ended(mut child: Child) -> (ExitStatus, String, String) {
     let mut stdout_pipe = child.take_stdout().unwrap();
     let mut stderr_pipe = child.take_stderr().unwrap();
     let mut stdout = String::new();
@@ -43,7 +49,7 @@ async fn run_with(args: &[&str], vars: &[(&str, &Path)]) -> (bool, String, Strin
     };
     timeout(HANG, reads).await.expect("eileen hung").unwrap();
     let status = timeout(HANG, child.wait()).await.expect("eileen did not exit").unwrap();
-    (status.success(), stdout, stderr)
+    (status, stdout, stderr)
 }
 
 #[tokio::test]
@@ -98,7 +104,9 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
     let needs_its_own = "Eileen could not start: --data-dir: a stub needs a folder of its own";
     let cases =
         [(&same, needs_its_own), (&unset, needs_its_own), (&other, "its file cannot be read")];
-    let vars = [("EILEEN_DATA_DIR", &*usual), ("LOCALAPPDATA", &*root)];
+    // The variable that gives the data folder without `EILEEN_DATA_DIR` (BUILD.md 2.15).
+    let base = if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_DATA_HOME" };
+    let vars = [("EILEEN_DATA_DIR", &*usual), (base, &*root)];
     let stubs: [&[&str]; 2] = [
         &["--stub-harness", "not-there.ndjson"],
         &["--stub-speech", "not-there.txt", "--audio-source", "wav:not-there.wav"],
@@ -113,6 +121,105 @@ async fn a_stub_is_refused_in_the_data_folder_of_a_normal_run() {
             assert!(fs::read_dir(folder).unwrap().next().is_none(), "nothing was written there");
         }
     }
+}
+
+/// A log out, `systemctl --user stop` and `kill` send SIGTERM: `eileen run` stops at it as at
+/// Ctrl+C, so the components get the driver's stop, the process exits 0 and the log's last
+/// lines are written, the signal's own among them.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn eileen_run_stops_at_sigterm_and_writes_its_last_lines() {
+    use rustix::process::Signal;
+
+    let (child, root) = wired_run("sigterm", None).await;
+    let lines = signalled(child, &root, &[Signal::TERM]).await;
+    assert!(lines.lines().any(received("sigterm")), "the log says what stopped the run: {lines}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `nohup` starts the run with SIGHUP ignored, so its terminal can close under it: the run
+/// leaves SIGHUP ignored and still stops at Ctrl+C. The kernel drops an ignored signal as it is
+/// sent. A SIGHUP the run listened for would have been heard and logged: the kernel delivers
+/// SIGHUP before SIGINT, and the run takes a pending SIGHUP before a pending SIGINT.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn eileen_run_under_nohup_leaves_sighup_ignored() {
+    use rustix::process::Signal;
+
+    let (child, root) = wired_run("nohup", Some("/usr/bin/nohup")).await;
+    let lines = signalled(child, &root, &[Signal::HUP, Signal::INT]).await;
+    assert!(!lines.lines().any(received("sighup")), "SIGHUP stays ignored: {lines}");
+    assert!(lines.lines().any(received("sigint")), "SIGINT still stops the run: {lines}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Starts `eileen run`, through `wrapper` when one is given, in a fresh folder of its own named
+/// by `name` and this process, and waits until the run is wired, and so listening: its owner's
+/// socket in the run's own runtime folder says so. The run gets a `PATH` and home with no
+/// `claude` in them, so it starts no Claude session. Linux only: elsewhere the run makes no
+/// sockets.
+#[cfg(target_os = "linux")]
+async fn wired_run(name: &str, wrapper: Option<&str>) -> (Child, std::path::PathBuf) {
+    use std::ffi::OsStr;
+
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    // A folder an earlier failed run left behind could hold another run's log.
+    if let Err(error) = fs::remove_dir_all(&root) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+    let (runtime_dir, data_dir, empty) =
+        (root.join("runtime"), root.join("data"), root.join("bin"));
+    for dir in [&runtime_dir, &empty] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let eileen = OsStr::new(env!("CARGO_BIN_EXE_eileen"));
+    let run = [OsStr::new("run"), OsStr::new("--data-dir"), data_dir.as_os_str()];
+    let base = match wrapper {
+        Some(wrapper) => ChildSpec::new("eileen", wrapper).args([eileen].into_iter().chain(run)),
+        None => ChildSpec::new("eileen", eileen).args(run),
+    };
+    let spec = ChildSpec {
+        raw_stderr: true,
+        env_clear: true,
+        ..base.envs([("XDG_RUNTIME_DIR", &runtime_dir), ("HOME", &root), ("PATH", &empty)])
+    };
+    let mut child = spawn(&spec).unwrap();
+    let socket = runtime_dir.join("eileen").join("eileen-dispatch-owner");
+    let wired = async {
+        while !socket.exists() {
+            assert_eq!(child.try_wait().unwrap(), None, "the run ended before it was wired");
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, wired).await.expect("the run made no owner's socket");
+    (child, root)
+}
+
+/// Sends `child` each of `signals` in turn, expects it to exit 0, and returns its log's lines.
+#[cfg(target_os = "linux")]
+async fn signalled(child: Child, root: &Path, signals: &[rustix::process::Signal]) -> String {
+    use rustix::process::{Pid, kill_process};
+
+    let pid = Pid::from_raw(child.id().unwrap().try_into().unwrap()).unwrap();
+    for &signal in signals {
+        kill_process(pid, signal).unwrap();
+    }
+    let (status, _, stderr) = ended(child).await;
+    assert!(status.success(), "a stop signal stops the run, not the process: {status:?} {stderr}");
+    let mut lines = String::new();
+    for file in fs::read_dir(root.join("data").join("logs")).unwrap() {
+        lines.push_str(&fs::read_to_string(file.unwrap().path()).unwrap());
+    }
+    lines
+}
+
+/// Whether a log line is the `signal.received` that names `signal`: the files keep an event's
+/// fields and level, not its name.
+#[cfg(target_os = "linux")]
+fn received(signal: &str) -> impl Fn(&str) -> bool {
+    let fields = format!(r#""fields":{{"signal":"{signal}"}}"#);
+    move |line| line.contains(&fields) && line.contains(r#""level":"INFO""#)
 }
 
 const NEWEST: &str = "inc_01K82Q8V7T0J4X3M2N8A5B6C7D";
