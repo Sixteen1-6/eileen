@@ -131,9 +131,6 @@ Rust interface gives none for streaming recognition.
 
 - May the four speech models (about 1 GB unpacked) be downloaded to a development machine, so that
   the engines are tested against them before the live run? Asked 2026-12-21.
-- S1 asks for a Claude job that writes a file "in the scratch repo", but a job works in its run's own
-  hidden folder. Which folder should Eileen's first jobs write to? Recommended: one folder named in
-  the settings.
 - "Trust and receipts only" while away: for handed-off models only, as D97 applies it, or for
   Eileen's own Claude workers too?
 
