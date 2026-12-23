@@ -77,7 +77,7 @@ fn a_node_from_another_release_is_understood() {
     let (mut talk, _) = Talk::new(about(1), T0);
     let later = json!({"hello": {
         "speaks": [3, 2, 1, "four"], "machine": "m-2", "release": "9.0.0", "mood": "good",
-        "can": {"agents": 7, "holograms": 1, "odd": {"since": 3}},
+        "can": {"agents": 7, "holograms": 1, "odd": {"since": 3}, "no name": 1},
     }, "signed": true});
     let (heard, _) = hear(&mut talk, &later);
     let Ok(Some(Heard::Greeted(peer))) = heard else { panic!("{heard:?}") };
