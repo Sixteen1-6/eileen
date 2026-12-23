@@ -192,6 +192,7 @@ fn needs_init(line: &Line) -> bool {
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Control(_)
         | Line::Unknown { .. } => false,
     }
