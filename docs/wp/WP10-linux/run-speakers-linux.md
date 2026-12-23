@@ -2,8 +2,8 @@
 
 ## Progress
 
-- `wp10/run-speakers-linux` (amendment to WP2's `eileen-cli`): on Linux an `eileen run` given no
-  `--audio-sink` plays through `eileen_audio::speakers()`, the default speakers, which
+- `wp10/run-speakers-linux`, #853 (amendment to WP2's `eileen-cli`): on Linux an `eileen run` given
+  no `--audio-sink` plays through `eileen_audio::speakers()`, the default speakers, which
   `wp10/audio-linux-host` built and no run was given. It is one Linux arm at the end of
   `wiring::routes`' `Routes::make`, after the run's files, so a run refused for a flag, a port or a
   pipe has no speakers, and nothing is opened before the audio component starts. `--audio-sink

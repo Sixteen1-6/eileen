@@ -82,7 +82,8 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
     }
 }
 
-/// Where this PC's claude CLI is found: the test's own `PATH`, `%APPDATA%` and home folder.
+/// Where this PC's claude CLI is found: the test's own `PATH`, `%APPDATA%`, home folder, npm
+/// prefix and nvm folder.
 fn locate_env() -> LocateEnv {
     LocateEnv {
         path_dirs: std::env::var_os("PATH")
@@ -91,6 +92,8 @@ fn locate_env() -> LocateEnv {
         appdata: std::env::var_os("APPDATA").map(PathBuf::from),
         home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(PathBuf::from),
+        npm_prefix: std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from),
+        nvm_dir: std::env::var_os("NVM_DIR").map(PathBuf::from),
         windows: cfg!(windows),
     }
 }

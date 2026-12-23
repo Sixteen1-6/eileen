@@ -470,7 +470,7 @@ fn on_a_host_whose_names_keep_case_each_spelling_is_its_own_variable() {
     }
     assert_eq!(
         worker.env.get("PATH"),
-        Some(format!("/USR/BIN{separator}/usr/bin").as_str()),
+        Some(format!("/usr/bin{separator}/USR/BIN").as_str()),
         "a toolchain folder in another case is another folder"
     );
     assert_eq!(worker.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "Eileen's own");
@@ -508,21 +508,6 @@ fn the_registry_path_and_the_brain_path_replace_the_users() {
     );
     let brain = session_files(&brain(), &config(), &host).unwrap();
     assert_eq!(brain.env.get("PATH"), Some("/system/bin"), "the brain's constructed PATH");
-}
-
-#[test]
-fn a_coding_session_gets_missing_toolchain_folders_first() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let mut host = host();
-    host.toolchain_dirs = vec!["/home/someone/.cargo/bin".to_owned(), "/usr/bin".to_owned()];
-    let coding = session_files(&coding_worker(), &config(), &host).unwrap();
-    assert_eq!(
-        coding.env.get("PATH"),
-        Some(format!("/home/someone/.cargo/bin{separator}/usr/bin").as_str()),
-        "the missing folder goes first and a present one is not repeated"
-    );
-    let other = session_files(&computer_use_worker(), &config(), &host).unwrap();
-    assert_eq!(other.env.get("PATH"), Some("/usr/bin"), "only coding sessions get them");
 }
 
 #[test]
@@ -796,3 +781,4 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 mod brain_env;
 mod grounds;
 mod off_switches;
+mod worker_path;

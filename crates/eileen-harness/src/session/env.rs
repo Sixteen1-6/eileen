@@ -112,14 +112,15 @@ pub struct HostEnv {
     /// The brain's `PATH` when present; otherwise the user's own. Whoever builds the `HostEnv`
     /// constructs it, on every host; the harness only uses it.
     pub brain_path: Option<String>,
-    /// Toolchain folders the runtime found (`%USERPROFILE%\.cargo\bin`, Node, uv), put in front
-    /// of a coding session's `PATH` when it lacks them.
+    /// Toolchain folders the runtime found, which a coding session's `PATH` gets when it lacks
+    /// them: in front on Windows (`%USERPROFILE%\.cargo\bin`, Node, uv), and last elsewhere,
+    /// where [`toolchain_dirs`](crate::locate::toolchain_dirs) finds them.
     pub toolchain_dirs: Vec<String>,
     /// Whether the host treats variable names, and the folders in `PATH`, without regard to
     /// ASCII case. It also picks the brain's allowlist: [`BRAIN_ALLOWLIST`] when set,
-    /// [`BRAIN_ALLOWLIST_UNIX`] when not, and only when not does the `eileen` shim get the host's
-    /// `XDG_RUNTIME_DIR`. The runtime sets it to `cfg!(windows)`; it is a field so both rules,
-    /// and both lists, are tested on every OS.
+    /// [`BRAIN_ALLOWLIST_UNIX`] when not; the end of `PATH` a worker's toolchain folders go to;
+    /// and only when not does the `eileen` shim get the host's `XDG_RUNTIME_DIR`. The runtime sets
+    /// it to `cfg!(windows)`; it is a field so both rules, and both lists, are tested on every OS.
     pub names_ignore_case: bool,
 }
 
@@ -235,9 +236,10 @@ pub(super) fn grounds_env(
 }
 
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
-/// without the denylist, `PATH` from the registry when the runtime read it, the toolchain
-/// folders in front for a coding job, and the git configuration. `eileen doctor claude` checks
-/// the CLI and the toolchains in this same environment, so the two cannot drift apart.
+/// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
+/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen
+/// doctor claude` checks the CLI and the toolchains in this same environment, so the two cannot
+/// drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
@@ -258,19 +260,31 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
                 !path.split(PATH_SEPARATOR).any(|part| same_name(part, dir, host.names_ignore_case))
             })
             .collect();
-        if !missing.is_empty() {
-            let separator = PATH_SEPARATOR.to_string();
-            let mut parts = missing;
-            if !path.is_empty() {
-                parts.push(&path);
-            }
-            env.set("PATH", parts.join(&separator));
+        if !missing.is_empty()
+            && let Some(path) = with_toolchains(&path, &missing, host.names_ignore_case)
+        {
+            env.set("PATH", path);
         }
     }
     for (name, value) in GIT_CONFIG {
         env.set(name, value.to_owned());
     }
     env
+}
+
+/// `path` with the toolchain folders `missing` from it: in front on Windows, last elsewhere.
+/// Those folders are the user's to write, so a command of one job can leave a `git` or an `ls`
+/// there. In front of the system's folders it would run in every later job, and a worker runs
+/// `git status` and `ls` with no approval (section 2.12). `None` elsewhere when `path` is empty:
+/// a shell then uses the system folders it was built with, whose place these alone would take.
+fn with_toolchains(path: &str, missing: &[&str], windows: bool) -> Option<String> {
+    let missing = missing.join(&PATH_SEPARATOR.to_string());
+    match (path.is_empty(), windows) {
+        (true, true) => Some(missing),
+        (true, false) => None,
+        (false, true) => Some(format!("{missing}{PATH_SEPARATOR}{path}")),
+        (false, false) => Some(format!("{path}{PATH_SEPARATOR}{missing}")),
+    }
 }
 
 fn brain_base(host: &HostEnv) -> SessionEnv {
