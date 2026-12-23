@@ -23,8 +23,10 @@
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
 //!   its caller must be outside every job of the run. No owner's session can reach it until a
 //!   later part writes the owner's token file, which must wait until the harness enters each
-//!   session it starts in the run's `Jobs`: before that, a session Eileen started would be
-//!   outside every job too.
+//!   session it starts in the run's `Jobs`, and until a survivor of an earlier core is refused.
+//!   Before the first, a session Eileen started would be outside every job too. Before the second,
+//!   so would whatever outlived an earlier run, as a crash leaves on macOS
+//!   (docs/wp/WP13-macos.md).
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs

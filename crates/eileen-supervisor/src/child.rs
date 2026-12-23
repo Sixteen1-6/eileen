@@ -38,7 +38,10 @@
 //! systems the child leads its own process group, which is killed when the [`Child`] drops and
 //! on [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
 //! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
-//! free for reuse once the group is empty, and what is left of the group runs on.
+//! free for reuse once the group is empty, and what is left of the group runs on. On macOS the
+//! child also enters its [`Jobs`] registry by the unique number the kernel gave it, which finds
+//! its descendants in a caller check even when they have left the group; nothing kills those yet
+//! (docs/MACOS.md section 5).
 //!
 //! On Linux a descendant leaves the group with `setsid` or `setpgid`, as each Bash command of
 //! the claude CLI does. So the drop and [`Child::start_kill`] of a child that still runs first
@@ -260,7 +263,7 @@ pub struct Child {
     #[cfg(windows)]
     job: job::ChildJob,
     /// The child's place in the registry where the OS has no Job Objects: on Linux as the
-    /// leader of its job.
+    /// leader of its job, on macOS by its unique number.
     #[cfg(not(windows))]
     _entry: Option<crate::ipc::JobEntry>,
 }
@@ -284,6 +287,13 @@ pub struct Child {
 /// catches the panic and this returns that error, elsewhere the panic reaches the caller. When
 /// the forwarding cannot start (on Windows, no thread for it) it returns that error too, and
 /// the child it started is killed.
+///
+/// On macOS children start one at a time, so none inherits what another start has half made. One
+/// that waits 2 s in all for its turn, since an earlier start hangs, is that error too
+/// ([`io::ErrorKind::TimedOut`]) and starts nothing, and so is one that finds four calls waiting
+/// or starting already ([`io::ErrorKind::ResourceBusy`]), at once. On a worker of a
+/// multi-thread tokio runtime the worker's other tasks move to a thread of the blocking pool
+/// while it waits and starts.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };
@@ -309,8 +319,11 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     // kills the group there instead, and only while the child is unreaped.
     #[cfg(any(windows, target_os = "linux"))]
     wrap.wrap(process_wrap::tokio::KillOnDrop);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let spawned = wrap.spawn();
+    // Alone, so it inherits no socket that another thread has made and not marked yet.
+    #[cfg(target_os = "macos")]
+    let spawned = crate::ipc::macos::alone(|| wrap.spawn());
     #[cfg(target_os = "linux")]
     let spawned = crate::linux::spawn(wrap);
     let inner = spawned.map_err(error)?;
@@ -322,7 +335,11 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let mut inner = inner;
     #[cfg(target_os = "linux")]
     let entry = crate::linux::enter(spec, inner.as_mut()).map_err(error)?;
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    let mut inner = inner;
+    #[cfg(target_os = "macos")]
+    let entry = enter(spec, inner.as_mut()).map_err(error)?;
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     let entry = spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key));
     let mut child = Child {
         name: spec.name,
@@ -341,6 +358,26 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
         child.stderr_forwarding = child.start_forwarding().map_err(error)?;
     }
     Ok(child)
+}
+
+/// Enters `inner`, just spawned and not yet reaped, in `spec`'s registry when it names one, as
+/// the leader of its job. The child already runs, so what it starts before it is entered is
+/// unknown to a caller check, not outside. When the kernel does not say which process it is,
+/// its group is killed.
+#[cfg(target_os = "macos")]
+fn enter(
+    spec: &ChildSpec,
+    inner: &mut dyn ChildWrapper,
+) -> io::Result<Option<crate::ipc::JobEntry>> {
+    let Some(jobs) = &spec.jobs else { return Ok(None) };
+    let id = inner.id().ok_or_else(|| io::Error::other("the child was reaped at once"));
+    match id.and_then(crate::ipc::macos::Leader::of) {
+        Ok(leader) => Ok(Some(jobs.enter(spec.job_key, leader))),
+        Err(error) => {
+            let _ignored = inner.start_kill();
+            Err(error)
+        }
+    }
 }
 
 /// An error unless a tokio runtime is entered here: without one, tokio's spawn of the

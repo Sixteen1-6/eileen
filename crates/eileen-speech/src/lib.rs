@@ -4,7 +4,8 @@
 //! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
 //! listening (`stages`, `listen`, `outbox`, `silero`), the end of a turn (`turn`, `smart_turn`,
 //! `mel`), the models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`,
-//! `decoder`, `synth`), the recognizer's `nemo_mel` and `transducer`, and plans.
+//! `decoder`, `synth`), the recognizer's `nemo_mel` and `transducer`, the voice `phonon`, and
+//! plans.
 //!
 //! # Owns
 //!
@@ -100,6 +101,7 @@ mod nemotron;
 mod onnx;
 mod outbox;
 mod phonemes;
+mod phonon;
 mod pipe;
 mod run;
 mod setup;
