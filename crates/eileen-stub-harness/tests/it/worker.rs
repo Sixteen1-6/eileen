@@ -641,6 +641,23 @@ async fn a_lost_connection_at_the_second_init_refuses_before_narration() {
     assert_refused(&rest(&mut worker).await, WorkerRefusal::EileenNotConnected);
 }
 
+#[test]
+fn a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let old =
+        hold.replace(r#""claude_code_version":"2.1.304""#, r#""claude_code_version":"2.1.294""#);
+    assert_ne!(old, hold, "the script names the CLI it was recorded on");
+    let path = dir.join("old-cli.ndjson");
+    fs::write(&path, old).unwrap();
+    let (events, logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        rest(&mut worker).await
+    });
+    assert_refused(&events, WorkerRefusal::CliTooOld);
+    assert_eq!(refusals(&logs), [DriverError::CliTooOld.to_string()], "logged with its reason");
+}
+
 #[tokio::test]
 async fn a_tool_input_that_quotes_the_session_tokens_is_redacted() {
     let dir = Scratch::new();

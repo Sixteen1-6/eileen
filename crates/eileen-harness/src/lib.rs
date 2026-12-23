@@ -23,7 +23,7 @@
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
-//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
+//!   installer's layout, with its version and the oldest Eileen runs ([`locate::MIN_CLI`]); and the full
 //!   id each model alias names under that version, from the CLI's own model list or a one-turn
 //!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
 //!   CLI version, or for the run only when the version is unknown ([`models`]). Off Windows, the
@@ -456,6 +456,10 @@ pub enum DriverError {
     /// memory off (D77), so the session is killed at that line.
     #[error("the session reported an auto-memory folder with vendor memory off")]
     MemoryPathReported,
+    /// A `system/init` gave a version under [`locate::MIN_CLI`], or none that can be read, so a
+    /// guard hook that fails might let the tool call go ahead.
+    #[error("the CLI is older than {}, or gave no version", locate::MIN_CLI)]
+    CliTooOld,
     /// A session token could not be registered with the redactor, so the session would log it
     /// in clear.
     #[error("a session token could not be registered with the redactor")]

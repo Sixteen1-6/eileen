@@ -52,6 +52,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
+use crate::locate::{ClaudeVersion, MIN_CLI};
 use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
 use crate::stream::control::{Message, Reply, Requests, SendError};
 use crate::stream::{self, Init, Line, MAX_LINE_BYTES};
@@ -738,9 +739,14 @@ fn register_tokens(
         .collect()
 }
 
-/// Whether a session may run on: `eileen` connected (section 2.5) and no auto-memory folder
-/// reported (D77: every session runs with vendor memory off until the memory gate passes).
+/// Whether a session may run on: a CLI whose guard hook blocks when it fails, `eileen`
+/// connected (section 2.5) and no auto-memory folder reported (D77: every session runs with
+/// vendor memory off until the memory gate passes).
 fn check_init(init: &Init) -> Result<(), WorkerRefusal> {
+    let version = init.cli_version.as_deref().and_then(ClaudeVersion::parse);
+    if version.is_none_or(|version| version < MIN_CLI) {
+        return Err(WorkerRefusal::CliTooOld);
+    }
     if !init.connected(EILEEN_SERVER) {
         return Err(WorkerRefusal::EileenNotConnected);
     }
