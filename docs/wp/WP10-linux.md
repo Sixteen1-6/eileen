@@ -2000,6 +2000,26 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   choice is WP10's (Eileen's own client of the audio server, rather than cpal over ALSA or cpal's
   `pulseaudio` or `pipewire` feature), merged under the owner's word of 2026-12-20 that an amendment
   may merge once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/audioserver-subscribe`, #799 (feature): `DefaultsWatch`,
+  which hears when the audio server's default sink or source changes, on a connection and a named
+  thread of its own, `eileen-defaults`, as a stream has. It sends `SUBSCRIBE` with the server
+  facility's mask alone, then `GET_SERVER_INFO`, in that order, so no change falls between the two;
+  at each event of the server's own change the thread asks `GET_SERVER_INFO` again, and once more
+  when an event comes before the answer, which can then be the older of the two; it keeps the newest
+  pair of names (`Defaults`) in one place it overwrites, so a slow reader holds neither the thread
+  nor a backlog, and `changed`, within its caller's deadline, gives a pair only when a name differs
+  from the one the reader knows. Another facility's event, one of an unknown type, one cut short and
+  audio are skipped. The connection's end, a frame past a cap and an answer that takes over 5 s end
+  the watch with the error that says why, which stays the answer. Nothing is polled, and dropping
+  the watch closes its connection, which ends the subscription. The codec gains `SUBSCRIBE` and
+  `SUBSCRIBE_EVENT`, and `audioserver_packet`'s entry the event's decoder, with three seeds more
+  (38). Against the fake server, `eileen-audioserver-linux::it::defaults` (nine tests); against a
+  PulseAudio 16.1 and a `pipewire-pulse` 1.0.5 of the measurement's own, each with two null sinks,
+  each new default told once by its name (Measured). It advances BUILD.md 6.12 acceptance 3 by what
+  an open echo reference needs to follow a new default sink on PulseAudio, and acceptance 4 by the
+  decoder under the thirteenth target, not yet fuzzed. Nothing takes the watch yet: opening the
+  loopback again on a change is left to `eileen-audio`'s Linux host (`wp10/audio-linux-host`,
+  above), in a pull request of its own.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -3092,16 +3112,21 @@ Not started yet:
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
 - the endpoint list and its watch, and `SystemVolume` and #94's microphone use elsewhere in
-  `eileen-desktop-linux`, which wait for the lists and events of `eileen-audioserver-linux`, after
-  its codec and handshake (`wp10/audioserver-client`), its server information and devices by name
-  (`wp10/audioserver-defaults`) and the default endpoints from them
-  (`wp10/audio-endpoints-defaults`); BUILD.md section 3.1 has the crate's row since
+  `eileen-desktop-linux`, which wait for the lists and the devices' events of
+  `eileen-audioserver-linux`, after its codec and handshake (`wp10/audioserver-client`), its server
+  information and devices by name (`wp10/audioserver-defaults`), the default endpoints from them
+  (`wp10/audio-endpoints-defaults`) and the server's own event, a change of a default device
+  (`wp10/audioserver-subscribe`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
   `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
   `wp10/audio-linux-host`, into `eileen run`, which gives no OS its devices yet, with the
   registration of their threads for real time through `eileen-audio-linux`, which waits for WP4's
   composition;
+- opening the loopback again when the default sink changes on PulseAudio, which tells the open one
+  nothing (Surprises): the client's `DefaultsWatch` hears of the change since
+  `wp10/audioserver-subscribe`, and neither `eileen-audio-linux`'s streams nor `eileen-audio`'s
+  host takes it yet;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
   slice S1 on Linux) and L3.
 
@@ -3425,6 +3450,9 @@ below).
     `a_servers_placeholder_sink_is_no_loopback_endpoint`),
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests),
+    `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
+    echo reference needs to follow it on PulseAudio, `eileen-audioserver-linux::it::defaults`, nine
+    tests),
     #522 (merged on 2026-12-18 as 15577b3: the audio-server client's proposal, which builds
     nothing), #624 (merged on 2026-12-20 as c9939059: the `ipc` calls' fallback to
     `/run/user/<euid>`, so a shim whose session lacks `XDG_RUNTIME_DIR` finds a core in a logind
@@ -3523,6 +3551,7 @@ below).
     checks a device's description since `wp10/audio-endpoints-defaults`, 31 since
     `wp10/audioserver-record`, whose entry runs the record stream's creation and event decoders,
     35 since `wp10/audioserver-playback`, with the playback stream's creation, requests and events,
+    38 since `wp10/audioserver-subscribe`, with the event of the server's own change,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
     section 4.7 is `wp10/audioserver-crate-row`'s, not yet built or fuzzed.
     The nine others, `audioserver_packet` counted with them, are exercised on stable by property
@@ -5139,14 +5168,15 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
   the loopback goes on recording the old sink's silence, whose buffers `eileen-audio`'s device
   thread takes for a device at work, since it counts buffers and not sound (`Watch::quiet` in
   `crates/eileen-audio/src/device/keeper.rs`), and echo cancellation would lose its reference. The
-  server's events tell a client that asks for them (`SUBSCRIBE`), which the client does not yet;
+  server's events tell a client that asks for them (`SUBSCRIBE`), as the client's `DefaultsWatch`
+  does since `wp10/audioserver-subscribe`; no host takes the watch yet, and
   `eileen-audio-linux::it::streams::an_open_loopback_hears_nothing_of_a_new_default_sink` holds how
-  it is until then. PulseAudio does move the loopback, and says so, in two cases: when the sink
-  itself goes, to the default source (`pa_source_unlink`), the microphone where there is one; and
-  when its monitor is the default source, there being no microphone, and another source takes over,
-  the new default sink's monitor or a microphone just plugged in, with the loopback's own sink still
-  there. So a loopback that has moved hands on no more audio, and the user's own voice never passes
-  for what the speakers play. Read in the sources, not seen on a server (Not yet verified).
+  a loopback is without it. PulseAudio does move the loopback, and says so, in two cases: when the
+  sink itself goes, to the default source (`pa_source_unlink`), the microphone where there is one;
+  and when its monitor is the default source, there being no microphone, and another source takes
+  over, the new default sink's monitor or a microphone just plugged in, with the loopback's own sink
+  still there. So a loopback that has moved hands on no more audio, and the user's own voice never
+  passes for what the speakers play. Read in the sources, not seen on a server (Not yet verified).
 - With no output device, the default sink is a placeholder that plays into nothing
   (`wp10/audio-linux-streams`). PulseAudio 17.0's `default.pa` loads `module-always-sink`, which
   holds a null sink, `auto_null`, "Dummy Output", while there is no other sink but a filter's, and
@@ -5902,9 +5932,12 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   corked and started apart, its frames handed to a callback, and deleted on its drop, which waits at
   most 50 ms for the server's answer (`RecordStream`), and plays the same way since
   `wp10/audioserver-playback`, each request filled from a callback in whole sample frames
-  (`PlaybackStream`). The codec is Eileen's to keep current with the protocol, as the D-Bus clients
-  are with their specifications. The volume reads as a percent of the server's normal volume, capped
-  at 100. The client sends a cookie of zeros and reads none
+  (`PlaybackStream`). Since `wp10/audioserver-subscribe` a watch on the default devices
+  (`DefaultsWatch`) has a connection and a thread of its own too: a server keeps one subscription
+  for each connection, and closing the connection ends it. The codec is Eileen's to keep current
+  with the protocol, as the D-Bus clients are with their specifications. The volume reads as a
+  percent of the server's normal volume, capped at 100. The client sends a cookie of zeros and
+  reads none
   (`wp10/audioserver-client`): a server lets it in by the uid Linux attaches to its writes, which
   `SO_PASSCRED` on the client's socket makes sure of; without it WSLg's `pulse/native` refused 21 of
   900 handshakes on 2026-12-21, and #522's on 2026-12-18 (Measured; Surprises). Whether
@@ -7165,6 +7198,20 @@ Measured so far, each where it is recorded:
   opened again at 1.0 s as `Quiet`. The open loopback stayed on the first sink, heard silence and
   counted as well, and heard the tone again once stopped and started. Each stop returned in under a
   millisecond, and no buffer or fill came after the loopback's or the speakers'.
+- For `wp10/audioserver-subscribe`, on this WSL2 machine on 2026-12-22, with the crate's own client
+  in a scratch test that was not kept and no cookie file read. A default cannot be changed on WSLg's
+  server without changing the user's own, so there a `DefaultsWatch` was only opened, three times,
+  in under a millisecond each: `RDPSink` and `RDPSource`, nothing told in a second, and a drop of
+  0.2 ms. The changes were made on two servers of the measurement's own, unpacked from Ubuntu
+  24.04's packages and stopped after it, each on a socket of its own with two null sinks and no
+  device: PulseAudio 16.1, and `pipewire-pulse` 1.0.5 with WirePlumber 0.4.17. On both, the default
+  sink set to `two` with `pactl` was told once, and so was `one` after it; `one` set again told
+  nothing in 1.4 s, nor did a volume or a sink added; and `two`, `one` and `two` in a row, read
+  after the last, gave `two` alone. The change was there to read when `pactl` returned on
+  PulseAudio, and within 0.5 ms of that on `pipewire-pulse`. On PulseAudio the default source, a
+  sink's monitor there, was told with the sink, and by itself when set; on `pipewire-pulse` it was
+  `one.monitor` throughout. Each server's end ended the watch at once with a typed error, which
+  stayed the answer.
 
 Not yet verified:
 
@@ -7217,6 +7264,10 @@ Not yet verified:
   say: that loads the same module as 1.0.5's (Surprises), and the name was read only in PipeWire
   1.6.2's `module-fallback-sink`; and that `eileen-audio`'s own device thread opens them on a real
   server once a device is back, which the stand-in server alone shows.
+- A watch on the default devices (`wp10/audioserver-subscribe`) on Ubuntu 26.04's `pipewire-pulse`,
+  and on a desktop where a headset is plugged in and WirePlumber moves the default itself, not
+  `pactl`: left to the desktop lane's audio session tests, which `wp10/audio-session-tests` (#793)
+  adds.
 - The points of LINUX.md section 5's `ipc` and `PathProbe` plan marked [inferred], which their
   pull requests test first, among them: that the kernel frees a PID number only when no task
   holds it as a PID, a process group or a session, on which the jobs-by-session check rests;

@@ -243,7 +243,7 @@ impl Worker {
         W: Future<Output = ()>,
     {
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_io()
+            .enable_all()
             .build()
             .map_err(AudioServerError::io(what))?;
         let (ready, answer) = std::sync::mpsc::sync_channel(1);
@@ -369,6 +369,19 @@ impl Connection {
         values: &[Value],
         parse: impl Fn(&mut Reader<'_>) -> Result<T, TagError>,
     ) -> Result<T, AudioServerError> {
+        self.call_hearing(what, command, values, parse, |_other| {}).await
+    }
+
+    /// Calls as [`Connection::call`] does, and hands `hear` each other packet that comes before
+    /// the reply, such as an event.
+    pub(crate) async fn call_hearing<T>(
+        &mut self,
+        what: &'static str,
+        command: u32,
+        values: &[Value],
+        parse: impl Fn(&mut Reader<'_>) -> Result<T, TagError>,
+        mut hear: impl FnMut(Message<'_>),
+    ) -> Result<T, AudioServerError> {
         let tag = self.next_tag;
         self.next_tag = after(tag);
         let request = packet::command(command, tag, values);
@@ -384,6 +397,7 @@ impl Connection {
                 let mut body = outcome(what, message)?;
                 return parse(&mut body).map_err(AudioServerError::invalid(what));
             }
+            hear(message);
         }
     }
 
@@ -469,7 +483,7 @@ pub(crate) fn outcome<'a>(
 /// The next frame and its bytes from `stream`, or why its descriptor is refused
 /// ([`packet::descriptor`]): a refused frame's bytes are never read, so the connection ends with
 /// it.
-async fn next_frame(
+pub(crate) async fn next_frame(
     stream: &mut (impl AsyncRead + Unpin),
     what: &'static str,
 ) -> Result<(Frame, Vec<u8>), AudioServerError> {

@@ -65,6 +65,11 @@ pub const PLAYBACK_STREAM_SUSPENDED: u32 = 76;
 pub const PLAYBACK_STREAM_MOVED: u32 = 78;
 /// A playback stream's audio began to play, its prebuffer full.
 pub const STARTED: u32 = 86;
+/// The subscription to the server's events, by a mask of the facilities they are for. A
+/// connection has one, which the next `SUBSCRIBE` replaces.
+pub const SUBSCRIBE: u32 = 35;
+/// One of the events subscribed to: its facility and type in one word, then an index.
+pub const SUBSCRIBE_EVENT: u32 = 66;
 /// The tag of a command the server sends unasked, such as an event: no request has it.
 pub const NO_TAG: u32 = u32::MAX;
 
