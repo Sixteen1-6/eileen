@@ -289,9 +289,11 @@ pub struct Child {
 /// the child it started is killed.
 ///
 /// On macOS children start one at a time, so none inherits what another start has half made. One
-/// that waits 2 s for its turn, since an earlier start hangs, is that error too
-/// ([`io::ErrorKind::TimedOut`]) and starts nothing. On a worker of a multi-thread tokio
-/// runtime the worker's other tasks move to another thread while it waits and starts.
+/// that waits 2 s in all for its turn, since an earlier start hangs, is that error too
+/// ([`io::ErrorKind::TimedOut`]) and starts nothing, and so is one that finds four calls waiting
+/// or starting already ([`io::ErrorKind::ResourceBusy`]), at once. On a worker of a
+/// multi-thread tokio runtime the worker's other tasks move to a thread of the blocking pool
+/// while it waits and starts.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };

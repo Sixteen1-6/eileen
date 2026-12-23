@@ -29,6 +29,8 @@ use crate::ipc::macos::{ASKED, TURN, accept, alone};
 use crate::ipc::{IpcError, MAX_PIPE_NAME, Moment, PipeConn, PipeServer};
 use crate::{SupervisorError, spawn, spawn_detached};
 
+mod turns;
+
 /// The helpers' variable for the socket's name.
 const PIPE_ENV: &str = "EILEEN_SV_PIPE";
 

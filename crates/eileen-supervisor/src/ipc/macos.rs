@@ -58,7 +58,7 @@ mod lineage;
 mod tcp;
 
 #[cfg(test)]
-pub(crate) use apart::{ASKED, TURN};
+pub(crate) use apart::{ASKED, AT_ONCE, GIVING_WAY, TURN, hold_turn};
 pub(crate) use apart::{accept, alone};
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;

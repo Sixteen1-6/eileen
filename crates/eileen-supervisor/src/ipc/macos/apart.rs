@@ -19,16 +19,21 @@
 //!
 //! - an [`accept`] waits as for a client, without its thread, so a deadline or a stop beside it
 //!   still counts. Its clients wait in the backlog, on every pipe and on the loopback;
-//! - another start, and a socket to be made, waits on its thread for up to [`TURN_WITHIN`] and
-//!   then fails, since what it could inherit or hand down cannot be ruled out;
+//! - another start, and a socket to be made, waits on its thread for up to [`TURN_WITHIN`] in all
+//!   and then fails, since what it could inherit or hand down cannot be ruled out. Its wait has one
+//!   deadline, however often other starts take the turn before it;
+//! - at most [`AT_ONCE`] calls are in [`alone`], waiting or starting, and one more fails at once;
 //! - the thread that made the start is held, and only it.
 //!
 //! A wait for the turn and the start itself both block their thread, so on a tokio worker of a
 //! multi-thread runtime [`alone`] first hands the worker's other tasks, its timers and accept
-//! loops among them, to another thread (`tokio::task::block_in_place`). A stalled start then
-//! costs the task that asked for it, and a start that waits costs its task up to 2 s; the
-//! runtime keeps all its workers. On a current-thread runtime there is no other thread, and a
-//! start blocks it as any blocking call does.
+//! loops among them, to another thread (`tokio::task::block_in_place`). That thread comes from
+//! the runtime's blocking pool, and while the pool is full the hand-off waits, and the worker's
+//! tasks with it. Eileen's core has 16 there, and [`AT_ONCE`] keeps [`alone`] to a quarter of them.
+//! So a stalled start costs the task that asked for it, a start that waits costs its task up to
+//! 2 s, and while the pool has room for the hand-offs the runtime keeps all its workers. On a
+//! current-thread runtime there is no other thread, and a start blocks it as any blocking call
+//! does.
 //!
 //! Accepts that a start kept out go before the next start, or children started without a pause
 //! would shut them out.
@@ -55,19 +60,30 @@
 use std::collections::BTreeMap;
 use std::future::poll_fn;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use eileen_stdx::clock::{self, Clock as _};
+use eileen_stdx::num;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-/// The longest [`alone`] waits for its turn, two thousand times what a start was seen to take.
+/// The longest [`alone`] waits for its turn in all, two thousand times what a start was seen to
+/// take.
 const TURN_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long a start leaves the turn to the accepts an earlier one kept out. One that has not
-/// polled by then waits for a thread, perhaps for the one the start is on.
-const GIVES_WAY: Duration = Duration::from_millis(5);
+/// polled by then waits for a thread, perhaps for the one the start is on. Under tests it is
+/// 200 ms, so that a test's stand-in start takes the turn within it on a loaded machine.
+const GIVES_WAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5 });
+
+/// The most calls in [`alone`] at once. Each may hold a thread of the blocking pool, so a start
+/// that hangs and those waiting behind it leave the rest of the pool to the runtime.
+pub(crate) const AT_ONCE: usize = 4;
+
+/// The calls in [`alone`] now.
+static IN_ALONE: AtomicUsize = AtomicUsize::new(0);
 
 /// Whose turn it is. An accept holds the lock while it polls.
 pub(crate) static TURN: Mutex<Turn> = Mutex::new(Turn { taken: false, kept_out: BTreeMap::new() });
@@ -78,6 +94,10 @@ static FREE: Condvar = Condvar::new();
 /// How often [`alone`] was called, by which a test tells that a call waits in it.
 #[cfg(test)]
 pub(crate) static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// How often a call in [`alone`] began to give way to the accepts kept out, for the same.
+#[cfg(test)]
+pub(crate) static GIVING_WAY: AtomicU64 = AtomicU64::new(0);
 
 /// What [`TURN`] guards.
 #[derive(Debug)]
@@ -115,9 +135,32 @@ fn wait_while(
 
 /// Runs `act`, which starts a child, or makes a socket and marks it, while nothing else in this
 /// process does either. It is [`io::ErrorKind::TimedOut`], and `act` never runs, when the turn
-/// is not free within [`TURN_WITHIN`].
+/// is not free within [`TURN_WITHIN`], and [`io::ErrorKind::ResourceBusy`] at once when
+/// [`AT_ONCE`] calls are in it already.
 pub(crate) fn alone<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let _counted = Counted::in_alone()?;
     off_the_workers(|| in_turn(act))
+}
+
+/// One of the calls in [`alone`], counted while it lives.
+struct Counted;
+
+impl Counted {
+    fn in_alone() -> io::Result<Self> {
+        let more = IN_ALONE.fetch_add(1, Ordering::AcqRel) < AT_ONCE;
+        let counted = Self;
+        if more {
+            return Ok(counted);
+        }
+        let why = "too many children are waiting to start, behind one that has not finished";
+        Err(io::Error::new(io::ErrorKind::ResourceBusy, why))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        IN_ALONE.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Runs `blocks`, which may wait on its thread, with the tasks of the tokio worker it is called
@@ -129,14 +172,19 @@ fn off_the_workers<T>(blocks: impl FnOnce() -> T) -> T {
     if many { tokio::task::block_in_place(blocks) } else { blocks() }
 }
 
-/// [`alone`] on the thread it is called on.
+/// [`alone`] on the thread it is called on. Its waits share one deadline.
 fn in_turn<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     #[cfg(test)]
     ASKED.fetch_add(1, Ordering::Relaxed);
+    let by = clock::system()
+        .mono()
+        .0
+        .saturating_add(num::saturating_u64_from_u128(TURN_WITHIN.as_nanos()));
+    let left = || Duration::from_nanos(by.saturating_sub(clock::system().mono().0));
     let mut now = turn();
     loop {
         let late;
-        (now, late) = wait_while(now, TURN_WITHIN, |turn| turn.taken);
+        (now, late) = wait_while(now, left(), |turn| turn.taken);
         if late {
             let why = "a child that was started earlier has not finished starting";
             return Err(io::Error::new(io::ErrorKind::TimedOut, why));
@@ -144,8 +192,11 @@ fn in_turn<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         if now.kept_out.is_empty() {
             break;
         }
+        #[cfg(test)]
+        GIVING_WAY.fetch_add(1, Ordering::Relaxed);
         let late;
-        (now, late) = wait_while(now, GIVES_WAY, |turn| !turn.taken && !turn.kept_out.is_empty());
+        let within = GIVES_WAY.min(left());
+        (now, late) = wait_while(now, within, |turn| !turn.taken && !turn.kept_out.is_empty());
         if late {
             break;
         }
@@ -154,6 +205,13 @@ fn in_turn<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     drop(now);
     let _over = Over;
     act()
+}
+
+/// Takes the turn, or frees it, in place of a start, and tells those waiting for it.
+#[cfg(test)]
+pub(crate) fn hold_turn(taken: bool) {
+    turn().taken = taken;
+    FREE.notify_all();
 }
 
 /// Ends the turn, however what ran in it ended.

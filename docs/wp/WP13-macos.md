@@ -180,9 +180,13 @@ steps. The first is the sockets and the process at the other end:
   working folder on a file system that has stopped answering can hold it for as long as that does,
   and nothing here can end it. Until it returns no accept goes through, on any pipe or on the
   loopback, and their clients wait in the backlog. Every other start, bind and connect holds its
-  thread for 2 s and then fails. Each such wait, and the start itself, first hands its tokio
-  worker's other tasks to another thread (`block_in_place`), so the runtime keeps every worker, its
-  timers and its accept loops, and an accept's own deadline or stop still counts. Go does the same
+  thread for 2 s in all and then fails: one deadline, however often other starts take the turn
+  first. At most four calls wait or start at once, and one more fails at once. Each such wait, and
+  the start itself, first hands its tokio worker's other tasks to a thread of the blocking pool
+  (`block_in_place`); while the pool is full that hand-off waits, and so would the worker. The core
+  has 16 there and the four take at most a quarter, so the runtime keeps every worker, its timers
+  and its accept loops, and an accept's own deadline or stop still counts. Other users that fill
+  the pool themselves are outside this. Go does the same
   with a processor stuck in a system call (`handoffp`); libuv and tokio's own `Command::spawn`
   block the thread that asked. The tests hold the turn in place of such a start; no real one was
   brought about. `POSIX_SPAWN_CLOEXEC_DEFAULT` needs no turns, so it would close this too.

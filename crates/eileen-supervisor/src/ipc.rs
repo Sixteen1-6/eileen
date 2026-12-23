@@ -106,7 +106,10 @@
 //!   it does itself (`tests::ipc::macos::an_accept_keeps_a_child_from_starting_only_while_it_polls`,
 //!   `tests::ipc::macos::a_start_that_hangs_holds_no_other_thread_for_good`,
 //!   `tests::ipc::macos::a_start_that_hangs_on_a_worker_leaves_the_runtime_running`,
-//!   `tests::ipc::macos::a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out`).
+//!   `tests::ipc::macos::a_start_gives_way_to_an_accept_that_an_earlier_one_kept_out`). A wait
+//!   for the turn ends within one 2 s, and at most four calls wait or start at once
+//!   (`tests::ipc::macos::turns::a_wait_for_the_turn_has_one_deadline_however_often_others_take_it`,
+//!   `tests::ipc::macos::turns::starts_past_the_limit_fail_at_once_and_leave_the_pool_to_the_runtime`).
 //! - On macOS a [`Peer`] is never another user's, never started after its connection's moment,
 //!   and still runs the program that had the other end when the connection was accepted
 //!   (`tests::callers::macos::a_process_that_cannot_be_opened_is_refused`,
@@ -195,10 +198,11 @@
 //!   [`accept_uninherited`]. A socket made in any other way, such as an HTTP client's, can still be
 //!   inherited. So a start that hangs, as one of a program or in a folder on a file system that has
 //!   stopped answering may, keeps every accept waiting until it ends, and any other start,
-//!   [`PipeServer::bind`] or [`PipeConn::connect`] meanwhile holds its thread for 2 s and fails.
-//!   On a multi-thread tokio runtime such a wait or start first hands the worker's other tasks
-//!   to another thread, so it holds up only its own task; on a current-thread runtime it holds
-//!   the runtime.
+//!   [`PipeServer::bind`] or [`PipeConn::connect`] meanwhile holds its thread for 2 s in all and
+//!   fails, and past four such calls at once one fails at once. On a multi-thread tokio runtime
+//!   such a wait or start first hands the worker's other tasks to a thread of the blocking pool,
+//!   so it holds up only its own task while the pool has room; on a current-thread runtime it
+//!   holds the runtime.
 //! - The module logs nothing. Its errors go to the caller, which logs them and raises the
 //!   incident for a pipe that cannot make its next instance.
 
@@ -477,8 +481,8 @@ impl PipeConn {
     /// listens on, is [`IpcError::NoServer`], a missing runtime folder [`IpcError::Os`]
     /// (`open`), and a full backlog [`IpcError::Busy`]. On macOS it does the same in the folder
     /// `bind` uses there, except that a full backlog is [`IpcError::NoServer`] too, and that in a
-    /// process that is starting a child it waits for that, for at most 2 s, and is then
-    /// [`IpcError::Os`] (`socket`).
+    /// process that is starting a child it waits for that, for at most 2 s in all, and is then
+    /// [`IpcError::Os`] (`socket`), as it is at once when four calls wait for that already.
     pub fn connect(name: &str) -> Result<Self, IpcError> {
         sys::Conn::connect(name).map(|inner| Self { inner })
     }
