@@ -222,7 +222,7 @@ pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadlin
 
 /// Whether JavaScript's `trim`, which the claude CLI gives a path, removes `c`: Unicode's white
 /// space and the byte order mark.
-fn trimmed(c: char) -> bool {
+const fn trimmed(c: char) -> bool {
     c.is_whitespace() || c == '\u{feff}'
 }
 
