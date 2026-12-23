@@ -513,7 +513,7 @@ fn job(
         ordinal: naming.ordinal,
         spec,
         status: JobStatus::Queued,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "mid".to_owned(),
         session: None,
         created: WallTime(at),

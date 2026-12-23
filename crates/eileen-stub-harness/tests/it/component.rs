@@ -256,7 +256,7 @@ async fn a_job_runs_through_the_component_with_endpoints_open_only_while_its_pro
         "the job's events, as the driver gives them"
     );
     assert_eq!(harness.endpoints.calls(), [format!("open {}", ws())], "open while it runs");
-    let origin = CallOrigin::Worker { job: binding().job, session, route: Route::Claude };
+    let origin = CallOrigin::Worker { job: binding().job, session, route: Route::CLAUDE };
     assert_eq!(harness.doing.origin(session, None), Some(origin), "its calls are its job's");
     harness.send(WorkerCmd::Cancel).await;
     let exit = harness.until(|event| matches!(event, WorkerEvent::Exited { .. })).await;
@@ -300,7 +300,7 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     harness.send(WorkerCmd::Start(core_spec())).await;
     assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
     let mut codex = core_spec();
-    codex.route = Route::Codex;
+    codex.route = Route::CODEX;
     harness.send(WorkerCmd::Start(codex)).await;
     assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
     assert!(recorded_envs(&dir).is_empty(), "no process ran");
