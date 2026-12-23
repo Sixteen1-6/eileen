@@ -17,9 +17,9 @@
 //!   start that fails (the deadline, an exit, an error reply) logs `worker.fault`.
 //! - `prompt` writes one user line. An interrupt needs a capability from a checked init.
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
-//! - `next` checks every init before handing it to either driver. A missing connection or a
-//!   reported auto-memory folder (D77) kills the session at that line. Only the worker sends
-//!   the first init on to the core. Section 3.3.8 also requires the core to hold the worker's
+//! - `next` checks every init before handing it to either driver. A CLI under
+//!   `locate::MIN_CLI`, a missing connection or a reported auto-memory folder (D77) kills the
+//!   session at that line (`init::check_init`). Only the worker sends the first init on to the core. Section 3.3.8 also requires the core to hold the worker's
 //!   `PreToolUse` until then, since the stdout reader can fall behind the CLI.
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
@@ -31,6 +31,8 @@
 //!   stderr lines are seen. A cancel kills it there too.
 //! - A session's tokens stay registered until its stderr forwarding has ended, so its last
 //!   stderr lines are logged redacted.
+
+mod init;
 
 use std::future::Future;
 use std::io;
@@ -56,6 +58,8 @@ use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
 use crate::stream::control::{Message, Reply, Requests, SendError};
 use crate::stream::{self, Init, Line, MAX_LINE_BYTES};
 use crate::{DriverError, HarnessConfig};
+
+use self::init::check_init;
 
 /// How long one write to the session's stdin may take. A CLI that stops reading its stdin
 /// would otherwise hold the driver once the pipe fills.
@@ -736,18 +740,6 @@ fn register_tokens(
         .filter(|token| !token.is_empty())
         .map(|token| redactor.add_literal(token).map_err(|_| DriverError::SecretNotRegistered))
         .collect()
-}
-
-/// Whether a session may run on: `eileen` connected (section 2.5) and no auto-memory folder
-/// reported (D77: every session runs with vendor memory off until the memory gate passes).
-fn check_init(init: &Init) -> Result<(), WorkerRefusal> {
-    if !init.connected(EILEEN_SERVER) {
-        return Err(WorkerRefusal::EileenNotConnected);
-    }
-    if init.memory_path.is_some() {
-        return Err(WorkerRefusal::MemoryPathReported);
-    }
-    Ok(())
 }
 
 /// Writes the session's run folder: the settings file, the MCP config, and the working folder
