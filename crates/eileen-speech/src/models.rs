@@ -209,7 +209,7 @@ impl Model {
 /// A hash that bytes are copied into (`sha2` 0.11 has no `io::Write` of its own).
 struct Hashing(Sha256);
 
-impl io::Write for Hashing {
+impl Write for Hashing {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0.update(buf);
         Ok(buf.len())
