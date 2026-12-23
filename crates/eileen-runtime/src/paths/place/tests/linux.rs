@@ -140,6 +140,25 @@ fn a_path_linux_cannot_read_one_way_is_unknown_and_never_opened() {
 }
 
 #[test]
+fn a_path_the_cli_would_trim_is_unknown_and_never_opened() {
+    // Each character JavaScript's `trim` removes that a path can be made to start with.
+    let blanks =
+        ["\t", "\n", "\u{b}", "\u{c}", "\r", " ", "\u{a0}", "\u{1680}", "\u{2000}", "\u{200a}"];
+    let more = ["\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}", "\u{feff}"];
+    for blank in blanks.into_iter().chain(more) {
+        for path in ["/home/u/.ssh/id", "~/.ssh/id", "$HOME/.ssh/id", "/home/u/job/a", "a"] {
+            for text in [format!("{blank}{path}"), format!("{path}{blank}")] {
+                let disk = disk();
+                assert_eq!(placed(&disk, &text), one(PathClass::Unknown, &text), "{text:?}");
+                assert_eq!(disk.opened(), Vec::<String>::new(), "{text:?} was opened");
+            }
+        }
+    }
+    let within = "/home/u/job/a \u{a0}b";
+    assert_eq!(placed(&disk(), within), one(PathClass::JobFolder, within), "a blank within");
+}
+
+#[test]
 fn windows_spellings_are_names_in_the_working_folder() {
     for text in [r"C:\Users\u\.ssh\id", r"\\host\share\a", r"\\?\C:\a", r"\Windows\a", "C:a"] {
         let canonical = format!("{JOB}/{text}");

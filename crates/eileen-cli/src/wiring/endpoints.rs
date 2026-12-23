@@ -11,7 +11,10 @@
 //!   once here through the probe the servers place paths with, since a file's class compares
 //!   its final path with them ([`RunWide::place_job`]). Each read has a deadline
 //!   ([`AT_START`]), and one past it leaves its folder as written, which only makes the job's
-//!   calls stricter.
+//!   calls stricter. So `open` can block its caller for that long for each folder outside
+//!   Eileen's data folder: none in S1, whose jobs work inside it. Whoever gives a job a folder
+//!   of the user's moves the call to the blocking pool first, since the harness makes it on a
+//!   runtime thread.
 //! - **All or nothing.** The registry mints both tokens and registers them under one lock, so
 //!   a refused `open` holds nothing; each refusal maps to the harness's own error.
 

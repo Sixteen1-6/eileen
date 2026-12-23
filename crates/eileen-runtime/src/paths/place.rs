@@ -52,6 +52,9 @@
 //!   [`PathForm::allow_listed`]'s: nothing in `/dev`, `/sys` or `/proc` but a process's folder.
 //! - **One reading.** A component ending in a dot or a space stays `Unknown`, at either
 //!   separator, though Linux reads it one way: a cost for rare names, and no exception to keep.
+//!   So is an argument that starts or ends with a blank, whole and unopened: the claude CLI trims
+//!   a path before it expands `~` or tests for `/`, and can post the hook the text untrimmed, so
+//!   a tab before `/etc` is a name in the working folder here and `/etc` to the tool.
 //! - **Git directories.** A `HEAD` that is a link to a ref git has packed or not made yet counts
 //!   as there, since git takes it (`validate_headref` in its `path.c`).
 //! - **Other names.** The shortcut is a desktop entry (`.desktop`): the program or the link it
@@ -200,6 +203,9 @@ pub fn tool_facts(
 /// Every name `text`, a path argument as written, reaches, classified; never empty.
 #[must_use]
 pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadline) -> Vec<Placed> {
+    if at.form == PathForm::Linux && (text.starts_with(trimmed) || text.ends_with(trimmed)) {
+        return vec![unknown(text)];
+    }
     let counted = Counted { probe, left: AtomicUsize::new(MAX_CALLS) };
     let ask = Ask { at, probe: &counted, deadline };
     let mut all = Vec::new();
@@ -212,6 +218,12 @@ pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadlin
     all.sort();
     all.dedup();
     all
+}
+
+/// Whether JavaScript's `trim`, which the claude CLI gives a path, removes `c`: Unicode's white
+/// space and the byte order mark.
+fn trimmed(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
 }
 
 /// What placing a path reads from: the session and the probe, with each call's deadline.

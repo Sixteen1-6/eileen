@@ -18,8 +18,10 @@
 //!   Linux's environment names that user, so a key there is `Elsewhere`.
 //!
 //! The entries Windows' lists lack are those of nono's Linux groups (`deny_credentials`,
-//! `deny_keychains_linux` and `deny_browser_data_linux` in the file [`super`] names), with every
-//! channel of the browsers, KDE's wallets, GNOME Web, and the snap and Flatpak browsers.
+//! `deny_keychains_linux` and `deny_browser_data_linux` in the file [`super`] names), with
+//! Chrome's and Edge's beta and development channels, KDE's wallets, GNOME Web, and the snaps
+//! and Flatpaks of the browsers listed ([`HOME_BROWSERS`]). A browser no list names is
+//! `Elsewhere`.
 
 use std::ffi::OsString;
 
@@ -68,11 +70,18 @@ const HOME_BROWSERS: &[&str] = &[
     ".mozilla",
     "snap/firefox",
     "snap/chromium",
+    "snap/brave",
+    "snap/opera",
+    "snap/vivaldi",
     ".var/app/org.mozilla.firefox",
     ".var/app/com.google.Chrome",
+    ".var/app/com.google.ChromeDev",
     ".var/app/org.chromium.Chromium",
     ".var/app/com.brave.Browser",
     ".var/app/com.microsoft.Edge",
+    ".var/app/com.microsoft.EdgeDev",
+    ".var/app/com.opera.Opera",
+    ".var/app/com.vivaldi.Vivaldi",
     ".var/app/org.gnome.Epiphany",
 ];
 

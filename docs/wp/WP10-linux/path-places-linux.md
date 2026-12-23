@@ -25,3 +25,17 @@
   by the real claude CLI has run on Linux. The choices are WP10's, merged under the owner's word of
   2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open to
   the owner's word.
+
+## Findings for other packages
+
+- **A blank before a path hides it from `place` in Windows' form** (WP2). The claude CLI trims a
+  path before it expands `~/` or tests for an absolute one (read in the published code of 2.1.80
+  and 2.1.112), and its Grep posts the hook the path untrimmed. In Windows' form `place` joins such
+  a text to the working folder, so over the table tests' fake `\t~/.ssh/id`, a tab before
+  `C:\Users\u\.ssh\id`, a space before `C:/Users/u/.ssh/id` and a tab before `\\nas\x\a` are each
+  one `JobFolder` name, which the core passes, while the tool opens the other file. Linux's form
+  refuses a text that starts or ends with a character JavaScript's `trim` removes, U+FEFF among
+  them (`trimmed` in `crates/eileen-runtime/src/paths/place.rs`). Asked of WP2: the same rule in
+  Windows' form, left as it is here since Windows' verdicts were not to change. Not checked with
+  `WinPathProbe` over real files, nor against the CLI versions Eileen accepts (2.1.284 or later),
+  whose code is not published as text.

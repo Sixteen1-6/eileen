@@ -162,8 +162,10 @@ impl Callers for Inside {
 /// Posts `session`'s `PreToolUse` hook for `tool` on `path` to `port`, as the CLI does.
 async fn post(port: u16, session: WorkerSessionId, token: &str, call: (&str, &str)) -> TcpStream {
     let (tool, path) = call;
+    let arg = if tool == "Grep" { "path" } else { "file_path" };
+    let path = path.replace('\t', "\\t").replace('\n', "\\n");
     let body = format!(
-        r#"{{"session_id":"s1","cwd":"/","permission_mode":"dontAsk","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"file_path":"{path}","content":"hi"}},"tool_use_id":"toolu_1"}}"#
+        r#"{{"session_id":"s1","cwd":"/","permission_mode":"dontAsk","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"{arg}":"{path}","content":"hi"}},"tool_use_id":"toolu_1"}}"#
     );
     let request = format!(
         "POST /v1/hooks/claude/{session}/pre-tool-use HTTP/1.1\r\nAccept: application/json\r\n\
@@ -226,7 +228,7 @@ async fn answers(
                     effects.send(Envelope { seq: 0, at, mono, ctx, body }).await.unwrap();
                 }
             }
-            all.push((format!("{tool} {path}"), answer(conn).await));
+            all.push((format!("{tool} {path:?}"), answer(conn).await));
         }
         shutdown.send(true).unwrap();
         all
@@ -257,6 +259,7 @@ async fn a_file_call_in_the_jobs_own_folder_passes_the_core() {
         ("Write", "{job}/new/../b.txt"),
         ("Read", "{job}/have.txt"),
         ("Edit", "have.txt"),
+        ("Grep", "{job}/new folder"),
     ];
     let keys = tree.at("u/.ssh");
     for (call, answer) in answers(&tree, |cwd| lay(cwd, &keys), &calls).await {
@@ -284,6 +287,13 @@ async fn a_file_call_anywhere_else_keeps_the_cores_refusal() {
         ("Read", "/etc/passwd"),
         ("Write", "/dev/null"),
         ("Write", ""),
+        ("Grep", "{home}/.ssh"),
+        // The CLI trims a path before it opens it, and its Grep posts the hook the path untrimmed.
+        ("Grep", "\t{home}/.ssh"),
+        ("Grep", " ~/.ssh"),
+        ("Grep", "\n/etc"),
+        ("Write", "\u{a0}{home}/.ssh/authorized_keys"),
+        ("Write", "\u{feff}/etc/x"),
     ];
     let keys = tree.at("u/.ssh");
     for (call, answer) in answers(&tree, |cwd| lay(cwd, &keys), &calls).await {
