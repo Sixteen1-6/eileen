@@ -1,9 +1,10 @@
-//! The commands about this machine rather than a build: `setup`, `slots`, `desktop-lock` and
-//! `lock` (BUILD.md sections 4b.5 and 6.1). `native` has `fetch-native`.
+//! The commands about this machine rather than a build: `setup`, `slots`, `desktop-lock`,
+//! `fetch-native` and `lock` (BUILD.md sections 4.1, 4b.5 and 6.1).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead as _, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -12,11 +13,13 @@ use eileen_buildguard::clock::{Clock, RealClock};
 use eileen_buildguard::samples::{self, Sample, Source};
 use eileen_buildguard::slots::{self, Holder};
 use eileen_buildguard::{
-    MemorySource as _, Reason, Store, SystemMemory, acquire_desktop, pressure,
+    Capacity, MemorySource as _, Reason, Store, SystemMemory, acquire_desktop, pressure,
 };
 
 use crate::cli::{DesktopLockOptions, FetchNativeOptions, SlotsCommand};
-use crate::native;
+use crate::sha256;
+
+mod native;
 
 /// The prebuilt tools `setup` installs with cargo-binstall, at section 4.1's versions. The
 /// others of that table are CI's (zizmor, cargo-fuzz, mutants, coverage, module maps) or the
@@ -28,6 +31,28 @@ const TOOLS: [&str; 5] = [
     "cargo-insta@1.49.0",
     "typos-cli@1.51.1",
 ];
+
+/// An archive that holds ONNX Runtime, pinned by its size and hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NativeArchive {
+    /// The file name.
+    pub(crate) file: &'static str,
+    /// Where it is downloaded from.
+    pub(crate) url: &'static str,
+    /// Its size in bytes.
+    pub(crate) size: u64,
+    /// Its SHA-256, lowercase hex.
+    pub(crate) sha256: &'static str,
+    /// The folder the archive unpacks to, which holds `lib/`.
+    pub(crate) folder: &'static str,
+}
+
+/// Whether this is the one Linux that has an ONNX Runtime archive pinned (decision D100).
+#[cfg(test)]
+const LINUX_X64: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
+/// The marker `fetch-native` writes once an archive's hash checked out, holding that hash.
+const VERIFIED_SUFFIX: &str = ".verified";
 
 /// The markers between which `slots --baseline` writes its percentiles into the WP0 file.
 const BASELINE_START: &str = "<!-- baseline:start -->";
@@ -74,7 +99,7 @@ pub(crate) fn setup(out: &mut dyn Write) -> io::Result<ExitCode> {
         failed.push("the git hooks (git config core.hooksPath .githooks)");
     }
     if fetches_native(std::env::consts::OS) {
-        if native::fetch_native(FetchNativeOptions::default(), out)? != ExitCode::SUCCESS {
+        if fetch_native(FetchNativeOptions::default(), out)? != ExitCode::SUCCESS {
             failed.push("ONNX Runtime (cargo xtask fetch-native)");
         }
     } else {
@@ -113,7 +138,7 @@ pub(crate) fn slots(command: SlotsCommand, out: &mut dyn Write) -> io::Result<Ex
     let store = Store::machine()?;
     fs::create_dir_all(store.root())?;
     match command {
-        SlotsCommand::List => list_slots(&store, out),
+        SlotsCommand::List => list_slots(&store, &Capacity::of_this_computer(), out),
         SlotsCommand::KillStale => {
             let freed = slots::kill_stale(store.root())?;
             if freed.is_empty() {
@@ -144,9 +169,17 @@ pub(crate) fn slots(command: SlotsCommand, out: &mut dyn Write) -> io::Result<Ex
     }
 }
 
-fn list_slots(store: &Store, out: &mut dyn Write) -> io::Result<ExitCode> {
+/// Lists the slots this computer uses, any other that a process with more processors took, and
+/// the command that is next in line.
+fn list_slots(store: &Store, capacity: &Capacity, out: &mut dyn Write) -> io::Result<ExitCode> {
     let now = RealClock.now_ms();
     for status in slots::list(store.root())? {
+        if !capacity.slots().any(|slot| slot == status.slot)
+            && !status.held
+            && status.holder.is_none()
+        {
+            continue;
+        }
         let state = match (&status.holder, status.held) {
             (Some(holder), true) => format!("held by {}", holder_text(holder, now)),
             (Some(holder), false) => format!(
@@ -157,6 +190,11 @@ fn list_slots(store: &Store, out: &mut dyn Write) -> io::Result<ExitCode> {
             (None, false) => "free".to_owned(),
         };
         writeln!(out, "slot {}: {state}", status.slot.index())?;
+    }
+    if let Some(next) = slots::holder(store.root(), slots::NEXT)
+        && slots::is_held(store.root(), slots::NEXT)?
+    {
+        writeln!(out, "next in line: {}", holder_text(&next, now))?;
     }
     let desktop = match slots::holder(store.root(), slots::DESKTOP) {
         Some(holder) if slots::is_held(store.root(), slots::DESKTOP)? => {
@@ -376,6 +414,94 @@ pub(crate) fn exit_code(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(crate::EXIT_ERROR))
 }
 
+/// Where the native archives live: beside the machine-wide files, whatever `EILEEN_DATA_DIR`
+/// says.
+fn native_root() -> io::Result<PathBuf> {
+    Ok(samples::machine_root()?.join("native"))
+}
+
+/// The variable every cargo invocation `cargo xtask` makes gets once `fetch-native` has verified
+/// this computer's archive: where ONNX Runtime is; otherwise none.
+pub(crate) fn native_env() -> Vec<(String, String)> {
+    native_root().ok().and_then(|root| native_env_in(&root)).unwrap_or_default()
+}
+
+/// [`native_env`]'s variables for what the native folder `root` holds.
+fn native_env_in(root: &Path) -> Option<Vec<(String, String)>> {
+    native::here()?.env(root)
+}
+
+/// Whether the tests that open ONNX Runtime have none to open here, and so skip themselves.
+pub(crate) fn runtime_missing() -> bool {
+    native::here().is_some()
+        && native_env().is_empty()
+        && std::env::var_os("ORT_DYLIB_PATH").is_none_or(|path| path.is_empty())
+}
+
+/// Whether the file at `path` has `archive`'s size and hash.
+pub(crate) fn verify(path: &Path, archive: &NativeArchive) -> io::Result<bool> {
+    if fs::metadata(path).map_err(native::at("reading", path))?.len() != archive.size {
+        return Ok(false);
+    }
+    let file = fs::File::open(path).map_err(native::at("opening", path))?;
+    let digest = sha256::digest_reader(file).map_err(native::at("hashing", path))?;
+    Ok(sha256::hex(&digest) == archive.sha256)
+}
+
+/// The entries of `root` an older pin left: anything whose name starts as `archive`'s names do,
+/// with `prefix`, and that is not its archive, folder or marker.
+pub(crate) fn stale_entries(
+    root: &Path,
+    archive: &NativeArchive,
+    prefix: &str,
+) -> io::Result<Vec<PathBuf>> {
+    let keep = [
+        archive.file.to_owned(),
+        archive.folder.to_owned(),
+        format!("{}{VERIFIED_SUFFIX}", archive.file),
+    ];
+    let mut stale = Vec::new();
+    for entry in fs::read_dir(root).map_err(native::at("listing", root))? {
+        let entry = entry.map_err(native::at("listing", root))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(prefix) && !keep.contains(&name) {
+            stale.push(entry.path());
+        }
+    }
+    stale.sort();
+    Ok(stale)
+}
+
+/// `cargo xtask fetch-native`: downloads this computer's pinned archive with curl when it is
+/// missing or wrong, checks its size and hash, keeps ONNX Runtime alone of it, removes what older
+/// pins left, and says (or with `--print-env` prints) the variable cargo gets. Where section 4.1
+/// has no archive there is nothing to fetch, and nothing that needs it.
+pub(crate) fn fetch_native(
+    options: FetchNativeOptions,
+    out: &mut dyn Write,
+) -> io::Result<ExitCode> {
+    let Some(library) = native::here() else {
+        let text = "fetch-native: nothing to fetch: section 4.1 of BUILD.md pins ONNX Runtime for \
+                    Windows on x64, macOS on Apple silicon and Linux on x64";
+        note(options.print_env, out, text)?;
+        return Ok(ExitCode::SUCCESS);
+    };
+    match native_root().and_then(|root| library.fetch(&root, &mut native::curl, options, out)) {
+        Ok(code) => Ok(code),
+        Err(error) => {
+            // A failed write of the report fails this note too, and so reaches `run`.
+            note(options.print_env, out, &format!("fetch-native: {error}"))?;
+            Ok(ExitCode::from(crate::EXIT_ERROR))
+        }
+    }
+}
+
+/// Progress of `fetch-native`: on standard error under `--print-env`, whose standard output is
+/// for the variables alone, else on `out`.
+fn note(print_env: bool, out: &mut dyn Write, text: &str) -> io::Result<()> {
+    if print_env { writeln!(io::stderr().lock(), "{text}") } else { writeln!(out, "{text}") }
+}
+
 /// The third-party packages of a `Cargo.lock`: name and version of every package with a
 /// source.
 pub(crate) fn third_party(lockfile: &str) -> Result<Vec<(String, String)>, String> {
@@ -438,6 +564,7 @@ pub(crate) fn lock(out: &mut dyn Write) -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repo::mem::ScratchGit;
 
     fn sample(at_ms: u64, paging_kb_s: u32, slot_held: bool) -> Sample {
         Sample {
@@ -476,6 +603,37 @@ mod tests {
     }
 
     #[test]
+    fn slots_lists_this_computers_slots_and_whoever_holds_another_or_waits_first() {
+        let scratch = ScratchGit::new("list-slots");
+        let store = Store::at(scratch.path().join("eileen"));
+        let listed = |capacity: &Capacity| {
+            let mut out = Vec::new();
+            list_slots(&store, capacity, &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            text.lines()
+                .take_while(|line| !line.starts_with("desktop.lock"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let small = Capacity::of(Some(16_384), Some(22));
+        let two = "slot 0: free\nslot 1: free";
+        assert_eq!(listed(&small), two, "as a 16 GB PC always listed them");
+        let mac = Capacity::of(Some(65_536), Some(18));
+        assert_eq!(listed(&mac), format!("{two}\nslot 2: free"), "and three with more room");
+        let holder = Holder {
+            pid: std::process::id(),
+            worktree: "wt".to_owned(),
+            command: "cargo xtask test".to_owned(),
+            started_ms: 1,
+        };
+        let _build = slots::try_take(store.root(), "build-slot-2", &holder).unwrap().unwrap();
+        let _next = slots::try_take(store.root(), slots::NEXT, &holder).unwrap().unwrap();
+        let text = listed(&small);
+        assert!(text.contains("slot 2: held by pid"), "a held slot is never left out: {text}");
+        assert!(text.contains("next in line: pid"), "{text}");
+    }
+
+    #[test]
     fn the_report_replaces_only_what_is_between_the_markers() {
         let text = "intro\n<!-- baseline:start -->\nold\n<!-- baseline:end -->\nafter\n";
         let replaced = replace_between(text, BASELINE_START, BASELINE_END, "new").unwrap();
@@ -493,6 +651,27 @@ mod tests {
             replace_between(&text, BASELINE_START, BASELINE_END, "x").is_some(),
             "slots --baseline writes between the markers in {WP0_FILE}"
         );
+    }
+
+    #[test]
+    fn a_changed_byte_fails_the_check_and_the_size_comes_first() {
+        let scratch = ScratchGit::new("native-verify");
+        let archive = NativeArchive {
+            file: "onnxruntime-t-9.tgz",
+            url: "https://example.invalid/onnxruntime-t-9.tgz",
+            size: 3,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            folder: "onnxruntime-t-9",
+        };
+        let path = scratch.path().join(archive.file);
+        scratch.write(archive.file, "abc");
+        assert!(verify(&path, &archive).unwrap(), "the size and hash match");
+        scratch.write(archive.file, "abd");
+        assert!(!verify(&path, &archive).unwrap(), "a changed byte fails");
+        scratch.write(archive.file, "abcd");
+        assert!(!verify(&path, &archive).unwrap(), "so does another size");
+        let gone = verify(&scratch.path().join("gone.tgz"), &archive).unwrap_err().to_string();
+        assert!(gone.contains("gone.tgz"), "the error names the file: {gone}");
     }
 
     #[test]

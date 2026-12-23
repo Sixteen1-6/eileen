@@ -34,9 +34,10 @@ amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.m
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
 One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
-and the apps process open through `ort`. `ort` stands in one target table for Windows and macOS
-([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build)),
-so the speech engines are the same code on both, and WP4 builds them.
+and the apps process open through `ort`. `ort` stands in one target table for Windows, macOS and
+Linux x64 ([decision D98](DECISIONS.md#d98-every-speech-engine-runs-through-ort-on-windows-and-macos-and-sherpa-onnx-leaves-the-build),
+[D100](DECISIONS.md#d100-the-speech-engines-run-through-ort-on-linux-x64-too)), so the speech
+engines are the same code on each, and WP4 builds them.
 `cargo xtask fetch-native` fetches Microsoft's arm64 archive and checks its hash. Microsoft
 [builds it for macOS 14.0 and later][ort-mac], so it runs on every release Eileen supports.
 
@@ -113,6 +114,14 @@ reason, without a window handle. Never retry the launch. Block window actions un
 the user restores access and requests a fresh check that verifies the same process's
 main window. This partial result needs separate owner-reviewed amendments to
 [section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) and the WP5 tool contract.
+
+**Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
+`eileen-cli` reads the zone's offsets for this year and the next from
+`eileen_shell_mac::zone::local_offsets`, which asks libSystem's `localtime_r` and needs no
+framework and no file format. A zone it cannot read, or not within 2 s, gives UTC and a
+`local_time.unread` warning. It follows the `TZ` variable, unlike the Windows and Linux
+readers: started from a terminal that sets one, Eileen speaks that zone, as `date` there does.
+The [module](../crates/eileen-shell-mac/src/zone.rs) says why, and what would end it.
 
 **Clipboard transaction.** Take a [full-format snapshot](BUILD.md#28-voice) before
 clearing or writing anything. If the read is refused, incomplete or ambiguous, leave

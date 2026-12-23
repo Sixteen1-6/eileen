@@ -23,6 +23,7 @@ eileen-apps-win = { path = "crates/eileen-apps-win" }
 eileen-audio = { path = "crates/eileen-audio" }
 eileen-audio-linux = { path = "crates/eileen-audio-linux" }
 eileen-audio-win = { path = "crates/eileen-audio-win" }
+eileen-audioserver-linux = { path = "crates/eileen-audioserver-linux" }
 eileen-buildguard = { path = "crates/eileen-buildguard" }
 eileen-cli = { path = "crates/eileen-cli" }
 eileen-config = { path = "crates/eileen-config" }
@@ -49,6 +50,8 @@ eileen-replay = { path = "crates/eileen-replay" }
 eileen-rt = { path = "crates/eileen-rt" }
 eileen-runtime = { path = "crates/eileen-runtime" }
 eileen-scenarios = { path = "crates/eileen-scenarios" }
+eileen-shell-linux = { path = "crates/eileen-shell-linux" }
+eileen-shell-mac = { path = "crates/eileen-shell-mac" }
 eileen-shell-win = { path = "crates/eileen-shell-win" }
 eileen-shim = { path = "crates/eileen-shim" }
 eileen-sim = { path = "crates/eileen-sim" }
@@ -160,6 +163,12 @@ minidumper = "0.11.0"
 # initialized for a zero-length buffer) affects 1.1.5, and 1.1.6 (2026-10-27) is its patched
 # release, past the cooling-off period.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
+# libc 0.2.190 (2026-10-02, MIT OR Apache-2.0) makes eileen-supervisor's one system call on Linux
+# that neither std nor rustix 1.1.6 wraps, `ioprio_set`, for a Claude session's idle I/O class
+# (docs/LINUX.md section 5). tokio, mio and zbus already link it, so the lock gains only the
+# supervisor's edge; 0.2.191 (2026-10-16) is newer, and the lock keeps 0.2.190 until Dependabot
+# moves it. Its default feature, std, stays off: the call needs none.
+libc = { version = "0.2.190", default-features = false }
 # zbus 6.5.0 (2026-11-20, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own (zruntime,
 # its default-rt feature). 6.6.0 (2026-11-30) is inside the cooling-off period until 2026-12-14,
 # and `=` keeps a fresh resolve from taking it: zbus had eight releases from 2026-10-16 to

@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime, on the systems BUILD.md section 4.1 ships it on.
+//! The network on ONNX Runtime, on the targets `onnx` names.
 
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -6,7 +6,7 @@ use ort::value::TensorRef;
 use super::{Network, NetworkError};
 use crate::mel::{FRAMES, MELS};
 use crate::models::Checked;
-use crate::onnx::{self, Runtime};
+use crate::onnx;
 
 /// The threads one run takes, as BUILD.md section 4.3 measured it.
 const THREADS: usize = 4;
@@ -20,9 +20,15 @@ impl OnnxSmartTurn {
     ///
     /// # Errors
     ///
-    /// When ONNX Runtime refuses it, or it is not a graph with v3's input and output.
-    pub(crate) fn load(runtime: Runtime, model: &Checked) -> Result<Self, NetworkError> {
-        Ok(Self(onnx::session(runtime, model, THREADS, &["input_features"], &["logits"])?))
+    /// When ONNX Runtime is not there or refuses it, or it is not a graph with v3's input and output.
+    pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
+        Ok(Self(onnx::session(model, THREADS, &["input_features"], &["logits"])?))
+    }
+}
+
+impl From<onnx::LoadError> for NetworkError {
+    fn from(error: onnx::LoadError) -> Self {
+        Self::Failed(error.to_string())
     }
 }
 

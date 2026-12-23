@@ -31,7 +31,7 @@ const WORKSPACE_FILES: [&str; 7] = [
 /// `cargo xtask check|test|clippy|build|insta`.
 pub(crate) fn cargo(command: &CargoCommand, out: &mut dyn Write) -> io::Result<ExitCode> {
     let mut options = command.guard;
-    // Release builds take both slots (section 6.1 rules 2 and 9), however they are spelled.
+    // Release builds take every slot (section 6.1 rules 2 and 9), however they are spelled.
     if is_release(&command.args) {
         options.exclusive = true;
     }
@@ -436,7 +436,7 @@ pub(crate) fn sim(options: &SimOptions, out: &mut dyn Write) -> io::Result<ExitC
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_spelling_of_a_release_build_takes_both_slots() {
+    fn every_spelling_of_a_release_build_takes_every_slot() {
         let args = |list: &[&str]| list.iter().map(|&a| a.to_owned()).collect::<Vec<_>>();
         for release in
             [&["--release"][..], &["-r"], &["--profile", "release"], &["--profile=release"]]

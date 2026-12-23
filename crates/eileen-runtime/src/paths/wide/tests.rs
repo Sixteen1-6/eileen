@@ -8,7 +8,9 @@ use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PlatformError};
 
 use super::{AT_START, RunWide};
-use crate::paths::{Located, PathScope, classify};
+use crate::paths::{Located, PathForm, PathScope, classify};
+
+mod linux;
 
 const PROFILE: &str = r"C:\Users\u";
 const ROAMING: &str = r"C:\Users\u\AppData\Roaming";
@@ -25,18 +27,19 @@ fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
 fn pc(more: &[(&str, &str)]) -> RunWide {
     let mut pairs = vec![("USERPROFILE", PROFILE), ("APPDATA", ROAMING), ("LOCALAPPDATA", LOCAL)];
     pairs.extend_from_slice(more);
-    RunWide::read(env(&pairs))
+    RunWide::read(PathForm::Windows, env(&pairs))
 }
 
 /// The class of `path`, written as its final path, in a job scope with `wide`'s lists.
 fn class_in(wide: &RunWide, path: &str) -> PathClass {
     let scope = wide.clone().into_scope(PathScope {
         job_folders: vec![r"D:\work\job".to_owned()],
-        data_dir: format!(r"{LOCAL}\eileen"),
+        data_dirs: vec![format!(r"{LOCAL}\eileen")],
         ..PathScope::default()
     });
-    assert_eq!(scope.problem(), None, "every entry is a full path");
-    classify(Located { written: path, final_path: path, under_git_dir: false }, &scope).class
+    assert_eq!(scope.problem(PathForm::Windows), None, "every entry is a full path");
+    let located = Located { written: path, final_path: path, under_git_dir: false };
+    classify(located, &scope, PathForm::Windows).class
 }
 
 #[test]
@@ -108,12 +111,15 @@ fn a_moved_credential_folder_counts_in_both_places_and_a_moved_toolchain_only_wh
 
 #[test]
 fn a_variable_that_is_unset_or_not_a_full_path_is_named_and_lists_nothing() {
-    let wide = RunWide::read(env(&[
-        ("USERPROFILE", r"Users\u"),
-        ("LOCALAPPDATA", LOCAL),
-        ("CARGO_HOME", r"..\cargo"),
-        ("GNUPGHOME", r"C:\gpg\..\keys"),
-    ]));
+    let wide = RunWide::read(
+        PathForm::Windows,
+        env(&[
+            ("USERPROFILE", r"Users\u"),
+            ("LOCALAPPDATA", LOCAL),
+            ("CARGO_HOME", r"..\cargo"),
+            ("GNUPGHOME", r"C:\gpg\..\keys"),
+        ]),
+    );
     assert_eq!(wide.unread, ["USERPROFILE", "APPDATA", "GNUPGHOME", "CARGO_HOME"]);
     assert!(
         wide.toolchains.iter().all(|path| !path.contains("cargo")),
@@ -231,7 +237,7 @@ fn the_data_folder_is_its_final_path_or_as_written_and_counted() {
     let at = |existing: &str| Ok(FinalPath { existing: existing.to_owned(), missing: Vec::new() });
     probe.set_final_path(r"C:\Users\u\AppData\Local\eileen", at(r"E:\eileen"));
     probe.set_final_path(r"D:\data", Err(PlatformError::Unavailable { what: "a test's refusal" }));
-    let mut wide = RunWide::default();
+    let mut wide = RunWide { form: PathForm::Windows, ..RunWide::default() };
     let data = r"C:\Users\u\AppData\Local\eileen".to_owned();
     assert_eq!(wide.data_folder(data, &probe, AT_START), r"E:\eileen");
     assert_eq!(wide.unresolved, 0);

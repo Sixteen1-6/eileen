@@ -213,8 +213,8 @@ fn a_model_that_cannot_score_silence_is_refused_at_the_start() {
 }
 
 /// The real model, from Eileen's model folder: `cargo xtask test --owner --exclusive
-/// -p eileen-speech silero::tests::owner_pc::`.
-#[cfg(any(windows, target_os = "macos"))]
+/// -p eileen-speech silero::tests::owner_pc::`, on Linux with `EILEEN_DATA_DIR` set.
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) mod owner_pc {
     use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 
@@ -258,8 +258,8 @@ pub(crate) mod owner_pc {
 
     #[test]
     fn the_real_model_scores_the_clip_as_silero_does() {
-        let (runtime, model, file) = on_this_pc(SILERO_VAD);
-        let network = OnnxSilero::load(runtime, &file).unwrap();
+        let (model, file) = on_this_pc(SILERO_VAD);
+        let network = OnnxSilero::load(&file).unwrap();
         let expected: Vec<f32> = REFERENCE.lines().filter_map(|line| line.parse().ok()).collect();
         assert_eq!(expected.len(), 260);
         // Two sources on one model, the second a window behind, keep their memories apart.

@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime, on the systems BUILD.md section 4.1 ships it on.
+//! The network on ONNX Runtime, on the targets `onnx` names.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use ort::value::TensorRef;
 
 use super::{INPUT, MEMORY, Network, NetworkError};
 use crate::models::Checked;
-use crate::onnx::{self, Runtime};
+use crate::onnx;
 
 /// The model loaded once and shared by every source, each with its own memory.
 #[derive(Debug, Clone)]
@@ -19,11 +19,16 @@ impl OnnxSilero {
     ///
     /// # Errors
     ///
-    /// When ONNX Runtime refuses it, or it is not a graph with v6's inputs and outputs.
-    pub(crate) fn load(runtime: Runtime, model: &Checked) -> Result<Self, NetworkError> {
-        let session =
-            onnx::session(runtime, model, 1, &["input", "state", "sr"], &["output", "stateN"])?;
+    /// When ONNX Runtime is not there or refuses it, or it is not a graph with v6's inputs and outputs.
+    pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
+        let session = onnx::session(model, 1, &["input", "state", "sr"], &["output", "stateN"])?;
         Ok(Self(Rc::new(RefCell::new(session))))
+    }
+}
+
+impl From<onnx::LoadError> for NetworkError {
+    fn from(error: onnx::LoadError) -> Self {
+        Self::Failed(error.to_string())
     }
 }
 

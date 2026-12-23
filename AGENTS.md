@@ -69,7 +69,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    reach an effect or a snapshot is a `BTreeMap` or an `IndexMap`.
 10. Only `eileen-contracts` types cross a process, pipe, file or socket. Only `eileen-mcp` knows
     rmcp; only `eileen-harness` knows vendor CLI flags.
-11. Native libraries appear only under the Windows and macOS tables BUILD.md section 4.1 allows, and
+11. Native libraries appear only under the target tables BUILD.md section 4.1 allows, and
     the `-win` crates are `#![cfg(windows)]`, so the neutral crates build and test on Linux.
 12. Docs, comments and messages are plain and editorial: no em or en dashes, no marketing words.
 
@@ -79,7 +79,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
   runs cargo at below-normal priority in a kill-on-close Job Object, jobs scaled to free memory.
 - Run guarded builds and test runs in the background and wait for them; a cold build can outlast
   a 10-minute foreground tool call. Never leave one orphaned.
-- Exclusive work takes both slots (`--exclusive`): release builds (the owner's), anything that loads speech
+- Exclusive work takes every slot (`--exclusive`): release builds (the owner's), anything that loads speech
   models, soaks, benchmarks, tests with Resolve or Premiere running, and more than one real
   Claude session. No local fat-LTO builds, no `cargo install` from source, no `cargo clean`.
 - Desktop tests take `desktop.lock` through `cargo xtask` and touch only windows and devices the

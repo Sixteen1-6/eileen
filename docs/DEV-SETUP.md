@@ -16,7 +16,7 @@ disagree, BUILD.md wins.
 | A C compiler (`build-essential`) | distribution's | Linux: the same vendored C |
 | cargo-binstall | 1.26.0, prebuilt | Installing the other tools prebuilt. GPL-3.0-only, a tool we run and never link |
 | sccache | 0.18.0, prebuilt | Optional local compile cache |
-| curl and tar | ship with Windows 11 and macOS | `cargo xtask fetch-native` |
+| curl and tar | ship with Windows 11 and macOS; on Ubuntu, tar does and curl comes from `apt` | `cargo xtask fetch-native` |
 
 Install cargo-binstall and sccache from their release pages as prebuilt binaries. Never `cargo
 install` a tool from source: four tools built that way took 59 minutes on the owner's PC
@@ -61,7 +61,10 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 
 - `cargo xtask slots` lists the holders; `cargo xtask slots --kill-stale` frees the records of
   holders that are gone.
-- Release builds, speech-model tests, soaks and benchmarks take both slots with `--exclusive`.
+- A computer has one slot per 16 GB of memory and per 6 logical processors, at least 2 and at
+  most 4. From 32 GB on, a build starts beside others without waiting for their memory peak when
+  free memory covers all of them whole.
+- Release builds, speech-model tests, soaks and benchmarks take every slot with `--exclusive`.
 - A cold build can outlast a 10-minute foreground tool call. Agents start guarded builds in the
   background and wait for them.
 - On the owner's PC, `cargo xtask slots --baseline` samples a typical working day and writes the
@@ -70,14 +73,16 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 ## ONNX Runtime
 
 ONNX Runtime 1.28.2 is the one native library, and nothing links it: `ort` opens it at run time
-(BUILD.md section 4.1). Everything builds, lints and tests without it. Only two tests of
+(BUILD.md section 4.1). Everything builds, lints and tests without it. Only a few tests of
 `eileen-speech` open it: without it they pass at once, `cargo xtask test`, `pre-push` and `ci`
-say that they did nothing, and under CI they fail.
+say that they did nothing, and under CI's Windows and macOS jobs, which fetch it, they fail.
 
-`cargo xtask fetch-native` downloads the pinned archive for Windows on x64 (8 MB) or macOS on Apple
-silicon (32 MB) into the machine folder, checks its size and SHA256, and unpacks it. Every cargo
-run through `cargo xtask` then gets `ORT_DYLIB_PATH`, the full path of the verified library, which
-debug builds open. A release build never reads that variable and opens the file beside itself.
+`cargo xtask fetch-native` downloads the pinned archive for Windows on x64 (8 MB), macOS on Apple
+silicon (32 MB) or Linux on x64 (9 MB) into the machine folder, checks its size and SHA256, and
+keeps the one library of it. Every cargo run through `cargo xtask` then gets `ORT_DYLIB_PATH`, the
+full path of the verified library, which debug builds open. A release build never reads that
+variable and opens the file beside itself. A fetch holds `fetch-native.lock` in that folder, which
+every worktree shares; a second one stops with exit code 75 and touches nothing.
 
 ## Windows notes
 
@@ -88,7 +93,10 @@ debug builds open. A release build never reads that variable and opens the file 
 
 ## Linux notes
 
-- Eileen ships no ONNX Runtime for Linux yet, so `ort` is not built there.
+- `ort` is built on Linux x64 too, and needs no library to build or to pass CI's tests. The
+  machine folder is `~/.local/state/eileen/native`.
+- A test that loads a speech model reads it from the `models` folder of the folder
+  `EILEEN_DATA_DIR` names, so set that variable first (on macOS too).
 - Fuzzing runs here, with the nightly pinned in `fuzz/rust-toolchain.toml` and cargo-fuzz 0.13.2
   (see `fuzz/README.md`).
 - What the `-linux` crates' tests need (a D-Bus session, the desktop's services) is in

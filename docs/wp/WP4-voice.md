@@ -577,7 +577,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
   every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
   user's yes is missing, as it is when the question or the answer would not be on a terminal. The
-  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, and on Linux, since
+  `wp10/speech-setup-data-dir`, `eileen run`'s own: `$XDG_DATA_HOME/eileen`, else
+  `~/.local/share/eileen`.
   `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
   `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
   Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
@@ -589,8 +591,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
   have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
   by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
-  this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
-  of its own accord, while `eileen run` falls back to one.
+  this command, which has to hand it `EILEEN_DATA_DIR` on macOS: there setup has no folder of its
+  own accord, while `eileen run` falls back to one.
 
 - `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
   frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
@@ -686,45 +688,61 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
     before the 30th, under a second of audio, with the start of a sentence if one began just then.
 
-- `wp4/s1-speech-native` (one ONNX Runtime on Windows and macOS, and no sherpa-onnx): decision D98
-  in the build.
+- `wp4/s1-speech-native` (one ONNX Runtime on Windows, macOS and Linux x64, and no sherpa-onnx):
+  decisions D98 and D100 in the build. It merges `main` after #820 and #771, which gave Linux x64
+  its loader and its `fetch-native` arm, and makes the two one for all three systems.
   - **No sherpa-onnx.** The dependency is gone, and with it 77 packages of `Cargo.lock`, the eleven
     advisory ignores of `deny.toml`, the bans that kept those crates on one path and the license
     exception for `webpki-roots`. One crate came in: `libloading` 0.9.1 (ISC, 2026-11-13), which
     `ort`'s `load-dynamic` uses. `zstd` 0.14.3, `zstd-safe` 8.2.0 and `zstd-sys` 2.1.2 stay for
-    `eileen-record`, each at the release that patched its advisory.
-  - **Opened, never linked.** `onnx::start` opens the library by its full path, checks that its
-    build text names the commit of v1.28.2, and makes the environment with its reports off. What
-    makes a session asks for the `onnx::Runtime` it returns, so no engine can come before it.
-    `silero::session` and `smart_turn::session` compile and are linted on macOS too.
-  - **Large models.** `Model::check` hashes a file as a stream and `onnx::open_file` has ONNX
-    Runtime read it by its path. `CheckedFile` says what that leaves open.
-  - **`cargo xtask fetch-native`** has an archive for each system, and gives cargo runs
-    `ORT_DYLIB_PATH` and nothing else. `setup` runs it on Windows only, as section 4.1 has it; on
-    a Mac it is asked for by name. The Windows clippy job no longer fetches anything;
-    `windows-test` and `logic-macos` fetch right before their tests. Every worktree of a computer
-    shares the native folder, so a fetch holds `fetch-native.lock` there and a second one stops
-    with exit code 75 rather than take the first one's download for an older pin's. A file that
-    cannot be read, moved or removed is named in the error, and an archive whose folder is not
-    the pinned name says what it holds instead.
-  - **Evidence.** `onnx::tests`, `models::tests` and, in xtask, `native::tests` and
-    `workflows::tests::native`. Two of `onnx::tests` open the pinned library: eight threads that
-    start it at once, and a graph of one node, written by hand, that runs from its bytes and from
-    its file. Where nobody fetched the library they pass at once, and `cargo xtask test`,
-    `pre-push` and `ci` each say that they did nothing whenever their run takes in eileen-speech;
-    under CI they fail. No test binary is a release build, so `library_asks_choose_as_the_build_it_is`
-    holds the one line that keeps a release from reading `ORT_DYLIB_PATH`.
-  - **Seen on the Mac, by hand.** Both passed on Microsoft's 1.30.0, which a package cache held,
-    with the commit changed for the trial. Without that change it was refused with its build text,
-    which names `f2c39fe`, and that is the commit the v1.30.0 tag points to: Microsoft's macOS
-    builds name their tag's commit, in seven digits. A library for another processor, and one that
-    is no ONNX Runtime, were each refused with the full path and the reason.
-  - **Not verified.** The two pinned files have never been opened by this code, and nobody has read
-    their build texts: the first CI run does, and a wrong one fails with the path and the whole
-    text. The Windows code was read, not compiled. `cargo deny` is not on that Mac.
-  - **Still to come.** The process calls `start` once its engines are wired (`engines`), and exits
-    with the error (acceptance 9). `eileen-apps` moves `ort` to the same target table with its
-    first tool that uses it. The release lane copies the library beside the binaries.
+    `eileen-record`, each at the release that patched its advisory. `eileen-speech` has one target
+    table for `ort`, as section 4.1 has it.
+  - **Opened, never linked: `main`'s loader on every system.** `onnx::library` (from #820) opens the
+    library by its full path beside the program, once, keeps the answer, checks that its build
+    text names the commit of v1.28.2, and makes the environment with its reports off; `session`
+    and `open_file` ask it first. This branch widened it from Linux to Windows and macOS (the file
+    name of each, and the doc of what the loader searches there), and added a test that holds the
+    line that keeps a release from reading `ORT_DYLIB_PATH`.
+  - **Large models (this branch).** `Model::check` hashes a file as a stream and `onnx::open_file`
+    has ONNX Runtime read it by its path. `CheckedFile` says what that leaves open.
+  - **`cargo xtask fetch-native`: `main`'s Linux arm on every system.** `machine::native::Library`
+    (from #820) keeps one file of the archive, through tar's standard output, and checks its size;
+    it now has a pin for Windows (the DLL of sherpa-onnx's archive, `--bzip2`) and for macOS
+    (`libonnxruntime.dylib`, a plain file of 39,332,040 bytes, measured here; section 4.1's row
+    gives no size yet). From this branch: a fetch holds `fetch-native.lock` in the shared native
+    folder, so a second one stops with exit code 75; every file step names its file; `test`,
+    `pre-push` and `ci` say when the library tests did nothing; `setup` fetches on Windows only;
+    `windows-test` and `logic-macos` fetch before their tests, and no other job fetches.
+  - **Where `main` and this branch chose differently.** Kept `main`'s each time but one, to extend
+    his code rather than undo it. (1) An `onnx::Runtime` token that only `start(path)` made, against
+    `library::open()` inside `session`: kept `main`'s, which needs no type threaded through the
+    engines and cannot be asked for a second path. (2) A missing file not remembered, against
+    every failure remembered: kept `main`'s, since a process that started without the library
+    has no use for it later. (3) A commit check by prefix of the full hash, against a text search
+    for `git-commit-id=33ca962`: kept `main`'s, less code, and another commit that starts with
+    those seven digits is not a real risk. (4) Unpacking the whole archive and taking its folder,
+    against one file through standard output: kept `main`'s, so no name or link in an archive
+    decides what is written; the message "the archive holds no folder" of this branch went with
+    it, and "does not hold `<file>`" says the same. (5) Broad prefixes for older pins, against one
+    prefix per pin: kept `main`'s. (6) The one difference kept from this branch: the module now
+    sits in `machine::native`, `main`'s place, and `xtask::native` is gone.
+  - **Evidence.** `onnx::tests`, `onnx::library::tests`, `models::tests`, and in xtask
+    `machine::native::tests` (Linux), `machine::native::tests_everywhere` and
+    `workflows::tests::native`. Three of `onnx::tests` open the pinned library: eight threads that
+    open it at once, a model it refuses, and a graph of one node, written by hand, that runs from
+    its bytes and from its file. Where nobody fetched the library they pass at once and the run
+    says so; under CI's Windows and macOS jobs they fail.
+  - **Seen on the Mac, 2026-12-23.** With `ORT_DYLIB_PATH` pointed at the library taken from the
+    pinned macOS archive (its SHA256 checked), all eleven tests of `onnx::` passed, and the macOS
+    file's build text was read for the first time: `ORT Build Info: git-branch=HEAD,
+    git-commit-id=33ca962823, fp8-kv-cache=1, build type=Release`, the same as the Linux file's.
+  - **Not verified.** The Windows code was read, not compiled: the DLL through bsdtar's standard
+    output, and its size, have not been seen. The Linux build text was read in #820; the Windows
+    one has never been read. `cargo deny` is not on this Mac.
+  - **Still to come.** The process opens the library once its engines are wired (`engines`), and
+    exits with the error (acceptance 9). `eileen-apps` moves `ort` to the same target table with
+    its first tool that uses it. The release lane copies the library beside the binaries.
+    Section 4.1's macOS row should give the library's size by an amendment.
 
 ## Surprises
 
@@ -1606,8 +1624,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     engine that had its say waits for the next read, unless there is nothing to read.
   - **Asked by the clock.** The question whether the engines work is asked on the one second tick
     and never waits for a bell: an engine that hangs does not ring. It is asked after each audio
-    frame too, because a replay brings minutes of audio between two ticks.
-
+    frame and each pump too, because a replay brings minutes of audio between two ticks, and
+    because what an engine said before it failed must not leave.
+  - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
+    again therefore waits until no turn was open and nothing was said for longer than the 2 s a
+    write may take, or it swallows a turn that had just ended.
 - How ONNX Runtime is opened (`wp4/s1-speech-native`): by its full path, once, before anything else,
   and only the pinned build.
   - **Read.** `ort`'s
@@ -1649,7 +1670,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     comes out as the loader's reason. A build on a developer's Mac or in CI has no hardened
     runtime.
   - **A file, not its bytes, for a large model.** Between the hash and ONNX Runtime's own read, a
-    program that runs as the same user could swap the file on macOS. On Windows the file is held
+    program that runs as the same user could swap the file on macOS and Linux. On Windows it is held
     open so that none can. Holding 653 MB twice was judged worse.
   - **The archives in CI.** Nothing caches them: 8 MB and 32 MB from GitHub's own release store
     cost a second or two, a cache entry would have to be fetched as well, and the hash is checked

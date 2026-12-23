@@ -27,7 +27,7 @@ fn abc() -> Model {
 }
 
 /// What reading [`abc`] gives when its file holds `content`, or when there is none.
-fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
+pub(crate) fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
     with_abc(content, Model::read)
 }
 

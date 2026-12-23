@@ -731,6 +731,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "ort",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -769,8 +770,10 @@ dependencies = [
  "allocation-counter",
  "cpal",
  "eileen-audio",
+ "eileen-audio-linux",
  "eileen-audio-win",
  "eileen-contracts",
+ "eileen-platform",
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
@@ -788,9 +791,12 @@ dependencies = [
 name = "eileen-audio-linux"
 version = "0.0.0"
 dependencies = [
+ "eileen-audioserver-linux",
+ "eileen-contracts",
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "eileen-trace",
  "proptest",
  "rustix",
@@ -805,6 +811,19 @@ version = "0.0.0"
 dependencies = [
  "eileen-platform",
  "windows",
+]
+
+[[package]]
+name = "eileen-audioserver-linux"
+version = "0.0.0"
+dependencies = [
+ "eileen-platform",
+ "eileen-stdx",
+ "eileen-supervisor",
+ "proptest",
+ "rustix",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -828,16 +847,21 @@ dependencies = [
  "eileen-fleet",
  "eileen-harness",
  "eileen-learn",
+ "eileen-platform",
  "eileen-record",
  "eileen-replay",
  "eileen-rt",
  "eileen-runtime",
  "eileen-scenarios",
+ "eileen-shell-linux",
+ "eileen-shell-mac",
  "eileen-shell-win",
  "eileen-skills",
  "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",
+ "rustix",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1104,6 +1128,7 @@ dependencies = [
  "getrandom",
  "insta",
  "rusqlite",
+ "rustix",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1128,9 +1153,12 @@ dependencies = [
 name = "eileen-shell-linux"
 version = "0.0.0"
 dependencies = [
+ "eileen-audio",
  "eileen-contracts",
+ "eileen-core",
  "eileen-dbus-linux",
  "eileen-platform",
+ "eileen-runtime",
  "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",
@@ -1150,6 +1178,8 @@ dependencies = [
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
+ "tokio",
 ]
 
 [[package]]
@@ -1262,6 +1292,7 @@ dependencies = [
  "eileen-rt",
  "eileen-stdx",
  "eileen-trace",
+ "libc",
  "process-wrap",
  "proptest",
  "rustix",

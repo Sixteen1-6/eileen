@@ -1,9 +1,10 @@
 //! The seed corpora of this crate's fuzz targets replay as ordinary tests (BUILD.md section
 //! 4.7), with `fuzz/regressions/<target>/` when it exists, and each entry runs under property
 //! tests: on any bytes, and on its seeds mutated, so that cases get past each format's first line
-//! (`TZif`'s magic among them). They run on stable in `logic-linux`, 256 cases each, and are no
-//! substitute for fuzzing a target for 10 minutes (BUILD.md section 6.12, acceptance 4). The crate
-//! builds only on Linux, so they run only there.
+//! (`TZif`'s magic, a desktop entry's group header and the NULs between a MIME database's files
+//! among them). They run on stable in `logic-linux`, 256 cases each, and are no substitute for
+//! fuzzing a target for 10 minutes (BUILD.md section 6.12, acceptance 4). The crate builds only
+//! on Linux, so they run only there.
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +59,21 @@ fn linux_tzif_corpus_replays() {
 #[test]
 fn linux_uevent_corpus_replays() {
     replay("linux_uevent", fuzz_entry::linux_uevent);
+}
+
+#[test]
+fn linux_mime_database_corpus_replays() {
+    replay("linux_mime_database", fuzz_entry::linux_mime_database);
+}
+
+#[test]
+fn linux_mimeapps_corpus_replays() {
+    replay("linux_mimeapps", fuzz_entry::linux_mimeapps);
+}
+
+#[test]
+fn linux_desktop_target_corpus_replays() {
+    replay("linux_desktop_target", fuzz_entry::linux_desktop_target);
 }
 
 /// One change to a seed, at a place chosen among the bytes it has by then.
@@ -173,5 +189,41 @@ proptest! {
     #[test]
     fn linux_uevent_holds_for_mutated_seeds(bytes in mutated_seed("linux_uevent")) {
         prop_assert_eq!(fuzz_entry::linux_uevent(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mime_database_holds_for_any_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+    ) {
+        prop_assert_eq!(fuzz_entry::linux_mime_database(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mime_database_holds_for_mutated_seeds(bytes in mutated_seed("linux_mime_database")) {
+        prop_assert_eq!(fuzz_entry::linux_mime_database(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mimeapps_holds_for_any_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+    ) {
+        prop_assert_eq!(fuzz_entry::linux_mimeapps(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_mimeapps_holds_for_mutated_seeds(bytes in mutated_seed("linux_mimeapps")) {
+        prop_assert_eq!(fuzz_entry::linux_mimeapps(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_desktop_target_holds_for_any_bytes(
+        bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+    ) {
+        prop_assert_eq!(fuzz_entry::linux_desktop_target(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn linux_desktop_target_holds_for_mutated_seeds(bytes in mutated_seed("linux_desktop_target")) {
+        prop_assert_eq!(fuzz_entry::linux_desktop_target(&bytes), Ok(()));
     }
 }

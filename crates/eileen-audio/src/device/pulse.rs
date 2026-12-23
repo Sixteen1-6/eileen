@@ -1,0 +1,517 @@
+//! The hosts over the audio server's streams: the only part of the devices that is Linux code.
+//!
+//! The streams are `eileen-audio-linux`'s, on Eileen's own client of the `PulseAudio` protocol,
+//! which `pipewire-pulse` serves on Ubuntu. They are not cpal's: on Linux cpal links ALSA whatever
+//! its features, and BUILD.md section 4.1 keeps it under the Windows target table.
+//!
+//! An open gives a corked stream and `play` uncorks it, so a mute while a device opens leaves the
+//! microphone unstarted. Capture comes in 48 kHz mono whatever the device runs at, and goes
+//! through the same conversion to 16 kHz as a WASAPI endpoint's; the server fits the speakers'
+//! 48 kHz stereo to their device.
+//!
+//! The server asks for a playback stream's prebuffer before its sink runs, which can be seconds
+//! later (2 s on a null sink just loaded, on `PulseAudio` 17.0), and for more only as the sink
+//! plays. So the prebuffer, some 15 ms, is silence of the host's own and not the component's: a
+//! device is counted once it plays, a slow one is not taken for a quiet one and opened again, and
+//! one that never plays takes nothing of a reply.
+//!
+//! The callbacks run on a thread of the stream's own, at normal priority. Real time comes from
+//! `RealtimeKit`, over a D-Bus bridge that nothing gives the component yet.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{io, mem};
+
+use eileen_audio_linux::{CaptureStream, Lost, RenderStream};
+use eileen_platform::{Deadline, PlatformError};
+use eileen_stdx::clock::SystemClock;
+
+use super::Device;
+use super::feed::{Feed, Reason, Trouble};
+use super::keeper::Host;
+use crate::stream::{AudioError, CaptureCallback, RenderCallback, StreamFormat};
+use crate::{SharedSink, SharedSource};
+
+/// How long the server has to open a stream, its lookups included, and then to start it. As long
+/// as WASAPI's speakers have, since a Bluetooth headset changes profile when its microphone opens.
+const ANSWER_WITHIN: Deadline = Deadline::after(Duration::from_secs(5));
+
+/// What the client's errors call the server itself, as opposed to a call it did not serve.
+const SERVER: &str = "the audio server";
+
+/// What a capture stream's buffers are.
+const HEARD: StreamFormat =
+    StreamFormat { sample_rate_hz: CaptureStream::RATE_HZ, channels: CaptureStream::CHANNELS };
+
+/// The callbacks a stream is opened with, boxed so that one function serves every open.
+type OnAudio = Box<dyn FnMut(&[f32]) + Send>;
+type OnFill = Box<dyn FnMut(&mut [f32]) + Send>;
+type OnLost = Box<dyn FnMut(Lost) + Send>;
+
+/// The default microphone, for [`AudioConfig::capture`](crate::AudioConfig::capture). It is opened
+/// when its stream starts, not here. A machine whose default source is a sink's monitor, as both
+/// servers have it with no microphone, has none.
+#[must_use]
+pub fn microphone() -> SharedSource {
+    Arc::new(Mutex::new(Device::new(Microphone::default(), Arc::new(SystemClock::new()))))
+}
+
+/// What the default speakers play, Eileen included: echo cancellation's far-end reference, from
+/// the default sink's monitor. It gives buffers, of silence, while nothing plays.
+///
+/// Whether an open one follows a new default sink is up to the server. On Ubuntu's
+/// `pipewire-pulse` it is moved to the new sink's monitor, and opened again there. On `PulseAudio`
+/// it stays on the old sink's while there is a microphone, and hears silence that no report or
+/// [`health`](crate::AudioStream::health) tells from a quiet room, until it is started again.
+#[must_use]
+pub fn loopback() -> SharedSource {
+    Arc::new(Mutex::new(Device::new(Loopback::default(), Arc::new(SystemClock::new()))))
+}
+
+/// The default speakers, for [`AudioConfig::playback`](crate::AudioConfig::playback).
+///
+/// A machine with no output device has none, nor a [`loopback`]: its server then has a placeholder
+/// for a default sink, which plays into nothing and which `eileen-audio-linux` refuses. A device
+/// that comes back is opened by the next try, at most 4 s later.
+#[must_use]
+pub fn speakers() -> SharedSink {
+    Arc::new(Mutex::new(Device::new(Speakers::default(), Arc::new(SystemClock::new()))))
+}
+
+/// The default source, on the server at a socket, or with none on this session's; the same for the
+/// two below.
+#[derive(Clone, Default)]
+struct Microphone(Option<PathBuf>);
+
+impl Host for Microphone {
+    const DEVICE: &'static str = "microphone";
+    type Callback = CaptureCallback;
+    type Stream = CaptureStream;
+
+    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<CaptureStream, AudioError> {
+        capture(feed, |within, on_audio, on_lost| match &self.0 {
+            Some(socket) => CaptureStream::microphone_at(socket, within, on_audio, on_lost),
+            None => CaptureStream::microphone(within, on_audio, on_lost),
+        })
+    }
+
+    fn play(stream: &CaptureStream) -> Result<(), AudioError> {
+        stream.start(ANSWER_WITHIN).map_err(refused)
+    }
+}
+
+#[derive(Clone, Default)]
+struct Loopback(Option<PathBuf>);
+
+impl Host for Loopback {
+    const DEVICE: &'static str = "loopback";
+    type Callback = CaptureCallback;
+    type Stream = CaptureStream;
+
+    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<CaptureStream, AudioError> {
+        capture(feed, |within, on_audio, on_lost| match &self.0 {
+            Some(socket) => CaptureStream::loopback_at(socket, within, on_audio, on_lost),
+            None => CaptureStream::loopback(within, on_audio, on_lost),
+        })
+    }
+
+    fn play(stream: &CaptureStream) -> Result<(), AudioError> {
+        stream.start(ANSWER_WITHIN).map_err(refused)
+    }
+}
+
+#[derive(Clone, Default)]
+struct Speakers(Option<PathBuf>);
+
+impl Host for Speakers {
+    const DEVICE: &'static str = "speakers";
+    type Callback = RenderCallback;
+    type Stream = RenderStream;
+
+    fn open(&mut self, feed: Feed<RenderCallback>) -> Result<RenderStream, AudioError> {
+        render(feed, |within, on_fill, on_lost| match &self.0 {
+            Some(socket) => RenderStream::speakers_at(socket, within, on_fill, on_lost),
+            None => RenderStream::speakers(within, on_fill, on_lost),
+        })
+    }
+
+    fn play(stream: &RenderStream) -> Result<(), AudioError> {
+        stream.start(ANSWER_WITHIN).map_err(refused)
+    }
+}
+
+/// Opens a capture stream with `open`, its buffers going to `feed`.
+fn capture(
+    feed: Feed<CaptureCallback>,
+    open: impl FnOnce(Deadline, OnAudio, OnLost) -> Result<CaptureStream, PlatformError>,
+) -> Result<CaptureStream, AudioError> {
+    let trouble = feed.trouble();
+    let mut feed = feed.capturing(HEARD)?;
+    let on_audio = Box::new(move |buffer: &[f32]| feed.push(buffer));
+    open(ANSWER_WITHIN, on_audio, reporting(trouble)).map_err(refused)
+}
+
+/// Opens a playback stream with `open`, which `feed` fills after its prebuffer.
+fn render(
+    feed: Feed<RenderCallback>,
+    open: impl FnOnce(Deadline, OnFill, OnLost) -> Result<RenderStream, PlatformError>,
+) -> Result<RenderStream, AudioError> {
+    let trouble = feed.trouble();
+    open(ANSWER_WITHIN, filling(feed), reporting(trouble)).map_err(refused)
+}
+
+/// The callback that fills a playback stream: its first buffer, the prebuffer, with silence, and
+/// each after it from `feed` (the module's doc).
+fn filling(mut feed: Feed<RenderCallback>) -> OnFill {
+    let mut plays = false;
+    Box::new(move |out| {
+        if mem::replace(&mut plays, true) {
+            feed.fill(out);
+        } else {
+            out.fill(0.0);
+        }
+    })
+}
+
+/// The callback that tells the device thread why its stream has to be opened again. It runs on
+/// the audio thread, and hears nothing of what a stream goes on after: a suspended device, which
+/// the device thread sees go quiet, and an underflow.
+fn reporting(trouble: Arc<Trouble>) -> OnLost {
+    Box::new(move |lost| trouble.report(reason(lost)))
+}
+
+const fn reason(lost: Lost) -> Reason {
+    match lost {
+        Lost::Changed => Reason::Changed,
+        Lost::Gone => Reason::Gone,
+        Lost::Failed => Reason::Failed,
+    }
+}
+
+/// What a call the server did not serve means. No server is no device, as no default device is;
+/// anything else, a call the server does not know included, keeps its cause, whose words are the
+/// client's own and never a device's name.
+fn refused(error: PlatformError) -> AudioError {
+    match error {
+        PlatformError::Unavailable { what: SERVER } | PlatformError::NotFound { .. } => {
+            AudioError::NoDevice
+        }
+        PlatformError::Unavailable { .. }
+        | PlatformError::Os { .. }
+        | PlatformError::DeadlineExceeded { .. }
+        | PlatformError::Refused { .. }
+        | PlatformError::Invalid { .. }
+        | PlatformError::Io { .. } => AudioError::Io(io::Error::other(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    use std::thread::{self, JoinHandle};
+
+    use eileen_contracts::ids::WallTime;
+    use eileen_stdx::clock::{Clock, ManualClock};
+    use eileen_stdx::thread::spawn_named;
+    use eileen_trace::test_support::capture;
+
+    use super::super::RENDERED;
+    use super::super::feed::{Home, Run, lock};
+    use super::super::keeper::{Keeper, Next, Order, Orders};
+    use super::super::tests::settle;
+    use super::*;
+    use crate::testing::{Scratch, recorder};
+
+    /// The protocol's commands that the stand-in server answers, by `PulseAudio`'s numbers.
+    const REPLY: u32 = 2;
+    const CREATE_PLAYBACK: u32 = 3;
+    const DELETE_PLAYBACK: u32 = 4;
+    const CREATE_RECORD: u32 = 5;
+    const DELETE_RECORD: u32 = 6;
+    const AUTH: u32 = 8;
+    const SET_CLIENT_NAME: u32 = 9;
+    const SERVER_INFO: u32 = 20;
+    const SINK_INFO: u32 = 21;
+    const SOURCE_INFO: u32 = 23;
+    const CORK_PLAYBACK: u32 = 41;
+    const CORK_RECORD: u32 = 58;
+
+    /// The channel the stand-in gives a stream, and `u32::MAX`, a packet's channel and no index.
+    const CHANNEL: u32 = 3;
+    const NONE: u32 = u32::MAX;
+
+    /// The stand-in's default sink where it has a device, that sink's monitor, its default source,
+    /// a microphone, and its default sink where it has no device.
+    const SINK: &str = "speakers";
+    const MONITOR: &str = "speakers.monitor";
+    const SOURCE: &str = "headset";
+    const PLACEHOLDER: &str = "auto_null";
+
+    /// A request the stand-in heard: its command, and its values as the protocol tags them.
+    type Request = (u32, Vec<u8>);
+
+    /// A tagged number.
+    fn number(value: u32) -> Vec<u8> {
+        [&b"L"[..], &value.to_be_bytes()].concat()
+    }
+
+    /// A tagged string.
+    fn text(value: &str) -> Vec<u8> {
+        [b"t", value.as_bytes(), b"\0"].concat()
+    }
+
+    /// A tagged sample spec: float32le at 48 kHz.
+    fn float_spec(channels: u8) -> Vec<u8> {
+        [&[b'a', 5, channels][..], &48_000_u32.to_be_bytes()].concat()
+    }
+
+    /// The values of the reply to `command`, as far as the client reads them, from a server whose
+    /// default sink is `sink`.
+    fn answer(command: u32, sink: &str) -> Vec<u8> {
+        // A mono device: its index, name, description, spec, channel map, owner, volume and mute.
+        let device = |name| {
+            let volume = [&b"v\x01"[..], &0x1_0000_u32.to_be_bytes()].concat();
+            let owner = number(NONE);
+            [number(1), text(name), text(name), float_spec(1), b"m\x01\0".to_vec(), owner, volume]
+                .concat()
+        };
+        match command {
+            AUTH => number(35),
+            SET_CLIENT_NAME => number(7),
+            // The server's name and version, the user's and the host's, each the null string.
+            SERVER_INFO => [b"NNNN".to_vec(), float_spec(2), text(sink), text(SOURCE)].concat(),
+            SINK_INFO => [device(SINK), b"0".to_vec(), number(2), text(MONITOR)].concat(),
+            SOURCE_INFO => [device(SOURCE), b"0".to_vec(), number(NONE)].concat(),
+            // The channel, the index, the largest buffer and the fragment; then, after the spec and
+            // the map, a source the server does not name, as `pipewire-pulse` may answer.
+            CREATE_RECORD => {
+                let head = [number(CHANNEL), number(1), number(1 << 22), number(1920)].concat();
+                [head, float_spec(1), b"m\x01\0".to_vec(), number(NONE), b"N".to_vec()].concat()
+            }
+            // The channel, the index, no bytes asked for yet, and the buffer's four sizes.
+            CREATE_PLAYBACK => {
+                let sizes = [1 << 22, 3840, 0, 960].map(number).concat();
+                [number(CHANNEL), number(1), number(0), sizes, float_spec(2)].concat()
+            }
+            CORK_PLAYBACK | CORK_RECORD | DELETE_PLAYBACK | DELETE_RECORD => Vec::new(),
+            other => panic!("the client sent the command {other}"),
+        }
+    }
+
+    /// Answers one client's packets until it closes, with `sink` for the default sink, handing
+    /// each to `heard` before its answer.
+    fn serve(mut client: UnixStream, sink: &str, heard: &SyncSender<Request>) {
+        client.set_read_timeout(Some(ANSWER_WITHIN.budget())).unwrap();
+        let word = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+        let mut descriptor = [0; 20];
+        while client.read_exact(&mut descriptor).is_ok() {
+            assert_eq!(word(&descriptor[4..8]), NONE, "a packet, and no audio");
+            let mut payload = vec![0; usize::try_from(word(&descriptor[..4])).unwrap()];
+            client.read_exact(&mut payload).unwrap();
+            // The command and the tag, a tagged number each, then the values.
+            let command = word(&payload[1..5]);
+            heard.send((command, payload[10..].to_vec())).unwrap();
+            let reply = [number(REPLY), payload[5..10].to_vec(), answer(command, sink)].concat();
+            let words = [u32::try_from(reply.len()).unwrap(), NONE, 0, 0, 0];
+            let descriptor = words.map(u32::to_be_bytes).concat();
+            // Unread by a client that has closed.
+            let _ignored = client.write_all(&[descriptor, reply].concat());
+        }
+    }
+
+    /// A stand-in audio server, on a socket of its own.
+    struct StandIn {
+        scratch: Scratch,
+        heard: Receiver<Request>,
+        server: JoinHandle<()>,
+    }
+
+    impl StandIn {
+        /// Serves a client for each of `sinks`, one after another, with that default sink.
+        fn start<const CLIENTS: usize>(sinks: [&'static str; CLIENTS]) -> Self {
+            let scratch = Scratch::new("stand-in");
+            let listener = UnixListener::bind(scratch.join("native")).unwrap();
+            let (hearing, heard) = sync_channel(64);
+            let server = spawn_named("stand-in-audio-server", move || {
+                for (sink, client) in sinks.into_iter().zip(listener.incoming()) {
+                    serve(client.unwrap(), sink, &hearing);
+                }
+            });
+            Self { scratch, heard, server: server.unwrap() }
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.scratch.join("native")
+        }
+
+        /// What it heard since the last look, without the handshakes.
+        fn heard(&self) -> Vec<Request> {
+            let requests = self.heard.try_iter();
+            requests.filter(|(command, _)| !matches!(*command, AUTH | SET_CLIENT_NAME)).collect()
+        }
+
+        /// Waits for its last client to close.
+        fn end(self) {
+            self.server.join().unwrap();
+        }
+    }
+
+    /// What a stand-in audio server hears as the host that `on` gives for its socket opens its
+    /// device, by a lookup and a stream with a connection each, and then as it plays.
+    fn asked<H: Host>(on: impl FnOnce(PathBuf) -> H, callback: H::Callback) -> [Vec<Request>; 2] {
+        let server = StandIn::start([SINK; 2]);
+        let home: Home<H::Callback> = Arc::new(Mutex::new(Some(callback)));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let trouble = Arc::new(Trouble::new(thread::current()));
+        let feed = Feed::take(&home, &Arc::new(Run::default()), &clock, &trouble).unwrap();
+        let stream = on(server.socket()).open(feed).unwrap();
+        let opened = server.heard();
+        H::play(&stream).unwrap();
+        let played = server.heard();
+        drop(stream);
+        server.end();
+        [opened, played]
+    }
+
+    /// The commands of `requests`, in order.
+    fn commands(requests: &[Request]) -> Vec<u32> {
+        requests.iter().map(|(command, _)| *command).collect()
+    }
+
+    /// The values of a creation, the last of `opened`, from the device's name on: after the sample
+    /// spec, the map of its `channels` and the device's index.
+    fn from_the_name(opened: &[Request], channels: usize) -> &[u8] {
+        &opened.last().unwrap().1[7 + 2 + channels + 5..]
+    }
+
+    #[test]
+    fn each_host_opens_its_own_device_and_only_its_play_starts_it() {
+        let uncork = [number(CHANNEL), b"0".to_vec()].concat();
+        let [opened, played] = asked(|socket| Microphone(Some(socket)), recorder().0);
+        assert_eq!(commands(&opened), [SERVER_INFO, SOURCE_INFO, CREATE_RECORD], "the microphone");
+        assert_eq!(from_the_name(&opened, 1)[0], b'N', "no name: whatever source is the default");
+        assert_eq!(played, [(CORK_RECORD, uncork.clone())], "the microphone starts");
+
+        let [opened, played] = asked(|socket| Loopback(Some(socket)), recorder().0);
+        assert_eq!(commands(&opened), [SERVER_INFO, SINK_INFO, CREATE_RECORD], "the loopback");
+        assert!(from_the_name(&opened, 1).starts_with(&text(MONITOR)), "what the speakers play");
+        assert_eq!(played, [(CORK_RECORD, uncork.clone())], "the loopback starts");
+
+        let silence: RenderCallback = Box::new(|out, _| out.fill(0.0));
+        let [opened, played] = asked(|socket| Speakers(Some(socket)), silence);
+        assert_eq!(commands(&opened), [SERVER_INFO, CREATE_PLAYBACK], "the speakers");
+        assert_eq!(from_the_name(&opened, 2)[0], b'N', "no name: whatever sink is the default");
+        assert_eq!(played, [(CORK_PLAYBACK, uncork)], "the speakers start");
+    }
+
+    /// Opens `host`'s device with a feed over `callback`, as the device thread does, and expects
+    /// none within the deadline, with the callback back for the next open.
+    fn finds_no_device<H: Host>(mut host: H, callback: H::Callback) {
+        let home: Home<H::Callback> = Arc::new(Mutex::new(Some(callback)));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let trouble = Arc::new(Trouble::new(thread::current()));
+        let feed = Feed::take(&home, &Arc::new(Run::default()), &clock, &trouble).unwrap();
+        let started = clock.mono();
+        let answer = host.open(feed).map(|_stream| "a stream");
+        let took = Duration::from_nanos(clock.mono().0 - started.0);
+        assert!(matches!(answer, Err(AudioError::NoDevice)), "{}: {answer:?}", H::DEVICE);
+        assert!(took < ANSWER_WITHIN.budget(), "{}: {took:?}", H::DEVICE);
+        assert!(lock(&home).is_some(), "{}: the next open has no callback", H::DEVICE);
+    }
+
+    #[test]
+    fn with_no_audio_server_there_is_no_device() {
+        let scratch = Scratch::new("no-audio-server");
+        // A socket whose server has gone, as one that crashed leaves it.
+        let socket = scratch.join("native");
+        drop(UnixListener::bind(&socket).unwrap());
+        finds_no_device(Microphone(Some(socket.clone())), recorder().0);
+        finds_no_device(Loopback(Some(socket.clone())), recorder().0);
+        finds_no_device(Speakers(Some(socket)), Box::new(|out, _| out.fill(0.0)));
+    }
+
+    #[test]
+    fn the_speakers_open_once_a_real_sink_replaces_the_servers_placeholder() {
+        // The first open's lookup finds the placeholder, the second's lookup and stream the sink.
+        let server = StandIn::start([PLACEHOLDER, SINK, SINK]);
+        let clock = Arc::new(ManualClock::new(WallTime(0)));
+        let orders = Arc::new(Orders::default());
+        let (host, time) = (Speakers(Some(server.socket())), Arc::<ManualClock>::clone(&clock));
+        let mut keeper = Keeper::new(host, Arc::clone(&orders), time);
+        let run = Arc::new(Run::default());
+        let callback: RenderCallback = Box::new(|out, _| out.fill(0.0));
+        orders.place(Order { run: Arc::clone(&run), callback });
+
+        let (next, captured) = capture(|| settle(&mut keeper));
+        assert_eq!(commands(&server.heard()), [SERVER_INFO], "no stream on the placeholder");
+        let errors: Vec<_> = captured.events.iter().map(|event| &event.fields["error"]).collect();
+        assert_eq!(errors, [&AudioError::NoDevice.to_string()], "it is no device");
+        let wait = Duration::from_millis(250);
+        assert_eq!(next, Next::In(wait), "and is looked up again");
+
+        clock.advance(wait);
+        let _next = settle(&mut keeper);
+        let opened = [SERVER_INFO, CREATE_PLAYBACK, CORK_PLAYBACK];
+        assert_eq!(commands(&server.heard()), opened, "the sink's stream, created and started");
+        run.stop();
+        let _next = settle(&mut keeper);
+        server.end();
+    }
+
+    #[test]
+    fn the_prebuffer_is_silence_and_the_device_counts_from_the_buffer_after_it() {
+        let voice: RenderCallback = Box::new(|out, _| out.fill(0.5));
+        let (home, run) = (Arc::new(Mutex::new(Some(voice))), Arc::new(Run::default()));
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let trouble = Arc::new(Trouble::new(thread::current()));
+        let mut on_fill = filling(Feed::take(&home, &run, &clock, &trouble).unwrap());
+        for (played, buffers, devices) in [([0.0; 4], 0, 0), ([0.5; 4], 1, 1), ([0.5; 4], 2, 1)] {
+            // What an earlier buffer left, which a fill has to set.
+            let mut out = [0.9; 4];
+            on_fill(&mut out);
+            assert_eq!(out.map(f32::to_bits), played.map(f32::to_bits), "{buffers}: {out:?}");
+            assert_eq!((run.buffers(), run.devices()), (buffers, devices));
+        }
+    }
+
+    #[test]
+    fn a_missing_default_device_is_no_device_and_any_other_refusal_keeps_its_cause() {
+        let missing = refused(PlatformError::NotFound { what: "the default source" });
+        assert!(matches!(missing, AudioError::NoDevice), "{missing:?}");
+        let what = "the audio server's AUTH";
+        for cause in [
+            PlatformError::Unavailable { what },
+            PlatformError::Refused { what, reason: "access denied" },
+            PlatformError::DeadlineExceeded { call: what },
+            PlatformError::Io { what, detail: "the server's error 10".to_owned() },
+        ] {
+            let said = cause.to_string();
+            let AudioError::Io(source) = refused(cause) else { panic!("{said} was dropped") };
+            assert_eq!(source.to_string(), said);
+        }
+    }
+
+    #[test]
+    fn each_loss_is_told_to_the_device_thread_as_its_reason() {
+        let trouble = Arc::new(Trouble::new(thread::current()));
+        let mut on_lost = reporting(Arc::clone(&trouble));
+        assert_eq!(trouble.reason(), None, "nothing is lost yet");
+        for (lost, reason) in [
+            (Lost::Changed, Reason::Changed),
+            (Lost::Gone, Reason::Gone),
+            (Lost::Failed, Reason::Failed),
+        ] {
+            on_lost(lost);
+            assert_eq!(trouble.reason(), Some(reason), "{lost:?}");
+        }
+    }
+
+    #[test]
+    fn the_speakers_are_filled_in_the_format_the_sink_promises() {
+        let (sample_rate_hz, channels) = (RenderStream::RATE_HZ, RenderStream::CHANNELS);
+        assert_eq!(RENDERED, StreamFormat { sample_rate_hz, channels });
+    }
+}

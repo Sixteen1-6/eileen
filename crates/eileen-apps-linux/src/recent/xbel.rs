@@ -166,7 +166,7 @@ impl Draft {
 }
 
 /// Every usable bookmark in a bookmark file, in the file's order.
-pub(super) fn read_bookmarks(source: impl BufRead) -> Result<Vec<RecentItem>, FileError> {
+pub(crate) fn read_bookmarks(source: impl BufRead) -> Result<Vec<RecentItem>, FileError> {
     let mut reader = NsReader::from_reader(source);
     let mut buf = Vec::new();
     let mut open: Vec<Place> = Vec::new();

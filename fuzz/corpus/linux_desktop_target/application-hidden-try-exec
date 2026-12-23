@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Hidden
+TryExec=gedit
+Exec=gedit --title=a\sb %U
+Hidden=1
+NoDisplay=true

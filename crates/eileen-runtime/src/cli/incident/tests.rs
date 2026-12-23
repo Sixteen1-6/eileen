@@ -1,5 +1,6 @@
 //! Exercise the same ring dump an incident captures, including fields recorded after open.
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -7,7 +8,9 @@ use eileen_contracts::ids::{IncidentId, TurnId};
 use eileen_trace::{Console, ProcessKind, TraceConfig, names};
 use serde_json::json;
 
-use super::{CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, manifest_trigger, summary};
+use super::{
+    CliError, MANIFEST, MAX_MANIFEST_BYTES, data_dir, data_dirs, manifest_trigger, summary,
+};
 
 const ID: IncidentId = IncidentId::from_parts(1, 1);
 
@@ -35,32 +38,98 @@ dumps = []
     )
 }
 
+/// A case's label, its environment by name and value, and the data folder it gives off Windows
+/// and on Windows, `None` for [`CliError::NoDataDir`] (BUILD.md 2.15).
+type Case = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+const CASES: &[Case] = &[
+    (
+        "EILEEN_DATA_DIR comes first",
+        &[
+            ("EILEEN_DATA_DIR", "test"),
+            ("LOCALAPPDATA", "local"),
+            ("XDG_DATA_HOME", "/data"),
+            ("XDG_STATE_HOME", "/state"),
+            ("HOME", "/home/sam"),
+        ],
+        Some("test"),
+        Some("test"),
+    ),
+    (
+        "an empty EILEEN_DATA_DIR counts as unset",
+        &[("EILEEN_DATA_DIR", ""), ("LOCALAPPDATA", "local"), ("XDG_DATA_HOME", "/data")],
+        Some("/data/eileen"),
+        Some("local/eileen"),
+    ),
+    (
+        "an absolute XDG_DATA_HOME before HOME, and never the state folder",
+        &[("XDG_DATA_HOME", "/data"), ("XDG_STATE_HOME", "/state"), ("HOME", "/home/sam")],
+        Some("/data/eileen"),
+        None,
+    ),
+    (
+        "a relative XDG_DATA_HOME is ignored",
+        &[("XDG_DATA_HOME", "data"), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        None,
+    ),
+    (
+        "an empty XDG_DATA_HOME is ignored",
+        &[("XDG_DATA_HOME", ""), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        None,
+    ),
+    (
+        "XDG_STATE_HOME is not the data folder",
+        &[("XDG_STATE_HOME", "/state"), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        None,
+    ),
+    (
+        "LOCALAPPDATA is read on Windows only",
+        &[("LOCALAPPDATA", "local"), ("HOME", "/home/sam")],
+        Some("/home/sam/.local/share/eileen"),
+        Some("local/eileen"),
+    ),
+    ("LOCALAPPDATA alone", &[("LOCALAPPDATA", "local")], None, Some("local/eileen")),
+    ("no HOME", &[("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "/state")], None, None),
+    ("a relative HOME", &[("HOME", "home")], None, None),
+    ("nothing set", &[], None, None),
+];
+
 #[test]
-fn the_data_override_takes_precedence_over_the_default_state_directory() {
-    let vars = |key| match key {
-        "LOCALAPPDATA" => Some("local".into()),
-        "XDG_STATE_HOME" => Some("state".into()),
-        "HOME" => Some("home".into()),
-        _ => None,
+fn the_data_folder_follows_section_2_15_on_each_os() {
+    let wrong: Vec<_> = CASES
+        .iter()
+        .filter_map(|&(case, vars, off_windows, on_windows)| {
+            let expected = if cfg!(windows) { on_windows } else { off_windows };
+            let expected = expected.map(PathBuf::from).ok_or(CliError::NoDataDir);
+            let found = data_dir(|key| {
+                vars.iter().find(|(name, _)| *name == key).map(|(_, value)| OsString::from(value))
+            });
+            (found != expected).then(|| format!("{case}: {found:?}, not {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn every_folder_a_set_variable_gives_counts_the_one_in_use_first() {
+    let (_, vars, ..) = CASES[0];
+    let all =
+        |key| vars.iter().find(|(name, _)| *name == key).map(|(_, value)| OsString::from(value));
+    // `eileen run` keeps a stub out of each, since another terminal can lack the variable.
+    let known: &[&str] = if cfg!(windows) {
+        &["test", "local/eileen"]
+    } else {
+        &["test", "/data/eileen", "/home/sam/.local/share/eileen"]
     };
-    assert_eq!(data_dir(vars).unwrap(), PathBuf::from("local/eileen"));
-    assert_eq!(
-        data_dir(|key| if key == "EILEEN_DATA_DIR" { Some("test".into()) } else { vars(key) })
-            .unwrap(),
-        PathBuf::from("test")
-    );
-    assert!(data_dir(|_| None).is_err());
-    #[cfg(not(windows))]
-    {
-        assert_eq!(
-            data_dir(|key| (key != "LOCALAPPDATA").then(|| vars(key)).flatten()).unwrap(),
-            PathBuf::from("state/eileen")
-        );
-        assert_eq!(
-            data_dir(|key| (key == "HOME").then(|| "home".into())).unwrap(),
-            PathBuf::from("home/.local/state/eileen")
-        );
-    }
+    assert!(data_dirs(all).eq(known.iter().map(PathBuf::from)));
 }
 
 #[test]

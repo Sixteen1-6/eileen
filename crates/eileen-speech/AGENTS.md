@@ -22,7 +22,7 @@ every other test need none of them.
 - A test that opens the library says it was skipped where nobody fetched it, and fails under CI.
 - Models are listed in `models.toml` with URL, size, SHA256, license and residency, downloaded by
   `eileen-speech setup` into the data folder and verified. Never commit a model file.
-- Any test or benchmark that loads a speech model takes both build slots (`--exclusive`), in a
+- Any test or benchmark that loads a speech model takes every build slot (`--exclusive`), in a
   `owner_pc::` module when it needs the owner's PC.
 - Consented recordings of the owner's or anyone's voice are never committed; test fixtures are
   synthetic or stock audio with a recorded license.

@@ -16,8 +16,9 @@
 //!
 //! An engine too slow for this task works on a thread of its own and is heard through three calls
 //! of [`Stages`]: `ready` and `pump` bring what it sends between two reads, and `fit`, asked once
-//! a second and after each audio frame, tells whether it still works. An engine whose call hangs
-//! stops the `Pong`s and nothing else, and one that keeps failing ends the connection ([`Unfit`]).
+//! a second and after each audio frame and each pump, tells whether it still works. An engine whose
+//! call hangs stops the `Pong`s and nothing else, and one that keeps failing ends the connection
+//! ([`Unfit`]).
 
 use std::io;
 use std::time::Duration;
@@ -320,6 +321,7 @@ pub(crate) trait Stages {
     /// Whether the engines still work. [`serve`] asks on its own clock, once a second, so that an
     /// engine that hangs is noticed though it never rings; and after each audio frame and each
     /// pump, before a `Pong` or an event lets the core drop audio that an engine only failed on.
+    /// [`Unfit::Failing`] says what an answer of that kind throws away.
     fn fit(&self) -> Result<(), Unfit>;
 }
 
@@ -410,7 +412,7 @@ where
             let said = stages.pump(&mut Replies { seq: end.heard(), out: &mut out });
             // Asked before what was said can leave: the end of a turn whose engine failed would let
             // the core drop audio that the next process has to hear. That the engines are well now
-            // does not free the `Pong`s of a stuck one; the next tick does.
+            // does not free the `Pong`s of a stuck one; the next audio frame or tick does.
             said.and_then(|()| stages.fit()).or_else(|unfit| end.judge(Err(unfit)))?;
         }
         if !unread.is_empty() && out.len() <= WAITING_MAX {
