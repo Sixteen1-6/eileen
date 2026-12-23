@@ -352,8 +352,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `/proc` lines (WSL2's `init(Ubuntu-24.` and `Relay(2426)` names hold parentheses, and a process
   named itself `x) S 1 2 3 4 (y`) and five kernel answers a test captures with `EILEEN_SV_SEEDS`;
   tests also run every process's `stat` and the kernel's live answers through the entries.
-  BUILD.md section 4.7's table lists neither target until #205, the amendment of 4.7, adds the
-  rows. Advances acceptance 4 (Acceptance records).
+  BUILD.md section 4.7's table lists both since #205, the amendment of 4.7. Advances
+  acceptance 4 (Acceptance records).
 - `wp10/conformance-recent-thumbnail`, #487 (feature, merged on 2026-12-17 as 8be9778): the
   `RecentSources` suite's `thumbnail` cases, six in place of one: the edge bounds the longer side,
   at each edge from a pixel to past the shell's own thumbnail, and an edge of 0 holds no pixel;
@@ -1277,8 +1277,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   cases found a raw NUL in an `href` reaching the path (Surprises): `local_path` refuses it now,
   as it refused an escaped one, with the input in `fuzz/regressions/recent_xbel/` and a case in
   `eileen-apps-linux::recent::uri::tests::file_uris_decode_to_local_paths`. It advances BUILD.md
-  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target, and BUILD.md
-  4.7's table lists it once #205 carries its row.
+  6.12 acceptance 4, which stays partial: no workflow builds or fuzzes the target;
+  BUILD.md 4.7's table lists it since #205.
 - `wp10/measure-cli-bash-session` (docs): the claude CLI 2.1.353, installed from npm into a scratch
   folder and run on this WSL2 machine on 2026-12-21 against a fake model endpoint on loopback, with
   no sign-in or network, starts each Bash command's shell as its own child in a session and process
@@ -1449,8 +1449,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes`,
   `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). It
-  advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them,
-  and BUILD.md 4.7's table lists them once #205 carries their rows.
+  advances BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes them;
+  BUILD.md 4.7's table lists them since #205.
 - `wp10/jobs-by-parents-proposal` (docs): a proposed record for the owner, "On Linux, a caller's
   job is the one its proven parents reach, with the core as subreaper" (Decisions to record),
   which answers point 44's question, whether S1-L's Claude job waits for the cgroup scope. A
@@ -1544,8 +1544,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   property tests the other entries have
   (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes`,
   `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). It advances
-  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it, and BUILD.md
-  4.7's table lists it once #205 carries its row.
+  BUILD.md 6.12 acceptance 4, which stays partial: no workflow builds or fuzzes it; BUILD.md
+  4.7's table lists it since #205.
 - `wp10/record-nits-w28` (feature): the follow-up #770 wrote into `wp10/recent-xbel-fuzz`'s line is
   done and moved here, so that line again says only what its own pull request brought. The
   `recent_xbel` corpus gains the two seeds of the owner's unfinished branch
@@ -1826,6 +1826,31 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `status.json` has WP10's four acceptance items judged again from the records below. The notes on
   the steps and on item 3 also count what #457, #512, #516 and #792 gave Linux since. It advances
   none of the items.
+- `wp10/audioserver-crate-row`, #627 (amendment, text only): the amendment that #522's
+  audio-server proposal puts first (Decisions to record), with its recommendation taken. BUILD.md
+  section 3.1 gains `eileen-audioserver-linux` (lib, Linux, the core, speech and desktop
+  processes, unsafe forbidden, WP10, on platform, contracts, stdx and trace), which
+  `eileen-audio-linux` and `eileen-desktop-linux` may take, and a sentence in the note on
+  Eileen's own client of the PulseAudio protocol on tokio's `UnixStream`; section 4.7 the row of
+  its parser's fuzz target, `audioserver_packet`; section 6.12's Owns list both planned crates and
+  the target; `.github/CODEOWNERS` the crate's folder and the target's corpus. No code: the crate,
+  its codec, fuzz target and fake server come in pull requests of their own. It advances none of
+  BUILD.md 6.12's acceptance items; acceptance 3's real microphone and speakers need the crate. The
+  choices are WP10's (Eileen's own client rather than a library, a new crate for it, its fuzz row
+  now, and acceptance 4 left as it is), merged under the owner's word of 2026-12-20 that an
+  amendment may merge once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/tzif-fuzz-row`, #205 (amendment, text only): BUILD.md section 4.7's fuzz table gains the
+  rows of WP10's nine newer targets, `linux_tzif` (#202), `thumbnail_text` (#459), `linux_uevent`
+  (#471), `linux_proc_stat` and `linux_sock_diag` (#486), `recent_xbel` (#715),
+  `linux_mime_database` and `linux_desktop_target` (#774) and `linux_mimeapps` (#794), and the
+  paragraph after it counts no WP10 targets, so a later one fits. Section 6.12's Owns list and
+  acceptance item 4 name the nine beside the first three. `fuzz/Cargo.toml`'s comment and
+  `fuzz/README.md` no longer say the table leaves them out, `fuzz/AGENTS.md` says where WP10's
+  entries may be, and `.github/CODEOWNERS` names Ayham beside the owner on the nine corpora. It
+  widens BUILD.md 6.12 acceptance 4 from three targets to twelve, and the item stays partial: no
+  workflow builds or fuzzes them. The choice is WP10's (all nine rows and acceptance 4's list,
+  with the count dropped), merged under the owner's word of 2026-12-20 that an amendment may merge
+  once its checks pass; not an owner decision, and open to the owner's word.
 - `wp10/private-bus-supervised` (fix of the test support, on #113): the private bus starts its
   `dbus-daemon` through `eileen_supervisor::spawn`, a dependency of `eileen-dbus-linux`'s
   `private-bus` feature alone, so no crate's product build gains one. A named thread with a tokio
@@ -2393,12 +2418,11 @@ merged, merged after it in that order (their lines above).
     both images at one head. Its CI runs 49064588381 at 774cf80 (2026-12-13), 50117894911 at
     727bb18 and 50169465311 at 143dfdc (both 2026-12-17), and 50316385825 at its head, fb50168,
     which merges `main` at 31dca73 (2026-12-18), passed, `logic-linux-2404` among their jobs.
-  - #205 (`wp10/tzif-fuzz-row`, draft, into `main`, free of conflicts with it since it merged
-    `main` at 6abe75b, head 45025ed): section 4.7's rows, and section 6.12's Owns list and
-    acceptance 4, for WP10's five newer Linux fuzz targets, `linux_tzif`, `thumbnail_text`,
-    `linux_uevent`, `linux_proc_stat` and `linux_sock_diag`, all on `main` since #486, with their
-    lines in `fuzz/AGENTS.md`, `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main`
-    once #202 merged.
+  - #205 (`wp10/tzif-fuzz-row`, a draft then, merged since, its line above): section 4.7's
+    rows, and section 6.12's Owns list and acceptance 4, for WP10's five newer Linux fuzz
+    targets, `linux_tzif`, `thumbnail_text`, `linux_uevent`, `linux_proc_stat` and
+    `linux_sock_diag`, all on `main` since #486, with their lines in `fuzz/AGENTS.md`,
+    `fuzz/Cargo.toml` and `.github/CODEOWNERS`; it retargeted to `main` once #202 merged.
   - #204 (`wp10/zbus-6-pin`, a draft then, merged since, its line above): section 4.1's zbus
     6.5.0 pin and comment, and the `zbus::Executor::spawn` ban, which named a type zbus 6 no
     longer has, moved to `zbus::Connection::spawn` in the three `clippy.toml` files; it was
@@ -2474,7 +2498,8 @@ Planned, not yet opened:
     leaves a window from the client's connect to the accept, plus a clock tick); the token files
     of `run/` under `$XDG_RUNTIME_DIR/eileen/run/`, which the runtime makes, the rest of `run/`
     staying under the data folder (point 29 of Findings for other packages); and L1's measurement
-    of `tcp_client_pid`'s walk. The fuzz targets' rows are #205's (open, above);
+    of `tcp_client_pid`'s walk. The fuzz targets' rows are in section 4.7's
+    table since #205 (above);
   - `PathProbe` in `eileen-shell-linux` (BUILD.md section 3.4, item 5), on the trait and fake that
     #211 put on `main`, as LINUX.md section 5 plans it: #298 built `full_path`, `final_path`,
     `link_names`, `short_path` and `share` as `LinuxPathProbe`, which applies Linux's form where
@@ -2589,8 +2614,8 @@ the user's later changes, on 2026-12-13. Still open:
   `globs2`, `aliases` and `subclasses` lines, `fnmatch`'s globs) and `shortcut_target`'s reading
   of an entry have the fuzz targets `linux_mime_database` and `linux_desktop_target`
   (`wp10/fuzz-mime-desktop-target`), and the `mimeapps.list` files' `linux_mimeapps`
-  (`wp10/fuzz-mimeapps`), whose BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines follow
-  by amendment (Findings for other packages); the order `handler` takes those files in, and its
+  (`wp10/fuzz-mimeapps`), with their BUILD.md 4.7 rows and `.github/CODEOWNERS` corpus lines
+  since #205 (Findings for other packages); the order `handler` takes those files in, and its
   two readings of their associations, are tested over fixture folders, not fuzzed;
   the cap on the threads hung walks keep
   (eight, and one for each hung mount: `wp10/path-probe-thread-cap`) is shown over held reads and
@@ -2733,9 +2758,7 @@ the user's later changes, on 2026-12-13. Still open:
 - The `ipc` module on Linux (`wp10/ipc-linux-pipes`, `wp10/ipc-linux-callers`): `Peer` from the
   peer's pidfd (`SO_PEERPIDFD`), which waits for its `getsockopt` (Planned above), so until then
   a process that took the peer's number between its connect and `since`, or within the tick
-  after, passes; the rows of BUILD.md section 4.7's table for `linux_proc_stat` and
-  `linux_sock_diag`, the fuzz targets of the `stat` and `sock_diag` parsers that #486 added,
-  which the amendment #205 adds (Findings for other packages, point 15); the sockets' folder from
+  after, passes; the sockets' folder from
   the runtime's data directory, an error of its own for an unsafe folder, and the clock a
   `Moment` counts on Linux, which wait for WP2's interface (points 2 to 4); the cost of
   `tcp_client_pid`'s walk, which L1 measures; and the inotify watch on the folder that LINUX.md
@@ -2754,8 +2777,7 @@ the user's later changes, on 2026-12-13. Still open:
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
   but for the cargo-fuzz install; the last four have not been built at all. Until WP0 phase B's
   fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists the six newer ones, `recent_xbel` among them, once
-  their amendment, #205, merges, and the last three once #205 carries their rows too.
+  there. BUILD.md section 4.7's table lists all twelve since #205.
   All twelve entries also run under property tests on stable (`wp10/fuzz-entry-proptests`, #486,
   `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target` and `wp10/fuzz-mimeapps`). Those
   tests do not run the fuzz targets.
@@ -2924,8 +2946,9 @@ Not started yet:
   `PathProbe`'s since #479, `MachineIdentity`'s on `FileMachineIdentity` since
   `wp10/identity-suite`);
 - the default audio endpoints, the endpoint list and its watch, and `SystemVolume` and #94's
-  microphone use elsewhere in `eileen-desktop-linux`, which wait for the owner's answer on the
-  audio-server proposal (Decisions to record);
+  microphone use elsewhere in `eileen-desktop-linux`, which wait for the code of
+  `eileen-audioserver-linux`, whose row BUILD.md section 3.1 has since
+  `wp10/audioserver-crate-row` (Decisions to record);
 - wiring `eileen-desktop-linux` and `eileen-audio-linux` into their processes, which waits for
   WP5's and WP4's composition;
 - the rest of L2 (`TextInsertion`, synthetic input and capture through the portals, the HUD,
@@ -3183,8 +3206,9 @@ below).
     `eileen-stub-harness::it::worker::a_sessions_process_is_in_the_runs_jobs_under_its_key_while_it_lives`,
     in `main`'s run 50722164280 at 8e4ff4f4).
   - Missing: the default audio endpoints on PipeWire and `SystemVolume`, which wait for the
-    owner's answer on the audio-server proposal (Decisions to record), `eileen-audio`'s capture
-    and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
+    code of `eileen-audioserver-linux` (its row is in BUILD.md section 3.1 since
+    `wp10/audioserver-crate-row`; the audio-server client under Decisions to record),
+    `eileen-audio`'s capture and playback streams on Linux (the sentence before point 28, which joins #515's point 22)
     and the speech process's model runtime there, which S1-L's real recognition and voice need
     and the first live run's stand-in does not (point 28, both in Findings for other
     packages), wiring the `-linux` crates into their processes (the shell's and the zone
@@ -3277,7 +3301,7 @@ below).
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
-    three the item names: `linux_mountinfo` (#32, #109; 11 seeds,
+    first three: `linux_mountinfo` (#32, #109; 11 seeds,
     `eileen-shell-linux::it::fuzz_corpus::linux_mountinfo_corpus_replays`), whose invariants #298
     extended to the mount parser's new fields with the seed `fuse-and-network`;
     `linux_proc_status` (9,
@@ -3338,18 +3362,19 @@ below).
     Built and fuzzed locally, outside CI (`wp10/fuzz-local-10m`): on 2026-12-18 at f8499449,
     under WSL2 on Ubuntu 24.04, `cargo fuzz run` ran each of the eight for 600 s with
     AddressSanitizer, from a copy of its seeds, and each ended with exit 0 and no crash input
-    written, the three the item names among them: `linux_mountinfo` (1,209,336 runs),
+    written, the first three among them: `linux_mountinfo` (1,209,336 runs),
     `linux_proc_status` (5,605,978) and `desktop_entry` (2,204,186). Measured, and not yet
     verified, has every target's figures and the run's conditions.
   - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
     workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI; and BUILD.md section 4.7's
-    table and this item name only the first three. The local run of 2026-12-18 above is not
-    this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml` (BUILD.md section 6.1
-    says a `long.yml` run on the package's branch meets a "clean for 10 minutes" line).
-  - Advanced by: #205 (draft), the amendment of section 4.7 and of this item that adds the six
-    newer targets, `recent_xbel` among them, and should add `linux_mime_database`,
-    `linux_desktop_target` and `linux_mimeapps` too. Nothing open builds or runs them.
+    `cargo fuzz build`, so the targets have never been built in CI. The item names all twelve
+    since #205, and the last four have not been fuzzed anywhere yet. The local run of 2026-12-18
+    above is not this item's 10 minutes: it ran on a WSL2 machine, not in `long.yml`
+    (BUILD.md section 6.1 says a `long.yml` run on the package's branch meets a "clean for 10
+    minutes" line).
+  - Advanced by: #205 (`wp10/tzif-fuzz-row`, merged), the amendment of section 4.7 and of this
+    item that adds the nine newer targets, `recent_xbel`, `linux_mime_database`,
+    `linux_desktop_target` and `linux_mimeapps` among them. Nothing open builds or runs them.
 
 ## Findings for other packages
 
@@ -3750,7 +3775,7 @@ fuzz target. The reading of a desktop entry's target (a `file:` URL's decoding, 
 program's unquoting, the rule against a key written twice) and, since `wp10/path-probe-handler`
 reads them, the MIME database's reading have theirs in `eileen-shell-linux` since
 `wp10/fuzz-mime-desktop-target`, before their rows, as `recent_xbel` (check 17 reads no table).
-The 4.7 rows and the CODEOWNERS corpus lines follow by amendment: `linux_desktop_target`, a
+The 4.7 rows and the CODEOWNERS corpus lines are there since #205: `linux_desktop_target`, a
 desktop entry file into `shortcut_target`'s reading and `handler`'s reading of an application,
 and `linux_mime_database`, an extension and `globs2`, `aliases` and `subclasses` files into the
 MIME database's reading, `fnmatch`'s globs among it, both WP10 (`eileen-shell-linux`). So do
@@ -3791,7 +3816,7 @@ one. Three more:
     of each, and BUILD.md section 4.7's table lists every target. #486 added `linux_proc_stat`
     and `linux_sock_diag` to `fuzz/`, reached through a hidden `fuzz_entry` module of
     `eileen-supervisor` built on Linux only, as `eileen-shell-linux` serves its
-    `linux_proc_status`; #205, the amendment of 4.7, adds their rows: `linux_proc_stat`,
+    `linux_proc_status`; #205, the amendment of 4.7, added their rows: `linux_proc_stat`,
     `/proc/<pid>/stat` into the caller checks' parser (process names are user-controlled), and
     `linux_sock_diag`, the kernel's `sock_diag` answers into `tcp_client_pid`'s parser, both
     WP10 (`eileen-supervisor`, D86), and section 6.12's acceptance 4 names them.
@@ -5364,7 +5389,7 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   a confinement that refuses netlink (a strict snap) it does not open. Each watch keeps a reader
   thread, because tokio 1.53.3 puts a raw socket on its reactor only through the `unsafe`
   `AsyncFd::register` and the crate forbids `unsafe` (Surprises). The message parser is the
-  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table waits for an amendment.
+  `linux_uevent` fuzz target, whose row in BUILD.md section 4.7's table came with #205.
 - Source: `wp10/machine-displays`; BUILD.md section 2.16; LINUX.md section 4;
   `lib/kobject_uevent.c` and `drivers/gpu/drm/drm_sysfs.c` in Linux 6.8.
 
@@ -5470,7 +5495,10 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 
 - Date: 2026-12-18
 - Status: proposed (by the assistant, for the owner to accept, change or strike). It ends in one
-  recommendation, which the owner can answer yes or no.
+  recommendation, which the owner can answer yes or no. BUILD.md (sections 3.1, 4.7 and 6.12) has
+  that recommendation, option 1 in home 1, since `wp10/audioserver-crate-row` (#627), as WP10's
+  choice, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
+  pass; not an owner decision, and open to the owner's word. The owner numbers the record.
 - Amends: `eileen-audio-linux`'s endpoints doc (`src/endpoints.rs`) and LINUX.md section 4's
   `AudioEndpoints`, `SystemVolume` row, which leave the client to the owner's choice of crate
 - Needs: one client of the audio server, for six things in three processes. In the core and the
@@ -5589,8 +5617,8 @@ grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   section 4), but in the always-on core it brings a C library that loads plug-ins and starts threads
   of its own, and build packages that need `sudo` on every Linux job and machine. The new crate is
   the home because three processes' crates share the client and it is not D-Bus.
-- Consequences: Until the owner answers, the default endpoints answer `Unavailable`, `SystemVolume`
-  is not built, and #94 answers `Unavailable` for the microphone. On yes: the amendments first; then
+- Consequences: Until the crate is built, the default endpoints answer `Unavailable`, `SystemVolume`
+  is not built, and #94 answers `Unavailable` for the microphone. The amendments come first; then
   the crate, with the codec, its fuzz target and a fake server on a Unix socket for the tests, as
   the private bus is for D-Bus; then `LinuxAudioEndpoints`' defaults, list and watch; then
   `SystemVolume` and the microphone check in `eileen-desktop-linux`. The streams wait for WP4's
