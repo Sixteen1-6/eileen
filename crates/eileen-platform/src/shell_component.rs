@@ -20,9 +20,9 @@
 //!   it, so it does not tell that they know of the mute. Every snapshot that is not muted forgets
 //!   a press made before it: the mute that press asked for may have been undone before a snapshot
 //!   here told of it, and a later mute is then news. A drawing the host answers only after the
-//!   core unmuted shows no mute: a later one waits for its own drawing. The price: a user who says "mute" and
-//!   within the second presses to unmute stays muted, the tray goes on saying so, and their next
-//!   press, however soon, unmutes. One press more is the smaller mistake; the other is a
+//!   core unmuted shows no mute: a later one waits for its own drawing. The price: a user who
+//!   says "mute" and within the second presses to unmute stays muted, the tray goes on saying so,
+//!   and their next press, however soon, unmutes. One press more is the smaller mistake; the other is a
 //!   microphone that is on while they believe it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
 //!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
