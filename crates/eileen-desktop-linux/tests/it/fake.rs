@@ -1,8 +1,8 @@
 //! Fake AT-SPI2 services: on a session bus, the launcher's `org.a11y.Bus` and `org.a11y.Status`
 //! ([`Session`]); on an accessibility bus, a registry ([`registry`]) and apps ([`App`]), each of
-//! whose objects is a [`Node`] that serves `org.a11y.atspi.Accessible`, and
-//! `org.a11y.atspi.Text` when it has text. The numbers here are AT-SPI2's own, written out, so
-//! the tests do not read the crate's tables to check them.
+//! whose objects is a [`Node`] that serves `org.a11y.atspi.Accessible`, `org.a11y.atspi.Text`
+//! when it has text and `org.a11y.atspi.Component` when it has a box. The numbers here are
+//! AT-SPI2's own, written out, so the tests do not read the crate's tables to check them.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,10 +22,14 @@ pub(crate) const ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// The path of the null reference.
 pub(crate) const NULL: &str = "/org/a11y/atspi/null";
 
+/// `ATSPI_STATE_ACTIVE`.
+pub(crate) const ACTIVE: u32 = 1;
 /// `ATSPI_STATE_DEFUNCT`.
 pub(crate) const DEFUNCT: u32 = 6;
 /// `ATSPI_STATE_FOCUSED`.
 pub(crate) const FOCUSED: u32 = 12;
+/// `ATSPI_STATE_ICONIFIED`.
+pub(crate) const ICONIFIED: u32 = 15;
 /// `ATSPI_STATE_SHOWING`.
 pub(crate) const SHOWING: u32 = 25;
 /// `ATSPI_STATE_MANAGES_DESCENDANTS`.
@@ -35,6 +39,8 @@ pub(crate) const READ_ONLY: u32 = 43;
 
 /// The bus's error for a call its callee let pass its timeout.
 pub(crate) const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
+/// The error for a call its callee refuses to answer.
+pub(crate) const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 /// The error for a method the object does not have.
 pub(crate) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The error for an object the app does not serve, or no longer does.
@@ -45,6 +51,8 @@ pub(crate) const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownIn
 pub(crate) const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 /// The error for arguments the object cannot use.
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+/// `ATSPI_COORD_TYPE_WINDOW`, the one kind of coordinate a fake box is given in.
+const WINDOW_COORDS: u32 = 1;
 /// `ATSPI_TEXT_GRANULARITY_CHAR`.
 const CHAR: u32 = 0;
 /// `ATSPI_TEXT_GRANULARITY_LINE`.
@@ -137,7 +145,8 @@ pub(crate) struct Session {
     pub(crate) writes: Arc<AtomicU32>,
     /// The launcher's connection, which receives every call to it.
     pub(crate) launcher: zbus::Connection,
-    _bus: PrivateBus,
+    /// The session bus itself.
+    pub(crate) bus: PrivateBus,
 }
 
 impl Session {
@@ -153,7 +162,7 @@ impl Session {
         // zbus hands an interface back when the path already has one of its name.
         assert!(added.is_none(), "Status is served");
         let conn = bus.connect().await;
-        Self { conn, address, enabled, writes, launcher, _bus: bus }
+        Self { conn, address, enabled, writes, launcher, bus }
     }
 }
 
@@ -170,6 +179,8 @@ pub(crate) struct Calls {
     pub(crate) count_reads: Arc<AtomicU32>,
     /// How many calls its `Text` received, of any of its members.
     pub(crate) text_uses: Arc<AtomicU32>,
+    /// How many of those calls had come by the last `Component.GetExtents` call.
+    pub(crate) text_uses_by_box: Arc<AtomicU32>,
 }
 
 /// What a fake object answers. The default has no name, role 0, no states and no children.
@@ -197,14 +208,25 @@ pub(crate) struct Node {
     pub(crate) error_name: Option<&'static str>,
     /// `GetChildren` and `GetChildAtIndex` answer this error name, and every other read answers.
     pub(crate) listing_error: Option<&'static str>,
-    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first, for a
-    /// test that paused it with [`pause_clock`].
+    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first: in a test
+    /// that paused it with [`pause_clock`], to spend a walk's budget; in real time, an hour, so
+    /// the call timeout ends the call.
     pub(crate) slow_listing: Option<Duration>,
     /// `GetRole` never answers.
     pub(crate) silent: bool,
     /// The text it holds, which `Text.GetText` and `GetCharacterAtOffset` answer from; `None`
     /// serves no `Text`.
     pub(crate) text: Option<String>,
+    /// The selected ranges `Text.GetNSelections` and `GetSelection` answer.
+    pub(crate) selections: Vec<(i32, i32)>,
+    /// The box `Component.GetExtents` answers in window coordinates, `(x, y, width, height)`;
+    /// `None` serves no `Component`.
+    pub(crate) extents: Option<(i32, i32, i32, i32)>,
+    /// `AccessibleId`; `None` answers `UnknownProperty`, as an app that predates it does through
+    /// libdbus, as atk-bridge does.
+    pub(crate) accessible_id: Option<String>,
+    /// `AccessibleId` answers `InvalidArgs`, as a `GDBus` server does for a property it lacks.
+    pub(crate) id_invalid_args: bool,
     /// `GetText` answers its whole text whatever range is asked for, so the bound a test sees is
     /// the client's own.
     pub(crate) any_range: bool,
@@ -213,6 +235,8 @@ pub(crate) struct Node {
     pub(crate) shown: Option<String>,
     /// `GetStringAtOffset` answers this error name.
     pub(crate) string_error: Option<&'static str>,
+    /// `GetStringAtOffset` never answers.
+    pub(crate) silent_string: bool,
     /// What `CharacterCount` answers, one a read, before the text's own length: `None` fails
     /// that read.
     pub(crate) counts: Vec<Option<i32>>,
@@ -272,6 +296,16 @@ impl Object {
     #[zbus(property)]
     fn child_count(&self) -> fdo::Result<i32> {
         self.0.property().map(|()| self.0.child_count)
+    }
+
+    #[zbus(property)]
+    fn accessible_id(&self) -> fdo::Result<String> {
+        self.0.property()?;
+        if self.0.id_invalid_args {
+            return Err(fdo::Error::InvalidArgs("No such property AccessibleId".to_owned()));
+        }
+        let unknown = || fdo::Error::UnknownProperty("AccessibleId".to_owned());
+        self.0.accessible_id.clone().ok_or_else(unknown)
     }
 
     async fn get_role(&self) -> Result<u32, Failure> {
@@ -351,12 +385,15 @@ impl Text {
 
     /// Asked for the character at an offset within its text, or for the first line. The end of a
     /// paragraph displays nothing, as in GTK's text view.
-    fn get_string_at_offset(
+    async fn get_string_at_offset(
         &self,
         offset: i32,
         granularity: u32,
     ) -> Result<(String, i32, i32), Failure> {
         let text = self.text();
+        if self.0.silent_string {
+            std::future::pending::<()>().await;
+        }
         let shown = self.0.shown.as_deref().unwrap_or(text);
         if let Some(name) = self.0.string_error {
             return Err(Failure(name));
@@ -374,6 +411,33 @@ impl Text {
         };
         let end = i32::try_from(found.chars().count()).unwrap();
         Ok((found, offset, offset + end))
+    }
+
+    fn get_n_selections(&self) -> i32 {
+        self.0.calls.text_uses.fetch_add(1, Ordering::SeqCst);
+        i32::try_from(self.0.selections.len()).unwrap()
+    }
+
+    fn get_selection(&self, selection_num: i32) -> Result<(i32, i32), Failure> {
+        self.0.calls.text_uses.fetch_add(1, Ordering::SeqCst);
+        let range = usize::try_from(selection_num).ok().and_then(|n| self.0.selections.get(n));
+        range.copied().ok_or(Failure(INVALID_ARGS))
+    }
+}
+
+/// A fake object's `org.a11y.atspi.Component`, which gives its box in window coordinates alone,
+/// as an app on Wayland gives the only box that means anything there. The box is one `(iiii)`
+/// argument, as at-spi2-core's `GetExtents` answers it.
+struct Component {
+    extents: (i32, i32, i32, i32),
+    calls: Calls,
+}
+
+#[zbus::interface(name = "org.a11y.atspi.Component")]
+impl Component {
+    fn get_extents(&self, coord_type: u32) -> Result<((i32, i32, i32, i32),), Failure> {
+        self.calls.text_uses_by_box.store(count(&self.calls.text_uses), Ordering::SeqCst);
+        if coord_type == WINDOW_COORDS { Ok((self.extents,)) } else { Err(Failure(INVALID_ARGS)) }
     }
 }
 
@@ -394,7 +458,14 @@ pub(crate) struct App {
 impl App {
     /// An app with no objects yet.
     pub(crate) async fn start(bus: &PrivateBus) -> Self {
-        let builder = zbus::connection::Builder::address(bus.address());
+        Self::at(bus.address()).await
+    }
+
+    /// An app with no objects yet on the bus at `address`, as a child process reaches the
+    /// test's bus.
+    pub(crate) async fn at(address: &str) -> Self {
+        // zbus 6's builder reports an address it cannot use from `build`.
+        let builder = zbus::connection::Builder::address(address);
         Self { conn: builder.serve_at("/started", Started).build().await.unwrap() }
     }
 
@@ -429,13 +500,20 @@ impl App {
         ObjectRef { bus, path: OwnedObjectPath::try_from(path).unwrap() }
     }
 
-    /// Serves `node` at `path`, and its `Text` when it has text; the calls it will receive.
-    pub(crate) async fn add(&self, path: &str, node: Node) -> Calls {
+    /// Serves `node` at `path`, with its `Text` when it has text and its `Component` when it has
+    /// a box, each then named among its interfaces; the calls it will receive.
+    pub(crate) async fn add(&self, path: &str, mut node: Node) -> Calls {
         let calls = node.calls.clone();
         let server = self.conn.object_server();
         if node.text.is_some() {
             let text = Text(node.clone());
             assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");
+            node.interfaces.push("org.a11y.atspi.Text".to_owned());
+        }
+        if let Some(extents) = node.extents {
+            let component = Component { extents, calls: calls.clone() };
+            assert!(server.at(path, component).await.unwrap().is_none(), "Component at {path}");
+            node.interfaces.push("org.a11y.atspi.Component".to_owned());
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
         calls

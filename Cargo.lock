@@ -1021,6 +1021,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-dbus-linux",
  "eileen-platform",
+ "eileen-supervisor",
  "tokio",
  "zbus",
 ]

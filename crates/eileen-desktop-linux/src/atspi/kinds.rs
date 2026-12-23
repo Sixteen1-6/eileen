@@ -16,12 +16,17 @@ impl Role {
     pub const DIALOG: Self = Self(16);
     /// A top-level window with a frame, as most apps' main windows are.
     pub const FRAME: Self = Self(23);
-    /// A text field that hides its text: a password field, whose text is never read.
+    /// A text field that hides its text: a password field, whose text is never read. Not every
+    /// one has this role: GTK 4 gives [`Self::TEXT`] to a libadwaita password row.
     pub const PASSWORD_TEXT: Self = Self(40);
+    /// A text field: GTK's entries and text views, and Qt's fields.
+    pub const TEXT: Self = Self(61);
     /// A top-level window without a frame.
     pub const WINDOW: Self = Self(69);
     /// An app's root object, whose children are its windows.
     pub const APPLICATION: Self = Self(75);
+    /// A text field too: Chromium's and Firefox's of one line, and GTK 4's search entry.
+    pub const ENTRY: Self = Self(79);
 }
 
 /// One state an object can be in: its number in `AtspiStateType`.
@@ -119,6 +124,15 @@ impl Interfaces {
     #[must_use]
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// Each interface of the set by its short name, such as `Action` for
+    /// `org.a11y.atspi.Action`, in the table's order.
+    pub fn short_names(self) -> impl Iterator<Item = &'static str> {
+        NAMES
+            .iter()
+            .filter(move |(_, interface)| self.contains(*interface))
+            .filter_map(|(name, _)| name.strip_prefix("org.a11y.atspi."))
     }
 }
 

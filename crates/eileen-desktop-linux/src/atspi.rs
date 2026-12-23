@@ -8,7 +8,10 @@
 //!   `/org/a11y/atspi/accessible/root`, each an app's root object ([`Atspi::applications`]).
 //! - Each object, reached at its app's unique name and its path ([`ObjectRef`]): its name, role,
 //!   states and interfaces ([`Atspi::accessible`]), its children ([`Atspi::children`]), its text
-//!   ([`Atspi::text`]) and a bounded walk of its tree ([`Atspi::walk`]).
+//!   and selected text ([`Atspi::text`], [`Atspi::selection`]), its box in its window
+//!   ([`Atspi::extents`]), its automation id ([`Atspi::accessible_id`]) and a bounded walk of its
+//!   tree ([`Atspi::walk`]).
+//! - Each app's process, as the bus's daemon knows it ([`Atspi::pid`]).
 //!
 //! An app's text is untrusted: it is sanitized and bounded before it leaves this module, and
 //! errors never carry it, not even an error name the app chose ([`DbusError::from_app`], which
@@ -23,18 +26,19 @@ mod walk;
 
 use std::time::Duration;
 
-use eileen_contracts::desktop::sanitize;
+use eileen_contracts::desktop::{Rect, sanitize};
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::DbusError;
 use tokio::time::Instant;
 use zbus::Connection;
+use zbus::fdo::DBusProxy;
 use zbus::names::OwnedUniqueName;
 use zbus::proxy::CacheProperties;
 use zbus::{ObjectPath, OwnedObjectPath};
 
 pub use self::bus::{accessibility_bus, toolkit_accessibility};
 pub use self::kinds::{Interfaces, Role, State, StateSet};
-use self::proxies::{AccessibleProxy, Reference, TextProxy};
+use self::proxies::{AccessibleProxy, ComponentProxy, Reference, TextProxy};
 pub use self::walk::{Walk, WalkNode};
 
 /// The call timeout of the accessibility bus's connection: 800 ms, libatspi 2.52's
@@ -53,8 +57,11 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// The null reference's path, which names no object.
 const NULL: &str = "/org/a11y/atspi/null";
-/// The most characters of a name kept.
+/// The most characters of a name or an automation id kept.
 const NAME_CHARS: usize = 1_000;
+/// `ATSPI_COORD_TYPE_WINDOW`: coordinates from the top left of the object's window, the one
+/// kind Wayland gives a meaning to.
+const WINDOW_COORDS: u32 = 1;
 
 /// The characters GTK 4 displays for each one a hidden field holds: the first of the first four
 /// that its font has, else `*`.
@@ -72,6 +79,10 @@ const REGISTRY_CALL: &str = "accessibility registry";
 const OBJECT: &str = "accessible object";
 /// What errors of a text read name.
 const TEXT: &str = "accessible text";
+/// What errors of a box's read name.
+const EXTENTS: &str = "accessible extents";
+/// What errors of a process id's read name.
+const PROCESS: &str = "app process";
 
 /// An accessible object: the unique name of its app's connection on the accessibility bus and
 /// its path there.
@@ -209,24 +220,14 @@ impl Atspi {
         max_chars: usize,
     ) -> Result<Untrusted<String>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
-        let refused = DbusError::Refused { what: TEXT, reason: "a password field" };
-        let accessible: AccessibleProxy<'_> =
-            proxies::of(&self.conn, object).await.map_err(failed)?;
-        if Role(accessible.get_role().await.map_err(failed)?) == Role::PASSWORD_TEXT {
-            return Err(refused);
-        }
-        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let text = self.text_of(object).await?;
         let mut read = String::new();
         // A text that shrinks after its count is read can answer with nothing: it is read once
         // more, count and check included, as what it displays may have changed too.
         for _ in 0..2 {
-            let count = text.character_count().await.ok();
-            let count = count.and_then(|count| usize::try_from(count).ok());
+            let count = self.displayed_count(object, &text).await?;
             if count == Some(0) {
                 break;
-            }
-            if self.hides_text(object, count).await? {
-                return Err(refused);
             }
             let end = count.map_or(max_chars, |count| count.min(max_chars));
             let end = i32::try_from(end).unwrap_or(i32::MAX);
@@ -236,6 +237,107 @@ impl Atspi {
             }
         }
         Ok(sanitize(&read, max_chars))
+    }
+
+    /// The selected text of `object`: its first selected range (`GetNSelections`,
+    /// `GetSelection(0)`), at most `max_chars` characters of it from its start, sanitized.
+    /// `None` when nothing is selected. A password field is refused as [`Self::text`] refuses it,
+    /// by its role before any `Text` call, and by what it displays before the selection is asked
+    /// for.
+    pub async fn selection(
+        &self,
+        object: &ObjectRef,
+        max_chars: usize,
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text = self.text_of(object).await?;
+        if self.displayed_count(object, &text).await? == Some(0) {
+            return Ok(None);
+        }
+        if text.get_n_selections().await.map_err(failed)? < 1 {
+            return Ok(None);
+        }
+        let (start, end) = text.get_selection(0).await.map_err(failed)?;
+        if start < 0 || end <= start {
+            return Ok(None);
+        }
+        let end = end.min(start.saturating_add(i32::try_from(max_chars).unwrap_or(i32::MAX)));
+        Ok(Some(sanitize(&text.get_text(start, end).await.map_err(failed)?, max_chars)))
+    }
+
+    /// Where `object` is in its window: `Component.GetExtents` in window coordinates, a negative
+    /// width or height read as 0. An object without `Component`, or whose app has gone, is
+    /// [`DbusError::NotFound`].
+    pub async fn extents(&self, object: &ObjectRef) -> Result<Rect, DbusError> {
+        let failed = |error: zbus::Error| object_failure(EXTENTS, &error);
+        let component: ComponentProxy<'_> =
+            proxies::of(&self.conn, object).await.map_err(failed)?;
+        let (x, y, w, h) = component.get_extents(WINDOW_COORDS).await.map_err(failed)?;
+        let size = |length: i32| u32::try_from(length).unwrap_or(0);
+        Ok(Rect { x, y, w: size(w), h: size(h) })
+    }
+
+    /// The id `object`'s app gives it for automation (`AccessibleId`), sanitized and kept to
+    /// 1,000 characters; `None` when it is empty. In a browser it is the page's own `id`, as
+    /// UI Automation's automation id is, so it stays untrusted.
+    pub async fn accessible_id(
+        &self,
+        object: &ObjectRef,
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
+        let failed = |error: zbus::Error| object_failure(OBJECT, &error);
+        let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let id = sanitize(&proxy.accessible_id().await.map_err(failed)?, NAME_CHARS);
+        Ok((!id.get().is_empty()).then_some(id))
+    }
+
+    /// The process of the app at `bus`: `GetConnectionUnixProcessID` of the accessibility bus's
+    /// daemon, which reads it from the connection's socket, never what the app says of itself.
+    /// An app whose connection has gone is [`DbusError::NotFound`].
+    pub async fn pid(&self, bus: &OwnedUniqueName) -> Result<u32, DbusError> {
+        let failed = |error: zbus::Error| object_failure(PROCESS, &error);
+        let daemon = DBusProxy::builder(&self.conn)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .map_err(failed)?;
+        let pid = daemon.get_connection_unix_process_id(bus.as_ref().into()).await;
+        pid.map_err(|error| failed(error.into()))
+    }
+
+    /// `object`'s `Text`, once its role has shown it is no password field.
+    async fn text_of<'a>(&self, object: &'a ObjectRef) -> Result<TextProxy<'a>, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let accessible: AccessibleProxy<'_> =
+            proxies::of(&self.conn, object).await.map_err(failed)?;
+        if Role(accessible.get_role().await.map_err(failed)?) == Role::PASSWORD_TEXT {
+            return Err(refused());
+        }
+        proxies::of(&self.conn, object).await.map_err(failed)
+    }
+
+    /// How many characters `text`, which is `object`'s, holds, `None` when its app does not say,
+    /// once it is no hidden text: one that [`Self::hides_text`] finds is refused.
+    async fn displayed_count(
+        &self,
+        object: &ObjectRef,
+        text: &TextProxy<'_>,
+    ) -> Result<Option<usize>, DbusError> {
+        let count = text.character_count().await.ok();
+        let count = count.and_then(|count| usize::try_from(count).ok());
+        if count != Some(0) && self.hides_text(object, count).await? {
+            return Err(refused());
+        }
+        Ok(count)
+    }
+
+    /// Whether `object`, which serves `Text`, hides what it holds, as [`Self::hides_text`] finds
+    /// it: what [`Self::text`] refuses beside the role. An empty text hides nothing. Any failure is
+    /// the answer's, that of `CharacterCount` too, without which a read of the text goes on.
+    pub(crate) async fn hides_its_text(&self, object: &ObjectRef) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let count = text.character_count().await.map_err(failed)?;
+        Ok(count != 0 && self.hides_text(object, usize::try_from(count).ok()).await?)
     }
 
     /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
@@ -354,6 +456,11 @@ impl Atspi {
         }
         Ok(Listing { refs, cut: parent.child_count > at_most })
     }
+}
+
+/// A read of a password field's text.
+const fn refused() -> DbusError {
+    DbusError::Refused { what: TEXT, reason: "a password field" }
 }
 
 /// The references in `children` that name an object.
