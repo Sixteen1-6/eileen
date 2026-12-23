@@ -16,7 +16,7 @@ disagree, BUILD.md wins.
 | A C compiler (`build-essential`) | distribution's | Linux: the same vendored C |
 | cargo-binstall | 1.26.0, prebuilt | Installing the other tools prebuilt. GPL-3.0-only, a tool we run and never link |
 | sccache | 0.18.0, prebuilt | Optional local compile cache |
-| curl and tar | ship with Windows 11 | `cargo xtask fetch-native` |
+| curl and tar | ship with Windows 11; on Ubuntu, tar does and curl comes from `apt` | `cargo xtask fetch-native` |
 
 Install cargo-binstall and sccache from their release pages as prebuilt binaries. Never `cargo
 install` a tool from source: four tools built that way took 59 minutes on the owner's PC
@@ -80,7 +80,13 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 
 ## Linux notes
 
-- Linux never builds the Windows native libraries: they sit under Windows target tables.
+- Linux never builds the Windows native libraries: they sit under Windows target tables. `ort` is
+  built on Linux x64 too, and needs no library to build or to pass CI's tests.
+- Only a test that loads a speech model needs ONNX Runtime. `cargo xtask fetch-native` downloads
+  Microsoft's pinned archive into the machine folder (`~/.local/state/eileen/native`), checks its
+  size and SHA256, and keeps the one library of it. Every cargo run through `cargo xtask` then
+  gets its full path in `ORT_DYLIB_PATH`. Such a test reads its model from the `models` folder of
+  the folder `EILEEN_DATA_DIR` names, so set that variable first.
 - Fuzzing runs here, with the nightly pinned in `fuzz/rust-toolchain.toml` and cargo-fuzz 0.13.2
   (see `fuzz/README.md`).
 - What the `-linux` crates' tests need (a D-Bus session, the desktop's services) is in

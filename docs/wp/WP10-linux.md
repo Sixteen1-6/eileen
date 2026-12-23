@@ -2055,6 +2055,23 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   sentences of AGENTS.md and MACOS.md changed here. Merged under the owner's word of 2026-12-20
   that an amendment may merge once its checks pass; not an owner decision, and open to the owner's
   word.
+- `wp10/speech-engines-linux`, #820 (amendment, after #771): the speech engines `main` has, Silero's
+  voice activity and Smart Turn's end of turn, load on Linux x64 through ONNX Runtime, as D100
+  plans. `eileen-speech` takes `ort` there in a target table of its own with `load-dynamic`, so no
+  Linux job links or downloads a library, and Windows' features of `ort` do not change. `cargo xtask
+  fetch-native` gains its Linux arm: it checks the pinned archive's size and hash before it unpacks,
+  reads the one library out of it through tar's standard output, so no name or link in an archive
+  decides where a file goes, and names it in `ORT_DYLIB_PATH`, which every cargo run through `cargo
+  xtask` then gets. `onnx::library` opens it by a full path alone, once in a process, and refuses a
+  path that is not full, a missing file, a file that is no ONNX Runtime and another build, each with
+  an error that says so. Fifteen new tests need no model and no library and run in `logic-linux`,
+  eight of the fetch and seven of the load. Point 28 is settled for these two engines, point 50 is
+  new, and Measured holds what was read once on this machine with the real library and models, which
+  is no acceptance result. It advances BUILD.md 6.12 acceptance 3 by two of the engines its speech
+  process needs; the process loads neither on any OS yet. It changes WP4's `eileen-speech` and WP0's
+  `xtask`, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
+  pass. The choice of runtime is D100's: WP10's, not an owner decision, and open to the owner's
+  word.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2328,8 +2345,9 @@ WP10's work; each item says what it changes for Linux:
   (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`,
   `eileen-runtime::speech::tests::os::a_real_speech_process_connects_and_is_followed_to_its_end`,
   and `eileen-supervisor::tests::ipc::linux::a_client_is_told_who_serves_it`, which #600 added to
-  WP10's Linux tests). `ort` and `sherpa-onnx` stay under the crate's Windows target table,
-  unused, and on every OS the process runs only with `--stub` so far (`cli.rs`), so the first
+  WP10's Linux tests). `ort` and `sherpa-onnx` stood under the crate's Windows target table alone,
+  unused, until #705's engines there and `wp10/speech-engines-linux` (above), which gives Linux
+  x64 `ort`; on every OS the process runs only with `--stub` so far (`cli.rs`), so the first
   live run uses the stand-in on both OSes. Point 28 (Findings for other packages) now concerns
   real recognition and Kokoro's voice, which S1-L's acceptance needs.
 - #605, #606, #607 and #609 (as c42d20a, 2820f45, 5a1a72e and cae90cb): the small resolver the
@@ -2546,10 +2564,11 @@ component's playback, neutral code whose tests run on both, and since #634, #641
 `eileen run` itself, which starts the core, makes the hooks endpoint and the dispatcher on each
 OS's pipes and starts the harness over their registry (its tests run in `logic-linux`, the list
 above), and since the owner's #701 the speech process; device audio, which neither OS's run has
-(`cpal`, `ort` and `sherpa-onnx` are declared under Windows target tables alone; since the
+(`cpal` and `sherpa-onnx` are declared under Windows target tables alone; since the
 owner's #724 Windows' microphone, speakers and loopback are built on `cpal`, and since
 `wp10/audio-linux-host` Linux's are on Eileen's own client of the audio server, and no run is given
-either yet, and since #705 `ort` runs speech engines on Windows); and the eight traits neither
+either yet; `ort` runs speech engines on Windows since #705, and on Linux x64 since
+`wp10/speech-engines-linux`); and the eight traits neither
 serves, in the table's last row. The shell in the run is no longer level: `eileen-cli` gives
 Windows the shell crate's idle component, which drops toasts, and Linux `eileen-shell-linux`'s
 component (#457), whose mutes #629 added, so only Linux's run has a live tray and hotkey.
@@ -3428,10 +3447,10 @@ below).
     `eileen-audio-linux`'s streams (`wp10/audio-linux-streams`), on the client's record stream
     (`wp10/audioserver-record`) and its playback stream (`wp10/audioserver-playback`), and none of
     it has opened a real microphone yet,
-    and the speech process's model runtime there, whose archive section 4.1 pins for Linux x64
-    since D100 and which S1-L's real recognition and voice need and the first live run's
-    stand-in does not (point 28, both in Findings for other
-    packages), wiring the `-linux` crates into their processes (the shell's and the zone
+    and the speech process's recognizer, voice and engines at work, which S1-L's real recognition
+    and voice need and the first live run's stand-in does not; Silero and Smart Turn load on Linux
+    x64 since `wp10/speech-engines-linux` (point 28, both in Findings for other packages),
+    wiring the `-linux` crates into their processes (the shell's and the zone
     reader's are `wp10/cli-wire-shell-linux`'s, in the `eileen run` that #634 built, which runs
     its servers and the harness since #641 and #657, on Linux with the platform's path probe and
     no run-wide lists, Still open, and `wp10/session-run-start-stop` starts and stops the Linux
@@ -4262,31 +4281,20 @@ Windows target tables only, or else a stream path through the audio-server clien
 (`wp10/audio-linux-host`, merged) took the second, a choice of WP10's that is open to the owner's
 word (Progress), and brought that crate doc and `Cargo.toml` in line.
 
-28. **The speech process's model runtime on Linux** (WP4, WP0). Since `wp10/onnxruntime-linux-row`
-    (decision D100, proposed), section 4.1 pins Linux x64's ONNX Runtime: Microsoft's
-    `onnxruntime-linux-x64-1.28.2.tgz` from the v1.28.2 release, whose macOS archive it pins too
-    (9,128,991 bytes, SHA256 `d7209b8751b27b862b0c76332c2e20e203396edb5dab700ecf4bb485cf147415`),
-    of which only `libonnxruntime.so.1.28.2` ships, opened by its full path and checked by commit
-    `33ca962` as on Windows and macOS; and `ort` stands under
-    `cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))`. No
-    sherpa-onnx is built for Linux and no `native.yml` is written (D98). Measured from one download
-    on 2026-12-22, deleted after: the size and hash match the release API's digest; the library is
-    24,277,040 bytes, its soname `libonnxruntime.so.1`, and its highest symbol versions
-    `GLIBC_2.27`, `GLIBCXX_3.4.21` and `CXXABI_1.3.11`, which Ubuntu 24.04 (glibc 2.39) and 26.04
-    (2.43) meet; and `strings` finds `git-commit-id=33ca962823` in its build text. What is left is
-    no amendment. For WP4, `eileen-speech` takes `ort` under that table, where its
-    `Cargo.toml:48-50` has it under `cfg(windows)` with `sherpa-onnx`, and its engine gates widen
-    with it (`src/lib.rs:99`, `src/silero.rs:24-25`, `src/smart_turn.rs:39-40`), in
-    `wp4/s1-speech-native` once it makes `ort` `load-dynamic`, since `main`'s `ort` still takes
-    `copy-dylibs` (the root `Cargo.toml:193`). For WP0, `cargo xtask fetch-native` gains its Linux
-    arm, where off Windows it says there is nothing to fetch (`xtask/src/machine.rs:487-495`), and
-    check 15 reads the new table once it is built. Until then the speech process has no models on
-    Linux, only #603's stand-in, and S1-L's acceptance (acceptance 3) waits for real recognition
-    and Kokoro's voice: section 6.4's S1 live answers the fast path through `SpeechCmd::Speak`, its
-    latency including Kokoro's first clause (BUILD.md:4526), on the real microphone and speakers.
-    Then WP10 measures on Ubuntu that `ort::init_from` opens the file, that `ort::info()` gives
-    that build text, and the engines' bars. Linux aarch64 is not pinned: the same release's
-    `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
+28. **The speech process's engines on Linux** (WP4). Settled for the two engines built so far:
+    since `wp10/speech-engines-linux` Silero and Smart Turn load on Linux x64, through `ort` with
+    `load-dynamic` on the ONNX Runtime section 4.1 pins there (decision D100, #771), which
+    `cargo xtask fetch-native` fetches and `eileen-speech`'s `onnx::library` opens by its full
+    path and checks by its commit. What was measured on this machine is under Measured, and not
+    yet verified. No sherpa-onnx is built for Linux and no `native.yml` is written (D98). What is
+    left is WP4's, on every OS: `wp4/s1-speech-native` gives Windows and macOS `load-dynamic` and
+    makes the two target tables of `eileen-speech` one; the recognizer's model, Kokoro's voice and
+    the speech process that loads the engines, without which it runs #603's stand-in alone. So
+    S1-L's acceptance (acceptance 3) still waits for real recognition and Kokoro's voice: section
+    6.4's S1 live answers the fast path through `SpeechCmd::Speak`, its latency including
+    Kokoro's first clause, on the real microphone and speakers. Then WP10 measures the engines'
+    bars on Ubuntu 26.04. Check 15 reads the new table once WP0 builds it. Linux aarch64 is not
+    pinned: the same release's `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
     `f020b3d31106cc7db03889b4a5c21e7c38ce4a09ad26119c11d1ad6d3fa0ec04` by the release API, not
     downloaded) is a later row.
 
@@ -4769,6 +4777,19 @@ For WP3, from the brain's process in slice S1's stub conversation (`wp10/s1-brai
     (`crates/eileen-runtime/src/speech/process.rs`, `own`). Then `tests/common/conversation.rs`
     can hold the brain to the speech process's check, gone and reaped, where its `FIXME` names this
     point.
+
+For WP4, from opening ONNX Runtime on Linux (`wp10/speech-engines-linux`):
+
+50. **`ort` cannot try a library twice** (WP4; every OS). In `ort` 2.0.0-rc.13 a load that failed
+    marks the lock that holds the library as done
+    ([`once_lock_std.rs`](https://github.com/pykeio/ort/blob/002f41a8e175eac7f6695ff361d2e51a50874c48/src/util/once_lock_std.rs#L46-L58)),
+    so the next `ort::init_from` answers `Ok` and every call after it reads a library handle that
+    nobody wrote. Making an `ort::Error` is such a call too, and panics when no library is open.
+    On Linux `onnx::library` opens the library once in the life of the process, keeps the answer
+    and has errors of its own
+    (`eileen-speech::onnx::library::tests::a_library_that_did_not_open_is_never_tried_again`).
+    Windows links its library today and cannot meet this. Asked of WP4: that
+    `wp4/s1-speech-native` opens it through the same module on Windows and macOS.
 
 ## Surprises
 
@@ -7336,6 +7357,33 @@ Not yet verified:
   Not yet verified: any of it in CI, where no workflow builds a fuzz target and `long.yml`,
   which acceptance 4 names, does not exist; on Ubuntu 26.04; and the figures in a second run,
   since a target's executions a second depend on what else the shared cores ran.
+- The speech engines on ONNX Runtime 1.28.2 on Linux x64 (`wp10/speech-engines-linux`), once, by an
+  agent, on 2026-12-22 from 20:41Z to 21:17Z: WSL2, Ubuntu 24.04.4 with glibc 2.39, kernel
+  6.18.33, an AMD Ryzen 5 5600X (12 logical cores) and 15 GiB. No figure here is an acceptance
+  result: the machine is no Ubuntu 26.04 and not the owner's PC, and the tests are debug builds,
+  though ONNX Runtime itself is Microsoft's release build.
+  - The fetch: `cargo xtask fetch-native` took 3.1 s and left `libonnxruntime.so.1.28.2`,
+    24,277,040 bytes, SHA256 `088f24b1fc56714d3efaaeb3ac2ee486a5d7b50ccfbb3dd26fd1a612534a05fb`. A
+    second run downloaded nothing and took 0.5 s.
+  - The load: `ort::init_from` opened it by its full path in 18 ms, and `ort::info()` gave
+    `ORT Build Info: git-branch=HEAD, git-commit-id=33ca962823, fp8-kv-cache=1, build
+    type=Release`. The process had that one ONNX Runtime file mapped. A copy with another commit
+    in its build text was refused, on the second try too.
+  - Silero, on the model of `models.toml` (2,327,524 bytes, its hash checked):
+    `eileen-speech::silero::tests::owner_pc::the_real_model_scores_the_clip_as_silero_does` passed,
+    its largest difference from the reference 7.7e-7 against a tolerance of 2e-3. Over 2,600
+    windows of 32 ms, in two runs, a window took 95 and 140 us at the median and 350 and 542 us
+    at the slowest. The model loaded in 61 and 44 ms, and the process peaked at 53 MiB.
+  - Smart Turn, on its model (8,679,182 bytes, its hash checked): it loaded in 40 ms, and a vote
+    took 82 to 84 ms at the median and 121 ms at the slowest over eight made-up clips, twenty
+    votes each, in two runs, the process peaking at 126 MiB. Its scores are not checked:
+    `eileen-speech::smart_turn::tests::owner_pc::the_real_model_scores_the_clips_as_smart_turn_does`
+    stops at "no reference yet", since `tests/fixtures/smart-turn.txt`, which WP4's
+    `tools/smart_turn_reference.py` writes, is not in the repository.
+
+  Not yet verified: any of it on Ubuntu 26.04 or in CI, where no job fetches the library or a
+  model; Smart Turn's scores; and the speech process itself, which loads neither engine yet. The
+  library, the archive and both models were deleted after.
 
 ## Outcome
 
