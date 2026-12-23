@@ -166,6 +166,31 @@ fn this_system_s_devices_are_made_and_none_opened() {
     assert!(!made.0 || !privacy.is_empty(), "a microphone comes with where to allow it");
 }
 
+/// Eileen asks the audio server itself, so no portal or privacy switch is known to refuse her, and
+/// a person is not sent to look for one. The words are this system's; the microphone is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_person_on_linux_is_sent_to_the_sound_settings_and_to_no_privacy_switch() {
+    let (microphone, _, mut machine) = machine();
+    machine.privacy = devices().privacy;
+    let at = clock();
+    let sound = of_at(&at, &RunArgs::default(), Sound::default(), true, || machine);
+    let mut hears = listen(&sound.capture.expect("a microphone"));
+    let ((), log) = capture(|| {
+        at.advance(FIRST_BUFFER);
+        for (stalled, count) in [(true, 0), (true, 1)] {
+            microphone.does(stalled, count);
+            hears.health();
+        }
+    });
+    let said = log.events_named(names::SOUND_DEVICE);
+    let words: Vec<_> = said.iter().map(|event| event.fields["message"].to_string()).collect();
+    assert_eq!(words.len(), 2, "missing, then lost: {words:?}");
+    assert!(words[0].contains("or allow it in the desktop's sound settings."), "{words:?}");
+    assert!(words[1].contains("look in the desktop's sound settings."), "{words:?}");
+    assert!(words.iter().all(|said| !said.contains("privacy")), "{words:?}");
+}
+
 #[test]
 fn any_flag_for_tests_keeps_the_real_microphone_closed() {
     for (flag, args) in tests() {

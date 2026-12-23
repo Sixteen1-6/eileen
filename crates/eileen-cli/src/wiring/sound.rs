@@ -3,8 +3,8 @@
 //! test's.
 //!
 //! - **A normal run** gets both default devices from [`devices`], one small function for each
-//!   operating system: both on Windows, the speakers alone on Linux (WP10 left its microphone out
-//!   until the speech process runs its models), none yet on macOS, where the default devices of
+//!   operating system: both on Windows and on Linux, though nothing listens to the microphone
+//!   until the speech process runs its models; none yet on macOS, where the default devices of
 //!   `eileen_audio` join in that OS's own function and the test's expectation beside it, once
 //!   that crate exports them on macOS too. Making them opens nothing: the audio component does,
 //!   when it starts. Where an end is missing the run says once, in plain words, what it cannot do.
@@ -90,7 +90,8 @@ impl fmt::Debug for Sound {
 pub struct Devices {
     /// The default microphone and speakers, each missing where Eileen has none here yet.
     pub sound: Sound,
-    /// Where a person lets programs use the microphone, as this system's settings name it.
+    /// Where a person sees to a microphone that does not work: where this system's settings let
+    /// programs use it, by their own name, or its sound settings where no such switch is known.
     pub privacy: &'static str,
 }
 
@@ -110,16 +111,18 @@ pub fn devices() -> Devices {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-const MADE: (bool, bool) = (false, true);
+const MADE: (bool, bool) = (true, true);
 
-/// Linux's default speakers. Its microphone is `Some(eileen_audio::microphone())` in place of
-/// `None`, and `true` first in its `MADE`, once WP10 wants it opened.
+/// Linux's default microphone and speakers. Eileen reaches both at the audio server's own socket,
+/// so no portal or privacy switch is known to refuse her, and a person is sent to the sound
+/// settings. Whether GNOME's microphone switch governs a program outside a sandbox is not checked.
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn devices() -> Devices {
+    let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     Devices {
-        sound: Sound { capture: None, playback: Some(eileen_audio::speakers()) },
-        privacy: "the desktop's privacy settings",
+        sound: Sound { capture: Some(capture), playback: Some(playback) },
+        privacy: "the desktop's sound settings",
     }
 }
 
