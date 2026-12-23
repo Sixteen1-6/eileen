@@ -4,7 +4,8 @@
 //! the components `eileen-cli` wires, until a stop signal or a component's failure ends it.
 //!
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
-//!   runtime, the OS's random generator, the wiring with its servers' port and pipes) is
+//!   runtime, the OS's random generator, on Linux adopting what the run's jobs orphan, the
+//!   wiring with its servers' port and pipes) is
 //!   checked first and reported as a [`CliError`], so a run that cannot start says why and
 //!   starts no component. A run with a stub is refused in a folder a run without `--data-dir`
 //!   would use before anything is written there.
@@ -59,7 +60,7 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
-use eileen_supervisor::ipc::Jobs;
+use eileen_supervisor::ipc::{Jobs, adopt_orphans};
 
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
@@ -142,6 +143,11 @@ pub fn run(
     // The high half of 128 bits always fits.
     let rng = CoreRng::from_seed(u64::try_from(random_bits()? >> 64).unwrap_or_default());
     let jobs = Jobs::new();
+    // Before the wiring, which can start the first child, and inside the runtime, whose task then
+    // reaps the orphans. On Linux no caller from outside the run's jobs is let in without it.
+    runtime
+        .block_on(async { adopt_orphans() })
+        .map_err(|error| CliError::Wiring(format!("adopting orphans: {error}")))?;
     let root = Root {
         data_dir: &data_dir,
         session,

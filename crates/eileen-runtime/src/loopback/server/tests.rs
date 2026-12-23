@@ -39,7 +39,7 @@ use crate::sessions::{RandomFailed, Sessions, TOKEN_BYTES, TokenSource};
 fn grounds() -> Grounds {
     let scope = PathScope {
         job_folders: vec![r"C:\job".to_owned()],
-        data_dir: r"C:\data".to_owned(),
+        data_dirs: vec![r"C:\data".to_owned()],
         ..PathScope::default()
     };
     Grounds { cwd: r"C:\job".to_owned(), env: BTreeMap::new(), scope }
