@@ -4,10 +4,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
+use eileen_platform::shell_component::GONE;
 use eileen_platform::{PlatformError, ShellHost, TrayItem, TrayState};
 
 use super::{ICON_EDGE, icon_pixels, same_shape};
-use crate::ffi::window::outsider;
+use crate::ffi::window::{self, Note, outsider};
 use crate::{MUTE_HOTKEY, MUTE_ITEM, WinShell, hotkey};
 
 /// Longer than any message takes to arrive, so a test that waits this long has failed.
@@ -125,6 +126,21 @@ fn a_sent_hotkey_message_only_mutes_while_the_modifiers_are_held() {
     let sent = heard.recv_timeout(SOON);
     assert!(outsider::send(up), "Windows took the keys");
     assert_eq!(sent, Ok(UserInput::SetMute(true)), "a sent message has no source");
+}
+
+/// Any program of the same user can post the note that ends the shell's loop.
+#[test]
+fn a_shell_whose_thread_ended_says_so_and_another_can_start() {
+    let (ended, _heard) = shell();
+    let window = ended.thread.as_ref().expect("a started shell").window;
+    window::post(window, Note::Stop).expect("the shell's window");
+    // Windows ends the loop only once nothing else is posted, so a call or two may still be served.
+    let says_so = || ended.register_hotkey(CHORD, MUTE_HOTKEY) == Err(GONE);
+    assert!((0..100).any(|_| says_so()), "its queue went with its thread");
+    assert!(says_so(), "for good");
+    drop(ended);
+    let (another, _heard) = shell();
+    another.register_hotkey(CHORD, MUTE_HOTKEY).expect("the chord went with it too");
 }
 
 #[test]
