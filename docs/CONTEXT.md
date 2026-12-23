@@ -56,6 +56,8 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - **Every speech engine runs through `ort`** (D98, 2026-12-21), on Windows and macOS.
 - **Any AI's name is a valid route, and everything saved says its format** (D102, 2026-12-23), so a
   new agent or a new version never makes old data unreadable.
+- **The notes about you are Eileen's own** (D103, 2026-12-23), and Claude's format is one rendering.
+- **An AI Eileen cannot stop before each action works on a copy** until you accept (D104, 2026-12-23).
 - **Voice engines register by name** (D94), so a new voice model needs no change to the core.
 
 ## Merged lately
