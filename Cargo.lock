@@ -993,6 +993,7 @@ dependencies = [
  "eileen-dbus-linux",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "proptest",
  "rustix",
  "thiserror 2.0.21",

@@ -4,8 +4,9 @@
 //! - [`PrivateBus`] runs a `dbus-daemon` of its own, with a minimal configuration and no service
 //!   activation, so a fake service never meets a real one and the tests need no desktop session.
 //!   One made with [`PrivateBus::start_activating`] starts one program, for the one name the test
-//!   gives. The daemon is killed and its folder removed when the bus drops, a panicking test
-//!   included.
+//!   gives. The daemon is a supervised child (the `daemon` module): it is killed, with the
+//!   programs it started, and its folder removed when the bus drops, a panicking test included,
+//!   and it dies with a test process that is killed.
 //! - [`SilentBus`] listens and never answers, as a bus that has hung: a client's connect
 //!   completes, and its handshake then waits for good. Its folder is removed when it drops.
 //! - [`NoHelloBus`] answers a client's handshake and never its `Hello`, as a bus that has hung
@@ -23,11 +24,10 @@
 #![expect(clippy::expect_used, reason = "test support fails the test with a clear message")]
 
 use std::cell::RefCell;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::process::{Child, Command, Stdio};
 use std::task::{Context, Waker};
 use std::time::Duration;
 
@@ -35,6 +35,10 @@ use zbus::address::transport::{Transport, Unix, UnixSocket};
 
 use crate::METHOD_TIMEOUT;
 use crate::stream::Stream;
+
+mod daemon;
+
+use daemon::Daemon;
 
 /// The configuration: a session-type bus that allows everything between the test's own
 /// connections, listening in a fresh folder of the temporary directory (a Unix socket path must
@@ -66,7 +70,6 @@ const HANDSHAKE_ANSWERS: &[u8] = b"OK 0123456789abcdef0123456789abcdef\r\nAGREE_
 /// A running private bus. Fields drop in order: the daemon is killed before its folder goes.
 #[derive(Debug)]
 pub struct PrivateBus {
-    address: String,
     daemon: Daemon,
     dir: TempDir,
 }
@@ -84,7 +87,8 @@ impl PrivateBus {
     /// `command` is the file's `Exec`, a program's absolute path with its arguments, a quoted one
     /// as a shell takes it. The call waits for `service`'s next owner, whoever that is: the
     /// program, or a fake the test serves once the program has told it of the call. A program
-    /// that exits with an error fails the call at once.
+    /// that exits with an error fails the call at once. One that still runs is killed as
+    /// the bus drops, but not with a test process that is killed, so give one that ends by itself.
     #[must_use]
     pub fn start_activating(service: &str, command: &str) -> Self {
         let dir = TempDir::new();
@@ -102,33 +106,13 @@ impl PrivateBus {
         let socket_dir = dir.path().to_str().expect("the temporary folder's path is UTF-8");
         let text = CONFIG.replace("SOCKET_DIR", socket_dir).replace("SERVICES", services);
         std::fs::write(&config, text).expect("the bus configuration is written");
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a test starts its own bus daemon; the supervisor rule is for product code"
-        )]
-        let spawned = Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .arg("--nofork")
-            .arg("--print-address=1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        // Guarded before anything else can panic, so the daemon never outlives the test.
-        let mut daemon =
-            Daemon(spawned.expect("the D-Bus tests need dbus-daemon, from the dbus package"));
-        let stdout = daemon.0.stdout.take().expect("the daemon's output is piped");
-        let mut address = String::new();
-        BufReader::new(stdout).read_line(&mut address).expect("the daemon printed its address");
-        let address = address.trim().to_owned();
-        assert!(!address.is_empty(), "dbus-daemon printed no address");
-        Self { address, daemon, dir }
+        Self { daemon: Daemon::start(&config), dir }
     }
 
     /// The bus's address, for `zbus::connection::Builder::address`.
     #[must_use]
     pub fn address(&self) -> &str {
-        &self.address
+        &self.daemon.address
     }
 
     /// A new connection to the bus, with no method timeout: tokio's paused time would fire one
@@ -151,13 +135,14 @@ impl PrivateBus {
 
     /// A connection builder for the bus.
     fn builder(&self) -> zbus::connection::Builder<'static> {
-        zbus::connection::Builder::address(self.address.as_str())
+        zbus::connection::Builder::address(self.address())
     }
 
-    /// The daemon's process ID, for tests that look at the daemon or signal it.
+    /// The daemon's process ID, for tests that look at the daemon or signal it. It is no other
+    /// process's while the bus lives, since a daemon that ends meanwhile is not reaped before.
     #[must_use]
-    pub fn daemon_id(&self) -> u32 {
-        self.daemon.0.id()
+    pub const fn daemon_id(&self) -> u32 {
+        self.daemon.id
     }
 
     /// The bus's folder, for a test of the guard.
@@ -301,18 +286,6 @@ fn peer_closed(client: &mut UnixStream) -> bool {
                 return false;
             }
         }
-    }
-}
-
-/// The daemon, killed and reaped when it drops.
-#[derive(Debug)]
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        // Best effort: the daemon may already be gone.
-        let _ignored = self.0.kill();
-        let _ignored = self.0.wait();
     }
 }
 

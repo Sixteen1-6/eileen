@@ -1631,9 +1631,8 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   the private test bus can start `dbus-daemon` through `eileen_supervisor::spawn`. The other way
   was a new entry in check 14's list with a decision record. The choice is WP10's, merged under the
   owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
-  decision, and open to the owner's word. The code follows in a pull request of its own (Planned,
-  below), and until then `lint-repo` still reports the two check 14 problems in
-  `crates/eileen-dbus-linux/src/testing.rs`. It advances none of BUILD.md 6.12's acceptance items.
+  decision, and open to the owner's word. The code is `wp10/private-bus-supervised` (below). It
+  advances none of BUILD.md 6.12's acceptance items.
 - `wp10/zbus-6-pin`, #204 (amendment): BUILD.md section 4.1's `zbus` line and comment say what #203
   put in the root manifest, `=6.5.0`, and the spawn ban names a method that exists again. The entry
   for `zbus::Executor::spawn`, a type zbus 6 no longer has, is `zbus::Connection::spawn` in the
@@ -1852,6 +1851,18 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   workflow builds or fuzzes them. The choice is WP10's (all nine rows and acceptance 4's list,
   with the count dropped), merged under the owner's word of 2026-12-20 that an amendment may merge
   once its checks pass; not an owner decision, and open to the owner's word.
+- `wp10/private-bus-supervised` (fix of the test support, on #113): the private bus starts its
+  `dbus-daemon` through `eileen_supervisor::spawn`, a dependency of `eileen-dbus-linux`'s
+  `private-bus` feature alone, so no crate's product build gains one. A named thread with a tokio
+  runtime of its own holds the child, since a test may have no runtime, block its own or pause its
+  time; no caller changed. `lint-repo` reports 20 problems, not 22: its two of check 14 are gone.
+  The daemon now dies with a test process that is killed, where it ran on before, and it leads a
+  process group of its own: a program the bus started, which outlived the bus, dies with it in any
+  session, by #792's kill, but nextest's kill of a test's group no longer reaches one (in the five
+  tests that had a bus start one, it ends by itself). The five D-Bus crates' 1244 tests before it
+  (`main` at 17307a7c) started 540 daemons, and they take as long as they did; its own seven tests
+  start five more. The tests are `eileen-dbus-linux::testing::daemon::tests`. It closes the check 14
+  bullet under Still open and advances none of BUILD.md 6.12's acceptance items.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2422,9 +2433,9 @@ merged, merged after it in that order (their lines above).
     supervisor's Still open point below.
   - #113 (`wp10/private-bus-spawn-route`, a draft then, merged since, its line above): section
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
-    the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
-    request, not yet opened, then clears the two check 14 problems at
-    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two take the same route.
+    the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`, as it does
+    since `wp10/private-bus-supervised` (above); #94's two check 14 problems are to take the same
+    route.
   - #512 (`wp10/brain-env-unix`, ready then, merged since, its line above): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
@@ -2502,8 +2513,6 @@ Planned, not yet opened:
     Since `wp10/cli-wire-shell-linux` (above) the run's servers have the probe, but the
     runtime's `place` reads Windows' grammar (#443, above), so a path that needs a probe is
     still `Unknown` on Linux (D86).
-- `PrivateBus` starting its `dbus-daemon` through `eileen_supervisor::spawn`, which BUILD.md
-  section 3.1 allows since #113 (above), with tests that the daemon dies on drop and on panic.
 - The rest of PL7, an amendment to WP0's `eileen-stdx`: `spawn_named` states Linux's 15-byte
   limit and checks it, and its test's thread gets a name that fits.
 - The cgroup scope of LINUX.md section 5, which kills what outlives a supervised child in a
@@ -2657,10 +2666,6 @@ the user's later changes, on 2026-12-13. Still open:
   every Linux path, and a Linux folder in a scope makes every path tier 3 (`tier_three`, #443,
   above).
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
-- `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
-  `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) and #94's copy of its
-  test binary are to start through `eileen_supervisor::spawn`. BUILD.md section 3.1 allows the
-  private bus that dependency since #113; the code is not written yet (Planned, above).
 - The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
   fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
   portal backend other than GNOME's or KDE's that serves GlobalShortcuts, such as Hyprland's,
