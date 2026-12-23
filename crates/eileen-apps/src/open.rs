@@ -11,11 +11,13 @@ use eileen_contracts::core_io::{PathClass, PathFact};
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::tools::apps::AppsOpenPath;
 
+mod linux;
+
 /// The argument of `apps_open_path` whose `PathFact` decides the tier.
 const PATH_ARG: &str = "path";
 
 /// Extensions that run code when opened: section 2.7's list, plus the Windows package and
-/// launcher types that install or start an app.
+/// launcher types that install or start an app. Linux's are in [`linux`].
 const RUNS_CODE_EXTENSIONS: &[&str] = &[
     "exe",
     "com",
@@ -47,7 +49,8 @@ const RUNS_CODE_EXTENSIONS: &[&str] = &[
     "appxbundle",
 ];
 
-/// Apps that start a shell or an interpreter (section 2.7), by file stem.
+/// Apps that start a shell or an interpreter (section 2.7), by file stem. Linux's are in
+/// [`linux`].
 const INTERPRETERS: &[&str] = &[
     "powershell",
     "pwsh",
@@ -71,7 +74,7 @@ const INTERPRETERS: &[&str] = &[
 const MAX_URI_LEN: usize = 2048;
 
 /// Schemes no setting can approve: the web and files have their own tools, and the rest run
-/// code, read files or have carried remote-code bugs.
+/// code, read files or have carried remote-code bugs. Linux's are in [`linux`].
 const NEVER_ALLOWED: &[&str] = &[
     "http",
     "https",
@@ -140,22 +143,29 @@ impl OpenPathTier {
 }
 
 /// The tier of opening `args.path`, from the runtime's facts for the call.
+///
+/// The runtime gives one fact for each name the path reaches (a hard link's other names, a
+/// shortcut's target), in no order that says which matters, so the strictest of them decides.
 #[must_use]
 pub fn open_path_tier(args: &AppsOpenPath, facts: &[PathFact]) -> OpenPathTier {
-    let fact = facts.iter().find(|fact| fact.arg == PATH_ARG);
-    let reason = match fact.map(|fact| fact.class) {
-        Some(
-            class @ (PathClass::EileenData | PathClass::Credential | PathClass::BrowserProfile),
-        ) => OpenPathReason::Protected(class),
-        _ if fact.is_some_and(|fact| fact.runs_code)
-            || runs_code_by_name(&args.path)
-            || fact.is_some_and(|fact| runs_code_by_name(fact.canonical.get())) =>
-        {
-            OpenPathReason::RunsCode
-        }
-        _ if args.with_app.as_deref().is_some_and(is_interpreter) => OpenPathReason::Interpreter,
-        None | Some(PathClass::Unknown) => OpenPathReason::Unclassified,
-        Some(_) => OpenPathReason::Document,
+    let facts: Vec<&PathFact> = facts.iter().filter(|fact| fact.arg == PATH_ARG).collect();
+    let protected = facts.iter().map(|fact| fact.class).find(|class| {
+        matches!(class, PathClass::EileenData | PathClass::Credential | PathClass::BrowserProfile)
+    });
+    let runs_code = runs_code_by_name(&args.path)
+        || facts.iter().any(|fact| fact.runs_code || runs_code_by_name(fact.canonical.get()));
+    let unclassified =
+        facts.is_empty() || facts.iter().any(|fact| fact.class == PathClass::Unknown);
+    let reason = if let Some(class) = protected {
+        OpenPathReason::Protected(class)
+    } else if runs_code {
+        OpenPathReason::RunsCode
+    } else if args.with_app.as_deref().is_some_and(is_interpreter) {
+        OpenPathReason::Interpreter
+    } else if unclassified {
+        OpenPathReason::Unclassified
+    } else {
+        OpenPathReason::Document
     };
     OpenPathTier::new(reason)
 }
@@ -163,20 +173,31 @@ pub fn open_path_tier(args: &AppsOpenPath, facts: &[PathFact]) -> OpenPathTier {
 /// Whether a file name's extension runs code. Windows drops trailing dots and spaces, so
 /// `setup.exe. ` opens `setup.exe`.
 fn runs_code_by_name(path: &str) -> bool {
-    extension(path).is_some_and(|ext| RUNS_CODE_EXTENSIONS.contains(&ext.as_str()))
+    extension(path).is_some_and(|ext| runs_code_extension(&ext))
+}
+
+/// Whether a lowercase extension runs code, on whichever OS: one OS's entry can only raise the
+/// tier on another.
+fn runs_code_extension(ext: &str) -> bool {
+    RUNS_CODE_EXTENSIONS.contains(&ext) || linux::RUNS_CODE_EXTENSIONS.contains(&ext)
 }
 
 /// Whether an app name, a bare name or a full path, starts a shell or an interpreter, or is a
 /// script itself.
 fn is_interpreter(app: &str) -> bool {
     let name = file_name(app).to_ascii_lowercase();
+    let name = linux::app_name(&name, app.contains(['/', '\\']));
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) => (stem, Some(ext)),
-        None => (name.as_str(), None),
+        None => (name, None),
     };
-    let script =
-        ext.is_some_and(|ext| !matches!(ext, "exe" | "com") && RUNS_CODE_EXTENSIONS.contains(&ext));
-    script || stem.starts_with("python") || INTERPRETERS.contains(&stem)
+    let script = ext.is_some_and(|ext| !matches!(ext, "exe" | "com") && runs_code_extension(ext));
+    let listed = |name: &str| {
+        name.starts_with("python")
+            || INTERPRETERS.contains(&name)
+            || linux::INTERPRETERS.contains(&name)
+    };
+    script || listed(stem) || linux::listed_names(name).into_iter().any(listed)
 }
 
 /// The last component of a path, with Windows' trailing dots and spaces removed.
@@ -221,7 +242,7 @@ pub enum UriRefusal {
 
 /// Checks a URI against the allowlist: `ms-settings:`, `mailto:` without attachments, and the
 /// schemes in `approved` (`permissions.uri_schemes`, with or without the colon). The web,
-/// files and the schemes in `NEVER_ALLOWED` are refused even when approved.
+/// files and the schemes in the `NEVER_ALLOWED` tables are refused even when approved.
 pub fn check_uri(uri: &str, approved: &[String]) -> Result<UriScheme, UriRefusal> {
     if uri.len() > MAX_URI_LEN || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(UriRefusal::Malformed);
@@ -231,7 +252,7 @@ pub fn check_uri(uri: &str, approved: &[String]) -> Result<UriScheme, UriRefusal
         return Err(UriRefusal::Malformed);
     }
     let scheme = scheme.to_ascii_lowercase();
-    if NEVER_ALLOWED.contains(&scheme.as_str()) {
+    if NEVER_ALLOWED.contains(&scheme.as_str()) || linux::NEVER_ALLOWED.contains(&scheme.as_str()) {
         return Err(UriRefusal::NeverAllowed(scheme));
     }
     match scheme.as_str() {
@@ -411,6 +432,30 @@ mod tests {
             unclassified,
             "another argument's fact"
         );
+    }
+
+    #[test]
+    fn the_strictest_name_a_path_reaches_decides() {
+        let doc = "/home/me/notes.txt";
+        let named =
+            |class, canonical: &str| [fact(PathClass::JobFolder, doc), fact(class, canonical)];
+        let mut marked = named(PathClass::Elsewhere, "/home/me/tool");
+        marked[1].runs_code = true;
+        let rows = [
+            (named(PathClass::Elsewhere, "/home/me/copy.txt"), OpenPathReason::Document),
+            (named(PathClass::Elsewhere, r"C:\d\run.ps1"), OpenPathReason::RunsCode),
+            (marked, OpenPathReason::RunsCode),
+            (named(PathClass::Unknown, doc), OpenPathReason::Unclassified),
+            (
+                named(PathClass::Credential, "/home/me/.ssh/id_ed25519"),
+                OpenPathReason::Protected(PathClass::Credential),
+            ),
+        ];
+        for (mut facts, reason) in rows {
+            assert_eq!(tier(doc, None, &facts).2, reason, "{facts:?}");
+            facts.reverse();
+            assert_eq!(tier(doc, None, &facts).2, reason, "in either order: {facts:?}");
+        }
     }
 
     #[test]

@@ -117,9 +117,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `.`, `+` and `-` (at most 64 characters). An entry whose name or version breaks that is dropped.
 - The query asks for `version=latest`, so the parser never needs `isLatest`.
 - `apps_open_path` repeats the runtime's `runs_code` with its own extension list (section 2.7's,
-  plus the Windows package and launcher types), and treats a script named as `with_app` like an
-  interpreter. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others) can never be
-  approved through `permissions.uri_schemes`, and `mailto:` links with an attachment are refused.
+  plus the Windows package and launcher types and, since `wp10/open-linux-code-files`, Linux's in
+  `open/linux.rs`), and treats a script named as `with_app` like an interpreter. The strictest of
+  the path's facts decides. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others)
+  can never be approved through `permissions.uri_schemes`, and `mailto:` links with an attachment
+  are refused.
 - PyPI installs take wheels only (`--only-binary :all:`), since building a source distribution
   runs the package's own code; this is the PyPI form of npm's `--ignore-scripts`. Both installs
   name the public registry the MCP registry checks packages against.
