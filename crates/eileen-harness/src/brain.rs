@@ -1,14 +1,30 @@
 //! Brain backends (sections 2.3 and 3.3.8): a warm session that answers, dispatches jobs and
 //! runs the deterministic `act` tools, and the brain benchmark (B10).
 
+use std::collections::BTreeMap;
 use std::future::{Future, ready};
+use std::sync::Arc;
+use std::time::Duration;
 
-use eileen_contracts::harness::BrainEvent;
-use eileen_contracts::ids::TurnId;
-use eileen_contracts::jobs::Route;
+use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
+use eileen_contracts::ids::{TurnId, WorkerSessionId};
+use eileen_contracts::jobs::{Route, Toolset};
 use eileen_contracts::speech::LanguageSupport;
+use eileen_contracts::tools::toolset_members;
+use eileen_trace::Redactor;
+use tokio::time::Instant;
 
-use crate::{DriverError, HarnessConfig};
+use crate::session::{is_brain, mcp_tool_timeout_ms};
+use crate::stream::{self, Block, BrainAt, Line};
+use crate::worker::claude::{ClaudeSession, Output};
+use crate::{Doing, DriverError, HarnessConfig};
+
+/// Silence during a brain turn (section 2.3). An idle session has no turn deadline.
+const SILENCE: Duration = Duration::from_secs(30);
+
+/// Bound the call ids kept from untrusted stdout, including calls that never get a result.
+const MAX_CALLS: usize = 32;
+const MAX_CALL_ID_BYTES: usize = 128;
 
 /// A vendor CLI or API that can be the brain.
 pub trait BrainBackend: Send {
@@ -16,7 +32,8 @@ pub trait BrainBackend: Send {
     fn route(&self) -> Route;
     /// The languages its resolved model handles.
     fn languages(&self) -> LanguageSupport;
-    /// Sends one turn's composed message.
+    /// Sends one turn's composed message. A successful interrupt allows one replacement
+    /// before the interrupted turn's result arrives.
     fn turn(
         &mut self,
         turn: TurnId,
@@ -30,8 +47,272 @@ pub trait BrainBackend: Send {
     fn next_event(&mut self) -> impl Future<Output = Option<BrainEvent>> + Send;
 }
 
-/// Declares a brain backend whose every call answers `$error`: `NotBuilt` for the route v0.1
-/// builds, until WP3 builds it, and `RouteUnavailable` for a designed slot.
+/// One warm Claude process. The component supplies the slot and a fresh instance number
+/// when it starts the process. A failed start gives just that instance's exit.
+#[derive(Debug)]
+pub struct ClaudeBrain {
+    cfg: Box<HarnessConfig>,
+    active: Option<Box<Active>>,
+    pending: Option<BrainEvent>,
+}
+
+#[derive(Debug)]
+struct Active {
+    /// Where the ids of this session's tool calls go, for the origin of each.
+    doing: Doing,
+    session: WorkerSessionId,
+    cli: ClaudeSession,
+    redactor: Arc<Redactor>,
+    which: BrainSlot,
+    instance: u32,
+    tool_timeout: Duration,
+    turn: Option<Turn>,
+}
+
+/// The turn whose output we are reading. The CLI queues the next user line, so we only
+/// need its id. The old result separates the two answers even if the interrupt receipt is late.
+#[derive(Debug)]
+struct Turn {
+    id: TurnId,
+    until: Instant,
+    calls: BTreeMap<String, Instant>,
+    awaiting_init: bool,
+    last_retry: u32,
+    replacement: Replacement,
+}
+
+#[derive(Debug)]
+enum Replacement {
+    None,
+    Interrupted,
+    Sent(TurnId),
+}
+
+impl Turn {
+    fn new(id: TurnId) -> Self {
+        Self {
+            id,
+            until: Instant::now() + SILENCE,
+            calls: BTreeMap::new(),
+            awaiting_init: true,
+            last_retry: 0,
+            replacement: Replacement::None,
+        }
+    }
+
+    /// A stream event starts a fresh silence interval. While Eileen tools run in parallel,
+    /// count silence only after the last result or denial. Even a lost result can pause
+    /// the clock only until the tool's own `MCP_TOOL_TIMEOUT`.
+    fn progress(&mut self, line: &Line, tool_timeout: Duration) {
+        let now = Instant::now();
+        self.calls.retain(|_, end| *end > now);
+        match line {
+            Line::Control(_) | Line::Unknown { .. } | Line::Malformed { .. } => return,
+            Line::Init(_) => self.awaiting_init = false,
+            // A retry counts as work only while its attempt rises within the CLI's own limit,
+            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts.
+            Line::ApiRetry(retry) => {
+                if retry.attempt <= self.last_retry || retry.attempt > retry.max_retries {
+                    return;
+                }
+                self.last_retry = retry.attempt;
+            }
+            Line::Assistant(blocks) => {
+                for block in blocks {
+                    if let Block::ToolUse(call) = block
+                        && self.calls.len() < MAX_CALLS
+                        && (1..=MAX_CALL_ID_BYTES).contains(&call.id.len())
+                        && dispatcher_tool(&call.name)
+                    {
+                        self.calls.entry(call.id.clone()).or_insert(now + tool_timeout);
+                    }
+                }
+            }
+            Line::ToolResults(results) => {
+                for result in results {
+                    self.calls.remove(&result.tool_use_id);
+                }
+            }
+            Line::PermissionDenied(denial) => {
+                if let Some(id) = &denial.tool_use_id {
+                    self.calls.remove(id);
+                }
+            }
+            Line::TextDelta(_)
+            | Line::Partial
+            | Line::RateLimit(_)
+            | Line::HookStarted(_)
+            | Line::HookResponse(..)
+            | Line::Result(_) => {}
+        }
+        self.until = self.calls.values().copied().max().unwrap_or(now) + SILENCE;
+    }
+}
+
+/// Only the brain's own MCP calls can take time in Eileen's dispatcher.
+fn dispatcher_tool(name: &str) -> bool {
+    name.strip_prefix("mcp__eileen__").is_some_and(|tool| {
+        toolset_members(Toolset::Brain).contains(&tool)
+            || toolset_members(Toolset::Act).contains(&tool)
+    })
+}
+
+impl Active {
+    /// The shared check found a connected `eileen`. Only a worker may have other servers.
+    /// An earlier init can offer interrupts, but cannot vouch for a new turn.
+    fn on_line(&mut self, line: Line) -> Result<Option<BrainEvent>, DriverError> {
+        if let Line::Init(init) = &line
+            && init.mcp_servers.len() != 1
+        {
+            return Err(DriverError::UnexpectedMcpServer);
+        }
+        // Before the guard below: a call read between turns belongs to none that is still to come.
+        if let Line::Assistant(blocks) = &line {
+            let turn = self.turn.as_ref().map(|turn| turn.id);
+            for block in blocks {
+                if let Block::ToolUse(call) = block {
+                    self.doing.called(self.session, turn, &call.id);
+                }
+            }
+        }
+        let Some(turn) = &mut self.turn else { return Ok(None) };
+        if turn.awaiting_init
+            && matches!(
+                line,
+                Line::TextDelta(_) | Line::Assistant(_) | Line::Result(_) | Line::Malformed { .. }
+            )
+        {
+            return Err(DriverError::MissingInit);
+        }
+        turn.progress(&line, self.tool_timeout);
+        let at = BrainAt { which: self.which, instance: self.instance, turn: Some(turn.id) };
+        let event = stream::brain_events(line, at).pop();
+        if matches!(event, Some(BrainEvent::TurnDone { .. })) {
+            self.turn = match turn.replacement {
+                Replacement::Sent(id) => Some(Turn::new(id)),
+                Replacement::None | Replacement::Interrupted => None,
+            };
+        }
+        Ok(event)
+    }
+}
+
+impl ClaudeBrain {
+    async fn start(
+        &mut self,
+        spec: SessionSpec,
+        which: BrainSlot,
+        instance: u32,
+        redactor: &Arc<Redactor>,
+    ) -> Result<(), DriverError> {
+        if self.active.is_some() || self.pending.is_some() {
+            return Err(DriverError::AlreadyStarted);
+        }
+        let mut cli = ClaudeSession::new();
+        let started = if spec.route != Route::CLAUDE
+            || !is_brain(&spec)
+            || spec.chrome
+            || spec.resume_session.is_some()
+            || !spec.plugin_dirs.is_empty()
+            || spec.model.is_empty()
+        {
+            Err(DriverError::NotBrain)
+        } else {
+            cli.start(&spec, &self.cfg, redactor).await
+        };
+        if let Err(error) = started {
+            let code = if let DriverError::EndedBeforeReady { code } = error { code } else { None };
+            self.pending = Some(BrainEvent::Exited { which, instance, code });
+            return Err(error);
+        }
+        let tool_timeout_ms = mcp_tool_timeout_ms(self.cfg.hook_hold_s);
+        self.active = Some(Box::new(Active {
+            doing: self.cfg.doing.clone(),
+            session: spec.session,
+            cli,
+            redactor: Arc::clone(redactor),
+            which,
+            instance,
+            tool_timeout: Duration::from_millis(u64::from(tool_timeout_ms)),
+            turn: None,
+        }));
+        self.pending =
+            Some(BrainEvent::Ready { which, instance, route: Route::CLAUDE, model: spec.model });
+        Ok(())
+    }
+}
+
+impl BrainBackend for ClaudeBrain {
+    fn route(&self) -> Route {
+        Route::CLAUDE
+    }
+
+    fn languages(&self) -> LanguageSupport {
+        LanguageSupport::Any
+    }
+
+    async fn turn(&mut self, turn: TurnId, message: String) -> Result<(), DriverError> {
+        let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
+        if !active.cli.running() {
+            return Err(DriverError::NoSession);
+        }
+        if let Some(current) = &mut active.turn {
+            if !matches!(current.replacement, Replacement::Interrupted) {
+                return Err(DriverError::TurnInProgress);
+            }
+            active.cli.prompt(&message).await?;
+            current.replacement = Replacement::Sent(turn);
+        } else {
+            active.cli.prompt(&message).await?;
+            active.turn = Some(Turn::new(turn));
+        }
+        Ok(())
+    }
+
+    async fn interrupt(&mut self) -> Result<(), DriverError> {
+        let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
+        active.cli.interrupt().await?;
+        if let Some(turn) = &mut active.turn
+            && matches!(turn.replacement, Replacement::None)
+        {
+            turn.replacement = Replacement::Interrupted;
+        }
+        Ok(())
+    }
+
+    fn recycle(
+        &mut self,
+        _summary: String,
+    ) -> impl Future<Output = Result<(), DriverError>> + Send {
+        ready(Err(DriverError::Unsupported { command: "recycle" }))
+    }
+
+    async fn next_event(&mut self) -> Option<BrainEvent> {
+        if let Some(event) = self.pending.take() {
+            return Some(event);
+        }
+        let active = self.active.as_mut()?;
+        loop {
+            let until = active.turn.as_ref().map(|turn| turn.until);
+            match active.cli.next(&active.redactor, until).await? {
+                Output::Exited { code } => {
+                    let (which, instance) = (active.which, active.instance);
+                    self.active = None;
+                    return Some(BrainEvent::Exited { which, instance, code });
+                }
+                // A brain gives only its exit for a failed check (section 3.3.8).
+                Output::Refused(_) => {}
+                Output::Line(line) => match active.on_line(line) {
+                    Ok(Some(event)) => return Some(event),
+                    Ok(None) => {}
+                    Err(reason) => active.cli.refuse(reason).await,
+                },
+            }
+        }
+    }
+}
+
+/// Declares a designed slot whose calls answer `RouteUnavailable`.
 macro_rules! stub_brain {
     ($(#[$doc:meta])* $name:ident, $route:expr, $languages:expr, $error:expr) => {
         $(#[$doc])*
@@ -74,36 +355,27 @@ macro_rules! stub_brain {
 }
 
 stub_brain!(
-    /// The Claude brain: a warm `claude -p` session with only Eileen's tools. A stub until WP3
-    /// builds it.
-    ClaudeBrain,
-    Route::Claude,
-    LanguageSupport::Any,
-    DriverError::NotBuilt { route: Route::Claude }
-);
-
-stub_brain!(
     /// The Codex brain, a designed slot.
     CodexBrain,
-    Route::Codex,
+    Route::CODEX,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Codex }
+    DriverError::RouteUnavailable { route: Route::CODEX }
 );
 
 stub_brain!(
     /// The `DeepSeek` brain, a designed slot (configuration only in v0.1).
     DeepSeekBrain,
-    Route::DeepSeek,
+    Route::DEEPSEEK,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::DeepSeek }
+    DriverError::RouteUnavailable { route: Route::DEEPSEEK }
 );
 
 stub_brain!(
     /// A local model as the brain, a designed slot.
     LocalBrain,
-    Route::Local,
+    Route::LOCAL,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Local }
+    DriverError::RouteUnavailable { route: Route::LOCAL }
 );
 
 /// Every brain backend, dispatched by variant.
@@ -117,6 +389,35 @@ pub enum AnyBrain {
     DeepSeek(DeepSeekBrain),
     /// A local model.
     Local(LocalBrain),
+}
+
+impl AnyBrain {
+    /// Starts one instance with its resolved model and endpoints. Read `Ready` before
+    /// sending the first turn. A failed start leaves an `Exited` for that instance.
+    pub async fn start(
+        &mut self,
+        spec: SessionSpec,
+        which: BrainSlot,
+        instance: u32,
+        redactor: &Arc<Redactor>,
+    ) -> Result<(), DriverError> {
+        match self {
+            Self::Claude(brain) => brain.start(spec, which, instance, redactor).await,
+            Self::Codex(_) | Self::DeepSeek(_) | Self::Local(_) => {
+                Err(DriverError::RouteUnavailable { route: self.route() })
+            }
+        }
+    }
+
+    /// Stops the process and waits for its exit. The next event carries the exit code.
+    pub async fn stop(&mut self) {
+        if let Self::Claude(brain) = self
+            && let Some(active) = &mut brain.active
+        {
+            brain.pending = None;
+            active.cli.kill().await;
+        }
+    }
 }
 
 impl BrainBackend for AnyBrain {
@@ -175,16 +476,18 @@ impl BrainBackend for AnyBrain {
     }
 }
 
-/// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1. The
+/// The brain backend for `route`; `RouteUnavailable` for every route but Claude in v0.1, a name
+/// no build knows included. The
 /// harness component holds up to three, one per `BrainSlot`, and stamps every event with its
 /// process's instance.
-#[expect(clippy::missing_const_for_fn, reason = "the stub's body; WP3 locates the CLI here")]
-pub fn brain_for(route: Route, _cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
+pub fn brain_for(route: Route, cfg: &HarnessConfig) -> Result<AnyBrain, DriverError> {
     match route {
-        Route::Claude => Ok(AnyBrain::Claude(ClaudeBrain)),
-        Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
-            Err(DriverError::RouteUnavailable { route })
-        }
+        Route::CLAUDE => Ok(AnyBrain::Claude(ClaudeBrain {
+            cfg: Box::new(cfg.clone()),
+            active: None,
+            pending: None,
+        })),
+        _ => Err(DriverError::RouteUnavailable { route }),
     }
 }
 
@@ -224,4 +527,96 @@ pub fn brain_benchmark(
         first_word_p95_ms: None,
         right_action_per_mille: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use eileen_contracts::harness::BrainSlot;
+    use eileen_contracts::ids::{TurnId, WorkerSessionId};
+    use eileen_contracts::jobs::TurnAuthority;
+    use eileen_trace::Redactor;
+    use tokio::time::{Instant, advance};
+
+    use super::{Active, Turn};
+    use crate::doing::Doing;
+    use crate::stream::{Line, parse};
+    use crate::worker::claude::ClaudeSession;
+
+    /// The CLI's order for an interrupted turn is not recorded, so its call's block may come
+    /// after its `result`.
+    #[tokio::test]
+    async fn a_call_read_between_turns_is_not_the_next_ones() {
+        let (doing, session) = (Doing::default(), WorkerSessionId::from_parts(1, 1));
+        let entry = doing.enter(session);
+        entry.turn(TurnId::from_parts(1, 1), TurnAuthority::Ambient);
+        entry.ended(TurnId::from_parts(1, 1));
+        let mut active = Active {
+            doing: doing.clone(),
+            session,
+            cli: ClaudeSession::new(),
+            redactor: Arc::new(Redactor::new()),
+            which: BrainSlot::Primary,
+            instance: 1,
+            tool_timeout: Duration::from_secs(150),
+            turn: None,
+        };
+        let call = parse(
+            br#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_late","name":"mcp__eileen__jobs_control","input":{}}]},"parent_tool_use_id":null}"#,
+            &Redactor::new(),
+        );
+        assert!(matches!(active.on_line(call), Ok(None)), "it says nothing to the core");
+        entry.turn(TurnId::from_parts(1, 2), TurnAuthority::Addressed);
+        assert_eq!(doing.origin(session, Some("toolu_late")), None);
+        assert!(doing.origin(session, Some("toolu_new")).is_some(), "the next turn's own");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_deadline_runs_from_the_prompt_then_the_last_stream_event() {
+        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let interval = Duration::from_secs(30);
+        let tool_timeout = Duration::from_secs(150);
+        assert_eq!(turn.until, Instant::now() + interval, "even before the init");
+        let init = parse(
+            br#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#,
+            &Redactor::new(),
+        );
+        for line in [init, Line::Partial] {
+            advance(Duration::from_secs(20)).await;
+            turn.progress(&line, tool_timeout);
+            assert_eq!(turn.until, Instant::now() + interval, "progress without speech");
+        }
+        let until = turn.until;
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&Line::Unknown { kind: "keep_alive".to_owned() }, tool_timeout);
+        assert_eq!(turn.until, until, "unrelated output cannot keep the turn alive");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_line_restarts_the_silence_interval() {
+        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let line = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":2000,"error_status":429,"error":"rate_limit"}"#,
+            &Redactor::new(),
+        );
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        assert_eq!(
+            turn.until,
+            Instant::now() + Duration::from_secs(30),
+            "the CLI is still at work"
+        );
+        let until = turn.until;
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        assert_eq!(turn.until, until, "the same attempt again is no progress");
+        let over = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":11,"max_retries":10,"retry_delay_ms":2000,"error":"rate_limit"}"#,
+            &Redactor::new(),
+        );
+        turn.progress(&over, Duration::from_secs(150));
+        assert_eq!(turn.until, until, "nor an attempt past the CLI's own limit");
+    }
 }

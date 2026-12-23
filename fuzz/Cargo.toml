@@ -1,12 +1,23 @@
 # The fuzz workspace of BUILD.md section 4.7, as cargo-fuzz lays it out: its own workspace, kept
 # out of the root one, built with the nightly that `rust-toolchain.toml` here pins, on Linux only.
 # Every target of section 4.7 is declared here, among them the three WP10 adds with its `-linux`
-# crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), and `stub_script`, which WP3
+# crates (`linux_mountinfo`, `linux_proc_status`, `desktop_entry`), `stub_script`, which WP3
 # adds for the stub harness's script and stdin parsers (section 3.3.16 asks a target of every
-# parser of its formats). Each target calls `fuzz_entry::<target>` in a crate that builds on
-# Linux, owned by the package section 4.7's table names (`speech_frame`'s is in `eileen-speech`,
-# its parser in `eileen-contracts`); that crate's corpus replay test runs the same function on
-# every OS (on Linux only for the `-linux` crates' targets).
+# parser of its formats), `linux_tzif`, `linux_uevent`, `thumbnail_text`, `recent_xbel`,
+# `linux_mime_database`, `linux_mimeapps` and `linux_desktop_target`, which WP10 adds for
+# `/etc/localtime`, the kernel's uevent messages, the thumbnail cache's PNG text, the recent
+# files' `recently-used.xbel`, shared-mime-info's database, the `mimeapps.list` files and a
+# desktop entry's target, `mesh_daemon_line`, `mesh_websocket`, `mesh_link` and `mesh_node`, which
+# WP12 adds for the Mesh daemon's local socket frames, the WebSocket under them, the encrypted link
+# between two computers and what their nodes say over it (section 4.7's table lists none of them yet), `key_chord`, which WP5 adds for the chord text of
+# `desktop_press_keys` (section 4.7's table does not list it yet), `linux_proc_stat` and
+# `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
+# Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
+# audio-server client's packets in `eileen-audioserver-linux`, and `download_head`, which WP4 adds
+# for the answers to `eileen-speech setup`'s downloads. Each target calls `fuzz_entry::<target>` in
+# a crate that builds on Linux, owned by the package section 4.7's table names (`speech_frame`'s is
+# in `eileen-speech`, its parser in `eileen-contracts`); that crate's corpus replay test runs the
+# same function on every OS (on Linux only for the Linux targets).
 
 [package]
 name = "eileen-fuzz"
@@ -25,15 +36,18 @@ members = ["."]
 libfuzzer-sys = "0.4.13"
 eileen-apps = { path = "../crates/eileen-apps" }
 eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
+eileen-audioserver-linux = { path = "../crates/eileen-audioserver-linux" }
 eileen-config = { path = "../crates/eileen-config" }
 eileen-contracts = { path = "../crates/eileen-contracts" }
 eileen-core = { path = "../crates/eileen-core" }
+eileen-desktop = { path = "../crates/eileen-desktop" }
 eileen-dictation = { path = "../crates/eileen-dictation" }
 eileen-fleet = { path = "../crates/eileen-fleet" }
 eileen-harness = { path = "../crates/eileen-harness" }
 eileen-hud = { path = "../crates/eileen-hud" }
 eileen-intent = { path = "../crates/eileen-intent" }
 eileen-mcp = { path = "../crates/eileen-mcp" }
+eileen-mesh = { path = "../crates/eileen-mesh" }
 eileen-record = { path = "../crates/eileen-record" }
 eileen-replay = { path = "../crates/eileen-replay" }
 eileen-runtime = { path = "../crates/eileen-runtime" }
@@ -43,6 +57,22 @@ eileen-sim = { path = "../crates/eileen-sim" }
 eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
+eileen-supervisor = { path = "../crates/eileen-supervisor" }
+xtask = { path = "../xtask" }
+
+[[bin]]
+name = "audioserver_packet"
+path = "fuzz_targets/audioserver_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cli_locate"
+path = "fuzz_targets/cli_locate.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "command_grammar"
@@ -94,6 +124,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "download_head"
+path = "fuzz_targets/download_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "expected_trace"
 path = "fuzz_targets/expected_trace.rs"
 test = false
@@ -122,8 +159,50 @@ doc = false
 bench = false
 
 [[bin]]
+name = "incident_bundle"
+path = "fuzz_targets/incident_bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_chord"
+path = "fuzz_targets/key_chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_desktop_target"
+path = "fuzz_targets/linux_desktop_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_mime_database"
+path = "fuzz_targets/linux_mime_database.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_mimeapps"
+path = "fuzz_targets/linux_mimeapps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "linux_mountinfo"
 path = "fuzz_targets/linux_mountinfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_proc_stat"
+path = "fuzz_targets/linux_proc_stat.rs"
 test = false
 doc = false
 bench = false
@@ -136,6 +215,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "linux_sock_diag"
+path = "fuzz_targets/linux_sock_diag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_tzif"
+path = "fuzz_targets/linux_tzif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linux_uevent"
+path = "fuzz_targets/linux_uevent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_client_message"
 path = "fuzz_targets/mcp_client_message.rs"
 test = false
@@ -143,8 +243,57 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mcp_handshake"
+path = "fuzz_targets/mcp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mcp_tool_arguments"
 path = "fuzz_targets/mcp_tool_arguments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_daemon_line"
+path = "fuzz_targets/mesh_daemon_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_link"
+path = "fuzz_targets/mesh_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_node"
+path = "fuzz_targets/mesh_node.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_websocket"
+path = "fuzz_targets/mesh_websocket.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_hosts"
+path = "fuzz_targets/mesh_hosts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recent_xbel"
+path = "fuzz_targets/recent_xbel.rs"
 test = false
 doc = false
 bench = false
@@ -220,8 +369,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "thumbnail_text"
+path = "fuzz_targets/thumbnail_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "uia_text"
 path = "fuzz_targets/uia_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "windows_path"
+path = "fuzz_targets/windows_path.rs"
 test = false
 doc = false
 bench = false

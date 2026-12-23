@@ -3,23 +3,30 @@
 //! 512-sample frames, which go into the ring through its [`CaptureWriter`].
 //!
 //! [`Framer::push`] runs on the audio thread, so it allocates, frees, blocks and logs nothing:
-//! its scratch buffers are allocated once, in [`Framer::new`], and a buffer longer than them is
-//! taken a chunk at a time. Each frame's capture time is its first sample's place on the source's
-//! clock: the buffer's time plus the samples before it, so the ring's replayed flag needs no clock
-//! of its own.
+//! [`ToSpeech`]'s scratch buffers are allocated once, in [`ToSpeech::new`], and a buffer longer
+//! than them is taken a chunk at a time. A real device's source converts with a [`ToSpeech`] of
+//! its own (`device`), so that a new device may run at another rate; its 16 kHz mono then passes
+//! through the framer's unchanged. Each frame's capture time is its first sample's place on the
+//! source's clock: the buffer's time plus the samples before it, so the ring's replayed flag needs
+//! no clock of its own.
 //!
 //! Echo cancellation is not here: sonora allocates as it runs AEC3 (`aec`'s module doc), so a
 //! later part of the audio series hands these 16 kHz chunks to the component's side and cancels
 //! the echo there, and the capture flags come from it. Until then every frame carries no capture
 //! flag.
+//!
+//! [`Capture`] is the component's side: it starts the source's stream with a framer in its
+//! callback, and stops it on a mute, which empties the ring.
 
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 
+use crate::SharedSource;
 use crate::resample::{ResampleError, Resampler, downmix};
-use crate::ring::{CaptureFlags, CaptureWriter};
-use crate::stream::{CaptureCallback, CaptureInfo, StreamFormat};
+use crate::ring::{CaptureFlags, CaptureWriter, HANDOFF_FRAMES, STORE_FRAMES, SpeechRing};
+use crate::stream::{AudioStream, CaptureCallback, CaptureInfo, StreamFormat};
 
 /// The speech pipe's rate.
 pub(crate) const SPEECH_RATE_HZ: u32 = 16_000;
@@ -28,28 +35,23 @@ pub(crate) const SPEECH_RATE_HZ: u32 = 16_000;
 /// period, so a usual buffer is one step.
 const CHUNK_FRAMES: usize = 480;
 
-/// Turns a source's buffers into the ring's frames.
-pub(crate) struct Framer {
-    writer: CaptureWriter,
+/// Turns a device's interleaved buffers into the speech pipe's 16 kHz mono, a chunk at a time. Its
+/// scratch buffers and coefficients are allocated once, in [`ToSpeech::new`].
+pub(crate) struct ToSpeech {
     channels: u16,
     rate_hz: u32,
-    /// `None` when the source already gives 16 kHz.
+    /// `None` when the buffers already come at 16 kHz.
     resampler: Option<Resampler>,
     /// One chunk downmixed to mono.
     mono: Box<[f32]>,
     /// One chunk at 16 kHz.
     speech: Box<[f32]>,
-    /// The frame being filled, and how much of it is.
-    frame: [i16; AUDIO_FRAME_SAMPLES],
-    filled: usize,
-    /// When the frame's first sample was captured.
-    frame_at: Duration,
 }
 
-impl Framer {
-    /// A framer for a source of this format, writing into the ring through `writer`. Refuses a
-    /// format with no channels or a rate no conversion of this crate takes to 16 kHz.
-    pub(crate) fn new(format: StreamFormat, writer: CaptureWriter) -> Result<Self, ResampleError> {
+impl ToSpeech {
+    /// A converter from this format. Refuses a format with no channels or a rate no conversion of
+    /// this crate takes to 16 kHz.
+    pub(crate) fn new(format: StreamFormat) -> Result<Self, ResampleError> {
         if format.channels == 0 {
             return Err(ResampleError::NoChannels);
         }
@@ -59,7 +61,6 @@ impl Framer {
             Some(Resampler::between(format.sample_rate_hz, SPEECH_RATE_HZ)?)
         };
         Ok(Self {
-            writer,
             channels: format.channels,
             rate_hz: format.sample_rate_hz,
             resampler,
@@ -67,29 +68,31 @@ impl Framer {
             // Every conversion to 16 kHz lowers the rate, so a chunk gives at most one sample
             // more than it holds frames (the first output of a fresh phase).
             speech: vec![0.0; CHUNK_FRAMES + 1].into_boxed_slice(),
-            frame: [0; AUDIO_FRAME_SAMPLES],
-            filled: 0,
-            frame_at: Duration::ZERO,
         })
     }
 
-    /// The capture callback that runs this framer.
-    pub(crate) fn into_callback(mut self) -> CaptureCallback {
-        Box::new(move |buffer: &[f32], info: CaptureInfo| self.push(buffer, info))
+    /// How long one buffer of interleaved samples took to capture.
+    pub(crate) fn length(&self, buffer: &[f32]) -> Duration {
+        offset(buffer.len(), self.rate_hz.saturating_mul(u32::from(self.channels)))
     }
 
-    /// Takes one buffer of interleaved samples captured at `info.captured_at`. A buffer that ends
-    /// part way through a device frame loses that partial frame and nothing else.
-    pub(crate) fn push(&mut self, buffer: &[f32], info: CaptureInfo) {
-        let Self { writer, channels, rate_hz, resampler, mono, speech, frame, filled, frame_at } =
-            self;
+    /// Converts one buffer of interleaved samples captured at `at`, and gives `take` each chunk
+    /// with its own capture time. A buffer that ends part way through a device frame loses that
+    /// partial frame and nothing else.
+    pub(crate) fn convert(
+        &mut self,
+        buffer: &[f32],
+        at: Duration,
+        mut take: impl FnMut(&[f32], Duration),
+    ) {
+        let Self { channels, rate_hz, resampler, mono, speech } = self;
         let width = usize::from(*channels);
         // Whole device frames only, so every chunk below holds whole frames and downmixes.
         let partial = buffer.len().checked_rem(width).unwrap_or_default();
         let buffer = buffer.get(..buffer.len() - partial).unwrap_or_default();
         let mut done = 0_usize;
         for chunk in buffer.chunks(CHUNK_FRAMES.saturating_mul(width)) {
-            let chunk_at = info.captured_at.saturating_add(offset(done, *rate_hz));
+            let chunk_at = at.saturating_add(offset(done, *rate_hz));
             let Ok(frames) = downmix(chunk, *channels, mono) else {
                 return;
             };
@@ -102,6 +105,44 @@ impl Framer {
                 },
                 None => mono,
             };
+            take(samples, chunk_at);
+        }
+    }
+}
+
+/// Turns a source's buffers into the ring's frames.
+pub(crate) struct Framer {
+    writer: CaptureWriter,
+    input: ToSpeech,
+    /// The frame being filled, and how much of it is.
+    frame: [i16; AUDIO_FRAME_SAMPLES],
+    filled: usize,
+    /// When the frame's first sample was captured.
+    frame_at: Duration,
+}
+
+impl Framer {
+    /// A framer for a source of this format, writing into the ring through `writer`. Refuses a
+    /// format [`ToSpeech`] refuses.
+    pub(crate) fn new(format: StreamFormat, writer: CaptureWriter) -> Result<Self, ResampleError> {
+        Ok(Self {
+            writer,
+            input: ToSpeech::new(format)?,
+            frame: [0; AUDIO_FRAME_SAMPLES],
+            filled: 0,
+            frame_at: Duration::ZERO,
+        })
+    }
+
+    /// The capture callback that runs this framer.
+    pub(crate) fn into_callback(mut self) -> CaptureCallback {
+        Box::new(move |buffer: &[f32], info: CaptureInfo| self.push(buffer, info))
+    }
+
+    /// Takes one buffer of interleaved samples captured at `info.captured_at`.
+    pub(crate) fn push(&mut self, buffer: &[f32], info: CaptureInfo) {
+        let Self { writer, input, frame, filled, frame_at } = self;
+        input.convert(buffer, info.captured_at, |samples, chunk_at| {
             for (at, sample) in samples.iter().enumerate() {
                 if *filled == 0 {
                     *frame_at = chunk_at.saturating_add(offset(at, SPEECH_RATE_HZ));
@@ -117,7 +158,7 @@ impl Framer {
                     *filled = 0;
                 }
             }
-        }
+        });
     }
 }
 
@@ -136,15 +177,153 @@ fn to_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
 }
 
+/// The component's side of the microphone: its source, the stream while capture runs, and the
+/// ring it fills.
+pub(crate) struct Capture {
+    /// Every frame the speech process has not confirmed.
+    pub(crate) ring: SpeechRing,
+    source: Option<SharedSource>,
+    stream: Option<Box<dyn AudioStream>>,
+    /// Mutes so far, so a write of audio can tell that one came while it waited.
+    mutes: u64,
+    /// The last look found the stream giving nothing.
+    stalled: bool,
+}
+
+impl Capture {
+    /// Capture from `source`, into an empty ring; nothing runs until [`Self::set`] starts it.
+    pub(crate) fn new(source: Option<SharedSource>) -> Self {
+        let ring = SpeechRing::new(STORE_FRAMES, HANDOFF_FRAMES);
+        Self { ring, source, stream: None, mutes: 0, stalled: false }
+    }
+
+    /// Whether the capture stream runs.
+    pub(crate) const fn running(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// The mutes so far.
+    pub(crate) const fn mutes(&self) -> u64 {
+        self.mutes
+    }
+
+    /// Starts or stops capture. Stopping empties the ring, so nothing captured before a mute is
+    /// written after it, and the first frame after capture resumes carries the break flag.
+    pub(crate) fn set(&mut self, on: bool) {
+        if !on {
+            if let Some(stream) = self.stream.take() {
+                stream.stop();
+            }
+            self.ring.capture_stopped();
+            self.mutes = self.mutes.wrapping_add(1);
+            return;
+        }
+        if self.stream.is_some() {
+            return;
+        }
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
+        let framer = match Framer::new(source.format(), self.ring.open_capture()) {
+            Ok(framer) => framer,
+            Err(error) => {
+                tracing::warn!(%error, format = ?source.format(), "capture did not start");
+                return;
+            }
+        };
+        let started = source.start(framer.into_callback());
+        drop(source);
+        match started {
+            Ok(stream) => {
+                self.stream = Some(stream);
+                self.stalled = false;
+            }
+            Err(error) => tracing::warn!(%error, "capture did not start"),
+        }
+    }
+
+    /// Logs a microphone that stopped giving audio, or never did, and one that is back: a device
+    /// thread stuck in the driver logs nothing itself.
+    pub(crate) fn look(&mut self) {
+        let Some(stream) = self.stream.as_mut() else { return };
+        let stalled = stream.health().stalled;
+        if stalled == std::mem::replace(&mut self.stalled, stalled) {
+            return;
+        }
+        if stalled {
+            tracing::warn!("the microphone gives no audio");
+        } else {
+            tracing::info!("the microphone gives audio again");
+        }
+    }
+
+    /// Stops the stream as the component stops, and leaves the ring as it is.
+    pub(crate) fn finish(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            stream.stop();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use allocation_counter::AllocationInfo;
+    use eileen_trace::test_support::capture;
 
-    use super::{Framer, to_i16};
+    use super::{Capture, Framer, to_i16};
     use crate::ring::SpeechRing;
-    use crate::stream::{CaptureInfo, StreamFormat};
+    use crate::stream::{
+        AudioError, AudioSource, AudioStream, CaptureCallback, CaptureInfo, StreamFormat,
+        StreamHealth,
+    };
+
+    /// A microphone, and its stream, that stalls when the test says so.
+    #[derive(Clone, Default)]
+    struct Stalls(Arc<AtomicBool>);
+
+    impl AudioSource for Stalls {
+        fn format(&self) -> StreamFormat {
+            StreamFormat { sample_rate_hz: 16_000, channels: 1 }
+        }
+
+        fn start(&mut self, _: CaptureCallback) -> Result<Box<dyn AudioStream>, AudioError> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl AudioStream for Stalls {
+        fn stop(self: Box<Self>) {}
+
+        fn health(&mut self) -> StreamHealth {
+            StreamHealth { stalled: self.0.load(Ordering::Relaxed), devices: 1 }
+        }
+    }
+
+    #[test]
+    fn a_microphone_that_gives_nothing_is_logged_once_and_once_more_when_it_is_back() {
+        let source = Stalls::default();
+        let stalled = Arc::clone(&source.0);
+        let mut microphone = Capture::new(Some(Arc::new(Mutex::new(source))));
+        let ((), captured) = capture(|| {
+            microphone.look();
+            microphone.set(true);
+            for now in [false, true, true, false, false, true] {
+                stalled.store(now, Ordering::Relaxed);
+                microphone.look();
+            }
+            microphone.set(false);
+            microphone.look();
+            microphone.set(true);
+            microphone.look();
+        });
+        let logged: Vec<_> = captured.events.iter().map(|event| event.level.as_str()).collect();
+        assert_eq!(logged, ["WARN", "INFO", "WARN", "WARN"], "{captured:?}");
+    }
 
     fn at(ms: u64) -> CaptureInfo {
         CaptureInfo { captured_at: Duration::from_millis(ms) }

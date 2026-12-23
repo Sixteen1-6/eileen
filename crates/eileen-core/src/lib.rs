@@ -13,8 +13,9 @@
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
 //!   progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
-//!   answering) and the HUD's microphone state and reply line (`hud`). Later: the rest of
-//!   section 6.3's list, turns heard late first (`wp1/speech-late`).
+//!   answering) and the primary brain process's (restarted after an exit with the same
+//!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
 //!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
@@ -44,15 +45,34 @@
 //!   `crates/eileen-core/clippy.toml` bans `HashMap`).
 //! - One utterance holds the floor at a time; the announcement queue is bounded (invariant 10).
 //! - No unaddressed speech becomes a bus event, and `Heard` follows `TurnRouted` (invariant 6).
+//!   A follow-up passes the gate on a score, so the brain is asked with `[addressee: unsure]`:
+//!   its `Heard` waits until the brain answers or acts. Only there does `---ignore---`, never
+//!   spoken on any turn, say that the words were not for Eileen: nothing is shown, no job starts,
+//!   the window and the topic stay as they were, and the words show greyed on the HUD for 30 s,
+//!   where the user's own click runs them. A marker that comes after the answer began only stops
+//!   it: the window and the topic have moved. The words of an unsure turn that ended, failed or
+//!   was cut off by a command with nothing said show the same way.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
-//! - Nothing is spoken and no earcon plays while muted (invariant 9); a reply that cannot be
-//!   spoken, because the microphone is muted or speech is down, goes to the HUD instead, and
-//!   announcements wait.
+//! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
+//!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
+//!   the HUD during calls, on mute and when speech is down. The Markdown after a reply's
+//!   `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a time.
+//! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
+//!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
+//!   only when the conversation is quiet, speech is available and the topic has not moved;
+//!   otherwise a short notice waits for a pause, unless the user is talking while the request
+//!   is current. During a call it counts in the summary after release, with no notice of its
+//!   own. An anticipated lookup starts only when enabled, once per answered deep question and
+//!   below the plan threshold, and its result is never spoken (section 2.3).
 //! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
 //!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
 //!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
 //!   60 s, never more (simulator invariant 8).
+//! - A worker binds once on `Ready`; a `Refused` fails its job with the refusal's sentence,
+//!   and the `Exited` after it is ignored. Until the session's first checked `Init`, at most 64
+//!   `PreToolUse` requests across all workers wait for it, each denied on overflow, after 10 s
+//!   or once its session ends, and a steer sends its words alone, interrupting at that `Init`.
 //! - A worker's `PreToolUse` is never allowed: no decision only for its kind's file tools when
 //!   every path is in the job's folders and outside any git component, a deny with a
 //!   do-not-retry reason for everything else, until W2's permission gate replaces this.
@@ -73,12 +93,13 @@
 //!   5). The core's first step, and only that one, interrupts every job the snapshot held
 //!   unfinished, however often the speech process stops and starts later; no ID the core mints
 //!   repeats across a restart: each ID's timestamp is after the last one's, which the snapshot
-//!   keeps (invariant 12).
+//!   keeps (invariant 12). A core restarted muted turns capture off on that step too, since the
+//!   new process's audio component captures until told otherwise (invariant 9).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
-//! - A speech turn is routed once, however often its `EndOfTurn` arrives, and a turn open when
-//!   speech went down is never routed: its audio is replayed under a new turn.
+//! - Only the open speech turn can be routed, and only once. Mute and speech loss retire it.
+//!   A replay under a new ID stays private while the ring can still contain call audio.
 //! - The span-parent table holds for every span (invariant 13).
 //!
 //! # Boundaries
@@ -123,13 +144,17 @@
 //!   once the killed process's `Exited` came and the backoff step passed, or 10 s after the
 //!   kill if the exit is never reported; only an `Exited` that comes later still is taken for
 //!   the new process.
-//! - The speech process's life and the HUD's line are not in the snapshot: a resumed core
+//! - The speech process's life and the HUD's state (its line, hint, answer panel and the topic
+//!   that decides whether a deep answer is spoken) are not in the snapshot: a resumed core
 //!   starts the process again on its first step, with the backoff from its first step. A core
 //!   restored from a checkpoint taken while speech was up therefore emits `Start` and treats
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
-//!   start until the snapshot carries them (section 3.3.16).
-//! - The HUD's line holds at most 4 KiB: model text has no bound, and the whole HUD state must
-//!   fit one line of the HUD pipe. A line cut at the limit ends with " ..." and takes no more.
+//!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
+//!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
+//!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
+//!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with
+//!   " ..."; a cut line takes no more.
 //!
 //! # Logs and tracing
 //!
@@ -165,22 +190,24 @@ pub mod turn;
 mod user_error;
 mod worker;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use eileen_contracts::bus::{BusEvent, CancelSource};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
-use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
+use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
-use eileen_contracts::jobs::{Job, JobKind, TurnSource};
+use eileen_contracts::jobs::{Job, JobKind, PlanUsage, TurnSource};
 use eileen_contracts::ports::{DictationCleaner, IntentResolver, SettingsValidator, SkillEngine};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_contracts::speech::{VoiceCalibration, VoiceEvent};
 use eileen_stdx::rng::CoreRng;
 
+pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
 
 use crate::addressee::Window;
@@ -191,6 +218,7 @@ use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::route::Handled;
 use crate::spans::Spans;
+use crate::speech::AfterStop;
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -232,12 +260,22 @@ pub struct CoreConfig {
 enum TimerKind {
     /// The barge-in decision.
     BargeIn,
+    /// The final playback position after an interruption.
+    Stop,
     /// The conversation window closing.
     Window,
     /// An announcement's second of quiet.
     Announce,
+    /// The earliest deadline of a hook waiting for its session's first init.
+    WorkerHooks,
     /// The speech process: its load deadline, its heartbeat check, or its restart.
     Speech,
+    /// The primary brain's restart after it exited.
+    Brain,
+    /// The greyed words leaving the HUD.
+    Greyed,
+    /// The reply's screen lines held back by the panel's limit of ten changes a second.
+    Panel,
 }
 
 /// The core's timers.
@@ -250,16 +288,21 @@ struct Timers {
 impl Timers {
     /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
     fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if let Some((id, when)) = self.live.get(&kind).copied() {
-            if when == at {
-                return;
-            }
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
+            return;
         }
+        self.cancel(cx, kind);
         self.next = self.next.saturating_add(1);
         let id = TimerId(self.next);
         self.live.insert(kind, (id, at));
         cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
+    }
+
+    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
+    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
+        if let Some((id, _)) = self.live.remove(&kind) {
+            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
+        }
     }
 
     /// The kind of the timer `id`, which has fired.
@@ -327,12 +370,14 @@ const fn job_ctx(job: JobId) -> TraceCtx {
     TraceCtx { turn: None, job: Some(job), call: None }
 }
 
-/// The utterance holding the floor and what it belongs to.
+/// The utterance and its owner, kept through the final playback report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
     turn: Option<TurnId>,
     job: Option<JobId>,
+    /// Mute or a call stopped this reply, so its unheard part belongs on the HUD.
+    show_rest: bool,
 }
 
 /// What Eileen last said, for the follow-up feature.
@@ -351,10 +396,15 @@ pub struct Core {
     window: Window,
     /// The latest partial transcript of the turn being heard.
     partial: Option<(TurnId, String)>,
+    /// The speech ring can replay unconfirmed call audio under new turn IDs.
+    replay_may_include_call: bool,
     current: Option<Current>,
+    after_stop: Option<AfterStop>,
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
+    plan_usage: PlanUsage,
+    held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
     spans: Spans,
@@ -362,7 +412,7 @@ pub struct Core {
     handled: Handled,
     /// The speech process's life.
     life: SpeechLife,
-    /// The HUD's line and the state last sent.
+    /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,
     seq: u64,
     /// The timestamp of the last ID minted, in milliseconds.
@@ -398,10 +448,14 @@ impl Core {
             turns: Turns::new(resumed.muted),
             window: Window::resumed(resumed.conversation_until),
             partial: None,
+            replay_may_include_call: false,
             current: None,
+            after_stop: None,
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
+            plan_usage: resumed.plan_usage,
+            held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
             spans: Spans::default(),
@@ -416,8 +470,8 @@ impl Core {
     }
 
     /// Takes one input at `now` and appends the effects it causes. The first step, whatever its
-    /// input, also interrupts the jobs the snapshot held unfinished, and the first step with the
-    /// speech process off starts it.
+    /// input, also interrupts the jobs the snapshot held unfinished and turns capture off when
+    /// the snapshot held a mute, and the first step with the speech process off starts it.
     pub fn step(
         &mut self,
         now: MonoTime,
@@ -430,6 +484,7 @@ impl Core {
         if !self.stepped {
             self.stepped = true;
             self.interrupt_unfinished(&mut cx);
+            self.resume_mute(&mut cx);
         }
         if !self.life.started() {
             self.boot(&mut cx);
@@ -451,13 +506,18 @@ impl Core {
                 self.apps_exited(&mut cx);
             }
             Input::Sidecar(which, event) => self.sidecar(&mut cx, which, &event),
+            Input::Activity(ActivityEvent::MicInUseElsewhere(in_use)) => {
+                self.set_mic_in_use_elsewhere(&mut cx, in_use);
+            }
             Input::ToolResult(..)
             | Input::Learn(_)
             | Input::Activity(_)
             | Input::Memory(_)
             | Input::Settings(_)
-            | Input::Store(_) => {}
+            | Input::Store(_)
+            | Input::Machine(_) => {}
         }
+        self.answer_held_hooks(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -470,6 +530,7 @@ impl Core {
         let mut snapshot = self.resumed.clone();
         snapshot.v = 1;
         snapshot.jobs = self.jobs.all().to_vec();
+        snapshot.plan_usage = self.plan_usage;
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
@@ -484,14 +545,43 @@ impl Core {
         &self.turns
     }
 
+    /// Repeated starts after a pause belong to the same turn. A new ID supersedes it.
+    fn hear(&mut self, turn: TurnId, replayed: bool) {
+        if self.turns.hearing() != Some(turn) {
+            self.retire_hearing();
+        }
+        self.turns.speech_started(turn);
+        if replayed && self.replay_may_include_call {
+            self.turns.mark_call_overlap();
+            self.partial = None;
+        }
+    }
+
     fn voice(&mut self, cx: &mut Cx<'_>, event: VoiceEvent) {
         match event {
-            // A turn already handled, or dropped when speech went down, is not heard again.
-            VoiceEvent::SpeechStarted { turn, .. } | VoiceEvent::Partial { turn, .. }
+            // Queued recognition events can arrive after capture stops. A later
+            // start for the same ID must not revive that speech after unmute.
+            VoiceEvent::SpeechStarted { turn, .. }
+            | VoiceEvent::Partial { turn, .. }
+            | VoiceEvent::SpeechEnded { turn }
+                if self.turns.muted() =>
+            {
+                self.handled.first_time(turn);
+            }
+            VoiceEvent::SpeechStarted { turn, .. }
+            | VoiceEvent::Partial { turn, .. }
+            | VoiceEvent::SpeechEnded { turn }
                 if self.handled.contains(turn) => {}
-            VoiceEvent::SpeechStarted { turn, .. } => self.turns.speech_started(turn),
+            VoiceEvent::SpeechStarted { turn, replayed, .. } => self.hear(turn, replayed),
+            // The audio link can lose a start. Retain just the ID of speech observed
+            // during a call, even if the next event is a fresh start for the same turn.
+            VoiceEvent::Partial { turn, .. } | VoiceEvent::SpeechEnded { turn }
+                if self.turns.mic_in_use_elsewhere() =>
+            {
+                self.hear(turn, false);
+            }
             VoiceEvent::Partial { turn, text, .. } => {
-                if !self.turns.muted() {
+                if self.turns.hearing() == Some(turn) && !self.turns.heard_during_call(turn) {
                     self.partial = Some((turn, text.into_inner()));
                 }
             }
@@ -503,7 +593,9 @@ impl Core {
                 self.apply(cx, out);
             }
             VoiceEvent::ClauseReady { speak, clause, samples, .. } => {
-                self.turns.clause_ready(speak, clause, samples);
+                let mut out = Vec::new();
+                self.turns.clause_ready(speak, clause, samples, &mut out);
+                self.apply(cx, out);
             }
             VoiceEvent::SpeakDone { speak } => {
                 let mut out = Vec::new();
@@ -521,9 +613,11 @@ impl Core {
     fn playback(&mut self, cx: &mut Cx<'_>, event: PlaybackEvent) {
         let mut out = Vec::new();
         match event {
-            PlaybackEvent::Played { speak, clause, samples_played }
-            | PlaybackEvent::Paused { speak, clause, samples_played } => {
+            PlaybackEvent::Played { speak, clause, samples_played } => {
                 self.turns.played(speak, clause, samples_played);
+            }
+            PlaybackEvent::Paused { speak, clause, samples_played } => {
+                self.turns.device_paused(speak, clause, samples_played);
             }
             PlaybackEvent::Stopped { speak, clause, samples_played } => {
                 self.turns.device_stopped(speak, clause, samples_played, &mut out);
@@ -537,14 +631,24 @@ impl Core {
 
     fn user(&mut self, cx: &mut Cx<'_>, input: UserInput) {
         match input {
-            UserInput::SetMute(muted) => self.set_mute(cx, muted),
+            UserInput::SetMute(muted) => self.set_mute(cx, muted, false),
             UserInput::ToggleMute => {
                 let muted = !self.turns.muted();
-                self.set_mute(cx, muted);
+                self.set_mute(cx, muted, false);
             }
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
+            UserInput::Hud { input: HudInput::DismissPanel, .. } => {
+                self.hud.dismiss_panel();
+                self.announcements.panel_notice(None);
+            }
+            // The user's own click on the greyed words: they run as if they had been addressed.
+            UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {
+                if let Some(words) = self.hud.take_greyed(turn) {
+                    self.typed(cx, &words, TurnSource::Hud);
+                }
+            }
             UserInput::Approve(_)
             | UserInput::Deny(_)
             | UserInput::PauseDesktopJobs
@@ -559,9 +663,17 @@ impl Core {
     fn timer(&mut self, cx: &mut Cx<'_>, id: TimerId) {
         match self.timers.fired(id) {
             Some(TimerKind::BargeIn) => self.barge_in_deadline(cx),
+            Some(TimerKind::Stop) => {
+                let mut out = Vec::new();
+                self.turns.complete_stop(&mut out);
+                self.apply(cx, out);
+            }
             Some(TimerKind::Window) => self.window_deadline(cx),
             Some(TimerKind::Speech) => self.speech_timer(cx),
-            Some(TimerKind::Announce) | None => {}
+            Some(TimerKind::Brain) => self.brain_timer(cx),
+            Some(TimerKind::Greyed) => self.hud.ungrey(),
+            Some(TimerKind::Panel) => self.show_screen(cx, false),
+            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }
 }

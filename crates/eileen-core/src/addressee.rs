@@ -1,6 +1,8 @@
 //! The addressee gate in its minimal form (BUILD.md section 2.8, rules 1, 3 and 4): the name,
 //! the conversation window, and a full built-in command. The score of rule 5, the speech
-//! level, suspension while other audio plays and the call rule come with the full core.
+//! level and suspension while other audio plays come with the full core: until then a follow-up
+//! that resolves is the score, worth the two points it needs (rule 5), so it passes as unsure.
+//! During a call the name must come first, even for a built-in command.
 //!
 //! The name matches phonetically: a word matches when its Soundex code equals the name's
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised
@@ -20,6 +22,11 @@ const STOP_WORDS: &[&str] = &[
     "there", "they", "this", "to", "was", "were", "what", "when", "with", "you", "your",
 ];
 
+/// Words people say before the name to call someone ("hey Eileen") or while they start to speak.
+/// Words that also start talk about her ("so Eileen said", "yeah Eileen did that") are left out.
+const OPENERS: &[&str] =
+    &["hey", "hi", "hello", "okay", "ok", "alright", "um", "uh", "no", "please"];
+
 /// Nanoseconds in a second.
 const NS_PER_S: u64 = 1_000_000_000;
 
@@ -35,24 +42,40 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 /// An utterance with the assistant's name taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stripped {
-    /// Whether it began or ended with the name (rule 1).
+    /// Whether it began, after any [`OPENERS`], or ended with the name (rule 1).
     pub(crate) named: bool,
     /// Its other words, lower case, for the resolver.
     pub(crate) rest: String,
 }
 
-/// Takes the name, or one of its aliases, off the start or the end of `text`.
-pub(crate) fn strip_name(text: &str, names: &[String]) -> Stripped {
+/// Takes the name, or one of its aliases, off the start or the end of `text`, with any
+/// [`OPENERS`] before it. With `leading_only`, in a call, nothing may come before the name: the
+/// others in the call greet each other that way.
+pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> Stripped {
     let said = words(text);
+    let openers = if leading_only {
+        0
+    } else {
+        said.iter().take_while(|word| OPENERS.contains(&word.as_str())).count()
+    };
     for name in names {
         let name_words = words(name);
         let count = name_words.len();
         if count == 0 || said.len() < count {
             continue;
         }
-        let lead = said.get(..count).is_some_and(|lead| matches_name(lead, &name_words));
-        if lead {
-            return Stripped { named: true, rest: said.get(count..).unwrap_or_default().join(" ") };
+        // From the first word on, so an alias that begins like an opener ("hi lean") matches.
+        for start in 0..=openers {
+            let end = start.saturating_add(count);
+            if said.get(start..end).is_some_and(|lead| matches_name(lead, &name_words)) {
+                let after = said.get(end..).unwrap_or_default();
+                // Only openers and the name ("okay, Eileen"): the openers are what was said.
+                let rest = if after.is_empty() { said.get(..start) } else { Some(after) };
+                return Stripped { named: true, rest: rest.unwrap_or_default().join(" ") };
+            }
+        }
+        if leading_only {
+            continue;
         }
         let tail_at = said.len() - count;
         let tail = said.get(tail_at..).is_some_and(|tail| matches_name(tail, &name_words));
@@ -70,9 +93,10 @@ fn matches_name(said: &[String], name: &[String]) -> bool {
     said.len() == name.len() && said.iter().zip(name).all(|(word, part)| sounds_like(word, part))
 }
 
-/// Whether `word` sounds like `name`: equal, or the same Soundex code and a normalised
-/// Levenshtein distance under one third.
-pub(crate) fn sounds_like(word: &str, name: &str) -> bool {
+/// Whether one lower-case word sounds like one part of the assistant's name. The simulator
+/// shares this pronunciation test but checks the position of the name independently.
+#[must_use]
+pub fn sounds_like(word: &str, name: &str) -> bool {
     if word == name {
         return true;
     }
@@ -172,11 +196,13 @@ pub(crate) fn content_words(text: &str) -> Vec<String> {
 /// What the gate decided, and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
-    /// Rule 1: it began or ended with the name.
+    /// Rule 1: it began, after any [`OPENERS`], or ended with the name.
     Named,
-    /// Rule 3: inside the conversation window, a full built-in command or a follow-up that
-    /// resolves against Eileen's last turn.
+    /// Rule 3: inside the conversation window, a full built-in command.
     Window,
+    /// Rules 3 and 5: inside the conversation window, a follow-up that resolves against
+    /// Eileen's last turn. It passes on a score, so the brain has the last word.
+    Unsure,
     /// Rule 4: a full built-in command, outside the window.
     Command,
     /// Typed in Eileen's own UI or sent from the command line: no gate.
@@ -196,6 +222,7 @@ impl Decision {
         match self {
             Self::Named => "name",
             Self::Window => "window",
+            Self::Unsure => "unsure",
             Self::Command => "command",
             Self::Typed => "typed",
             Self::Greyed => "greyed",
@@ -206,7 +233,8 @@ impl Decision {
     pub(crate) const fn reason(self) -> &'static str {
         match self {
             Self::Named => "it began or ended with the name",
-            Self::Window => "inside the conversation window",
+            Self::Window => "a command inside the conversation window",
+            Self::Unsure => "a follow-up inside the conversation window",
             Self::Command => "a full built-in command",
             Self::Typed => "typed or sent, not spoken",
             Self::Greyed => "not addressed",
@@ -217,7 +245,7 @@ impl Decision {
 /// What the gate knows about one spoken utterance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Facts {
-    /// It began or ended with the name.
+    /// It began, after any [`OPENERS`], or ended with the name.
     pub(crate) named: bool,
     /// The conversation window is open (or Eileen is speaking).
     pub(crate) in_window: bool,
@@ -230,8 +258,10 @@ pub(crate) struct Facts {
 pub(crate) fn decide(facts: Facts, follow_up: impl FnOnce() -> bool) -> Decision {
     if facts.named {
         Decision::Named
-    } else if facts.in_window && (facts.command || follow_up()) {
+    } else if facts.in_window && facts.command {
         Decision::Window
+    } else if facts.in_window && follow_up() {
+        Decision::Unsure
     } else if facts.command {
         Decision::Command
     } else {

@@ -30,7 +30,7 @@ const WORKSPACE_FILES: [&str; 7] = [
 /// `cargo xtask check|test|clippy|build|insta`.
 pub(crate) fn cargo(command: &CargoCommand, out: &mut dyn Write) -> io::Result<ExitCode> {
     let mut options = command.guard;
-    // Release builds take both slots (section 6.1 rules 2 and 9), however they are spelled.
+    // Release builds take every slot (section 6.1 rules 2 and 9), however they are spelled.
     if is_release(&command.args) {
         options.exclusive = true;
     }
@@ -190,7 +190,7 @@ pub(crate) fn ci_steps(
     steps.push(docs);
     for (tool, step) in [
         ("deny", Step::cargo("cargo-deny", ["deny", "--locked", "check"])),
-        ("machete", Step::cargo("cargo-machete", ["machete"])),
+        ("machete", Step::cargo("cargo-machete", ["machete", "crates", "xtask", "fuzz"])),
     ] {
         if installed(tool) {
             steps.push(step);
@@ -209,12 +209,27 @@ pub(crate) fn ci_steps(
         );
     }
     skipped.push(
+        "Mesh package tests, npm license and host checks run in CI on a clean Node 24 checkout \
+         so npm ci does not replace local dependencies"
+            .to_owned(),
+    );
+    skipped.push(
+        "deps-age: CI runs it on pull requests that change Cargo.lock; `cargo xtask deps-age` \
+         asks crates.io and OSV"
+            .to_owned(),
+    );
+    skipped.push(
         "cargo mutants --in-diff: never run locally, it is heavy on this PC (CI's advisory lane)"
             .to_owned(),
     );
     skipped.push(
-        "codegen --check, typos, Markdown lint, internal links, zizmor and scenario validation: \
-         they join with WP0 phase B"
+        "zizmor: CI's hygiene job runs it through zizmor-action, which installs a hash-pinned \
+         wheel"
+            .to_owned(),
+    );
+    skipped.push(
+        "codegen --check, typos, Markdown lint, internal links and scenario validation: they \
+         join with WP0 phase B"
             .to_owned(),
     );
     (steps, skipped)
@@ -228,7 +243,7 @@ pub(crate) fn ci(guard_options: GuardOptions, out: &mut dyn Write) -> io::Result
     if ran == Ran::NoSlot {
         return finish(&ran, out);
     }
-    let lint = crate::lint_repo::main(&crate::repo_root(), out)?;
+    let lint = crate::lint_repo::main(&crate::repo_root(), None, out)?;
     let lint_passed = lint == ExitCode::SUCCESS;
     let code = finish(&ran, out)?;
     writeln!(out, "xtask: {}: lint-repo", if lint_passed { "passed" } else { "FAILED" })?;
@@ -314,7 +329,7 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
     // Phase A: CI does not run `lint-repo` yet and `main` still has findings in WP10's crates
     // (docs/wp/WP0-foundation.md), so the hook reports them without blocking the push. It blocks
     // once phase B adds `lint-repo` to CI.
-    if crate::lint_repo::main(&crate::repo_root(), out)? != ExitCode::SUCCESS {
+    if crate::lint_repo::main(&crate::repo_root(), None, out)? != ExitCode::SUCCESS {
         writeln!(
             out,
             "xtask: lint-repo found problems (above); the push goes on, since CI does not run \
@@ -365,7 +380,7 @@ pub(crate) fn sim(options: &SimOptions, out: &mut dyn Write) -> io::Result<ExitC
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_spelling_of_a_release_build_takes_both_slots() {
+    fn every_spelling_of_a_release_build_takes_every_slot() {
         let args = |list: &[&str]| list.iter().map(|&a| a.to_owned()).collect::<Vec<_>>();
         for release in
             [&["--release"][..], &["-r"], &["--profile", "release"], &["--profile=release"]]
@@ -470,8 +485,25 @@ mod tests {
             "Windows skips the Linux compile"
         );
         assert!(skipped.iter().any(|s| s.contains("mutants")), "mutants never run locally");
+        assert!(
+            skipped.iter().any(|reason| ["Mesh", "Node 24", "tests", "license", "host"]
+                .iter()
+                .all(|part| reason.contains(part))),
+            "name the Mesh checks and why they run in CI: {skipped:?}"
+        );
         let (_, without_tools) = ci_steps(false, &|_| false);
         assert!(without_tools.iter().any(|s| s.contains("cargo-deny")), "a missing tool is named");
+    }
+
+    #[test]
+    fn machete_only_scans_eileens_rust_directories() {
+        let (steps, _) = ci_steps(false, &|_| true);
+        let machete = steps.iter().find(|step| step.label == "cargo-machete").unwrap();
+        let args = args_of(machete);
+        assert_eq!(args, ["machete", "crates", "xtask", "fuzz"], "omit the imported manifests");
+        let workflow = include_str!("../../.github/workflows/ci.yml");
+        let command = format!("run: cargo {}", args.join(" "));
+        assert!(workflow.lines().any(|line| line.trim() == command), "CI uses {command}");
     }
 
     #[test]

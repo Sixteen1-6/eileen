@@ -12,11 +12,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eileen_buildguard::clock::{Clock, RealClock};
-use eileen_buildguard::samples::{self, PagingWindow, Sample, Source, Store};
+use eileen_buildguard::samples::{self, HourSummary, PagingWindow, Sample, Source, Store};
 use eileen_buildguard::slots::{self, Holder, Slot};
 use eileen_buildguard::{CargoChild, CargoInvocation, spawn_cargo};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use crate::support::listen_for_end;
 use crate::support::read_ready;
 
@@ -50,11 +50,29 @@ fn invocation(mode: &str) -> CargoInvocation {
 }
 
 /// Starts the stand-in rustc in this process's job or group and returns once it says ready
-/// (on Linux, once it listens for a test to see it end).
+/// (on Unix, once it listens for a test to see it end).
 fn fake_rustc() -> CargoChild {
     let mut rustc = spawn_cargo(&invocation("fake-rustc").piped_stdout().in_caller_job()).unwrap();
     assert_eq!(read_ready(&mut BufReader::new(rustc.take_stdout().unwrap())), "rustc");
     rustc
+}
+
+/// A runtime writing the summary of the hour ending at `EILEEN_BG_AT`.
+fn append_hour() {
+    let at_ms = std::env::var("EILEEN_BG_AT").unwrap().parse().unwrap();
+    let hour = HourSummary {
+        at_ms,
+        avail_p10_mb: 900,
+        avail_p50_mb: 1_800,
+        avail_p90_mb: 2_700,
+        headroom_p10_mb: 5_500,
+        paging_p75_kb_s: 3_000,
+        plan_items_mb: 400,
+        slot_held_pct: 0,
+        samples: 720,
+        src: Source::Runtime,
+    };
+    samples::append_hour(&hour).unwrap();
 }
 
 #[test]
@@ -88,8 +106,12 @@ fn entry() {
                 PagingWindow { at_ms, paging_kb_s: 777, slot_held: false, src: Source::Runtime };
             samples::append_paging(&window).unwrap();
         }
-        // A build holding slot 0 until it is killed.
+        // A runtime writing the summary of the hour ending at EILEEN_BG_AT.
+        "append-hour" => append_hour(),
+        // A build holding slot EILEEN_BG_SLOT until it is killed.
         "hold-slot" => {
+            let index: u8 = std::env::var("EILEEN_BG_SLOT").unwrap().parse().unwrap();
+            let slot = Slot::ALL.into_iter().find(|slot| slot.index() == index).unwrap();
             let store = Store::machine().unwrap();
             let holder = Holder {
                 pid: std::process::id(),
@@ -97,8 +119,8 @@ fn entry() {
                 command: "cargo xtask test".to_owned(),
                 started_ms: RealClock.now_ms(),
             };
-            let _held = slots::try_take_slot(store.root(), Slot::Zero, &holder).unwrap().unwrap();
-            say_ready("slot 0");
+            let _held = slots::try_take_slot(store.root(), slot, &holder).unwrap().unwrap();
+            say_ready(&format!("slot {index}"));
             block();
         }
         // `cargo xtask` running a build: starts a stand-in cargo in its kill-on-close job, as
@@ -113,7 +135,7 @@ fn entry() {
         // with no job or group of its own (so only xtask's can take it), waits until it is
         // ready, says both process ids, and waits.
         "fake-cargo" => {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             let _end = listen_for_end();
             let rustc = fake_rustc();
             say_ready(&format!("{} {}", std::process::id(), rustc.id()));
@@ -128,7 +150,7 @@ fn entry() {
             let _left_running = std::mem::ManuallyDrop::new(rustc);
         }
         "fake-rustc" => {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             let _end = listen_for_end();
             say_ready("rustc");
             block();

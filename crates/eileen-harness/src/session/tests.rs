@@ -20,14 +20,14 @@ use super::{
     BRAIN_ALLOWLIST, CLAUDE_FLAGS, CLAUDE_UNLISTED_FLAGS, HostEnv, PASS_THROUGH, SessionError,
     SessionFiles, is_denylisted, mcp_tool_timeout_ms, session_files, under_claude_folder,
 };
-use crate::{HarnessConfig, SUBAGENT_TOOLS};
+use crate::HarnessConfig;
 
 /// What makes the fixture's paths absolute on this OS: a drive on Windows, where a path that
 /// starts with a slash alone is relative to the current drive.
 const ROOT: &str = if cfg!(windows) { "C:" } else { "" };
 
 /// `path`, which starts with a slash, made absolute on this OS.
-fn abs(path: &str) -> String {
+pub(super) fn abs(path: &str) -> String {
     format!("{ROOT}{path}")
 }
 
@@ -35,13 +35,17 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-const SESSION_VARS: [&str; 8] = [
+pub(super) const SESSION_VARS: [&str; 12] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
+    "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
     "TRACEPARENT",
 ];
@@ -55,7 +59,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         session,
         pool: None,
         kind,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-sonnet-5-5".to_owned(),
         effort: None,
         cwd: format!("run/{session}/cwd"),
@@ -85,7 +89,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
             token: SessionToken::new(HOOK_TOKEN.to_owned()),
         },
         shim: ShimEndpoint {
-            pipe: format!(r"\\.\pipe\eileen-dispatch-{session}"),
+            pipe: format!("eileen-dispatch-{session}"),
             token: SessionToken::new(SHIM_TOKEN.to_owned()),
         },
     }
@@ -119,7 +123,13 @@ fn computer_use_worker() -> SessionSpec {
     spec
 }
 
-fn brain() -> SessionSpec {
+pub(super) fn librarian() -> SessionSpec {
+    let mut spec = base_spec(session_id(4), JobKind::Librarian, vec![Toolset::Learn]);
+    spec.env = EnvPolicy::ConstructedAllowlist;
+    spec
+}
+
+pub(super) fn brain() -> SessionSpec {
     let mut spec = base_spec(session_id(3), JobKind::Act, vec![Toolset::Brain, Toolset::Act]);
     spec.model = "claude-haiku-5-5".to_owned();
     spec.effort = Some(Effort::Low);
@@ -132,7 +142,7 @@ fn brain() -> SessionSpec {
 /// The approved browser server's command, under the data folder.
 const BROWSER_SERVER: &str = "/data/eileen/mcp/browser/node_modules/.bin/mcp-server";
 
-fn config() -> HarnessConfig {
+pub(super) fn config() -> HarnessConfig {
     let browser = McpServerConfig {
         registry_id: "io.example/browser-mcp".to_owned(),
         package_type: PackageType::Npm,
@@ -195,7 +205,7 @@ const KEPT: [&str; 13] = [
 
 /// A user's Windows environment with one of each kind of variable: the brain's allowlist, the
 /// denylist in several spellings, the pass-through list, and ordinary variables.
-fn host() -> HostEnv {
+pub(super) fn host() -> HostEnv {
     let vars = [
         ("Path", "/usr/bin"),
         ("SystemRoot", r"C:\Windows"),
@@ -232,6 +242,10 @@ fn host() -> HostEnv {
         ("NO_PROXY", "localhost"),
         ("NODE_EXTRA_CA_CERTS", "/etc/ssl/extra.pem"),
         ("ENABLE_CLAUDEAI_MCP_SERVERS", "true"),
+        ("max_mcp_output_tokens", "5000"),
+        ("eileen_core_pid", "1"),
+        ("Claude_Code_Disable_Background_Tasks", "0"),
+        ("CLAUDE_AUTO_BACKGROUND_TASKS", "1"),
     ];
     HostEnv {
         vars: vars.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
@@ -242,7 +256,7 @@ fn host() -> HostEnv {
     }
 }
 
-fn files(spec: &SessionSpec) -> SessionFiles {
+pub(super) fn files(spec: &SessionSpec) -> SessionFiles {
     session_files(spec, &config(), &host()).unwrap()
 }
 
@@ -273,12 +287,12 @@ fn portable_argv(files: &SessionFiles) -> Vec<String> {
 }
 
 /// The value after `flag` in the command line.
-fn flag_value<'a>(files: &'a SessionFiles, flag: &str) -> Option<&'a str> {
+pub(super) fn flag_value<'a>(files: &'a SessionFiles, flag: &str) -> Option<&'a str> {
     let at = files.argv.iter().position(|arg| arg == flag)?;
     files.argv.get(at + 1).map(String::as_str)
 }
 
-fn all_three() -> [(&'static str, SessionSpec); 3] {
+pub(super) fn all_three() -> [(&'static str, SessionSpec); 3] {
     [("coding", coding_worker()), ("computer use", computer_use_worker()), ("brain", brain())]
 }
 
@@ -414,7 +428,7 @@ fn the_brain_environment_holds_only_the_allowlist() {
     for name in files.env.names() {
         let allowed = BRAIN_ALLOWLIST.iter().any(|var| var.eq_ignore_ascii_case(name));
         assert!(
-            allowed || SESSION_VARS.contains(&name),
+            allowed || SESSION_VARS.contains(&name) || off_switches::BRAIN_VARS.contains(&name),
             "{name} is neither on the brain's allowlist nor the session's own"
         );
     }
@@ -456,7 +470,7 @@ fn on_a_host_whose_names_keep_case_each_spelling_is_its_own_variable() {
     }
     assert_eq!(
         worker.env.get("PATH"),
-        Some(format!("/USR/BIN{separator}/usr/bin").as_str()),
+        Some(format!("/usr/bin{separator}/USR/BIN").as_str()),
         "a toolchain folder in another case is another folder"
     );
     assert_eq!(worker.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "Eileen's own");
@@ -476,6 +490,8 @@ fn a_session_variable_replaces_the_users_in_every_spelling() {
         assert_eq!(spellings, 1, "{var} appears once, whatever case the user's copy had");
     }
     assert_eq!(files.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors are off");
+    let pid = std::process::id().to_string();
+    assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(pid.as_str()), "not the user's");
 }
 
 #[test]
@@ -492,21 +508,6 @@ fn the_registry_path_and_the_brain_path_replace_the_users() {
     );
     let brain = session_files(&brain(), &config(), &host).unwrap();
     assert_eq!(brain.env.get("PATH"), Some("/system/bin"), "the brain's constructed PATH");
-}
-
-#[test]
-fn a_coding_session_gets_missing_toolchain_folders_first() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let mut host = host();
-    host.toolchain_dirs = vec!["/home/someone/.cargo/bin".to_owned(), "/usr/bin".to_owned()];
-    let coding = session_files(&coding_worker(), &config(), &host).unwrap();
-    assert_eq!(
-        coding.env.get("PATH"),
-        Some(format!("/home/someone/.cargo/bin{separator}/usr/bin").as_str()),
-        "the missing folder goes first and a present one is not repeated"
-    );
-    let other = session_files(&computer_use_worker(), &config(), &host).unwrap();
-    assert_eq!(other.env.get("PATH"), Some("/usr/bin"), "only coding sessions get them");
 }
 
 #[test]
@@ -540,6 +541,9 @@ fn no_token_appears_in_either_file_or_the_command_line() {
         assert_eq!(files.env.get("EILEEN_SHIM_TOKEN"), Some(SHIM_TOKEN), "{kind}: shim token");
         assert!(settings.contains("Bearer $EILEEN_HOOK_TOKEN"), "{kind}: interpolated");
         assert!(mcp.contains("${EILEEN_SHIM_TOKEN}"), "{kind}: interpolated by the CLI");
+        let core = std::process::id().to_string();
+        assert_eq!(files.env.get("EILEEN_CORE_PID"), Some(core.as_str()), "{kind}: this process");
+        assert!(mcp.contains("${EILEEN_CORE_PID}"), "{kind}: interpolated by the CLI");
         let debug = format!("{files:?}");
         assert!(!debug.contains(HOOK_TOKEN) && !debug.contains(SHIM_TOKEN), "{kind}: Debug");
     }
@@ -565,29 +569,6 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
             Some(&Value::Bool(true)),
             "{kind}: no shell from a skill"
         );
-    }
-}
-
-#[test]
-fn disallowed_tools_names_task_and_agent_and_tools_never_lists_them() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent"], "both names of the subagent tool");
-    for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned()]);
-        spec.allowed_tools.push("Agent".to_owned());
-        spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
-        let files = files(&spec);
-        assert_eq!(
-            flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,WebSearch"),
-            "{kind}: the subagent tools first, each once"
-        );
-        for flag in ["--tools", "--allowedTools"] {
-            let listed = flag_value(&files, flag).unwrap_or_default();
-            assert!(
-                !listed.split(',').any(|tool| SUBAGENT_TOOLS.contains(&tool)),
-                "{kind}: {flag} lists a subagent tool"
-            );
-        }
     }
 }
 
@@ -796,3 +777,8 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
         assert!(!is_denylisted(name), "{name}");
     }
 }
+
+mod brain_env;
+mod grounds;
+mod off_switches;
+mod worker_path;

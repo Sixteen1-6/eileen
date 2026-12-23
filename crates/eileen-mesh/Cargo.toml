@@ -1,0 +1,28 @@
+[package]
+name = "eileen-mesh"
+description = "Mesh: the encrypted link between a person's computers, and the client of an OpenHarness daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.eileen]
+process = "core"
+owns = "WP12"
+unsafe = "forbid"
+
+[dependencies]
+# Derives a pairing code's key and a machine key's fingerprint, each under its own context.
+blake3.workspace = true
+# The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
+serde_json.workspace = true
+# The WebSocket handshake's Sec-WebSocket-Accept check; the frames are read here, sans-IO.
+sha1.workspace = true
+# The Noise handshakes and ciphers of the link; only `link` names it.
+snow.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

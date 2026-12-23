@@ -1,13 +1,24 @@
 //! The commands of BUILD.md section 3.5 that `eileen-runtime` implements, which `eileen-cli`
 //! dispatches here: `run`, `say`, `status`, `jobs`, `about`, `setup`, `doctor` (every check but
 //! `claude`), `voice` (forwarded to `eileen-speech.exe`), `trace`, `logs`, `incident`, `debug`,
-//! `mcp-probe` and `bench`. A stub until WP2 builds them: each says it is not built yet.
+//! `mcp-probe` and `bench`. `run` (its start and stop; [`run()`]), `incident show` and
+//! `doctor machine` run so far.
+
+pub(crate) mod incident;
+mod machine;
+mod run;
+
+pub use run::servers::{
+    NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
+    shim_path,
+};
+pub use run::speech::speech;
+pub use run::{Root, Wired, run};
 
 use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use eileen_contracts::ports::Component;
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -24,6 +35,51 @@ pub enum CliError {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// No user data directory can be located.
+    #[error("Cannot find Eileen's data directory. Set EILEEN_DATA_DIR.")]
+    NoDataDir,
+    /// There are no incident bundles with both a manifest and a diagnostic lane.
+    #[error("No incident has been captured yet.")]
+    NoIncident,
+    /// The bundle could not be read. Paths can contain personal data.
+    #[error("Could not read the incident ({0}).")]
+    IncidentRead(std::io::ErrorKind),
+    /// The manifest does not parse or names another incident. The parser's message is dropped
+    /// because it could quote the user's note.
+    #[error("The incident manifest is invalid or its ID does not match the directory.")]
+    InvalidManifest,
+    /// One of the bundle's files exceeds the reader's memory budget.
+    #[error("The incident's {0} is too large to summarise.")]
+    IncidentTooLarge(&'static str),
+    /// The diagnostic lane is empty or damaged.
+    #[error("The incident's events.jsonl contains no readable spans or events.")]
+    NoDiagnostics,
+    /// The summary could not be written to standard output.
+    #[error("Could not print the incident summary ({0}).")]
+    IncidentOutput(std::io::ErrorKind),
+    /// No folder for the machine-wide files can be located: which variables are missing.
+    #[error("Cannot find the folder of Eileen's machine-wide files: {0}.")]
+    NoMachineRoot(String),
+    /// A doctor's report could not be written to standard output.
+    #[error("Could not print the report ({0}).")]
+    DoctorOutput(std::io::ErrorKind),
+    /// A part `eileen run` needs before the core runs could not be made.
+    #[error("Eileen could not start: {0} ({1}).")]
+    Start(&'static str, std::io::ErrorKind),
+    /// Tracing could not start: which part, never the error's words, which can quote the log
+    /// folder.
+    #[error("Eileen could not start its logs: {0}.")]
+    Tracing(&'static str),
+    /// The OS's random generator failed, so no session id was minted.
+    #[error("Eileen could not start: the OS's random generator failed.")]
+    Random,
+    /// A part the run needs could not be made, found before any component started: a server's
+    /// pipe, the core's own tools, or two components that claim one family.
+    #[error("Eileen could not start: {0}.")]
+    Wiring(String),
+    /// A component or the core ended the run. Names the component, never what it said.
+    #[error("Eileen stopped: {0}.")]
+    Stopped(String),
 }
 
 /// `eileen run`: start everything.
@@ -36,11 +92,17 @@ pub struct RunArgs {
     /// Read the microphone from a WAV file instead, as `wav:<file>`.
     #[arg(long, value_name = "wav:F")]
     pub audio_source: Option<String>,
-    /// Write what Eileen says to a WAV file instead of the speakers, as `capture:<file>`.
+    /// Write what Eileen says to a new WAV file instead of the speakers, as `capture:<file>`.
     #[arg(long, value_name = "capture:F")]
     pub audio_sink: Option<String>,
-    /// Use the stub harness playing this script instead of the claude CLI.
-    #[arg(long, value_name = "SCRIPT")]
+    /// For tests: hear a line of this file for each turn of the recording, with a tone for a
+    /// voice, instead of the speech models. Needs `--audio-source` and a `--data-dir` other than
+    /// the default.
+    #[arg(long, value_name = "LINES", requires_all = ["audio_source", "data_dir"])]
+    pub stub_speech: Option<PathBuf>,
+    /// For tests: use the stub harness playing this script instead of the claude CLI. Needs a
+    /// `--data-dir` other than the default.
+    #[arg(long, value_name = "SCRIPT", requires = "data_dir", conflicts_with = "replay_models")]
     pub stub_harness: Option<PathBuf>,
     /// Answer brain and worker commands from the recordings in this folder.
     #[arg(long, value_name = "DIR")]
@@ -91,7 +153,7 @@ pub enum JobsCommand {
 }
 
 /// The checks of `eileen doctor` the runtime runs; `eileen doctor claude` is the harness's.
-#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum DoctorCheck {
     /// The microphone, the speakers and echo cancellation.
     Audio,
@@ -133,7 +195,8 @@ pub struct TraceArgs {
 pub enum IncidentCommand {
     /// List the incidents.
     List,
-    /// Summarise one incident.
+    /// Summarise the latest captured incident.
+    #[command(arg(clap::Arg::new("target").value_parser(["last"])))]
     Show,
     /// Capture an incident now.
     Capture,
@@ -154,11 +217,6 @@ pub enum DebugCommand {
 
 const fn not_built(command: &'static str) -> Result<(), CliError> {
     Err(CliError::NotBuilt { command })
-}
-
-/// Runs `eileen run` with the components the composition root wired.
-pub fn run(_args: RunArgs, _components: Vec<Box<dyn Component>>) -> Result<(), CliError> {
-    not_built("eileen run")
 }
 
 /// Runs `eileen say`.
@@ -187,8 +245,11 @@ pub const fn setup() -> Result<(), CliError> {
 }
 
 /// Runs `eileen doctor`, every check or one.
-pub const fn doctor(_check: Option<DoctorCheck>) -> Result<(), CliError> {
-    not_built("eileen doctor")
+pub fn doctor(check: Option<DoctorCheck>) -> Result<(), CliError> {
+    match check {
+        Some(DoctorCheck::Machine { bench }) => machine::show(bench),
+        _ => not_built("eileen doctor"),
+    }
 }
 
 /// Runs `eileen voice ...`, which passes its arguments to `eileen-speech.exe voice`.
@@ -207,8 +268,11 @@ pub const fn logs() -> Result<(), CliError> {
 }
 
 /// Runs `eileen incident`.
-pub const fn incident(_command: Option<IncidentCommand>) -> Result<(), CliError> {
-    not_built("eileen incident")
+pub fn incident(command: Option<IncidentCommand>) -> Result<(), CliError> {
+    match command {
+        Some(IncidentCommand::Show) => incident::show(),
+        _ => not_built("eileen incident"),
+    }
 }
 
 /// Runs `eileen debug`.

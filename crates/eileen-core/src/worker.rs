@@ -1,6 +1,6 @@
 //! A job's worker session (BUILD.md sections 2.5 and 3.3.9): its cold `SessionSpec`, its
 //! events, which bind the job once the session is ready and end it with its last turn, and its
-//! gating hooks.
+//! gating hooks, held until the session's first checked init (section 3.3.8).
 //!
 //! A session gets its kind's built-in tools (section 3.3.9) narrowed to the file tools the
 //! minimal hook can pass, and `--allowedTools` repeats them with Eileen's own tools. The
@@ -13,14 +13,14 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Effect, PathClass, Record};
 use eileen_contracts::harness::{
     EnvPolicy, HookDecision, HookEndpoint, HookReply, HookRequest, JobBinding, PermissionDecision,
-    SessionSpec, SessionToken, ShimEndpoint, WorkerCmd, WorkerEvent,
+    SessionSpec, SessionToken, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
-use eileen_contracts::ids::{JobId, TraceCtx, WorkerSessionId};
+use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobKind, Route, Toolset};
 
 use crate::job::{End, TASK_CHARS, cut};
 use crate::lifecycle::Step;
-use crate::{Core, Cx, job_ctx};
+use crate::{Core, Cx, TimerKind, job_ctx};
 
 /// The built-in file tools whose hooks may pass when the job's kind has them and every path is
 /// the job's. `Glob` is left out: its pattern can reach outside the job's folder while only its
@@ -36,6 +36,25 @@ const DENIED: &str = "Eileen allows only file tools inside the job's own folder 
 
 /// The answer to the `PermissionRequest` tripwire (section 2.5).
 const TRIPWIRE: &str = "Eileen answers approvals through its own tool; do not retry this call.";
+
+/// Only the file check's result has to wait for init. Never queue tool input or paths.
+pub(crate) struct HeldHook {
+    job: JobId,
+    session: WorkerSessionId,
+    request: u64,
+    local_file: bool,
+    until: MonoTime,
+}
+
+/// Bound the whole core's queue even if a worker floods the guard before init.
+pub(crate) const MAX_HELD_HOOKS: usize = 64;
+const HOOK_WAIT_NS: u64 = 10_000_000_000;
+
+fn answer_hook(cx: &mut Cx<'_>, ctx: TraceCtx, session: WorkerSessionId, request: u64, pass: bool) {
+    let decision =
+        if pass { HookDecision::None } else { HookDecision::Deny { reason: DENIED.to_owned() } };
+    cx.push(ctx, Effect::Hook(session, HookReply::PreToolUse { request, decision }));
+}
 
 /// What comes between the task and the words the user added, at the bind.
 const ADDED: &str = "\n\nThe user added: ";
@@ -152,9 +171,33 @@ impl Core {
     ) {
         let Some((id, live)) = self.jobs.by_session(session) else { return };
         let end = match event {
-            WorkerEvent::Init { .. } => {
+            WorkerEvent::Ready { .. } => {
                 self.bind(cx, id);
                 return;
+            }
+            WorkerEvent::Init { .. } => {
+                let Some(live) = self.jobs.live.get_mut(&id).filter(|live| live.bound) else {
+                    return;
+                };
+                // The driver offers interrupts only from the first init on, so a steer told
+                // to the session before it sent its words alone and interrupts now.
+                if !live.initialized && live.owed > 1 {
+                    cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));
+                }
+                live.initialized = true;
+                return;
+            }
+            WorkerEvent::Refused { reason } => {
+                // Every session starts with vendor memory off until the D77 gate passes.
+                let why = match reason {
+                    WorkerRefusal::EileenNotConnected => {
+                        "the worker could not reach Eileen's tools"
+                    }
+                    WorkerRefusal::MemoryPathReported => {
+                        "the worker reported a notes folder Eileen did not give it"
+                    }
+                };
+                End::Failed { why: why.to_owned() }
             }
             // The turn a steer interrupted ended; the steer's own turn is still to come.
             WorkerEvent::TurnDone { .. } if live.bound && live.owed > 1 => {
@@ -176,17 +219,20 @@ impl Core {
                 End::Failed { why: "the worker stopped before it finished".to_owned() }
             }
             WorkerEvent::AuthFailed { .. } => {
-                End::Failed { why: format!("{} is not signed in", Route::Claude.display_name()) }
+                End::Failed { why: format!("{} is not signed in", Route::CLAUDE.display_name()) }
             }
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
+            }
+            WorkerEvent::RateLimit(usage) => {
+                self.plan_usage = usage;
+                return;
             }
             WorkerEvent::Narration { .. }
             | WorkerEvent::Text { .. }
             | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
-            | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);
@@ -244,12 +290,24 @@ impl Core {
                         matches!(path.class, PathClass::JobFolder | PathClass::JobTemp)
                             && !path.git_component
                     });
-                let decision = if ours {
-                    HookDecision::None
-                } else {
-                    HookDecision::Deny { reason: DENIED.to_owned() }
-                };
-                cx.push(ctx, Effect::Hook(session, HookReply::PreToolUse { request, decision }));
+                if let Some((job, live)) = live
+                    && !live.initialized
+                {
+                    if self.held_hooks.len() >= MAX_HELD_HOOKS {
+                        answer_hook(cx, ctx, session, request, false);
+                        return;
+                    }
+                    let until = MonoTime(cx.now.0.saturating_add(HOOK_WAIT_NS));
+                    self.held_hooks.push_back(HeldHook {
+                        job,
+                        session,
+                        request,
+                        local_file: ours,
+                        until,
+                    });
+                    return;
+                }
+                answer_hook(cx, ctx, session, request, ours);
             }
             HookRequest::PermissionRequest { request, .. } => {
                 let decision = PermissionDecision::Deny { reason: TRIPWIRE.to_owned() };
@@ -265,6 +323,30 @@ impl Core {
             | HookRequest::SubagentStop
             | HookRequest::Stop { .. }
             | HookRequest::StopFailure { .. } => {}
+        }
+    }
+
+    /// Run after each step so every way a job ends, including cancel and reroute, denies
+    /// its outstanding calls. An init racing a late timer cannot extend a hook's deadline.
+    pub(crate) fn answer_held_hooks(&mut self, cx: &mut Cx<'_>) {
+        if self.held_hooks.is_empty() {
+            return;
+        }
+        self.held_hooks.retain(|hook| {
+            let live = self.jobs.live.get(&hook.job);
+            let current = live.filter(|live| live.session == hook.session && cx.now < hook.until);
+            if current.is_some_and(|live| !live.initialized) {
+                return true;
+            }
+            let pass = current.is_some() && hook.local_file;
+            answer_hook(cx, job_ctx(hook.job), hook.session, hook.request, pass);
+            false
+        });
+        // Deadlines are in arrival order. Later calls cannot postpone the first one's timer.
+        if let Some(first) = self.held_hooks.front() {
+            self.timers.set(cx, TimerKind::WorkerHooks, first.until);
+        } else {
+            self.timers.cancel(cx, TimerKind::WorkerHooks);
         }
     }
 }

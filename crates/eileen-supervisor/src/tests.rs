@@ -17,6 +17,9 @@ use tokio::time::timeout;
 
 use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
 
+mod callers;
+mod ipc;
+mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -56,7 +59,7 @@ fn lock_file(dir: &Path) -> File {
 }
 
 /// Holds `block.lock` so the blocking helpers stay alive until it is dropped.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn hold_block(dir: &Path) -> File {
     let file = lock_file(dir);
     file.try_lock().unwrap();
@@ -83,7 +86,7 @@ fn say_ready(text: &str) {
 /// Blocks until a supervised child writes its `ready ...` line, skipping the test harness's
 /// own lines, and returns the rest of it with the reader, which the test keeps while the child
 /// runs. A child that ends without one fails the test.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 async fn read_ready(
     child: &mut crate::Child,
 ) -> (String, tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>) {
@@ -161,7 +164,9 @@ fn helper_entry() {
             write_pids(&dir, &guard.pid.to_string());
         }
         #[cfg(target_os = "linux")]
-        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice") => {
+        name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
+        | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
+        | "tree-forks-below") => {
             linux::helper_entry(name, &dir);
         }
         // Blocks until released, then exits with 259, which is STILL_ACTIVE.
@@ -169,6 +174,51 @@ fn helper_entry() {
         "exit-259" => {
             lock_file(&dir).lock().unwrap();
             crate::ffi::process::exit_now(259)
+        }
+        // A client of the pipe its environment names, for the test of both ends' process ids.
+        #[cfg(windows)]
+        "pipe-client" => ipc::win::helper_client(),
+        // A client of the loopback port its environment names, for the test of its owner.
+        #[cfg(windows)]
+        "tcp-client" => callers::win::helper_tcp_client(),
+        // Commits more memory than its job allows.
+        #[cfg(windows)]
+        "allocate" => jobs::win::helper_allocate(),
+        // The Linux pipe tests' helpers: a client, a server and client found through
+        // `XDG_RUNTIME_DIR`, the folder they would use, and a server whose accepts run out of
+        // descriptors.
+        #[cfg(target_os = "linux")]
+        name @ ("pipe-client" | "pipe-env" | "pipe-folder" | "pipe-out-of-fds") => {
+            ipc::linux::helper_entry(name, &dir);
+        }
+        // The Linux caller checks' helpers: processes that leave their session or group, or are
+        // not dumpable, a job's child with such grandchildren or an orphan, and a loopback client.
+        #[cfg(target_os = "linux")]
+        name @ ("peer-undumpable"
+        | "peer-own-session"
+        | "peer-own-group"
+        | "peer-parent"
+        | "peer-parent-exits"
+        | "peer-orphans"
+        | "peer-parent-undumpable"
+        | "tcp-client-linux") => {
+            callers::linux::helper_entry(name, &dir);
+        }
+        // The macOS pipe tests' helpers: a client, a server whose accepts run out of descriptors,
+        // and both with the cache folder moved; and the caller checks', a client that runs
+        // another program and a process that waits.
+        #[cfg(target_os = "macos")]
+        name @ ("pipe-client" | "pipe-out-of-fds" | "pipe-moved") => {
+            ipc::macos::helper_entry(name, &dir);
+        }
+        #[cfg(target_os = "macos")]
+        name @ ("peer-execs" | "peer-waits" | "tcp-client-macos") => {
+            callers::macos::helper_entry(name, &dir);
+        }
+        // And its registry's: a job's child with descendants that leave its session or its tree.
+        #[cfg(target_os = "macos")]
+        name @ ("job-parent" | "job-leaves" | "job-orphans" | "job-execs") => {
+            jobs::macos::helper_entry(name, &dir);
         }
         other => panic!("unknown helper {other}"),
     }
@@ -292,6 +342,34 @@ fn a_chatty_child_exits_when_its_caller_only_polls_try_wait() {
     assert_hostile_lines_forwarded(&captured);
 }
 
+/// Once `try_wait` has seen the exit nothing signals the child again: its id, and once its
+/// group is empty the group's id, may belong to another process by then. With nothing left in
+/// the group a `killpg` would fail with `ESRCH`, so an `Ok` shows none was sent.
+#[cfg(unix)]
+#[test]
+fn killing_a_child_after_try_wait_saw_it_exit_signals_nothing() {
+    let dir = TempDir::new("kill-after-reap");
+    let ((), _captured) = test_support::capture(|| {
+        current_thread().block_on(async {
+            let mut child = spawn(&ChildSpec { piped: false, ..helper("stderr", &dir.0) }).unwrap();
+            let polling = async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        return status;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            };
+            let status = timeout(EXITS_WITHIN, polling).await.expect("the helper exits");
+            assert_eq!(status.code(), Some(101), "the helper's failure comes back");
+            assert_eq!(child.id(), None, "the freed id is forgotten");
+            child.start_kill().expect("a reaped child is not signalled");
+            assert_eq!(child.try_wait().unwrap(), Some(status), "the same status again");
+            forwarded(child.forward_stderr().unwrap()).await;
+        });
+    });
+}
+
 #[test]
 fn a_raw_stderr_pipe_nobody_took_is_forwarded_on_request() {
     let dir = TempDir::new("stderr-raw-forwarded");
@@ -335,7 +413,7 @@ fn raw_stderr_hands_the_caller_every_byte() {
     assert!(captured.events_named(names::CHILD_STDERR).is_empty(), "nothing forwarded it");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_quiet_child_leaves_the_blocking_pool_free() {
     let dir = TempDir::new("stderr-quiet");

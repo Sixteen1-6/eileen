@@ -3,6 +3,72 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 ---
 {
   "definitions": {
+    "EngineManifest": {
+      "additionalProperties": false,
+      "description": "One voice engine's manifest (BUILD.md section 2.8, decision D94): the small TOML file the user\ninstalls on this machine for an engine that runs as a local command, or the entry a built-in\nengine registers in code. `eileen-speech` validates it, registers the engine under its name,\nand starts nothing until a voice speaks with it. A command engine described in TOML:\n\n```toml\nname = \"ming-3\"\nruntime = \"mlx\"\nmodel = \"/Users/me/models/ming-3\"\nplatforms = [\"mac_os\"]\nlanguages = { listed = [\"en\", \"zh\"] }\ncloning = false\nstreaming = true\nlicence = \"MIT\"\ncommand = [\"/Users/me/voice/ming-bridge\", \"--stdio\"]\n```\n\nA command engine speaks the speech pipe's frames over its standard input and output, and its\n`Speak` names the voice but carries no reference clip, so a command engine cannot speak in a\ncloned voice until that protocol carries the consented reference.",
+      "properties": {
+        "cloning": {
+          "description": "Whether it can speak in a consented, cloned voice.",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "For an engine that runs as a local command, the absolute path of its executable, then its\narguments, passed as written with no shell. Absent for a built-in engine.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-eileen-text": "personal"
+        },
+        "languages": {
+          "$ref": "#/$defs/LanguageSupport",
+          "default": {
+            "listed": []
+          },
+          "description": "The languages its model's publisher lists. Omitted, the manifest claims none."
+        },
+        "licence": {
+          "description": "The model's terms.",
+          "type": "string"
+        },
+        "model": {
+          "description": "For a command engine, the model's absolute path, which the command receives in\n`EILEEN_VOICE_MODEL`; for a built-in engine, its entry in `models.toml`.",
+          "type": "string",
+          "x-eileen-text": "personal"
+        },
+        "name": {
+          "description": "The name `voice.engines.<voice>` selects: 1 to 64 bytes of lowercase ASCII letters,\ndigits, `-`, `.` and `_`, starting with a letter or digit, unique on the machine.",
+          "type": "string"
+        },
+        "platforms": {
+          "description": "The operating systems it runs on.",
+          "items": {
+            "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "description": "The runtime that loads the model, for example `mlx` or `ort`.",
+          "type": "string"
+        },
+        "streaming": {
+          "description": "Whether it can hand over audio before it finishes a clause.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "runtime",
+        "model",
+        "platforms",
+        "cloning",
+        "streaming",
+        "licence"
+      ],
+      "type": "object"
+    },
     "EnrollKind": {
       "description": "What an enrollment records.",
       "oneOf": [
@@ -42,7 +108,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "seq": {
-          "description": "On an audio frame, its number among the frames captured since the core started, from 1\n(decision D81). It never restarts with a connection, so a replayed frame keeps the number\nit was captured with, and a gap in the numbers is frames the ring dropped. On every frame\nthe speech process sends, the number of the newest audio frame it has read, or 0 before\nthe first. Zero on the core's other frames.",
+          "description": "On an audio frame, its number among the frames captured since the core started, from 1\n(decision D81). It never restarts with a connection, so a replayed frame keeps the number\nit was captured with, and a gap in the numbers is frames the ring dropped. On a frame the\nspeech process sends, the number of the newest audio frame it has read, or 0 before the\nfirst; but an event that waited for an engine, as an `EndOfTurn` waits for its last words,\ncarries the number of the audio frame that caused it, since the frames read after that one\ncan be the next turn's (decision D98). Zero on the core's other frames.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -55,7 +121,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "turn": {
-          "description": "On a `Pong` from the speech process, the ULID bytes of the turn open at the audio frame\nits `seq` names, or zeros when none is open (decision D81). Zeros on every other frame.",
+          "description": "On a `Pong` from the speech process, the ULID bytes of the turn open at the audio frame\nits `seq` names, or zeros when none is open (decision D81). A turn is open from its first\nspeech window until its `EndOfTurn` is sent, or until it is dropped because its speech was\ntoo short or capture broke. With more than one open this names the oldest (decision D98).\nZeros on every other frame.",
           "items": {
             "format": "uint8",
             "maximum": 255,

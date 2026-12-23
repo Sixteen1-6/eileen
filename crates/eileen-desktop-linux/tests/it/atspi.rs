@@ -1,13 +1,13 @@
-//! The AT-SPI2 client against fake services: the accessibility bus the launcher names and the
-//! addresses it refuses, the registry's applications, each object's reads, a gone app and an
-//! app's own error names, the walk's order, limits, budget and failures, children read by index
-//! and wrong counts, the password rule, the call timeout, the toolkit switch and the proxies'
-//! property caches.
+//! The AT-SPI2 client against fake services: the accessibility bus the launcher names, the
+//! addresses it refuses and the connect's bound, the registry's applications, each object's
+//! reads, a gone app and an app's own error names, the walk's order, limits, budget and failures,
+//! children read by index and wrong counts, the password role, the call timeout, the toolkit switch
+//! and the proxies' property caches. The rest of a text's read is in `text`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eileen_dbus_linux::testing::{PrivateBus, ready_now, round_trip};
+use eileen_dbus_linux::testing::{NoHelloBus, PrivateBus, SilentBus, ready_now, round_trip};
 use eileen_dbus_linux::{Names, owner_changes};
 use eileen_desktop_linux::{
     Accessible, Atspi, CALL_TIMEOUT, DbusError, Interfaces, Role, State, Walk, accessibility_bus,
@@ -15,7 +15,7 @@ use eileen_desktop_linux::{
 };
 use eileen_platform::TreeLimits;
 use tokio::time::Instant;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::fake::{
     App, DEFUNCT, FOCUSED, MANAGES_DESCENDANTS, NO_REPLY, NULL, Node, READ_ONLY, ROOT, SHOWING,
@@ -33,7 +33,7 @@ const BUDGET: Duration = Duration::from_millis(500);
 const SLOW: Duration = Duration::from_secs(1);
 
 /// The members of the method calls `stream`'s connection has received so far.
-fn members(stream: &mut zbus::MessageStream) -> Vec<String> {
+pub(crate) fn members(stream: &mut zbus::MessageStream) -> Vec<String> {
     let mut members = Vec::new();
     while let Some(message) = ready_now(stream) {
         let message = message.unwrap();
@@ -121,6 +121,47 @@ async fn an_address_that_is_not_a_unix_socket_is_refused() {
             "{address} is refused before any connect"
         );
     }
+}
+
+#[tokio::test]
+async fn an_accessibility_bus_that_never_answers_its_handshake_costs_one_call_timeout() {
+    let silent = SilentBus::start();
+    let session = Session::start(silent.address()).await;
+    pause_clock();
+    let started = Instant::now();
+    assert_eq!(
+        accessibility_bus(&session.conn, CALL_TIMEOUT).await.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "accessibility bus" },
+        "a socket that accepts and never answers: a bus there and hung, not an absent one"
+    );
+    let waited = started.elapsed();
+    assert!(
+        waited >= CALL_TIMEOUT && waited < CALL_TIMEOUT * 2,
+        "one call timeout, the connect's bound: {waited:?}"
+    );
+    assert_eq!(silent.hung_up(), [true], "its socket closed by the time the call answered");
+}
+
+#[tokio::test]
+async fn an_accessibility_bus_that_never_answers_hello_costs_one_call_timeout() {
+    let no_hello = NoHelloBus::start();
+    let session = Session::start(no_hello.address()).await;
+    // In real time: zbus reads the handshake's answers only as the runtime turns, so paused time
+    // would pass the bound before the client had read them.
+    let timeout = Duration::from_millis(100);
+    let started = Instant::now();
+    let answer = no_hello.answering(accessibility_bus(&session.conn, timeout)).await;
+    let waited = started.elapsed();
+    assert_eq!(
+        answer.unwrap_err(),
+        DbusError::DeadlineExceeded { call: "accessibility bus" },
+        "authenticated, and Hello never answered"
+    );
+    assert!(
+        waited >= timeout && waited < CALL_TIMEOUT,
+        "the call timeout given, not CALL_TIMEOUT: {waited:?}"
+    );
+    assert_eq!(no_hello.hung_up(), [true], "its socket closed by the time the call answered");
 }
 
 #[tokio::test]
@@ -230,10 +271,17 @@ async fn an_error_name_an_app_chose_is_not_kept() {
     app.add("/plain", Node::showing("plain", app.references(&["/rogue"]))).await;
     let _registry = registry_root(&a11y, Node { error_name: Some(name), ..Node::default() }).await;
     let atspi = Atspi::new(&a11y.connect().await);
-    let own = |what| DbusError::Invalid { what, detail: "an error name the app chose".to_owned() };
+    let own = |what| DbusError::Invalid {
+        what,
+        detail: "an error name the callee may have chosen".to_owned(),
+    };
     let rogue = app.object("/rogue");
     let error = atspi.accessible(&rogue).await.unwrap_err();
-    assert_eq!(error, own("accessible object"), "the read fails and says who named the error");
+    assert_eq!(
+        error,
+        own("accessible object"),
+        "the read fails and keeps no name the app may have chosen"
+    );
     assert!(!error.to_string().contains("Ignore"), "the name is not kept: {error}");
     assert_eq!(atspi.text(&rogue, 10).await.unwrap_err(), own("accessible text"), "a text read");
     let plain = atspi.accessible(&app.object("/plain")).await.unwrap();
@@ -511,7 +559,7 @@ async fn a_count_that_says_too_many_keeps_the_children_read() {
         atspi.children(&read, 10).await.unwrap_err(),
         DbusError::Invalid {
             what: "accessible object",
-            detail: "an error name the app chose".into()
+            detail: "an error name the callee may have chosen".into()
         },
         "a failed first read fails the listing"
     );
@@ -584,7 +632,8 @@ async fn password_text_is_refused_without_asking_for_it() {
     let password = Node { role: 40, text: Some("hunter2".to_owned()), ..Node::default() };
     let password = app.add("/password", password).await;
     let letter = "Dear \u{202E}Ada,\u{2066} the plan is long".to_owned();
-    let plain = app.add("/plain", Node { role: 61, text: Some(letter), ..Node::default() }).await;
+    let plain = Node { role: 61, text: Some(letter), any_range: true, ..Node::default() };
+    let plain = app.add("/plain", plain).await;
     app.add("/button", Node { role: 43, ..Node::default() }).await;
     let atspi = Atspi::new(&a11y.connect().await);
     assert_eq!(
@@ -592,7 +641,7 @@ async fn password_text_is_refused_without_asking_for_it() {
         DbusError::Refused { what: "accessible text", reason: "a password field" },
         "a password field is refused by its role"
     );
-    assert_eq!(*password.text_reads.lock().unwrap(), [], "its text is never asked for");
+    assert_eq!(count(&password.text_uses), 0, "nothing of its Text is ever asked for");
     let text = atspi.text(&app.object("/plain"), 9).await.unwrap();
     assert_eq!(text.get(), "Dear Ada,", "a plain field's text, sanitized and kept to 9 characters");
     assert_eq!(*plain.text_reads.lock().unwrap(), [(0, 9)], "asked once, for the first 9");
@@ -609,7 +658,9 @@ async fn each_call_is_bounded_by_the_call_timeout() {
     let app = App::start(&a11y).await;
     app.add("/silent", Node { silent: true, ..Node::default() }).await;
     let session = Session::start(a11y.address()).await;
-    let timeout = Duration::from_millis(100);
+    // 400 ms: the connect to the fake's bus daemon, another process, must finish within it, so it
+    // gets room on a loaded runner; still half of CALL_TIMEOUT, the upper bound checked below.
+    let timeout = Duration::from_millis(400);
     let atspi = accessibility_bus(&session.conn, timeout).await.unwrap();
     let started = Instant::now();
     assert_eq!(

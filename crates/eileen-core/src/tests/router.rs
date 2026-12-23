@@ -4,6 +4,7 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::KindRouting;
+use eileen_contracts::core_io::{ActivityEvent, Input};
 use eileen_contracts::jobs::{JobKind, Route};
 use serde_json::{Value, json};
 
@@ -37,12 +38,23 @@ fn deep_answer() -> Value {
 }
 
 #[test]
+fn an_override_heard_during_a_call_keeps_the_model_without_recording_the_words() {
+    let mut h = Harness::new();
+    h.step(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+    let mut asked = job_args("research", "the price check");
+    asked["model"] = json!("fast");
+    let (model, _, words) = route(&mut h, "Eileen, use the fast model", asked);
+    assert_eq!(model, "fast", "the named request still works");
+    assert_eq!(words, None, "the transcript stays out of the job");
+}
+
+#[test]
 fn the_router_takes_an_override_then_the_policy_then_the_depths_model() {
     let mut config = CoreConfig::default();
     let research = KindRouting { model: Some("strong".to_owned()), ..KindRouting::default() };
     config.config.routing.kinds.insert(JobKind::Research, research);
     let codex = KindRouting {
-        route: Some(Route::Codex),
+        route: Some(Route::CODEX),
         model: Some("gpt-5-codex".to_owned()),
         ..KindRouting::default()
     };

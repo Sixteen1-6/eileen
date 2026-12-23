@@ -8,7 +8,7 @@ use eileen_contracts::jobs::{
 };
 use eileen_contracts::tools::brain::JobRef;
 
-use super::pick::{kind_named, plain_words, route_named};
+use super::pick::{kind_named, names_route, plain_words};
 use super::{Pick, Registry, Step, absolute, fnv1a, legal, name_of, repo_key, slug_of};
 
 const ALL: [JobStatus; 8] = [
@@ -122,7 +122,7 @@ fn job(registry: &Registry, n: u64, hint: &str, kind: JobKind, parent: Option<Jo
         ordinal: naming.ordinal,
         spec,
         status: JobStatus::Queued,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "mid".to_owned(),
         session: None,
         created: at,
@@ -254,8 +254,7 @@ fn a_route_word_and_the_focus_pass_over_an_apps_own_render() {
     assert_eq!(moved, [report, render], "the render takes it once nothing else is open");
 }
 
-#[test]
-fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
+fn two_coding_fan_outs() -> (Registry, [JobId; 6]) {
     let mut registry = Registry::default();
     for (n, hint) in [(1, "flaky login tests"), (4, "the parser fix")] {
         let parent = job(&registry, n, hint, JobKind::Coding, None);
@@ -266,8 +265,22 @@ fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
             registry.accept(child).unwrap();
         }
     }
-    let [first, first_one, first_two, second, _, second_two] =
-        [1, 2, 3, 4, 5, 6].map(|n| JobId::from_parts(n, u128::from(n)));
+    (registry, [1, 2, 3, 4, 5, 6].map(|n| JobId::from_parts(n, u128::from(n))))
+}
+
+#[test]
+fn the_coding_job_picks_the_parent_of_the_agent_in_focus() {
+    let (mut registry, [first, first_one, _, second, _, _]) = two_coding_fan_outs();
+    let coding = name("the coding job");
+    assert_eq!(registry.pick(Some(&coding), None), Pick::Ask(vec![second, first]), "no focus");
+    registry.focus_on(first_one, WallTime(10));
+    assert_eq!(registry.pick(Some(&coding), None), Pick::One(first), "the focused agent's parent");
+}
+
+#[test]
+fn an_ordinal_or_an_agents_name_picks_the_agent_of_the_fan_out_in_focus() {
+    let (mut registry, [first, first_one, first_two, second, _, second_two]) =
+        two_coding_fan_outs();
     let agent_two = [JobRef::Ordinal(2), name("agent two")];
     for target in &agent_two {
         let picked = registry.pick(Some(target), None);
@@ -315,5 +328,10 @@ fn plain_words_drop_articles_filler_and_possessives() {
     assert_eq!(plain_words("Claude\u{2019}s task"), ["claude"], "a curly apostrophe");
     assert_eq!(kind_named(&plain_words("the deep answer")), Some(JobKind::DeepAnswer), "two");
     assert_eq!(kind_named(&plain_words("the hello file")), None, "not a kind word");
-    assert_eq!(route_named(&plain_words("the local model")), Some(Route::Local), "a route");
+    assert!(names_route(&plain_words("the local model"), Route::LOCAL), "a route");
+    assert!(names_route(&plain_words("the local job"), Route::LOCAL), "by its own name");
+    assert!(!names_route(&plain_words("the local model"), Route::CLAUDE), "not another");
+    let copilot = Route::new("github-copilot").unwrap();
+    assert!(names_route(&plain_words("GitHub Copilot's job"), copilot), "one with no proper name");
+    assert!(!names_route(&plain_words("GitHub"), copilot), "not by half its name");
 }

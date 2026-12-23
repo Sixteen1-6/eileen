@@ -1,15 +1,35 @@
-//! The invariants of BUILD.md section 4.7, each a named function over what the run produced so
-//! far. Their numbers are the section's, which regressions and acceptance lines cite. The world
-//! checks 6, 8, 10 and 13 after every step ([`CHECKED`]); `turn::exhaustive` checks 2, 3, 9 and
-//! 10 after every input it enumerates ([`EXHAUSTIVE`]). WP1 adds the others.
+//! The invariants of BUILD.md section 4.7, each a named function over the events and effects
+//! the run has produced so far. Their numbers are the section's, which regressions and
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12 and 13 after every
+//! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
+//! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
+//! ([`EXHAUSTIVE`]). WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
 //!   window, onset to silence stays within [`ONSET_TO_SILENCE_MS`], and a pause is resumed or
 //!   stopped within [`PAUSE_RESOLVES_MS`].
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
-//!   text mapped from the samples handed to the device. After a stop with no pause first the
-//!   core can still be a character short (#151).
+//!   text mapped from the samples handed to the device. The same count must appear in
+//!   `SpeakingStopped` after an interruption.
+//! - 4, `jobs_end_on_time`: every job the core accepts ends once, with one terminal event and
+//!   a saved row in the same terminal state, within [`JOB_DEADLINE_MS`] of its acceptance plus
+//!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
+//!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
+//!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
+//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
+//!   check's state between steps, so it reads only each step's effects.
+//! - 5, `job_states_follow_the_graph`: every job row the core saves is checked against the job
+//!   graph, `eileen_core::lifecycle::legal`, which `eileen-core`'s reference model checks in
+//!   turn: a job is first saved `queued`, and each later row keeps its state or takes one edge
+//!   from the state its last row had, across core restarts too.
+//! - 12, `restarts_interrupt_jobs_and_repeat_no_id`: after the world restarts the core, the new
+//!   core's first step interrupts every job whose last row was unfinished, with its
+//!   `JobInterrupted` and an `interrupted` row; no other step interrupts a job; and no ID a
+//!   core mints (a job, a worker session, an utterance or a timer) is one an earlier core
+//!   minted, nor a job or session twice (the world reports a job accepted twice as invariant
+//!   4, which runs first).
 //! - 6, [`bus_events_are_attributed`]: every bus event carries a turn or job id where it
 //!   belongs, nothing is emitted for a job after its terminal event, order is kept, a slow
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
@@ -19,13 +39,20 @@
 //!   start, and a crashed or hung child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
 //!   in any [`RESTART_WINDOW_MS`]. That killed children leave no descendants waits for the
-//!   simulated Job Objects.
+//!   simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once its process
+//!   exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it sends it,
+//!   and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The core does not act on the microphone part yet (#152).
-//!   The call, cancel and input-lease parts wait for those features.
+//!   another app uses the microphone. The world also checks each call turn against its routing
+//!   effects. A voice request must start with the name and its transcript must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
-//!   bounded.
+//!   bounded. The world checks the running core's events, since an utterance ends with the core
+//!   that spoke it.
+//! - 11, `deep_answers_replace_or_go_to_the_hud`: a deep answer the user asked for goes to the
+//!   HUD's panel when it lands; a fast reply of its turn that had not started by then never
+//!   starts; no utterance holds more than two of its sentences, and its text is said in at most
+//!   one utterance; and if it lands while the user talks, its text is never said (`speeds`).
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
 
@@ -40,18 +67,41 @@ use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
 mod audio;
+mod audio_watch;
+mod brain;
+mod jobs;
+mod rows;
+mod speeds;
 
+pub(crate) use audio::CallWatch;
 pub use audio::{
     AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
     MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
     barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
 };
+pub(crate) use audio_watch::AudioWatch;
+pub(crate) use brain::BrainWatch;
+pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
+pub(crate) use jobs::{JobWatch, jobs_end_on_time};
+pub(crate) use rows::{
+    RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
+};
+pub(crate) use speeds::SpeedsWatch;
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
+    (2, "barge_in_pauses_in_time"),
+    (3, HeardWatch::NAME),
+    (4, "jobs_end_on_time"),
+    (5, "job_states_follow_the_graph"),
     (6, "bus_events_are_attributed"),
     (8, "children_restart_with_bounded_backoff"),
+    (8, BrainWatch::NAME),
+    (9, "nothing_sounds_while_muted"),
+    (9, "call_turns_require_a_leading_name"),
     (10, "utterances_do_not_overlap"),
+    (11, SpeedsWatch::NAME),
+    (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
 ];
 
@@ -59,7 +109,7 @@ pub const CHECKED: &[(u8, &str)] = &[
 /// 4.7, "Exhaustive tests").
 pub const EXHAUSTIVE: &[(u8, &str)] = &[
     (2, "barge_in_pauses_in_time"),
-    (3, "heard_prefix_matches_playback"),
+    (3, HeardWatch::NAME),
     (9, "nothing_sounds_while_muted"),
     (10, "utterances_do_not_overlap"),
 ];
@@ -133,7 +183,7 @@ pub fn bus_events_are_attributed(
                     event.seq
                 ));
             }
-            if is_terminal(&event.body) {
+            if jobs::terminal(&event.body).is_some() {
                 ended_jobs.insert(job);
             }
         }
@@ -437,17 +487,6 @@ const fn is_turn_event(event: &BusEvent) -> bool {
     matches!(
         event,
         BusEvent::TurnStarted { .. } | BusEvent::Heard { .. } | BusEvent::TurnRouted { .. }
-    )
-}
-
-/// A job's terminal events.
-const fn is_terminal(event: &BusEvent) -> bool {
-    matches!(
-        event,
-        BusEvent::JobCompleted { .. }
-            | BusEvent::JobFailed { .. }
-            | BusEvent::JobCancelled { .. }
-            | BusEvent::JobInterrupted { .. }
     )
 }
 

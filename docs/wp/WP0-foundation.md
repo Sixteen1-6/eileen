@@ -29,12 +29,35 @@ records when they exist.
 | 6 | `wp0/guidance` | Pull request #99, merged on 2026-10-25 as c6bc172, after the three reviews' fixes |
 | 7 | `wp0/ci-pending-snapshots` | Pull request #133, merged on 2026-11-07 as f56604e, after a rebase that day onto `main` with #139 that moved its tests into `xtask::workflows::tests`; alone on that `main`, they failed in run 42386485533 and passed with the workflow change in run 42386891065. Throwaway probes, both reverted: runs 41268772719 and 41269051828 showed both test jobs keeping a new `.snap.new` and an inline `.pending-snap`; run 41270636534 showed both writing them under `target/insta-pending` and uploading them, the unreferenced-snapshot check passing, and `hygiene` failing on two pending files committed to the tree. It merged before `wp0/machine-contracts`, which takes its pinned snapshots from CI by this route. Its review's fixes follow in pull request #176, from the same branch, and its amendment of sections 4.6, 4.7, 4b.3 and 6.1 in pull request #177 |
 | 8 | `wp0/ci-cache-fresh` | Pull request #139, merged on 2026-11-01 as 833ab4c, from the CI measurements of that day: cached dependency artifacts kept fresh across key misses, and superseded caches pruned. Throwaway probes, reverted, ran the steps that only run on `main` in runs 41310530260 and 41314107974. Its amendment, pull request #143, merged on 2026-11-07 as 499c945, and its follow-up amendment, pull request #170, merged on 2026-11-07 as c05fa14 |
+| 9 | `wp0/machine-contracts` | Pull request #191 supplies the machine profile contracts and fixtures for WP1, WP2, WP4, WP7, WP8, WP10 and WP13 (section 2.16, decision D76). Acceptance 13 passed on 3573cea. The 2026-12-12 merge of `main` at 105f6a3 needs a fresh CI run. |
+| 10 | `wp0/public-docs-fixture` | Check 11's fixture for acceptance 8, from 2026-12-12: the config assertion `workflows::tests::public_docs` (the lint on, every member inheriting it, the doc step denying warnings and blocking `all-green`, each rule failing alone on a fixture) and the end-to-end `it::public_docs`, `cargo doc` with ci.yml's flags over a scratch crate with the workspace's lints, failing on one undocumented public function and passing it documented. It takes about a second, so it runs on every pull request instead of waiting for `nightly.yml` |
+| 11 | `claude/project-thread-o80c2e` | Check 12 for acceptance 8, from 2026-12-13: `lint-repo` parses `docs/DECISIONS.md` against the grammar of its records, with a failing fixture for each rule in `lint_repo::decisions::tests`. Amendment #284 first moved D77's open parts inside its Status note, the one record of 92 outside the grammar |
+| 12 | `claude/project-thread-o80c2e` | `cargo xtask tidy denylist-add`, from 2026-12-13: names on standard input become salted hashes in `xtask/tidy/denylist.toml`, which check 6 then denies, with fixtures in `xtask::tidy::tests`. The list stays empty until the owner seeds it |
+| 13 | `claude/project-thread-o80c2e` | Check 29's `lint-repo` half for acceptance 8, from 2026-12-13: every numbered section of `docs/PLAYBOOK.md` without numbered subsections cites a research report, a decision record or a dated primary source, and every relative link resolves, with fixtures in `lint_repo::playbook::tests`. Amendment #325 first cited sources in the four sections that had none |
+| 14 | `claude/project-thread-o80c2e` | Check 17 for acceptance 8, from 2026-12-13: every fuzz target has its `[[bin]]`, calls its own entry in the crate that defines it, and, unless the entry is still a stub, has a capped seed corpus and a replay test; each simulator regression has the shape of a `SimRegression`. Fixtures in `lint_repo::fuzz::tests`. On `main` it finds `sim` with no corpus and no replay test |
+| 15 | `claude/project-thread-o80c2e` | Check 20's `lint-repo` half for acceptance 8, from 2026-12-13: every `uses:` in a workflow or composite action is a local path, an image by digest or a full commit SHA with its version in a comment, and every workflow's top-level token is read-only, with jobs naming the scopes they write and `write-all` refused. Fixtures in `lint_repo::actions::tests`. The delegated half, zizmor in CI, is row 16 |
+| 16 | `claude/project-thread-o80c2e` | Check 20's delegated half, from 2026-12-13: `hygiene` runs zizmor 1.31.1 through zizmor-action 0.7.1 over `.github` on every pull request, online audits included, with findings as annotations. Its config assertion, `workflows::tests::zizmor`, fails alone on each rule. Offline, zizmor finds nothing in today's workflows; the nightly end-to-end fixture waits for `nightly.yml` |
+| 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
+| 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
+| 19 | `wp0/guard-roomy` | More builds at once on a computer with room, from 2026-12-21: two to four build slots by memory and processors, no wait for the memory peak when free memory covers every running build whole, a waiting line, and older two-slot guards safe beside it. A 16 GB PC with at least 12 logical processors keeps every rule it had. Tests in `eileen-buildguard::it::roomy` and `capacity::tests`; the decision entry and the measurements below give the reasons. Its amendment of BUILD.md section 6.1 and D54 is separate |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
 `all-green`), the first cut of `cargo xtask` with `pr-meta` and its fixture tests, `pr-meta.yml`,
 the pull request template, Dependabot and `CODEOWNERS`. The tag `python-scaffold-final` marks
 `main`'s last commit with the Python scaffold, `7694c44`, and is on GitHub.
+
+`wp0/playbook-check` implements the `pr-meta` part of phase B's check 30
+([D75](../DECISIONS.md#d75-the-playbook-check-accepts-a-stated-reason)). A pull request that
+changes `docs/DECISIONS.md` must edit the text of `docs/PLAYBOOK.md` or explain under
+`## Playbook` why the guidance still holds. Reviewers judge the reason. The fixtures in
+`xtask::pr_meta::tests` cover both ways to pass. The check ignores template comments,
+generated footers and lines that only reference issues. It rejects bare answers such as
+"Unaffected" even with inline emphasis. Neither deleting the playbook nor changing its file
+mode alone counts as a text edit. A diff in a partial clone can stall fetching a blob, so
+`pr-meta` gives each Git command 30 seconds. The fixtures in `xtask::repo::tests` cover a
+stalled child and a patch larger than a pipe. Check 9 will cover the generated copies in
+`templates/` with `cargo xtask codegen --check`.
 
 `wp0/contracts` adds `crates/eileen-contracts` (and `crates/*` to the members): every type of
 section 3.3 with serde and schemars, one module per producing area, the schema catalogue, one
@@ -68,6 +91,14 @@ of `Debug`, keeps dependencies' absolute source paths out of the logs, logs pani
 child stderr as `pii.` fields, bounds the Redactor's literals, makes `ThreadTicket` thread-bound,
 removes the overflow panics from the supervisor's backoff and heartbeat, and tightens the
 span-parent table, with a test for each.
+
+`wp0/trim-memory-samples` keeps every sample from the last 24 hours, even when several
+guards record more than 5 MiB in a day. Above that size, the writer checks for expired or
+malformed records under `memory-samples.lock` and skips replacement if every line is current
+and complete. This preserves the baseline when a long build fills the file with readings
+that the percentiles exclude. The regressions in `eileen-buildguard` are
+`samples::tests::trimming_preserves_the_baseline_across_a_long_build` and
+`samples::tests::trimming_skips_rewriting_an_oversized_file_of_recent_lines`.
 
 `wp0/stubs` adds the other 30 crates of section 3.1, every one but the `-linux` crates, which
 WP10 creates itself, and their `[workspace.dependencies]` lines. Each has the crate doc with the
@@ -213,6 +244,188 @@ which failed on its second case (`-6.481044486608049e-108` read back one unit in
 off), passed with `-p eileen-record` added to the same command, and passed alone with #157's root
 entry. Since #194, the test's pass in CI depends on the root entry alone.
 
+`wp0/desktop-result-contracts` gives WP5 a result type for each of the 28 operations on the
+18 desktop tools. In `eileen-contracts`, `tools::desktop::output_schemas()` indexes the schemas
+by tool name and operation tag for recipe references and schema hashes. The desktop snapshot
+pins the result definitions and each operation's self-contained schema. The text walk starts
+at each result because `ToolResult.output` wraps an opaque JSON value. Integration tests check
+the operation tags against the inputs, keep private browser hosts out of results, distinguish
+window states and new or reused app windows for undo, and enforce the volume range in both
+directions on the wire.
+
+Check 12 (`xtask/src/lint_repo/decisions.rs`) reads the decision log line by line. After the
+title and introduction, every `## ` heading is a record's, `## D<n>. <title>`, and every line of a
+record is in one of its fields: a top-level bullet `- <Field>: ...`, then indented lines and
+nested bullets. The fields come in the order Date, Status, Supersedes and Amends (both optional),
+Decision, Why, Consequences, Source, each once and none empty. The Date is `YYYY-MM-DD`. The
+Status is `accepted`, `proposed` or `superseded by D<n>`, then optionally `; amended by D<n>`,
+with lists joined by `, ` and `and` and notes in parentheses, which may nest. Every `D<n>` that
+stands as a word outside fenced code, in a heading's title or a field, names a record of the log.
+Numbers are sequential, each record one above the last, except across numbers that
+`xtask/tidy/decisions.toml` lists as held, each with the pull request that holds it. An open
+amendment holds its numbers until it merges: D87 and D88 belong to #169, and D89 to D94 merged
+after it opened, so the file lists 87 and 88. A typed jump such as D940 for D95 still fails. The
+check is not in CI yet, like the rest of `lint-repo`.
+
+`cargo xtask tidy denylist-add` (`xtask/src/tidy.rs`) reads names from standard input, one per
+line, and adds the salted SHA-256 of each to `xtask/tidy/denylist.toml` with the hash check 6
+uses, so a listed name fails `lint-repo` in the text check 6 scans and the list never holds it. It
+takes no arguments, so a name never lands in shell history, and no error repeats an argument. It
+refuses by line number alone a line that check 6 could never match (no words, or more than its
+longest phrase) and a line that is not UTF-8 or holds `?`, U+FFFD or a control character, the
+marks a shell's re-encoding leaves, which would otherwise store the hash of a fragment. It keeps
+the file's leading comment, refuses a list with a comment elsewhere that a rewrite would drop,
+writes through a staging file only when something was added, and reports counts (added, already
+listed, repeated in the input), never names. Seeding the real entries still waits for the owner,
+who says each name in chat for an agent to pipe in on the owner's machine; this file will then
+record how many entries were added.
+
+Check 29 (`xtask/src/lint_repo/playbook.rs`) reads the playbook's numbered sections. One with no
+numbered subsection holds the claims, so it needs a citation of the kinds section 4b.6 names: a
+link to a Markdown report under `docs/research/`, a link to a decision record
+(`DECISIONS.md#d<n>-...`), or a web link whose text gives the date it was read, or that sits in
+a list item or table row with the date. A chapter's opening paragraph and the unnumbered parts
+(how to use it, contents, references) need none, and a link to BUILD.md or OWNER-DIRECTION.md
+is context, not a citation. Every relative link, citation or not, resolves to a file or folder
+and, for a Markdown file, to a heading's anchor as GitHub forms it. A fence that never closes is
+reported, since nothing after it is read. External links wait for check 5's nightly link
+checker.
+
+Check 17 (`xtask/src/lint_repo/fuzz.rs`) matches `fuzz/fuzz_targets/` against the `[[bin]]`
+entries of `fuzz/Cargo.toml`, one to one, and follows each target's call of
+`<crate>::fuzz_entry::<target>`, in code and not comments, through the manifest's path
+dependencies to the function in that crate's `fuzz_entry` module. An entry whose input
+parameter starts with `_` reads nothing yet, the stubs WP0 declared for other packages to fill
+in; clippy's `used_underscore_binding` stops a real entry keeping that name. Any other entry
+needs seeds in `fuzz/corpus/<target>/` and a call of `fuzz_entry::<target>` in its crate's
+`tests/it/fuzz_corpus.rs`, declared in `tests/it/main.rs`. Every corpus stays under 16 KiB a
+seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB); a local
+`cargo fuzz run` writes its new inputs there, so remove them before pushing. A corpus or
+regressions folder with no target is reported. The simulator's regressions are read in the
+form `eileen-sim` writes, stricter than what it decodes, since xtask does not link the
+contracts; `eileen-sim`'s own test decodes and replays them.
+
+Check 20's scan (`xtask/src/lint_repo/actions.rs`) reads the workflows in `.github/workflows/`
+(`.yml` and `.yaml`) and any composite action under `.github/` line by line, in the block style
+they are written in, and skips the lines of `run:` scripts and other block scalars. A step or a
+job written in flow style is reported rather than read. Every `uses:` is a local path, a
+`docker://` image by `@sha256:` digest, or `owner/repo@<40 hex digits>` with the version in the
+comment after it, the form Dependabot updates. Every workflow sets `permissions` at the top,
+read-only (`{}`, `read-all` or scopes of `read` and `none`), since every job without its own
+`permissions` gets that token; a job that writes names each scope, and `write-all` is refused at
+either level. zizmor, the delegated half, audits everything else in a workflow, such as
+template injection and checkout credentials. It runs as the first step of `hygiene`, before the
+Mesh-only skip, so every pull request gets it; it reports through annotations, because an upload
+to code scanning would need `security-events: write`.
+
+Check 21's scan (`xtask/src/lint_repo/spans.rs`) reads each crate's `src/` outside tests. A span
+macro's name argument (after `target:` and `parent:`, and after the level for `span!`) and an
+event macro's `name:` must be a path ending in `names::<CONST>`, where `<CONST>` is declared in
+`crates/eileen-trace/src/names.rs` as a span or an event to match the macro. A literal, even one
+equal to a declared name, is refused, because the names module keeps names as constants so that
+a search finds every place that emits one. An event without `name:` is a log line and is not
+checked. Test code is left out, as are a module declared under `#[cfg(test)]` and its folder.
+The table half is `eileen-trace`'s: the `names!` macro writes each constant and its row of
+`names::ALL` from one declaration, `names::tests` holds that every row has a parent rule and
+every named parent is a declared span, and the schema check that simulation runs rejects an
+undeclared span (`schema::tests::misplaced_undeclared_and_outliving_spans_fail`).
+
+`cargo xtask deps-age --base <rev>` (`xtask/src/deps_age.rs`) takes each crates.io version that
+`Cargo.lock` holds in the working tree and not at the base, and asks crates.io's API for the
+crate's releases through `curl`, a second apart. A version published at least 14 days ago and
+not yanked passes. A younger one passes under section 4.1's security-patch rule when it is on
+the minor line of the version it replaces and a RustSec advisory's OSV record against that
+version has it as a `fixed` event; GitHub's own records and withdrawn ones do not count. It
+passes under D93 when the version it replaces is yanked, it is the oldest unyanked release
+after that one, and no unyanked release past the period meets every requirement that the
+dependents of the new version state, which `cargo metadata --locked` lists. A lock can hold
+several versions of a crate, so the requirements on its other versions are left out. That last
+part is how the check reads D93's "no release past the cooling-off period is unyanked":
+`pin-project-lite` 0.1.12, 0.2.5 and 0.2.6 (2021) are still unyanked, and no dependent accepts
+them. A crate new to the lock has no version it replaces, so neither exception applies to it.
+CI runs the check in `hygiene`, after cargo-deny, only on pull requests whose `Cargo.lock`
+differs from the base, so only those depend on crates.io and OSV answering.
+
+`wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
+The lane skips its checks until the subtree arrives. The import needs the retained package
+tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
+The workflow fixtures exercise both events and the aggregate before the import.
+
+WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
+([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
+Every saving job now dates its cached artifacts with `touch -t`, which macOS's BSD `touch`
+accepts. `xtask::workflows::tests::macos` checks the job against `logic-linux`.
+
+`wp0/machine-contracts` (pull request #191) lays the machine profile's foundations of section 2.16
+as one pull request, so the lanes that read and write the profile build against fixed shapes:
+
+- `eileen-contracts::machine`, with every type of section 3.3.17, is pinned from the start
+  (`modules.toml`: `provisional = false`, `pinned_by = "WP0"`, which keeps
+  `wp0_pinned_exactly_the_slice_modules` true of phase A). The pinned `core_io` gains
+  `Input::Machine(MachineEvent)` and `Effect::Machine(MachineCmd)` with `EffectFamily::Machine`,
+  the pinned `bus` gains `BusEvent::MachinePlanChanged`, the provisional `hud` gains
+  `HudPanel::Machine(MachineView)` and `Indicators.machine`, which replaces `low_memory`, and the
+  provisional `config` gains `MachineConfig`, `CheckKind::MachineFit` and the `auto` forms of the
+  fitted keys. `AutoOr` in `config/auto_or.rs` recognises only the string `"auto"` as a reset,
+  then tries the setting's type so a named precision such as `int8` still works. Resetting
+  `speech.asr` or `speech.embed` gives the same `None` as omitting it. The snapshots came from
+  the two CI runs listed under acceptance 13.
+- `eileen-platform` holds `MachineProbe` and `FakeMachineProbe`, whose three fixture machines
+  (`FixtureMachine::owners_shape`, `one_class_laptop`, `desktop`) each carry a fact set, a week of
+  hourly summaries in `memory-hours.jsonl` form (161 hours of 720 samples and, after each night's
+  start, seven of 120 that `usual` leaves out) and the `UsualMemory` that week gives: 800 MB plus
+  1,000 MB of the plan's items (usually 1.8 GB free), 500 plus 400 (0.9 GB) and 12,800 plus 1,200
+  (14 GB). The fake keeps simulated time on `ManualClock` and takes `eileen-stdx` exactly as #77
+  does, so whichever of the two merges second keeps one copy of those manifest lines.
+  `AudioEndpoints::endpoints` and `watch_endpoints` have default bodies that answer `Unavailable`,
+  so WP4's `eileen-audio-win` and WP10's `eileen-audio-linux` need no edit.
+- `eileen_buildguard::samples` owns `memory-hours.jsonl` in `samples/hours.rs`, and the module's
+  unit tests moved to `samples/tests.rs` to keep `samples.rs` under check 16's 800 lines. `Usual`
+  keeps `available_mb` (the 25th percentile of hourly medians of available memory) separate
+  from `plan_items_mb` (the median of the hourly values for the plan's own items). `free_mb()`
+  adds them once. An hour's timestamp marks its end, so an hour ending exactly seven days ago
+  falls outside the week and cannot supply the 24th qualifying hour. For `headroom_p10_mb` the
+  guard takes the 25th percentile of the hourly 10th percentiles of commit headroom.
+  The guard's `Env` carries `logical_cores`, which xtask reads from
+  `std::thread::available_parallelism`. This limits both the job count chosen by memory and the
+  count inherited by a nested command that reuses the holder's slot.
+- WP1's `Core::step`, `trim::setup_kind` and the simulator's world handle the new variants
+  without making planning decisions. WP1 decides whether a trimmed recording keeps
+  `MachineEvent::Facts` and `Usual` when the core starts using them.
+- WP2's driver (#184) merged while this pull request was open, with an exhaustive match over
+  `Input` that names each input's kind on the `core.step` span. Section 6.4 has the driver step
+  every input unchanged and route each effect by family, and gives it no handling of its own for
+  the machine profile (that is `eileen_runtime::machine`, a component), so the narrowest reading
+  is one arm, `Input::Machine(_) => "machine"`, the variant's serde name as every other kind
+  uses. The driver's tests cover it
+  (`driver::tests::a_machine_input_reaches_the_core_unchanged_under_its_own_kind`), and
+  `EffectFamily::Machine` joins their list of every family, so
+  `each_family_reaches_the_component_that_accepts_it` routes a `MachineCmd` too.
+
+The WP1 and WP2 matches must stay exhaustive when the variants land. The changes to those
+packages need a separate owner-reviewed amendment before #191 can merge (section 6.1).
+- `wp0/open-route` (feature, decision D102): `eileen_contracts::jobs::Route` is an open name of
+  at most 31 bytes held inline, so it stays `Copy`, instead of a list of five. `Route::CLAUDE`,
+  `CODEX`, `GROK`, `DEEPSEEK` and `LOCAL` are constants and the text on the wire is unchanged. A
+  name that breaks `^[a-z][a-z0-9-]{0,30}$` is refused where it is read; one this build does not
+  know is kept and shown by its own name, `worker_for` and `brain_for` answer `RouteUnavailable`
+  for it, and the user can say it to pick a job ("GitHub Copilot's job" for `github-copilot`).
+  The brain's tool schema gives the known names as examples, no longer as the only values. Read
+  first: `Method` in the `http` crate (constants over an open name), the ACP registry's id rule
+  (46 agents on 2026-12-23, the longest id 18 characters), Zed's `AgentId` and the "unknown"
+  members of the AWS SDK's enums. Better here: a name has one form only, so a known route can
+  never also be an unknown one with the same text. Tests:
+  `jobs::route::tests::{route_names_are_defined_once_and_only_claude_is_built,
+  a_route_this_build_does_not_know_is_read_and_written_back_whole,
+  a_name_outside_the_rule_is_refused, the_schema_and_the_error_state_the_length_that_is_read,
+  names_that_keep_the_rule_round_trip_and_sort_as_text}`,
+  `eileen-harness`'s `tests::only_the_claude_route_has_a_worker_driver` and `eileen-core`'s
+  `lifecycle::tests::plain_words_drop_articles_filler_and_possessives`. Still open: drivers for
+  any route but Claude; the sound of a name that is not said as it is written; a warning with the
+  setting's line when a configured route has no driver (WP7's settings loader), since a mistyped
+  name now parses; and a name that looks like an API key (`sk-` and 20 more characters), which the
+  store's redactor would blank, so its job could not be read back.
+
 ## Acceptance records
 
 Acceptance 4 (its fake-memory half), 5, 6 and 12 passed in pull request #73's CI run on its
@@ -265,6 +478,42 @@ paths; `it::` is a crate's integration test target):
   `it::machine::a_cloned_image_with_two_install_ids_gives_two_hashes`,
   `it::machine::an_unusable_os_id_gives_the_install_id_only_hash` and
   `it::machine::file_identity_reads_etc_then_falls_back_to_dbus`.
+
+Acceptance 13 passed in pull request #191's run 42403291607 on its head 3573cea: `logic-linux`
+ran 1,814 of 1,814 tests on `ubuntu-latest` and `windows-test` 1,280 of 1,280 on
+`windows-latest`, with clippy clean on both. The snapshots came from runs 42402150037 and
+42402719544, whose only failures were the snapshot tests this pull request changes. By clause:
+
+- In `eileen-contracts`, the `machine` snapshot pinned and the `core_io`, `bus`, `hud` and
+  `config` snapshots updated (`it::schemas::machine_matches_its_snapshot` and the four others),
+  the text walk covering the module (`it::text::free_text_is_wrapped_or_allowlisted`,
+  `it::text::the_machine_profile_s_names_are_wrapped_and_its_plain_strings_listed`), and
+  `machine::tests::performance_cores_is_six_for_the_owners_shape` and
+  `machine::tests::performance_cores_is_four_for_the_one_class_laptop`.
+- In `eileen-platform`, `it::machine_probe::the_three_fixture_machines_round_trip_through_facts_toml`,
+  `it::machine_probe::each_fixture_week_holds_the_usual_memory_it_names` and
+  `it::machine_probe::facts_past_its_deadline_answers_deadline_exceeded`.
+- In `eileen-buildguard`, `it::processes::two_processes_appending_one_hour_leave_one_line`,
+  `samples::tests::hour_lines_past_30_days_are_dropped`,
+  `samples::tests::usual_is_the_25th_percentile_of_hourly_medians_with_plan_items_added_back`,
+  `samples::tests::usual_leaves_out_hours_under_360_samples`,
+  `samples::tests::usual_is_none_with_fewer_than_24_qualifying_hours` and the property test
+  `admission::tests::jobs_never_exceed_logical_cores_and_never_fall_as_memory_rises`, which
+  checks 2, 4, 8 and 22 cores in every case.
+
+On 2026-12-12, [run 48982488332](https://github.com/Sixteen1-6/eileen/actions/runs/48982488332)
+for #191 at 38effb6 passed 1,834 tests on Linux and 1,300 on Windows, including the driver's
+machine input and effect routing tests. Clippy passed on both.
+[Hygiene on #191](https://github.com/Sixteen1-6/eileen/actions/runs/48982488332/job/150658349497)
+failed on three `serde_json` advisories and four yanked releases. The update to 88a96d3 takes
+the pins from #219. It moves `serde_json` to 1.0.157, `pin-project-lite` to 0.2.19 and
+`serde`, `serde_core` and `serde_derive` to 1.0.228. Only `eileen-platform`'s three dependency
+entries differ from `main` in the lockfile. The unused `RUSTSEC-2026-0410` ignore produced
+the same warning in [main's passing hygiene job](https://github.com/Sixteen1-6/eileen/actions/runs/49020588379/job/150781014597).
+
+On macOS, `cargo xtask lint-repo` reports the same 23 findings as 88a96d3. On both trees the
+build guard tries to open `/proc/vmstat` before a build slot can be granted. macOS memory
+admission belongs to WP13 phase A1 (section 6.14).
 
 Acceptance 7 passed in pull request #98's run 40223792187: `logic-linux` ran the simulator's 12
 pull request seeds twice each with `--doublecheck` (one trace hash per seed) in 61 s including
@@ -375,6 +624,11 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   joins once the tree is clean. Until then `cargo xtask pre-push` reports `lint-repo`'s findings
   without blocking the push, and `cargo xtask ci` (acceptance 1) passes only once they are
   fixed; phase B makes the hook block when it adds `lint-repo` to CI.
+- WP12's host check runs with `lint-repo` and separately as
+  `cargo xtask lint-repo --check mesh-hosts` so the Mesh lane can enforce D91 independently.
+  It streams files under `mesh/` and reports the path and line if a line exceeds 1 MiB.
+  The `mesh_hosts` fuzz target and xtask's corpus replay exercise the same parser. The Node
+  lane that runs the check on pull requests is a separate workflow amendment.
 - Check 16 in `wp0/xtask` covers `#[ignore]` and `#[should_panic]` (also under `cfg_attr`) and
   real sleeps in test code. Its other half, that owner's-PC and real-Claude tests live only in
   `owner_pc::` and `real_claude::` modules (section 4.7), needs a way to tell such a test from
@@ -525,6 +779,10 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   otherwise `sherpa-onnx-sys`'s build script downloads it unchecked and without retries.
   `deny.toml` also bans `zip` everywhere but under `sherpa-onnx-sys`, so D78's three advisory
   ignores cannot cover a `zip` that arrives some other way.
+- serde's derived `Deserialize` reads a struct from a JSON array as well as from an object, and
+  the array leaves out the field names, so a body read within its kind's limit can outgrow it
+  when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
+  gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
 
 ## Decisions
 
@@ -713,16 +971,56 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   `vm.overcommit_memory` as `eileen-shell-linux` reads it (`CommitLimit` minus `Committed_AS` under
   strict overcommit, else `MemAvailable` plus `SwapFree`), so the guard's samples and the runtime's
   agree.
+- Buildguard, more builds at once (`wp0/guard-roomy`, 2026-12-21). The slots stay and their number
+  follows the computer (`capacity::Capacity`): one per 16 GB of memory, with 2 GB allowed for what
+  firmware keeps, and per 6 logical processors, at least 2 and at most 4. The compile jobs of all
+  builds never exceed the logical processors: a running build is counted at 6, the most one gets,
+  because the holder record names no job count and its format stays. So on fewer than 12 processors
+  a second build gets the ones left over, and on 6 or fewer it waits; the owner's 16 GB PC has 22.
+  From 32 GB (the figure section 2.16 uses for two build-heavy jobs) two more rules apply, where the
+  number of processors is known. The room rule: no wait for the peak when available memory and the
+  window's lowest commit headroom both cover 4 GB for every running build, this build's estimate and
+  the floor, which is 10 GB for a second build and 14 GB for a third with 6 jobs. It counts what the
+  running builds already use twice, so it errs towards waiting. The waiting line: until now every
+  waiting command looked each 5 s and a new one at once, so nothing kept later ones from overtaking
+  without end, only chance.
+  Now one command, refused for want of a slot or of processors, holds `build-next.lock`; the others
+  wait behind it, all of them looking every second, for at most 2 minutes at a time. It then lets
+  the place go and asks for it again a second later, after the others had their look, so turns go
+  round while many wait. The rest of the order stays chance, and exclusive work behind builds that
+  outlast every turn can still wait long. The command next in line also samples memory every 5 s,
+  because builds shorter than their own 10 s tick add no samples and a lapse costs the next one
+  25 s. The ones behind it read no samples: the file holds a day, and reading it took 17 ms a look
+  with 11,400 lines and 57 ms near the size at which it is trimmed.
+  Guards from before this, in other worktrees and in an installed Eileen, know slots 0 and 1 only.
+  Their exclusive work is recognised by one record in both slots, looked for before and after a
+  third slot is taken; their second build applies the old rule to whichever lower slot is held; and
+  a build in slot 2 or 3 moves down at its next 10 s tick once a lower slot is free, so an old guard
+  finds both free only when nothing builds. The gap left: when both lower builds end within one tick
+  of the third, an old guard can start exclusive work beside it for the rest of its run. The job sum
+  holds with old guards there, since they take the lower slots and the count is by slot.
+  Judged and not chosen: one jobserver for the whole computer, as GNU make and cargo have. It would
+  share processors more finely, but it counts processes and not memory; jobserver-rs returns no
+  token for a killed process, and this guard ends every build by killing it; old guards would not
+  see it; and cargo ignores `-j` under one. Read in code for this: bazelbuild/bazel 1d29529
+  (`actions/ResourceManager.java`), facebook/buck2 7559fff (`host_sharing/src/host_sharing.rs`,
+  `priority_gate.rs`), ninja-build/ninja c81aa3f (`src/real_command_runner.cc`, `src/state.h`,
+  `src/jobserver.h`), mirror/make c63a5bc (`src/job.c`, `src/posixos.c`), rust-lang/cargo 6467ce4
+  (`src/compiler/build_runner/mod.rs`), rust-lang/jobserver-rs 3a2a60a (`src/lib.rs`) and
+  mozilla/sccache 9933152 (`src/jobserver.rs`). From Bazel comes admission by the sum of whole
+  estimates, from Buck2 the single request that later ones may not overtake. Better here: every
+  running build is counted whole, with no window in which a new one is trusted, and the place in
+  line ends by itself, so a stopped command cannot hold the rest up.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the
   test binary again as stand-ins for xtask, cargo and rustc, which block on a lock the test holds
   instead of sleeping. The stand-in cargo starts its stand-in rustc with
   `CargoInvocation::in_caller_job`, a plain child with no job of its own, as real cargo starts
-  rustc, so killing xtask proves that xtask's job takes cargo's ordinary children. Nothing in the
-  process tests sleeps or polls (check 16): a helper says `ready ...` on a piped stdout that the
-  test reads, exits are waited on through process handles (`procs::Watched`, Windows), and a dead
-  holder's lock release is waited on with a blocking lock.
+  rustc, so killing xtask proves that xtask's job takes cargo's ordinary children. A helper says
+  `ready ...` on a piped stdout that the test reads. On Windows, `procs::Watched` waits for exits
+  through process handles. The hourly writers share a monotonic deadline. The test checks both
+  with `try_wait` and stops and reaps any that outlast the deadline.
 - Base crates, trace: the JSON file layer is Eileen's own rather than `fmt`'s JSON, because
   `fmt` formats an event's fields itself and the `pii.` policy could not apply to them; the line
   keeps `fmt`'s field names (`timestamp`, `level`, `target`, `filename`, `line_number`,
@@ -861,6 +1159,27 @@ the owner's PC writes its percentiles between these markers and its thresholds t
 <!-- baseline:start -->
 Not measured yet.
 <!-- baseline:end -->
+
+The build guard with room for more builds (`wp0/guard-roomy`, 2026-12-21, on a Mac with 64 GB and
+18 logical processors, about 80 percent of memory free). Six commands started together on a lock
+folder of their own, with a stand-in for cargo that only waits, after 30 s of samples:
+
+| Each build | Before | After |
+|---|---|---|
+| 10 s | 85.2 s from the first start to the last end | 22.2 and 23.2 s |
+| 5 s | 61.2 s | 13.2 and 12.2 s |
+
+One run before and two after, beside other agents' builds. Before, every build ran alone. In the
+guard's log of the day before, slot 1 had served 40 of about 2,300 commands, and 17.2 of the 19.1
+hours spent waiting had ended on the peak rule. On the same folder, with builds of the old guard
+beside the new one: an old exclusive command kept new builds out, a new one kept an old build out,
+and a build that had started in slot 2 kept old exclusive work waiting to its end.
+
+The waiting line under load, with the same stand-in: one build of 150 s, an exclusive command 3 s
+after it, then a build of 20 s asked for every 7 s, 34 in all. The exclusive command kept the others
+out for its two minutes, let them go, and started 326 s after it was asked for: 27 of the later
+builds went first and 7 still waited behind it. So nothing is held up for long, and exclusive work
+in a steady stream of builds waits for a turn that comes by chance.
 
 ## Outcome
 

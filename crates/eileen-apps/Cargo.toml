@@ -25,10 +25,18 @@ doc = false
 
 [dependencies]
 clap.workspace = true
+eileen-contracts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ort.workspace = true
+
+[dev-dependencies]
+# The open rules read names from a model, so their tests try any mix of them.
+proptest.workspace = true
 
 [lints]
 workspace = true

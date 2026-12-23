@@ -28,9 +28,9 @@ impl Registry {
     /// slug; an ordinal or a name (its words with the articles dropped, in any case); a kind
     /// word ("the render", "the coding job"); a route word ("Claude's job"); then, for a
     /// pronoun or no words at all, the job announced just before (`announced`, which the
-    /// caller gives only right after an announcement), the focus job and the most recent job
+    /// caller takes when routing the turn), the focus job and the most recent job
     /// outside a fan-out. An ordinal, name, kind word or route word that fits several jobs
-    /// picks the one in focus among them (the focus job, a child of it, or a sibling of a
+    /// picks the one in focus among them (the focus job, its parent or child, or a sibling of a
     /// focused child), or asks which. Kind and route words name only jobs outside a fan-out,
     /// whose children are named by ordinal, and a route word never names an app's own work or
     /// an action, which no route runs.
@@ -70,19 +70,16 @@ impl Registry {
                     self.jobs.iter().rev().filter(top).filter(|j| j.spec.kind == kind).collect();
                 return choose(&found, focus);
             }
-            if let Some(route) = route_named(&words) {
-                let runs = |j: &&Job| !matches!(j.spec.kind, JobKind::AppTask | JobKind::Act);
-                let found: Vec<&Job> = self
-                    .jobs
-                    .iter()
-                    .rev()
-                    .filter(top)
-                    .filter(runs)
-                    .filter(|j| j.route == route)
-                    .collect();
-                return choose(&found, focus);
-            }
-            return Pick::Nothing;
+            let runs = |j: &&Job| !matches!(j.spec.kind, JobKind::AppTask | JobKind::Act);
+            let found: Vec<&Job> = self
+                .jobs
+                .iter()
+                .rev()
+                .filter(top)
+                .filter(runs)
+                .filter(|j| names_route(&words, j.route))
+                .collect();
+            return choose(&found, focus);
         }
         let announced = announced.filter(|id| self.get(*id).is_some_and(|job| open(&job)));
         let newest = || self.jobs.iter().rev().find(top).map(|job| job.id);
@@ -143,8 +140,9 @@ pub(super) fn kind_named(words: &[String]) -> Option<JobKind> {
     }
 }
 
-/// The route `words` name, when they are its spoken name.
-pub(super) fn route_named(words: &[String]) -> Option<Route> {
-    let said = words.join(" ");
-    Route::ALL.into_iter().find(|route| route.display_name().to_lowercase() == said)
+/// Whether `words` name `route`: its spoken name ("the local model"), or its own name with the
+/// hyphens said as spaces ("the github copilot job"), so a route this build has no proper name
+/// for can still be named.
+pub(super) fn names_route(words: &[String], route: Route) -> bool {
+    *words == plain_words(route.display_name()) || *words == plain_words(route.as_str())
 }

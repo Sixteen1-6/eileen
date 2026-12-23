@@ -7,11 +7,12 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
-use eileen_contracts::ids::{MonoTime, Personal, TurnId};
+use eileen_contracts::ids::{MonoTime, TurnId};
 use eileen_contracts::speech::VoiceEvent;
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
+    typed,
 };
 use crate::hud::LINE_MAX_BYTES;
 use crate::turn::Phase;
@@ -38,10 +39,6 @@ fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
 fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
     h.now_ms = at_ms;
     h.step(Input::Timer(id))
-}
-
-fn typed(text: &str) -> Input {
-    Input::User(UserInput::Typed { text: Personal::new(text.to_owned()) })
 }
 
 const fn exited() -> Input {
@@ -192,6 +189,24 @@ fn a_typed_request_while_muted_is_answered_on_the_hud() {
     let effects = h.say("Eileen, what time is it?");
     assert_eq!(spoken(&effects).len(), 1, "spoken again once unmuted: {effects:?}");
     assert_eq!(h.hud_line(), None, "and the line is cleared");
+}
+
+#[test]
+fn a_muted_fast_reply_stays_on_the_hud_when_the_previous_stop_arrives() {
+    let (mut h, _) = up();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 900 }));
+    h.step(Input::User(UserInput::SetMute(true)));
+    let effects = h.step(typed("what time is it"));
+    assert!(spoken(&effects).is_empty(), "the muted reply was spoken: {effects:?}");
+    let time = h.hud_line().expect("the time is shown at once").to_owned();
+    assert!(time.starts_with("It's "), "{time}");
+    h.step(Input::User(UserInput::SetMute(false)));
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 450 }));
+    assert!(spoken(&effects).is_empty(), "unmuting cannot replay the answer: {effects:?}");
+    assert_eq!(h.hud_line(), Some(time.as_str()), "the older reply cannot replace the time");
 }
 
 #[test]
@@ -368,9 +383,13 @@ fn muting_mid_reply_shows_the_unheard_rest_and_the_rest_of_the_reply_on_the_hud(
     for clause in 0..2 {
         h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 20, samples: 900 }));
     }
-    // The first clause has played; the second is about to.
-    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 1, samples_played: 0 }));
-    let effects = h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 850 }));
+    h.step(Input::User(UserInput::SetMute(true)));
+    let effects = h.step(delta(turn, "And they feed lakes. And they end."));
+    assert!(spoken(&effects).is_empty(), "nothing spoken while muted: {effects:?}");
+    // The device reached the second clause between the periodic report and the mute.
+    let effects =
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 1, samples_played: 0 }));
     assert!(
         events(&effects).iter().any(|e| matches!(
             e,
@@ -378,13 +397,11 @@ fn muting_mid_reply_shows_the_unheard_rest_and_the_rest_of_the_reply_on_the_hud(
         )),
         "muting stops it: {effects:?}"
     );
-    assert_eq!(h.hud_line(), Some("They shape valleys."), "what was not heard is on the HUD");
-    let effects = h.step(delta(turn, "And they feed lakes."));
-    assert!(spoken(&effects).is_empty(), "nothing spoken while muted: {effects:?}");
+    assert_eq!(h.hud_line(), Some("They shape valleys. And they feed lakes."), "in order");
     h.step(done(turn));
     assert_eq!(
         h.hud_line(),
-        Some("They shape valleys. And they feed lakes."),
+        Some("They shape valleys. And they feed lakes. And they end."),
         "the rest of the reply follows it"
     );
 }
@@ -427,6 +444,37 @@ fn a_core_resumed_from_a_snapshot_starts_speech_again() {
 }
 
 #[test]
+fn words_with_no_sound_go_before_the_rest_of_the_reply_on_the_hud() {
+    for drained_first in [false, true] {
+        let (mut h, _) = up();
+        let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+        let text = "Rivers carry water to the sea. And so on. Lakes are still. ";
+        let (speak, _) = spoken(&h.step(delta(turn, text))).remove(0);
+        let ready = |clause, samples| {
+            Input::Voice(VoiceEvent::ClauseReady { speak, clause, chars: 20, samples })
+        };
+        h.step(ready(0, 900));
+        h.step(ready(1, 0));
+        let drained = Input::Playback(PlaybackEvent::Drained { speak });
+        if drained_first {
+            h.step(drained.clone());
+        }
+        h.step(exited());
+        h.step(delta(turn, "Ponds are small."));
+        h.step(done(turn));
+        if !drained_first {
+            h.step(drained);
+        }
+        assert_eq!(
+            h.hud_line(),
+            Some("And so on. Lakes are still. Ponds are small."),
+            "in the reply's order, nothing lost (drained first: {drained_first})"
+        );
+        assert_eq!(h.core.turns().speaking(), None, "it ended");
+    }
+}
+
+#[test]
 fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
     let (mut h, _) = up();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
@@ -439,6 +487,7 @@ fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
     h.step(exited());
     assert_eq!(h.hud_line(), Some("They feed lakes."), "the clause never synthesized");
     h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 0 }));
     assert_eq!(
         h.hud_line(),
         Some("Rivers carry water to the sea. They shape valleys. They feed lakes."),

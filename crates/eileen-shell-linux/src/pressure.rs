@@ -10,11 +10,12 @@
 //!   assumes 4 KB pages: on a kernel with 16 KB or 64 KB pages (Asahi, Ubuntu's `arm64-64k`)
 //!   it understates the rate by that ratio, and so does the guard, so a fix changes both.
 //! - The largest process is the one with the most resident memory outside Eileen's own tree:
-//!   this process and everything it started.
+//!   this process and everything it started. A tie goes to the lower pid, as on macOS.
 //!
 //! It serves `eileen-platform`'s `SystemMemory`: `sample` is [`LinuxSystemMemory::sample_at`] at
 //! the monotonic time of the sampler's clock, a port (`clippy.toml`), so tests set the time.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -155,7 +156,7 @@ pub(crate) fn parse_majfaults(text: &str) -> Option<u64> {
 /// The fields of `/proc/<pid>/status` the largest-process scan uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Status {
-    /// `Name`: the command, cut to 15 bytes by the kernel.
+    /// `Name`: the command, cut to 15 bytes by the kernel; a character it cut through is U+FFFD.
     pub(crate) name: String,
     /// `PPid`.
     pub(crate) ppid: u32,
@@ -182,19 +183,31 @@ pub(crate) fn parse_status(text: &str) -> Option<Status> {
     Some(Status { name: name?, ppid: ppid?, rss_kb })
 }
 
-/// The process with the most resident memory outside the tree rooted at `own_pid`, with its
-/// resident size in kB. A process that exits during the scan is skipped.
+/// The process with the most resident memory outside the tree rooted at `own_pid`, from
+/// `/proc`, as [`largest_outside`] chooses it.
 pub(crate) fn largest_process(root: &SysRoot, own_pid: u32) -> Option<(String, u64)> {
-    let processes: BTreeMap<u32, Status> = root
-        .entries("proc")
+    largest_outside(&read_statuses(root), own_pid)
+}
+
+/// Every process's `/proc/<pid>/status`, by pid. A process that exits during the scan is skipped.
+fn read_statuses(root: &SysRoot) -> BTreeMap<u32, Status> {
+    root.entries("proc")
         .iter()
         .filter_map(|entry| entry.parse::<u32>().ok())
         .filter_map(|pid| {
-            Some((pid, parse_status(&root.read(&format!("proc/{pid}/status")).ok()?)?))
+            Some((pid, parse_status(&root.read_lossy(&format!("proc/{pid}/status")).ok()?)?))
         })
-        .collect();
+        .collect()
+}
+
+/// The process with the most resident memory outside the tree rooted at `own_pid`, by name and
+/// resident size in kB. A tie goes to the lower pid, as `eileen-shell-mac` gives it, and a status
+/// with no `VmRSS` (a kernel thread's) is skipped. Unlike the macOS scan, this one needs no guard
+/// for a process that is its own parent: `/proc` never lists pid 0, the parent of pids 1 and 2,
+/// and the walk adds each pid to the tree once, so a loop in the parents would end all the same.
+fn largest_outside(processes: &BTreeMap<u32, Status>, own_pid: u32) -> Option<(String, u64)> {
     let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for (pid, status) in &processes {
+    for (pid, status) in processes {
         children.entry(status.ppid).or_default().push(*pid);
     }
     let mut own = BTreeSet::from([own_pid]);
@@ -207,15 +220,72 @@ pub(crate) fn largest_process(root: &SysRoot, own_pid: u32) -> Option<(String, u
         }
     }
     processes
-        .into_iter()
+        .iter()
         .filter(|(pid, _)| !own.contains(pid))
-        .filter_map(|(_, status)| Some((status.name, status.rss_kb?)))
-        .max_by_key(|(_, rss_kb)| *rss_kb)
+        .filter_map(|(pid, status)| Some((*pid, status, status.rss_kb?)))
+        .min_by_key(|(pid, _, rss_kb)| (Reverse(*rss_kb), *pid))
+        .map(|(_, status, rss_kb)| (status.name.clone(), rss_kb))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Status, parse_majfaults, parse_status};
+    use std::collections::BTreeMap;
+
+    use super::{Status, largest_outside, parse_majfaults, parse_status};
+
+    /// A process's pid and the status fields the scan reads.
+    fn process(pid: u32, parent: u32, name: &str, rss_kb: Option<u64>) -> (u32, Status) {
+        (pid, Status { name: name.to_owned(), ppid: parent, rss_kb })
+    }
+
+    #[test]
+    fn eileen_and_everything_it_started_are_left_out() {
+        let processes = BTreeMap::from([
+            process(1, 0, "systemd", Some(14_212)),
+            // A pid the kernel gave out again after wrapping: lower than its parent's.
+            process(310, 5_030, "rustc", Some(6_000_000)),
+            process(1_600, 1, "systemd", Some(11_808)),
+            process(4_120, 1_600, "firefox", Some(1_254_000)),
+            // Bigger than anything outside its tree, so counting Eileen itself would show.
+            process(5_000, 1_600, "eileen", Some(2_000_000)),
+            process(5_020, 5_000, "claude", Some(420_000)),
+            process(5_030, 5_020, "node", Some(1_900_000)),
+        ]);
+        assert_eq!(
+            largest_outside(&processes, 5_000),
+            Some(("firefox".to_owned(), 1_254_000)),
+            "Eileen, node (a grandchild) and the build it runs are Eileen's own load"
+        );
+        assert_eq!(
+            largest_outside(&processes, 999),
+            Some(("rustc".to_owned(), 6_000_000)),
+            "with Eileen gone, the build is the biggest"
+        );
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_lower_pid_and_nothing_left_is_none() {
+        let processes =
+            BTreeMap::from([process(600, 1, "a", Some(100)), process(700, 1, "b", Some(100))]);
+        assert_eq!(largest_outside(&processes, 1), None, "every process is in the tree");
+        assert_eq!(largest_outside(&processes, 42), Some(("a".to_owned(), 100)), "the lower pid");
+    }
+
+    #[test]
+    fn a_status_with_no_vmrss_is_skipped() {
+        let mut processes = BTreeMap::from([
+            process(2, 0, "kthreadd", None),
+            process(3, 2, "pool_workqueue_", None),
+            process(5_000, 1, "eileen", Some(180_000)),
+        ]);
+        assert_eq!(largest_outside(&processes, 5_000), None, "kernel threads alone outside");
+        processes.extend([process(4_120, 1, "notes", Some(1))]);
+        assert_eq!(
+            largest_outside(&processes, 5_000),
+            Some(("notes".to_owned(), 1)),
+            "the smallest resident size outweighs none"
+        );
+    }
 
     #[test]
     fn vmstat_gives_the_major_fault_count() {

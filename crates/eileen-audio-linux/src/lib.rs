@@ -1,31 +1,31 @@
 //! The core and speech processes' audio implementations on Linux, as `eileen-audio-win`'s on
-//! Windows (BUILD.md section 3.4; docs/LINUX.md section 4), starting with real-time audio threads
-//! through `RealtimeKit`.
+//! Windows (BUILD.md section 3.4; docs/LINUX.md section 4): real-time audio threads through
+//! `RealtimeKit`, and the default endpoints and streams on the audio server.
 //!
 //! # Owns
 //!
 //! - [`RealtimeKit`], the client of `rtkit-daemon` on the system bus: its limits ([`RtLimits`]),
 //!   promoting a thread to real-time or high priority ([`RealtimePolicy`], [`Promoted`],
-//!   [`Promotion`]) and the revert, with [`ThreadId`] and the bound on the process's
-//!   `RLIMIT_RTTIME`.
-//! - [`LinuxAudioEndpoints`]: `eileen-platform`'s `AudioEndpoints` on `eileen-dbus-linux`'s
-//!   bridge. It serves `register_audio_thread`; the default endpoints wait for phase L2.
+//!   [`Promotion`]) and the revert, which leaves a thread changed since ([`Changed`]), with
+//!   [`ThreadId`], its [`Scheduling`] and the bound on the process's `RLIMIT_RTTIME`.
+//! - [`LinuxAudioEndpoints`]: `AudioEndpoints`, on the D-Bus bridge and the audio server's client.
+//! - [`CaptureStream`] and [`RenderStream`]: the default microphone, loopback and speakers as a
+//!   host opens, starts and drops them, with [`Lost`], why it is to open one again.
 //!
 //! # Does not own
 //!
-//! - Streaming (cpal, in `eileen-audio`, WP4), and the audio-server client the endpoints need.
+//! - The hosts that keep a stream open (`eileen-audio`, WP4); the audio server's client.
 //! - `SystemVolume`, which the desktop process serves (`eileen-desktop-linux`, not built yet).
 //! - The bridge, the buses and [`DbusError`] (re-exported) are `eileen-dbus-linux`'s; the trait,
 //!   `ThreadTicket` and `PlatformError` are `eileen-platform`'s (WP0).
 //!
 //! # Invariants
 //!
-//! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
-//!   elsewhere, as the `-win` crates do off Windows.
+//! - Linux only (`cfg(target_os = "linux")`): an empty library elsewhere, as `-win` crates are.
 //! - It never raises a limit (the `RLIMIT_RTTIME` bound only lowers), and never asks for more than
 //!   `RealtimeKit` grants: a priority capped at `MaxRealtimePriority`, a nice level floored at
 //!   `MinNiceLevel`, the revert's included. The fallback never asks for a nice level above the
-//!   thread's own, which would lower it (a thread already real-time: see Traps).
+//!   thread's own, which would lower it, and a thread already real-time is asked nothing.
 //! - Real-time comes only through `RealtimeKit`. It starts no process (a call may let the bus
 //!   start `rtkit-daemon`), needs no elevation, and changes only the threads that register.
 //! - A request that rtkit may still grant after its call gave up, past the bridge's deadline or
@@ -35,43 +35,45 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform` (the trait), `eileen-dbus-linux` (the bridge, `DbusError`),
-//!   `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`), `tokio` (the promoter's local
-//!   task and its channels) and `zbus`. `eileen-audio` and `eileen-speech` may take it under their
-//!   Linux target tables (BUILD.md section 3.1). Wire types: none.
+//! - May depend on `eileen-platform` (the trait), `eileen-contracts` (`Personal`),
+//!   `eileen-dbus-linux` (the bridge, `DbusError`), `eileen-audioserver-linux` (the client),
+//!   `eileen-stdx` (a call's clock), `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`),
+//!   `tokio` (the promoter's task, its channels), `tracing` and `zbus`. `eileen-audio` and
+//!   `eileen-speech` may take it in their Linux tables (BUILD.md section 3.1). Wire types: none.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-audio-linux`.
 //! - Layers: unit and property tests for the limits, the bound and the promoter's hand-over;
-//!   integration tests in `tests/it/` against a fake `RealtimeKit` on `eileen-dbus-linux`'s
-//!   private bus, which serves its calls in order, checks the caller's `RLIMIT_RTTIME` and keeps
-//!   rtkit 0.14's record of each thread, and [`LinuxAudioEndpoints`] through
-//!   `Bridge::on_private_bus`. No live test: WSL2 has no `RealtimeKit`; a real Ubuntu desktop
-//!   checks a registered thread with `chrt -p`.
+//!   `tests/it/` against a fake `RealtimeKit` on the private bus, which serves in order, checks the
+//!   caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of a thread, and a fake audio server;
+//!   the `AudioEndpoints` suite (`tests/conformance/`) on both; the streams on the desktop lane's
+//!   (`tests/session/`). Live tests read a thread's policy. WSL2 has no rtkit: see `chrt -p`.
 //!
 //! # Traps
 //!
 //! - Registration blocks its caller for a few system-bus round trips, and on first use for
-//!   `RealtimeKit`'s D-Bus activation: register once per thread, before its first period.
-//! - The `RLIMIT_RTTIME` bound is process-wide and permanent, the processes started after it
-//!   inherit it, and a real-time thread that runs `RTTimeUSecMax` without blocking ends the
-//!   process with `SIGKILL`.
+//!   rtkit's D-Bus activation: register once per thread, before its first period.
+//! - An open loopback may stay on its sink after a new default, and nothing says so (`streams`).
+//! - The `RLIMIT_RTTIME` bound is process-wide and permanent, processes started after it inherit
+//!   it, and a real-time thread that runs `RTTimeUSecMax` without blocking kills the process.
 //! - rtkit refuses calls past its per-user limits (25 threads; 25 calls in 20 s), a revert
 //!   included, and so does rtkit 0.14 while a suspend is under way, after which it makes the
-//!   thread real-time again. So does a suspend that starts between a revert's two calls, and any
-//!   suspend once a thread whose nice level was negative is reverted to it. A thread that ends
-//!   with its ticket escapes all three: rtkit checks a thread's start time before it acts.
-//! - A thread already real-time (registered twice, or made so by another library) leaves it:
-//!   the fallback compares nice levels only, so a refusal moves it to `SCHED_OTHER`, and so does
-//!   the revert of a grant, since rtkit has no call that puts a real-time policy back.
+//!   thread real-time again. So does a suspend between a revert's two calls, or once a ticket
+//!   leaves its thread at a negative nice level, the one it had or one set by whatever took it
+//!   off real-time. A thread that ends with its ticket escapes them all: rtkit checks start times.
+//! - A thread already real-time (registered twice, or made so by another library) is left as it is:
+//!   rtkit has no call that puts a real-time policy back. Its policy is read from procfs before the
+//!   request, after a grant (`SCHED_FIFO` under `--scheduling-policy=FIFO`) and at the revert; one
+//!   unread errs toward acting, costing a rare real-time thread its policy, not every thread its
+//!   priority. A change after the revert's read is undone, as is a nice level set while real-time.
 //! - rtkit's canary demotes every real-time thread when the system starves, which no ticket sees.
-//! - Under Flatpak the Realtime portal replaces `RealtimeKit` (phase L3).
+//!   Under Flatpak the Realtime portal replaces rtkit (phase L3).
 //!
 //! # Logs and tracing
 //!
-//! - None yet: a fallback to high priority ([`Promotion::HighPriority`]) is the first thing a span
-//!   should carry.
+//! - A revert that leaves its thread logs why at INFO ([`RealtimeKit::leave`]). A fallback to high
+//!   priority ([`Promotion::HighPriority`]) is the first thing a span should carry.
 //!
 //! # Do not change without a decision record
 //!
@@ -82,9 +84,11 @@
 
 mod endpoints;
 mod rtkit;
+mod streams;
 mod thread;
 
 pub use eileen_dbus_linux::DbusError;
 pub use endpoints::{LinuxAudioEndpoints, LinuxAudioSettings, REVERT_WAIT};
-pub use rtkit::{Promoted, Promotion, RealtimeKit, RealtimePolicy, RtLimits};
-pub use thread::ThreadId;
+pub use rtkit::{Changed, Promoted, Promotion, RealtimeKit, RealtimePolicy, RtLimits};
+pub use streams::{CaptureStream, Lost, RenderStream};
+pub use thread::{Scheduling, ThreadId};

@@ -1,15 +1,18 @@
 //! The probe over each fixture machine: every fact, and which facts it names as degraded.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use eileen_contracts::connectors::Platform;
-use eileen_contracts::ids::{Personal, Untrusted};
-use eileen_shell_linux::facts::{
-    AdapterFacts, AdapterKind, CoreClass, CpuFacts, CpuFeature, CpuVendor, DiskFacts, DiskMedia,
-    MachineFacts, PowerState,
+use eileen_contracts::ids::{Personal, Untrusted, WallTime};
+use eileen_contracts::machine::{
+    AdapterFacts, AdapterKind, AudioFacts, CoreClass, CpuFacts, CpuFeature, CpuVendor, DiskFacts,
+    DiskMedia, MachineFacts, PowerState,
 };
+use eileen_platform::{MachineProbe, PlatformError};
 use eileen_shell_linux::{LinuxMachineProbe, ReadError, SysRoot, Volume};
 
 use crate::tree;
@@ -17,14 +20,11 @@ use crate::tree;
 /// The data folder every fixture measures: under a home folder, as on a real install.
 const DATA: &str = "/home/sam/.local/share/eileen";
 
-fn volume(at: &str, major: u32, minor: u32) -> Volume {
-    Volume {
-        at: Personal::new(PathBuf::from(at)),
-        major,
-        minor,
-        free_mb: 200_000,
-        total_mb: 950_000,
-    }
+/// The degraded entry of a data folder whose mount or disk is not found.
+const DISK_NOT_FOUND: &str = "disk media: the data folder's block device was not found";
+
+fn volume(at: impl Into<PathBuf>, major: u32, minor: u32) -> Volume {
+    Volume { at: Personal::new(at.into()), major, minor, free_mb: 200_000, total_mb: 950_000 }
 }
 
 fn facts(fixture: &str, test: &str, volume: Volume) -> MachineFacts {
@@ -69,6 +69,11 @@ fn disk(media: DiskMedia) -> DiskFacts {
 fn wsl_reads_the_cpu_and_memory_and_names_what_the_host_keeps() {
     let facts = facts("wsl-ryzen-5600x", "wsl", volume(DATA, 8, 48));
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: "ubuntu 24.04, kernel 6.18.33.2-microsoft-standard-WSL2".to_owned(),
         memory_total_mb: 15_954,
@@ -97,6 +102,11 @@ fn the_owners_laptop_shape_reads_six_performance_cores_its_npu_and_battery_saver
     let facts = facts("intel-hybrid-laptop", "intel_hybrid", volume(DATA, 259, 2));
     let kernel = "kernel 7.0.0-14-generic";
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: format!("ubuntu 26.04, {kernel}"),
         memory_total_mb: 15_737,
@@ -140,6 +150,11 @@ fn an_amd_desktop_tells_its_apu_from_its_discrete_gpu_and_finds_btrfs_on_nvme() 
     let facts = facts("amd-desktop-btrfs", "amd_btrfs", volume(DATA, 0, 41));
     let driver = "amdgpu, kernel 6.17.4-300.fc43.x86_64";
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: "fedora 43, kernel 6.17.4-300.fc43.x86_64".to_owned(),
         memory_total_mb: 62_481,
@@ -170,7 +185,8 @@ fn an_amd_desktop_tells_its_apu_from_its_discrete_gpu_and_finds_btrfs_on_nvme() 
         ],
         disk: disk(DiskMedia::Ssd),
         power: PowerState::default(),
-        monitors: 2,
+        // The one the user turned off is connected, which is what the kernel announces.
+        monitors: 3,
         degraded: vec![],
     };
     assert_eq!(facts, expected, "the facts; the mouse's battery is not the PC's");
@@ -190,10 +206,66 @@ fn a_data_folder_on_the_hard_disk_or_on_tmpfs_is_told_apart() {
     );
 }
 
+/// The facts of `amd-desktop-btrfs` for a btrfs data folder at `at`, with a second hard disk
+/// mounted at a folder a Latin-1 system named: `/srv/m\xe9dia`, which is not UTF-8.
+fn facts_beside_a_latin1_mount(test: &str, at: impl Into<PathBuf>) -> MachineFacts {
+    let root = tree::build("amd-desktop-btrfs", test);
+    for (file, text) in [("sdb1/dev", "8:17\n"), ("queue/rotational", "1\n")] {
+        let file = root.join("sys/block/sdb").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let mountinfo = root.join("proc/self/mountinfo");
+    let mut table = std::fs::read(&mountinfo).unwrap();
+    table.extend(b"99 61 0:52 / /srv/m\xe9dia rw,relatime shared:55 - btrfs /dev/sdb1 rw\n");
+    std::fs::write(mountinfo, table).unwrap();
+    LinuxMachineProbe::new(SysRoot::at(root), "/unused").facts_on(Ok(volume(at, 0, 41))).unwrap()
+}
+
+#[test]
+fn a_mount_point_that_is_not_utf8_leaves_the_data_folders_disk_known() {
+    let facts = facts_beside_a_latin1_mount("amd_latin1_mount", DATA);
+    assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, as without it");
+    assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown");
+}
+
+#[test]
+fn a_data_folder_on_a_mount_point_that_is_not_utf8_has_no_known_disk() {
+    let at = OsStr::from_bytes(b"/srv/m\xe9dia/eileen");
+    let facts = facts_beside_a_latin1_mount("amd_latin1_data", at);
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the root's NVMe disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
+}
+
+#[test]
+fn a_data_folder_whose_own_name_is_not_utf8_keeps_its_known_disk() {
+    // The home folder has a Latin-1 name, but the mount above it, /home, is UTF-8.
+    let at = || OsStr::from_bytes(b"/home/j\xf6rg/.local/share/eileen");
+    let alone = facts("amd-desktop-btrfs", "amd_latin1_home", volume(at(), 0, 41));
+    let beside = facts_beside_a_latin1_mount("amd_latin1_home_and_mount", at());
+    for (facts, table) in [(alone, "a UTF-8 mount table"), (beside, "one that is not UTF-8")] {
+        assert_eq!(facts.disk.media, DiskMedia::Ssd, "the NVMe disk that /home is on, in {table}");
+        assert_eq!(facts.degraded, Vec::<String>::new(), "nothing is unknown in {table}");
+    }
+}
+
+#[test]
+fn a_replaced_mount_point_is_not_taken_for_a_folder_named_like_it() {
+    // A folder on the root's disk whose name does hold U+FFFD, which replaces the mount's byte.
+    let facts = facts_beside_a_latin1_mount("amd_u_fffd_data", "/srv/m\u{fffd}dia/eileen");
+    assert_eq!(facts.disk.media, DiskMedia::Unknown, "it is not on the second hard disk");
+    assert_eq!(facts.degraded, [DISK_NOT_FOUND], "named");
+}
+
 #[test]
 fn an_nvidia_desktop_reads_the_proprietary_driver_and_lvm_on_a_hard_disk() {
     let facts = facts("nvidia-desktop-lvm", "nvidia_lvm", volume(DATA, 252, 0));
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: "ubuntu 24.04, kernel 6.8.0-87-generic".to_owned(),
         memory_total_mb: 31_999,
@@ -235,6 +307,11 @@ fn an_arm_board_reads_its_big_and_little_cores_and_its_soc_gpu_and_npu() {
     let facts = facts("arm-rk3588-board", "arm", volume(DATA, 179, 2));
     let kernel = "kernel 6.18.0-1004-rockchip";
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: format!("ubuntu 24.04, {kernel}"),
         memory_total_mb: 15_742,
@@ -276,6 +353,11 @@ fn an_arm_board_reads_its_big_and_little_cores_and_its_soc_gpu_and_npu() {
 fn a_virtual_machine_lists_no_gpu_and_does_not_call_its_disk_a_hard_disk() {
     let facts = facts("ubuntu-vm-qemu", "vm", volume(DATA, 252, 0));
     let expected = MachineFacts {
+        // The caller stamps these, and other components report the audio and the providers.
+        read_at: WallTime(0),
+        probe_ms: 0,
+        execution_providers: vec![],
+        audio: AudioFacts::default(),
         os: Platform::Linux,
         os_build: "ubuntu 26.04, kernel 7.0.0-14-generic".to_owned(),
         memory_total_mb: 7_939,
@@ -326,10 +408,39 @@ fn the_load_is_the_busy_share_since_the_previous_call_with_the_power_state() {
     let root = tree::build("intel-hybrid-laptop", "load");
     let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
     let on_battery_saver = PowerState { has_battery: true, on_battery: true, battery_saver: true };
-    assert_eq!(probe.load().unwrap(), (60, on_battery_saver), "since boot: 5,668 of 9,390 ticks");
+    assert_eq!(probe.load().unwrap(), (0, on_battery_saver), "no tick since the probe was made");
     std::fs::write(root.join("proc/stat"), "cpu  5705 356 784 4699 23 0 23 0 0 0\n").unwrap();
     assert_eq!(probe.load().unwrap().0, 55, "1,200 busy of 2,200 ticks since the first call");
     assert_eq!(probe.load().unwrap().0, 55, "no tick since: the previous share");
+}
+
+#[test]
+fn the_first_load_is_the_busy_share_since_the_probe_was_made() {
+    let root = tree::build("intel-hybrid-laptop", "first_load");
+    let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
+    // Since boot the CPU has been busy 6,868 of 11,590 ticks, 59%.
+    std::fs::write(root.join("proc/stat"), "cpu  5705 356 784 4699 23 0 23 0 0 0\n").unwrap();
+    assert_eq!(
+        probe.load().unwrap().0,
+        55,
+        "1,200 busy of 2,200 ticks since the fixture's counters, which the probe primed"
+    );
+}
+
+#[test]
+fn a_probe_made_without_proc_stat_gives_the_share_since_boot_first() {
+    let root = tree::build("intel-hybrid-laptop", "unprimed_load");
+    let stat = root.join("proc/stat");
+    let text = std::fs::read_to_string(&stat).unwrap();
+    std::fs::remove_file(&stat).unwrap();
+    let probe = LinuxMachineProbe::new(SysRoot::at(&root), "/unused");
+    let unread = probe.load();
+    assert!(
+        matches!(unread, Err(PlatformError::Io { what: "/proc/stat", .. })),
+        "the load names the file: {unread:?}"
+    );
+    std::fs::write(&stat, text).unwrap();
+    assert_eq!(probe.load().unwrap().0, 60, "nothing primed: 5,668 of 9,390 ticks since boot");
 }
 
 #[test]

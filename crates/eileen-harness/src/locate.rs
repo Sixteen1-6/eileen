@@ -5,10 +5,12 @@
 //! The search reads only what it is given ([`LocateEnv`]), so both layouts are tested in a
 //! temporary folder on every OS. It walks `PATH` in order, because the first `claude` there is
 //! the one the user runs, then npm's global folder under `%APPDATA%` and the native installer's
-//! `~/.local/bin`. Only those two layouts are accepted (section 2.5): any other `claude` found,
-//! the desktop app's copy or a stray executable earlier on `PATH`, is skipped and named, so the
-//! user learns why it was passed over, and a `PATH` folder under a `.claude` folder is refused
-//! before anything in it is looked at.
+//! `~/.local/bin`, and on Unix, last, the folders npm links `claude` into that `PATH` may lack:
+//! those of the prefix the environment names and of nvm's node versions (the `unix` module).
+//! Only those two layouts are accepted (section 2.5): any other `claude` found, the desktop
+//! app's copy or a stray executable earlier on `PATH`, is skipped and named, so the user learns
+//! why it was passed over, and a `PATH` folder under a `.claude` folder is refused before
+//! anything in it is looked at.
 //!
 //! The native layout, from the installer's documentation: the binary at
 //! `~/.local/bin/claude.exe` (on Unix `~/.local/bin/claude`, a link), and each downloaded
@@ -17,9 +19,15 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::iter;
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
+
+mod toolchains;
+mod unix;
+
+pub use toolchains::toolchain_dirs;
 
 /// The oldest CLI Eileen runs: 2.1.284 neutralises invisible characters and markup imitation in
 /// notes (D77, section 2.10 item 15).
@@ -30,7 +38,7 @@ pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 28
 pub const TESTED_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 304 };
 
 /// The largest `package.json` or shim this module reads; real ones are under 2 KB.
-const MAX_SMALL_FILE: u64 = 64 * 1024;
+pub(crate) const MAX_SMALL_FILE: u64 = 64 * 1024;
 
 /// The package's folder inside npm's `node_modules`.
 const NPM_PACKAGE: [&str; 2] = ["@anthropic-ai", "claude-code"];
@@ -83,6 +91,12 @@ pub struct LocateEnv {
     pub appdata: Option<PathBuf>,
     /// The user's home folder (`%USERPROFILE%`, or `$HOME`), which holds the native layout.
     pub home: Option<PathBuf>,
+    /// npm's global prefix as `NPM_CONFIG_PREFIX` names it. Read on Unix, where npm links
+    /// `claude` into its `bin`, and only when absolute.
+    pub npm_prefix: Option<PathBuf>,
+    /// nvm's folder as `NVM_DIR` names it. Read on Unix, and only when absolute; otherwise nvm's
+    /// folder is `~/.nvm`.
+    pub nvm_dir: Option<PathBuf>,
     /// Whether to look for Windows names (`claude.cmd`, `claude.ps1`, `claude.exe`) rather than
     /// Unix ones (`claude`). The caller sets it to `cfg!(windows)`; it is a field so both are
     /// tested on every OS.
@@ -112,6 +126,9 @@ pub enum RefusalReason {
     ShimWithoutBinary,
     /// An executable that is neither npm's package binary nor the native installer's.
     UnknownInstall,
+    /// Found off `PATH`, through npm's prefix or nvm, where another user could change it or a
+    /// folder that leads to it.
+    OthersCanChange,
 }
 
 impl fmt::Display for RefusalReason {
@@ -121,6 +138,7 @@ impl fmt::Display for RefusalReason {
             Self::UnderClaudeFolder => "under a .claude folder, which Eileen never opens",
             Self::ShimWithoutBinary => "a shim with no claude executable behind it",
             Self::UnknownInstall => "not an npm or native-installer copy",
+            Self::OthersCanChange => "another user could change it, or a folder that leads to it",
         })
     }
 }
@@ -151,25 +169,46 @@ pub struct ClaudeInstall {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LocateError {
     /// No `claude` in any folder searched.
-    #[error("no claude CLI was found (searched {} folders)", .searched.len())]
+    #[error("no claude CLI was found (searched {} folders){}", .searched.len(), native_route(*.windows))]
     NotFound {
         /// Every folder searched, in order.
         searched: Vec<PathBuf>,
+        /// Whether it was a Windows search ([`LocateEnv::windows`]). Off Windows the message
+        /// names the native installer, whose folder is searched whatever `PATH` holds.
+        windows: bool,
     },
     /// Every `claude` found was passed over.
-    #[error("no usable claude CLI was found ({} passed over)", .refused.len())]
+    #[error("no usable claude CLI was found ({} passed over){}", .refused.len(), native_route(*.windows))]
     NoUsableCli {
         /// What was found, and why each was passed over.
         refused: Vec<Refusal>,
+        /// As in [`Self::NotFound`].
+        windows: bool,
     },
 }
 
+/// Where to install the CLI so that Eileen finds it whatever its `PATH`, off Windows.
+const fn native_route(windows: bool) -> &'static str {
+    if windows {
+        ""
+    } else {
+        "; Claude Code's native installer puts one in ~/.local/bin, which Eileen always searches"
+    }
+}
+
 /// Finds the real `claude` executable: the first usable one on `PATH`, then in npm's global
-/// folder, then in the native installer's layout.
+/// folder on Windows, then in the native installer's layout, then on Unix in the folders the
+/// `unix` module gives, where one that another user could change is passed over.
 pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
     let mut searched = Vec::new();
     let mut refused = Vec::new();
-    for dir in search_dirs(env) {
+    let listed = search_dirs(env);
+    // Eileen's own additions, looked up only once the folders before them gave nothing.
+    let unlisted = iter::once_with(|| unix::npm_dirs(env))
+        .flatten()
+        .filter(|dir| !listed.contains(dir))
+        .map(|dir| (dir, true));
+    for (dir, unlisted) in listed.iter().map(|dir| (dir.clone(), false)).chain(unlisted) {
         // A folder that is, or links into, a `.claude` folder is refused before anything in it
         // is looked at. A desktop app folder is searched: its `claude` is refused by name and
         // named, so the user learns why it was passed over.
@@ -177,7 +216,10 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
             refused.push(Refusal { path: dir, reason: RefusalReason::UnderClaudeFolder });
             continue;
         }
-        let found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        let mut found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        if unlisted {
+            found = found.map(|found| unix::unshared(found?, &dir, env.home.as_deref()));
+        }
         searched.push(dir);
         match found {
             Some(Ok(mut install)) => {
@@ -189,9 +231,9 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
         }
     }
     if refused.is_empty() {
-        Err(LocateError::NotFound { searched })
+        Err(LocateError::NotFound { searched, windows: env.windows })
     } else {
-        Err(LocateError::NoUsableCli { refused })
+        Err(LocateError::NoUsableCli { refused, windows: env.windows })
     }
 }
 
@@ -367,45 +409,60 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Reads an npm shim for the binary it starts: the first quoted path, relative to the shim's
-/// folder, whose file name is `claude.exe`. A shim that names none (it runs `cli.js` through
-/// node) falls back to the package's binary beside it, if that exists.
+/// Use the first quoted executable relative to the shim. Only a legacy Node shim can
+/// fall back to the package's own binary.
 fn through_shim(shim: &Path) -> Result<ClaudeInstall, Refusal> {
     let refuse = |reason| Refusal { path: shim.to_path_buf(), reason };
     let resolved = resolve(shim).map_err(refuse)?;
     let dir = shim.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let text = read_small(&resolved).map_err(|_| refuse(RefusalReason::ShimWithoutBinary))?;
-    let named = shim_targets(&text, &dir).into_iter().find(|target| {
-        target
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("claude.exe"))
-    });
-    let exe = named.unwrap_or_else(|| npm_package_dir(&dir).join("bin").join("claude.exe"));
+    let bytes = read_small(&resolved).map_err(|_| refuse(RefusalReason::ShimWithoutBinary))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let exe = shim_targets(&text, &dir)
+        .next()
+        .or_else(|| legacy_node_binary(&text, &dir))
+        .ok_or_else(|| refuse(RefusalReason::ShimWithoutBinary))?;
     let exe = resolve(&exe).map_err(refuse)?;
     checked(shim, exe, Reached::ThroughShim)
 }
 
-/// Every path a shim starts relative to its own folder: `%dp0%\...` or `%~dp0\...` in
-/// `claude.cmd`, `$basedir/...` in `claude.ps1`, each up to its closing quote.
-fn shim_targets(text: &str, dir: &Path) -> Vec<PathBuf> {
-    const MARKERS: [&str; 3] = ["%dp0%", "%~dp0", "$basedir"];
-    let mut targets = Vec::new();
-    for marker in MARKERS {
-        for (at, _) in text.match_indices(marker) {
-            let rest = text.get(at + marker.len()..).unwrap_or_default();
-            let end = rest.find(['"', '\r', '\n']).unwrap_or(rest.len());
-            let relative = rest.get(..end).unwrap_or_default();
-            let mut target = dir.to_path_buf();
-            for part in relative.split(['\\', '/']).filter(|part| !part.is_empty()) {
-                target.push(part);
-            }
-            if target != dir {
-                targets.push(target);
-            }
-        }
+/// A script-only shim must name this package's `cli.js`. A broken reference to the
+/// executable or an unfinished quote rules out the fallback even if the script is present.
+fn legacy_node_binary(text: &str, dir: &Path) -> Option<PathBuf> {
+    let package = npm_package_dir(dir);
+    let script = package.join("cli.js");
+    if !shim_paths(text, dir).any(|path| path == script)
+        || text.to_ascii_lowercase().contains("claude.exe")
+        || text.split(['\r', '\n']).any(|line| !line.matches('"').count().is_multiple_of(2))
+    {
+        return None;
     }
-    targets
+    Some(package.join("bin").join("claude.exe"))
+}
+
+/// Quoted paths to `claude.exe` relative to the shim, in file order.
+pub(crate) fn shim_targets(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
+    shim_paths(text, dir)
+        .filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("claude.exe")))
+}
+
+/// Pair quotes within each line so a missing quote cannot consume the next line and
+/// repeated markers inside one path cannot each copy the rest of it.
+fn shim_paths(text: &str, dir: &Path) -> impl Iterator<Item = PathBuf> {
+    text.split(['\r', '\n'])
+        .flat_map(|line| line.split_inclusive('"').skip(1).step_by(2))
+        .filter_map(move |field| {
+            let path = field.strip_suffix('"')?;
+            let relative = path
+                .strip_prefix("%dp0%")
+                .or_else(|| path.strip_prefix("%~dp0"))
+                .or_else(|| path.strip_prefix("$basedir")?.strip_prefix(['\\', '/']))?;
+            let relative = relative.trim_start_matches(['\\', '/']);
+            // A drive prefix could replace the shim's folder on Windows.
+            if relative.is_empty() || relative.contains([':', '\0']) {
+                return None;
+            }
+            Some(dir.join(relative.replace(['\\', '/'], MAIN_SEPARATOR_STR)))
+        })
 }
 
 /// `<npm folder>/node_modules/@anthropic-ai/claude-code`.
@@ -451,9 +508,7 @@ fn is_native_release(path: &Path) -> bool {
 fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     if in_npm_package(exe) {
         let package = exe.parent()?.parent()?.join("package.json");
-        let text = read_small(&package).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        return value.get("version")?.as_str().and_then(ClaudeVersion::parse);
+        return package_version(&read_small(&package).ok()?);
     }
     if is_native_release(exe) {
         return exe.file_name()?.to_str().and_then(ClaudeVersion::parse);
@@ -461,17 +516,29 @@ fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     None
 }
 
-/// Reads a small text file, refusing one over [`MAX_SMALL_FILE`] and any under `.claude`.
-fn read_small(path: &Path) -> io::Result<String> {
+/// Read the package's own version only from valid JSON. Lossy decoding could repair a
+/// malformed string elsewhere in the file and make the version look authoritative.
+pub(crate) fn package_version(bytes: &[u8]) -> Option<ClaudeVersion> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    ClaudeVersion::parse(value.get("version")?.as_str()?)
+}
+
+/// Reads a small file, refusing one over [`MAX_SMALL_FILE`] and any under `.claude`.
+fn read_small(path: &Path) -> io::Result<Vec<u8>> {
     if under_claude_folder(path) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "under a .claude folder"));
     }
+    read_small_bytes(File::open(path)?)
+}
+
+/// Read at most one byte past the limit to distinguish an exact fit from a larger file.
+pub(crate) fn read_small_bytes(source: impl Read) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    File::open(path)?.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
+    source.take(MAX_SMALL_FILE + 1).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SMALL_FILE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "larger than a shim"));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
 }
 
 /// The names of `path`'s folders and file, split on both separators, so a Windows path read

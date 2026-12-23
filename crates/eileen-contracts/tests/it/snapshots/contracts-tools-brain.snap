@@ -1296,34 +1296,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "Route": {
-          "description": "A route: which vendor harness or model family does a piece of work. Workers are named only\nby route.",
-          "oneOf": [
-            {
-              "const": "claude",
-              "description": "Claude, through the user's own signed-in `claude` CLI. The only route built in v0.1.",
-              "type": "string"
-            },
-            {
-              "const": "codex",
-              "description": "The Codex app server (a designed slot).",
-              "type": "string"
-            },
-            {
-              "const": "grok",
-              "description": "Grok over ACP (a designed slot).",
-              "type": "string"
-            },
-            {
-              "const": "deepseek",
-              "description": "`DeepSeek` (a designed slot; its API key is the one key Eileen would store).",
-              "type": "string"
-            },
-            {
-              "const": "local",
-              "description": "A local model (a designed slot).",
-              "type": "string"
-            }
-          ]
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "examples": [
+            "claude",
+            "codex",
+            "grok",
+            "deepseek",
+            "local"
+          ],
+          "pattern": "^[a-z][a-z0-9-]{0,30}$",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1448,34 +1430,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "Route": {
-          "description": "A route: which vendor harness or model family does a piece of work. Workers are named only\nby route.",
-          "oneOf": [
-            {
-              "const": "claude",
-              "description": "Claude, through the user's own signed-in `claude` CLI. The only route built in v0.1.",
-              "type": "string"
-            },
-            {
-              "const": "codex",
-              "description": "The Codex app server (a designed slot).",
-              "type": "string"
-            },
-            {
-              "const": "grok",
-              "description": "Grok over ACP (a designed slot).",
-              "type": "string"
-            },
-            {
-              "const": "deepseek",
-              "description": "`DeepSeek` (a designed slot; its API key is the one key Eileen would store).",
-              "type": "string"
-            },
-            {
-              "const": "local",
-              "description": "A local model (a designed slot).",
-              "type": "string"
-            }
-          ]
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "examples": [
+            "claude",
+            "codex",
+            "grok",
+            "deepseek",
+            "local"
+          ],
+          "pattern": "^[a-z][a-z0-9-]{0,30}$",
+          "type": "string"
         },
         "SkillId": {
           "description": "1 to 64 lower-case letters, digits and hyphens",
@@ -2194,6 +2158,73 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "title": "SettingsUndo",
       "type": "object"
+    }
+  },
+  "tool_outputs": {
+    "jobs_dispatch": {
+      "": {
+        "$defs": {
+          "DispatchedJob": {
+            "description": "One job `jobs_dispatch` started.",
+            "properties": {
+              "job": {
+                "$ref": "#/$defs/JobId",
+                "description": "The job."
+              },
+              "name": {
+                "description": "Its spoken name.",
+                "type": "string"
+              },
+              "ordinal": {
+                "description": "Its ordinal.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "queued": {
+                "description": "Whether it waits for admission.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "job",
+              "name",
+              "queued"
+            ],
+            "type": "object"
+          },
+          "JobId": {
+            "description": "A ULID with the prefix `job_`, upper-case Crockford base32",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `jobs_dispatch` returns.",
+        "properties": {
+          "ack": {
+            "description": "What Eileen says to acknowledge them.",
+            "type": "string"
+          },
+          "jobs": {
+            "description": "The jobs it started.",
+            "items": {
+              "$ref": "#/$defs/DispatchedJob"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "ack"
+        ],
+        "title": "JobsDispatchOutput",
+        "type": "object"
+      }
     }
   }
 }

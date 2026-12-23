@@ -1,20 +1,38 @@
-//! Config assertions over `.github/workflows/` and `.config/nextest.toml` that no command checks:
-//! how the jobs that save rust-cache, and every job that restores what they save, keep the cache
-//! usable, how the test jobs keep insta's pending snapshots from a failed run out of the tree and
-//! in the run's artifact, every changed one from a single run, and that clippy lints the
-//! configuration that ships as well as every target. CI runs these tests like any other, so a
-//! later edit that drops or changes one of these steps fails the pull request that makes it.
+//! Config assertions over `.github/workflows/`, `.config/nextest.toml` and the manifests' lints
+//! that no command checks: how the jobs that save rust-cache, and every job that restores what they
+//! save, keep the cache usable, how the test jobs keep insta's pending snapshots from a failed run
+//! out of the tree and in the run's artifact, every changed one from a single run, that clippy
+//! lints the configuration that ships as well as every target, and check 11's configuration: the
+//! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
+//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
+//! that drops or changes one of these steps fails the pull request that makes it.
+
+#[cfg(all(test, unix))]
+pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    mod deps_age;
+    #[cfg(unix)]
+    mod macos;
+    mod mergify;
+    #[cfg(unix)]
+    mod mesh;
     mod pending;
+    mod public_docs;
+    mod zizmor;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
     const TOOLCHAIN: &str = include_str!("../../rust-toolchain.toml");
 
     /// The jobs that restore and, on `main`, save a rust-cache entry, with their shared keys.
-    const SAVERS: [(&str, &str); 3] =
-        [("logic-linux", "linux"), ("windows-clippy", "win-clippy"), ("windows-test", "win-test")];
+    const SAVERS: [(&str, &str); 4] = [
+        ("logic-linux", "linux"),
+        ("logic-macos", "macos"),
+        ("windows-clippy", "win-clippy"),
+        ("windows-test", "win-test"),
+    ];
     /// The condition rust-cache's `save-if` uses in every saving job.
     const ON_MAIN: &str = "github.ref == 'refs/heads/main'";
     /// Jobs, by workflow file, that restore a saved key but still keep the runner image's other
@@ -87,6 +105,45 @@ mod tests {
     fn position(steps: &[String], needles: &[&str]) -> usize {
         try_position(steps, needles)
             .unwrap_or_else(|| panic!("no step holds {needles:?}: {steps:#?}"))
+    }
+
+    /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
+    /// npm and cargo, and read the step's outputs in a scratch directory.
+    #[cfg(unix)]
+    pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
+        let steps = steps(&job(CI, name));
+        let step = &steps[position(&steps, &[label])];
+        let (_, script) = step.split_once("run: ").expect("a shell step");
+        let script = script.strip_prefix("|\n").unwrap_or(script);
+        let mut command = std::process::Command::new("bash");
+        command.args(["-eo", "pipefail", "-c", &format!("{setup}\n{script}")]);
+        command.env("GITHUB_OUTPUT", "outputs");
+        BashStep(command)
+    }
+
+    /// A workflow step ready to run, which [`BashStep::output`] stops after ten seconds.
+    #[cfg(unix)]
+    pub(crate) struct BashStep(std::process::Command);
+
+    #[cfg(unix)]
+    impl BashStep {
+        pub(crate) fn current_dir(&mut self, dir: impl AsRef<std::path::Path>) -> &mut Self {
+            self.0.current_dir(dir);
+            self
+        }
+
+        pub(crate) fn env(
+            &mut self,
+            key: impl AsRef<std::ffi::OsStr>,
+            value: impl AsRef<std::ffi::OsStr>,
+        ) -> &mut Self {
+            self.0.env(key, value);
+            self
+        }
+
+        pub(crate) fn output(&mut self) -> std::io::Result<std::process::Output> {
+            crate::repo::bounded_output(&mut self.0, 10_000)
+        }
     }
 
     fn try_position(steps: &[String], needles: &[&str]) -> Option<usize> {
@@ -250,12 +307,17 @@ mod tests {
                 assert!(last.contains(folder), "{name}: the last step dates {folder}: {last}");
             }
             // Cargo rebuilds a unit whose dependency's output is newer than its own, so every
-            // file and folder below them, at any depth, gets one and the same date.
-            assert!(last.contains("stamp=\"$(date +%s)\"\n"), "{name}: one date: {last}");
+            // file and folder below them, at any depth, gets one and the same date. `touch -t`
+            // and `date +FORMAT` are the forms GNU, Git Bash and macOS's BSD tools all read.
             assert!(
-                last.contains("find \"$dir\" -exec touch -c -d \"@$stamp\" -- {} +\n"),
+                last.contains("stamp=\"$(date +%Y%m%d%H%M.%S)\"\n"),
+                "{name}: one date, written for `touch -t`: {last}"
+            );
+            assert!(
+                last.contains("find \"$dir\" -exec touch -c -t \"$stamp\" -- {} +\n"),
                 "{name}: everything, to that date, never creating a file: {last}"
             );
+            assert!(!last.contains("touch -c -d"), "{name}: BSD touch has no `-d @seconds`");
             assert!(!last.contains("-maxdepth") && !last.contains("-mindepth"), "{name}: {last}");
             assert!(
                 last.contains(&format!("if: success() && {ON_MAIN}\n")),
@@ -271,7 +333,10 @@ mod tests {
     fn superseded_caches_are_pruned_only_after_mains_saves() {
         let job = job(CI, "prune-caches");
         let text = job.join("\n");
-        assert!(text.contains("needs: [logic-linux, windows-clippy, windows-test]\n"), "{text}");
+        assert!(
+            text.contains("needs: [logic-linux, logic-macos, windows-clippy, windows-test]\n"),
+            "{text}"
+        );
         assert!(
             text.contains(&format!("if: github.event_name == 'push' && {ON_MAIN}\n")),
             "only pushes to main save, so only they prune: {text}"
@@ -291,12 +356,17 @@ mod tests {
         // Only rust-cache's own entries on main, one shared key at a time, never the others
         // (the Linux desktop lane's apt cache, for one).
         assert!(text.contains("--ref refs/heads/main"), "{text}");
-        assert!(text.contains("for shared in linux win-clippy win-test; do"), "{text}");
+        assert!(text.contains("for shared in linux macos win-clippy win-test; do"), "{text}");
         assert!(text.contains("--key \"v0-rust-$shared-\""), "{text}");
         assert!(text.contains("--sort created_at --order desc"), "newest first: {text}");
         // A later key that starts the same way, such as `linux-fuzz`, is left alone: only the
         // entries whose next part is rust-cache's OS name count, and the newest is kept.
-        assert!(text.contains("grep -E \"^[0-9]+ v0-rust-$shared-(Linux|Windows_NT)-\""), "{text}");
+        // Node's os.type(), which rust-cache puts after the shared key, is Linux, Darwin or
+        // Windows_NT.
+        assert!(
+            text.contains("grep -E \"^[0-9]+ v0-rust-$shared-(Linux|Darwin|Windows_NT)-\""),
+            "{text}"
+        );
         assert!(text.contains("tail -n +2)"), "the newest of each key is kept: {text}");
         assert!(!text.contains("[1:]"), "kept after the filter, not before: {text}");
         assert!(text.contains("gh cache delete"), "{text}");
@@ -307,7 +377,7 @@ mod tests {
 
     #[test]
     fn clippy_lints_the_shipped_configuration_as_well_as_every_target() {
-        for name in ["logic-linux", "windows-clippy"] {
+        for name in ["logic-linux", "logic-macos", "windows-clippy"] {
             let steps = steps(&job(CI, name));
             let every_target = position(
                 &steps,

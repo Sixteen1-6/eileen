@@ -36,6 +36,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "CallMeta": {
       "description": "The part of an MCP request's `_meta` the shim passes on.",
       "properties": {
+        "tool_use_id": {
+          "description": "The CLI's own id for the tool use, from `_meta[\"claudecode/toolUseId\"]`, when it sent\none: the id of a `tool_use` block on its output. The shim passes it on unchecked, so it\ncan only take an origin from a call, never give one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "traceparent": {
           "description": "The caller's W3C `traceparent`, when it sent one.",
           "type": [
@@ -177,6 +184,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "ResultBudget": {
+      "description": "The most text one result of a tool may hold, in tokens as [`ResultBudget::count`] counts them\n(section 3.3.9, \"Result budgets\"). Claude Code replaces a longer result with the path of a\nfile, which the brain cannot read. A tool's handler keeps its results inside it with an\noutline; `eileen-mcp` turns one that is over into an error and never cuts it.",
+      "format": "uint16",
+      "maximum": 20000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "ResultLine": {
       "description": "A call's result, as the shim returns it to the model.",
       "properties": {
@@ -288,6 +302,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "ToolSpec": {
       "description": "One tool, as a connector's manifest declares it.",
       "properties": {
+        "budget": {
+          "$ref": "#/$defs/ResultBudget",
+          "description": "The most text one result may hold."
+        },
         "connector": {
           "$ref": "#/$defs/ConnectorId",
           "description": "The connector that serves it."
@@ -343,6 +361,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "description",
         "ops",
         "timeout_ms",
+        "budget",
         "input_schema",
         "schema_hash",
         "rung"

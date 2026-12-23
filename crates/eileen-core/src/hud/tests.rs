@@ -1,12 +1,25 @@
-//! The HUD's line: its limit and its owner.
+//! The HUD's line and the answer panel.
 
 use eileen_contracts::ids::{JobId, TurnId};
 
-use super::{CUT, Hud, LINE_MAX_BYTES};
+use super::{ANSWER_MAX_BYTES, CUT, Hud, LINE_MAX_BYTES};
 use crate::speech::Owner;
 
 fn reply() -> Owner {
     Owner::turn(TurnId::from_parts(1, 1))
+}
+
+#[test]
+fn the_panel_fits_even_after_json_escaping() {
+    let mut hud = Hud::default();
+    let text = format!("Start{}", "\0\"é".repeat(ANSWER_MAX_BYTES));
+    hud.show_answer(&text);
+    let panel = hud.answer.as_ref().expect("a panel").get();
+    let kept = panel.strip_suffix(CUT).expect("a visible cut");
+    assert!(text.starts_with(kept), "a complete prefix");
+    assert!(kept.ends_with('"'), "the cut falls inside a two-byte character");
+    let wire = serde_json::to_string(panel).unwrap();
+    assert!(wire.len() <= ANSWER_MAX_BYTES + 2, "{} bytes with quotes", wire.len());
 }
 
 #[test]

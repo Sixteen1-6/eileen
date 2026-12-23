@@ -14,6 +14,8 @@ owns = "WP0"
 unsafe = "ffi"
 
 [dependencies]
+# The job registry's keys: a Claude session's id or a sidecar's.
+eileen-contracts.workspace = true
 eileen-rt.workspace = true
 # Named threads: the detached spawn's reaper on Unix, the fork thread on Linux, and the stderr
 # reader on Windows.
@@ -31,11 +33,25 @@ windows.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # rustix's process feature gives setsid, the parent-death signal, pidfds, waitid and killpg as
-# safe calls.
-rustix = { workspace = true, features = ["process"] }
+# safe calls; event gives the poll the kill of a child's tree waits in; net gives the ipc
+# module's Unix sockets and the sock_diag netlink socket; param and time give the clock ticks and
+# the boot clock that a process's start in /proc counts in.
+rustix = { workspace = true, features = ["process", "event", "net", "param", "time"] }
+# libc: the ioprio_set system call, which neither std nor rustix wraps, for a Claude session's
+# idle I/O class.
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The ipc module's Unix sockets, their folder and the user's id, as safe calls. What only
+# libSystem offers is in src/ffi/macos.rs.
+rustix = { workspace = true, features = ["process", "net"] }
 
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Property tests of the parsers of /proc/<pid>/stat and of the kernel's sock_diag answer.
+proptest.workspace = true
 
 [lints]
 workspace = true

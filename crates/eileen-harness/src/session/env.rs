@@ -4,7 +4,8 @@
 //! Windows treats `Path` and `PATH` as one variable, so there a session variable replaces every
 //! spelling of its name, while Linux keeps `http_proxy` and `HTTP_PROXY` apart and so does this
 //! module. A denylisted name is caught in any case on every host, because removing a variable
-//! named like a secret is never the wrong side to err on.
+//! named like a secret is never the wrong side to err on. The same rule picks the brain's
+//! allowlist: Windows' variables where names ignore case, the Unix ones where they keep it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -20,8 +21,14 @@ pub(super) const SESSION_ID: &str = "EILEEN_SESSION_ID";
 pub(super) const HOOK_TOKEN: &str = "EILEEN_HOOK_TOKEN";
 /// The shim's token for the dispatcher pipe.
 pub(super) const SHIM_TOKEN: &str = "EILEEN_SHIM_TOKEN";
+/// The core's process id, which the shim holds the process behind the dispatcher's pipe to
+/// (section 2.12).
+pub(super) const CORE_PID: &str = "EILEEN_CORE_PID";
+/// The folder of the user's sockets on Linux, the dispatcher's among them (section 2.12).
+pub(super) const RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
 
-/// What the brain's environment may hold besides the session's own variables (section 2.12).
+/// What the brain's environment may hold on Windows besides the session's own variables
+/// (section 2.12).
 pub const BRAIN_ALLOWLIST: [&str; 16] = [
     "SystemRoot",
     "SystemDrive",
@@ -39,6 +46,28 @@ pub const BRAIN_ALLOWLIST: [&str; 16] = [
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "OS",
+];
+
+/// What the brain's environment may hold on Linux, and any host whose variable names keep their
+/// case, besides the session's own variables (section 2.12): the home folder, under which the
+/// CLI keeps its sign-in, the user's names, the locale, the temporary folder, the XDG base
+/// folders and `PATH`. `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
+/// `WAYLAND_DISPLAY` and `SSH_AUTH_SOCK` stay out: they would reach the user's sockets, Eileen's
+/// among them, the session bus, the display servers and the SSH agent. The `eileen` shim gets
+/// the first in its own `env` in the MCP config instead.
+pub const BRAIN_ALLOWLIST_UNIX: [&str; 12] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "PATH",
 ];
 
 /// What survives the worker denylist (section 2.12): the CLI finds Git Bash through the first,
@@ -80,14 +109,18 @@ pub struct HostEnv {
     /// seen. A worker's `PATH` when present; otherwise the user's own.
     pub registry_path: Option<String>,
     /// The brain's constructed `PATH`: the system folders, git and the claude install folder.
-    /// The brain's `PATH` when present; otherwise the user's own.
+    /// The brain's `PATH` when present; otherwise the user's own. Whoever builds the `HostEnv`
+    /// constructs it, on every host; the harness only uses it.
     pub brain_path: Option<String>,
-    /// Toolchain folders the runtime found (`%USERPROFILE%\.cargo\bin`, Node, uv), put in front
-    /// of a coding session's `PATH` when it lacks them.
+    /// Toolchain folders the runtime found, which a coding session's `PATH` gets when it lacks
+    /// them: in front on Windows (`%USERPROFILE%\.cargo\bin`, Node, uv), and last elsewhere,
+    /// where [`toolchain_dirs`](crate::locate::toolchain_dirs) finds them.
     pub toolchain_dirs: Vec<String>,
     /// Whether the host treats variable names, and the folders in `PATH`, without regard to
-    /// ASCII case. The runtime sets it to `cfg!(windows)`; it is a field so both rules are
-    /// tested on every OS.
+    /// ASCII case. It also picks the brain's allowlist: [`BRAIN_ALLOWLIST`] when set,
+    /// [`BRAIN_ALLOWLIST_UNIX`] when not; the end of `PATH` a worker's toolchain folders go to;
+    /// and only when not does the `eileen` shim get the host's `XDG_RUNTIME_DIR`. The runtime sets
+    /// it to `cfg!(windows)`; it is a field so both rules, and both lists, are tested on every OS.
     pub names_ignore_case: bool,
 }
 
@@ -168,6 +201,10 @@ pub fn is_denylisted(name: &str) -> bool {
         || DENIED_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
+/// `MAX_MCP_OUTPUT_TOKENS` in every session: the CLI's default spill line, above every result
+/// budget of section 3.3.9.
+pub(super) const MAX_MCP_OUTPUT_TOKENS: u32 = 25_000;
+
 /// `MCP_TOOL_TIMEOUT` for a hold of `hook_hold_s`: the hold plus 30 s, in milliseconds, the
 /// backstop on an `approve` call held while the user decides (contract report, finding 8).
 #[must_use]
@@ -184,10 +221,25 @@ pub(super) fn session_env(spec: &SessionSpec, cfg: &HarnessConfig, host: &HostEn
     env
 }
 
+/// The environment the session's process gets, without its two tokens: what its path arguments
+/// are placed against, kept by the registry beside the tokens themselves.
+pub(super) fn grounds_env(
+    spec: &SessionSpec,
+    cfg: &HarnessConfig,
+    host: &HostEnv,
+) -> Vec<(String, String)> {
+    session_env(spec, cfg, host)
+        .vars()
+        .filter(|(name, _)| ![HOOK_TOKEN, SHIM_TOKEN].contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
-/// without the denylist, `PATH` from the registry when the runtime read it, the toolchain
-/// folders in front for a coding job, and the git configuration. `eileen doctor claude` checks
-/// the CLI and the toolchains in this same environment, so the two cannot drift apart.
+/// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
+/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen
+/// doctor claude` checks the CLI and the toolchains in this same environment, so the two cannot
+/// drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
@@ -208,13 +260,10 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
                 !path.split(PATH_SEPARATOR).any(|part| same_name(part, dir, host.names_ignore_case))
             })
             .collect();
-        if !missing.is_empty() {
-            let separator = PATH_SEPARATOR.to_string();
-            let mut parts = missing;
-            if !path.is_empty() {
-                parts.push(&path);
-            }
-            env.set("PATH", parts.join(&separator));
+        if !missing.is_empty()
+            && let Some(path) = with_toolchains(&path, &missing, host.names_ignore_case)
+        {
+            env.set("PATH", path);
         }
     }
     for (name, value) in GIT_CONFIG {
@@ -223,10 +272,27 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     env
 }
 
+/// `path` with the toolchain folders `missing` from it: in front on Windows, last elsewhere.
+/// Those folders are the user's to write, so a command of one job can leave a `git` or an `ls`
+/// there. In front of the system's folders it would run in every later job, and a worker runs
+/// `git status` and `ls` with no approval (section 2.12). `None` elsewhere when `path` is empty:
+/// a shell then uses the system folders it was built with, whose place these alone would take.
+fn with_toolchains(path: &str, missing: &[&str], windows: bool) -> Option<String> {
+    let missing = missing.join(&PATH_SEPARATOR.to_string());
+    match (path.is_empty(), windows) {
+        (true, true) => Some(missing),
+        (true, false) => None,
+        (false, true) => Some(format!("{missing}{PATH_SEPARATOR}{path}")),
+        (false, false) => Some(format!("{path}{PATH_SEPARATOR}{missing}")),
+    }
+}
+
 fn brain_base(host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
+    let allowlist: &[&str] =
+        if host.names_ignore_case { &BRAIN_ALLOWLIST } else { &BRAIN_ALLOWLIST_UNIX };
     for (name, value) in &host.vars {
-        if BRAIN_ALLOWLIST.iter().any(|allowed| same_name(allowed, name, host.names_ignore_case)) {
+        if allowlist.iter().any(|allowed| same_name(allowed, name, host.names_ignore_case)) {
             env.set(name, value.clone());
         }
     }
@@ -236,16 +302,62 @@ fn brain_base(host: &HostEnv) -> SessionEnv {
     env
 }
 
-/// The session's own variables, which every policy adds last, so a user's variable of the same
-/// name never survives.
-fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+/// The host's `XDG_RUNTIME_DIR` for the `eileen` shim's own `env` in the MCP config, on a host
+/// whose names keep their case, when it is an absolute path with no `$` (section 2.12). It is
+/// written as it is: the CLI would expand `${XDG_RUNTIME_DIR}`, or a `$` in the value, from its
+/// own environment, which the brain's list leaves without it. With no value written, the shim
+/// reaches the dispatcher only where the core's own rule (`eileen_supervisor::ipc`) gives the
+/// same folder without the variable: a core bound under an absolute folder holding a `$` is out
+/// of its reach.
+pub(super) fn shim_runtime_dir(host: &HostEnv) -> Option<&str> {
+    if host.names_ignore_case {
+        return None;
+    }
+    let (_, folder) = host.vars.iter().find(|(name, _)| name == RUNTIME_DIR)?;
+    Some(folder.as_str()).filter(|folder| folder.starts_with('/') && !folder.contains('$'))
+}
+
+/// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
+/// probe has no tools either, with connectors, vendor memory, file checkpointing, workflows and
+/// background tasks off, the output limit set, and `run_folder` as its session id. It holds no
+/// token, since the probe has no hook and no MCP server.
+pub(crate) fn probe_env(host: &HostEnv, run_folder: &str) -> SessionEnv {
+    let mut env = brain_base(host);
+    add_off_switches(&mut env);
+    env.set(SESSION_ID, run_folder.to_owned());
+    env
+}
+
+/// What every Claude process Eileen starts turns off, set after the policy has run.
+fn add_off_switches(env: &mut SessionEnv) {
     env.set("ENABLE_CLAUDEAI_MCP_SERVERS", "false".to_owned());
     // D77: vendor memory stays off in every session until the memory gate passes.
     env.set("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".to_owned());
     env.set("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1".to_owned());
+    // Workflows start subagents, which no session gets in v0.1 (`SUBAGENT_TOOLS`).
+    env.set("CLAUDE_CODE_DISABLE_WORKFLOWS", "1".to_owned());
+    // A `result` must stay the end of the work the core counts it as, so nothing runs on in the
+    // background after it (section 3.3.8, "Claude CLI 2.1.346").
+    env.set("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1".to_owned());
+    // The CLI's own spill line, set so a user's lower value cannot push it under the result
+    // budgets of section 3.3.9.
+    env.set("MAX_MCP_OUTPUT_TOKENS", MAX_MCP_OUTPUT_TOKENS.to_string());
+}
+
+/// The session's own variables, which every policy adds last, so a user's variable of the same
+/// name never survives.
+fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfig) {
+    add_off_switches(env);
+    if super::is_brain(spec) {
+        // The core's recycle is the only thing that shortens the brain's context, so the vendor
+        // never compacts it in the middle of an answer.
+        env.set("DISABLE_AUTO_COMPACT", "1".to_owned());
+    }
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
     env.set(SHIM_TOKEN, spec.shim.token.expose().to_owned());
+    // The harness is a library of the core, so this process is the core.
+    env.set(CORE_PID, std::process::id().to_string());
     env.set("MCP_TOOL_TIMEOUT", mcp_tool_timeout_ms(cfg.hook_hold_s).to_string());
     // The span of the spawn is the session's own: the low 64 bits of its ULID.
     let span = u64::try_from(spec.session.ulid().0 & u128::from(u64::MAX)).unwrap_or(u64::MAX);

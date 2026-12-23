@@ -42,7 +42,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-stdx` | lib | neutral | Clock and ID ports, named threads and sleep, the seeded RNG, assertions, fault points, checked casts |
 | `eileen-trace` | lib | neutral | Tracing setup, span names and their parent table, redaction and the scenario privacy rules, the flight recorder ring |
 | `eileen-rt` | lib | neutral | The named task wrappers, bounded channels |
-| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes |
+| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes; the shell component's rules, over any of their shells |
 | `eileen-supervisor` | lib | neutral, Windows module | Spawning children in kill-on-close Job Objects it makes itself; process QoS; the pipes, caller checks, Job Object registry and user-only token files (`ipc`) |
 | `eileen-buildguard` | lib | neutral, Windows module | Build slots admitted by free memory, shared by `cargo xtask` and build-heavy coding jobs |
 | `eileen-core` | lib | neutral | The sans-IO state machine that makes every decision |
@@ -59,7 +59,8 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-guard` | bin | neutral, Windows module | Minidump server and core watchdog |
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
-| `eileen-audio` | lib | neutral logic, Windows devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
+| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers and the client of an OpenHarness daemon (both built without IO); the node, its messages and the Mesh tools to come |
+| `eileen-audio` | lib | neutral logic, Windows and Linux devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
@@ -110,7 +111,7 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 ### Sidecars: `eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
-**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win` crates and Windows target tables behind `eileen-platform` traits.
+**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows, macOS and Linux x64, behind `eileen-platform` traits.
 **Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 

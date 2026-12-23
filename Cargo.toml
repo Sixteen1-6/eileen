@@ -23,6 +23,7 @@ eileen-apps-win = { path = "crates/eileen-apps-win" }
 eileen-audio = { path = "crates/eileen-audio" }
 eileen-audio-linux = { path = "crates/eileen-audio-linux" }
 eileen-audio-win = { path = "crates/eileen-audio-win" }
+eileen-audioserver-linux = { path = "crates/eileen-audioserver-linux" }
 eileen-buildguard = { path = "crates/eileen-buildguard" }
 eileen-cli = { path = "crates/eileen-cli" }
 eileen-config = { path = "crates/eileen-config" }
@@ -49,6 +50,8 @@ eileen-replay = { path = "crates/eileen-replay" }
 eileen-rt = { path = "crates/eileen-rt" }
 eileen-runtime = { path = "crates/eileen-runtime" }
 eileen-scenarios = { path = "crates/eileen-scenarios" }
+eileen-shell-linux = { path = "crates/eileen-shell-linux" }
+eileen-shell-mac = { path = "crates/eileen-shell-mac" }
 eileen-shell-win = { path = "crates/eileen-shell-win" }
 eileen-shim = { path = "crates/eileen-shim" }
 eileen-sim = { path = "crates/eileen-sim" }
@@ -68,12 +71,18 @@ tokio = { version = "1.53.3", default-features = false, features = ["rt-multi-th
 tokio-util = { version = "0.7.20", default-features = false }
 
 # Data and contracts
-serde = { version = "1.0.229", features = ["derive"] }
+# serde: 1.0.229 (2026-07-18) is yanked, and 1.0.230 (2026-12-08) is inside the cooling-off period,
+# so the pin moves back to 1.0.228 (2025-09-27), the newest release past it (decision D93). serde
+# 1.0.228 pins serde_core to the same version; its serde_derive takes syn 2, already in the lock.
+serde = { version = "1.0.228", features = ["derive"] }
 # float_roundtrip parses a float exactly, so a recorded line reads back to the number that was
 # written (eileen-record's exact inverse); the default parser can be a unit in the last place
 # off. Features unify across a build, so it is turned on here, for every crate, at about twice
 # the cost of parsing a float.
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+# serde_json: RUSTSEC-2026-0649, -0650 and -0659 affect 1.0.154, and 1.0.157 (2026-12-07) is the
+# oldest release patched against all three, taken inside the cooling-off period under section
+# 4.1's security-patch rule.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 schemars = "1.2.3"
 ulid = { version = "3.0.0", default-features = false, features = ["std", "serde"] }
 toml = "1.1.8"
@@ -98,7 +107,11 @@ await-tree = { version = "0.3.1", features = ["tokio"] }
 getrandom = "0.4.3"
 
 # Storage and recording
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+# rusqlite: RUSTSEC-2026-0459 (SQLite before 3.54.0 can return uninitialised page-cache memory for a
+# database opened with a `-wal` file of another page size) affects the SQLite that libsqlite3-sys
+# 0.38.2 bundles under 0.40.2. 0.41.0 (2026-10-24) is the oldest release on the patched
+# libsqlite3-sys 0.39 line, past the cooling-off period; the lock takes 0.41.1 with 0.39.1.
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 blake3 = { version = "1.8.7", features = ["pure"] }
 zstd = "0.14.3"
 hound = "3.5.1"
@@ -106,6 +119,17 @@ hound = "3.5.1"
 # Protocols
 rmcp = { version = "=3.6.0", default-features = false }
 agent-client-protocol = { version = "=3.4.0", default-features = false }   # declared for the ACP slot; no v0.1 crate uses it
+# sha1 0.10.7 (2026-07-10, MIT OR Apache-2.0) checks the Mesh daemon's WebSocket handshake
+# (RFC 6455's Sec-WebSocket-Accept) in eileen-mesh's own sans-IO client, which needs no HTTP
+# stack. It is past the cooling-off period and already locked, with the digest 0.10 crates it
+# takes, as a build dependency of sherpa-onnx-sys through zip, so the lock does not change.
+sha1 = { version = "0.10.7", default-features = false }
+# snow 0.10.3 (2026-12-01, Apache-2.0 OR MIT) is the Noise protocol under Mesh's link (decision D96).
+# RUSTSEC-2026-0626 (a failed handshake message left the cipher's key and nonce behind, which could
+# disclose a static key in XXpsk3, Mesh's pairing pattern) affects 0.10.0 and 0.10.1; 0.10.3 also
+# refuses keys of the wrong length. Only the one suite Mesh speaks is built, without use-getrandom:
+# eileen-mesh hands snow its ephemeral keys, so the link replays in the simulator (rule 9).
+snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-chacha20poly1305", "use-blake2"] }
 
 # Processes
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"] }
@@ -135,7 +159,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
   # buildguard (sampling, Job Object, disk; procinfo later) and tokio's dependencies (mio, socket2), plus the
   # test tools' (console, tempfile, rustix, errno, winapi-util), so a -p build, xtask and the workspace build share one set
 tray-icon = { version = "0.26.1", default-features = false }   # drops the Linux libappindicator default
-global-hotkey = "0.9.0"
 tauri-winrt-notification = "0.8.1"
 keyring-core = "1.0.1"
 windows-native-keyring-store = "1.1.0"
@@ -147,17 +170,27 @@ minidumper = "0.11.0"
 # initialized for a zero-length buffer) affects 1.1.5, and 1.1.6 (2026-10-27) is its patched
 # release, past the cooling-off period.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
-# zbus 5.19.0 (2026-08-09, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own async-io
-# executor; 6.0.0 (2026-10-16) is inside the cooling-off period. Cargo's first lock would take
-# releases from 2026-10-09 to 2026-10-16 for five crates of its tree, so the pull request whose
-# member first uses zbus locks them with `cargo update --precise` at zbus_names 4.3.4, zvariant and
-# zvariant_derive 5.15.0, uuid 1.27.0 and toml_edit 0.25.17, the workspace's own pin.
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+# libc 0.2.190 (2026-10-02, MIT OR Apache-2.0) makes eileen-supervisor's one system call on Linux
+# that neither std nor rustix 1.1.6 wraps, `ioprio_set`, for a Claude session's idle I/O class
+# (docs/LINUX.md section 5). tokio, mio and zbus already link it, so the lock gains only the
+# supervisor's edge; 0.2.191 (2026-10-16) is newer, and the lock keeps 0.2.190 until Dependabot
+# moves it. Its default feature, std, stays off: the call needs none.
+libc = { version = "0.2.190", default-features = false }
+# zbus 6.5.0 (2026-11-20, MIT) speaks D-Bus on Eileen's tokio runtime, not on its own (zruntime,
+# its default-rt feature). 6.6.0 (2026-11-30) is inside the cooling-off period until 2026-12-14,
+# and `=` keeps a fresh resolve from taking it: zbus had eight releases from 2026-10-16 to
+# 2026-11-30. 6.0 merged zvariant, zvariant_derive and zbus_names into zbus and put its client and
+# server APIs behind its proxy and service features, which the -linux crates that use them turn
+# on, as eileen-dbus-linux turns on tracing, which 5.x always had. The lock holds what 6.5.0 asks
+# for at releases past the cooling-off period, zbus_macros 6.5.0, zbus_utils 6.1.0, zcheapstr 1.4.0
+# and zruntime 0.2.1, where a fresh resolve would take zbus_macros 6.6.0, zbus_utils 6.2.0 and
+# zruntime 0.2.5.
+zbus = { version = "=6.5.0", default-features = false, features = ["tokio"] }
 # quick-xml 0.42.0 (2026-08-22, MIT) reads GTK's recently-used.xbel; it has no default features.
 quick-xml = "0.42.0"
 # Not pinned: zbus-secret-service-keyring-store 1.0.1, the Secret Service store for SecretStore.
-# It turns on zbus's default features, which bring back the async-io executor, so SecretStore on
-# Linux waits for a store that leaves async-io off.
+# It asks for zbus 5 with its default features, which would put a second zbus, with its own
+# async-io executor, beside 6.5.0, so SecretStore on Linux waits for a store that leaves it off.
 
 # Audio and speech
 cpal = "0.18.2"
@@ -165,6 +198,15 @@ sonora = "0.2.0"
 sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }   # static fails to link on MSVC 14.42
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "copy-dylibs"] }   # rc.14 and rc.15 are too new; copy-dylibs puts the DLLs beside test binaries
 realfft = "3.5.0"
+# ptts 0.8.2 (2026-12-08, MIT OR Apache-2.0): Phonon 31M's maker's own pure-Rust runtime on the xn
+# tensor crate, the newest release past the cooling-off period on 2026-12-23. Exact, so a lock
+# never takes 0.8.5 or later before they pass it. Default features off: never `hub` (downloads);
+# `hf` reads the model's tokenizer.json. Decision D101 records the choice.
+ptts = { version = "=0.8.2", default-features = false, features = ["hf"] }
+# xn 0.2.15 (2026-11-20, MIT OR Apache-2.0), the tensor crate under ptts, named only for
+# `threadpool::start_pool_with`, which sizes its pool with no environment variable. Not exact:
+# the lock holds 0.2.15 until 0.2.16 (2026-12-14) passes the cooling-off period on 2026-12-28.
+xn = { version = "0.2.15", default-features = false }
 # rtrb: the newest non-yanked release crates.io listed on 2026-10-21 (0.4.0, released 2026-08-17;
 # 0.3.5 is a later backport on the 0.3 line)
 rtrb = "0.4.0"

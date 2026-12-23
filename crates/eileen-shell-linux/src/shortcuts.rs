@@ -35,7 +35,9 @@
 //! - Only the connection that answered `CreateSession` speaks for the portal, and only a signal
 //!   that names the session's handle is the session's: any other, and a malformed one, is
 //!   passed over. The stream ends after the session's `Closed`. The bindings' later changes
-//!   (`ShortcutsChanged`) are not followed yet.
+//!   (`ShortcutsChanged`) come as [`ShortcutEvent::Changed`] with the list the signal carries,
+//!   all of the session's shortcuts as the documentation's argument and GNOME send it. GNOME
+//!   sends one just before a bind's answer, and again when the user changes a trigger.
 //! - A trigger's description is the desktop's text, so it is `Untrusted`. No D-Bus string may
 //!   hold U+0000, and the bus drops a connection that sends one, so the app ID and each
 //!   description lose any first.
@@ -43,7 +45,7 @@
 //! Traps:
 //!
 //! - Every signal stream's traps hold (`eileen-dbus-linux`'s crate doc): poll [`ShortcutEvents`]
-//!   steadily or drop it, inside the tokio runtime's context. It takes every signal the portal
+//!   steadily or drop it. It takes every signal the portal
 //!   sends under its object, other portals' broadcasts among them, which keeps the session's
 //!   `Closed` in order with its shortcuts' signals.
 //! - On GNOME, `Activated` and `Deactivated` are not a key's state, and the stream passes each
@@ -52,7 +54,17 @@
 //!   sends `Activated` each time. A key's release is looked up with the modifiers held as it is
 //!   let go, so a key let go after one of its chord's modifiers matches no shortcut and brings
 //!   no `Deactivated`.
-//! - A portal that restarts loses the session without a word: the stream sees no `Closed`.
+//! - A portal that restarts loses the session without a word: the stream sees no `Closed`, and
+//!   no more signals. A caller follows the portal's name, `org.freedesktop.portal.Desktop`,
+//!   with `eileen-dbus-linux`'s `owner_changes`, as `host`'s holder does, and tells its
+//!   session's portal by [`ShortcutsSession::portal`].
+//! - So does a restart of the desktop's backend alone, which serves the session for the portal
+//!   (xdg-desktop-portal-gnome, or KDE's, as the portal's `portals.conf` chooses). The portal
+//!   keeps its half of the session, dead: xdg-desktop-portal 1.18 to 1.21 hears only the
+//!   backend session's own `Closed` (`src/session.c` in 1.18.4, `src/xdp-session.c` in 1.20.0
+//!   to 1.21.2), which neither GNOME's (48 to 50) nor KDE's (5.27, 6.3) sends as it exits. A
+//!   caller follows the backends' names too, `org.freedesktop.impl.portal.desktop.gnome` and
+//!   `org.freedesktop.impl.portal.desktop.kde`, as `host`'s holder does.
 
 mod trigger;
 
@@ -63,18 +75,28 @@ use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::{Request, Signals, Stream, drain, subscribe};
-use zbus::match_rule::Builder;
-use zbus::names::OwnedUniqueName;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::names::{OwnedUniqueName, UniqueName};
 use zbus::{Connection, MatchRule, Message};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::DbusError;
 
 pub use trigger::{trigger_of_chord, trigger_of_key};
 
-/// The portal's service and object, and the interfaces this client calls there.
-const PORTAL: &str = "org.freedesktop.portal.Desktop";
+/// The portal's service, whose owner a caller follows, and its object, and the interfaces this
+/// client calls there.
+pub(crate) const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+
+/// The namespace of the portal's backends, whose owners a caller follows, and the backends among
+/// them that can serve a session: those whose `.portal` file lists
+/// `org.freedesktop.impl.portal.GlobalShortcuts` among Ubuntu's flavours, GNOME's from
+/// xdg-desktop-portal-gnome 48 and KDE's from xdg-desktop-portal-kde 5.27. The portal does not
+/// say which backend serves a session, so any restart of these counts; another backend's, such
+/// as GTK's, whose file chooser can crash, does not.
+pub(crate) const BACKEND_NAMESPACE: &str = "org.freedesktop.impl.portal.desktop";
+pub(crate) const BACKENDS: [&str; 2] =
+    ["org.freedesktop.impl.portal.desktop.gnome", "org.freedesktop.impl.portal.desktop.kde"];
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const SESSION: &str = "org.freedesktop.portal.Session";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
@@ -111,12 +133,16 @@ pub struct BoundShortcut {
 /// neither edge is a key's state, as each says and the module's Traps explain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShortcutEvent {
-    /// The shortcut with this ID was pressed (`Activated`). GNOME sends it again on each
-    /// auto-repeat while the key is held, so one press can bring many.
-    Activated(String),
+    /// The shortcut with this ID was pressed (`Activated`), at this time in milliseconds, from a
+    /// base the portal does not say. GNOME sends it again on each auto-repeat while the key is
+    /// held, with the repeat's own time, so one press can bring many.
+    Activated(String, u64),
     /// It was let go (`Deactivated`). GNOME sends it only when the key is let go while the
     /// chord's modifiers are still held: when a modifier is let go first, none comes.
     Deactivated(String),
+    /// The desktop's shortcuts for the session changed (`ShortcutsChanged`): each with its
+    /// trigger, as a bind's answer gives them. GNOME sends one just before that answer too.
+    Changed(Vec<BoundShortcut>),
     /// The portal closed the session (the session's `Closed`), and the stream ends.
     Closed,
 }
@@ -140,7 +166,7 @@ impl ShortcutsSession {
         app_id: &str,
         deadline: Duration,
     ) -> Result<Self, DbusError> {
-        let no_options = HashMap::<&str, Value<'_>>::new();
+        let no_options = HashMap::<&str, Variant<'_>>::new();
         let app_id = app_id.replace('\0', "");
         let registered = (app_id.as_str(), &no_options);
         // Passed over: a portal without the registry, or one that refuses the ID, still serves.
@@ -153,8 +179,8 @@ impl ShortcutsSession {
             // The request's token names the session too: its handle has a prefix of its own.
             let token = request.token();
             let options = HashMap::from([
-                ("handle_token", Value::from(token)),
-                ("session_handle_token", Value::from(token)),
+                ("handle_token", Variant::from(token)),
+                ("session_handle_token", Variant::from(token)),
             ]);
             conn.call_method(
                 Some(PORTAL),
@@ -184,14 +210,21 @@ impl ShortcutsSession {
         &self.handle
     }
 
-    /// The session's events from now on. Call it before [`Self::bind`], and poll and drop the
-    /// stream in the tokio runtime's context.
+    /// The unique name of the portal's connection that serves the session: once another owns
+    /// the portal's name, the session is gone.
+    #[must_use]
+    pub fn portal(&self) -> &UniqueName<'_> {
+        &self.portal
+    }
+
+    /// The session's events from now on. Call it before [`Self::bind`], in the tokio runtime's
+    /// context, and poll the stream steadily or drop it.
     pub async fn events(&self) -> Result<ShortcutEvents, DbusError> {
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(PORTAL)
-            .and_then(|rule| rule.path_namespace(PORTAL_PATH))
-            .map(Builder::build);
+            .path_namespace(PORTAL_PATH)
+            .build();
         let signals = subscribe(&self.conn, rule, SIGNALS_WHAT).await?;
         let (portal, session) = (self.portal.clone(), self.handle.clone());
         Ok(ShortcutEvents { signals, portal, session, ended: false })
@@ -212,7 +245,7 @@ impl ShortcutsSession {
         request.responses().await?;
         let reply = {
             let list: Vec<_> = shortcuts.iter().map(Shortcut::to_portal).collect();
-            let options = HashMap::from([("handle_token", Value::from(request.token()))]);
+            let options = HashMap::from([("handle_token", Variant::from(request.token()))]);
             let body = (&self.handle, list, "", options);
             self.conn
                 .call_method(Some(PORTAL), PORTAL_PATH, Some(SHORTCUTS), "BindShortcuts", &body)
@@ -242,11 +275,11 @@ impl ShortcutsSession {
 
 impl Shortcut {
     /// The shortcut as `BindShortcuts` takes it: its ID, and its description and trigger.
-    fn to_portal(&self) -> (&str, HashMap<&'static str, Value<'_>>) {
+    fn to_portal(&self) -> (&str, HashMap<&'static str, Variant<'_>>) {
         let mut options =
-            HashMap::from([("description", Value::from(self.description.replace('\0', "")))]);
+            HashMap::from([("description", Variant::from(self.description.replace('\0', "")))]);
         if let Some(trigger) = &self.trigger {
-            options.insert("preferred_trigger", Value::from(trigger.as_str()));
+            options.insert("preferred_trigger", Variant::from(trigger.as_str()));
         }
         (self.id.as_str(), options)
     }
@@ -295,7 +328,8 @@ impl Stream for ShortcutEvents {
 }
 
 /// The event `signal` reports: one the session's portal, `portal`, sent for `session`, with the
-/// arguments the documentation gives.
+/// arguments the documentation gives. `ShortcutsChanged` names the session as its first
+/// argument, as `Activated` does.
 fn event_of(
     signal: &Message,
     portal: &OwnedUniqueName,
@@ -309,28 +343,35 @@ fn event_of(
     if interface.as_str() == SESSION && member.as_str() == "Closed" {
         return (path.as_str() == session.as_str()).then_some(ShortcutEvent::Closed);
     }
-    let edge: fn(String) -> ShortcutEvent = match member.as_str() {
-        "Activated" => ShortcutEvent::Activated,
-        "Deactivated" => ShortcutEvent::Deactivated,
-        _ => return None,
-    };
     if interface.as_str() != SHORTCUTS || path.as_str() != PORTAL_PATH {
         return None;
     }
-    let (handle, id, _time, _options) = signal.body().deserialize::<Edge>().ok()?;
-    (handle == *session).then(|| edge(id))
+    let edge: fn(String, u64) -> ShortcutEvent = match member.as_str() {
+        "Activated" => ShortcutEvent::Activated,
+        "Deactivated" => |id, _time| ShortcutEvent::Deactivated(id),
+        "ShortcutsChanged" => {
+            let (handle, list) = signal.body().deserialize::<Changed>().ok()?;
+            return (handle == *session).then(|| ShortcutEvent::Changed(bound(list)));
+        }
+        _ => return None,
+    };
+    let (handle, id, time, _options) = signal.body().deserialize::<Edge>().ok()?;
+    (handle == *session).then(|| edge(id, time))
 }
 
 /// An `Activated` or `Deactivated` signal's arguments: the session's handle, the shortcut's ID,
 /// the time and the options.
-type Edge = (OwnedObjectPath, String, u64, HashMap<String, OwnedValue>);
+type Edge = (OwnedObjectPath, String, u64, HashMap<String, OwnedVariant>);
 
 /// A shortcut as the portal describes it: its ID and its details.
-type Described = (String, HashMap<String, OwnedValue>);
+type Described = (String, HashMap<String, OwnedVariant>);
+
+/// A `ShortcutsChanged` signal's arguments: the session's handle and its shortcuts.
+type Changed = (OwnedObjectPath, Vec<Described>);
 
 /// The shortcuts in `list` with the trigger each one's details describe.
 fn bound(list: Vec<Described>) -> Vec<BoundShortcut> {
-    let trigger = |details: &HashMap<String, OwnedValue>| {
+    let trigger = |details: &HashMap<String, OwnedVariant>| {
         let described =
             details.get("trigger_description").and_then(|text| <&str>::try_from(text).ok());
         Untrusted::new(described.unwrap_or_default().to_owned())

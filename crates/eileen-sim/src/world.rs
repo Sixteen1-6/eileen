@@ -11,12 +11,15 @@
 //! every span and log line the core produces on the simulator's thread for invariant 13.
 //! What the parts answer is scheduled at virtual times, and [`World::advance`] delivers it,
 //! the timers and the memory readings, in time order, running the device's 10 ms callbacks as
-//! time passes.
+//! time passes. Invariants 2, 3 and 9 follow every input, effect and callback as it happens,
+//! so a seeded run checks them after every step without keeping the audio trace.
 //!
 //! A world a test builds is fault-free; a seeded run switches the fault points of
 //! [`crate::faults`] on ([`World::set_faults`]), and every fault that fires is recorded with its
-//! step. The brain's pace comes from the profile, drawn from the world's own random stream,
-//! apart from the core's and the generator's.
+//! step. One of them restarts the core from its snapshot ([`World::restart_core`]), and every
+//! child of the old core goes with it, as the supervisor's kill-on-close Job Objects have them.
+//! The brain's pace comes from the profile, drawn from the world's own random stream, apart from
+//! the core's and the generator's.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
@@ -25,7 +28,7 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId};
-use eileen_contracts::harness::{BrainCmd, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::HudState;
 use eileen_contracts::ids::{Envelope, MonoTime, SpeakId, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::MemoryPressure;
@@ -42,7 +45,8 @@ use crate::collect::Collector;
 use crate::faults::Faults;
 use crate::hash::TraceHash;
 use crate::invariants::{
-    self, AudioEvent, AudioRecord, ChildEvent, ChildRecord, Delivery, Violation,
+    self, AudioEvent, AudioRecord, AudioWatch, CallWatch, ChildEvent, ChildRecord, Delivery,
+    Violation,
 };
 use crate::parts::Brain as BrainPart;
 use crate::parts::{
@@ -51,6 +55,9 @@ use crate::parts::{
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
 use crate::resolver::SimResolver;
+use restart::Facts;
+
+mod restart;
 
 /// The wall clock the world starts at: 2026-01-01T00:00:00Z, in microseconds. Wall time only
 /// stamps envelopes; nothing in a run depends on today's date.
@@ -166,6 +173,23 @@ pub struct World {
     next_reading_ms: u64,
     /// Worker sessions started and not yet exited, which hold memory.
     sessions: BTreeSet<WorkerSessionId>,
+    /// Job deadlines, terminal states and time without a live worker (invariant 4).
+    jobs: invariants::JobWatch,
+    /// The primary brain's life (invariant 8).
+    brain_life: invariants::BrainWatch,
+    /// Each job's latest saved state, the IDs each core minted, and the jobs a restarted
+    /// core must interrupt (invariants 5 and 12).
+    rows: invariants::RowWatch,
+    /// The seed, the core's settings and its resolver, to build the core again at a restart.
+    seed: u64,
+    config: CoreConfig,
+    resolver: SimResolver,
+    /// What the PC is doing that the runtime tells a new core: other audio playing, and
+    /// another app using the microphone.
+    facts: Facts,
+    /// Where the running core's bus events start in `published`: an utterance the old core
+    /// was speaking ended with it (invariant 10).
+    core_events_from: usize,
     /// The fault points and every fault that fired.
     faults: Faults,
     /// The random numbers the parts draw their pace from (the brain's delays and dispatches).
@@ -178,9 +202,15 @@ pub struct World {
     hud: Option<HudState>,
     effects: Vec<Envelope<Effect>>,
     published: Vec<Envelope<BusEvent>>,
-    /// The inputs, effects and playback callbacks in time order (invariants 2, 3 and 9), kept
-    /// only once a test asks for them ([`World::record_audio`], which says which callbacks).
+    /// The inputs, effects and playback callbacks in time order, kept when a test asks for
+    /// them ([`World::record_audio`]).
     audio: Option<Vec<AudioRecord>>,
+    /// Invariants 2, 3 and 9 over the running core's inputs, effects and callbacks.
+    sound: AudioWatch,
+    /// Invariant 9 checks routing even in runs that do not record audio.
+    calls: CallWatch,
+    /// Invariant 11 over the running core's inputs and effects.
+    speeds: invariants::SpeedsWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -212,13 +242,18 @@ impl World {
     /// A world whose core resolves intents with `resolver`.
     #[must_use]
     pub fn with_resolver(profile: Profile, seed: u64, resolver: SimResolver) -> Self {
-        let ports = CorePorts {
-            resolver: Box::new(resolver),
-            cleaner: Box::new(eileen_dictation::Cleaner),
-            settings: Box::new(SimSettings),
-            skills: Box::new(eileen_skills::Engine),
-        };
-        let core = Core::new(CoreConfig::default(), ports, None);
+        Self::build(profile, seed, resolver, CoreConfig::default())
+    }
+
+    /// A fresh world with the given core settings and the default resolver.
+    #[must_use]
+    pub fn with_config(profile: Profile, seed: u64, config: CoreConfig) -> Self {
+        Self::build(profile, seed, SimResolver::default(), config)
+    }
+
+    fn build(profile: Profile, seed: u64, resolver: SimResolver, config: CoreConfig) -> Self {
+        let calls = CallWatch::new(&config);
+        let core = Core::new(config.clone(), ports(resolver.clone()), None);
         let collector = Collector::default();
         let subscriber = tracing_subscriber::registry().with(collector.layer());
         let trace = tracing::subscriber::set_default(subscriber);
@@ -235,6 +270,7 @@ impl World {
         if profile.media_at_start {
             due.schedule(0, Input::Activity(ActivityEvent::OtherAudio { playing: true }));
         }
+        let brain = BrainPart::started(&mut due);
         let pc = Pc::new(&profile.pc, profile.eileen);
         let bus = Bus::new(
             usize::try_from(profile.bus_subscriber_capacity).unwrap_or(usize::MAX),
@@ -252,11 +288,19 @@ impl World {
             due,
             speech: Speech::default(),
             device: Device::new(),
-            brain: BrainPart::default(),
+            brain,
             workers: Workers::default(),
             pc,
             next_reading_ms: MEMORY_SAMPLE_MS,
             sessions: BTreeSet::new(),
+            jobs: invariants::JobWatch::default(),
+            brain_life: invariants::BrainWatch::default(),
+            rows: invariants::RowWatch::default(),
+            seed,
+            config,
+            resolver,
+            facts: Facts::default(),
+            core_events_from: 0,
             faults: Faults::off(),
             parts_rng,
             speech_queue: Vec::new(),
@@ -265,6 +309,9 @@ impl World {
             effects: Vec::new(),
             published: Vec::new(),
             audio: None,
+            sound: AudioWatch::default(),
+            calls,
+            speeds: invariants::SpeedsWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -310,9 +357,8 @@ impl World {
         &self.effects
     }
 
-    /// Keeps the audio trace from now on. Runs do not keep it by default: it holds a record
-    /// for every input and effect and for most 10 ms callbacks, and the per-step check does
-    /// not read it.
+    /// Keeps the audio trace. Tests opt in from the first step so seeded runs need not keep
+    /// every playback callback; the world checks invariants 2, 3 and 9 either way.
     pub fn record_audio(&mut self) {
         self.audio.get_or_insert_with(Vec::new);
     }
@@ -325,7 +371,14 @@ impl World {
         self.audio.as_deref().unwrap_or_default()
     }
 
+    /// Follows a record of the audio path for invariants 2, 3 and 9, and keeps it in the trace.
     fn note(&mut self, event: AudioEvent) {
+        self.sound.follow(self.now_ms, &event);
+        self.keep(event);
+    }
+
+    /// Keeps a record in the audio trace, when it is kept.
+    fn keep(&mut self, event: AudioEvent) {
         if let Some(audio) = self.audio.as_mut() {
             audio.push(AudioRecord { at_ms: self.now_ms, event });
         }
@@ -466,9 +519,10 @@ impl World {
     }
 
     /// Moves virtual time forward by up to `ms`, running the device's 10 ms callbacks, and
-    /// returns the first input due on the way: a part's answer or a timer, which the next step
-    /// should deliver. Time stops where that input is due; with nothing due it moves the whole
-    /// way and returns `None`.
+    /// returns the first input due on the way: a part's answer, a memory reading or a timer,
+    /// which the next step should deliver. Time stops at the millisecond that input is due,
+    /// between callbacks too, so a timer fires on time; with nothing due it moves the whole way
+    /// and returns `None`.
     pub fn advance(&mut self, ms: u64) -> Option<Input> {
         if let Some(input) = self.take_due() {
             return Some(input);
@@ -477,7 +531,8 @@ impl World {
         while self.now_ms < target {
             let next_tick =
                 (self.now_ms / CALLBACK_MS).saturating_add(1).saturating_mul(CALLBACK_MS);
-            self.now_ms = next_tick.min(target);
+            let due = self.next_due_ms().filter(|at| *at > self.now_ms);
+            self.now_ms = due.map_or(next_tick, |due| due.min(next_tick)).min(target);
             if self.now_ms == next_tick {
                 // While the device holds nothing, which is most of a run, the trace keeps only
                 // the first callback: the one after a stop or a mute, which invariants 2 and 9
@@ -488,8 +543,10 @@ impl World {
                 let idle_again = idle && self.audio().last().is_some_and(
                     |record| matches!(&record.event, AudioEvent::Callback(last) if last.is_empty()),
                 );
+                let callback = AudioEvent::Callback(handed);
+                self.sound.follow(self.now_ms, &callback);
                 if !idle_again {
-                    self.note(AudioEvent::Callback(handed));
+                    self.keep(callback);
                 }
             }
             if let Some(input) = self.take_due() {
@@ -499,11 +556,17 @@ impl World {
         None
     }
 
-    /// How long until the earliest timer the core set, ms (0 when one is due).
+    /// The millisecond the next timer, part's answer or memory reading is due.
+    fn next_due_ms(&self) -> Option<u64> {
+        let timer = self.timers.values().map(|at| at.0.div_ceil(NS_PER_MS)).min();
+        [timer, self.due.next_at(), Some(self.next_reading_ms)].into_iter().flatten().min()
+    }
+
+    /// How long until the earliest timer the core set is due, ms (0 when one is due).
     #[must_use]
     pub fn until_next_timer(&self) -> Option<u64> {
         let at = self.timers.values().min()?;
-        Some((at.0 / NS_PER_MS).saturating_sub(self.now_ms))
+        Some(at.0.div_ceil(NS_PER_MS).saturating_sub(self.now_ms))
     }
 
     /// Delivers everything due within `ms` of virtual time, one step each, and returns the
@@ -549,9 +612,19 @@ impl World {
         self.due.pop(self.now_ms)
     }
 
-    /// Sets virtual time to `mono` (a replayed input's time), never backwards.
+    /// Moves to a recorded input's time, running the device's callbacks on the way, as the run
+    /// did, so a replay judges invariants 2, 3 and 9 as the run judged them. What the parts
+    /// scheduled is discarded, because the recording supplies the inputs to the core.
     pub fn set_time(&mut self, mono: MonoTime) {
-        self.now_ms = self.now_ms.max(mono.0 / NS_PER_MS);
+        let target = mono.0 / NS_PER_MS;
+        while self.advance(target.saturating_sub(self.now_ms)).is_some() {}
+    }
+
+    /// A record that broke invariant 2, 3 or 9 since the last step, between steps: the device's
+    /// callbacks run as time passes, and the next step reports it.
+    #[must_use]
+    pub const fn pending_violation(&self) -> Option<&Violation> {
+        self.sound.broken()
     }
 
     /// One step: `input` into the core at the current virtual time.
@@ -568,14 +641,15 @@ impl World {
         let record = InputRecord { seq: self.seq, mono, at, ctx, input: input.clone() };
         self.hash.record(&serde_json::to_vec(&record).unwrap_or_default());
         self.apply_input(&input);
-        if self.audio.is_some() {
-            self.note(AudioEvent::Input(input.clone()));
-        }
+        self.calls.input(&input);
+        self.speeds.input(&input);
+        self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
         let mut effects = Vec::new();
         self.core.step(mono, &mut self.core_rng, envelope, &mut effects);
         let count = effects.len();
+        let first_effect = self.effects.len();
         for effect in effects {
             self.hash.record(&serde_json::to_vec(&effect).unwrap_or_default());
             self.apply_effect(effect);
@@ -584,7 +658,7 @@ impl World {
             self.bus.take();
         }
         self.faults.sync(self.seq);
-        let violation = self.check();
+        let violation = self.check(first_effect);
         let status =
             violation.as_ref().map_or_else(|| "ok".to_owned(), |v| format!("FAIL {}", v.number));
         let line = format_line(self.steps, self.now_ms, &label, count, &status);
@@ -598,10 +672,9 @@ impl World {
         MonoTime(self.now_ms.saturating_mul(NS_PER_MS))
     }
 
-    /// What an input does to the parts before the core sees it: a clause's samples reach the
-    /// device, a drained utterance (or one done with no clause) leaves the speech process and
-    /// the device, a child's exit is noted, and the speech process hears of its own `Ready` and
-    /// heartbeats.
+    /// Before the core sees an input, deliver clause samples to the device, retire drained
+    /// utterances and those with no clause, record child exits and pass `Ready` and heartbeats
+    /// to the speech process. Machine events go straight to the core.
     fn apply_input(&mut self, input: &Input) {
         match input {
             Input::Playback(PlaybackEvent::Drained { speak }) => {
@@ -620,6 +693,10 @@ impl World {
             Input::Sidecar(child, SidecarEvent::Exited { .. }) => {
                 self.child(*child, ChildEvent::Down);
             }
+            Input::Brain(event @ BrainEvent::Exited { which, instance, .. }) => {
+                self.brain_life.event(self.now_ms, event);
+                self.brain.exited(*which, *instance);
+            }
             Input::Sidecar(SidecarId::Speech, event) => {
                 self.speech.delivered(self.now_ms, input, &mut self.due);
                 if matches!(event, SidecarEvent::Heartbeat) && self.speech.process() == Process::Up
@@ -634,6 +711,17 @@ impl World {
             Input::Worker(session, WorkerEvent::Exited { .. }) => {
                 self.sessions.remove(session);
             }
+            Input::Memory(_) => {
+                if fault!(self, "sim.core.restart") {
+                    self.restart_core();
+                }
+            }
+            Input::Activity(ActivityEvent::OtherAudio { playing }) => {
+                self.facts.other_audio = *playing;
+            }
+            Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) => {
+                self.facts.mic_elsewhere = *taken;
+            }
             Input::Playback(_)
             | Input::Voice(_)
             | Input::Sidecar(..)
@@ -645,10 +733,10 @@ impl World {
             | Input::Learn(_)
             | Input::User(_)
             | Input::Activity(_)
-            | Input::Memory(_)
             | Input::Settings(_)
             | Input::Store(_)
-            | Input::Timer(_) => {}
+            | Input::Timer(_)
+            | Input::Machine(_) => {}
         }
     }
 
@@ -659,9 +747,7 @@ impl World {
 
     fn apply_effect(&mut self, effect: Envelope<Effect>) {
         let now = self.now_ms;
-        if self.audio.is_some() {
-            self.note(AudioEvent::Effect(effect.body.clone()));
-        }
+        self.note(AudioEvent::Effect(effect.body.clone()));
         match &effect.body {
             Effect::Emit(event) => {
                 self.bus.publish(effect.seq);
@@ -695,6 +781,7 @@ impl World {
                     | BrainCmd::Start { .. }
                     | BrainCmd::Stop { .. } => BrainTurn::default(),
                 };
+                self.brain_life.command(now, cmd, self.brain.instance(BrainSlot::Primary));
                 self.brain.command(now, cmd, pace, &mut self.due);
             }
             Effect::Worker(session, cmd) => self.worker_command(*session, cmd),
@@ -706,8 +793,7 @@ impl World {
             Effect::CancelTimer(id) => {
                 self.timers.remove(&id.0);
             }
-            // The parts that answer the rest (the other sidecars, the store, the learning store)
-            // arrive with the full core; their effects are recorded and hashed only.
+            // The world records and hashes these effects until it models their components.
             Effect::Hook(..)
             | Effect::ToolForward { .. }
             | Effect::ToolReply { .. }
@@ -715,7 +801,8 @@ impl World {
             | Effect::Settings(_)
             | Effect::Persist(_)
             | Effect::Incident(_)
-            | Effect::Notify(_) => {}
+            | Effect::Notify(_)
+            | Effect::Machine(_) => {}
         }
         self.effects.push(effect);
     }
@@ -777,31 +864,64 @@ impl World {
             brain.dispatch_pct > 0 && self.parts_rng.chance(u32::from(brain.dispatch_pct), 100);
         let stall = fault!(self, "sim.brain.stall").then_some(u64::from(brain.stall_ms));
         let fail = fault!(self, "sim.brain.fail");
+        let crash = fault!(self, "sim.brain.crash");
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
             dispatch,
             stall_ms: stall,
             fail,
+            crash,
         }
     }
 
-    /// Every invariant the world checks, in number order; the first broken one.
-    fn check(&self) -> Option<Violation> {
+    /// Every invariant the world checks, in number order; the first broken one. This step's
+    /// effects start at `first_effect`.
+    fn check(&mut self, first_effect: usize) -> Option<Violation> {
+        // Invariants 4, 5, 11 and 12 run every step, whatever comes before them, as their
+        // watches follow the jobs, the answers and the IDs. Invariants 2, 3 and 9 followed each
+        // record as it came.
+        let step = self.effects.get(first_effect..).unwrap_or_default();
+        let jobs = invariants::jobs_end_on_time(&mut self.jobs, self.now_ms, step, &self.sessions);
+        let speeds = self.speeds.step(step);
+        let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
+        let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
-        invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+        self.sound
+            .broke(&[2, 3])
+            .and(jobs)
+            .and(graph)
+            .and_then(|()| {
+                invariants::bus_events_are_attributed(&self.published, &self.bus.delivered)
+            })
             .and_then(|()| {
                 invariants::children_restart_with_bounded_backoff(&self.children, self.now_ms)
             })
+            .and_then(|()| self.brain_life.check(self.now_ms))
+            .and_then(|()| self.sound.broke(&[9]))
+            .and_then(|()| self.calls.call_turns_require_a_leading_name(step))
             .and_then(|()| {
                 invariants::utterances_do_not_overlap(
-                    &self.published,
+                    self.published.get(self.core_events_from..).unwrap_or_default(),
                     self.speech_queue.len(),
                     queue_max,
                 )
             })
+            .and(speeds)
+            .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .err()
+    }
+}
+
+/// The core's ports: the resolver given, and the world's own cleaner, settings validator and
+/// skill engine.
+fn ports(resolver: SimResolver) -> CorePorts {
+    CorePorts {
+        resolver: Box::new(resolver),
+        cleaner: Box::new(eileen_dictation::Cleaner),
+        settings: Box::new(SimSettings),
+        skills: Box::new(eileen_skills::Engine),
     }
 }
 
@@ -864,9 +984,14 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
 }
 
 #[cfg(test)]
+mod pronouns;
+
+#[cfg(test)]
 mod tests {
-    use eileen_contracts::core_io::{Input, TimerId, UserInput};
-    use eileen_contracts::ids::Personal;
+    use eileen_contracts::bus::{BusEvent, TurnRoute};
+    use eileen_contracts::core_io::{ActivityEvent, Effect, Input, TimerId, UserInput};
+    use eileen_contracts::ids::{Envelope, Personal, TraceCtx, TurnId, WallTime};
+    use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 
     use super::{Bus, World, format_line, label_of};
     use crate::invariants::Delivery;
@@ -921,10 +1046,27 @@ mod tests {
     #[test]
     fn timers_fire_when_virtual_time_reaches_them() {
         let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        // Only the timers here: not the primary brain's `Ready`, due at once.
+        world.due.drop_where(|input| matches!(input, Input::Brain(_)));
         world.timers.insert(9, eileen_contracts::ids::MonoTime(50_000_000));
         assert_eq!(world.advance(10), None, "10 ms: not yet");
         assert_eq!(world.advance(40), Some(Input::Timer(TimerId(9))), "50 ms: due");
         assert_eq!(world.advance(100), None, "fired once");
+    }
+
+    #[test]
+    fn a_timer_between_callbacks_fires_at_its_own_millisecond() {
+        let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        // Only the timers here: not the primary brain's `Ready`, due at once.
+        world.due.drop_where(|input| matches!(input, Input::Brain(_)));
+        // The decision on a pause at 51 ms is due 600 ms later, at 651 ms, between the callbacks
+        // at 650 and 660 ms; invariant 2 allows it no later.
+        world.timers.insert(4, eileen_contracts::ids::MonoTime(651_000_000));
+        world.timers.insert(5, eileen_contracts::ids::MonoTime(652_500_000));
+        assert_eq!(world.advance(1_000), Some(Input::Timer(TimerId(4))), "the first timer");
+        assert_eq!(world.now_ms(), 651, "at its millisecond, not the next callback's");
+        assert_eq!(world.advance(1_000), Some(Input::Timer(TimerId(5))), "the second timer");
+        assert_eq!(world.now_ms(), 653, "at the first millisecond it is due by");
     }
 
     #[test]
@@ -949,5 +1091,44 @@ mod tests {
         assert_eq!(outcome.violation, None, "{outcome:?}");
         assert!(outcome.line.ends_with(" ok"), "{}", outcome.line);
         assert_eq!(world.inputs().len(), 1, "the input is recorded");
+    }
+
+    #[test]
+    fn invariant_9_catches_a_silent_route_without_a_leading_name() {
+        for text in ["mute", "mute, Eileen"] {
+            let mut world = World::new(Profile::default_profile().unwrap(), 1);
+            let turn = TurnId::from_parts(1, 1);
+            world.step(Input::Activity(ActivityEvent::MicInUseElsewhere(true)));
+            world.step(Input::Voice(VoiceEvent::SpeechStarted {
+                turn,
+                source: 0,
+                replayed: false,
+            }));
+            world.step(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
+            world.step(Input::Voice(VoiceEvent::EndOfTurn {
+                turn,
+                text: Personal::new(text.to_owned()),
+                smart_turn_pct: 90,
+                silence_ms: 250,
+                asr_confidence_pct: 95,
+                reason: TurnEndReason::SmartTurn,
+                source: 0,
+                level_db: -30,
+            }));
+            assert_eq!(world.check(0), None, "ignored by the real core");
+            // A broken core routes the command without playing a sound.
+            world.apply_effect(Envelope {
+                seq: 100,
+                at: WallTime(0),
+                mono: world.mono(),
+                ctx: TraceCtx { turn: Some(turn), ..TraceCtx::default() },
+                body: Effect::Emit(BusEvent::TurnRouted {
+                    route: TurnRoute::FastPath,
+                    reason: "mute".to_owned(),
+                }),
+            });
+            let violation = world.check(0).expect("a silent route still needs the name");
+            assert_eq!(violation.number, 9, "{violation}");
+        }
     }
 }

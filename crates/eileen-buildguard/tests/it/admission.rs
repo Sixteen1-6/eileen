@@ -27,6 +27,7 @@ fn run(
         memory,
         clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -53,7 +54,7 @@ fn slot0_is_admitted_at_1_3_gb_with_low_paging_and_two_jobs_and_records_its_hold
     let mut memory = FakeMemory::steady(1_331, 5_632, 300);
     let (ticket, _) = run(&store, &mut memory, &clock, &Request::new("cargo xtask test", "wt"));
     let ticket = ticket.unwrap();
-    assert_eq!(ticket.slots(), Slots::Zero, "slot 0");
+    assert_eq!(ticket.slots(), Slots::Single(Slot::Zero), "slot 0");
     assert_eq!(ticket.jobs(), 2, "two compile jobs at 1.3 GB");
     assert!(clock.mono_ms() >= 25_000, "sampled for itself first");
     let holder = slots::slot_holder(root.path(), Slot::Zero).unwrap();
@@ -79,6 +80,16 @@ fn a_command_with_fresh_shared_samples_decides_without_sampling() {
     let (ticket, _) = run(&store, &mut memory, &clock, &Request::new("cargo xtask check", "wt"));
     assert_eq!(ticket.unwrap().jobs(), 2, "admitted from the shared samples");
     assert_eq!(clock.mono_ms(), 0, "no waiting");
+}
+
+#[test]
+fn a_command_that_cannot_read_memory_says_so() {
+    let root = TempRoot::new("unreadable");
+    let request = Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO);
+    let (store, clock) = (Store::at(root.path()), ManualClock::new(NOW));
+    let (result, _) = run(&store, &mut FakeMemory::default(), &clock, &request);
+    let reason = result.unwrap_err().reason;
+    assert!(matches!(reason, Reason::Unreadable(_)), "not that it is still sampling: {reason}");
 }
 
 #[test]
@@ -177,7 +188,11 @@ fn a_second_build_takes_slot0_once_slot1s_build_is_past_its_peak() {
     let _running = slots::try_take_slot(root.path(), Slot::One, &running).unwrap().unwrap();
     let request = Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO);
     let ticket = run(&store, &mut FakeMemory::default(), &clock, &request).0.unwrap();
-    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Zero, 6), "slot 0, under slot 1's rule");
+    assert_eq!(
+        (ticket.slots(), ticket.jobs()),
+        (Slots::Single(Slot::Zero), 6),
+        "slot 0, under slot 1's rule"
+    );
 }
 
 #[test]
@@ -193,7 +208,7 @@ fn exclusive_work_needs_both_slots() {
     drop(first);
     let (ticket, _) = run(&store, &mut FakeMemory::default(), &clock, &request);
     let ticket = ticket.unwrap();
-    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Both, 8), "both slots, up to 8 jobs");
+    assert_eq!((ticket.slots(), ticket.jobs()), (Slots::Exclusive, 8), "both slots, up to 8 jobs");
 }
 
 #[test]
@@ -214,12 +229,22 @@ fn a_nested_command_reuses_the_outer_slot() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: Some(held),
         pid: std::process::id(),
         report: &mut report,
     };
-    let inner = acquire(&Request::new("cargo xtask test", "wt"), &mut env).unwrap();
-    assert_eq!((inner.slots(), inner.jobs()), (Slots::Nested, 3), "reused, same jobs");
+    assert_eq!(outer.jobs(), 3, "the slot holder has three jobs");
+    for (cores, jobs) in [(None, 3), (Some(2), 2), (Some(8), 3), (Some(0), 1)] {
+        env.logical_cores = cores;
+        let inner = acquire(&Request::new("cargo xtask test", "wt"), &mut env).unwrap();
+        assert_eq!((inner.slots(), inner.jobs()), (Slots::Nested, jobs), "cores: {cores:?}");
+        assert!(
+            inner.env().contains(&("CARGO_BUILD_JOBS".to_owned(), jobs.to_string())),
+            "cargo gets the nested ticket's job count"
+        );
+    }
+    env.logical_cores = None;
     env.slot_held = Some("0:3:4242".to_owned());
     let refused =
         acquire(&Request::new("cargo xtask test", "wt").wait_max(Duration::ZERO), &mut env);
@@ -240,6 +265,7 @@ fn a_full_disk_refuses_at_once() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(12),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -267,6 +293,7 @@ fn a_recheck_past_its_wait_max_releases_the_slot_and_exits_75() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,
@@ -296,6 +323,7 @@ fn a_recheck_passes_when_memory_is_fine() {
         memory: &mut memory,
         clock: &clock,
         free_disk_gb: Some(300),
+        logical_cores: None,
         slot_held: None,
         pid: std::process::id(),
         report: &mut report,

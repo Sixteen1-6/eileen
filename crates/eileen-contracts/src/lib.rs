@@ -1,9 +1,9 @@
 //! The types every Eileen process, pipe, file and socket shares, with their JSON Schemas.
 //!
-//! One module per producing area (BUILD.md section 3.3). The modules on slice S1's path are
-//! pinned: their snapshots are the contract, and a change is an amendment. The rest are marked
-//! provisional in `modules.toml` and in their own module doc, and the package that owns their
-//! producer pins them in its first pull request.
+//! One module per producing area (BUILD.md section 3.3). A pinned module's snapshot is the
+//! contract, and a change to it is an amendment: the modules on slice S1's path from the start,
+//! and each other module once the package that owns it first produces its types. Until then it is
+//! marked provisional in `modules.toml` and in its own module doc, which name that package.
 //!
 //! # Owns
 //!
@@ -16,7 +16,8 @@
 //!
 //! - Behaviour. The few functions here are pure helpers over the types (ID text forms, dates,
 //!   the scenario expiry rule, `sanitize`, the `approve` reply's text, its match rule, the
-//!   pending ask an allow is built from, and the speech pipe's frame codec), plus
+//!   pending ask an allow is built from, the size of a tool result's text, and the speech
+//!   pipe's frame codec), plus
 //!   [`ports::IdleComponent`], the component that does nothing; every decision lives in
 //!   `eileen-core` and the crates behind the ports.
 //! - Types that appear only in another crate's own signatures (driver errors, harness and
@@ -36,7 +37,8 @@
 //!   `it::text::free_text_is_wrapped_or_allowlisted`).
 //! - `modules.toml` lists exactly the modules here, and a provisional module says so in its doc
 //!   (test `it::modules::modules_toml_matches_the_crate`); WP0 pinned exactly the modules on
-//!   slice S1's path, and every other module names the package that pins it (test
+//!   slice S1's path in phase A, and every other module names the package that pins it, WP0
+//!   for `machine` (test
 //!   `it::modules::wp0_pinned_exactly_the_slice_modules`).
 //!
 //! # Boundaries
@@ -91,6 +93,7 @@ pub mod ids;
 pub mod intent;
 pub mod jobs;
 pub mod learn;
+pub mod machine;
 pub mod ports;
 pub mod record;
 pub mod scenario;
