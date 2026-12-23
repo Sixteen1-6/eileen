@@ -302,6 +302,41 @@ async fn strangers_are_let_go_in_time() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_follows_a_hello_at_once_is_read_too() {
+    let (one, two) = paired();
+    let (mut near, far) = duplex(4096);
+    let (_, mut sent) = Line::dial_link(one.keys(), two.keys().public(), fresh(3), Duration::ZERO);
+    sent.extend_from_slice(&[0xff; 600]);
+    near.write_all(&sent).await.unwrap();
+    let started = Instant::now();
+    let end = accept(far, &two, about(), offer, fresh(4)).await.unwrap_err();
+    assert!(matches!(end, End::Link(_)), "{end:?}");
+    assert_eq!(started.elapsed(), Duration::ZERO, "refused for what it said, not for silence");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_answers_byte_by_byte_gets_no_longer() {
+    let (one, two) = paired();
+    let (near, mut far) = duplex(4096);
+    let started = Instant::now();
+    let slow = async {
+        for byte in MAGIC {
+            tokio::time::sleep(HANDSHAKE_DEADLINE * 2 / 3).await;
+            if far.write_all(&[byte]).await.is_err() {
+                break;
+            }
+        }
+        std::future::pending::<()>().await;
+    };
+    let end = tokio::select! {
+        end = dial(near, &one, two.keys().public(), about(), fresh(3)) => end.unwrap_err(),
+        () = slow => unreachable!(),
+    };
+    assert_eq!(end, End::Link(LinkError::Late));
+    assert_eq!(started.elapsed(), HANDSHAKE_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_dialer_that_speaks_only_later_versions_is_told_so() {
     let (mut near, far) = duplex(4096);
     near.write_all(&[MAGIC.as_slice(), &[3, 2, 1, 9]].concat()).await.unwrap();
