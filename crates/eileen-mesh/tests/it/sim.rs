@@ -12,8 +12,8 @@ use std::time::Duration;
 use eileen_mesh::conn::{
     Accepted, Conn, End, OPEN_DEADLINE, SILENT_AFTER, accept, dial, dial_pairing,
 };
-use eileen_mesh::link::{Desk, Fresh, MachineKeys, PairingCode, PublicKey};
-use eileen_mesh::node::{About, Body, Heard, MachineId};
+use eileen_mesh::link::{Desk, Fresh, LinkError, MachineKeys, PairingCode, PublicKey};
+use eileen_mesh::node::{About, Body, Heard, MachineId, TalkError};
 use eileen_mesh::redial::Redial;
 use eileen_mesh::roster::Roster;
 use tokio::io::{
@@ -310,6 +310,18 @@ async fn both_ends_notice_every_fault_and_no_message_is_changed_doubled_or_skipp
             let (dialer, listener) =
                 ends.unwrap_or_else(|_| panic!("seed {seed} round {round}: {fault:?} never ended"));
             assert!(listener.0 <= dialer.0, "seed {seed}: more was heard than said");
+            // Only a damaged byte is ever called damage.
+            for end in [dialer.1, listener.1] {
+                let lost = matches!(
+                    end,
+                    End::Cut
+                        | End::Silent
+                        | End::TurnedAway
+                        | End::Link(LinkError::Late)
+                        | End::Talk(TalkError::Late)
+                );
+                assert!(lost || fault == Fault::Damage, "seed {seed}: {fault:?} ended as {end:?}");
+            }
             let apart = dialer.2.max(listener.2) - dialer.2.min(listener.2);
             assert!(apart <= SILENT_AFTER, "seed {seed}: one end hung {apart:?} longer");
             talked += u32::from(listener.0 > said);
