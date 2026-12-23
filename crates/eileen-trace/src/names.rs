@@ -189,6 +189,11 @@ names! {
     /// unanswered, a kill whose exit was not seen. The fault is the driver's own text, never the
     /// CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
+    /// The CLI started a session without one of its plugins or MCP servers. The name and the
+    /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.
+    WORKER_LOAD_FAILED = "worker.load_failed", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "part", "part_name", "error_type"];
+    /// The CLI replaced a session's conversation so far with a summary.
+    WORKER_COMPACTED = "worker.compacted", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "trigger", "pre_tokens", "post_tokens"];
     /// A call to another process passed its deadline.
     DEADLINE_PASSED = "deadline.passed", Event, "all", parents: [Any], outlives: false, fields: ["call", "deadline_ms"];
     /// The driver dropped an effect no running component serves, logged once per family per

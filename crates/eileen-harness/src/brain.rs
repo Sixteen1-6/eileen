@@ -141,6 +141,7 @@ impl Turn {
             Line::TextDelta(_)
             | Line::Partial
             | Line::RateLimit(_)
+            | Line::Compacted(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::Result(_) => {}

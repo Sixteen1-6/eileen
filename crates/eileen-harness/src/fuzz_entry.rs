@@ -20,8 +20,8 @@ use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
-    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES,
-    MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
+    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_LOAD_ERRORS,
+    MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
 
@@ -162,6 +162,16 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
         && cause.len() > MAX_KIND_BYTES
     {
         return Err("a retry cause longer than MAX_KIND_BYTES");
+    }
+    if let Line::Init(init) = &line
+        && (init.load_errors.len() > MAX_LOAD_ERRORS
+            || init.load_errors.iter().any(|error| {
+                error.name.len().max(error.kind.len()) > MAX_KIND_BYTES
+                    || error.name.contains(['/', '\\', ' '])
+                    || error.kind.contains(['/', '\\', ' '])
+            }))
+    {
+        return Err("a load error over its caps, or one that quotes a path");
     }
     if let Line::RateLimit(limit) = &line {
         let usage = PlanWindows::default().update(*limit, WallTime(0));
@@ -329,6 +339,7 @@ fn settles_only_its_request(message: Message) -> Result<(), &'static str> {
         permission_mode: None,
         memory_path: None,
         cli_version: None,
+        load_errors: Vec::new(),
     };
     requests.interrupt(&offered).map_err(|_| "an interrupt was refused on an offering session")?;
     let Message::Response { request_id, error } = message else {

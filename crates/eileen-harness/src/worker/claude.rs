@@ -59,7 +59,7 @@ use crate::stream::control::{Message, Reply, Requests, SendError};
 use crate::stream::{self, Init, Line, MAX_LINE_BYTES};
 use crate::{DriverError, HarnessConfig};
 
-use self::init::check_init;
+use self::init::{check_init, log_compaction, log_load_errors};
 
 /// How long one write to the session's stdin may take. A CLI that stops reading its stdin
 /// would otherwise hold the driver once the pipe fills.
@@ -186,6 +186,7 @@ impl ClaudeSession {
                     self.refuse(super::refusal_error(refusal)).await;
                     return None;
                 }
+                log_load_errors(session.id, session.init.as_ref(), &init);
                 session.init = Some((*init).clone());
                 Some(Output::Line(Line::Init(init)))
             }
@@ -201,6 +202,10 @@ impl ClaudeSession {
                     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
                 }
                 None
+            }
+            Line::Compacted(compaction) => {
+                log_compaction(session.id, compaction);
+                Some(Output::Line(Line::Compacted(compaction)))
             }
             // v0.1 answers no request the CLI makes.
             Line::Control(_) => None,
