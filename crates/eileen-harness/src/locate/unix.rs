@@ -35,8 +35,8 @@ const MAX_NVM_ENTRIES: usize = 256;
 /// `lts/*`, `lts/<name>`); the fourth is for a name the user gave.
 const MAX_ALIASES: usize = 4;
 
-/// The folders npm may have linked `claude` into, each once, none for Windows. Reads nvm's folder of
-/// versions and its aliases, and nothing else.
+/// The folders npm may have linked `claude` into, each once, none for Windows. Reads nvm's folder
+/// of versions and its aliases, and nothing else.
 pub(super) fn npm_dirs(env: &LocateEnv) -> Vec<PathBuf> {
     if env.windows {
         return Vec::new();
@@ -177,10 +177,11 @@ const fn others_can_change(_found: &Path, _home: Option<&Path>) -> bool {
 }
 
 /// Whether a file, folder or link with this owner, group and mode is for `user` and root alone to
-/// change. A link's mode says nothing (Linux gives each 0777), so its owner alone counts. Its group may write when it has the owner's number, as the group Ubuntu gives each
+/// change. Its group may write when it has the owner's number, as the group Ubuntu gives each
 /// user has, whose files `pam_umask` leaves writable to it. In a sticky folder such as `/tmp`
-/// others can add names and cannot take the user's or root's away. An access ACL shows only as
-/// the group's permissions, so a user that one names is not told from the owner's group.
+/// others can add names and cannot take the user's or root's away. A link's mode says nothing
+/// (Linux gives each 0777), so its owner alone counts. An access ACL shows only as the group's
+/// permissions, so a user that one names is not told from the owner's group.
 #[cfg(unix)]
 const fn only_the_users(owner: u32, group: u32, mode: u32, user: Option<u32>) -> bool {
     const FOLDER: u32 = 0o040_000;

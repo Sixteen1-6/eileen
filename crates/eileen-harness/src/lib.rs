@@ -115,7 +115,7 @@
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
 //!   a `PATH` folder under one is refused before anything in it is looked at. On Unix a folder
 //!   searched off `PATH`, npm's prefix or nvm's, is an absolute one, and a CLI there that another
-//!   user could change is passed over
+//!   user could change, or lead to another file, is passed over
 //!   (`locate::tests::the_desktop_app_copy_is_refused`,
 //!   `locate::tests::a_bare_claude_exe_in_another_folder_is_passed_over`,
 //!   `locate::tests::a_folder_under_the_users_claude_folder_is_never_searched`,
