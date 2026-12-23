@@ -2,7 +2,8 @@
 //! it, taken from the effects the core sends anyway: its HUD state (`Effect::Hud`), the only place
 //! that says whether she loads, listens or is muted and holds the words that were not for her, and
 //! the clauses the speech process gets (`Effect::Speech`), since `Speaking` on the bus carries only
-//! an answer's first ones. [`Told`] is what of it the console has printed, so that only news is.
+//! an answer's first ones. [`Told`] is what of it the console has printed, so that only news is,
+//! with how much of the last utterance was heard, from `SpeakingStopped` on the bus.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -72,6 +73,8 @@ pub(super) struct Told {
     routed: VecDeque<TurnId>,
     /// The utterance the bus said she started, and how many bytes of it are printed.
     said: Option<(SpeakId, usize)>,
+    /// The utterance the bus said stopped, and how many of its characters were heard.
+    heard: Option<(SpeakId, usize)>,
     /// The line, the panel and the hint she shows instead of saying them.
     line: Grown,
     panel: Grown,
@@ -82,6 +85,11 @@ impl Told {
     /// `Speaking` came, and `text`, the first clauses of `speak`, is printed.
     pub(super) const fn started(&mut self, speak: SpeakId, text: &str) {
         self.said = Some((speak, text.len()));
+    }
+
+    /// `SpeakingStopped` came: of `speak`, `chars` characters were heard.
+    pub(super) fn stopped(&mut self, speak: SpeakId, chars: u32) {
+        self.heard = Some((speak, usize::try_from(chars).unwrap_or(usize::MAX)));
     }
 
     /// The bus routed `turn`: if its words are greyed later, the brain took them as not for her.
@@ -102,11 +110,22 @@ impl Told {
             lines.extend(wrap("says", more.trim_start()));
             *printed = text.len();
         }
-        // What of the utterance is printed as said: what of it then goes to the screen was
-        // sent to be said and never was (section 2.8: speech down or silent, a mute).
+        // What of the utterance is printed as said, and how many of its last characters were not
+        // heard, if the bus said yet: the end of it that then goes to the screen was sent to be
+        // said and never was (section 2.8: speech down or silent, a mute).
         let said = match (&self.said, &screen.saying) {
-            (Some((said, printed)), Some((saying, text))) if said == saying => text.get(..*printed),
+            (Some((said, printed)), Some((saying, text))) if said == saying => {
+                text.get(..*printed).map(squeezed).map(|said| {
+                    let heard = self.heard.filter(|(heard, _)| heard == saying);
+                    let unheard =
+                        heard.map(|(_, chars)| said.chars().count().saturating_sub(chars));
+                    (said, unheard)
+                })
+            }
             _ => None,
+        };
+        let unsaid = |text: &str| {
+            said.as_ref().is_some_and(|(said, unheard)| unsaid_end(said, *unheard, text))
         };
         let Some(state) = &screen.state else { return lines };
         let mic = Mic::of(&state.mic);
@@ -124,8 +143,9 @@ impl Told {
             if let HudPanel::Markdown(text) = panel { Some(text.get().as_str()) } else { None }
         });
         let hint = state.suggestions.join(" ");
-        let line = self.line.news(state.speaking.as_deref());
-        if !line.is_empty() && said.is_some_and(|said| squeezed(said).contains(&squeezed(line))) {
+        let now = state.speaking.as_deref();
+        let line = self.line.news_led(now, |front| now.is_some_and(unsaid) || unsaid(front));
+        if !line.is_empty() && (unsaid(line) || now.is_some_and(unsaid)) {
             let count = line.split_whitespace().count();
             lines.push(fit("shows", &format!("{count} of the words above, not said aloud")));
         } else {
@@ -156,6 +176,16 @@ fn nameless(text: &str, took: bool) -> String {
             "{count}{more} {words} without her name, so she does not answer: say her name first"
         )
     }
+}
+
+/// Whether `text` can be what the core shows of `said` because it made no sound: its end, from a
+/// word on (every such text is an utterance's last clauses, or all of them), and no more of it than
+/// the `unheard` characters, where the bus said how many.
+fn unsaid_end(said: &str, unheard: Option<usize>, text: &str) -> bool {
+    let text = squeezed(text);
+    let fits = unheard.is_none_or(|unheard| text.chars().count() <= unheard);
+    let front = said.strip_suffix(text.as_str());
+    fits && !text.is_empty() && front.is_some_and(|front| front.is_empty() || front.ends_with(' '))
 }
 
 /// `text` with every run of white space one space, so that clauses joined two ways compare.
@@ -201,15 +231,20 @@ impl Mic {
 struct Grown(String);
 
 impl Grown {
-    /// What of `now` is not printed: the new end of a text that only grew, the new start of one
-    /// that grew in front (the core puts the unheard part of a reply before the rest), or all of
-    /// another.
+    /// What of `now` is not printed: the new end of a text that only grew, or all of another.
     fn news<'t>(&mut self, now: Option<&'t str>) -> &'t str {
+        self.news_led(now, |_| false)
+    }
+
+    /// [`Grown::news`], and the new start of a text that grew in front where `led` says it is the
+    /// unheard part of a reply, which the core puts before the rest (`Hud::lead`). Any other text
+    /// that ends with the old one is another, and all of it is news.
+    fn news_led<'t>(&mut self, now: Option<&'t str>, led: impl Fn(&str) -> bool) -> &'t str {
         let now = now.unwrap_or_default();
         let old = self.0.as_str();
         let news = now
             .strip_prefix(old)
-            .or_else(|| now.strip_suffix(old).filter(|_| !old.is_empty()))
+            .or_else(|| now.strip_suffix(old).filter(|front| !old.is_empty() && led(front)))
             .unwrap_or(now);
         if !news.is_empty() || now.is_empty() {
             now.clone_into(&mut self.0);

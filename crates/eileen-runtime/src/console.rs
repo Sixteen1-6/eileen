@@ -8,18 +8,19 @@
 //!   listens, is muted, stops and starts again, with the reason; the brain is ready, stops, or is
 //!   still starting, or starting again after it stopped, when a question comes for it (the core
 //!   says nothing at each retry of one that never gets ready). A line comes only when one of
-//!   these changes. A
-//!   lag notice gives one too, so a console that fell behind says so. A job is shown by the name
-//!   its `JobAccepted` gave it, and by its id when the view never saw that event.
+//!   these changes. A lag notice gives one too, so a console that fell behind says so. A job is
+//!   shown by the name its `JobAccepted` gave it, and by its id when the view never saw that event.
 //! - **An answer** is printed as it grows, each part once: `says` for what is sent to be said
 //!   aloud, `shows` for what the core sends to the screen instead (muted, in a call, with no
 //!   speech process, the part of a reply that is only for the screen, a deep answer, a lookup's
 //!   hint). Words printed as `says` that then go to the screen because they made no sound (speech
 //!   went down or is silent, a mute cut them short) are not printed again: one line says how many
-//!   of the words above were not said aloud. What is sent to be said is printed whole, up to an
-//!   hour of speech. What goes to the screen is printed as far as the core's state for the HUD
-//!   holds it: a line up to its 4 KiB, after which the HUD marks it cut, and a panel up to
-//!   [`MAX_ROWS`] rows.
+//!   of the words above were not said aloud. Only the end of the last utterance can be such words,
+//!   from a word on and no longer than the part `SpeakingStopped` says was not heard; any other
+//!   text on the screen is printed whole, a later answer made of words she said included. What is
+//!   sent to be said is printed whole, up to an hour of speech. What goes to the screen is
+//!   printed as far as the core's state for the HUD holds it: a line up to its 4 KiB, after which
+//!   the HUD marks it cut, and a panel up to [`MAX_ROWS`] rows.
 //! - **Words that were not for her** are no bus event and never become one (invariant 6 of the
 //!   core). They are in the state for the HUD, which shows them for 30 s. The console says that
 //!   something was heard, how many words, and why she does not answer, never the words: a
@@ -184,6 +185,10 @@ impl<W: Write> Console<W> {
                 self.told.started(*speak, text);
                 return wrap("says", text);
             }
+            BusEvent::SpeakingStopped { speak, heard_chars, .. } => {
+                self.told.stopped(*speak, *heard_chars);
+                return Vec::new();
+            }
             BusEvent::UserError(error) => return self.error(error),
             BusEvent::TurnRouted { route, .. } => return self.routed(*route, ctx.turn),
             BusEvent::BrainReady { model } => {
@@ -234,7 +239,6 @@ impl<W: Write> Console<W> {
             // started with and never misses the last change.
             BusEvent::MuteChanged { .. }
             | BusEvent::TurnStarted { .. }
-            | BusEvent::SpeakingStopped { .. }
             | BusEvent::ConversationWindow { .. }
             | BusEvent::ApprovalRequested { .. }
             | BusEvent::ApprovalResolved { .. }

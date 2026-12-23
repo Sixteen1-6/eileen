@@ -1241,7 +1241,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     HUD instead (speech down or silent, `speak_done`, `speech_lost`, a mute's unheard rest put in
     front of the line by `Hud::lead`). The console then prints no `shows` for words it already
     printed as said, only how many of the words above were not said aloud; and a line that grew
-    in front gives only its new start.
+    in front by such words gives only its new start. Such words are only ever the end of the last
+    utterance, from a word on, and no more of it than `SpeakingStopped` says was not heard: any
+    other line is printed whole, so a later answer shown while muted is never taken for words
+    she said because they occur in her last reply (tests
+    `a_later_screen_answer_made_of_words_she_said_is_told_whole` and
+    `a_new_answer_that_ends_with_the_last_is_told_whole`). Left: outside a call the core does not
+    clear the line between turns, so a new answer that starts with the words of the line before
+    it still prints only its new end; telling the two apart needs the line's owner in the HUD's
+    state, a contract change.
   - **The brain.** A question for the brain gets one line when it is not ready: still starting at
     the run's start, or starting again after the core said it stopped (the one error whose fix is
     `eileen doctor claude`, since the contract has no kind of its own for it), until `BrainReady`.
@@ -1257,7 +1265,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     growing answer, and a line each time she listens again. Better here: speech with no wake word,
     which Pipecat and the satellite drop in silence, is told; and what Codex strips from a text,
     or lets through (reordering characters, a warning's text), is shown as an escape.
-  - **Tests.** `console::tests::screen` (thirteen) and
+  - **Tests.** `console::tests::screen` (fifteen) and
     `cli::run::view::tests::a_part_that_shows_and_says_keeps_its_effects_and_the_console_tells_them_too`
     in `eileen-runtime`; `it::run::e2e` in `eileen-cli` reads the new lines around the talk.
   - **Amendments it asks for.** Section 3.5's row still says that `--console` prints "what is

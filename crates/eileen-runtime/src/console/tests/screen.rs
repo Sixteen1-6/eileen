@@ -292,9 +292,89 @@ fn words_sent_to_be_said_and_then_shown_instead_are_not_told_twice() {
     let silent = told(start().into_iter().chain([shown(line("One. Two. Three."))]));
     let silent_lines = [mic, "shows  3 of the words above, not said aloud"];
     assert_eq!(silent, said.iter().copied().chain(silent_lines).collect::<Vec<_>>());
+    // A mute cut the last clause short after a part only for the screen came: it goes in front.
+    let stopped = BusEvent::SpeakingStopped {
+        speak: SpeakId::from_parts(1, 1),
+        heard_chars: 9,
+        interrupted: false,
+        resumed: false,
+    };
+    let muted = told(start().into_iter().chain([
+        shown(line("See the map.")),
+        Effect::Emit(stopped),
+        shown(line("Three. See the map.")),
+    ]));
+    let muted_lines = [mic, "shows  See the map.", "shows  1 of the words above, not said aloud"];
+    assert_eq!(muted, said.iter().copied().chain(muted_lines).collect::<Vec<_>>());
     // Words of the same text that the console never printed as said are shown.
     let unsaid = told([Effect::Emit(says("One.")), shown(line("Two."))]);
     assert_eq!(unsaid, ["says   One.", mic, "shows  Two."]);
+}
+
+#[test]
+fn a_later_screen_answer_made_of_words_she_said_is_told_whole() {
+    let line = |text: &str| {
+        let mut state = state(MicState::Muted);
+        state.speaking = Some(text.to_owned());
+        state
+    };
+    let reply = "Yes, the train leaves at nine.";
+    let stopped_of = |speak, heard_chars| BusEvent::SpeakingStopped {
+        speak,
+        heard_chars,
+        interrupted: false,
+        resumed: false,
+    };
+    let stopped = |heard_chars| stopped_of(SpeakId::from_parts(1, 1), heard_chars);
+    let start = || [Effect::Emit(says(reply)), clauses(reply)];
+    let mic = "mic    muted: she hears nothing until you unmute her";
+    // Words from its middle are no unsaid end of it.
+    let middle = told(start().into_iter().chain([shown(line("Yes,"))]));
+    assert_eq!(middle, ["says   Yes, the train leaves at nine.", mic, "shows  Yes,"]);
+    // Nor is the end of a word.
+    let part = told(start().into_iter().chain([shown(line("ne."))]));
+    assert_eq!(part, ["says   Yes, the train leaves at nine.", mic, "shows  ne."]);
+    // It was heard whole, so a later answer that is its end was said by no one yet.
+    let heard = told(start().into_iter().chain([
+        Effect::Emit(stopped(30)),
+        shown(line("at nine.")),
+        shown(line("Leaves at nine.")),
+    ]));
+    let heard_lines = ["shows  at nine.", "shows  Leaves at nine."];
+    assert_eq!(heard, [&["says   Yes, the train leaves at nine.", mic][..], &heard_lines].concat());
+    // Cut short after its first words: the rest of it is not said aloud, and no more than that.
+    let cut = told(start().into_iter().chain([
+        Effect::Emit(stopped(15)),
+        shown(line("leaves at nine.")),
+        shown(line("the train leaves at nine.")),
+    ]));
+    let cut_lines =
+        ["shows  3 of the words above, not said aloud", "shows  the train leaves at nine."];
+    assert_eq!(cut, [&["says   Yes, the train leaves at nine.", mic][..], &cut_lines].concat());
+    // The end of an utterance before says nothing of this one.
+    let before = Effect::Emit(stopped_of(SpeakId::from_parts(2, 2), 30));
+    let other = told([before].into_iter().chain(start()).chain([shown(line("at nine."))]));
+    let other_lines = [mic, "shows  2 of the words above, not said aloud"];
+    assert_eq!(other, [&["says   Yes, the train leaves at nine."][..], &other_lines].concat());
+}
+
+#[test]
+fn a_new_answer_that_ends_with_the_last_is_told_whole() {
+    let line = |text: &str| {
+        let mut state = state(MicState::Muted);
+        state.speaking = Some(text.to_owned());
+        state
+    };
+    let lines =
+        told([shown(line("It is nine.")), shown(line("No, the train is at nine. It is nine."))]);
+    assert_eq!(
+        lines,
+        [
+            "mic    muted: she hears nothing until you unmute her",
+            "shows  It is nine.",
+            "shows  No, the train is at nine. It is nine.",
+        ]
+    );
 }
 
 #[test]
