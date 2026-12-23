@@ -1,0 +1,24 @@
+---
+source: crates/eileen-harness/src/session/tests/brain_env.rs
+expression: portable_json(&files.mcp_config)
+---
+{
+  "mcpServers": {
+    "eileen": {
+      "alwaysLoad": true,
+      "args": [
+        "--pipe",
+        "eileen-dispatch-ws_01M3250V000000000000000003",
+        "--role",
+        "brain"
+      ],
+      "command": "/opt/eileen/eileen-shim",
+      "env": {
+        "EILEEN_CORE_PID": "${EILEEN_CORE_PID}",
+        "EILEEN_SHIM_TOKEN": "${EILEEN_SHIM_TOKEN}",
+        "XDG_RUNTIME_DIR": "/mnt/wslg/runtime-dir"
+      },
+      "type": "stdio"
+    }
+  }
+}
