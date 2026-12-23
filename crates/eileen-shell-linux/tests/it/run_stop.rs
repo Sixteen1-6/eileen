@@ -14,7 +14,8 @@
 //! the microphone on again, which reach it only from the core's snapshot, then stops the run with
 //! the same checks of what it leaves. nextest runs the cases of a module named `e2e` one at a time
 //! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so
-//! only the first two cases wait for the answers. `core_mute` does the same with the core in the
+//! only the first two cases wait for the answers. What counts as those among the console's lines is
+//! `console_lines`' to test, with no program. `core_mute` does the same with the core in the
 //! test's own process.
 
 use std::fs;
@@ -65,11 +66,11 @@ mod console_lines {
 
     use super::conversation::{HANG, Line, answered, refused};
 
-    /// The console's lines that are no answer, as #900 has it print them.
+    /// Lines of a console that also says what Eileen is doing, as #900 has it.
     const STARTING: &str = "eileen starting: speech and the brain load first, up to a minute";
     const LISTENING: &str = "mic    listening: say her name, then what you want";
-    const READY: &str = "brain  ready: claude-opus-4-8";
-    /// The answers.
+    const READY: &str = "brain  ready: claude-haiku-5-5";
+    /// The four answers, in order.
     const ASKS_THE_TIME: &str = "heard  Eileen, what time is it?";
     const TIME: &str = "says   It's 3:05 pm.";
     const ASKS_THE_BRAIN: &str = "heard  Eileen, when is my next meeting?";
@@ -152,6 +153,7 @@ mod console_lines {
         let read = answered(async || {
             advance(Duration::from_secs(1)).await;
             count += 1;
+            assert!(count < 1_000, "it reads on past its bound");
             let answer = if count % 15 == 0 { said.next() } else { None };
             Ok(answer.unwrap_or(READY).to_owned())
         });
