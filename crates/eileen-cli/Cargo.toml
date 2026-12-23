@@ -33,6 +33,8 @@ eileen-replay.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
 eileen-skills.workspace = true
+# The clock a device's first buffer is waited for on.
+eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 # Checks that each line of a stub's script is one, at the start of a run.
@@ -44,20 +46,16 @@ tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
-eileen-stdx.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eileen-shell-linux.workspace = true
-eileen-stdx.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 eileen-shell-mac.workspace = true
-eileen-stdx.workspace = true
 
 [dev-dependencies]
 eileen-platform = { workspace = true, features = ["fake"] }
 eileen-rt.workspace = true
-eileen-stdx.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }
 # The speech transport's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
