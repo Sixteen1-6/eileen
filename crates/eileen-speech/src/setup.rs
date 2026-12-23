@@ -78,8 +78,7 @@ impl SetupError {
 /// Runs `eileen-speech setup`.
 pub(crate) fn run(args: &SetupArgs) -> Result<(), SetupError> {
     let var = |name: &str| env::var_os(name);
-    let models = data_folder(var).ok_or(SetupError::NoDataFolder)?.join("models");
-    let fetcher = Fetcher { transport: Curl::new(var), models, waits: Waits::default() };
+    let fetcher = fetcher(var, Curl::new(var))?;
     let list = models::list()?;
     // On Windows a read of `curl`'s output that was given up holds a blocking thread until the
     // killed `curl` lets go of the pipe, so there is one more for the next.
@@ -95,10 +94,28 @@ pub(crate) fn run(args: &SetupArgs) -> Result<(), SetupError> {
     ended
 }
 
-/// Eileen's data folder: `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen` (BUILD.md section 2.15).
+/// What fetches through `transport` into the `models` folder of the data folder `var` gives.
+fn fetcher<T>(
+    var: impl Fn(&str) -> Option<OsString>,
+    transport: T,
+) -> Result<Fetcher<T>, SetupError> {
+    let models = data_folder(var).ok_or(SetupError::NoDataFolder)?.join("models");
+    Ok(Fetcher { transport, models, waits: Waits::default() })
+}
+
+/// Eileen's data folder (BUILD.md section 2.15): `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+/// On Linux `LOCALAPPDATA` is not read, and the folder is the one `eileen run` takes: in
+/// `XDG_DATA_HOME` when that is an absolute path, else in `~/.local/share`.
 fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    set("EILEEN_DATA_DIR").or_else(|| Some(set("LOCALAPPDATA")?.join("eileen")))
+    let base = || {
+        if !cfg!(target_os = "linux") {
+            return set("LOCALAPPDATA");
+        }
+        let absolute = |name| set(name).filter(|base| base.is_absolute());
+        absolute("XDG_DATA_HOME").or_else(|| Some(absolute("HOME")?.join(".local/share")))
+    };
+    set("EILEEN_DATA_DIR").or_else(|| Some(base()?.join("eileen")))
 }
 
 /// The person at the terminal, if there is one.
