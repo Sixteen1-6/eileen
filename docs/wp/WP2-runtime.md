@@ -1145,8 +1145,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     starts only when the shell answers that it drew the mute. A drawing that was refused, or that
     passed its 5 s deadline because Explorer hung, starts none, so a press that waited in Windows'
     queue while the shell thread drew is still in time, however long the drawing took; the next
-    drawing that works starts it, at the next keep (below). A drawing that answers only after the
-    core unmuted shows no mute, so a mute after that unmute waits for its own drawing. A press made
+    drawing that works starts it, at the next keep (below). Each change of the mute is numbered,
+    and a drawing starts only the second of the mute it was made for: one that answers after the
+    core unmuted, or unmuted and muted again, shows no mute, and a mute after that unmute is drawn
+    for itself, though the icon was red throughout. A press made
     to mute counts only until a snapshot says the core is not muted: the driver's hold can replace
     the snapshot of that mute, and a core that starts again can lose the press, so the user may
     never have seen the mute they asked for, and a spoken one later is news. A `SetMute(true)` from
@@ -1170,8 +1172,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     since its command queue went too, at the latest when the tray is drawn again at the next keep.
     The component logs both ways as missing, drops the shell and starts another at once, so both
     are back within one keep: 30 s with nothing else going on, about 90 s at most when the core
-    keeps sending news. A shell that answers `GONE` already at its first drawing is not started again
-    until the next keep, so one that keeps ending costs one start every 30 s and no more.
+    keeps sending news. A shell opened at the last keep or since that answers `GONE` is not started
+    again until the next keep, whether it ended at its first drawing or after it, so one that keeps
+    ending costs one start every 30 s and no more, however often the mute changes.
   - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
     `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
     refused add every later change failed. `set_tray` now writes the tooltip each time, which fails

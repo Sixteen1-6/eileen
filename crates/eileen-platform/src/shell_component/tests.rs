@@ -78,11 +78,15 @@ impl InputSink for Queue {
 /// A desk where the core said `mic`, the tray showed it, and nothing else came for a while.
 fn desk(core: &Arc<Core>, mic: MicState) -> Desk {
     let desk = Desk::new(Box::new(Queue(Arc::clone(core))));
-    let muted = mic == MicState::Muted;
     desk.take(hud(mic));
-    desk.drew(muted);
+    desk.drew(seq(&desk));
     desk.lapse(&mut desk.lock());
     desk
+}
+
+/// Which mute the desk has now, as a drawing of it would carry.
+fn seq(desk: &Desk) -> u64 {
+    desk.lock().mute_seq
 }
 
 /// `body` as the core made it, `secs` after its start.
@@ -394,7 +398,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     };
     let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| desk.take(hud(mic)));
     desk.take(hud(MicState::Muted));
-    desk.drew(true);
+    desk.drew(seq(&desk));
     assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
     assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "and know now");
@@ -402,7 +406,7 @@ fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it(
     says([MicState::Listening, MicState::Muted]);
     assert_eq!(press(), UserInput::SetMute(true), "each such mute is news again");
     says([MicState::Listening, MicState::Muted]);
-    desk.drew(true);
+    desk.drew(seq(&desk));
     desk.lapse(&mut desk.lock());
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "they had the time");
     assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
@@ -442,8 +446,8 @@ fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
     bench.desk.take(hud(MicState::Muted));
     assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "a new mute is not shown until drawn");
     bench.turn();
-    assert_eq!(bench.draws().len(), 3, "the icon was muted throughout and is not drawn again");
-    assert_eq!(bench.desk.lock().pause(), REACTION, "still the second starts");
+    assert_eq!(bench.draws().len(), 4, "the icon was muted throughout, and is drawn for this mute");
+    assert_eq!(bench.desk.lock().pause(), REACTION, "so the second starts");
 }
 
 #[test]
@@ -462,14 +466,30 @@ fn a_drawing_that_answers_after_an_unmute_shows_no_later_mute() {
     let core = Core::with_room(9);
     let desk = desk(&core, MicState::Listening);
     desk.take(hud(MicState::Muted));
+    let drawn = seq(&desk);
     desk.take(hud(MicState::Listening));
-    desk.drew(true);
+    desk.drew(drawn);
     // Neither the unmute nor this mute is drawn: the taskbar refuses, or Explorer hangs.
     desk.take(hud(MicState::Muted));
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "the tray drew the mute before the unmute");
     desk.lapse(&mut desk.lock());
     desk.ask(UserInput::ToggleMute);
     assert_eq!(core.heard(), [UserInput::SetMute(true)], "so this mute was never shown");
+}
+
+#[test]
+fn a_drawing_that_answers_after_an_unmute_and_a_mute_shows_neither_mute() {
+    let core = Core::with_room(9);
+    let desk = desk(&core, MicState::Listening);
+    desk.take(hud(MicState::Muted));
+    let first = seq(&desk);
+    desk.take(hud(MicState::Listening));
+    desk.take(hud(MicState::Muted));
+    desk.drew(first);
+    assert_eq!(desk.lock().pause(), KEEP_EVERY, "the icon was red, but for the first");
+    desk.lapse(&mut desk.lock());
+    desk.ask(UserInput::ToggleMute);
+    assert_eq!(core.heard(), [UserInput::SetMute(true)], "that mute waits for its own drawing");
 }
 
 #[test]
@@ -651,6 +671,24 @@ fn a_shell_that_ends_during_the_run_is_opened_again() {
     assert!(!bench.turn(), "so the one after waits for a pause");
     bench.a_pause_passes();
     assert_eq!(bench.seen.lock().unwrap().calls, calls + 3, "one opening, its hotkey, its tray");
+}
+
+#[test]
+fn a_shell_that_keeps_ending_is_opened_once_a_pause() {
+    let mut bench = Bench::new(controls(), Seen::default());
+    bench.core_says(MicState::Muted);
+    bench.a_pause_passes();
+    let mut opened = Vec::new();
+    for mic in [MicState::Listening, MicState::Muted, MicState::Listening] {
+        // Its loop ends after a drawing that worked, so not at its first.
+        bench.seen.lock().unwrap().ended = Some(GONE);
+        bench.core_says(mic);
+        bench.turn();
+        opened.push(bench.keeper.host.is_some());
+    }
+    assert_eq!(opened, [true, false, false], "one that lived a pause comes back at once, once");
+    bench.a_pause_passes();
+    assert!(bench.keeper.host.is_some(), "the next after the pause");
 }
 
 #[test]

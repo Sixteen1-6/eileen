@@ -20,10 +20,11 @@
 //!   it, so it does not tell that they know of the mute. Every snapshot that is not muted forgets
 //!   a press made before it: the mute that press asked for may have been undone before a snapshot
 //!   here told of it, and a later mute is then news. A drawing the host answers only after the
-//!   core unmuted shows no mute: a later one waits for its own drawing. The price: a user who
-//!   says "mute" and within the second presses to unmute stays muted, the tray goes on saying so,
-//!   and their next press, however soon, unmutes. One press more is the smaller mistake; the other is a
-//!   microphone that is on while they believe it is off.
+//!   core unmuted, or muted again, shows no mute: each mute waits for a drawing of its own,
+//!   though the icon looks the same. The price: a user who says "mute" and within the second
+//!   presses to unmute stays muted, the tray goes on saying so, and their next press, however
+//!   soon, unmutes. One press more is the smaller mistake; the other is a microphone that is on
+//!   while they believe it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
 //!   [`OFFER_AGAIN`]. Presses that wait together become one mute: the user pressed twice without
 //!   seeing an answer, and stopping the microphone is the reading that is always safe.
@@ -39,8 +40,8 @@
 //!   not put this off: an effect the core made a pause after the first since the last keep, by
 //!   the core's own stamp, brings it, so it comes within three pauses however busy the core is.
 //!   A host that ended by itself says so when the tray is next drawn ([`GONE`]): it is dropped,
-//!   with its hotkey, and another is opened at once. One that answers so at its first drawing
-//!   waits for the next keep, so a host that keeps ending is opened once a pause.
+//!   with its hotkey, and another is opened at once, unless this one was opened at the last keep
+//!   or since: then the next keep opens it, so a host that keeps ending is opened once a pause.
 //! - **Bounds.** One waiting press, one mute, [`TOASTS_MAX`] toasts; a toast past them, or with no
 //!   host to show it, is dropped.
 //! - **The end.** The host is dropped, and the thread joined, before the component's future ends.
@@ -91,7 +92,7 @@ pub const REACTION: Duration = Duration::from_secs(1);
 /// The most toasts that wait for the thread.
 pub const TOASTS_MAX: usize = 16;
 /// What a host answers to every call once it has ended by itself. It is then dropped, and another
-/// is opened at once, or after a pause when it answered so at its first drawing.
+/// is opened at once, or at the next keep when it was opened at the last keep or since.
 pub const GONE: PlatformError = PlatformError::Unavailable { what: "the shell thread" };
 
 /// What the component claims.
@@ -281,6 +282,8 @@ struct State {
     waiting: Option<UserInput>,
     /// The mute of the core's last snapshot; `None` before the first.
     muted: Option<bool>,
+    /// Raised at each change of `muted`, so that a drawing tells which mute it showed.
+    mute_seq: u64,
     /// What the user can know of the mute.
     notice: Notice,
     toasts: VecDeque<Toast>,
@@ -322,6 +325,7 @@ enum Phase {
 /// What the thread has to do now.
 struct Work {
     muted: Option<bool>,
+    mute_seq: u64,
     toasts: VecDeque<Toast>,
     /// Whether to ask for what is missing, and for the tray, though nothing changed.
     keep: bool,
@@ -337,6 +341,7 @@ impl State {
         }
         (news || !kept).then(|| Work {
             muted: self.muted,
+            mute_seq: self.mute_seq,
             toasts: std::mem::take(&mut self.toasts),
             keep: !kept,
         })
@@ -418,6 +423,7 @@ impl Desk {
             }
             if state.muted != Some(muted) {
                 state.muted = Some(muted);
+                state.mute_seq += 1;
                 state.news = true;
             }
         } else if let Effect::Notify(toast) = effect.body
@@ -430,12 +436,13 @@ impl Desk {
         self.changed.notify_one();
     }
 
-    /// The tray shows `muted` now, as the host answered. From here the user may see the core's
-    /// mute, but not one the core undid while the tray drew it.
-    fn drew(&self, muted: bool) {
+    /// The tray shows the mute numbered `mute_seq` now, as the host answered. From here the user
+    /// may see that mute, but no other: not one the core undid while the tray drew it, nor a later
+    /// one, which waits for its own drawing.
+    fn drew(&self, mute_seq: u64) {
         let mut state = self.lock();
         if state.notice != Notice::Known {
-            let shown = muted && state.muted == Some(true);
+            let shown = mute_seq == state.mute_seq && state.muted == Some(true);
             state.notice = if shown { Notice::Shown } else { Notice::Unshown };
         }
     }
@@ -536,8 +543,10 @@ struct Keeper<H> {
     /// Why the host did not open, as last told.
     unopened: Option<PlatformError>,
     hotkey: Way,
-    /// What the tray shows, once the host took it.
-    drawn: Option<TrayState>,
+    /// The host was opened at the last keep or since, so one that ends waits for the next keep.
+    fresh: bool,
+    /// What the tray shows, and for which mute, once the host took it.
+    drawn: Option<(u64, TrayState)>,
     /// What was last told.
     told: Option<Mutes>,
     toasts: Way,
@@ -551,6 +560,7 @@ impl<H: ShellHost> Keeper<H> {
             host: None,
             unopened: None,
             hotkey: Way::Missing(UNBOUND),
+            fresh: false,
             drawn: None,
             told: None,
             toasts: Way::Ready,
@@ -559,9 +569,11 @@ impl<H: ShellHost> Keeper<H> {
 
     /// Does `work`. Each call of the host's may block, so none begins once the component stops.
     fn act(&mut self, work: Work) {
-        let opening = self.host.is_none() && work.keep;
-        if opening {
-            self.open();
+        if work.keep {
+            self.fresh = self.host.is_none();
+            if self.fresh {
+                self.open();
+            }
         }
         let Some(host) = self.host.as_ref().filter(|_| self.desk.running()) else { return };
         if work.keep
@@ -570,9 +582,9 @@ impl<H: ShellHost> Keeper<H> {
         {
             self.hotkey = host.register_hotkey(chord, self.parts.mute.hotkey).into();
         }
-        let wanted = self.tray(work.muted);
+        let wanted = (work.mute_seq, self.tray(work.muted));
         if (work.keep || self.drawn.as_ref() != Some(&wanted)) && self.desk.running() {
-            let shown = Way::from(host.set_tray(wanted.clone()));
+            let shown = Way::from(host.set_tray(wanted.1.clone()));
             let gone = shown == Way::Missing(GONE);
             if gone && self.hotkey == Way::Ready {
                 self.hotkey = shown.clone();
@@ -585,15 +597,14 @@ impl<H: ShellHost> Keeper<H> {
             }
             if gone {
                 self.host = None;
-                // One that ends at once waits for the next pause.
-                if !opening {
+                if !self.fresh {
                     self.desk.keep_now();
                 }
                 return;
             }
         }
-        if let Some(drawn) = &self.drawn {
-            self.desk.drew(drawn.muted);
+        if let Some((mute_seq, _)) = &self.drawn {
+            self.desk.drew(*mute_seq);
         }
         for toast in work.toasts.into_iter().take_while(|_| self.desk.running()) {
             let shown = Way::from(host.toast(&toast));
