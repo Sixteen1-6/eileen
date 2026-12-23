@@ -1,7 +1,8 @@
-//! Integration tests of `eileen-audioserver-linux` through its public API: the handshake and the
-//! requests after it against a fake server on a Unix socket in a folder of each test's own, which
-//! a guard removes (`handshake`, `info`, `fake`), and the fuzz seed corpus (`fuzz_corpus`). Linux
-//! only, as the crate is. Each module is `cfg(test)`, so clippy holds it to the test rules.
+//! Integration tests of `eileen-audioserver-linux` through its public API: the handshake, the
+//! requests after it and the record stream against a fake server on a Unix socket in a folder of
+//! each test's own, which a guard removes (`handshake`, `info`, `record`, `fake`), and the fuzz
+//! seed corpus (`fuzz_corpus`). Linux only, as the crate is. Each module is `cfg(test)`, so clippy
+//! holds it to the test rules.
 
 #![cfg(target_os = "linux")]
 
@@ -13,3 +14,5 @@ mod fuzz_corpus;
 mod handshake;
 #[cfg(test)]
 mod info;
+#[cfg(test)]
+mod record;
