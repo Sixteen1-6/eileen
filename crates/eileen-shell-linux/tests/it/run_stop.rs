@@ -14,9 +14,9 @@
 //! the microphone on again, which reach it only from the core's snapshot, then stops the run with
 //! the same checks of what it leaves. nextest runs the cases of a module named `e2e` one at a time
 //! with a longer slow-timeout (`.config/nextest.toml`), since the recording alone lasts 11 s, so
-//! only the first two cases wait for the answers. What counts as those among the console's lines is
-//! `console_lines`' to test, with no program. `core_mute` does the same with the core in the
-//! test's own process.
+//! only the first two cases wait for the answers. `core_mute` does the same with the core in the
+//! test's own process. `console_lines` tests which of the console's lines are those answers, with
+//! no program and a paused clock.
 
 use std::fs;
 
@@ -55,8 +55,7 @@ fn helper() {
     eileen_run::helper(core_ports::ports);
 }
 
-/// What `conversation.rs` makes of the lines a run's console prints, from lines written here: no
-/// program runs, and the clock is paused.
+/// What `conversation.rs` makes of the lines a run's console prints, from lines written here.
 mod console_lines {
     use std::future::pending;
     use std::time::Duration;
