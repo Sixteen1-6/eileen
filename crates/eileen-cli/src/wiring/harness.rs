@@ -191,5 +191,5 @@ fn absolute(path: &Path) -> String {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
 }
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(test)]
 mod tests;

@@ -109,9 +109,8 @@ impl Stepped {
         let asked = "Eileen, create a file called hello dot txt containing hi";
         let text = Personal::new(asked.to_owned());
         let effects = this.step(Input::User(UserInput::Typed { text }));
-        let turn = effects.iter().find_map(|effect| match effect {
-            Effect::Brain(BrainCmd::Turn { turn, .. }) => Some(*turn),
-            _ => None,
+        let turn = effects.iter().find_map(|effect| {
+            if let Effect::Brain(BrainCmd::Turn { turn, .. }) = effect { Some(*turn) } else { None }
         });
         let turn = turn.expect("a brain turn");
         let args = r#"{"kind": "general", "task": "create hello.txt containing hi"}"#;
@@ -124,9 +123,12 @@ impl Stepped {
             urls: Vec::new(),
             traceparent: None,
         }));
-        let started = effects.into_iter().find_map(|effect| match effect {
-            Effect::Worker(session, WorkerCmd::Start(spec)) => Some((session, spec.cwd)),
-            _ => None,
+        let started = effects.into_iter().find_map(|effect| {
+            if let Effect::Worker(session, WorkerCmd::Start(spec)) = effect {
+                Some((session, spec.cwd))
+            } else {
+                None
+            }
         });
         let (session, cwd) = started.expect("a session for the job");
         this.step(Input::Worker(session, WorkerEvent::Ready { pid: 42 }));

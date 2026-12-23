@@ -1,6 +1,8 @@
 //! What a run reads of this machine for its sessions' scopes, over a fake probe, so no folder it
 //! names is opened.
 
+#![cfg(any(windows, target_os = "linux"))]
+
 use std::path::Path;
 use std::sync::Arc;
 

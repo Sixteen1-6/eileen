@@ -159,24 +159,24 @@ fn a_toolchain_folder_that_holds_the_home_or_a_tier_3_entry_is_left_out() {
     }
 }
 
-fn found(existing: &str, missing: &[&str]) -> Result<FinalPath, PlatformError> {
+fn found(existing: &str, missing: &[&str]) -> FinalPath {
     let missing = missing.iter().map(|part| (*part).to_owned()).collect();
-    Ok(FinalPath { existing: existing.to_owned(), missing })
+    FinalPath { existing: existing.to_owned(), missing }
 }
 
 #[test]
 fn final_paths_are_joined_as_linux_writes_them() {
     let probe = FakePathProbe::new(PathForm::Linux);
-    probe.set_final_path("/home/u/.ssh", found("/srv/keys", &[]));
-    probe.set_final_path("/home/u/.cargo/registry", found("/srv/cargo", &["registry"]));
-    probe.set_final_path("/home/u/.aws", found("/home/u", &[".aws"]));
-    probe.set_final_path("/home/u/.rustup/toolchains", found("/home/u", &[]));
+    probe.set_final_path("/home/u/.ssh", Ok(found("/srv/keys", &[])));
+    probe.set_final_path("/home/u/.cargo/registry", Ok(found("/srv/cargo", &["registry"])));
+    probe.set_final_path("/home/u/.aws", Ok(found("/home/u", &[".aws"])));
+    probe.set_final_path("/home/u/.rustup/toolchains", Ok(found("/home/u", &[])));
     let wide = session(&[]).finals(&probe, AT_START);
     assert_eq!(wide.unresolved, 1, "a toolchain that leads to the home is dropped");
     assert_eq!(class_in(&wide, "/srv/keys/id"), PathClass::Credential);
     assert_eq!(class_in(&wide, "/home/u/.ssh/id"), PathClass::Credential, "and as written");
     assert_eq!(class_in(&wide, "/srv/cargo/registry/x.rs"), PathClass::Toolchain);
-    let aws = wide.credentials.iter().filter(|path| path.ends_with(".aws")).count();
+    let aws = wide.credentials.iter().filter(|path| path.ends_with("/.aws")).count();
     assert_eq!(aws, 1, "a final path that is the same is not repeated");
 }
 
@@ -189,10 +189,10 @@ fn placed_job(wide: &RunWide, probe: &dyn PathProbe, folder: &str) -> PathScope 
 #[test]
 fn a_sessions_own_folders_register_as_their_final_paths() {
     let probe = FakePathProbe::new(PathForm::Linux);
-    probe.set_final_path("/home/u/job", found("/var/home/u/job", &[]));
-    probe.set_final_path("/tmp/job", found("/var/tmp", &["job"]));
-    probe.set_final_path("/home/u/repo/.git", found("/srv/repo.git", &[]));
-    probe.set_final_path("/run/plugin", found("/srv/plugin", &[]));
+    probe.set_final_path("/home/u/job", Ok(found("/var/home/u/job", &[])));
+    probe.set_final_path("/tmp/job", Ok(found("/var/tmp", &["job"])));
+    probe.set_final_path("/home/u/repo/.git", Ok(found("/srv/repo.git", &[])));
+    probe.set_final_path("/run/plugin", Ok(found("/srv/plugin", &[])));
     let wide = session(&[]);
     let scope = PathScope {
         job_temp: vec!["/tmp/job".to_owned()],
@@ -218,12 +218,12 @@ fn a_job_folder_that_cannot_be_read_or_leads_too_far_stays_as_written() {
     let own = "/home/u/.local/share/eileen/run/s/cwd";
     let rows = [
         ("/home/u/unread", Err(refused)),
-        ("/home/u/root", found("/", &[])),
-        ("/home/u/homes", found("/home", &[])),
-        ("/home/u/me", found(HOME, &[])),
-        ("/home/u/settings", found("/home/u/.config", &[])),
+        ("/home/u/root", Ok(found("/", &[]))),
+        ("/home/u/homes", Ok(found("/home", &[]))),
+        ("/home/u/me", Ok(found(HOME, &[]))),
+        ("/home/u/settings", Ok(found("/home/u/.config", &[]))),
         // A folder Eileen made is a final path already: a link there replaced one.
-        (own, found("/home/u/other", &[])),
+        (own, Ok(found("/home/u/other", &[]))),
     ];
     let wide = session(&[]);
     for (folder, answer) in rows {
@@ -237,7 +237,7 @@ fn a_job_folder_that_cannot_be_read_or_leads_too_far_stays_as_written() {
 #[test]
 fn windows_job_folders_stay_as_written_and_unread() {
     let probe = FakePathProbe::default();
-    probe.set_final_path(r"D:\job", found(r"E:\job", &[]));
+    probe.set_final_path(r"D:\job", Ok(found(r"E:\job", &[])));
     let wide = RunWide { form: PathForm::Windows, ..RunWide::default() };
     let placed = placed_job(&wide, &probe, r"D:\job");
     assert_eq!(placed.job_folders, [r"D:\job"]);
