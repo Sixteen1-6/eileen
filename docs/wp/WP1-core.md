@@ -564,6 +564,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::deep_answer::a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own`
   and
   `eileen-sim::it::jobs::deep_answer::a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet`.
+- What the console needs to say why Eileen does not answer (`wp2/console-says`, slice S1's first
+  live talk), three things the plan and the contracts had and the core never sent. Words the
+  addressee gate did not take as meant for her now show greyed on the HUD for 30 s, as section 2.8
+  rule 6 says and as the words the brain ignored did already, so the user's click runs them too;
+  not a backchannel, which was for her, and nothing said during a call. They still reach neither
+  the bus nor a file. `BrainReady` goes on the bus when a primary that was not up becomes ready.
+  And a primary that stops by itself gives a `UserError` (`user_error::brain_stopped`, with the
+  `claude` doctor check as its fix): when it was up, and at the first exit of a row, not at every
+  retry of one that never gets ready. Since the bus now has an event before the first turn, the two
+  simulator tests of a stale snapshot keep its event counter, or invariant 6 would report first.
+  Tests: `eileen-core::tests::room_talk_outside_the_window_is_greyed_and_never_a_bus_event`,
+  `tests::brain_life::the_bus_says_when_the_brain_is_ready_and_when_it_stops`,
+  `tests::brain_life::a_brain_that_never_gets_ready_is_said_to_have_stopped_once` and
+  `eileen-sim::it::slice::an_unnamed_non_command_outside_the_window_produces_no_bus_event`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

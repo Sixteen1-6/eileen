@@ -18,12 +18,13 @@
 //! not section 2.3's `Recycle` with a summary of the conversation, since the core keeps no
 //! summary yet: it knows nothing said before the crash.
 
+use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::harness::{BrainCmd, BrainSlot};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::ids::{MonoTime, TraceCtx};
 
 use crate::life::{STABLE_NS, backoff_ns};
-use crate::{Core, Cx, TimerKind};
+use crate::{Core, Cx, TimerKind, user_error};
 
 /// The primary process as the core sees it.
 #[derive(Debug, Default)]
@@ -49,18 +50,35 @@ impl Life {
     pub(crate) fn down(&self) -> bool {
         self.state == State::Down
     }
+
+    /// Whether the primary process is ready.
+    const fn up(&self) -> bool {
+        matches!(self.state, State::Up { .. })
+    }
 }
 
 impl Core {
+    /// `BrainReady` on the bus when `event` is the `Ready` of a primary that was not up. Called
+    /// before the event is taken, since only the event names the model.
+    pub(crate) fn tell_ready(&self, cx: &mut Cx<'_>, event: &BrainEvent) {
+        if let BrainEvent::Ready { which: BrainSlot::Primary, model, .. } = event
+            && !self.brain.life.up()
+        {
+            cx.emit(TraceCtx::default(), BusEvent::BrainReady { model: model.clone() });
+        }
+    }
+
     /// The primary is ready.
     pub(crate) fn primary_ready(&mut self, cx: &mut Cx<'_>) {
         self.brain.life.state = State::Up { since: cx.now };
         self.timers.cancel(cx, TimerKind::Brain);
     }
 
-    /// The primary exited: a restart after one backoff step.
+    /// The primary exited: a restart after one backoff step. The bus says so when it was up and
+    /// at the first exit of a row, not again at each retry of one that never gets ready.
     pub(crate) fn primary_exited(&mut self, cx: &mut Cx<'_>) {
         let life = &mut self.brain.life;
+        let was_up = life.up();
         if let State::Up { since } = life.state
             && cx.now.0.saturating_sub(since.0) >= STABLE_NS
         {
@@ -68,6 +86,9 @@ impl Core {
         }
         life.failures = life.failures.saturating_add(1);
         life.state = State::Down;
+        if was_up || life.failures == 1 {
+            cx.emit(TraceCtx::default(), BusEvent::UserError(user_error::brain_stopped()));
+        }
         let at = MonoTime(cx.now.0.saturating_add(backoff_ns(life.failures)));
         self.timers.set(cx, TimerKind::Brain, at);
     }

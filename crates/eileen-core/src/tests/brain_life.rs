@@ -1,14 +1,16 @@
 //! The primary brain process's life through `Core::step`: a restart after an exit, the
 //! backoff and its reset after a minute up, a turn that starts a primary that is down at once,
-//! an exit before the first `Ready`, and the exits that are not the primary's.
+//! an exit before the first `Ready`, the exits that are not the primary's, and what the bus says
+//! of all this.
 
+use eileen_contracts::bus::{BusEvent, FixAction, UserError, UserErrorKind};
 use eileen_contracts::core_io::{Effect, Input, TimerId};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{Cost, Route};
 
-use super::{Harness, ask_brain, brain_turn, delta, spoken};
+use super::{Harness, ask_brain, brain_turn, delta, events, spoken};
 
 const START: Effect = Effect::Brain(BrainCmd::Start { slot: BrainSlot::Primary });
 
@@ -151,4 +153,59 @@ fn exits_that_are_not_the_primary_s_start_nothing() {
         let effects = h.step(input);
         assert!(timer(&effects).is_none() && !effects.contains(&START), "{effects:?}");
     }
+}
+
+/// What the bus says of the primary: the models of its `BrainReady`s, and "stopped" for each
+/// `UserError` that says it stopped.
+fn told(effects: &[Effect]) -> Vec<&str> {
+    let told = events(effects).into_iter().filter_map(|event| {
+        if let BusEvent::BrainReady { model } = event {
+            return Some(model.as_str());
+        }
+        let BusEvent::UserError(UserError { kind, fix, .. }) = event else { return None };
+        assert_eq!(*kind, UserErrorKind::Unexpected);
+        assert_eq!(*fix, Some(FixAction::Doctor { area: "claude".to_owned() }));
+        Some("stopped")
+    });
+    told.collect()
+}
+
+#[test]
+fn the_bus_says_when_the_brain_is_ready_and_when_it_stops() {
+    let mut h = Harness::new();
+    assert_eq!(told(&h.step(ready(1))), ["claude-haiku-5-5"]);
+    assert!(told(&h.step(ready(1))).is_empty(), "said once");
+    let effects = h.step(exited(BrainSlot::Primary, 1));
+    assert_eq!(told(&effects), ["stopped"]);
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    assert!(told(&fire(&mut h, restart, at)).is_empty(), "a start is not ready yet");
+    assert_eq!(told(&h.step(ready(2))), ["claude-haiku-5-5"], "ready again");
+    // Ready and gone again within the minute: the last word would otherwise be that it is ready.
+    assert_eq!(told(&h.step(exited(BrainSlot::Primary, 2))), ["stopped"]);
+}
+
+#[test]
+fn a_brain_that_never_gets_ready_is_said_to_have_stopped_once() {
+    let mut h = Harness::new();
+    let mut said = Vec::new();
+    for _ in 0..5 {
+        let effects = h.step(exited(BrainSlot::Primary, 1));
+        said.extend(told(&effects).into_iter().map(str::to_owned));
+        let (restart, at) = timer(&effects).expect("a backoff step");
+        fire(&mut h, restart, at);
+    }
+    assert_eq!(said, ["stopped"], "not at each of its retries");
+}
+
+#[test]
+fn a_process_that_is_not_the_primary_says_nothing_on_the_bus() {
+    let mut h = Harness::new();
+    let spare = BrainEvent::Ready {
+        which: BrainSlot::Spare,
+        instance: 7,
+        route: Route::Claude,
+        model: "claude-haiku-5-5".to_owned(),
+    };
+    assert_eq!(events(&h.step(Input::Brain(spare))), Vec::<&BusEvent>::new());
+    assert_eq!(events(&h.step(exited(BrainSlot::Spare, 7))), Vec::<&BusEvent>::new());
 }

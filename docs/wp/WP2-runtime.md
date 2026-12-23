@@ -1211,6 +1211,62 @@ Every pull request also meets the rules section 6.1 sets for every package.
     there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
     failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
     `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+- `wp2/console-says` (feature, slice S1's first live talk): the console says what Eileen is doing
+  and why not, since until the HUD is built it is the only screen she has. A person who says
+  something and gets nothing can now tell the cases apart: she is starting, speech loads, she
+  listens, she is muted, the words did not name her, the brain is still starting, or a part
+  stopped, with the reason. An answer is printed on as many rows as it needs, each part once.
+  - **Two sources, no contract change.** The bus as before, and beside it what the core sends
+    anyway: its state for the HUD (`Effect::Hud`), the only place that says whether she loads,
+    listens or is muted, that holds the words that were not for her, and that carries an answer
+    she shows instead of saying; and the speech commands, since `Speaking` holds only an answer's
+    first clauses. The driver gives a family to one component, and the Windows and Linux shells
+    are to take the HUD's state for the tray, so the view does not claim it beside them: `cli::run::view::tee`
+    wraps the part that does, copies what it is told and passes every effect on. Only where no
+    part takes the HUD's state does the view take it. The copy goes over a `watch`, whose sender
+    never waits for a terminal. The bus and its lag notice are as they were.
+  - **Words that did not name her** stay off the bus (invariant 6). The console says how many
+    there were and that her name was missing, never the words: the HUD forgets them after 30 s,
+    but a terminal keeps what it is sent and can be a file (section 2.12). In a call the core
+    sends nothing, so the console says nothing. The core did not grey such words yet, only those
+    the brain ignored: it does now, and it puts `BrainReady` and a `UserError` for a brain that
+    stopped on the bus (`docs/wp/WP1-core.md`).
+  - **Each part once.** The console prints a clause as `says` when the speech process is sent it,
+    not when it plays, since only the core knows that. A clause that makes no sound goes to the
+    HUD instead (speech down or silent, `speak_done`, `speech_lost`, a mute's unheard rest put in
+    front of the line by `Hud::lead`). The console then prints no `shows` for words it already
+    printed as said, only how many of the words above were not said aloud; and a line that grew
+    in front gives only its new start.
+  - **The brain.** A question for the brain gets one line when it is not ready: still starting at
+    the run's start, or starting again after the core said it stopped (the one error whose fix is
+    `eileen doctor claude`, since the contract has no kind of its own for it), until `BrainReady`.
+  - **Not her name, or not for her.** Greyed words of a turn the bus had routed (an unsure turn
+    sent to the brain) are told as words she took as not meant for her, not as words without her
+    name. Words the HUD cut are counted as `N+`.
+  - **Rows.** An answer and an error are wrapped at 80 columns. A later row starts with a gutter
+    that only the view writes, so the rule that no text can start a row like one of the view's
+    lines still holds; `heard` and the jobs stay one line, cut.
+  - **Prior art**, read in its source (the console's module doc says what came from where): Codex
+    CLI at `e22a98b1`, Aider at `5dc9490b`, the Wyoming satellite at `7a3ba2bc` and Pipecat at
+    `f5ebf3e3`. Taken: a line for each event with a repeated one left out, only the new part of a
+    growing answer, and a line each time she listens again. Better here: speech with no wake word,
+    which Pipecat and the satellite drop in silence, is told; and what Codex strips from a text,
+    or lets through (reordering characters, a warning's text), is shown as an escape.
+  - **Tests.** `console::tests::screen` (thirteen) and
+    `cli::run::view::tests::a_part_that_shows_and_says_keeps_its_effects_and_the_console_tells_them_too`
+    in `eileen-runtime`; `it::run::e2e` in `eileen-cli` reads the new lines around the talk.
+  - **Amendments it asks for.** Section 3.5's row still says that `--console` prints "what is
+    heard, what Eileen says and the jobs, one line each"; it should add what she is doing and that
+    an answer is printed whole. And `BrainEvent::Exited` carries only an exit code, so the core
+    cannot say why the brain stopped (no `claude`, signed out, not ready in time) and the console
+    sends the user to `eileen doctor claude`: a `reason` there, which `eileen-harness` knows and
+    now only logs, would let the sentence name it.
+  - **Not here.** A microphone that gives no sound (no device, no permission) is in no state the
+    core has, so "listening" is as much as the console knows. A run on an OS with no speech process
+    says that speech loads, and after two minutes that it starts again. The console does not say
+    when a reply was cut short. A screen answer is printed as far as the HUD's state holds it:
+    its line is cut at 4 KiB and marked (`hud.rs`), a panel at 500 rows of the console; the rest
+    would need a source that is not cut, which the core does not send.
 
 ## Surprises
 
@@ -1582,8 +1638,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     thread of its own, never on a runtime worker.
   - `Heard`, `Speaking` and the ten `Job*` events give a line, and so does a lag notice,
     since a view that drops lines without saying so would break invariant 6 at the last
-    step. Approvals, `SpeakingStopped`, `UserError` and the rest give none; the match names
-    every event, so a new one fails to build until someone decides.
+    step. Since `wp2/console-says` so do `UserError`, `SidecarRestarted` and `BrainReady`, and
+    what is new in the core's state for the HUD. Approvals, `SpeakingStopped` and the rest give
+    none; the match names every event, so a new one fails to build until someone decides.
   - No time on a line: an envelope's `at` is UTC and the view has no local offset until
     `wp2/shell-local-time`.
   - Control characters, the bidirectional controls and the line and paragraph separators
@@ -1597,7 +1654,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     whatever the text chose, such as `heard  ` or `says   `. A line no wider than the
     terminal is never wrapped, so on one of 80 columns or more every row starts with the
     view's own label. The cost is that a long summary or narration shows only its start;
-    the store keeps the whole text.
+    the store keeps the whole text. An answer or an error goes on in further rows instead, each
+    behind a gutter of the view's own.
 
 ## Outcome
 

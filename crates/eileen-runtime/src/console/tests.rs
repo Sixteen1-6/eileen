@@ -1,5 +1,8 @@
 //! The console view: which events give a line and what it says (a snapshot), what untrusted
 //! text can and cannot do to the terminal, the names it keeps, and following a bus to its end.
+//! What it tells of the core's state, and of answers longer than a line, is in [`screen`].
+
+pub(crate) mod screen;
 
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -11,9 +14,10 @@ use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, SpeakId, TraceCtx, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::{JobKind, Route, TurnAuthority, TurnSource};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
-use super::{Console, ConsoleError, MAX_COLUMNS, MAX_NAMES};
+use super::{Console, ConsoleError, MAX_COLUMNS, MAX_NAMES, Screen};
 use crate::bus;
 
 fn envelope<E>(seq: u64, body: E) -> Envelope<E> {
@@ -149,7 +153,7 @@ fn text_from_outside_cannot_add_a_line_or_drive_the_terminal() {
     );
     assert_eq!(output.matches('\n').count(), 10, "the only line ends are the view's own");
     assert!(
-        output.chars().all(|c| c == '\n' || !(c.is_control() || super::reorders(c))),
+        output.chars().all(|c| c == '\n' || !(c.is_control() || super::text::reorders(c))),
         "no other control or reordering character reaches the terminal"
     );
 }
@@ -300,12 +304,14 @@ async fn following_prints_until_the_bus_stops_and_says_when_it_lagged() {
     drop(bus);
 
     let mut console = Console::new(Vec::new());
-    console.follow(&mut events).await.unwrap();
+    let (_nothing, mut screen) = watch::channel(Screen::default());
+    console.follow(&mut events, &mut screen).await.unwrap();
     let output = String::from_utf8(console.into_inner()).unwrap();
     let lines: Vec<String> = output.lines().map(str::to_owned).collect();
     assert_eq!(
         lines,
         [
+            "eileen starting: speech and the brain load first, up to a minute".to_owned(),
             "lagged events the console missed: 3".to_owned(),
             format!("job    {coding}: Compiling."),
             format!("job    {coding}: Running."),
@@ -315,12 +321,12 @@ async fn following_prints_until_the_bus_stops_and_says_when_it_lagged() {
     );
 }
 
-/// An output that has gone away.
+/// An output that goes away at the first thing Eileen says.
 struct Closed;
 
 impl Write for Closed {
-    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-        Err(io::ErrorKind::BrokenPipe.into())
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.starts_with(b"says") { Err(io::ErrorKind::BrokenPipe.into()) } else { Ok(buf.len()) }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -339,7 +345,8 @@ async fn an_output_that_refuses_a_line_ends_the_view_with_the_error() {
 
     // The bus is still running, so a view that went on past the refused line would wait.
     let mut console = Console::new(Closed);
-    let ended = timeout(Duration::from_secs(60), console.follow(&mut events))
+    let (_nothing, mut screen) = watch::channel(Screen::default());
+    let ended = timeout(Duration::from_secs(60), console.follow(&mut events, &mut screen))
         .await
         .expect("the view stopped at the refused line");
     let ConsoleError::Write(error) = ended.unwrap_err();
