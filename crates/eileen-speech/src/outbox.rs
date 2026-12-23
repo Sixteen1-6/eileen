@@ -19,8 +19,9 @@
 //!   end or for room, says it was replayed, as a frame the ring replays does. The core judges a call
 //!   by when a start arrives, so speech said during a call and held until after it would otherwise
 //!   reach the core as live speech, addressed without the name. The cost, until the core judges
-//!   a call by frame number: once any app has taken the microphone, a command held behind a late
-//!   end is dropped as call speech too, even one said after the call (docs/wp/WP4-voice.md).
+//!   a call by frame number: once any app has taken the microphone, a command whose start is held
+//!   behind a late end or for room is dropped as call speech too, even one said after the call,
+//!   until a turn the core did not mark as call speech ends (docs/wp/WP4-voice.md).
 //! - A break in capture takes back what is unsent of the turn it broke ([`Outbox::forget`]), never
 //!   an end.
 //!
