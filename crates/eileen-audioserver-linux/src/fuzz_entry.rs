@@ -6,6 +6,7 @@
 //! one; it never panics. The cargo-fuzz target, `fuzz/fuzz_targets/audioserver_packet.rs`, turns an
 //! `Err` into a failure. The crate builds only on Linux, so the corpus replays only there.
 
+use crate::info::{self, NO_INDEX};
 use crate::packet::{self, DESCRIPTOR, Frame, MAX_FRAME};
 use crate::tagstruct::{Reader, Value, Writer};
 
@@ -14,7 +15,9 @@ use crate::tagstruct::{Reader, Value, Writer};
 /// A frame taken is within the cap and not empty, and a packet frame, framed again, reads back as
 /// the same frame. Every payload's values, read until one does not read, write back to exactly
 /// the bytes they were read from, so the reader takes no byte twice, skips none and stops at the
-/// end; and a packet's command and tag are its first two values.
+/// end; a packet's command and tag are its first two values; and the decoders of the server's
+/// information and a device's, run over the body after them, take each field they keep from
+/// its place, as the values read one by one have it.
 pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
     values_write_back(data)?;
     let mut rest = data;
@@ -40,6 +43,7 @@ pub fn audioserver_packet(data: &[u8]) -> Result<(), &'static str> {
                 {
                     return Err("a packet's command and tag are not its first two values");
                 }
+                decoders_agree(&message.body)?;
             }
         }
         rest = next;
@@ -65,4 +69,42 @@ fn values_write_back(payload: &[u8]) -> Result<(), &'static str> {
     } else {
         Err("values read from a payload do not write back to its bytes")
     }
+}
+
+/// Runs the three replies' decoders over `body` and checks each field one keeps against the value
+/// at its place among `body`'s values read one by one, as far as they read.
+fn decoders_agree(body: &Reader<'_>) -> Result<(), &'static str> {
+    let mut reader = body.clone();
+    let values: Vec<Value> = std::iter::from_fn(|| reader.value().ok()).take(10).collect();
+    let at = |place: usize| values.get(place).cloned();
+    let name_at = |place| match at(place) {
+        Some(Value::String(name)) => Some(info::named(name)),
+        _ => None,
+    };
+    let device_at = |index, name: &str, spec| {
+        at(0) == Some(Value::U32(index))
+            && at(1) == Some(Value::String(Some(name.to_owned())))
+            && at(3) == Some(Value::SampleSpec(spec))
+    };
+    if let Ok(server) = info::server_info(&mut body.clone())
+        && (at(4) != Some(Value::SampleSpec(server.sample_spec))
+            || name_at(5) != Some(server.default_sink)
+            || name_at(6) != Some(server.default_source))
+    {
+        return Err("the server's information takes a field from another place");
+    }
+    if let Ok(sink) = info::sink_info(&mut body.clone())
+        && !(device_at(sink.index, &sink.name, sink.sample_spec)
+            && at(4) == Some(Value::ChannelMap(sink.channel_map))
+            && name_at(9) == Some(sink.monitor_source_name))
+    {
+        return Err("a sink's information takes a field from another place");
+    }
+    if let Ok(source) = info::source_info(&mut body.clone())
+        && !(device_at(source.index, &source.name, source.sample_spec)
+            && at(8) == Some(Value::U32(source.monitor_of_sink.unwrap_or(NO_INDEX))))
+    {
+        return Err("a source's information takes a field from another place");
+    }
+    Ok(())
 }
