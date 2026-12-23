@@ -80,12 +80,12 @@ since code cites the findings by number. Only a pull request opened before `wp10
 merged may still bring what its branch added to them, or move that to a file of its own. What
 states the present is still edited here, each pull request only the lines its change concerns:
 Acceptance records, the Still open and Not yet verified lists, and an older finding or decision
-that the change settles or makes false. A record pull request, such as `wp10/record-wave-6`, brings the rest of what
-states the present, such as the plans, up to date with `main`.
+that the change settles or makes false. A record pull request, such as `wp10/record-wave-6`,
+brings the rest of what states the present, such as the plans, up to date with `main`.
 
 The table holds what merged through 2026-10-27, in merge order, with each squash commit, and the
-list under it what came after, until `wp10/record-per-pr` closed it. The merge dates in this file are GitHub's merge time in UTC, and
-the commits are git's (`git log --first-parent origin/main`).
+list under it what came after, until `wp10/record-per-pr` closed it. The merge dates in this file
+are GitHub's merge time in UTC, and the commits are git's (`git log --first-parent origin/main`).
 
 | Order | Pull request | Branch | State |
 |---|---|---|---|
