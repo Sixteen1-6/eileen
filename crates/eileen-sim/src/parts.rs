@@ -722,7 +722,7 @@ impl Brain {
             let ready = BrainEvent::Ready {
                 which: BrainSlot::Primary,
                 instance: primary.number,
-                route: Route::Claude,
+                route: Route::CLAUDE,
                 model: BRAIN_MODEL.to_owned(),
             };
             due.schedule(now_ms, Input::Brain(ready));
@@ -773,7 +773,7 @@ impl Brain {
         let ready = BrainEvent::Ready {
             which: slot,
             instance: instance.number,
-            route: Route::Claude,
+            route: Route::CLAUDE,
             model: BRAIN_MODEL.to_owned(),
         };
         due.schedule(ready_at, Input::Brain(ready));
@@ -899,7 +899,7 @@ impl Brain {
                 let ready = BrainEvent::Ready {
                     which: BrainSlot::Primary,
                     instance: promoted.number,
-                    route: Route::Claude,
+                    route: Route::CLAUDE,
                     model: BRAIN_MODEL.to_owned(),
                 };
                 due.schedule(now_ms.max(promoted.ready_at), Input::Brain(ready));
@@ -1512,7 +1512,7 @@ mod tests {
         let ready = BrainEvent::Ready {
             which: BrainSlot::Fallback,
             instance: 2,
-            route: Route::Claude,
+            route: Route::CLAUDE,
             model: BRAIN_MODEL.to_owned(),
         };
         assert!(items.contains(&(5_000 + BRAIN_START_MS, Input::Brain(ready))), "{items:?}");

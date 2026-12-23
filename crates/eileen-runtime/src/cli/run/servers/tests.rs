@@ -8,6 +8,9 @@ use eileen_platform::FakePathProbe;
 
 use super::{NoOrigins, ServerParts};
 
+#[cfg(target_os = "macos")]
+mod callers;
+
 /// The parts of a run, with an owner's pipe of the test's own.
 fn parts(owner_pipe: &str) -> ServerParts {
     ServerParts {
@@ -24,7 +27,7 @@ fn the_shim_is_the_executable_beside_eileen() {
     assert_eq!(super::beside(&exe.to_string_lossy(), super::SHIM), shim.to_string_lossy());
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[tokio::test]
 async fn an_os_with_no_pipes_serves_the_hooks_and_no_dispatcher() {
     use eileen_contracts::ids::SessionId;
@@ -39,10 +42,11 @@ async fn an_os_with_no_pipes_serves_the_hooks_and_no_dispatcher() {
     assert_eq!(names, ["loopback"], "a session's shim cannot connect, so no dispatcher");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod os {
     //! On the OS's own pipes. This test binary starts itself as the run that makes the servers,
-    //! in an environment of its own, where Linux's sockets go in a folder of the test's own.
+    //! in an environment of its own, where Linux's sockets go in a folder of the test's own. On
+    //! macOS they go in the user's cache folder, under names that carry the test's process id.
 
     use std::env::{current_exe, temp_dir, var_os};
     use std::ffi::OsString;
