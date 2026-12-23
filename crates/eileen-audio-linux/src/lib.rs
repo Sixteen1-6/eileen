@@ -1,6 +1,6 @@
 //! The core and speech processes' audio implementations on Linux, as `eileen-audio-win`'s on
-//! Windows (BUILD.md section 3.4; docs/LINUX.md section 4), starting with real-time audio threads
-//! through `RealtimeKit`.
+//! Windows (BUILD.md section 3.4; docs/LINUX.md section 4): real-time audio threads through
+//! `RealtimeKit`, and the default endpoints from the audio server.
 //!
 //! # Owns
 //!
@@ -8,20 +8,18 @@
 //!   promoting a thread to real-time or high priority ([`RealtimePolicy`], [`Promoted`],
 //!   [`Promotion`]) and the revert, which leaves a thread changed since ([`Changed`]), with
 //!   [`ThreadId`], its [`Scheduling`] and the bound on the process's `RLIMIT_RTTIME`.
-//! - [`LinuxAudioEndpoints`]: `eileen-platform`'s `AudioEndpoints` on `eileen-dbus-linux`'s
-//!   bridge. It serves `register_audio_thread`; the default endpoints wait for phase L2.
+//! - [`LinuxAudioEndpoints`]: `AudioEndpoints`, on the D-Bus bridge and the audio server's client.
 //!
 //! # Does not own
 //!
-//! - Streaming (cpal, in `eileen-audio`, WP4), and the audio-server client the endpoints need.
+//! - Streaming (`eileen-audio`, WP4), and the audio server's client (`eileen-audioserver-linux`).
 //! - `SystemVolume`, which the desktop process serves (`eileen-desktop-linux`, not built yet).
 //! - The bridge, the buses and [`DbusError`] (re-exported) are `eileen-dbus-linux`'s; the trait,
 //!   `ThreadTicket` and `PlatformError` are `eileen-platform`'s (WP0).
 //!
 //! # Invariants
 //!
-//! - Linux only: the crate is `cfg(target_os = "linux")` and compiles to an empty library
-//!   elsewhere, as the `-win` crates do off Windows.
+//! - Linux only (`cfg(target_os = "linux")`): an empty library elsewhere, as `-win` crates are.
 //! - It never raises a limit (the `RLIMIT_RTTIME` bound only lowers), and never asks for more than
 //!   `RealtimeKit` grants: a priority capped at `MaxRealtimePriority`, a nice level floored at
 //!   `MinNiceLevel`, the revert's included. The fallback never asks for a nice level above the
@@ -36,10 +34,11 @@
 //!
 //! # Boundaries
 //!
-//! - May depend on `eileen-platform` (the trait), `eileen-dbus-linux` (the bridge, `DbusError`),
-//!   `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`), `tokio` (the promoter's local
-//!   task and its channels), `tracing` and `zbus`. `eileen-audio` and `eileen-speech` may take it
-//!   under their Linux target tables (BUILD.md section 3.1). Wire types: none.
+//! - May depend on `eileen-platform` (the trait), `eileen-contracts` (`Personal`),
+//!   `eileen-dbus-linux` (the bridge, `DbusError`), `eileen-audioserver-linux` (the defaults),
+//!   `eileen-stdx` (a call's clock), `rustix` (`gettid`, `getpriority`, `getrlimit`, `setrlimit`),
+//!   `tokio` (the promoter's task, its channels), `tracing` and `zbus`. `eileen-audio` and
+//!   `eileen-speech` may take it in their Linux tables (BUILD.md section 3.1). Wire types: none.
 //!
 //! # Testing
 //!
@@ -47,9 +46,10 @@
 //! - Layers: unit and property tests for the limits, the bound and the promoter's hand-over;
 //!   integration tests in `tests/it/` against a fake `RealtimeKit` on the private bus, which serves
 //!   its calls in order, checks the caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of each
-//!   thread, and [`LinuxAudioEndpoints`] through `Bridge::on_private_bus`, whose reads hidden seams
-//!   set, also in the `AudioEndpoints` suite (`tests/conformance/`). Live tests read this thread's
-//!   policy and an ended one's (an error). WSL2 has no `RealtimeKit`; desktops check `chrt -p`.
+//!   thread, and of [`LinuxAudioEndpoints`] there and against a fake audio server on a Unix socket,
+//!   built on the client's codec, with hidden seams for its reads, also in the `AudioEndpoints`
+//!   suite (`tests/conformance/`). Live tests read this thread's policy and an ended one's (an
+//!   error). WSL2 has no `RealtimeKit`; desktops check `chrt -p`.
 //!
 //! # Traps
 //!
