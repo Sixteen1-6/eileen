@@ -5,7 +5,8 @@
 //! [`wire::parse`], and the same bytes as text inside a request through [`wire::request`], with
 //! the seed corpus under `fuzz/corpus/mesh_daemon_line/`. The `mesh_websocket` target reads the
 //! WebSocket under those frames ([`mesh_websocket`]), and `mesh_link` the encrypted link between
-//! two computers ([`mesh_link`]); their oracles have modules of their own.
+//! two computers ([`mesh_link`]), and `mesh_node` what their nodes say over it ([`mesh_node`]);
+//! their oracles have modules of their own.
 //!
 //! The oracle reads the JSON itself, with its own rules for ids, states and cut messages, and
 //! asks of every frame the parser kept that it has the type, the fields and the values the JSON
@@ -14,6 +15,7 @@
 use serde_json::{Map, Value};
 
 mod link;
+mod node;
 mod websocket;
 
 use crate::ops;
@@ -47,6 +49,11 @@ pub fn mesh_websocket(data: &[u8]) -> Result<(), &'static str> {
 /// the path changes and drops.
 pub fn mesh_link(data: &[u8]) -> Result<(), &'static str> {
     link::holds(data)
+}
+
+/// Read each line of `data` as a message from the other node.
+pub fn mesh_node(data: &[u8]) -> Result<(), &'static str> {
+    node::holds(data)
 }
 
 /// Parse `data` as a daemon frame and check what was kept against the JSON itself; then send
