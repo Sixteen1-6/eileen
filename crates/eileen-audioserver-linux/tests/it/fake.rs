@@ -1,6 +1,7 @@
 //! A fake audio server: a Unix socket in a folder of the test's own under the temporary folder,
 //! which a guard removes, a failing test included, and a named thread that accepts one client
-//! and runs the test's script on it with blocking reads and writes, each read bounded.
+//! and runs the test's script on it with blocking reads and writes, each read bounded. A script
+//! can shake hands, serve a record stream's creation, and send audio and events.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -9,8 +10,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use eileen_audioserver_linux::packet::{self, DESCRIPTOR, ERROR, Frame, REPLY};
-use eileen_audioserver_linux::tagstruct::{Value, Writer};
+use eileen_audioserver_linux::packet::{self, CREATE_RECORD_STREAM, DESCRIPTOR, ERROR, Frame};
+use eileen_audioserver_linux::packet::{NO_TAG, REPLY};
+use eileen_audioserver_linux::tagstruct::{SampleSpec, Value, Writer};
 
 /// How long a script's read waits for the client, at most, so a client that neither writes nor
 /// closes fails the script rather than hanging the test.
@@ -92,14 +94,84 @@ impl Stale {
     }
 }
 
+/// What `PulseAudio` 17.0 writes after a record stream's source state at version 35: the
+/// configured latency, 10 ms, then the stream's format, a PCM format info whose tag the codec
+/// does not read.
+const AFTER_THE_SOURCE: &[u8] = b"U\x00\x00\x00\x00\x00\x00\x27\x10fB\x01PN";
+
+/// `CREATE_RECORD_STREAM`'s reply at version 35 as far as the source's state, as
+/// `PulseAudio` 17.0 writes it: the stream on `channel`, its fragment, and its sample spec and
+/// channel map.
+pub(super) fn record_reply(
+    channel: u32,
+    fragsize: u32,
+    spec: SampleSpec,
+    map: &[u8],
+) -> Vec<Value> {
+    vec![
+        Value::U32(channel),
+        // The source output's index, and the buffer's maximum, 4 MiB.
+        Value::U32(41),
+        Value::U32(4 * 1024 * 1024),
+        Value::U32(fragsize),
+        Value::SampleSpec(spec),
+        Value::ChannelMap(map.to_vec()),
+        Value::U32(1),
+        Value::String(Some("alsa_input.pci-0000_00_1f.3.analog-stereo".to_owned())),
+        Value::Bool(false),
+    ]
+}
+
 /// The client's end, as the script sees it.
 pub(super) struct Client(UnixStream);
 
 impl Client {
+    /// Answers the handshake as a server of protocol version 35.
+    pub(super) fn shake_hands(&mut self) {
+        let (_, auth, _) = self.read();
+        self.reply(auth, &[Value::U32(35)]);
+        let (_, name, _) = self.read();
+        self.reply(name, &[Value::U32(7)]);
+    }
+
+    /// Answers the client's `CREATE_RECORD_STREAM` with the stream on `channel` and the fragment
+    /// `fragsize`, at the sample spec and channel map it asked for, and gives what it asked.
+    pub(super) fn create_record(&mut self, channel: u32, fragsize: u32) -> Vec<Value> {
+        let (command, tag, values) = self.read();
+        assert_eq!(command, CREATE_RECORD_STREAM, "the stream is created after the handshake");
+        let [Value::SampleSpec(spec), Value::ChannelMap(map), ..] = values.as_slice() else {
+            panic!("a sample spec and a channel map first: {values:?}")
+        };
+        self.reply_then(tag, &record_reply(channel, fragsize, *spec, map), AFTER_THE_SOURCE);
+        values
+    }
+
+    /// Sends `bytes` as the audio of the stream on `channel`, in one frame.
+    pub(super) fn audio(&mut self, channel: u32, bytes: &[u8]) {
+        let length = u32::try_from(bytes.len()).unwrap();
+        let mut frame: Vec<u8> =
+            [length, channel, 0, 0, 0].iter().flat_map(|w| w.to_be_bytes()).collect();
+        frame.extend(bytes);
+        self.send(&frame);
+    }
+
+    /// Sends the command `command` with `values`, unasked.
+    pub(super) fn event(&mut self, command: u32, values: &[Value]) {
+        self.send(&packet::command(command, NO_TAG, values).unwrap());
+    }
+
     /// The next packet the client sent: its command, tag and values.
     pub(super) fn read(&mut self) -> (u32, u32, Vec<Value>) {
+        self.read_or_end().expect("the client closed its end")
+    }
+
+    /// The next packet the client sent, or `None` when it closes its end first.
+    pub(super) fn read_or_end(&mut self) -> Option<(u32, u32, Vec<Value>)> {
         let mut head = [0; DESCRIPTOR];
-        self.0.read_exact(&mut head).unwrap();
+        match self.0.read_exact(&mut head) {
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return None,
+            ended => ended.unwrap(),
+        }
         let frame = packet::descriptor(head).unwrap();
         assert!(matches!(frame, Frame::Packet { .. }), "the client sends packets: {frame:?}");
         let mut payload = vec![0; usize::try_from(frame.length()).unwrap()];
@@ -109,7 +181,7 @@ impl Client {
             (!message.body.rest().is_empty()).then(|| message.body.value().unwrap())
         })
         .collect();
-        (message.command, message.tag, values)
+        Some((message.command, message.tag, values))
     }
 
     /// Sends `bytes` as they are.

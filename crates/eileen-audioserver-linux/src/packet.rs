@@ -7,6 +7,9 @@
 //! [`descriptor`] refuses what this client never asks for: a frame over [`MAX_FRAME`], an empty
 //! one, a shared-memory frame (the client offers no shared memory, so the server sends none, and
 //! `pstream.c` refuses one on such a socket too) and a packet with flags.
+//!
+//! The commands' numbers are `PulseAudio` 17.0's (`pulsecore/native-common.h`), which
+//! `pipewire-pulse` 1.4.0 keeps (`module-protocol-pulse/commands.h`).
 
 use crate::tagstruct::{Reader, TagError, Value, Writer};
 
@@ -32,6 +35,18 @@ pub const GET_SERVER_INFO: u32 = 20;
 pub const GET_SINK_INFO: u32 = 21;
 /// One source's information, by index or name.
 pub const GET_SOURCE_INFO: u32 = 23;
+/// A record stream's creation: its sample spec, source, buffer and flags.
+pub const CREATE_RECORD_STREAM: u32 = 5;
+/// A record stream's end, by its channel.
+pub const DELETE_RECORD_STREAM: u32 = 6;
+/// A record stream corked (paused) or uncorked, by its channel.
+pub const CORK_RECORD_STREAM: u32 = 58;
+/// The server ended a record stream, whose channel it names: its source went away.
+pub const RECORD_STREAM_KILLED: u32 = 65;
+/// A record stream's source was suspended or resumed.
+pub const RECORD_STREAM_SUSPENDED: u32 = 77;
+/// A record stream was moved to another source.
+pub const RECORD_STREAM_MOVED: u32 = 79;
 /// The tag of a command the server sends unasked, such as an event: no request has it.
 pub const NO_TAG: u32 = u32::MAX;
 
