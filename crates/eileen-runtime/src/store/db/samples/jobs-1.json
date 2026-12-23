@@ -1,0 +1,113 @@
+{
+  "id": "job_01MAHH7TF84TFF59TDWH9EDD1R",
+  "name": "parser fix",
+  "slug": "parser-fix",
+  "ordinal": 2,
+  "spec": {
+    "kind": "coding",
+    "task": "Fix the parser's handling of an empty file",
+    "title_hint": "parser fix",
+    "depth": "considered",
+    "route": "claude",
+    "model": "mid",
+    "fanout": 2,
+    "mode": "split",
+    "subtasks": [
+      "the parser",
+      "its tests"
+    ],
+    "subquestions": [
+      "Which files are empty?"
+    ],
+    "repo": "parser",
+    "resume_session": "5f0c",
+    "skill": {
+      "id": "fix-parser",
+      "version": 3
+    },
+    "slots": {
+      "file": {
+        "resolved": "empty.txt"
+      },
+      "branch": {
+        "ambiguous": {
+          "candidates": [
+            "main",
+            "next"
+          ]
+        }
+      }
+    },
+    "topic": "parsers",
+    "anticipated": false,
+    "authorized_by": "turn_01MAHH7WDRH4QX4FR84G98PBSK",
+    "parent": "job_01MAHH7VEG1HEAD8X4A1JH69RE",
+    "chrome": false
+  },
+  "status": "awaiting_approval",
+  "route": "claude",
+  "model": "claude-test",
+  "session": "ws_01MAHH7YC8G7KYHRJXJG7DJ13N",
+  "created": 1798032321000000,
+  "updated": 1798032326000000,
+  "last_progress": "Running the tests",
+  "progress_pct": 40,
+  "salience_pct": 50,
+  "worktree": "worktrees/parser-fix",
+  "branch": "eileen/parser-fix",
+  "snapshot_ref": "refs/eileen/parser-fix",
+  "cost": {
+    "duration_ms": 5000,
+    "api_ms": 4000,
+    "model_turns": 3,
+    "tokens_in": 1200,
+    "tokens_out": 300,
+    "tokens_cache_read": 900
+  },
+  "grants": [
+    {
+      "matcher": {
+        "exact_call": {
+          "tool": "Bash",
+          "input_digest": "b3:00"
+        }
+      },
+      "tier": "consequential",
+      "scope": "this_job",
+      "granted_by": "appr_01MAHH7XD0JMRNV7E9Z0C1HT0H",
+      "summary": "Push the branch"
+    },
+    {
+      "matcher": {
+        "tool_pattern": {
+          "pattern": "apps_*"
+        }
+      },
+      "tier": "reversible",
+      "scope": "always",
+      "granted_by": "appr_01MAHH7XD0JMRNV7E9Z0C1HT0H",
+      "summary": "Use the apps"
+    },
+    {
+      "matcher": {
+        "desktop_app": {
+          "process": "editor"
+        }
+      },
+      "tier": "reversible",
+      "scope": "this_job",
+      "granted_by": "appr_01MAHH7XD0JMRNV7E9Z0C1HT0H",
+      "summary": "Control the editor"
+    }
+  ],
+  "taint": {
+    "sources": [
+      "web",
+      "file"
+    ],
+    "private_read": true
+  },
+  "focus": true,
+  "override_words": "use the mid model",
+  "approval_deadline": 1798032921000000
+}
