@@ -713,7 +713,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     folder, so a second one stops with exit code 75; every file step names its file; `test`,
     `pre-push` and `ci` say when the library tests did nothing; `setup` fetches on Windows only;
     `windows-test` and `logic-macos` fetch before their tests, and no other job fetches.
-  - **Where `main` and this branch chose differently.** Kept `main`'s each time but one, to extend
+  - **Where `main` and this branch chose differently.** Kept `main`'s all six times, to extend
     his code rather than undo it. (1) An `onnx::Runtime` token that only `start(path)` made, against
     `library::open()` inside `session`: kept `main`'s, which needs no type threaded through the
     engines and cannot be asked for a second path. (2) A missing file not remembered, against
@@ -724,21 +724,33 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     against one file through standard output: kept `main`'s, so no name or link in an archive
     decides what is written; the message "the archive holds no folder" of this branch went with
     it, and "does not hold `<file>`" says the same. (5) Broad prefixes for older pins, against one
-    prefix per pin: kept `main`'s. (6) The one difference kept from this branch: the module now
-    sits in `machine::native`, `main`'s place, and `xtask::native` is gone.
+    prefix per pin: kept `main`'s. (6) This branch's `xtask::native` module, against `main`'s
+    `machine::native`: kept `main`'s place, and `xtask::native` is gone.
   - **Evidence.** `onnx::tests`, `onnx::library::tests`, `models::tests`, and in xtask
     `machine::native::tests` (Linux), `machine::native::tests_everywhere` and
     `workflows::tests::native`. Three of `onnx::tests` open the pinned library: eight threads that
     open it at once, a model it refuses, and a graph of one node, written by hand, that runs from
     its bytes and from its file. Where nobody fetched the library they pass at once and the run
-    says so; under CI's Windows and macOS jobs they fail.
+    says so; under CI's Windows and macOS jobs they fail. Two of `onnx::library::tests` make a
+    process's first load through `session` and through `open_file`, and check that it asked the
+    loader first, with the library and without; two hold source lines no test can see run: a
+    release reads no variable, and the environment is made with its reports off.
   - **Seen on the Mac, 2026-12-23.** With `ORT_DYLIB_PATH` pointed at the library taken from the
-    pinned macOS archive (its SHA256 checked), all eleven tests of `onnx::` passed, and the macOS
-    file's build text was read for the first time: `ORT Build Info: git-branch=HEAD,
-    git-commit-id=33ca962823, fp8-kv-cache=1, build type=Release`, the same as the Linux file's.
+    pinned macOS archive (its SHA256 checked), all tests of `onnx::` passed (thirteen after the
+    second check), and the macOS file's build text was read for the first time: `ORT Build Info:
+    git-branch=HEAD, git-commit-id=33ca962823, fp8-kv-cache=1, build type=Release`, the same as
+    the Linux file's.
   - **Not verified.** The Windows code was read, not compiled: the DLL through bsdtar's standard
     output, and its size, have not been seen. The Linux build text was read in #820; the Windows
     one has never been read. `cargo deny` is not on this Mac.
+  - **Until this merges, on Windows.** Every worktree of a computer shares the native folder. Once
+    this branch's `fetch-native` has unpacked the Windows archive, its folder's `lib/` holds only
+    `onnxruntime.dll`, under the `.verified` marker `main` writes too. `main` takes that marker for
+    its own whole unpack and links `ort` against `lib/`, where `onnxruntime.lib` is now missing, so
+    a worktree on `main` fails to link there. The way back until this branch merges: remove that
+    folder and run `fetch-native` from a worktree on `main`. Its whole unpack serves both, since
+    this branch accepts a folder whose `lib/` holds the DLL as it is; a computer that fetched with
+    `main` first is in that state already.
   - **Still to come.** The process opens the library once its engines are wired (`engines`), and
     exits with the error (acceptance 9). `eileen-apps` moves `ort` to the same target table with
     its first tool that uses it. The release lane copies the library beside the binaries.
@@ -751,16 +763,17 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   score exists in its C++ `Compute`, which neither the C nor the Rust interface offers. The
   listening part's two thresholds and `BargeInWindow.prob_pct` need the score, so the engine runs
   the same model file through `ort`, which `amend/silero-through-ort` writes into BUILD.md.
-- `ort` turns ONNX Runtime's Windows telemetry on by default. `onnx::start` turns it off as it makes
-  the process's one environment. One event, that a process started, comes before anything can turn
-  it off. ONNX Runtime from 1.31 on is said to report from macOS and Linux as well
+- `ort` turns ONNX Runtime's Windows telemetry on by default. `onnx::library::start` turns it off
+  as it makes the process's one environment (`onnx::library::tests` holds that line). One event,
+  that a process started, comes before anything can turn it off. ONNX Runtime from 1.31 on is said
+  to report from macOS and Linux as well
   ([headroom](https://github.com/headroomlabs-ai/headroom/blob/33b1fbfd908631b030f1267ac5aa5b04977f6bd5/crates/headroom-core/src/transforms/magika_detector.rs)),
   so whoever moves the pin past it has to look first.
 - `ort` 2.0.0-rc.13 takes a library that did not open for open: its own `OnceLock` marks a failed
   try as done, and the next call reads memory nobody wrote. Of eight threads that asked for a file
   that was no ONNX Runtime, the first got the error and seven panicked inside `ort`, until
-  `onnx::start` asked it only once. Cap met the same in `ort`'s DirectML part, where it ended the
-  process. The code was replaced after rc.13.
+  `onnx::library::start` asked it only once. Cap met the same in `ort`'s DirectML part, where it
+  ended the process. The code was replaced after rc.13.
 
 - The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes

@@ -65,28 +65,28 @@ fn say_library_tests_skipped(nextest_args: &[String], out: &mut dyn Write) -> io
     Ok(())
 }
 
-/// Whether nextest, given `args`, runs eileen-speech's tests: the whole workspace, or that package
-/// named among others.
+/// Whether nextest, given `args`, runs eileen-speech's tests: the whole workspace unless it
+/// excludes that package, or that package named among others.
 fn selects_speech(args: &[String]) -> bool {
-    let mut named = false;
+    let (mut workspace, mut named, mut speech) = (false, false, false);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if arg == "--workspace" {
-            return true;
+        workspace |= arg == "--workspace";
+        let (flag, value) = arg.split_once('=').map_or((arg.as_str(), None), |(f, v)| (f, Some(v)));
+        if !matches!(flag, "-p" | "--package" | "--exclude") {
+            continue;
         }
-        let package = if arg == "-p" || arg == "--package" {
-            args.next().map(String::as_str)
-        } else {
-            arg.strip_prefix("--package=")
-        };
-        if let Some(package) = package {
-            if package == "eileen-speech" {
-                return true;
+        let is_speech = value.or_else(|| args.next().map(String::as_str)) == Some("eileen-speech");
+        if flag == "--exclude" {
+            if is_speech {
+                return false;
             }
+        } else {
             named = true;
+            speech |= is_speech;
         }
     }
-    !named
+    speech || workspace || !named
 }
 
 /// Whether `args` ask cargo for the release profile: `--release`, `-r` or `--profile release`.
@@ -593,10 +593,17 @@ mod tests {
             &["-p", "eileen-core", "-p", "eileen-speech"],
             &["--package=eileen-speech"],
             &["-p", "eileen-core", "--workspace"],
+            &["--workspace", "--exclude", "xtask"],
         ] {
             assert!(selects_speech(&args(speech)), "{speech:?} runs eileen-speech's tests");
         }
-        for other in [&["-p", "eileen-core"][..], &["--package", "xtask"], &["--package=xtask"]] {
+        for other in [
+            &["-p", "eileen-core"][..],
+            &["--package", "xtask"],
+            &["--package=xtask"],
+            &["--workspace", "--exclude", "eileen-speech"],
+            &["--workspace", "--exclude=eileen-speech"],
+        ] {
             assert!(!selects_speech(&args(other)), "{other:?} runs none of them");
         }
         let notice = |missing| ci_steps(false, &|_| true, missing).1;

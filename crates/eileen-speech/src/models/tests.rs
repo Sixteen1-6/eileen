@@ -37,7 +37,7 @@ fn check(content: Option<&[u8]>) -> Result<PathBuf, ModelError> {
 }
 
 /// Calls `then` with [`abc`] and a models folder where its file holds `content`, if any.
-fn with_abc<T>(content: Option<&[u8]>, then: impl FnOnce(&Model, &Path) -> T) -> T {
+pub(crate) fn with_abc<T>(content: Option<&[u8]>, then: impl FnOnce(&Model, &Path) -> T) -> T {
     static READS: AtomicU32 = AtomicU32::new(0);
     let nth = READS.fetch_add(1, Ordering::Relaxed);
     let models = std::env::temp_dir().join(format!("eileen-models-{}-{nth}", std::process::id()));
