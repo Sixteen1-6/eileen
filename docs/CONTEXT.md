@@ -49,7 +49,8 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - **Any model that can drive the screen can be handed a task** (D97, 2026-12-20). OpenAI's Skydive
   is one of them; Eileen picks unless told which. "Stop" or "silence" ends the task through the
   model's own chat box or pause button, with ending its process as the fallback. A handoff never
-  blocks Eileen. While the user is away: trust, and a receipt for every run.
+  blocks Eileen. While the user is away: trust, and a receipt for every run. This covers handed-off
+  AIs only; Eileen's own Claude workers still wait for an okay on risky steps (owner, 2026-12-23).
 - **Mesh is Eileen's own Rust node and link** (D96, 2026-12-13), so Claude on one computer can
   drive coding agents on another.
 - **macOS is a v0.1 platform** (D90, 2026-12-12).
@@ -140,8 +141,7 @@ keeps its text handling and sampling up to date and adds no native library (D101
 
 ## Open questions for the owner
 
-- "Trust and receipts only" while away: for handed-off models only, as D97 applies it, or for
-  Eileen's own Claude workers too?
+None right now.
 
 ## How this page stays true
 
