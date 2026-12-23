@@ -19,7 +19,8 @@
 
 - The four answers share one bound, `HANG` (40 s), where each had its own. A console that keeps
   printing would otherwise let a missing answer wait for as long as it prints. The recording lasts
-  11 s, and the whole test 13 s on this WSL2 machine.
+  11 s, and the whole test 13 s on this WSL2 machine, 23 s in a full `cargo xtask ci` there beside
+  other builds.
 - What counts as talk is a line that starts with `heard` or `says`, as `eileen-cli`'s `run::e2e`
   has it in #900. That console's `shows`, for an answer put on the screen instead of spoken, passes
   as any other line does: the spoken answer is then missing, which fails.
