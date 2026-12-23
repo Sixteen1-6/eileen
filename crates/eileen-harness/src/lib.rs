@@ -234,7 +234,7 @@
 //! - `worker.load_failed` (warn), once for each plugin or MCP server the CLI says it left out,
 //!   and `worker.compacted` (info), each time the CLI replaces a conversation with a summary.
 //!   They keep plain identifiers and numbers, never the CLI's message
-//!   (`stream::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
+//!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
 //! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing

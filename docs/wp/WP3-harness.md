@@ -816,7 +816,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   error the last init had is not logged again, since the CLI repeats its init every turn. Neither
   gives a contract event yet. **Not recorded yet**: both shapes are the documentation's. An
   `eileen` entry the CLI skips never reaches an init, because the readiness check ends that
-  session first, so its reason is still not known. Tests: `stream::tests`,
+  session first, so its reason is still not known. Tests: `stream::notices::tests`,
   `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
   and two seeds of the `stream_json_line` corpus.
 

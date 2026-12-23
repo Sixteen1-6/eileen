@@ -99,3 +99,6 @@ fn identifier(value: Option<&Value>) -> String {
         .unwrap_or("unreadable")
         .to_owned()
 }
+
+#[cfg(test)]
+mod tests;
