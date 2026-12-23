@@ -19,8 +19,8 @@
 //!   being a script, as `.ps1` is.
 //! - Archives (`.tar.gz`, `.gem`) and disk images (`.iso`, `.img`), which open as a folder.
 //! - `appstream:`, which shows an app's page in the software centre and installs nothing by itself,
-//!   as `ms-windows-store:` does, and LibreOffice's `ms-word:` and its siblings, which are Office's
-//!   own on Windows. A setting has to approve each first.
+//!   as `ms-windows-store:` does, and `LibreOffice`'s `ms-word:` and its siblings, which are
+//!   Office's own on Windows. A setting has to approve each first.
 //! - The execute bit, which no name shows (`docs/wp/WP10-linux.md`, Findings, point 9).
 
 /// Extensions that install or run something when opened, and shell scripts.
