@@ -119,8 +119,8 @@ pub struct HostEnv {
     /// Whether the host treats variable names, and the folders in `PATH`, without regard to
     /// ASCII case. It also picks the brain's allowlist: [`BRAIN_ALLOWLIST`] when set,
     /// [`BRAIN_ALLOWLIST_UNIX`] when not; the end of `PATH` a worker's toolchain folders go to;
-    /// and only when not does the `eileen` shim get the host's `XDG_RUNTIME_DIR`. The runtime sets it to `cfg!(windows)`; it is a field so both rules,
-    /// and both lists, are tested on every OS.
+    /// and only when not does the `eileen` shim get the host's `XDG_RUNTIME_DIR`. The runtime sets
+    /// it to `cfg!(windows)`; it is a field so both rules, and both lists, are tested on every OS.
     pub names_ignore_case: bool,
 }
 
@@ -237,8 +237,9 @@ pub(super) fn grounds_env(
 
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
 /// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
-/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen doctor claude` checks
-/// the CLI and the toolchains in this same environment, so the two cannot drift apart.
+/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen
+/// doctor claude` checks the CLI and the toolchains in this same environment, so the two cannot
+/// drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
