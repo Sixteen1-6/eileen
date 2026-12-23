@@ -381,10 +381,9 @@ fn stream_reply(machine: Machine, command: u32, values: &[Value]) -> Option<Vec<
     match command {
         CREATE_RECORD_STREAM => {
             let source = match (name.as_deref(), machine.given) {
-                (_, Given::Always(source)) => Some(source),
+                (_, Given::Always(source)) | (None, Given::Saved(source)) => Some(source),
                 (Some(name), _) => Some(name),
                 (None, Given::Default) => Some(machine.source?),
-                (None, Given::Saved(source)) => Some(source),
                 (None, Given::Unnamed) => None,
             };
             // Its index and name, as a lookup by its name gives them.
