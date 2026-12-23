@@ -196,6 +196,10 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 - **A handoff never blocks Eileen.** "We want Eileen to do something after it's handed off, or manage multiple models, or whatever it is, it can. It doesn't matter that a task is in process" (decision D97).
 - **Away from the computer: trust and receipts only.** "Say we are away from the computer and we say for some stuff to happen, it should be known what happened somehow, or at least trusted." Offered a choice of limits for runs while away, the owner picked "Trust and receipts only": Eileen adds no pauses and no time limits to a handed-off model, every run leaves a receipt, and a stop works from the phone (decision D97).
 
+## 2026-12-23
+
+- **The first jobs write into `.eileen`.** Asked which folder Eileen's first jobs should write to, since slice S1's job said "in the scratch repo" while a job works in its run's own hidden folder, the owner said: "yeah in .eileen or something". So a general job, S1's among them, writes into a folder of its own inside one jobs folder, `~/.eileen/jobs` by default, which one setting changes (BUILD.md section 2.15).
+
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 
 Ideas to make Eileen genuinely easier to use and more trusted. The architect adopts for v0.1 the ones that are cheap and high value and schedules the rest; the owner can strike any of them.
