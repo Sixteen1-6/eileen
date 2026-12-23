@@ -13,8 +13,19 @@
 //! Every model call goes through the beat, and no run reaches the sink before the first call or
 //! inside one; an engine that runs its model over ids (`Ids::Kept`) makes a call for each run at
 //! least. A stop is tried as each call of the clause begins, also the one that ends a stream and
-//! the one that lets it go, and after it no run may come and the clause has to end within 0.3 s on
-//! the clock the suite is given.
+//! the one that lets it go, and after it no run may come and the clause has to end within 0.75 s
+//! on the clock the suite is given.
+//!
+//! **Held to a real voice.** Phonon runs through it in `phonon::tests::owner_pc` with its model.
+//! The suite first asked 0.3 s of a stop, a guess. Phonon cannot keep that: the call a stop finds
+//! running waits for the decode it is in, and letting the stream go joins `ptts`'s workers after
+//! the next, up to 0.50 s in all on two threads, and `ptts` has no way to break into either
+//! (decision D101 accepts that wait). What is heard stops sooner anyway, since playback pauses on
+//! barge-in whatever the voice's thread is doing; the stop only frees that thread for the next
+//! clause. So the rule, not the engine, was wrong, and it now asks for what Phonon measured with
+//! half again as headroom. The two other rules Phonon broke were its own faults and were fixed
+//! there: it gave one to three seconds of breath for punctuation alone, and sent its last piece
+//! though a stop came in the call that ended its stream.
 //!
 //! **What it cannot tell.** From the pace of speech it finds a rate that is off by half or more (two
 //! channels, 48 kHz, 12 kHz), not a near one: a 22.05 kHz model passed on as 24 kHz plays 9 % fast
@@ -45,13 +56,19 @@ const WORDS: &str = "The build is done. The tests on the main branch have all pa
 /// channels, is slower than that, and one at 12 kHz faster; one at 22.05 kHz is not.
 const PACE: std::ops::RangeInclusive<usize> = 9..=21;
 
-/// How long a clause may go on after a stop, on the clock the suite is given.
-const STOP_MAX: Duration = Duration::from_millis(300);
+/// How long a clause may go on after a stop, on the clock the suite is given. Phonon, measured on
+/// two threads, took up to 0.50 s: the call the stop finds waits for the decode it is in (about
+/// 0.23 s for 16 frames) and letting the stream go waits for one more. Half that again is the
+/// headroom. The scripted voice with no hook on its stop still fails it.
+const STOP_MAX: Duration = Duration::from_millis(750);
 
 /// A hundredth of a second at 24 kHz, the window in which a pause is looked for.
 const WINDOW: usize = 240;
 
-/// How far, in thousandths of the spoken sound, a pause may fall from where its text is.
+/// How far, in thousandths of the spoken sound, a pause may fall from where its text is. Phonon's
+/// two longest pauses fell 1 and 74 thousandths from the text's sentence ends, the late one early
+/// because the closing "All good." takes more than its share of letters; a tenth leaves a quarter
+/// over that, and two runs swapped move a pause by far more.
 const PAUSE_OFF: usize = 100;
 
 /// Whether an engine cuts its runs by [`Clause::ids_max`]. One that streams frames need not.

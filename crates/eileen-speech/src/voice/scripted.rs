@@ -19,8 +19,9 @@ pub(crate) const NAME: &str = "test_voice";
 /// The samples of one phoneme id, which is a character here: 15 a second.
 pub(crate) const PER_ID: usize = 1_600;
 
-/// What the model takes for one id, on [`Scripted::model`]: a run of 60 ids takes 0.6 s.
-const MODEL_PER_ID: Duration = Duration::from_millis(10);
+/// What the model takes for one id, on [`Scripted::model`]: a run of 60 ids takes 1.2 s, longer
+/// than a stop may wait, so a voice with no hook on the stop is seen.
+const MODEL_PER_ID: Duration = Duration::from_millis(20);
 
 /// What the voice does wrong, or what happens to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

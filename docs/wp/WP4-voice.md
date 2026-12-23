@@ -756,18 +756,31 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     pauses fall (the clause's two sentence ends, one early and one late, each within a tenth of
     the sound); that model calls go through the beat and no run reaches the sink before the first
     or inside one (and, for an engine that keeps the limit, a call for each run at least); that a
-    stop as any call of the clause begins ends it within 0.3 s with nothing after it; words that
+    stop as any call of the clause begins ends it within 0.75 s with nothing after it; words that
     make no sound; and which run is called the last. The limit of a run in ids is checked only for
     an engine that says it keeps it (`conformance::Ids::Kept`). It passes on the scripted voice and
     on a streaming one (`scripted::Streamed`, Phonon's shape: short calls, no hook, model time on
     the clock for each frame and for letting go), and names the broken promise for each of 22 ways
     to break one on the scripted voice and 2 on the streaming one: letting go that takes a second,
-    and a last piece sent though the stop landed on the call that ended the stream. Phonon's
-    `speak()` on its branch has that second fault (`None => sink(last, true)` with no stop read
-    after the call), so it has to read the stop after each call before it runs through the suite. It cannot tell a near rate (22.05 kHz passed on as
-    24 kHz) from the pace of speech, nor time a stop in the middle of a long call, so a real voice
-    calls it with its model and also asserts its model's rate and times such a stop. Phonon is not
-    on `main` yet, so no real engine has run through it.
+    and a last piece sent though the stop landed on the call that ended the stream. It cannot tell
+    a near rate (22.05 kHz passed on as 24 kHz) from the pace of speech, nor time a stop in the
+    middle of a long call, so a real voice calls it with its model and also asserts its model's
+    rate and times such a stop.
+  - **Phonon held to the suite.** `phonon::tests::owner_pc::the_real_model_keeps_every_promise_of_the_voice_suite`
+    runs it with the model when `EILEEN_PHONON_MODELS` names a models folder, and skips with a
+    note otherwise. On this Mac at two threads Phonon broke three rules at first. Two were its own
+    faults, fixed in `phonon.rs`: punctuation alone ("...", "?!", ",") came out as 1.1 to 3.4 s of
+    quiet breath, since `ptts` passes it to the model, so text with no letter or digit is now
+    silence; and the last piece went out though a stop came in the call that ended the stream. The
+    third was the rule: a stop had to end the clause within 0.3 s, a guess, and Phonon took up to
+    0.50 s (the call the stop finds waits for its decode, about 0.23 s for 16 frames, and dropping
+    the stream joins `ptts`'s workers after one more). `ptts` cannot break into either, decision
+    D101 accepts that wait, and playback pauses on barge-in whatever the voice's thread does, so
+    the stop only frees the thread for the next clause. The limit is now 0.75 s, the measured
+    worst and half again. `PAUSE_OFF` stays a tenth: Phonon's two longest pauses fell 1 and 74
+    thousandths from the sentence ends (the closing "All good." takes more than its share), the
+    same in five runs. The clause took 12 model calls for 8.0 s of sound, a pace of 17 characters
+    a second.
   - **For the parts that follow.** The run starts the voice, gives `speak`, `cancel` and `resume`
     their commands, joins `ready`, `pump` and `fit` with listening's, drops `Speaking`, and then
     waits for the threads. `Speaking::fit` is told whether a turn is open or an event waits, and
