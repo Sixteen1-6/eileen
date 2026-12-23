@@ -14,9 +14,15 @@
   - What is heard today is the tone of `--stub-speech` alone, which sounded nowhere without a sink
     before: `eileen-speech` without `--stub` is not built, so a normal run is silent and holds an
     open, silent stream from its start to its stop, muted or not (Findings for other packages).
-  - The choice, that Linux's run has its speakers ahead of `wp2/s1-live`, which is to give every
-    OS's run both devices, is WP10's, merged under the owner's word of 2026-12-20 that an amendment
-    may merge once its checks pass; not an owner decision, and open to the owner's word.
+  - The stream's thread, `eileen-playback`, runs at normal priority, so on a loaded machine the
+    sound can drop out. Nothing registers it for real time yet: that is asked of WP4 in point 22 of
+    [the record](../WP10-linux.md)'s Findings for other packages, and needs the D-Bus bridge, which
+    nothing gives the audio component.
+  - The choice, that Linux's run has its speakers ahead of `wp2/s1-live`, is WP10's, merged under
+    the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
+    decision, and open to the owner's word. BUILD.md section 6.4 has `wp2/s1-live` wire the real
+    components and run on the owner's PC with the real microphone and speakers. It does not say
+    whether that wiring covers Linux and macOS.
   - Tests: `eileen-cli::wiring::routes::tests`, two new and two changed, none of which starts the
     speakers. The two tests that start a run with no sink
     (`eileen-cli::it::process::eileen_run_stops_at_sigterm_and_writes_its_last_lines` and

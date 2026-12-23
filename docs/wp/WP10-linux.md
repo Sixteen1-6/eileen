@@ -4246,8 +4246,9 @@ paths is under #443, above, and the build guard under Still open.
     `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
     the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
-    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, so until then no thread
-    runs without its priority.
+    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
+    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, which runs
+    at normal priority until something does.
 23. **Linux's code-running files in `apps_open_path`** (WP6). `eileen-apps`' `open.rs` holds
     section 2.7's extensions and Windows' package and launcher types in `RUNS_CODE_EXTENSIONS`
     (`exe` to `appxbundle`, with `js`, `jar` and `py`), Windows' shells and script hosts in
