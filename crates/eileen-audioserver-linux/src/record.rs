@@ -16,6 +16,21 @@
 //! thread opens a stream before it plays it, so a mute in between leaves the microphone unstarted.
 //! A reply with another sample spec is refused, since the frames are read as the one asked for.
 //!
+//! # The settings a server keeps
+//!
+//! A server saves what the user sets on a stream in a mixer, its source, volume and mute, and gives
+//! it to the next stream it takes for the same one: `PulseAudio`'s `module-stream-restore` and
+//! `WirePlumber`'s `state-stream.lua` (`restore-stream.lua` before 0.5) know a stream by the first
+//! of `media.role`, `application.id`, `application.name` and `media.name` it has, its own over its
+//! client's. So two streams of one client that name neither of the first two share what is saved,
+//! and [`RecordSpec::identity`] keeps the microphone's from the loopback's.
+//!
+//! A saved source is given only to a stream that names none, and it need not be the default. The
+//! reply names the source the stream has, a sink's monitor included, and [`RecordStream::source`]
+//! gives it.
+//!
+//! # The open stream
+//!
 //! The open stream's thread reads the socket as the stream's own. A frame on its channel is read
 //! into a buffer allocated at the open, as large as the fragment the server answered (at most a
 //! second), decoded into a second one, and handed to the callback. Any other packet is read into a
@@ -44,7 +59,7 @@ use tokio::sync::mpsc;
 
 use crate::client::{self, Connection, PROTOCOL_VERSION, Worker, handshake};
 use crate::error::AudioServerError;
-use crate::info::NO_INDEX;
+use crate::info::{self, NO_INDEX};
 use crate::packet::{self, DESCRIPTOR, Frame, NO_TAG};
 use crate::tagstruct::{Proplist, Reader, SampleSpec, TagError, Value};
 
@@ -63,8 +78,6 @@ const START: &str = "the audio server's CORK_RECORD_STREAM";
 pub(crate) const STARTS: usize = 4;
 /// Why a start that the thread cannot take now is refused.
 pub(crate) const BUSY: &str = "busy";
-/// The stream's `media.name`, as a mixer lists it under the client's name. No `media.role`.
-const MEDIA_NAME: &str = "Recording";
 /// `PA_SAMPLE_FLOAT32LE`.
 const FLOAT32LE: u8 = 5;
 /// The fragment: 10 ms, a hundredth of a second.
@@ -98,12 +111,42 @@ pub enum Channels {
     Stereo,
 }
 
+/// Which of Eileen's record streams a stream is, to the server that saves what the user sets on it
+/// (the module's doc) and to the user who reads its name in a mixer. Neither has a `media.role`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordIdentity {
+    /// The microphone, "Recording": the server knows it by the client's
+    /// [`APPLICATION_NAME`](crate::APPLICATION_NAME) alone.
+    Microphone,
+    /// What the speakers play, "Echo cancellation", whose reference it is: the server knows it by
+    /// an `application.id` no other stream has.
+    Loopback,
+}
+
+impl RecordIdentity {
+    /// The stream's own properties.
+    fn properties(self) -> Proplist {
+        let mut properties = Proplist::new();
+        match self {
+            Self::Microphone => properties.set_text("media.name", "Recording"),
+            Self::Loopback => {
+                properties.set_text("application.id", "eileen.loopback");
+                properties.set_text("media.name", "Echo cancellation");
+            }
+        }
+        properties
+    }
+}
+
 /// What a record stream records, as float32le samples.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordSpec {
     /// The source's name, such as a sink's monitor ([`SinkInfo`](crate::SinkInfo)'s
-    /// `monitor_source_name`), or `None` for the server's default source.
+    /// `monitor_source_name`), or `None` for the one the server has saved for the stream, else its
+    /// default source.
     pub source: Option<String>,
+    /// Which stream it is, to the server and in a mixer.
+    pub identity: RecordIdentity,
     /// The rate the server converts to.
     pub rate: Rate,
     /// The channels the server mixes to.
@@ -159,8 +202,12 @@ pub struct RecordStream {
     starts: Option<mpsc::Sender<Start>>,
     deleted: Receiver<()>,
     thread_id: u64,
+    source: Option<String>,
     _thread: Worker,
 }
+
+/// What the thread tells the caller of an open stream: its kernel id, and the source's name.
+type Opened = (u64, Option<String>);
 
 /// Where a start's reply goes, or a play's.
 pub(crate) type Start = SyncSender<Result<(), AudioServerError>>;
@@ -200,8 +247,8 @@ impl RecordStream {
         let work = move |ready| async move {
             record(&socket, &spec, ready, orders, done, callbacks).await;
         };
-        let (thread, thread_id) = Worker::start(THREAD, OPEN, deadline, work)?;
-        Ok(Self { starts: Some(starts), deleted, thread_id, _thread: thread })
+        let (thread, (thread_id, source)) = Worker::start(THREAD, OPEN, deadline, work)?;
+        Ok(Self { starts: Some(starts), deleted, thread_id, source, _thread: thread })
     }
 
     /// Uncorks the stream, within `deadline`: the source starts for it, and its audio comes.
@@ -218,6 +265,15 @@ impl RecordStream {
     #[must_use]
     pub const fn thread_id(&self) -> u64 {
         self.thread_id
+    }
+
+    /// The name of the source the server gave the stream when it was created, or `None` where its
+    /// reply names none: `PulseAudio`'s always does, and `pipewire-pulse`'s (1.0.5 to 1.6.2) but for
+    /// a stream linked to another app's stream that plays on no sink (`reply_create_record_stream`).
+    /// A later move is [`Trouble::Moved`], which does not change it.
+    #[must_use]
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 }
 
@@ -243,12 +299,12 @@ pub(crate) enum End {
     Trouble(Trouble),
 }
 
-/// The thread's work: opens the stream and tells the caller how it went, with the thread's id,
-/// then runs it, and reports how it ended.
+/// The thread's work: opens the stream and tells the caller how it went, with what [`Opened`]
+/// holds, then runs it, and reports how it ended.
 async fn record<A: FnMut(&[f32]), T: FnMut(Trouble)>(
     socket: &Path,
     spec: &RecordSpec,
-    ready: SyncSender<Result<u64, AudioServerError>>,
+    ready: SyncSender<Result<Opened, AudioServerError>>,
     starts: mpsc::Receiver<Start>,
     deleted: SyncSender<()>,
     mut callbacks: Callbacks<A, T>,
@@ -262,7 +318,7 @@ async fn record<A: FnMut(&[f32]), T: FnMut(Trouble)>(
         }
     };
     // A caller that has stopped waiting gets nothing, and the connection's end ends the stream.
-    if ready.try_send(Ok(thread_id)).is_err() {
+    if ready.try_send(Ok((thread_id, created.source))).is_err() {
         return;
     }
     let buffers = Buffers::new(created.sample_spec, created.fragsize);
@@ -296,8 +352,6 @@ fn request(spec: &RecordSpec, version: u32) -> Vec<Value> {
     let channels = sample_spec.channels;
     let map = if channels == 1 { MONO.to_vec() } else { STEREO.to_vec() };
     let fragment = sample_spec.rate / FRAGMENTS_PER_SECOND * 4 * u32::from(channels);
-    let mut properties = Proplist::new();
-    properties.set_text("media.name", MEDIA_NAME);
     let mut values = vec![
         Value::SampleSpec(sample_spec),
         Value::ChannelMap(map),
@@ -312,7 +366,8 @@ fn request(spec: &RecordSpec, version: u32) -> Vec<Value> {
     values.extend([NO; 7]);
     // Version 13's: no peaks, no latency set from the source's (a move would change the
     // fragment), the properties, and no sink input to follow.
-    values.extend([NO, NO, Value::Proplist(properties), Value::U32(NO_INDEX)]);
+    let properties = Value::Proplist(spec.identity.properties());
+    values.extend([NO, NO, properties, Value::U32(NO_INDEX)]);
     if version >= 14 {
         // Early requests: the source's latency is the fragment (the module's doc).
         values.push(Value::Bool(true));
@@ -328,8 +383,8 @@ fn request(spec: &RecordSpec, version: u32) -> Vec<Value> {
     values
 }
 
-/// What `CREATE_RECORD_STREAM`'s reply gives, as far as its sample spec.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What `CREATE_RECORD_STREAM`'s reply gives, as far as its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Created {
     /// The stream's channel: its index on this connection, which its frames and events carry.
     pub(crate) channel: u32,
@@ -337,11 +392,12 @@ pub(crate) struct Created {
     pub(crate) fragsize: u32,
     /// The stream's sample spec.
     pub(crate) sample_spec: SampleSpec,
+    /// The source's name, where the server gives one ([`RecordStream::source`]).
+    pub(crate) source: Option<String>,
 }
 
-/// Reads `CREATE_RECORD_STREAM`'s reply as far as the sample spec, which every version from 13
-/// has at the same place; the channel map, the source, its state, the latency and the format
-/// after it are left unread.
+/// Reads `CREATE_RECORD_STREAM`'s reply as far as the source's name, which every version from 13
+/// has at the same place; the source's state, the latency and the format after it are left unread.
 pub(crate) fn created(reply: &mut Reader<'_>) -> Result<Created, TagError> {
     let channel = reply.u32()?;
     // The source output's index, and the buffer's maximum.
@@ -349,7 +405,11 @@ pub(crate) fn created(reply: &mut Reader<'_>) -> Result<Created, TagError> {
     reply.u32()?;
     let fragsize = reply.u32()?;
     let sample_spec = reply.sample_spec()?;
-    Ok(Created { channel, fragsize, sample_spec })
+    reply.channel_map()?;
+    // The source's index, which says no more than its name.
+    reply.u32()?;
+    let source = info::named(reply.string()?);
+    Ok(Created { channel, fragsize, sample_spec, source })
 }
 
 /// A direction's three stream events: killed, moved and suspended.

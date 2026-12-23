@@ -95,4 +95,4 @@ pub use defaults::{Defaults, DefaultsWatch};
 pub use error::AudioServerError;
 pub use info::{ServerInfo, SinkInfo, SourceInfo};
 pub use playback::{PlaybackSpec, PlaybackStream};
-pub use record::{Channels, Rate, RecordSpec, RecordStream, STOP_WITHIN, Trouble};
+pub use record::{Channels, Rate, RecordIdentity, RecordSpec, RecordStream, STOP_WITHIN, Trouble};

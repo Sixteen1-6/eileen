@@ -16,18 +16,24 @@
 //!
 //! # The microphone and the loopback
 //!
-//! The microphone is the default source, and the loopback the default sink's monitor, by the name
-//! the sink gives it ([`default_monitor`]). Neither may pass for the other, and a server moves one
-//! onto the other. With no microphone left, the default source is a sink's monitor: `PulseAudio`
+//! The microphone is the default source, unless the user gave its stream another in a mixer, and
+//! the loopback the default sink's monitor, by the name the sink gives it ([`default_monitor`]).
+//! Neither may pass for the other, and a server moves one onto the other. With no microphone left, the default source is a sink's monitor: `PulseAudio`
 //! 17.0 only ranks one below other sources (`compare_sources`), and `WirePlumber` 0.4.17 and 0.5.8
 //! count sinks among the candidates. A loopback whose sink goes moves to the default source, the
 //! microphone where there is one. So:
 //!
 //! - the microphone's open looks the default source up first, and a monitor is `NotFound`
 //!   ([`default_microphone`]);
+//! - it looks up the source its stream was given too, where the server's reply names another
+//!   ([`microphone_named`]): the one the user chose for the microphone in a mixer, which the server
+//!   saves for its next stream, or a default that changed since the lookup. A monitor is `NotFound`
+//!   again, and the stream is deleted without having started. A stream whose source the reply does
+//!   not name ([`RecordStream::source`]) passes on the first check alone;
+//! - each has an identity of its own ([`RecordIdentity`]), so a server that saves a source, volume
+//!   or mute for one does not give it to the other;
 //! - a capture stream that has moved hands on no more audio, and reports [`Lost::Changed`]: the
-//!   host's next open looks the device up again. A default that turns into a monitor between the
-//!   lookup and the stream's creation, one after the other, is not seen.
+//!   host's next open looks the device up again.
 //!
 //! The speakers and the microphone name no device, and move to a new default. The loopback names
 //! its monitor, and `PulseAudio` moves only the old default's streams to a new one: the sink's
@@ -55,11 +61,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eileen_audioserver_linux::{
-    AudioServer, Channels, PlaybackSpec, PlaybackStream, Rate, RecordSpec, RecordStream, Trouble,
-    socket_path,
+    AudioServer, Channels, PlaybackSpec, PlaybackStream, Rate, RecordIdentity, RecordSpec,
+    RecordStream, Trouble, socket_path,
 };
 use eileen_platform::{Deadline, PlatformError};
 
+use crate::endpoints::microphone_named;
 use crate::endpoints::{Budget, default_microphone, default_monitor, default_speakers};
 
 /// Why a host is to open its stream again: `eileen-audio`'s reasons, but for the quiet device,
@@ -100,10 +107,11 @@ impl CaptureStream {
     /// Their channels.
     pub const CHANNELS: u16 = 1;
 
-    /// Opens the default microphone, corked, on this session's audio server, within `deadline` for
-    /// its lookup and its open together. A server with none answers [`PlatformError::NotFound`],
-    /// one whose default source is a sink's monitor included, and no server
-    /// [`PlatformError::Unavailable`], as for each open here.
+    /// Opens the default microphone, or the one the user chose for Eileen in a mixer, corked, on this
+    /// session's audio server, within `deadline` for its lookups and its open together. A server
+    /// with none answers [`PlatformError::NotFound`], one whose default source is a sink's monitor,
+    /// or which puts the stream on one, included, and no server [`PlatformError::Unavailable`], as
+    /// for each open here.
     pub fn microphone(
         deadline: Deadline,
         on_audio: impl FnMut(&[f32]) + Send + 'static,
@@ -123,10 +131,17 @@ impl CaptureStream {
         let budget = Budget::start(deadline);
         let server = AudioServer::connect_to(socket, budget.left())?;
         // Looked up for the check alone: a stream that names no source follows the default.
-        let _microphone = default_microphone(&server, &budget)?;
+        let default = default_microphone(&server, &budget)?.name;
         // Its one use: the stream has a connection of its own.
         drop(server);
-        Self::record(socket, None, budget.left(), on_audio, on_lost)
+        let identity = RecordIdentity::Microphone;
+        let stream = Self::record(socket, None, identity, budget.left(), on_audio, on_lost)?;
+        // The server may have put it on another source, a monitor included (the module's doc).
+        if let Some(given) = stream.0.source().filter(|given| *given != default) {
+            let server = AudioServer::connect_to(socket, budget.left())?;
+            let _microphone = microphone_named(&server, &budget, given)?;
+        }
+        Ok(stream)
     }
 
     /// Opens what the default speakers play, corked, on this session's audio server, within
@@ -153,14 +168,16 @@ impl CaptureStream {
         let monitor = default_monitor(&server, &budget)?;
         // Its one use: the stream has a connection of its own.
         drop(server);
-        Self::record(socket, Some(monitor), budget.left(), on_audio, on_lost)
+        let identity = RecordIdentity::Loopback;
+        Self::record(socket, Some(monitor), identity, budget.left(), on_audio, on_lost)
     }
 
-    /// Opens a stream on `source`, or on the default source, that hands on no audio once it has
-    /// been lost (the module's doc).
+    /// Opens the stream `identity` on `source`, or on the one the server gives it, that hands on no
+    /// audio once it has been lost (the module's doc).
     fn record(
         socket: &Path,
         source: Option<String>,
+        identity: RecordIdentity,
         deadline: Deadline,
         mut on_audio: impl FnMut(&[f32]) + Send + 'static,
         mut on_lost: impl FnMut(Lost) + Send + 'static,
@@ -177,7 +194,8 @@ impl CaptureStream {
             moving.store(true, Ordering::Relaxed);
             on_lost(lost);
         };
-        let spec = RecordSpec { source, rate: Rate::Hz48000, channels: Channels::Mono };
+        let (rate, channels) = (Rate::Hz48000, Channels::Mono);
+        let spec = RecordSpec { source, identity, rate, channels };
         Ok(Self(RecordStream::open_at(socket, spec, deadline, on_audio, telling(on_lost))?))
     }
 

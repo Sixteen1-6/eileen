@@ -300,8 +300,17 @@ pub(crate) fn default_microphone(
     budget: &Budget,
 ) -> Result<SourceInfo, AudioServerError> {
     let source = server.server_info(budget.left())?.default_source;
-    let source = source.ok_or(AudioServerError::NotFound { what: CAPTURE })?;
-    let source = server.source_by_name(&source, budget.left())?;
+    microphone_named(server, budget, &source.ok_or(AudioServerError::NotFound { what: CAPTURE })?)
+}
+
+/// `server`'s source `name`, within `budget`: `NotFound` when it is a sink's monitor, or gone. The
+/// microphone's stream asks it for a source the server gave it that is not the default.
+pub(crate) fn microphone_named(
+    server: &AudioServer,
+    budget: &Budget,
+    name: &str,
+) -> Result<SourceInfo, AudioServerError> {
+    let source = server.source_by_name(name, budget.left())?;
     if source.monitor_of_sink.is_some() {
         return Err(AudioServerError::NotFound { what: CAPTURE });
     }
