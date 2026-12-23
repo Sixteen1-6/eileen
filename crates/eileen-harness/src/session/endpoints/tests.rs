@@ -120,7 +120,7 @@ impl Drop for Worker<'_> {
 
 impl WorkerDriver for Worker<'_> {
     fn route(&self) -> Route {
-        Route::Claude
+        Route::CLAUDE
     }
 
     fn languages(&self) -> LanguageSupport {

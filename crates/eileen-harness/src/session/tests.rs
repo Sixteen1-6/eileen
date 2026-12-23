@@ -59,7 +59,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         session,
         pool: None,
         kind,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-sonnet-5-5".to_owned(),
         effort: None,
         cwd: format!("run/{session}/cwd"),
