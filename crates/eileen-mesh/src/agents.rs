@@ -75,7 +75,7 @@ pub const NO_AGENT: &str = "no_agent";
 pub const ENDED: &str = "ended";
 /// Refused: this node cannot start that route.
 pub const NO_ROUTE: &str = "no_route";
-/// Refused: the question is not open, or has another number of parts.
+/// Refused: the question is not open.
 pub const NOT_OPEN: &str = "not_open";
 /// Refused: the agent waits for an answer, which other words are not.
 pub const WAITING: &str = "waiting";
@@ -175,11 +175,13 @@ impl Agents {
             name::INTERRUPT => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
-                let works = matches!(record.state, AgentState::Working | AgentState::Waiting)
-                    && !record.ending;
+                let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
+                if idle || record.ending {
+                    return record.settle(None, Vec::new());
+                }
                 // Nobody waits for an answer in a turn that is to end.
                 let news = record.withdraw(now);
-                record.settle(works.then_some(Order::Interrupt(agent)), news)
+                record.settle(Some(Order::Interrupt(agent)), news)
             }
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
@@ -376,7 +378,7 @@ impl Record {
 
     fn agent(&self) -> Agent {
         let route: Route = self.start.route;
-        Agent {
+        let mut agent = Agent {
             id: self.start.agent,
             route,
             label: Untrusted::new(self.start.label.clone()),
@@ -385,7 +387,13 @@ impl Record {
             since: Some(self.since),
             question: self.open.keys().next().copied(),
             last: self.journal.last(),
+        };
+        if self.ending && self.state != AgentState::Ended {
+            // It takes no words and no answer any more, whatever it did last, so nobody is to take
+            // it for one that waits for them.
+            agent = Agent { state: AgentState::Working, since: None, question: None, ..agent };
         }
+        agent
     }
 
     fn settle(&self, order: Option<Order>, news: Vec<AgentEntry>) -> Result<Settled, Refusal> {

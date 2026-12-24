@@ -245,7 +245,9 @@ fn an_agent_that_is_being_ended_takes_no_more_words() {
         let answer = AnswerAgent { agent: id(1), question, answers: vec!["blue".to_owned()] };
         assert_eq!(refused(&mut agents, name::ANSWER, &answer), ENDED);
         for again in [name::STOP, name::INTERRUPT] {
-            assert_eq!(ask(&mut agents, again, &one).unwrap().order, None, "{again}");
+            let again = ask(&mut agents, again, &one).unwrap();
+            // What it would record nobody would be told, since there is nothing to do.
+            assert_eq!((again.order, again.news), (None, Vec::new()));
         }
         let settles = AgentEvent::Settled { question, answered: false };
         agents.record(id(1), settles, NOW);
@@ -253,6 +255,38 @@ fn an_agent_that_is_being_ended_takes_no_more_words() {
         assert_ne!(state(&mut agents, 1), AgentState::Ended, "it is not gone yet");
         assert_eq!(numbers(&agents.record(id(1), GONE, NOW)), [question + 2], "nor told that");
     }
+}
+
+#[test]
+fn an_agent_that_is_being_ended_counts_as_working_until_it_is_gone() {
+    let shows = |agent: &Agent| (agent.state, agent.since, agent.question);
+    let ending = (AgentState::Working, None, None);
+    for does in [turn_ended(), asked(1)] {
+        let mut agents = started();
+        agents.record(id(1), does.clone(), NOW);
+        let before = shows(&page(&mut agents, 1, 0, 1).agent);
+        assert_ne!(before.0, AgentState::Working);
+        let stop = ask(&mut agents, name::STOP, &OneAgent { agent: id(1) }).unwrap();
+        let answer: Agent = serde_json::from_value(Value::Object(stop.answer)).unwrap();
+        assert_eq!(shows(&answer), ending, "{does:?}");
+        // Whatever it still does, it takes neither words nor an answer.
+        for still in [turn_ended(), asked(1)] {
+            agents.record(id(1), still, NOW);
+            assert_eq!(shows(&page(&mut agents, 1, 0, 1).agent), ending);
+        }
+        agents.record(id(1), GONE, WallTime(60));
+        let gone = shows(&page(&mut agents, 1, 0, 1).agent);
+        assert_eq!(gone, (AgentState::Ended, Some(WallTime(60)), None));
+    }
+}
+
+#[test]
+fn an_interrupt_reaches_an_agent_that_is_yet_to_begin() {
+    let mut agents = Agents::default();
+    ask(&mut agents, name::START, &start(1)).unwrap();
+    let interrupt = ask(&mut agents, name::INTERRUPT, &OneAgent { agent: id(1) }).unwrap();
+    assert_eq!(interrupt.order, Some(Order::Interrupt(id(1))));
+    assert_eq!(state(&mut agents, 1), AgentState::Starting, "until its first turn ends");
 }
 
 #[test]
