@@ -72,6 +72,7 @@ use std::env;
 use std::io::{self, Read, Write};
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_mcp::bridge::{self, Bridge};
@@ -83,18 +84,18 @@ use tokio::runtime::Handle;
 use tokio::time::timeout;
 
 use crate::options::Options;
-use crate::pipe::{Ends, Limits, OsPipe, Pipe};
+use crate::pipe::{Ends, Known, Limits, OsPipes, Pipe};
 
 mod options;
 mod pipe;
 mod session;
+mod session_file;
 
 /// The `eileen-shim` process: reads its arguments, then serves the CLI on stdin and stdout
 /// until it closes them.
 #[must_use]
 pub fn main() -> ExitCode {
-    let args = env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned());
-    let started = Options::read(args, |name| env::var(name).ok())
+    let started = Options::read(env::args_os().skip(1), |name| env::var(name).ok())
         .map_err(|error| error.to_string())
         .and_then(|options| serve(options).map_err(|error| error.to_string()));
     match started {
@@ -115,8 +116,16 @@ fn serve(options: Options) -> io::Result<()> {
         ..TraceConfig::new(None)
     };
     let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
-    let secret = trace.redactor().add_literal(options.hello.token.expose());
-    // One thread each for stdin, stdout and the look at the pipe's server, and one to spare.
+    let redactor = trace.redactor();
+    let (core, secret) = match options {
+        Options::Given(core) => {
+            let secret = redactor.add_literal(core.hello.token.expose());
+            (Known::Given(core), Some(secret))
+        }
+        Options::SessionFile(path) => (Known::File { path, redactor: Arc::clone(redactor) }, None),
+    };
+    // One thread each for stdin, stdout and the one look at the OS at a time (the session file,
+    // the pipe's server), and one to spare.
     let runtime = eileen_rt::runtime::build("eileen-shim", Some(1), 4)?;
     runtime.block_on(async {
         let (lines, taken) = bounded("shim.lines", QUEUED);
@@ -124,9 +133,7 @@ fn serve(options: Options) -> io::Result<()> {
         let _reading = spawn_blocking("shim.stdin", move || read_lines(io::stdin().lock(), &lines));
         let writing =
             spawn_blocking("shim.stdout", move || write_lines(given, &mut io::stdout().lock()));
-        let Options { pipe, hello, core } = options;
-        let connect = Box::new(OsPipe(pipe));
-        let pipe = Pipe::new(Ends { hello, core, connect, limits: Limits::default() });
+        let pipe = Pipe::new(Ends { core, connect: Box::new(OsPipes), limits: Limits::default() });
         session::run(Bridge::new(bridge::Limits::default()), pipe, taken, replies).await;
         // Every reply is out before the process ends, unless the client does not read them.
         if timeout(LAST_REPLIES_WITHIN, writing).await.is_err() {
