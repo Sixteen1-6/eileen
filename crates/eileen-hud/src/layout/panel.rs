@@ -14,14 +14,13 @@ mod text;
 
 use std::fmt;
 
-use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{HudInput, HudJob, HudPanel};
 use eileen_contracts::record::BlobRef;
 
 use super::strip::{CONTROL, CONTROL_WIDTH, button};
 use super::{
     Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, lines_for, lines_needed, offset,
-    right, signed, span, text,
+    right, shown, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
@@ -390,13 +389,6 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             }
         }
     }
-}
-
-/// Untrusted text as a panel shows it: through the contracts' `sanitize`, so control,
-/// bidirectional and invisible formatting characters cannot change what the user reads, at most
-/// `max` characters, and a line break inside it shown as a space so one block stays one row.
-fn shown(content: &str, max: usize) -> String {
-    sanitize(content, max).into_inner().replace('\n', " ")
 }
 
 /// The colour of a tone in the current theme.
