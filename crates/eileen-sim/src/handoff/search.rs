@@ -44,6 +44,10 @@ const STEPS: [Step; 17] = [
 /// in a row, 2 s, 3 s and 30 s, and a few looks fit in it.
 const MOST_MS: u64 = 40_000;
 
+/// How much time a round at the end of a seeded run passes, ms. No whole number of these is as long
+/// as looks have to agree, so the last look of a run comes later than it has to.
+const ROUND_MS: u64 = 240;
+
 /// What a search covered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explored {
@@ -160,7 +164,7 @@ impl Search {
                 break MOST_MS;
             }
             path.push((key, passed));
-            match bench.round(&mut taken) {
+            match bench.round(STEP_MS, &mut taken) {
                 Ok(ms) => passed += ms,
                 Err(broken) => return Err((taken, broken)),
             }
@@ -204,10 +208,26 @@ impl Bench {
         self.sites.iter().all(|site| site.watch.over() || site.driver.at_work())
     }
 
+    /// Every driver finishes and every look is right, so every handoff has to end. The steps go to
+    /// `taken`.
+    pub(super) fn wind_down(&mut self, taken: &mut Vec<Step>) -> Result<(), Violation> {
+        let mut passed = 0;
+        while !self.over() {
+            if passed > MOST_MS {
+                return Err(HandoffWatch::stuck(MOST_MS));
+            }
+            for at in 0..self.sites.len() {
+                self.take_first(&[Step::On(at, Event::Finishes)], taken)?;
+            }
+            passed += self.round(ROUND_MS, taken)?;
+        }
+        Ok(())
+    }
+
     /// One round in which nobody does anything new: the task arrives or is lost, a look at each
-    /// driver says what is true, deadlines are met and time passes, up to [`STEP_MS`]. Returns
-    /// how much, ms. The steps go to `taken`.
-    fn round(&mut self, taken: &mut Vec<Step>) -> Result<u64, Violation> {
+    /// driver says what is true, deadlines are met and time passes, `most` ms or less. Returns how
+    /// much, ms. The steps go to `taken`.
+    fn round(&mut self, most: u64, taken: &mut Vec<Step>) -> Result<u64, Violation> {
         for at in 0..self.sites.len() {
             let on = |event| Step::On(at, event);
             let looked_at =
@@ -225,7 +245,7 @@ impl Bench {
         while self.allows(Step::Tick) {
             self.take_first(&[Step::Tick], taken)?;
         }
-        let ms = self.patience().min(STEP_MS);
+        let ms = self.patience().min(most);
         self.take_first(&[Step::Pass(ms)], taken)?;
         Ok(ms)
     }
