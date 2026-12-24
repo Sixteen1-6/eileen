@@ -12,8 +12,8 @@
 //! - An order means "accepted", not "done": what comes of it arrives as entries. A session that
 //!   fails to start is recorded as [`AgentEvent::Ended`].
 //!
-//! Every peer that is paired may ask all of this. The caller stops a phone, which starts
-//! nothing (section 6.13, stage S5), before it gets here.
+//! Whoever gets here may ask all of this: [`crate::host::Host`] lets only this computer's home
+//! through.
 //!
 //! # Prior art
 //!
@@ -26,6 +26,7 @@ mod tests;
 
 use std::collections::{BTreeMap, VecDeque};
 
+use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
@@ -53,7 +54,7 @@ pub const KEPT_ENTRIES: usize = 4096;
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The longest task, message or answer, in bytes.
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
-/// The longest label, folder or model name, in bytes.
+/// The longest label, folder or model name, in bytes. None holds a control character.
 pub const MAX_LABEL_BYTES: usize = 1024;
 /// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
 /// are remembered.
@@ -120,10 +121,10 @@ struct Record {
     journal: Journal,
     /// The open questions, by entry number, with how many parts each has.
     open: BTreeMap<u64, usize>,
-    /// The latest answer given, for one that comes again.
-    answered: Option<AnswerAgent>,
+    /// The question answered last and its answers, for one that comes again.
+    answered: Option<(u64, Hash)>,
     /// The latest messages given.
-    told: VecDeque<TellAgent>,
+    told: VecDeque<(AgentInputId, Hash)>,
     /// How many messages, its first task among them, still wait for their turn to end.
     owed: usize,
 }
@@ -196,6 +197,10 @@ impl Agents {
         }
         for text in [&start.label, &start.folder, start.model.as_ref().unwrap_or(&start.label)] {
             fits(text, MAX_LABEL_BYTES)?;
+            // With one, a list of agents might not fit in a message, and a terminal might obey it.
+            if text.contains(char::is_control) {
+                return Err(Refusal::new(BAD_REQUEST, "a name holds a control character"));
+            }
         }
         fits(&start.task, MAX_WORDS_BYTES)?;
         if !offers.iter().any(|offer| offer.route == start.route) {
@@ -215,8 +220,9 @@ impl Agents {
 
     fn tell(&mut self, tell: TellAgent, now: WallTime) -> Result<Settled, Refusal> {
         let record = self.record_of(tell.agent)?;
-        if let Some(before) = record.told.iter().find(|before| before.input == tell.input) {
-            if *before != tell {
+        let words = blake3::hash(tell.text.as_bytes());
+        if let Some((_, before)) = record.told.iter().find(|(input, _)| *input == tell.input) {
+            if *before != words {
                 return Err(Refusal::new(CONFLICT, "another message had this id"));
             }
             return record.settle(None, Vec::new());
@@ -230,7 +236,7 @@ impl Agents {
             AgentState::Starting | AgentState::Working | AgentState::Idle | AgentState::Other => {}
         }
         let input: AgentInputId = tell.input;
-        remember(&mut record.told, tell.clone());
+        remember(&mut record.told, (input, words));
         let text = Untrusted::new(tell.text.clone());
         let news = record.add(AgentEvent::Told { input: Some(input), text }, now);
         record.settle(Some(Order::Tell(tell)), news)
@@ -238,7 +244,13 @@ impl Agents {
 
     fn answer(&mut self, answer: AnswerAgent, now: WallTime) -> Result<Settled, Refusal> {
         let record = self.record_of(answer.agent)?;
-        if record.answered.as_ref() == Some(&answer) {
+        let mut words = Hasher::new();
+        for text in &answer.answers {
+            // Each on its own, so that no two lists of answers read as one text.
+            words.update(blake3::hash(text.as_bytes()).as_bytes());
+        }
+        let given = Some((answer.question, words.finalize()));
+        if record.answered == given {
             return record.settle(None, Vec::new());
         }
         if record.open.get(&answer.question) != Some(&answer.answers.len()) {
@@ -247,7 +259,7 @@ impl Agents {
         for text in &answer.answers {
             fits(text, MAX_WORDS_BYTES)?;
         }
-        record.answered = Some(answer.clone());
+        record.answered = given;
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
@@ -270,10 +282,17 @@ impl Agents {
         if record.state == AgentState::Ended { Vec::new() } else { record.add(event, now) }
     }
 
-    /// The agents that have not ended.
+    /// How many agents have not ended.
     #[must_use]
     pub fn running(&self) -> usize {
-        self.records.values().filter(|record| record.state != AgentState::Ended).count()
+        self.unended().len()
+    }
+
+    /// The agents that have not ended.
+    #[must_use]
+    pub fn unended(&self) -> Vec<AgentId> {
+        let runs = |(_, record): &(_, &Record)| record.state != AgentState::Ended;
+        self.records.iter().filter(runs).map(|(id, _)| *id).collect()
     }
 
     fn record_of(&mut self, agent: AgentId) -> Result<&mut Record, Refusal> {
