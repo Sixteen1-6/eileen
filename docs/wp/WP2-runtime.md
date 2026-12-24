@@ -1377,7 +1377,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **The brain.** A question for the brain gets one line when it is not ready: still starting at
     the run's start, or starting again after the core said it stopped (`BrainStopped`, since
     `wp3/brain-exit-reasons`; before, the one error whose fix is `eileen doctor claude`), until
-    `BrainReady`.
+    `BrainReady`. The second promises the answer or why there is none, since a start that fails
+    again ends the question with the reason.
   - **Not her name, or not for her.** Greyed words of a turn the bus had routed (an unsure turn
     sent to the brain) are told as words she took as not meant for her, not as words without her
     name. Words the HUD cut are counted as `N+`.

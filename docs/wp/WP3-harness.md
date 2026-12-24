@@ -831,11 +831,14 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `AnyBrain::stop` marks the exit as ordered before the kill, and the component's stop flag
     carries a reason, so a process stopped for a full queue does not pass for one the core stopped.
     A turn's `result` that reports a sign-in failure ends the brain, with an init before it or
-    none, since the CLI can stay up after one.
+    none, since the CLI can stay up after one. It says so in a message first, so before a turn's
+    init a message of words alone is passed over; anything that acts or answers still ends the
+    process.
   - **Put right on the way.** A start that failed before its process existed (no CLI, a refused
     spec) left no line in the log, for a worker either; now each one is logged once. And a turn
-    still queued when its process ended got an error `TurnDone` just before the `Exited`, so a
-    question asked while the brain could not start was closed before the reason came.
+    still queued when its process ended, or sent to one already ending, got an error `TurnDone`
+    just before the `Exited`, so a question asked while the brain could not start was closed before
+    the reason came. A write that failed was logged twice.
   - **Read**, on 2026-12-24. For the causes: Zed's `LoadError`, with the title and the button it
     gives each (`zed-industries/zed` at 51241d45, `crates/acp_thread/src/acp_thread.rs` and
     `crates/agent_ui/src/conversation_view.rs`), Vibe Kanban's `ExecutorError`
@@ -844,35 +847,42 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`), systemd's `ServiceResult`
     (`systemd/systemd` at e909a001, `src/core/service.h`) and the Claude Agent SDK's errors
     (`anthropics/claude-agent-sdk-python` at 6194733e, `src/claude_agent_sdk/_errors.py`). For a
-    voice assistant on the same CLI: JARVIS (`ethanplusai/jarvis` at 16e37bd8, `brain.py`,
-    `server.py` and `preflight.py`). For what a signed-out CLI writes: claude-code-chat
-    (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and openbot's test
-    (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`), both the shape that
-    lesson 2 of `docs/research/2026-10-subscription-harnesses.md` records.
+    voice assistant on the same CLI: the one that `ethanplusai` publishes on GitHub (commit
+    16e37bd8: `brain.py`, `server.py` and `preflight.py`). For what a signed-out CLI writes:
+    claude-code-chat (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and
+    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`), both
+    the shape that lesson 2 of `docs/research/2026-10-subscription-harnesses.md` records.
   - **Taken.** One closed list of causes beside the exit code, an ordered stop kept apart from the
     failures (systemd), and its own words and way out for each cause (Zed).
-  - **Better than.** JARVIS names an expired sign-in only, says of anything else that its language
-    systems are down and to check the server's log, and gives up after the first of those or after
-    three restarts in five minutes, until it is started again. Eileen names each cause and keeps
-    trying with a backoff, so a new sign-in needs no restart of hers. Zed waits for a click on
-    Retry, while someone who asked aloud may be at no screen.
+  - **Better than.** That voice assistant names an expired sign-in only, says of anything else that
+    its language systems are down and to check the server's log, and gives up after the first of
+    those or after three restarts in five minutes, until it is started again. Eileen names each
+    cause and keeps trying with a backoff, so a new sign-in needs no restart of hers. Zed waits for
+    a click on Retry, while someone who asked aloud may be at no screen.
   - **`eileen doctor claude`**, the fix of nearly every reason, reads `claude auth status` by its
-    exit code, which JARVIS saw pass for a sign-in that had expired. So its "yes" now says that,
-    and what to run when Eileen says that nobody is signed in. JARVIS reads the expiry in the
-    stored credential instead, which Eileen never opens.
+    exit code, which that assistant saw pass for a sign-in that had expired. So its "yes" now says
+    that, and what to run when Eileen says that nobody is signed in. The assistant reads the expiry
+    in the stored credential instead, which Eileen never opens.
   - **Not recorded yet**: a signed-out CLI in Eileen's own session. The turn is played in the shape
     recorded elsewhere. Whether that CLI gets ready and stays up, and whether a process that was up
     before a new sign-in finds it, is not known; at worst one more question fails, and the process
     started after it finds the sign-in.
   - **Left.** The CLI also marks that turn's message with `error: "authentication_failed"`, which
     would still hold when the words of the `result` change again. The parser does not read it yet.
+    And a question that the user goes on with before the process's first init is still apologised
+    for: the CLI offers no interrupt until then, so the turn that takes the first one's place finds
+    it running and is refused (`TurnInProgress`). The simulator's brain takes that interrupt, so it
+    cannot show it.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
     `it::component_brain::a_turn_waiting_for_a_brain_that_never_gets_ready_ends_with_the_exit_that_says_why`,
     `it::component_brain::a_brain_that_cannot_start_says_why_and_logs_it_once`,
     `it::component_brain::a_brain_stopped_for_a_full_queue_was_not_ordered_to_stop`,
-    `component::brains::tests` and
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`,
+    `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`,
+    `brain::tests::before_its_init_a_turn_passes_over_a_message_of_words_alone`,
+    `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
     `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
 
 ## Surprises

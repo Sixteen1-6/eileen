@@ -6,12 +6,11 @@
 //! minute after its `Ready`. So a CLI that exits at once, missing or broken, is retried a few
 //! times a minute, never in a tight loop.
 //!
-//! The exit says why (`BrainExit`). The bus gets the reason as a `UserError` when the primary was
-//! up, or when it is not the one the bus had last, so a brain that never gets ready is reported
-//! once and not at each retry, and a new cause is reported again. A question the exit ends is
-//! answered with the reason every time (`Core::brain_event`). An exit the core ordered is no
-//! error; the primary is started again after it as after any other, so nothing leaves Eileen
-//! without a brain.
+//! The exit says why (`BrainExit`). The bus gets the reason as a `UserError`, unless it had the
+//! same one since the primary was last ready, so a brain that never gets ready is reported once
+//! and not at each retry, and a new cause is reported again. A question the exit ends is answered
+//! with the reason every time (`Core::brain_event`). An exit the core ordered is no error; the
+//! primary is started again after it as after any other, so nothing leaves Eileen without a brain.
 //!
 //! A turn sent while the primary is down starts it at once instead of waiting for the step,
 //! since someone is waiting for the answer; the harness holds the turn until the process is
@@ -39,7 +38,7 @@ pub(crate) struct Life {
     state: State,
     /// Times it went down since it last stayed up for a minute, for the backoff.
     failures: u32,
-    /// The reason the bus had last for a primary that is gone.
+    /// The last reason the bus had since the primary was last ready.
     told: Option<BrainExit>,
 }
 
@@ -80,14 +79,14 @@ impl Core {
     /// The primary is ready.
     pub(crate) fn primary_ready(&mut self, cx: &mut Cx<'_>) {
         self.brain.life.state = State::Up { since: cx.now };
+        self.brain.life.told = None;
         self.timers.cancel(cx, TimerKind::Brain);
     }
 
-    /// The primary exited for `reason`: a restart after one backoff step. The bus says so when it
-    /// was up or the reason is a new one, not at each retry of one that never gets ready.
+    /// The primary exited for `reason`: a restart after one backoff step. The bus says so when the
+    /// reason is a new one since it was last ready, not at each retry of one that never gets there.
     pub(crate) fn primary_exited(&mut self, cx: &mut Cx<'_>, reason: BrainExit) {
         let life = &mut self.brain.life;
-        let was_up = life.up();
         if let State::Up { since } = life.state
             && cx.now.0.saturating_sub(since.0) >= STABLE_NS
         {
@@ -95,7 +94,7 @@ impl Core {
         }
         life.failures = life.failures.saturating_add(1);
         life.state = State::Down;
-        if (was_up || life.told != Some(reason))
+        if life.told != Some(reason)
             && let Some(error) = user_error::brain_stopped(reason)
         {
             life.told = Some(reason);

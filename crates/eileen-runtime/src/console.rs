@@ -269,7 +269,9 @@ impl<W: Write> Console<W> {
         let mut lines = vec![fit("heard", &plain(text))];
         let waiting = match self.brain {
             Brain::Starting => Some("still starting: the answer comes once it is ready"),
-            Brain::Down => Some("stopped, starting again: the answer comes once it is ready"),
+            Brain::Down => {
+                Some("stopped, starting again: the answer, or why there is none, comes next")
+            }
             Brain::Ready => None,
         };
         if std::mem::take(&mut self.to_brain)
@@ -356,7 +358,8 @@ impl<W: Write> Console<W> {
 enum Brain {
     /// Not ready yet since the run began.
     Starting,
-    /// It stopped by itself, and the core starts it again, at each retry without a word.
+    /// It stopped by itself, and the core starts it again. A retry that fails for the same reason
+    /// is not told.
     Down,
     /// Ready, or the view missed what would say otherwise.
     Ready,

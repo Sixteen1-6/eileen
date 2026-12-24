@@ -218,7 +218,7 @@ fn a_question_while_the_brain_is_down_is_told_it_starts_again() {
         BusEvent::UserError(UserError { kind: UserErrorKind::BrainStopped, sentence, fix })
     };
     let question = || [routed(), heard("Eileen, what is a river")];
-    let down = "brain  stopped, starting again: the answer comes once it is ready";
+    let down = "brain  stopped, starting again: the answer, or why there is none, comes next";
     // It never got ready (`claude` is missing), so the core retries without a word.
     let never: Vec<BusEvent> =
         [stopped()].into_iter().chain(question()).chain(question()).collect();

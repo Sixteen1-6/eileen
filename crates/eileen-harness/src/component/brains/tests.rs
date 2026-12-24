@@ -4,17 +4,27 @@ use eileen_contracts::core_io::{Input, ShimRole};
 use eileen_contracts::harness::{
     BrainEvent, BrainExit, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint,
 };
-use eileen_contracts::ids::{Envelope, SessionId, WorkerSessionId};
-use eileen_contracts::jobs::{Route, Toolset};
+use eileen_contracts::ids::{Envelope, SessionId, TraceCtx, TurnId, WorkerSessionId};
+use eileen_contracts::jobs::{Route, Toolset, TurnAuthority};
 use eileen_contracts::ports::{Backpressure, InputSink};
 use eileen_trace::Redactor;
+use eileen_trace::names;
+use eileen_trace::test_support::capture;
 use tokio::sync::{mpsc, watch};
+use tokio::time::timeout;
 
 use super::{
-    BOUNDARY, ModelIds, Out, PROMPT, Process, Shared, Stop, brain_session, brain_spec, prompt, run,
+    BOUNDARY, BrainEnd, Command, Driving, ModelIds, Out, PROMPT, Process, Shared, Stop,
+    brain_session, brain_spec, drive, prompt, run,
 };
+use crate::brain::tests::brain_on;
 use crate::session::{is_brain, shim_role};
-use crate::{BrainModel, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds};
+use crate::stream::control::SendError;
+use crate::worker::claude::ClaudeSession;
+use crate::worker::claude::tests::{HANG, refused, runtime, torn};
+use crate::{
+    BrainModel, Doing, DriverError, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds,
+};
 
 fn model() -> BrainModel {
     BrainModel { route: Route::CLAUDE, model: "claude-haiku-5-5".to_owned() }
@@ -138,4 +148,42 @@ async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
         assert_eq!(why(stopped.await), Some(reason), "what stopped it, and its slot has gone");
     }
     assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
+}
+
+/// How a ready process on `cli` ends when an interrupt and a turn wait for it, and what the core
+/// is told before its `Exited`.
+async fn asked(cli: ClaudeSession) -> (BrainEnd, Vec<Input>) {
+    let told = Arc::new(Told::default());
+    let out = Out { inputs: Arc::<Told>::clone(&told) };
+    let (sender, mut commands) = mpsc::channel(2);
+    let (turn, message) = (TurnId::from_parts(1, 1), "What time is it?".to_owned());
+    let (authority, ctx) = (TurnAuthority::Addressed, TraceCtx::default());
+    sender.try_send(Command::Interrupt).unwrap();
+    sender.try_send(Command::Turn { turn, message, authority, ctx }).unwrap();
+    let (_stop, stop) = watch::channel(None);
+    let (_which, which) = watch::channel(BrainSlot::Primary);
+    let doing = Doing::default().enter(WorkerSessionId::from_parts(1, 1));
+    let driving = Driving { commands: &mut commands, stop, which, instance: 1, doing, out: &out };
+    let end = timeout(HANG, drive(&mut brain_on(cli), driving)).await.unwrap().unwrap();
+    (end, std::mem::take(&mut *told.0.lock().unwrap()))
+}
+
+#[test]
+fn a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why() {
+    // A failed `result` had it killed, and it is not seen to exit yet.
+    let signed_out: fn() -> ClaudeSession = || refused(DriverError::SignedOut);
+    let broken = DriverError::Write { kind: std::io::ErrorKind::Interrupted };
+    for (cli, why, faults) in [
+        (signed_out, BrainExit::SignedOut, vec![]),
+        // Its stdin fails as the question is written. The interrupt came while it still ran.
+        (torn, BrainExit::Other, vec![SendError::NotOffered.to_string(), broken.to_string()]),
+    ] {
+        let ((end, told), logs) = capture(|| runtime().block_on(async { asked(cli()).await }));
+        assert_eq!(end.reason, why);
+        assert!(told.is_empty(), "an end of the turn before the reason: {told:?}");
+        let logged = logs.events_named(names::WORKER_FAULT);
+        let logged: Vec<&str> =
+            logged.iter().filter_map(|event| event.fields.get("fault")?.as_str()).collect();
+        assert_eq!(logged, faults, "{why:?}: each fault once");
+    }
 }

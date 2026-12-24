@@ -202,7 +202,9 @@
 //! - CI never holds vendor credentials, and no code path opens a vendor credential file.
 //! - Only a CLI from [`locate::MIN_CLI`] on blocks a tool call when its guard hook fails, so every
 //!   init's version is checked, and a session that gives output before a readable init is ended
-//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`).
+//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`). A brain passes over
+//!   a message of words alone there, since a CLI with no sign-in may write one before the failed
+//!   `result` that says so (`brain::tests::before_its_init_a_turn_passes_over_a_message_of_words_alone`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line

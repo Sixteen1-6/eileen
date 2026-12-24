@@ -37,8 +37,9 @@ pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
 /// question is not asked again by itself, so each sentence says what to do next.
 ///
 /// The CLI is looked for once, as Eileen starts, and an update can put it in another folder, so
-/// one that is missing or too old needs a new start of hers. A new sign-in does not, since a
-/// failed one ends the process, and the next process started finds the new one.
+/// one that is missing or too old needs a new start of hers. So does a setting, which the harness
+/// reads as it starts. A new sign-in does not, since a failed one ends the process, and one
+/// started after the new sign-in finds it.
 pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static str> {
     Some(match reason {
         BrainExit::Ordered => return None,
@@ -57,7 +58,8 @@ pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static
             "Claude Code took too long to respond, so I am restarting it: ask me again in a moment."
         }
         BrainExit::BadSetting => {
-            "My settings name a brain I can't run, so I can't answer until that is changed."
+            "My settings name a brain I can't run, so I can't answer: change that setting, then \
+             start me again."
         }
         BrainExit::Other => {
             "The Claude session that answers your questions stopped, so I am restarting it: ask \

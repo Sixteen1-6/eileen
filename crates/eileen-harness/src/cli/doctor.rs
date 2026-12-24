@@ -7,8 +7,8 @@
 //! forwarded into the logs. Exit code 0 is the only one recorded as signed in, so any other
 //! code counts as signed out: the report names the code, asks the user to run `claude auth
 //! login` and starts nothing else; Eileen never runs a login. Nothing here opens a credential
-//! file or anything under a `.claude` folder. So a sign-in that has expired can pass, as JARVIS
-//! saw (`ethanplusai/jarvis` at 16e37bd8, `preflight.py`, which then reads the stored expiry):
+//! file or anything under a `.claude` folder. So a sign-in that has expired can pass, which
+//! another assistant on this CLI has seen (`docs/wp/WP3-harness.md`, `wp3/brain-exit-reasons`):
 //! only a turn shows it, whose failure Eileen then says (section 3.3.8), and the report says what
 //! to do about it.
 //!

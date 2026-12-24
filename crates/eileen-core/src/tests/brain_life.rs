@@ -60,7 +60,8 @@ const REASONS: [(BrainExit, &str, bool); 6] = [
     ),
     (
         BrainExit::BadSetting,
-        "My settings name a brain I can't run, so I can't answer until that is changed.",
+        "My settings name a brain I can't run, so I can't answer: change that setting, then start \
+         me again.",
         false,
     ),
     (
@@ -314,6 +315,21 @@ fn a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes() {
     // The bus has said it is ready since, so the same reason is news again.
     h.step(ready(2));
     assert_eq!(errors(&h.step(gone(2, slow))).len(), 1);
+}
+
+#[test]
+fn a_brain_down_since_the_bus_said_it_is_ready_is_always_told() {
+    let slow = BrainExit::TimedOut;
+    let mut h = up();
+    assert_eq!(errors(&h.step(gone(1, slow))).len(), 1);
+    h.step(ready(2));
+    // The core ends that one, which is no error, and the next never gets ready.
+    let effects = h.step(gone(2, BrainExit::Ordered));
+    assert!(errors(&effects).is_empty(), "{effects:?}");
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    fire(&mut h, restart, at);
+    let effects = h.step(gone(3, slow));
+    assert_eq!(errors(&effects).len(), 1, "the bus had last that it is ready: {effects:?}");
 }
 
 #[test]

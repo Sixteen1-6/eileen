@@ -33,6 +33,7 @@
 //!   stderr lines are logged redacted.
 
 mod init;
+mod lines;
 
 use std::future::Future;
 use std::io;
@@ -49,17 +50,18 @@ use eileen_trace::Redactor;
 use eileen_trace::names;
 use eileen_trace::redact::LiteralGuard;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
 use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
 use crate::stream::control::{Message, Reply, Requests, SendError};
-use crate::stream::{self, Init, Line, MAX_LINE_BYTES};
+use crate::stream::{self, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
 use self::init::{check_init, log_compaction, log_load_errors};
+use self::lines::Lines;
 
 /// How long one write to the session's stdin may take. A CLI that stops reading its stdin
 /// would otherwise hold the driver once the pipe fills.
@@ -68,10 +70,6 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(10);
 /// How long the session's processes have to exit after its stdout closed, or after the kill,
 /// and how long its stderr forwarding then has to log its last lines.
 const EXIT_DEADLINE: Duration = Duration::from_secs(10);
-
-/// The most buffer a session keeps between stdout lines. A line can run to megabytes (a
-/// screenshot's tool result), and its buffer is given back once the line is read.
-const KEPT_LINE_CAPACITY: usize = 64 * 1024;
 
 /// How long `start` waits between two `mcp_status` requests while `eileen` is still pending.
 const STATUS_POLL: Duration = Duration::from_millis(250);
@@ -238,7 +236,8 @@ impl ClaudeSession {
     }
 
     /// Starts the session `spec` describes, waits until it is ready and gives its process id.
-    /// A start that fails is logged here, whatever failed.
+    /// A session that fails to start is logged here, whatever failed. A second start of one that
+    /// runs is the caller's mistake, and nothing failed to start.
     pub(crate) async fn start(
         &mut self,
         spec: &SessionSpec,
@@ -603,91 +602,6 @@ enum Asked {
     Failed(DriverError),
 }
 
-/// The session's stdout, line by line.
-#[derive(Debug)]
-struct Lines<R> {
-    reader: R,
-    /// The line being read. It keeps what was read across calls until the line is whole, so a
-    /// dropped `next` loses nothing.
-    line: Vec<u8>,
-    /// How many bytes of the line being read were passed over at the cap.
-    cut: usize,
-    /// Whether `line` holds a whole line already given out, to be cleared by the next call.
-    done: bool,
-}
-
-impl<R: AsyncBufRead + Unpin> Lines<R> {
-    const fn new(reader: R) -> Self {
-        Self { reader, line: Vec::new(), cut: 0, done: false }
-    }
-
-    /// The next line that is not blank, without its line ending, or `None` once stdout closed
-    /// or failed. A line longer than [`MAX_LINE_BYTES`] is read to its end and kept only to one
-    /// byte past the cap, line ending included, so a runaway line costs no more memory than the
-    /// cap; it is given as it was kept, one byte past the cap, which the parser takes as
-    /// malformed. The next call gives back what a long line grew the buffer to, down to
-    /// [`KEPT_LINE_CAPACITY`]. Cancel-safe: bytes are consumed from the reader only once they
-    /// are in `line` or counted in `cut`, and both are kept until the line is whole.
-    async fn next(&mut self) -> Option<&[u8]> {
-        let end = loop {
-            if self.done {
-                self.line.clear();
-                self.line.shrink_to(KEPT_LINE_CAPACITY);
-                self.cut = 0;
-                self.done = false;
-            }
-            let newline = loop {
-                let Ok(buf) = self.reader.fill_buf().await else { return None };
-                if buf.is_empty() {
-                    break false;
-                }
-                let at = buf.iter().position(|&byte| byte == b'\n');
-                let take = at.map_or(buf.len(), |at| at + 1);
-                let room = (MAX_LINE_BYTES + 1).saturating_sub(self.line.len());
-                let kept = take.min(room);
-                let wanted = self.line.len() + kept;
-                if wanted > self.line.capacity() {
-                    // Doubling, as a `Vec` grows, but never past one byte over the cap.
-                    let grown = self.line.capacity().saturating_mul(2).max(wanted);
-                    self.line.reserve_exact(grown.min(MAX_LINE_BYTES + 1) - self.line.len());
-                }
-                self.line.extend_from_slice(buf.get(..kept).unwrap_or_default());
-                self.cut = self.cut.saturating_add(take - kept);
-                self.reader.consume(take);
-                if at.is_some() {
-                    break true;
-                }
-            };
-            self.done = true;
-            if !newline && self.line.is_empty() {
-                return None;
-            }
-            let end = self.body_len(newline);
-            if !self.line.get(..end).unwrap_or_default().trim_ascii().is_empty() {
-                break end;
-            }
-            if !newline {
-                return None;
-            }
-        };
-        self.line.get(..end)
-    }
-
-    /// The length of the body of the line in `line`, which ended at a `\n` when `newline` is
-    /// set and at the end of stdout otherwise: without its line ending, or all that was kept
-    /// when it ran past the cap. A line cut at the cap fits under it only when all that was cut
-    /// is the `\n` after a `\r`, the ending of a line exactly at the cap.
-    fn body_len(&self, newline: bool) -> usize {
-        let line = self.line.as_slice();
-        let whole = self.cut == 0 || (self.cut == 1 && newline && line.ends_with(b"\r"));
-        if !whole {
-            return line.len();
-        }
-        let body = line.strip_suffix(b"\n").unwrap_or(line);
-        body.strip_suffix(b"\r").unwrap_or(body).len()
-    }
-}
-
 /// Where `eileen` stands in an `mcp_status` reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -815,4 +729,4 @@ fn user_line(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

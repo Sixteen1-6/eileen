@@ -586,14 +586,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `user_error::brain_stopped` gives each one a plain sentence that says what to do next, with the
   `claude` doctor check as its fix, or none for a setting that names no brain, which that check does
   not read. The question the exit ended is answered with the same sentence in place of the apology,
-  because the person who asked is the one who needs it and may have no screen. The bus gets it when
-  the primary was up or when the reason is a new one, so a CLI that is missing now and was slow a
-  minute ago is told, and a retry that fails the same way is not. An exit the core ordered gives no
-  error, and the primary is started again after it all the same. Tests:
+  because the person who asked is the one who needs it and may have no screen. The bus gets it
+  unless it had the same one since the primary was last ready, so a CLI that is missing now and was
+  slow a minute ago is told, and a retry that fails the same way is not. An exit the core ordered
+  gives no error, and the primary is started again after it all the same. Tests:
   `tests::brain_life::a_question_hears_why_the_brain_can_not_answer_it`,
   `tests::brain_life::each_reason_has_its_sentence_and_the_check_that_can_tell_more`,
-  `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`
-  and `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes`.
+  `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
+  `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
+  `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -778,7 +779,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Apache-2.0; nothing taken), whose recovery task retries a failed model in the background
   while requests go to the next one. Eileen has no second brain running in the owner's usual
   setup, so it restarts the same slot, bounded by the backoff so a CLI that exits at once
-  (signed out, say) is not respawned in a loop, and a waiting user skips the wait. The
+  (missing or broken, say) is not respawned in a loop, and a waiting user skips the wait. The
   simulator's fake brain now refuses a turn for an empty slot from instance 0, as the harness
   does (it used to start a process for it), and a new fault site, `sim.brain.crash`, ends the
   process after its answer's first text. Not here: the hot spare a crash would promote, and

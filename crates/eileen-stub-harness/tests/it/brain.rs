@@ -363,7 +363,7 @@ fn a_brain_not_ready_by_its_deadline_took_too_long() {
 
 /// A turn as a signed-out CLI answers it (`docs/research/2026-10-subscription-harnesses.md`,
 /// lesson 2): `text` in a message of its own and again in a failed `result`, and the process
-/// stays up. Without `init_first` the failed `result` is all it writes.
+/// stays up. Without `init_first` it writes no init for that turn.
 fn signed_out(init_first: bool, text: &str) -> String {
     let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
     let message = event(json!({
@@ -381,7 +381,7 @@ fn signed_out(init_first: bool, text: &str) -> String {
         vec![question, init, message, result, stays_up]
     } else {
         // Behind the delay the init is never played, but the stub gets ready by its servers.
-        vec![question, result, stays_up, init]
+        vec![question, message, result, stays_up, init]
     };
     script.join("\n")
 }

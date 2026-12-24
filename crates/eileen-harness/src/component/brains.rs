@@ -22,9 +22,10 @@
 //!   process can take (an empty slot, a full channel, or one the process refuses) ends at once
 //!   with `TurnDone` marked as an error, from instance 0 for an empty slot, which no process
 //!   has. A turn still queued when its process ends, such as one sent to a brain that never got
-//!   ready, ends with the `Exited` alone: a `TurnDone` before it would end the user's question
-//!   just before the reason comes. The channel is closed first, so a command the core sends once
-//!   it has the `Exited` finds the slot empty and is never lost.
+//!   ready, and one that reaches a process already ending, end with the `Exited` alone: a
+//!   `TurnDone` before it would end the user's question just before the reason comes. The channel
+//!   is closed first, so a command the core sends once it has the `Exited` finds the slot empty
+//!   and is never lost.
 //! - `Promote` hands the primary's place to the named slot's process, which keeps its instance
 //!   and says so with a fresh `Ready` as the `Primary` (or reports `Primary` in its first one
 //!   when it is still starting); the old primary is stopped, and a promoted spare is replaced by
@@ -442,13 +443,18 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<BrainEnd, D
                     doing.turn(turn, authority);
                     if let Err(error) = brain.turn(turn, message).await {
                         doing.ended(turn);
-                        tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
-                        out.deliver(failed(turn, instance), ctx).await;
+                        // Else its `Exited`, which comes next, ends the turn and says why.
+                        if brain.running() {
+                            tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
+                            out.deliver(failed(turn, instance), ctx).await;
+                        }
                     }
                 }
                 Some(Command::Interrupt) => {
                     doing.interrupted();
-                    if let Err(error) = brain.interrupt().await {
+                    if let Err(error) = brain.interrupt().await
+                        && brain.running()
+                    {
                         tracing::warn!(name: names::WORKER_FAULT, instance, fault = %error);
                     }
                 }
