@@ -338,52 +338,72 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         }
     }
 
+    /// Sends what waits until [`Conn::has_room`], and then gives `None`. Whatever is heard
+    /// meanwhile comes first, as from [`Conn::next`].
+    pub async fn next_or_room(&mut self) -> Result<Option<Heard>, End> {
+        loop {
+            match self.heard.pop_front() {
+                Some(Heard::Event { name, .. }) if name == ALIVE => {}
+                Some(heard) => return Ok(Some(heard)),
+                None if self.has_room() => return Ok(None),
+                None => self.turn().await?,
+            }
+        }
+    }
+
     async fn hear(&mut self) -> Result<Heard, End> {
         loop {
-            while let Some(event) = self.events.pop_front() {
-                match event {
-                    Event::Message(message) => {
-                        let mut out = Vec::new();
-                        self.heard.extend(self.talk.receive(&message, &mut out)?);
-                        for message in out {
-                            // Refusals, which are the other node's own doing.
-                            if self.pipe.unsent() >= MAX_UNSENT {
-                                let why = "requests from a node that reads no answers";
-                                return Err(LinkError::Protocol(why).into());
-                            }
-                            self.send(&message)?;
-                        }
-                    }
-                    Event::Closed => return Err(End::Closed),
-                    Event::Found { .. } | Event::Paired(_) | Event::Up(_) => {
-                        return Err(LinkError::Protocol("a link that came up twice").into());
-                    }
-                }
-            }
             if let Some(heard) = self.heard.pop_front() {
                 return Ok(heard);
             }
-            let now = self.pipe.now();
-            self.heard.extend(self.talk.tick(now)?);
-            if !self.heard.is_empty() {
-                continue;
-            }
-            let silent = self.pipe.heard_at().saturating_add(SILENT_AFTER);
-            if now >= silent {
-                return Err(End::Silent);
-            }
-            let alive = self.pipe.queued_at().saturating_add(ALIVE_EVERY);
-            // Before the greeting there is nobody to tell.
-            let alive = self.peer.is_some().then_some(alive);
-            if alive.is_some_and(|at| now >= at)
-                && let Ok(message) = self.talk.tell(ALIVE, &Body::new())
-            {
-                self.send(&message)?;
-                continue;
-            }
-            let until = [Some(silent), alive, self.talk.deadline()].into_iter().flatten().min();
-            self.pipe.step(&mut self.line, until, &mut self.events).await?;
+            self.turn().await?;
         }
+    }
+
+    /// Takes what has come in, or waits once for more to come, to leave or to be due. Call it
+    /// with nothing heard left over.
+    async fn turn(&mut self) -> Result<(), End> {
+        while let Some(event) = self.events.pop_front() {
+            match event {
+                Event::Message(message) => {
+                    let mut out = Vec::new();
+                    self.heard.extend(self.talk.receive(&message, &mut out)?);
+                    for message in out {
+                        // Refusals, which are the other node's own doing.
+                        if self.pipe.unsent() >= MAX_UNSENT {
+                            let why = "requests from a node that reads no answers";
+                            return Err(LinkError::Protocol(why).into());
+                        }
+                        self.send(&message)?;
+                    }
+                }
+                Event::Closed => return Err(End::Closed),
+                Event::Found { .. } | Event::Paired(_) | Event::Up(_) => {
+                    return Err(LinkError::Protocol("a link that came up twice").into());
+                }
+            }
+        }
+        let now = self.pipe.now();
+        if self.heard.is_empty() {
+            self.heard.extend(self.talk.tick(now)?);
+        }
+        if !self.heard.is_empty() {
+            return Ok(());
+        }
+        let silent = self.pipe.heard_at().saturating_add(SILENT_AFTER);
+        if now >= silent {
+            return Err(End::Silent);
+        }
+        let alive = self.pipe.queued_at().saturating_add(ALIVE_EVERY);
+        // Before the greeting there is nobody to tell.
+        let alive = self.peer.is_some().then_some(alive);
+        if alive.is_some_and(|at| now >= at)
+            && let Ok(message) = self.talk.tell(ALIVE, &Body::new())
+        {
+            return self.send(&message);
+        }
+        let until = [Some(silent), alive, self.talk.deadline()].into_iter().flatten().min();
+        self.pipe.step(&mut self.line, until, &mut self.events).await
     }
 
     fn send(&mut self, message: &[u8]) -> Result<(), End> {
@@ -395,7 +415,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         })
     }
 
-    /// Whether a request or an event would be taken now. When it is not, [`Conn::next`] makes room.
+    /// Whether a request or an event would be taken now. When it is not, wait for
+    /// [`Conn::next_or_room`].
     #[must_use]
     pub const fn has_room(&self) -> bool {
         self.room().is_ok()

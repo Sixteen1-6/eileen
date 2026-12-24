@@ -162,9 +162,14 @@ impl Host {
     pub async fn talk<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
         let mut news = self.0.news.subscribe();
         loop {
+            let room = conn.has_room();
+            let listen = async {
+                // Entries wait for room, so the connection must say when there is some.
+                if home && !room { conn.next_or_room().await } else { conn.next().await.map(Some) }
+            };
             let heard = tokio::select! {
-                heard = conn.next() => heard,
-                news = news.recv(), if home && conn.has_room() => {
+                heard = listen => heard,
+                news = news.recv(), if home && room => {
                     match news.map(serde_json::to_value) {
                         Ok(Ok(Value::Object(news))) if conn.tell(name::ENTRY, &news).is_ok() => {
                             continue;
@@ -174,7 +179,7 @@ impl Host {
                 }
             };
             match heard {
-                Ok(Heard::Ask { id, name, with }) => {
+                Ok(Some(Heard::Ask { id, name, with })) => {
                     let answer = if home {
                         self.ask(&name, with)
                     } else {
@@ -185,10 +190,13 @@ impl Host {
                 }
                 // This computer asks nothing here, and no event tells it to do anything.
                 Ok(
-                    Heard::Greeted(_)
-                    | Heard::Answer { .. }
-                    | Heard::Event { .. }
-                    | Heard::Expired(_),
+                    None
+                    | Some(
+                        Heard::Greeted(_)
+                        | Heard::Answer { .. }
+                        | Heard::Event { .. }
+                        | Heard::Expired(_),
+                    ),
                 ) => {}
                 Err(end) => return end,
             }
