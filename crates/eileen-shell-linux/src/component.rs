@@ -627,16 +627,15 @@ mod tests {
 
     /// The core's snapshot with the microphone muted and nothing else to show.
     fn muted() -> Envelope<Effect> {
-        let layout = HudLayout {
-            corner: Corner::default(),
-            scale_pct: 100,
-            opacity_pct: 100,
-            show_transcript: true,
-            high_contrast: false,
-        };
         let state = HudState {
             v: 1,
-            layout,
+            layout: HudLayout {
+                corner: Corner::default(),
+                scale_pct: 100,
+                opacity_pct: 100,
+                show_transcript: true,
+                high_contrast: false,
+            },
             mic: MicState::Muted,
             mute: MuteMark::default(),
             conversation: None,
