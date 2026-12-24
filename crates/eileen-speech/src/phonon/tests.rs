@@ -12,8 +12,8 @@ use eileen_contracts::ids::WallTime;
 use eileen_stdx::clock::ManualClock;
 
 use super::{
-    DIR, FRAME, Gather, NOTHING_TO_SAY, OpenError, Options, PIECE_MAX, PINS, Phonon, TAIL,
-    has_words, speak, start_pool, started, to_i16,
+    DIR, FRAME, Gather, NOTHING_TO_SAY, OpenError, Options, PIECE_MAX, Phonon, TAIL, has_words,
+    pins, speak, start_pool, started, to_i16,
 };
 use crate::lane::Beat;
 use crate::models::{Model, ModelError};
@@ -280,19 +280,20 @@ fn samples_are_clamped_to_full_scale() {
 }
 
 #[test]
-fn the_pins_read_as_models_toml_entries() {
-    let pins: std::collections::BTreeMap<String, Model> = toml::from_str(PINS).unwrap();
+fn the_pins_are_models_toml_rows_under_the_models_folder() {
+    let pins = pins().unwrap();
     assert_eq!(DIR, "tts/phonon-31m-en");
     let files: Vec<&str> = pins.values().map(|model| model.file.as_str()).collect();
     assert_eq!(
         files,
         ["config.json", "tokenizer.json", "hadley.safetensors", "model.q8.gguf"]
             .map(|file| format!("{DIR}/{file}")),
-        "each path is under the models folder, as in models.toml"
+        "each path is under the models folder"
     );
     for model in pins.values() {
         assert_eq!(model.sha256.len(), 64);
-        let (_, rest) = model.url.split_once("/resolve/").unwrap();
+        let (_, rest) =
+            model.url.split_once("/raw/").or_else(|| model.url.split_once("/resolve/")).unwrap();
         let (commit, _) = rest.split_once('/').unwrap();
         assert!(commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
@@ -507,18 +508,5 @@ pub(crate) mod owner_pc {
     #[test]
     fn timed_at_four_threads() {
         measure(4);
-    }
-}
-
-#[test]
-fn the_pins_are_the_files_models_toml_lists() {
-    let pins: std::collections::BTreeMap<String, Model> = toml::from_str(PINS).unwrap();
-    for (name, pin) in pins {
-        let listed = crate::models::listed(&name).unwrap();
-        assert_eq!(
-            (&listed.file, listed.size, &listed.sha256, listed.role),
-            (&pin.file, pin.size, &pin.sha256, pin.role),
-            "{name}"
-        );
     }
 }
