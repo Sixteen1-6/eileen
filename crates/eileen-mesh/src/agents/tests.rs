@@ -577,16 +577,21 @@ fn a_node_takes_only_so_many_agents_and_never_starts_an_old_one_again() {
     assert!(ask(&mut agents, name::START, &start(1)).is_ok(), "it runs already");
     let total = u128::try_from(MAX_AGENTS).unwrap() + 3;
     for number in most + 1..=total {
-        // The second is the oldest that ended, then the third, and so on.
-        agents.record(id(number - most + 1), GONE, NOW);
+        // The third ends first, then the fourth, and so on. The second is among the last.
+        agents.record(id(number - most + 2), GONE, NOW);
+        if number == total {
+            agents.record(id(2), GONE, NOW);
+        }
         ask(&mut agents, name::START, &start(number)).unwrap();
     }
     assert_eq!(agents.records.len(), MAX_AGENTS);
     assert_eq!(agents.order.len(), MAX_AGENTS);
     assert_eq!(state(&mut agents, 1), AgentState::Starting, "a running one is never dropped");
-    assert_eq!(refused(&mut agents, name::READ, &OneAgentRead::of(2)), NO_AGENT);
-    assert_eq!(refused(&mut agents, name::START, &start(2)), ENDED, "a late request");
-    assert_eq!(state(&mut agents, 5), AgentState::Ended, "the next oldest is still here");
+    assert_eq!(refused(&mut agents, name::READ, &OneAgentRead::of(5)), NO_AGENT);
+    assert_eq!(refused(&mut agents, name::START, &start(5)), ENDED, "a late request");
+    for still_here in [2, 6] {
+        assert_eq!(state(&mut agents, still_here), AgentState::Ended, "others ended before it");
+    }
 }
 
 /// A read from the beginning.

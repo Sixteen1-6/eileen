@@ -148,8 +148,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub struct Agents {
     records: BTreeMap<AgentId, Record>,
-    /// In the order they started, for dropping the oldest ended one.
+    /// In the order they started.
     order: VecDeque<AgentId>,
+    /// Those that have ended, in the order they did.
+    ended: VecDeque<AgentId>,
     /// Agents that are no longer kept, so that a late request does not start one again.
     gone: VecDeque<AgentId>,
 }
@@ -313,7 +315,11 @@ impl Agents {
         if record.state == AgentState::Ended || asks && record.open.len() >= MAX_OPEN_QUESTIONS {
             return Vec::new();
         }
-        record.add(event, now)
+        let news = record.add(event, now);
+        if record.state == AgentState::Ended {
+            self.ended.push_back(agent);
+        }
+        news
     }
 
     /// The caller ends `agent` by itself, so it takes no more words.
@@ -342,19 +348,16 @@ impl Agents {
             .ok_or_else(|| Refusal::new(NO_AGENT, "this computer has no such agent"))
     }
 
-    /// Drops the agent that ended first of those that started first, when all places are taken.
-    /// There is one, since fewer than [`MAX_AGENTS`] run.
+    /// Drops the agent that ended first, when all places are taken. There is one, since fewer than
+    /// [`MAX_AGENTS`] run. At most [`MAX_RUNNING`] end while nobody starts others, so a home that was
+    /// away still finds how each of its agents ended.
     fn make_room(&mut self) {
         if self.records.len() < MAX_AGENTS {
             return;
         }
-        let ended = |id: &AgentId| {
-            self.records.get(id).is_some_and(|record| record.state == AgentState::Ended)
-        };
-        if let Some(at) = self.order.iter().position(ended)
-            && let Some(id) = self.order.remove(at)
-        {
+        if let Some(id) = self.ended.pop_front() {
             self.records.remove(&id);
+            self.order.retain(|kept| *kept != id);
             remember(&mut self.gone, id);
         }
     }
