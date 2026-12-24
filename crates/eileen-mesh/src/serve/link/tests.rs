@@ -240,10 +240,10 @@ async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_th
         host.close().await;
         Instant::now()
     };
-    let ((end, here), closed) = tokio::join!(talk(here, Some(&host), None), closes);
-    assert_eq!((end, closed.elapsed()), (End::HostClosed, Duration::ZERO));
+    let ((end, here), since) = tokio::join!(talk(here, Some(&host), None), closes);
+    assert_eq!((end, since.elapsed()), (End::HostClosed, Duration::ZERO));
     here.close().await;
-    assert_eq!(closed.elapsed(), LAST_NEWS_DEADLINE + CLOSE_DEADLINE);
+    assert_eq!(since.elapsed(), LAST_NEWS_DEADLINE + CLOSE_DEADLINE);
 }
 
 #[tokio::test(start_paused = true)]
