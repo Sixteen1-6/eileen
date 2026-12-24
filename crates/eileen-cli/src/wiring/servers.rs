@@ -1,9 +1,11 @@
 //! What `eileen-cli` brings to the runtime's servers: the platform's path probe, what each
-//! session is doing, and the owner's pipe.
+//! session is doing, the tools and the owner's pipe.
 //!
 //! - **Origins.** The harness's record of the turn or job each session is on ([`Doing`]), so a
 //!   call gets its turn's authority or its job, and one from a session doing nothing is
 //!   refused. Under `--replay-models` no session runs, and the record stays empty.
+//! - **Tools.** Those the core answers (`dispatch::catalogue::core_tools`), since the core takes
+//!   every call the dispatcher lets through.
 //! - **Path probe.** `eileen-shell-win`'s on Windows, and on Linux the platform's
 //!   `LinuxPathProbe`, the same one the platform gives every caller. On any other OS none, so
 //!   every path a worker's tool names reads as unknown there and is never allowed.
@@ -13,7 +15,8 @@ use std::sync::Arc;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::CallOrigin;
 use eileen_harness::Doing;
-use eileen_runtime::cli::{OWNER_PIPE, Root, ServerParts};
+use eileen_runtime::cli::{CliError, OWNER_PIPE, Root, ServerParts};
+use eileen_runtime::dispatch::catalogue::core_tools;
 use eileen_runtime::dispatch::server::Origins;
 
 use super::Platform;
@@ -30,9 +33,12 @@ impl Origins for Recorded {
 /// What the servers of the run `root` describes need from the composition root, the path probe
 /// from `platform` on Linux, and the record their origins read, which the run's harness must
 /// write. Made here together, so no run can give its harness another one.
-#[must_use]
+///
+/// # Errors
+///
+/// [`CliError::Wiring`] when a tool of the core's does not match its contract.
 #[expect(unused_variables, reason = "Windows' probe takes the root, Linux's the platform")]
-pub fn parts(root: &Root<'_>, platform: &Platform) -> (ServerParts, Doing) {
+pub fn parts(root: &Root<'_>, platform: &Platform) -> Result<(ServerParts, Doing), CliError> {
     #[cfg(windows)]
     let probe = Arc::new(eileen_shell_win::WinPathProbe::new(Arc::clone(root.clock)));
     #[cfg(target_os = "linux")]
@@ -43,7 +49,8 @@ pub fn parts(root: &Root<'_>, platform: &Platform) -> (ServerParts, Doing) {
     let parts = ServerParts {
         probe,
         origins: Arc::new(Recorded(doing.clone())),
+        tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
         owner_pipe: OWNER_PIPE.to_owned(),
     };
-    (parts, doing)
+    Ok((parts, doing))
 }
