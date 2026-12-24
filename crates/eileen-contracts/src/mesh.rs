@@ -84,7 +84,8 @@ pub struct StartAgent {
     pub route: Route,
     /// What people call it.
     pub label: String,
-    /// The folder it works in, on the node.
+    /// The folder it works in, on the node, by its whole path; empty for a new one of its own. A
+    /// node refuses a folder that its own `jobs.folder` could not be (BUILD.md section 2.15).
     pub folder: String,
     /// The model name or id; `None` for the route's own default.
     pub model: Option<String>,
@@ -153,7 +154,7 @@ pub struct Agent {
     pub route: Route,
     /// What people call it.
     pub label: Untrusted<String>,
-    /// The folder it works in.
+    /// The folder it works in: the one asked for, until it says where it really works.
     pub folder: Untrusted<String>,
     /// What it is doing.
     pub state: AgentState,
@@ -213,6 +214,8 @@ pub enum AgentEvent {
     Started {
         /// The model it resolved to, once known.
         model: Option<Untrusted<String>>,
+        /// The whole path of the folder it works in, once known.
+        folder: Option<Untrusted<String>>,
     },
     /// It was given a message.
     Told {
@@ -229,16 +232,16 @@ pub enum AgentEvent {
     /// It used a tool.
     ToolUsed {
         /// The vendor's id for the use.
-        id: String,
+        id: Untrusted<String>,
         /// The tool.
-        tool: String,
+        tool: Untrusted<String>,
         /// Its input, cut by the node.
         input: Untrusted<Value>,
     },
     /// A tool finished.
     ToolDone {
         /// The vendor's id for the use.
-        id: String,
+        id: Untrusted<String>,
         /// Whether it succeeded.
         ok: bool,
     },

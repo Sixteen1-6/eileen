@@ -136,7 +136,11 @@ async fn the_agents_of_an_earlier_run_are_told_as_gone() {
     let none = AgentList { routes: Vec::new(), agents: Vec::new() };
     remote.heard(Heard::Answer { id: 1, answer: Ok(body(&none)) });
     let agent = AgentId::from_parts(1, 1);
-    let entry = AgentEntry { seq: 1, at: WallTime(5), event: AgentEvent::Started { model: None } };
+    let entry = AgentEntry {
+        seq: 1,
+        at: WallTime(5),
+        event: AgentEvent::Started { model: None, folder: None },
+    };
     let news = AgentNews { agent, entry };
     remote.heard(Heard::Event { name: name::ENTRY.to_owned(), with: body(&news) });
     remote.up(&run(1));

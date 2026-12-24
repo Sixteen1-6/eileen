@@ -1,3 +1,5 @@
+use std::task::{Context, Poll};
+
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
@@ -25,14 +27,29 @@ impl SessionStarter for Player {
     }
 
     fn run(&self, start: StartAgent, mut session: Session) -> Running {
-        assert_ne!(start.task, "refuse", "a starter that panics");
+        match start.task.as_str() {
+            "refuse" => panic!("a starter that panics"),
+            "stopped as it is refused" => {
+                stop_the_first(&session.host);
+                panic!("a starter that panics");
+            }
+            "stopped as it is made" => stop_the_first(&session.host),
+            "stopped once it left" => return Box::pin(Leaving(session.host)),
+            _ => {}
+        }
         Box::pin(async move {
-            session.report(AgentEvent::Started { model: None });
+            session.report(AgentEvent::Started { model: None, folder: None });
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
                 "stopped as it leaves" => {
-                    drop(session.host.ask(name::STOP, one(1)).unwrap());
+                    stop_the_first(&session.host);
                     return AgentEnd::Exited;
+                }
+                "told as it leaves" => {
+                    let host = session.host.clone();
+                    drop(session);
+                    drop(host.ask(name::TELL, tell(1, 1, "more")).unwrap());
+                    return AgentEnd::SignIn;
                 }
                 "leave" => return AgentEnd::SignIn,
                 "hang" => std::future::pending().await,
@@ -41,8 +58,8 @@ impl SessionStarter for Player {
                         session.report(said("x"));
                     }
                 }
-                "burst" => {
-                    for _ in 0..BURST {
+                many @ ("burst" | "two megabytes") => {
+                    for _ in 0..if many == "burst" { BURST } else { 128 } {
                         session.report(said(&"x".repeat(MAX_TEXT_BYTES)));
                     }
                 }
@@ -56,8 +73,8 @@ impl SessionStarter for Player {
                     // As deep as what a vendor's program prints can be read at all.
                     let input = (0..126).fold(json!("x"), |inner, _| json!([inner]));
                     session.report(AgentEvent::ToolUsed {
-                        id: "t1".to_owned(),
-                        tool: "Write".to_owned(),
+                        id: Untrusted::new("t1".to_owned()),
+                        tool: Untrusted::new("Write".to_owned()),
                         input: Untrusted::new(input),
                     });
                 }
@@ -88,6 +105,28 @@ impl SessionStarter for Player {
             AgentEnd::Exited
         })
     }
+}
+
+/// A session that ends by itself, and is told to stop after that.
+struct Leaving(Host);
+
+impl Future for Leaving {
+    type Output = AgentEnd;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<AgentEnd> {
+        Poll::Ready(AgentEnd::Exited)
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        stop_the_first(&self.0);
+    }
+}
+
+/// Stops agent 1, as its home may at any moment.
+fn stop_the_first(host: &Host) {
+    drop(host.ask(name::STOP, one(1)).unwrap());
 }
 
 pub(crate) fn said(text: &str) -> AgentEvent {
@@ -155,7 +194,10 @@ async fn an_agent_starts_is_told_and_stops() {
     let page = page(&host, 1);
     assert_eq!(page.agent.state, AgentState::Working);
     assert_eq!(page.entries[0].at, WallTime(5), "the host's clock");
-    assert_eq!(events(&host, 1)[2..], [AgentEvent::Started { model: None }, said("more")]);
+    assert_eq!(
+        events(&host, 1)[2..],
+        [AgentEvent::Started { model: None, folder: None }, said("more")]
+    );
 
     host.ask(name::INTERRUPT, one(1)).unwrap();
     settle().await;
@@ -232,6 +274,7 @@ async fn an_agent_that_is_stopped_begins_nothing_more() {
 async fn a_session_that_takes_no_orders_is_ended() {
     let host = host();
     host.ask(name::START, start(1, "hang")).unwrap();
+    settle().await;
     for input in 0..=MAX_ORDERS.get() {
         host.ask(name::TELL, tell(1, input as u128, "still there?")).unwrap();
     }
@@ -248,16 +291,36 @@ async fn an_agent_stopped_before_it_began_is_never_started() {
     host.ask(name::START, start(1, "refuse")).unwrap();
     host.ask(name::STOP, one(1)).unwrap();
     settle().await;
-    let task = AgentEvent::Told { input: None, text: Untrusted::new("refuse".to_owned()) };
-    assert_eq!(events(&host, 1), [task, ended(AgentEnd::Stopped)]);
+    let task = |text: &str| {
+        let text = Untrusted::new(text.to_owned());
+        AgentEvent::Told { input: None, text }
+    };
+    assert_eq!(events(&host, 1), [task("refuse"), ended(AgentEnd::Stopped)]);
+
+    // Its session is there by then, and still never begins.
+    let host = self::host();
+    let made = "stopped as it is made";
+    host.ask(name::START, start(1, made)).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1), [task(made), ended(AgentEnd::Stopped)]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_agent_that_was_stopped_as_it_left_was_stopped() {
+async fn an_agent_that_was_stopped_ended_for_that_reason_however_late_it_was_stopped() {
+    for task in ["stopped as it is refused", "stopped as it leaves", "stopped once it left"] {
+        let host = host();
+        host.ask(name::START, start(1, task)).unwrap();
+        settle().await;
+        assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)), "{task}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_is_told_something_as_it_leaves_still_says_why_it_left() {
     let host = host();
-    host.ask(name::START, start(1, "stopped as it leaves")).unwrap();
+    host.ask(name::START, start(1, "told as it leaves")).unwrap();
     settle().await;
-    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::SignIn)));
 }
 
 #[tokio::test(start_paused = true)]

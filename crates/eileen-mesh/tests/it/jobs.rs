@@ -54,7 +54,7 @@ impl SessionStarter for Player {
         let mut draw = Draw(self.seed);
         Box::pin(async move {
             let write = |words: String| log.lock().unwrap().entry(agent).or_default().push(words);
-            session.report(AgentEvent::Started { model: None });
+            session.report(AgentEvent::Started { model: None, folder: None });
             let mut words = start.task;
             loop {
                 write(words.clone());

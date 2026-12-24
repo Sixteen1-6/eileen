@@ -8,7 +8,7 @@
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended before a computer that closes lets it go
+//! - A home hears how each agent ended, and then goodbye, before a computer that closes lets it go
 //!   ([`End::HostClosed`]), if it takes that in within [`LAST_NEWS_DEADLINE`].
 
 #[cfg(test)]
@@ -83,8 +83,11 @@ async fn run<S: AsyncRead + AsyncWrite>(
             heard = listen => heard,
             told = entry(news.as_mut()), if room => match told {
                 Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
-                // The last of it has to leave before anybody says goodbye.
-                Err(End::HostClosed) => return conn.flush().await.err().unwrap_or(End::HostClosed),
+                Err(End::HostClosed) => {
+                    // The last of it has to arrive, for which `talk` gives it time.
+                    conn.leave().await;
+                    return End::HostClosed;
+                }
                 Ok(_) => return End::Cut,
                 Err(end) => return end,
             },

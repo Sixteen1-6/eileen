@@ -5,7 +5,9 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
-use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators, MicState};
+use eileen_contracts::hud::{
+    Corner, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
+};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
 };
@@ -51,6 +53,7 @@ fn panel(text: Option<&str>) -> Envelope<Effect> {
             high_contrast: false,
         },
         mic: MicState::Muted,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,
@@ -87,7 +90,7 @@ fn brief(j: JobId) -> Envelope<Effect> {
 }
 
 fn user_starts(watch: &mut SpeedsWatch) {
-    let started = VoiceEvent::SpeechStarted { turn: turn(2), source: 0, replayed: false };
+    let started = VoiceEvent::SpeechStarted { turn: turn(2), source: 0, replayed: false, frame: 0 };
     watch.input(&Input::Voice(started));
 }
 
@@ -216,6 +219,7 @@ fn ended(n: u64) -> Input {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     })
 }
 
@@ -284,7 +288,7 @@ fn a_late_start_for_a_closed_turn_is_not_the_user_talking() {
     assert_eq!(said_after(watch, vec![]), Ok(()), "its events came while capture was off");
     let mut watch = SpeedsWatch::default();
     user_starts(&mut watch);
-    let newer = VoiceEvent::SpeechStarted { turn: turn(3), source: 0, replayed: false };
+    let newer = VoiceEvent::SpeechStarted { turn: turn(3), source: 0, replayed: false, frame: 0 };
     watch.input(&Input::Voice(newer));
     watch.input(&ended(3));
     user_starts(&mut watch);

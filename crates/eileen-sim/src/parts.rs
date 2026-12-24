@@ -483,7 +483,10 @@ impl Device {
                 }
                 self.forget(*speak);
             }
-            AudioCmd::PlayPhrase { .. } | AudioCmd::Earcon(_) | AudioCmd::Record { .. } => {}
+            AudioCmd::PlayPhrase { .. }
+            | AudioCmd::Earcon(_)
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
     }
 

@@ -4,7 +4,7 @@ use std::future::ready;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex, split};
 use tokio::io::{ReadHalf, WriteHalf};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::time::Instant;
 
 use super::*;
@@ -557,7 +557,63 @@ async fn what_comes_with_a_goodbye_is_heard_before_it() {
     assert_eq!(near.next_or_room().await, said("two").map(Some));
     assert_eq!(near.next().await, Ok(Heard::Answer { id, answer: Ok(body("done")) }));
     assert_eq!(near.next_or_room().await, Err(End::Closed));
-    assert!(near.unanswered().is_empty());
+    assert_eq!(near.unanswered(), Vec::<u64>::new());
+}
+
+#[tokio::test]
+async fn the_last_words_arrive_over_tcp_though_the_other_computer_still_talks() {
+    let (one, two) = paired();
+    let (dials, listens) = (TcpSocket::new_v4().unwrap(), TcpSocket::new_v4().unwrap());
+    // Nearly all of it still waits on the computer that says it when that computer is done.
+    dials.set_recv_buffer_size(4096).unwrap();
+    listens.set_send_buffer_size(1 << 20).unwrap();
+    listens.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = listens.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (near, far) = tokio::join!(
+        async {
+            let stream = dials.connect(address).await.unwrap();
+            dial(stream, &one, two.keys().public(), about(), fresh(3)).await.unwrap()
+        },
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            accept(stream, &two, about(), offer, fresh(4)).await.unwrap()
+        },
+    );
+    let (mut near, Accepted::Linked(mut far)) = (near, far) else { panic!("it asked to link") };
+    for _ in 0..8 {
+        far.tell("agent.said", &body(&"x".repeat(100_000))).unwrap();
+    }
+    // Nobody reads this any more.
+    near.ask("agent.start", &Body::new()).unwrap();
+    near.pipe.flush().await.unwrap();
+    let says = async move { far.leave().await };
+    let hears = async move {
+        let mut heard = 0;
+        loop {
+            match near.next().await {
+                Ok(Heard::Event { .. }) => heard += 1,
+                Ok(other) => panic!("{other:?}"),
+                Err(end) => break (heard, end),
+            }
+        }
+    };
+    assert_eq!(tokio::join!(says, hears).1, (8, End::Closed), "all of it, and a goodbye");
+}
+
+#[tokio::test(start_paused = true)]
+async fn room_that_was_there_still_is_after_the_connection_spoke_for_itself() {
+    let (mut near, mut far) = linked(4096).await;
+    near.pipe.queue(&vec![0; MAX_UNSENT - SPARE - 1 - near.pipe.unsent()]);
+    assert!(near.has_room());
+    for _ in 0..MAX_OPEN {
+        far.ask("hologram.show", &Body::new()).unwrap();
+    }
+    // It refuses them all and says that it is there, and the other computer reads nothing.
+    let waits = async { tokio::join!(far.pipe.flush(), near.next()) };
+    assert!(timeout(SIGN_EVERY * 2, waits).await.is_err(), "there is nothing to hear");
+    assert_eq!((near.pipe.owed(), near.has_room()), (MAX_OPEN, false));
+    assert_eq!(near.tell("agent.said", &body("one")), Ok(()), "what saw room gets it");
 }
 
 #[tokio::test(start_paused = true)]

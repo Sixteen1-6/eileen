@@ -151,11 +151,6 @@ async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
 async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
     let host = host();
     let (mut home, mut here) = linked(1 << 16).await;
-    let serves = async {
-        let end = talk(&mut here, Some(&host), None).await;
-        here.close().await;
-        end
-    };
     let closes = async {
         settle().await;
         for (number, task) in [(1, "work"), (2, "hang")] {
@@ -163,8 +158,9 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
         }
         settle().await;
         host.close().await;
+        Instant::now()
     };
-    let hears = async {
+    let hears = async move {
         let mut ends = Vec::new();
         loop {
             match home.next().await {
@@ -179,8 +175,10 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
             }
         }
     };
-    let (end, (), (heard_end, ends)) = tokio::join!(serves, closes, hears);
+    let talks = talk(&mut here, Some(&host), None);
+    let (end, since, (heard_end, ends)) = tokio::join!(talks, closes, hears);
     assert_eq!((end, heard_end), (End::HostClosed, End::Closed));
+    assert_eq!(since.elapsed(), Duration::ZERO, "it waits no longer than the home needs");
     let both = [1, 2].map(|number| (id(number), ended(AgentEnd::NodeClosed)));
     assert_eq!(ends, both);
     // One that comes later is let go at once.
@@ -193,18 +191,13 @@ async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes(
     let host = host();
     // What waits to be sent takes longer than a goodbye may.
     let (mut home, mut here) = linked_over(slow(768 * 1024)).await;
-    let serves = async {
-        let end = talk(&mut here, Some(&host), None).await;
-        here.close().await;
-        end
-    };
     let closes = async {
         settle().await;
         host.ask(name::START, start(1, "burst")).unwrap();
         settle().await;
         host.close().await;
     };
-    let hears = async {
+    let hears = async move {
         let mut last = None;
         loop {
             match home.next().await {
@@ -214,10 +207,46 @@ async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes(
             }
         }
     };
-    let (end, (), (heard_end, last)) = tokio::join!(serves, closes, hears);
+    let talks = talk(&mut here, Some(&host), None);
+    let (end, (), (heard_end, last)) = tokio::join!(talks, closes, hears);
     assert_eq!((end, heard_end), (End::HostClosed, End::Closed), "a goodbye, not a cut");
     let last: AgentNews = serde_json::from_value(Value::Object(last)).unwrap();
     assert_eq!(last.entry.event, ended(AgentEnd::NodeClosed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice() {
+    let host = host();
+    let (mut home, mut here) = linked_over(slow(100 * 1024)).await;
+    let talks = async {
+        let end = talk(&mut here, Some(&host), None).await;
+        // Not needed, and it must go on where the talk was broken off.
+        here.close().await;
+        end
+    };
+    let closes = async {
+        settle().await;
+        host.ask(name::START, start(1, "two megabytes")).unwrap();
+        settle().await;
+        host.close().await;
+    };
+    let hears = async move {
+        let mut numbers = Vec::new();
+        loop {
+            match home.next().await {
+                Ok(Heard::Event { with, .. }) => {
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    numbers.push(news.entry.seq);
+                }
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, numbers),
+            }
+        }
+    };
+    let (end, (), (heard_end, numbers)) = tokio::join!(talks, closes, hears);
+    assert_eq!((end, heard_end), (End::HostClosed, End::Cut));
+    assert!((20..100).contains(&numbers.len()), "{}", numbers.len());
+    assert!(numbers.iter().copied().eq(1..=numbers.len() as u64), "in order: {numbers:?}");
 }
 
 #[tokio::test(start_paused = true)]
