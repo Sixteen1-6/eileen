@@ -294,6 +294,8 @@ impl Core {
 
     /// Another app took or released the microphone. Taking it stops playback and synthesis
     /// without changing capture or the user's mute; the speech ring may now replay call audio.
+    /// A change asks the audio component to stamp it with a capture frame (decision D107); a
+    /// notice repeated is not sent on, since a second release would count back over the gap.
     pub(crate) fn set_mic_in_use_elsewhere(&mut self, cx: &mut Cx<'_>, in_use: bool) {
         if in_use {
             self.replay_may_include_call = true;
@@ -301,6 +303,9 @@ impl Core {
             self.silence_to_hud();
         }
         let mut out = Vec::new();
+        if self.turns.mic_in_use_elsewhere() != in_use {
+            out.push(Out::Audio(AudioCmd::MicElsewhere(in_use)));
+        }
         self.turns.set_mic_in_use_elsewhere(in_use, &mut out);
         self.apply(cx, out);
     }

@@ -4,7 +4,7 @@ use std::future::pending;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, sleep_until};
@@ -108,7 +108,7 @@ impl Contact {
             Reach::Up { since, .. } => Some(*since),
             Reach::Away { .. } => None,
         };
-        *reach = Reach::Up { since: before.unwrap_or(now), release };
+        *reach = Reach::Up { since: before.unwrap_or(now), release: Untrusted::new(release) };
         drop(reach);
         if before.is_none() {
             self.tell(Happened::Up);

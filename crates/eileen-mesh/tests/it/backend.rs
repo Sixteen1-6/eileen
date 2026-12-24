@@ -2,8 +2,9 @@
 
 use std::future::{pending, ready};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_mesh::backend::{
     Carried, Carry, Happened, Machine, MeshError, MeshEvent, Pending, Reach,
 };
@@ -16,17 +17,19 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 
 use self::suite::{Bench, Player, every_case};
-use super::jobs::node;
+use super::jobs::{Dials, node, two};
 use super::sim::{Draw, roster};
 
 #[path = "../conformance/backend.rs"]
 mod suite;
 
 /// A host in this process, with nothing between: what every other way is measured against.
+#[derive(Clone)]
 struct Beside {
     machine: MachineId,
     host: Host,
     events: Sender<MeshEvent>,
+    away: Arc<AtomicBool>,
 }
 
 fn host() -> Host {
@@ -44,13 +47,23 @@ impl Beside {
                     tell.send(MeshEvent { machine: from.clone(), what: Happened::News(news) });
             }
         });
-        Self { machine, host, events }
+        Self { machine, host, events, away: Arc::default() }
+    }
+
+    fn reach(&self, there: bool) {
+        self.away.store(!there, Ordering::Relaxed);
+        let what = if there { Happened::Up } else { Happened::Away };
+        let _unheard = self.events.send(MeshEvent { machine: self.machine.clone(), what });
     }
 }
 
 impl Carry for Beside {
     fn machines(&self) -> Pending<'_, Vec<Machine>> {
-        let reach = Reach::Up { since: WallTime(5), release: "0.1.0".to_owned() };
+        let reach = if self.away.load(Ordering::Relaxed) {
+            Reach::Away { since: None, why: None }
+        } else {
+            Reach::Up { since: WallTime(5), release: Untrusted::new("0.1.0".to_owned()) }
+        };
         let machine = Machine { id: Some(self.machine.clone()), label: "beside".to_owned(), reach };
         Box::pin(async { Ok(vec![machine]) })
     }
@@ -59,6 +72,9 @@ impl Carry for Beside {
         Box::pin(async move {
             if *machine != self.machine {
                 return Err(MeshError::NoMachine);
+            }
+            if self.away.load(Ordering::Relaxed) {
+                return Err(MeshError::Away("asleep".to_owned()));
             }
             Ok(self.host.ask(name, with)?)
         })
@@ -72,8 +88,10 @@ impl Carry for Beside {
 #[tokio::test(start_paused = true)]
 async fn a_host_in_this_process_conforms() {
     let machine = MachineId::from_random([1; 16]);
-    let backend = Carried(Beside::new(machine.clone()));
-    every_case(&Bench { backend: &backend, machine }).await;
+    let beside = Beside::new(machine.clone());
+    let backend = Carried(beside.clone());
+    let reach = move |there| beside.reach(there);
+    every_case(&Bench { backend: &backend, machine, reach: Some(&reach) }).await;
 }
 
 /// Two whole nodes that pair with a code, and real connections between them, as the commands run
@@ -99,11 +117,37 @@ async fn another_computer_over_tcp_conforms() {
         let paired = tokio::try_join!(says_yes, other.join(&place, &code, None, "one"));
         paired.unwrap();
         assert_eq!(events.recv().await.unwrap().what, Happened::Up);
-        every_case(&Bench { backend: &backend, machine }).await;
+        every_case(&Bench { backend: &backend, machine, reach: None }).await;
     };
     tokio::select! {
         () = cases => {}
         () = serves.run(Some(Box::new(listener)), pending()) => panic!("the home ended"),
         () = works.run(None, pending()) => panic!("the other computer ended"),
+    }
+}
+
+/// The same two over a network that can be taken away.
+#[tokio::test(start_paused = true)]
+async fn another_computer_that_comes_and_goes_conforms() {
+    for seed in 0..10 {
+        let mut draw = Draw(seed);
+        let (one, two, net, listener) = two(&mut draw);
+        net.lock().unwrap().mend();
+        let machine = two.machine().clone();
+        let dials = || Box::new(Dials(Arc::clone(&net)));
+        let (home, serves) = node(one, host(), dials(), Draw(draw.next()));
+        let (_, works) = node(two, host(), dials(), Draw(draw.next()));
+        let mut events = home.events();
+        let backend = Carried(home);
+        let cases = async {
+            assert_eq!(events.recv().await.unwrap().what, Happened::Up);
+            let reach = |there| net.lock().unwrap().reach(there);
+            every_case(&Bench { backend: &backend, machine, reach: Some(&reach) }).await;
+        };
+        tokio::select! {
+            () = cases => {}
+            () = serves.run(Some(listener), pending()) => panic!("the home ended"),
+            () = works.run(None, pending()) => panic!("the other computer ended"),
+        }
     }
 }

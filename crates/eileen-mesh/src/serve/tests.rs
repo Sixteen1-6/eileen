@@ -7,7 +7,7 @@ mod world;
 
 use std::time::Duration;
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentNews, name};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 use tokio::time::{Instant, sleep};
@@ -58,7 +58,8 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     node.is_up().await;
     assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
 
-    let up = Reach::Up { since: WallTime(5), release: "0.1.0".to_owned() };
+    let release = Untrusted::new("0.1.0".to_owned());
+    let up = Reach::Up { since: WallTime(5), release };
     let machine = Machine { id: Some(id(2)), label: "worker".to_owned(), reach: up.clone() };
     assert_eq!(home.node.machines().await, Ok(vec![machine]));
     // Nothing can be asked of a home, so it is not among them.
@@ -283,5 +284,5 @@ async fn what_another_computer_says_of_itself_is_shown_on_one_line() {
     let _node = Computer::start((Parts { release, ..node }, disk), None);
     home.is_up().await;
     let Reach::Up { release, .. } = home.other() else { panic!("it is up") };
-    assert_eq!(release, "0.2[2J owned");
+    assert_eq!(release.get(), "0.2[2J owned");
 }

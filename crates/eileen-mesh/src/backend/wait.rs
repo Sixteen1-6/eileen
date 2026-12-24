@@ -25,8 +25,12 @@ use crate::node::MachineId;
 
 /// How long an agent goes unlooked at while nothing is heard of it.
 const LOOK_EVERY: Duration = Duration::from_secs(10);
+/// How long a look has at least before it counts as one that got no answer.
+const LOOK: Duration = Duration::from_secs(5);
 /// The longest wait there is; a caller that asks for more gets this.
 const LONGEST: Duration = Duration::from_hours(24);
+/// How many questions in a row are looked up, each of which was answered in that time.
+const QUESTIONS: usize = 8;
 
 pub(super) async fn wait<B: MeshBackend + ?Sized>(
     backend: &B,
@@ -37,18 +41,23 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
     let ends = Instant::now() + within.min(LONGEST);
     // Before the first look, so that nothing happens unseen between the two.
     let mut events = backend.events();
-    let mut seen = Err(MeshError::NoAnswer);
+    let mut seen = None;
     loop {
-        match timeout_at(ends, look(backend, machine, agent)).await {
+        let asked = Instant::now();
+        // The first one has its time even when the wait has none.
+        let by = if seen.is_none() { ends.max(asked + LOOK) } else { ends };
+        match timeout_at(by, look(backend, machine, agent)).await {
             Ok(Ok(agent)) if needs_somebody(&agent) => return Ok(agent),
             Ok(Err(error)) if !error.may_pass() => return Err(error),
-            Ok(now) => seen = now,
-            Err(_) => return seen,
+            Ok(now) => seen = Some(now),
+            // What was seen before says nothing of an agent whose computer has fallen silent.
+            Err(_) if asked.elapsed() >= LOOK => return Err(MeshError::NoAnswer),
+            Err(_) => {}
         }
         let again = ends.min(Instant::now() + LOOK_EVERY);
         _ = timeout_at(again, hint(&mut events, machine, agent)).await;
         if Instant::now() >= ends {
-            return seen;
+            return seen.unwrap_or(Err(MeshError::NoAnswer));
         }
     }
 }
@@ -58,18 +67,23 @@ pub(super) async fn question<B: MeshBackend + ?Sized>(
     machine: &MachineId,
     agent: AgentId,
 ) -> Result<Option<Question>, MeshError> {
-    let Some(number) = look(backend, machine, agent).await?.question else { return Ok(None) };
-    let read = ReadAgent { agent, after: number.saturating_sub(1), limit: 1 };
-    let page = backend.read(machine, read).await?;
-    // Somebody may have answered it meanwhile.
-    if page.agent.question != Some(number) {
-        return Ok(None);
+    let mut asks = look(backend, machine, agent).await?.question;
+    for _ in 0..QUESTIONS {
+        let Some(number) = asks else { return Ok(None) };
+        let read = ReadAgent { agent, after: number.saturating_sub(1), limit: 1 };
+        let page = backend.read(machine, read).await?;
+        if page.agent.question == Some(number) {
+            let entry = page.entries.into_iter().find(|entry| entry.seq == number);
+            let entry = entry.ok_or(MeshError::Unreadable)?;
+            let AgentEvent::Asked { parts } = entry.event else {
+                return Err(MeshError::Unreadable);
+            };
+            return Ok(Some(Question { number, asked: entry.at, parts }));
+        }
+        // Somebody answered it meanwhile. Another one may be open.
+        asks = page.agent.question;
     }
-    let entry = page.entries.into_iter().find(|entry| entry.seq == number);
-    Ok(entry.and_then(|entry| {
-        let AgentEvent::Asked { parts } = entry.event else { return None };
-        Some(Question { number, asked: entry.at, parts })
-    }))
+    Err(MeshError::NoAnswer)
 }
 
 /// An agent as it is now.

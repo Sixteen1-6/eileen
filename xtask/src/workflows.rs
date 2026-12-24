@@ -5,7 +5,7 @@
 //! lints the configuration that ships as well as every target, and check 11's configuration: the
 //! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
 //! warnings; and that ONNX Runtime is opened and never linked, and is there where tests open it.
-//! The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! The lane fixtures run the shell steps that choose and enforce the lanes, including the
 //! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
 //! that drops or changes one of these steps fails the pull request that makes it.
 
@@ -17,10 +17,10 @@ mod tests {
     mod deps_age;
     mod fuzz;
     #[cfg(unix)]
+    mod lanes;
+    #[cfg(unix)]
     mod macos;
     mod mergify;
-    #[cfg(unix)]
-    mod mesh;
     mod native;
     mod pending;
     mod public_docs;
@@ -111,7 +111,7 @@ mod tests {
     }
 
     /// Run a step of `ci.yml` with the runner's Bash flags. Fixtures can substitute commands
-    /// such as npm and cargo, and read the step's outputs in a scratch directory.
+    /// such as cargo, and read the step's outputs in a scratch directory.
     #[cfg(unix)]
     pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
         bash_step_of(CI, name, label, setup)

@@ -87,7 +87,7 @@ impl SessionStarter for Player {
 }
 
 /// The network, as the computer that dials sees it.
-struct Bad {
+pub(super) struct Bad {
     draw: Draw,
     home: mpsc::Sender<Wire>,
     /// Until then nobody is reached.
@@ -98,13 +98,30 @@ struct Bad {
 }
 
 impl Bad {
+    /// From now on whoever dials gets through, and the connection stays.
+    pub(super) fn mend(&mut self) {
+        (self.fails, self.away) = (false, Instant::now());
+    }
+
+    /// Takes the computer away, or brings it back.
+    pub(super) fn reach(&mut self, there: bool) {
+        self.away = Instant::now() + if there { Duration::ZERO } else { 24 * 3600 * SECOND };
+        if !there {
+            self.cut();
+        }
+    }
+
+    fn cut(&self) {
+        self.connections.iter().for_each(JoinHandle::abort);
+    }
+
     /// Opens the next connection, if there is a network.
     fn open(&mut self) -> Option<Wire> {
         if self.fails && Instant::now() >= self.away && self.draw.below(6) == 0 {
             // Sometimes the computer is away for longer than anybody waits for it.
             self.away = Instant::now() + Duration::from_millis(self.draw.below(150_000));
         }
-        if self.fails && Instant::now() < self.away {
+        if Instant::now() < self.away {
             return None;
         }
         let faults = [Fault::Cut, Fault::Silence, Fault::Damage];
@@ -125,7 +142,7 @@ impl Network for Dials {
     }
 }
 
-struct Dials(Arc<Mutex<Bad>>);
+pub(super) struct Dials(pub(super) Arc<Mutex<Bad>>);
 
 struct Listens(mpsc::Receiver<Wire>);
 
@@ -253,7 +270,7 @@ fn player(log: &Log, seed: u64) -> Host {
 }
 
 /// Two paired computers, of which the second dials the first, and the network between them.
-fn two(draw: &mut Draw) -> (Roster, Roster, Arc<Mutex<Bad>>, Box<dyn Listener>) {
+pub(super) fn two(draw: &mut Draw) -> (Roster, Roster, Arc<Mutex<Bad>>, Box<dyn Listener>) {
     let (mut one, mut two) = (roster(1), roster(2));
     one.pair(two.keys().public(), "two", None).unwrap();
     two.pair(one.keys().public(), "one", Some("home:1")).unwrap();
@@ -301,7 +318,7 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
             assert_eq!(*log.lock().unwrap(), told, "seed {seed}: each once and in order");
 
             // Once the network is good, home has everything.
-            bad.lock().unwrap().fails = false;
+            bad.lock().unwrap().mend();
             let did: BTreeMap<_, _> = told.keys().map(|id| (*id, journal(&host, *id))).collect();
             let count = |all: &BTreeMap<_, Vec<_>>| all.values().map(Vec::len).sum::<usize>();
             let mut heard = BTreeMap::new();
@@ -389,7 +406,7 @@ async fn no_order_is_carried_out_twice_though_eileen_crashes_there_again_and_aga
                 let lasts = Duration::from_millis(crashes.below(60_000));
                 assert!(timeout(lasts, works.run(None, pending())).await.is_err(), "it ended");
                 // It has no time for a goodbye.
-                bad.lock().unwrap().connections.iter().for_each(JoinHandle::abort);
+                bad.lock().unwrap().cut();
             }
         };
         let person = async {

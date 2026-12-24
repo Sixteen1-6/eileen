@@ -536,7 +536,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "Reads what an agent did.",
       "properties": {
         "after": {
-          "description": "The last number the reader has; 0 for none.",
+          "description": "The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
