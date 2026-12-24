@@ -133,8 +133,8 @@ fn roster(seed: u8) -> Roster {
 
 fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
-    one.pair(two.keys().public(), "two").unwrap();
-    two.pair(one.keys().public(), "one").unwrap();
+    one.pair(two.keys().public(), "two", None).unwrap();
+    two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 

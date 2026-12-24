@@ -960,6 +960,7 @@ dependencies = [
 name = "eileen-apps"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "clap",
  "eileen-contracts",
  "ort",
@@ -1301,6 +1302,8 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "eileen-contracts",
+ "eileen-rt",
+ "eileen-stdx",
  "serde",
  "serde_json",
  "sha1",

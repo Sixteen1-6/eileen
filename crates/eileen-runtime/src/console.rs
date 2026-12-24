@@ -5,11 +5,12 @@
 //!
 //! - **Lines.** An event gives one line, or none. What Eileen answers and an error's sentence with
 //!   its fix are printed on as many rows as they need instead. She starts; speech loads,
-//!   listens, is muted, stops and starts again, with the reason; the brain is ready, stops, or is
-//!   still starting, or starting again after it stopped, when a question comes for it (the core
-//!   says nothing at each retry of one that never gets ready). A line comes only when one of
-//!   these changes. A lag notice gives one too, so a console that fell behind says so. A job is
-//!   shown by the name its `JobAccepted` gave it, and by its id when the view never saw that event.
+//!   listens, is muted, stops and starts again, with the reason; the brain is ready, stops, with
+//!   the reason in the core's error, or is still starting, or starting again after it stopped,
+//!   when a question comes for it (the core says nothing at a retry that fails for the same
+//!   reason). A line comes only when one of these changes. A lag notice gives one too, so a
+//!   console that fell behind says so. A job is shown by the name its `JobAccepted` gave it, and
+//!   by its id when the view never saw that event.
 //! - **An answer** is printed as it grows, each part once: `says` for what is sent to be said
 //!   aloud, `shows` for what the core sends to the screen instead (muted, in a call, with no
 //!   speech process, the part of a reply that is only for the screen, a deep answer, a lookup's
@@ -66,7 +67,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 
-use eileen_contracts::bus::{BusEvent, CancelSource, FixAction, QueueReason, TurnRoute, UserError};
+use eileen_contracts::bus::{
+    BusEvent, CancelSource, FixAction, QueueReason, TurnRoute, UserError, UserErrorKind,
+};
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::ids::{Envelope, JobId, TurnId};
 use eileen_contracts::jobs::{JobKind, Route};
@@ -266,7 +269,9 @@ impl<W: Write> Console<W> {
         let mut lines = vec![fit("heard", &plain(text))];
         let waiting = match self.brain {
             Brain::Starting => Some("still starting: the answer comes once it is ready"),
-            Brain::Down => Some(BRAIN_DOWN),
+            Brain::Down => {
+                Some("stopped, starting again: the answer, or why there is none, comes next")
+            }
             Brain::Ready => None,
         };
         if std::mem::take(&mut self.to_brain)
@@ -277,9 +282,10 @@ impl<W: Write> Console<W> {
         lines
     }
 
-    /// The rows of an error, which may say that the brain stopped.
+    /// The rows of an error. Its kind says whether the brain stopped, not its fix, which another
+    /// error can share.
     fn error(&mut self, error: &UserError) -> Vec<String> {
-        if brain_stopped(error) {
+        if error.kind == UserErrorKind::BrainStopped {
             self.brain = Brain::Down;
         }
         wrap("error", &self.error_words(error))
@@ -310,7 +316,7 @@ impl<W: Write> Console<W> {
         let fix = match fix {
             Some(FixAction::OpenUri { uri }) => format!(" To fix it, open {uri}"),
             Some(FixAction::Doctor { area }) => {
-                format!(" To find out why, run: eileen doctor {area}")
+                format!(" To check it, run: eileen doctor {area}")
             }
             Some(FixAction::Setting { change }) => {
                 format!(" To fix it, set {} to {}", change.key, change.value)
@@ -352,20 +358,11 @@ impl<W: Write> Console<W> {
 enum Brain {
     /// Not ready yet since the run began.
     Starting,
-    /// It stopped by itself, and the core starts it again, at each retry without a word.
+    /// It stopped by itself, and the core starts it again. A retry that fails for the same reason
+    /// is not told.
     Down,
     /// Ready, or the view missed what would say otherwise.
     Ready,
-}
-
-/// What a question for a brain that stopped is told.
-const BRAIN_DOWN: &str = "stopped, starting again: if no answer comes, run eileen doctor claude";
-
-/// Whether `error` is the core's for a brain that stopped by itself: the one error whose fix is
-/// `eileen doctor claude` (`user_error::brain_stopped` in the core). The contract has no kind of
-/// its own for it.
-fn brain_stopped(error: &UserError) -> bool {
-    matches!(&error.fix, Some(FixAction::Doctor { area }) if area == "claude")
 }
 
 /// The label of a part that runs in its own process.

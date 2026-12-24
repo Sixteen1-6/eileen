@@ -80,7 +80,8 @@ pub enum AskError {
     /// The other node has not greeted, or the conversation ended.
     #[error("the other computer is not there yet")]
     NotGreeted,
-    /// [`MAX_OPEN`] requests are open.
+    /// [`MAX_OPEN`] requests wait for their answers, those that [expired](Heard::Expired) among
+    /// them: the other node still owes these, and one that is owed more ends the connection.
     #[error("{MAX_OPEN} requests are already open")]
     Full,
     /// The name is not one.
@@ -99,6 +100,8 @@ pub struct Talk {
     next: u64,
     /// This node's open requests, with when each expires.
     asked: BTreeMap<u64, Duration>,
+    /// Those that expired and were not answered yet. The other node counts them as open.
+    late: BTreeSet<u64>,
     /// The other node's open requests.
     owed: BTreeSet<u64>,
 }
@@ -117,7 +120,8 @@ impl Talk {
     pub fn new(about: About, now: Duration) -> (Self, Vec<u8>) {
         let hello = envelope::hello(&about);
         let state = State::Waiting(now.saturating_add(GREETING_DEADLINE));
-        (Self { about, state, next: 1, asked: BTreeMap::new(), owed: BTreeSet::new() }, hello)
+        let (asked, late, owed) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        (Self { about, state, next: 1, asked, late, owed }, hello)
     }
 
     /// Takes one message, and appends to `out` the messages to send back. An error ends the
@@ -161,6 +165,7 @@ impl Talk {
             Message::Hello(_) | Message::Other => return None,
             Message::Event { name, with } => return Some(Heard::Event { name, with }),
             Message::Answer { id, answer } => {
+                self.late.remove(&id);
                 return self.asked.remove(&id).map(|_| Heard::Answer { id, answer });
             }
             Message::Unusable { id } => (id, Refusal::new(BAD_REQUEST, "the request has no name")),
@@ -193,7 +198,7 @@ impl Talk {
         now: Duration,
     ) -> Result<(u64, Vec<u8>), AskError> {
         self.may_send(name)?;
-        if self.asked.len() >= MAX_OPEN {
+        if self.asked.len().saturating_add(self.late.len()) >= MAX_OPEN {
             return Err(AskError::Full);
         }
         let id = self.next;
@@ -240,7 +245,9 @@ impl Talk {
             }
             State::Waiting(_) | State::Greeted | State::Ended => {
                 let late = self.asked.extract_if(.., |_, until| now >= *until);
-                Ok(late.map(|(id, _)| Heard::Expired(id)).collect())
+                let late: Vec<_> = late.map(|(id, _)| id).collect();
+                self.late.extend(&late);
+                Ok(late.into_iter().map(Heard::Expired).collect())
             }
         }
     }
@@ -250,6 +257,7 @@ impl Talk {
     pub fn end(&mut self) -> Vec<u64> {
         self.state = State::Ended;
         self.owed.clear();
+        self.late.clear();
         std::mem::take(&mut self.asked).into_keys().collect()
     }
 

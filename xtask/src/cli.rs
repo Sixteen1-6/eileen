@@ -23,7 +23,7 @@ commands:
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
   eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
   lint-repo  the fast repository checks (BUILD.md section 4b.3)
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30, 31)
   setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
              fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
@@ -64,7 +64,7 @@ cargo xtask pre-push [--base <rev>]
 cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--base <rev>]
   --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
                fuzzes as many targets at once as it has compile jobs
-  --build      build every target, on Linux only, since some call Linux code; takes every slot
+  --build      build every target without optimizing it, on Linux only, since some call Linux code
   --list       print the targets whose entry reads its input, one per line (no slot)
   --touched    print those of them the commits since --base touch (no slot)
   --base       for --touched, the commit they are counted from (default origin/main)
