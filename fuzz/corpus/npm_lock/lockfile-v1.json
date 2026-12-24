@@ -1,0 +1,13 @@
+{
+  "name": "old",
+  "version": "1.0.0",
+  "lockfileVersion": 1,
+  "requires": true,
+  "dependencies": {
+    "@modelcontextprotocol/server-filesystem": {
+      "version": "2025.8.21",
+      "resolved": "https://registry.npmjs.org/x.tgz",
+      "integrity": "sha512-AAAA"
+    }
+  }
+}

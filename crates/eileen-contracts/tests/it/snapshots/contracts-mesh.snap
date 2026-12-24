@@ -7,7 +7,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "An agent, as its node sees it.",
       "properties": {
         "folder": {
-          "description": "The folder it works in.",
+          "description": "The folder it works in: the one asked for, until it says where it really works.",
           "type": "string",
           "x-eileen-text": "untrusted"
         },
@@ -26,9 +26,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "minimum": 0,
           "type": "integer"
         },
+        "question": {
+          "description": "The number of the entry that asks its open question, the oldest one's if it has several;\n`None` when it asks nothing.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "route": {
           "$ref": "#/$defs/Route",
           "description": "Its route."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WallTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when, by the node's own clock."
         },
         "state": {
           "$ref": "#/$defs/AgentState",
@@ -111,6 +131,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "description": "Its program is ready.",
           "properties": {
+            "folder": {
+              "description": "The whole path of the folder it works in, once known.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
             "kind": {
               "const": "started",
               "type": "string"
@@ -183,7 +211,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "id": {
               "description": "The vendor's id for the use.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             },
             "input": {
               "description": "Its input, cut by the node.",
@@ -195,7 +224,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             "tool": {
               "description": "The tool.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             }
           },
           "required": [
@@ -211,7 +241,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "id": {
               "description": "The vendor's id for the use.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             },
             "kind": {
               "const": "tool_done",
@@ -382,14 +413,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The agent as it is now. There is more to read while its `last` is past this page's."
         },
         "entries": {
-          "description": "The entries.",
+          "description": "The entries, such an open question first.",
           "items": {
             "$ref": "#/$defs/AgentEntry"
           },
           "type": "array"
         },
         "first_kept": {
-          "description": "The first number the node still has. When it is past the one the reader wanted next, the\nentries between them are gone.",
+          "description": "The first number from which on the node has every entry. When it is past the one the reader\nwanted next, the entries between them are gone, except for questions that are still open.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -505,7 +536,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "Reads what an agent did.",
       "properties": {
         "after": {
-          "description": "The last number the reader has; 0 for none.",
+          "description": "The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -558,7 +589,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The new agent's id, made by the asker."
         },
         "folder": {
-          "description": "The folder it works in, on the node.",
+          "description": "The folder it works in, on the node, by its whole path; empty for a new one of its own. A\nnode refuses a folder that its own `jobs.folder` could not be (BUILD.md section 2.15).",
           "type": "string"
         },
         "label": {

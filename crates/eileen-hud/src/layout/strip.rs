@@ -17,8 +17,8 @@ use eileen_contracts::jobs::{JobStatus, Tier};
 use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
 use super::{
-    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, WIDTH, bold, centred,
-    lines_for, offset, panel, portion, right, signed, span, tail, text,
+    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
+    centred, lines_for, offset, panel, portion, right, signed, span, tail, text,
 };
 use crate::draw::{Align, Icon, Item, Rect, Rgba, Text, Weight};
 
@@ -54,8 +54,8 @@ const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 /// One row of the strip.
 #[derive(Debug)]
 pub(super) enum Row<'a> {
-    /// The mic button and the mic's state, and whether the conversation window is open.
-    Mic(&'a MicState, bool),
+    /// The mic button and the mic's state, with a ring while the conversation window is open.
+    Mic(&'a HudState),
     /// The first run's choices, its getting-ready bar or its reveal.
     FirstRun(FirstRun),
     /// An open approval.
@@ -122,7 +122,7 @@ impl Row<'_> {
 /// heard words and the thumbnail, which show only in what it leaves. The caller leaves out of
 /// `room` what the overlay must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
-    let mut rows = vec![Row::Mic(&state.mic, state.conversation.is_some())];
+    let mut rows = vec![Row::Mic(state)];
     let mut used = height(&rows, ctx);
     let mut push = |rows: &mut Vec<Row<'a>>, row: Row<'a>| {
         let more = ctx.px(GAP).saturating_add(ctx.px(row.height()));
@@ -203,7 +203,7 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
     for row in rows {
         let Some(rect) = stack.take(ctx.px(row.height())) else { break };
         match row {
-            Row::Mic(state, ring) => mic(items, state, *ring, rect, ctx),
+            Row::Mic(state) => mic(items, state, rect, ctx),
             Row::FirstRun(first_run) => first_run::draw(items, first_run, rect, ctx),
             Row::Heard(heard) => self::heard(items, heard, rect, ctx),
             Row::Lease(lease) => self::lease(items, lease, rect, ctx),
@@ -220,35 +220,46 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
     }
 }
 
-/// The mic button, which toggles mute, with a ring while the conversation window is open, and
-/// the mic's state beside it.
-fn mic(items: &mut Vec<Item>, mic: &MicState, ring: bool, row: Rect, ctx: Ctx<'_>) {
+/// The mic button, with a ring while the conversation window is open, and the mic's state beside
+/// it, or that the display is out of date when the HUD could not read what the core said last. A
+/// click on it mutes, and on a mic shown as muted it ends that mute and no other.
+fn mic(items: &mut Vec<Item>, state: &HudState, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
     let size = ctx.px(BUTTON);
     let button = Rect { x: row.x, y: row.y, w: size, h: size };
-    let (icon, colour, label) = match mic {
-        MicState::LoadingSpeech => (Icon::Hourglass, theme.dim, "Loading speech".to_owned()),
-        MicState::Listening => (Icon::Mic, theme.text, "Listening".to_owned()),
-        MicState::Hearing { .. } => (Icon::Mic, theme.live, "Hearing".to_owned()),
-        MicState::Muted => (Icon::MicOff, theme.alert, "Muted".to_owned()),
-        MicState::Dictating { target } => {
+    let known = (ctx.standing == Standing::Latest).then_some(&state.mic);
+    let (icon, colour, label) = match known {
+        None => (Icon::Hourglass, theme.warn, "Display out of date".to_owned()),
+        Some(MicState::LoadingSpeech) => (Icon::Hourglass, theme.dim, "Loading speech".to_owned()),
+        Some(MicState::Listening) => (Icon::Mic, theme.text, "Listening".to_owned()),
+        Some(MicState::Hearing { .. }) => (Icon::Mic, theme.live, "Hearing".to_owned()),
+        Some(MicState::Muted) => (Icon::MicOff, theme.alert, "Muted".to_owned()),
+        Some(MicState::Dictating { target }) => {
             (Icon::Keyboard, theme.accent, format!("Dictating into {target}"))
         }
-        MicState::SpeechRestarting => (Icon::Hourglass, theme.dim, "Speech restarting".to_owned()),
+        Some(MicState::SpeechRestarting) => {
+            (Icon::Hourglass, theme.dim, "Speech restarting".to_owned())
+        }
     };
     items.push(Item::Fill { rect: button, radius: size / 2, colour: theme.track });
+    let ring = state.conversation.is_some() && known.is_some();
     let edge = if ring { Some(theme.accent) } else { theme.border };
     if let Some(colour) = edge {
         let width = ctx.line_width();
         items.push(Item::Stroke { rect: button, radius: size / 2, width, colour });
     }
     items.push(Item::Icon { rect: centred(button, ctx.px(ICON).min(size)), icon, colour });
-    items.push(Item::Hit { rect: button, input: HudInput::ToggleMute });
+    let input = if known == Some(&MicState::Muted) {
+        HudInput::Unmute { epoch: state.mute.epoch }
+    } else {
+        HudInput::Mute
+    };
+    items.push(Item::Hit { rect: button, input });
 
     let x = offset(button.x, size + ctx.px(GAP));
     let w = span(x, right(&row));
     let mut label_box = Rect { x, y: button.y, w, h: size };
-    if let MicState::Hearing { level_pct } = mic {
+    if let Some(MicState::Hearing { level_pct }) = known {
         let meter = ctx.px(METER).max(1);
         label_box.h = size.saturating_sub(meter + ctx.px(GAP));
         let track = Rect { x, y: offset(button.y, size.saturating_sub(meter)), w, h: meter };

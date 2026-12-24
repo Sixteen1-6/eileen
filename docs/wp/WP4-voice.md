@@ -917,6 +917,21 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     its first tool that uses it. The release lane copies the library beside the binaries.
     Section 4.1's macOS row should give the library's size by an amendment.
 
+- `wp4/linux-ci-onnx` (the pinned ONNX Runtime in Linux CI): `logic-linux` runs `cargo xtask
+  fetch-native` after its clippy steps and before its tests, as `logic-macos` and `windows-test`
+  do since `wp4/s1-speech-native`, which this follows. The archive, size and SHA256 are section
+  4.1's, unchanged. So the tests that open the library run on Linux too, and fail under CI on
+  every system where it is missing. The library is the only thing fetched: no job has a speech
+  model, so the tests of a real model still run only where a person has one.
+  - **Evidence.** `workflows::tests::native::the_jobs_that_open_onnx_runtime_fetch_the_pinned_one_first`
+    names the three jobs, and failed before the step was there.
+  - **Given up.** No CI test job is without the library now, so the half of
+    `onnx::library::tests::opened_first` for a missing one runs only on a computer that has not
+    fetched it. `without_the_variable_only_the_file_beside_the_program_is_opened` still refuses a
+    missing file in CI.
+  - **Still to come.** #264 runs the Linux tests on `ubuntu-24.04` in a job of its own, which needs
+    the same step once both are on `main`.
+
 - `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
   runs on, with no voice behind them yet, so `eileen-speech` does what it did before.
   - **Speaking.** `speaking::Speaking` takes `Speak`, `Cancel` and `Resume` on the connection's task

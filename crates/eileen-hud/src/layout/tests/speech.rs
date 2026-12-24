@@ -58,7 +58,7 @@ fn the_lease_the_input_lock_the_thumbnail_and_suggestions() {
 
 /// The strip's inputs other than the mic button, with their rectangles.
 fn controls(frame: &Frame) -> Vec<(Rect, HudInput)> {
-    let hits = frame.strip.hits().filter(|(_, input)| **input != HudInput::ToggleMute);
+    let hits = frame.strip.hits().filter(|(_, input)| **input != HudInput::Mute);
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
 }
 

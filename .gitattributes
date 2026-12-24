@@ -25,3 +25,7 @@
 # Fuzz seeds and regressions are bytes, never normalised.
 fuzz/corpus/** binary
 fuzz/regressions/** binary
+# Work package notes only grow, and branches add entries at the same places, so a local
+# merge keeps both sides' lines instead of stopping on a conflict. Read the result: a line
+# both sides rewrote comes out twice.
+docs/wp/*.md merge=union

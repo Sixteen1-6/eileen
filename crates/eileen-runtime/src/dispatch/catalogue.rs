@@ -42,8 +42,8 @@ pub fn core_tools() -> Result<Vec<ToolSpec>, CoreToolsError> {
 fn jobs_dispatch() -> Tool {
     Tool {
         name: "jobs_dispatch",
-        // What a worker can do today is `eileen_core`'s `session_tools` and its `PreToolUse`
-        // answers: whoever widens them says so here.
+        // What a worker can do today is `eileen_core::worker_policy`: whoever widens it says so
+        // here.
         description: "Starts work in the background and answers at once with the job's name and \
             id; what it finds comes later. The worker hears nothing of this conversation, so \
             task says everything. Kinds that work today: deep_answer, a question worth more \

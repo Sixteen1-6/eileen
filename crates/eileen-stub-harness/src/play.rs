@@ -149,7 +149,8 @@ pub(crate) fn read_input(mut reader: impl BufRead, queue: &SyncSender<Input>) {
 }
 
 /// Plays `script` to `out`, serving `input` as it plays: an interrupt is answered between any
-/// two lines and during a delay or a wait, and a user line is kept for the next `AwaitUser`.
+/// two lines and during a delay or a wait, and ends the delays of a turn that has begun
+/// ([`Turn`]), and a user line is kept for the next `AwaitUser`.
 pub(crate) fn play(
     script: &Script,
     input: &Receiver<Input>,
@@ -165,7 +166,9 @@ pub(crate) fn play(
         .find(|event| is_init(event))
         .and_then(|init| init.get("mcp_servers").cloned())
         .unwrap_or_else(|| json!([]));
-    let mut player = Player { input, out, users: 0, closed: false, session_id: None, servers };
+    let turn = Turn::Waiting;
+    let mut player =
+        Player { input, out, users: 0, closed: false, turn, session_id: None, servers };
     for (line, step, event) in script.steps() {
         player.drain()?;
         match step {
@@ -199,6 +202,19 @@ pub(crate) fn play(
     Ok(Ending::Played)
 }
 
+/// How far the turn has come, which says what an interrupt does to it. The real CLI ends a
+/// running turn at an interrupt. What it does with one that comes before the turn's `system/init`
+/// is not recorded, so here that one changes nothing and a driver cannot come to count on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// Its init has not been written.
+    Waiting,
+    /// Its init has been written.
+    Begun,
+    /// It was interrupted after its init, so none of its delays is waited for.
+    Interrupted,
+}
+
 /// The player's state between lines.
 struct Player<'a, W> {
     input: &'a Receiver<Input>,
@@ -208,6 +224,7 @@ struct Player<'a, W> {
     users: usize,
     /// Whether stdin has closed.
     closed: bool,
+    turn: Turn,
     /// The session id of the last `system/init` played, for the narration lines.
     session_id: Option<String>,
     /// The `mcp_servers` of the script's first `system/init`, which `mcp_status` reports
@@ -231,9 +248,10 @@ impl<W: Write> Player<'_, W> {
             .map_err(RunError::Output)
     }
 
-    /// Keeps the session id of a `system/init` event.
+    /// Keeps the session id of a `system/init` event, which begins the turn.
     fn note_session(&mut self, event: &Value) {
         if is_init(event) {
+            self.turn = Turn::Begun;
             self.session_id = event.get("session_id").and_then(Value::as_str).map(str::to_owned);
         }
     }
@@ -272,7 +290,12 @@ impl<W: Write> Player<'_, W> {
             Input::User => self.users = self.users.saturating_add(1),
             Input::Control { request_id, request } => {
                 let response = match request {
-                    Request::Interrupt => json!({ "subtype": "success", "request_id": request_id }),
+                    Request::Interrupt => {
+                        if self.turn == Turn::Begun {
+                            self.turn = Turn::Interrupted;
+                        }
+                        json!({ "subtype": "success", "request_id": request_id })
+                    }
                     Request::Initialize => {
                         json!({ "subtype": "success", "request_id": request_id, "response": {} })
                     }
@@ -311,6 +334,7 @@ impl<W: Write> Player<'_, W> {
         loop {
             if self.users > 0 {
                 self.users -= 1;
+                self.turn = Turn::Waiting;
                 return Ok(true);
             }
             if self.closed {
@@ -323,12 +347,12 @@ impl<W: Write> Player<'_, W> {
         }
     }
 
-    /// Waits `ms`, serving stdin meanwhile.
+    /// Waits `ms`, or until the turn is interrupted, serving stdin meanwhile.
     fn delay(&mut self, ms: u32) -> Result<(), RunError> {
         let clock = clock::system();
         let wait = Duration::from_millis(u64::from(ms));
         let start = clock.mono();
-        loop {
+        while self.turn != Turn::Interrupted {
             let elapsed = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
             let Some(left) = wait.checked_sub(elapsed).filter(|left| !left.is_zero()) else {
                 return Ok(());
@@ -343,6 +367,7 @@ impl<W: Write> Player<'_, W> {
                 Err(RecvTimeoutError::Disconnected) => self.closed = true,
             }
         }
+        Ok(())
     }
 
     /// After the last line: serves stdin until it closes, as the CLI waits for its next turn.

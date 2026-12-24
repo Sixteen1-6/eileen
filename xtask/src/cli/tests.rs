@@ -187,6 +187,38 @@ fn later_commands_are_all_in_the_command_list() {
 }
 
 #[test]
+fn sim_runs_random_seeds_for_minutes_and_else_passes_its_arguments_on() {
+    let seeds = |guard, minutes, profiles: &[&str]| {
+        let profiles = profiles.iter().map(|&name| name.to_owned()).collect();
+        Ok(Command::Seeds(SeedOptions { guard, minutes, profiles }))
+    };
+    let default = GuardOptions::default();
+    let every_slot = GuardOptions { exclusive: true, ..default };
+    assert_eq!(parse_strs(&["sim", "--minutes", "30"]), seeds(every_slot, 30, &[]));
+    let guard = GuardOptions { wait_max: Duration::from_secs(300), ..every_slot };
+    let two = ["sim", "--profile", "default", "--minutes=1", "--wait-max", "5", "--profile=many"];
+    assert_eq!(parse_strs(&two), seeds(guard, 1, &["default", "many"]));
+    for passed in [&[][..], &["--seed", "3", "--profile", "default"]] {
+        let args: Vec<String> = passed.iter().map(|&arg| arg.to_owned()).collect();
+        let command = [&["sim"], passed].concat();
+        let sim = Command::Sim(SimOptions { guard: default, args });
+        assert_eq!(parse_strs(&command), Ok(sim));
+    }
+    for wrong in [
+        &["sim", "--minutes"][..],
+        &["sim", "--minutes", "0"],
+        &["sim", "--minutes", "301"],
+        &["sim", "--minutes", "5", "--minutes", "6"],
+        &["sim", "--minutes", "5", "--seed", "3"],
+        &["sim", "--minutes", "5", "default"],
+        &["sim", "--minutes", "5", "--profile"],
+        &["sim", "--minutes", "5", "--profile", "default", "--profile", "default"],
+    ] {
+        assert!(parse_strs(wrong).is_err(), "{wrong:?} is refused");
+    }
+}
+
+#[test]
 fn fuzz_runs_targets_builds_or_lists_them() {
     let run = parse_strs(&["fuzz", "sim", "hud_line", "--minutes=30", "--wait-max", "5"]);
     let Ok(Command::Fuzz(FuzzCommand::Run { guard, targets, minutes })) = run else {
@@ -207,6 +239,14 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         Ok(Command::Fuzz(FuzzCommand::Build(GuardOptions::default())))
     );
     assert_eq!(parse_strs(&["fuzz", "--list"]), Ok(Command::Fuzz(FuzzCommand::List)));
+    assert_eq!(
+        parse_strs(&["fuzz", "--touched"]),
+        Ok(Command::Fuzz(FuzzCommand::Touched { base: "origin/main".to_owned() }))
+    );
+    assert_eq!(
+        parse_strs(&["fuzz", "--touched", "--base", "abc123"]),
+        Ok(Command::Fuzz(FuzzCommand::Touched { base: "abc123".to_owned() }))
+    );
     for wrong in [
         &["fuzz"][..],
         &["fuzz", "sim", "--minutes", "0"],
@@ -216,10 +256,16 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "--build", "sim"],
         &["fuzz", "--build", "--list"],
         &["fuzz", "--build", "--build"],
+        &["fuzz", "--build", "--touched"],
+        &["fuzz", "--build", "--base", "abc"],
         &["fuzz", "--list", "sim"],
+        &["fuzz", "--list", "--base", "abc"],
         &["fuzz", "--list", "--exclusive"],
         &["fuzz", "--list=sim"],
         &["fuzz", "--list", "--minutes", "5"],
+        &["fuzz", "--touched", "--minutes", "5"],
+        &["fuzz", "--touched", "--exclusive"],
+        &["fuzz", "--touched", "sim"],
         &["fuzz", "sim", "--base", "abc"],
         &["fuzz", "../etc"],
         &["fuzz", "Sim"],

@@ -7,10 +7,10 @@ use super::{CORNERS, DESKTOP, LAPTOP, approval, frames, lay, state};
 use crate::draw::{Frame, Icon, Item, Rect};
 use crate::layout::{NORMAL, SMALL_LINE, Screen, lines_needed};
 
-const ALL: [FirstRunChoice; 3] =
+pub(super) const ALL: [FirstRunChoice; 3] =
     [FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise];
 
-fn view(choices: &[FirstRunChoice], ticked: bool) -> FirstRunView {
+pub(super) fn view(choices: &[FirstRunChoice], ticked: bool) -> FirstRunView {
     FirstRunView {
         choices: choices.to_vec(),
         consent_own_voice: ticked,

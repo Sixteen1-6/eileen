@@ -40,7 +40,10 @@ records when they exist.
 | 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
 | 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
 | 19 | `wp0/guard-roomy` | More builds at once on a computer with room, from 2026-12-21: two to four build slots by memory and processors, no wait for the memory peak when free memory covers every running build whole, a waiting line, and older two-slot guards safe beside it. A 16 GB PC with at least 12 logical processors keeps every rule it had. Tests in `eileen-buildguard::it::roomy` and `capacity::tests`; the decision entry and the measurements below give the reasons. Its amendment of BUILD.md section 6.1 and D54 is separate |
-| 20 | `claude/project-thread-wpn092` | Fuzzing through xtask, from 2026-12-24: `cargo xtask fuzz` runs cargo-fuzz 0.13.2 under the fuzz workspace's nightly through the build guard, as many targets side by side as it has compile jobs, and ends with a report of how much each target ran and, for a failure, the commands that replay it. Tests in `xtask::fuzz::tests`, `fuzz::report::tests`, `guard::side_by_side::tests`, `cargo_run::tests` and `eileen-buildguard::it::admission`. The decision entry below has what was read and measured. Still to come: fuzzing on GitHub, on demand and on a schedule, and `fuzz-replay` |
+| 20 | `claude/project-thread-wpn092` | Fuzzing through xtask, from 2026-12-24: `cargo xtask fuzz` runs cargo-fuzz 0.13.2 under the fuzz workspace's nightly through the build guard, as many targets side by side as it has compile jobs, and ends with a report of how much each target ran and, for a failure, the commands that replay it. Tests in `xtask::fuzz::tests`, `fuzz::report::tests`, `guard::side_by_side::tests`, `cargo_run::tests` and `eileen-buildguard::it::admission`. The decision entry below has what was read and measured. Still to come: the nightly and weekly lanes and `fuzz-replay` |
+| 21 | `claude/project-thread-wpn092` | Fuzzing on GitHub on demand, from 2026-12-24: `fuzz.yml`, a workflow others call, gives each runner an hour's worth of targets. `long.yml` calls it for the targets a maintainer names in the Actions tab and, for the `fuzz-10m` label, for those a pull request touches (`cargo xtask fuzz --touched`), 10 minutes each on its head, so a package can link the run for a "clean for 10 minutes" line. Tests in `xtask::fuzz::touched::tests` and `workflows::tests::fuzz`, which runs the steps that plan and fuzz with a stand-in cargo. Still to come: `long.yml`'s soak input |
+| 22 | `claude/project-thread-wpn092` | The fuzz targets build before a pull request merges, from 2026-12-24: `ci.yml`'s `fuzz-build` job, which `all-green` needs, runs `cargo xtask fuzz --build` on every pull request that changes code, so one that breaks a target, a stub too, cannot merge. It installs its tools through `.github/actions/cargo-fuzz`, which `fuzz.yml` uses too. Tests in `workflows::tests::fuzz` and `xtask::fuzz::tests` |
+| 23 | `claude/project-thread-wpn092` | Random simulator seeds, from 2026-12-24: `cargo xtask sim --minutes <n>` runs them, as many at once as the guard gives compile jobs, until each profile, and the handoffs to screen drivers, has had its minutes, and ends with a report of how many passed and, for a failure, the command that replays it. `simulator.yml` runs it on Linux and Windows for other workflows. `long.yml` calls it for the profiles a maintainer names and, for the `sim-30m` label, for every profile at 30 minutes each on the pull request's head, the run WP1's acceptance asks for. Tests in `xtask::sim::tests`, `guard::side_by_side::tests`, `workflows::tests::simulator` and `workflows::tests::long` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -314,8 +317,8 @@ comment after it, the form Dependabot updates. Every workflow sets `permissions`
 read-only (`{}`, `read-all` or scopes of `read` and `none`), since every job without its own
 `permissions` gets that token; a job that writes names each scope, and `write-all` is refused at
 either level. zizmor, the delegated half, audits everything else in a workflow, such as
-template injection and checkout credentials. It runs as the first step of `hygiene`, before the
-Mesh-only skip, so every pull request gets it; it reports through annotations, because an upload
+template injection and checkout credentials. It runs as the first step of `hygiene`, which has
+no condition, so every pull request gets it; it reports through annotations, because an upload
 to code scanning would need `security-events: write`.
 
 Check 21's scan (`xtask/src/lint_repo/spans.rs`) reads each crate's `src/` outside tests. A span
@@ -370,15 +373,57 @@ crate's replay test, which needs no cargo-fuzz (a Linux target's is compiled onl
 hang, a leak, a blow-up of memory or a sanitizer's finding by a one-minute run, since those show
 only there. A target that memory left no room for is listed as not started, never as clean.
 
-`--build` builds every target, in release mode as cargo-fuzz does, so it takes every slot too. It
-runs on Linux only, since some targets call WP10's Linux code. `--list` prints the
-targets to fuzz: those whose entry reads its input. A stub's does not (check 17), so a clean run of
-one would claim a parser that nobody has written, and a run refuses it by name.
+`--build` builds every target, stubs too, to show that they build, so it does not optimize them
+(cargo-fuzz's `--dev`) and takes one slot, not all. It runs on Linux only, since some targets call
+WP10's Linux code. `ci.yml`'s `fuzz-build` job runs it on every pull request that changes code.
+`--list` prints the targets to fuzz: those whose entry reads its input. A stub's does not (check
+17), so a clean run of one would claim a parser that nobody has written, and a run refuses it by
+name.
 
-`wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
-The lane skips its checks until the subtree arrives. The import needs the retained package
-tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
-The workflow fixtures exercise both events and the aggregate before the import.
+`--touched` prints those of the list that a branch's commits touch: its target file, seeds or
+regressions, its entry crate (check 17's mapping) or a repository crate the entry crate depends on
+directly, which is where a parser often lives (`speech_frame`'s, in `eileen-contracts`). A manifest,
+lockfile or cargo setting that all targets build with touches every one of them, but a target added
+to `fuzz/Cargo.toml` touches only itself, and a lockfile that moves no third-party version touches
+none, so a pull request that adds a parser fuzzes that crate's targets and not all of them. Most
+entry crates depend on `eileen-contracts`, so a change there touches most targets.
+
+`fuzz.yml` is called by other workflows. Its `plan` job takes target names, `every` or `touched`,
+refuses a wrong name or time before a runner starts, and gives each runner an hour's worth of
+targets for its four processors: 24 of them at 10 minutes each, so all of them fit in two jobs,
+which build the crates under the targets once each. The page of the run shows xtask's report, and
+a failed job keeps the failing inputs, the logs and the report as an artifact. Posting the report on
+the pull request would need a token that can write, which a fork's run does not get. An input can
+print anything, so GitHub follows no command in a run's output. `long.yml` can fuzz any commit, a
+fork's too, from a run that belongs to `main`, and what runs for `main` may write the caches that
+`main` and every pull request restore; `cache-mode: none` takes that away. cargo-fuzz comes from its
+GitHub release, checked against the SHA-256 recorded at the first download (the release publishes no
+checksum). `long.yml` calls `fuzz.yml` through GitHub's `$/` syntax, which names this repository's
+file at the commit the run is for; zizmor asks for it, and check 20 now accepts it beside `./`. The
+`fuzz-10m` label has to exist in the repository for maintainers to add it, and so does `sim-30m`.
+
+`cargo xtask sim --minutes <n> [--profile <name>]` runs random seeds of the simulator
+(`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
+simulator optimized, with its assertions still in, and runs as many seeds at once as the guard gives
+compile jobs, each a process of its own. The next seed is always of the profile that has had a
+processor for the shortest time, until each has had its minutes. The handoffs to screen drivers
+count as a profile here too, so the seven of them take 53 minutes at 30 minutes each with four seeds
+at once. One seed of a profile in ten runs twice and has to give the same trace. A seed that still
+runs after 5 minutes hangs and has failed, and ten failures end a profile. The guard looks at memory
+every 10 s, and no seed starts while there is too little. The run ends with a report, also in
+`target/sim-report.md`: how many seeds of each profile passed and, where one failed, the seed that
+did so in the fewest steps, what it printed last and the command that replays it. What every failed
+seed printed stays in `target/sim-logs/` until the next run.
+
+`simulator.yml` is called by other workflows, as `fuzz.yml` is, and like it has a token that can
+only read, uses no cache and shows xtask's report on the page of the run. It runs on Linux and on
+Windows, each with seeds of its own. `long.yml` calls it.
+
+`wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
+code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
+check and that check's fuzz target. `plan` keeps running the Rust lanes when a pull request
+reaches the files API's limit of 3,000, and the workflow fixtures still exercise both events and
+the aggregate (`xtask::workflows::tests::lanes`).
 
 WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
 ([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
@@ -653,11 +698,6 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   joins once the tree is clean. Until then `cargo xtask pre-push` reports `lint-repo`'s findings
   without blocking the push, and `cargo xtask ci` (acceptance 1) passes only once they are
   fixed; phase B makes the hook block when it adds `lint-repo` to CI.
-- WP12's host check runs with `lint-repo` and separately as
-  `cargo xtask lint-repo --check mesh-hosts` so the Mesh lane can enforce D91 independently.
-  It streams files under `mesh/` and reports the path and line if a line exceeds 1 MiB.
-  The `mesh_hosts` fuzz target and xtask's corpus replay exercise the same parser. The Node
-  lane that runs the check on pull requests is a separate workflow amendment.
 - Check 16 in `wp0/xtask` covers `#[ignore]` and `#[should_panic]` (also under `cfg_attr`) and
   real sleeps in test code. Its other half, that owner's-PC and real-Claude tests live only in
   `owner_pc::` and `real_claude::` modules (section 4.7), needs a way to tell such a test from
@@ -812,6 +852,9 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   the array leaves out the field names, so a body read within its kind's limit can outgrow it
   when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
   gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
+- On Windows the build guard's clock (`Instant`) goes on while the computer sleeps, as it does not
+  on Linux and macOS, so a step beside others that sleeps past its limit counts as hung and is
+  stopped: a simulator seed after 5 minutes. Keep a Windows PC awake for a long run.
 
 ## Decisions
 
@@ -1054,6 +1097,42 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   keeps every processor busy with a different fuzzer, and a failure that names the command that
   replays it. Better here: a panic replays without cargo-fuzz and without the run's files, a clean
   target says how much it ran, and a stub cannot pass as clean.
+- Fuzzing on GitHub, 2026-12-24: a runner takes as many targets as fit in an hour, not one. Because
+  each job has to build the crates under the targets, a job for each target would spend more time
+  building than fuzzing, and all of them would take the account's 20 runners twice over. Nor is
+  there a cache for the fuzz build (BUILD.md section 4.6 allows one key): it would save about 10
+  minutes of a job that fuzzes for an hour, and take its share of the 10 GB that every pull
+  request's lanes restore from. Read for this: ClusterFuzzLite's documentation (its code-change,
+  batch and prune modes), from which comes fuzzing for ten minutes only what a pull request touches,
+  and GitHub's on `cache-mode`, which came in September 2026.
+- Random simulator seeds, 2026-12-24: each seed is a process of its own, optimized and with its
+  assertions in. With `opt-level = 3` a seed takes 0.4 to 0.8 s, run twice, where the dev profile
+  takes 2.4 to 4.1 s, with the same trace, and the build takes about 2 minutes. A minute of
+  everything took 4 processors 1 minute and 48 seconds after that, for 2,485 seeds, half of them
+  handoffs. Judged and not chosen: the release profile, which leaves out the debug assertions and
+  overflow checks a random run is there to trip, and a loop over seeds inside `eileen-sim`, where
+  the first crash or hang ends the run and a panic does not say at which seed. A look at memory
+  before every seed, as before every fuzz target, was not chosen either: it takes a second, as long
+  as a seed, so a look counts for 10 s. Read for this: TigerBeetle's continuous fuzzing
+  (`src/scripts/cfo.zig`), from which come a process for each seed, a time limit on it and, of
+  several failures, the one that is quickest to replay, and Turso's runner for its simulator
+  (`simulator-docker-runner`), a loop of random seeds that opens an issue with the seed and the
+  commit. Better here: the profiles share the time evenly however long a seed of each takes, one
+  seed in ten also checks that a run repeats itself, and a clean profile says how many seeds that
+  means.
+- Building the fuzz targets on pull requests, 2026-12-24: no other lane compiles them, since they
+  are a workspace of their own under a nightly, so a pull request could break one and merge. Without
+  optimizing, and with no debug information, all of them built from nothing in under 3 minutes on 4
+  processors, where a run's build took 11, so the job needs no cache. It builds on every pull
+  request that changes code, not only on those for which `--touched` names a target: of the last 80
+  merged by that day, 60 changed code and 50 of those touched one, and `--touched` does not see an
+  entry function renamed, a target's file deleted, a wrong path in the manifest or a change to the
+  action that installs cargo-fuzz, each of which can break the build. cargo-fuzz builds the
+  manifest's bins, so a test keeps every target's file among them. Read for this:
+  rust-lang/rustc-demangle, whose CI runs `cargo fuzz build --dev` on every pull request, and
+  rust-analyzer, which builds its fuzzers once a week. Better here: the nightly, cargo-fuzz and
+  libfuzzer-sys are the exact versions that fuzzing itself uses, so a release of one of them cannot
+  turn the check red.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the

@@ -10,7 +10,7 @@ use eileen_contracts::jobs::JobStatus;
 use super::super::{Ctx, NORMAL, Scale, panel};
 use super::{DESKTOP, NOW, frames, job, lay, state};
 use crate::draw::{Frame, Rect};
-use crate::layout::Screen;
+use crate::layout::{Screen, Standing};
 
 /// A tall portrait monitor, where whole panels fit.
 const PORTRAIT: Screen = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 2520 }, dpi_pct: 100 };
@@ -97,7 +97,7 @@ fn session_question() -> HudPanel {
 }
 
 /// Every text panel, under a heading.
-fn all() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
     vec![
         ("markdown", markdown()),
         ("learned", learned()),
@@ -144,7 +144,7 @@ fn a_text_panel_takes_only_close() {
             state.panel = Some(panel.clone());
             let frame = lay(&state, &DESKTOP);
             let inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-            assert_eq!(inputs, [HudInput::ToggleMute, HudInput::DismissPanel], "{name}");
+            assert_eq!(inputs, [HudInput::Mute, HudInput::DismissPanel], "{name}");
         }
     }
 }
@@ -248,7 +248,7 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
-    let ctx = Ctx { scale: Scale(10_000), theme: &NORMAL, now: NOW };
+    let ctx = Ctx { scale: Scale(10_000), theme: &NORMAL, standing: Standing::Latest, now: NOW };
     for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
         let built = panel::build(&open, &[], 10_000, ctx).unwrap();
         let debug = format!("{built:?}");
