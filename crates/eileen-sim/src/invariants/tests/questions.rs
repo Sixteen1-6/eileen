@@ -37,7 +37,11 @@ impl History {
     /// One step: what came, and what the core did about it.
     fn step(&mut self, input: Input, effects: Vec<(TraceCtx, Effect)>) -> Result<(), Violation> {
         self.watch.input(&input);
-        if matches!(input, Input::Brain(BrainEvent::TurnDone { .. } | BrainEvent::Exited { .. })) {
+        if let Input::Brain(
+            BrainEvent::TurnDone { instance: PROCESS, .. }
+            | BrainEvent::Exited { instance: PROCESS, .. },
+        ) = input
+        {
             self.waiting.clear();
         }
         for (ctx, body) in effects {
@@ -61,9 +65,13 @@ const fn other() -> Input {
     Input::Timer(TimerId(1))
 }
 
-const fn answers(turn: TurnId) -> Input {
+const fn text(instance: u32, turn: TurnId) -> Input {
     let text = Untrusted::new(String::new());
-    Input::Brain(BrainEvent::TextDelta { instance: PROCESS, turn, text })
+    Input::Brain(BrainEvent::TextDelta { instance, turn, text })
+}
+
+const fn answers(turn: TurnId) -> Input {
+    text(PROCESS, turn)
 }
 
 const fn ended(instance: u32, turn: TurnId) -> Input {
@@ -83,9 +91,13 @@ const fn done(turn: TurnId) -> Input {
     ended(PROCESS, turn)
 }
 
-const fn exited() -> Input {
+const fn gone(instance: u32) -> Input {
     let reason = BrainExit::SignedOut;
-    Input::Brain(BrainEvent::Exited { which: PRIMARY, instance: PROCESS, code: None, reason })
+    Input::Brain(BrainEvent::Exited { which: PRIMARY, instance, code: None, reason })
+}
+
+const fn exited() -> Input {
+    gone(PROCESS)
 }
 
 fn routed(n: u64, route: TurnRoute, reason: &str) -> (TraceCtx, Effect) {
@@ -193,6 +205,21 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
         assert_eq!(same.step(other(), vec![old.clone()]), Ok(()), "an older answer shows");
         assert_eq!(same.step(other(), asks(1)), Ok(()), "asked");
         broken(same.step(end, vec![old]), "the user was told nothing");
+    }
+}
+
+#[test]
+fn another_process_and_another_turn_neither_answer_nor_end_a_question() {
+    let (one, two) = (turn(1), turn(2));
+    for (what, input) in [
+        ("text of another process", text(PROCESS + 1, one)),
+        ("text of another turn", text(PROCESS, two)),
+        ("the end of another process", gone(PROCESS + 1)),
+    ] {
+        let mut history = History::asked();
+        let shown = vec![shows(Some("Lakes"), None)];
+        assert_eq!(history.step(input, shown), Ok(()), "{what}: the question still waits");
+        broken(history.step(done(one), vec![]), "the user was told nothing");
     }
 }
 
