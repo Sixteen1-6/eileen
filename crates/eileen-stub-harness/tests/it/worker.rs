@@ -659,6 +659,43 @@ fn a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init() {
 }
 
 #[test]
+fn what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let failing = hold.replace(
+        r#""subtype":"init","#,
+        r#""subtype":"init","plugin_errors":[{"plugin":"eileen-learned","type":"not-found","message":"no /Users/someone/skills"}],"#,
+    );
+    let narration = r#"{"kind":"narration""#;
+    let compacted = r#"{"kind":"event","json":{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":155000}}}"#;
+    // The second turn's init repeats the first error and adds one.
+    let (first, second) = failing.rsplit_once(r#""plugin_errors":["#).unwrap();
+    let late = r#"{"plugin":"late","type":"not-found"}"#;
+    let failing = format!(r#"{first}"plugin_errors":[{late},{second}"#);
+    let path = dir.join("notices.ndjson");
+    let lines = failing.replacen(narration, &format!("{compacted}\n{narration}"), 1);
+    assert_ne!(lines, failing, "the compaction went in");
+    fs::write(&path, lines).unwrap();
+    let ((), logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Cancel).await.unwrap();
+        rest(&mut worker).await;
+    });
+    let failed = logs.events_named(names::WORKER_LOAD_FAILED);
+    let parts: Vec<_> = failed.iter().map(|event| &event.fields["part_name"]).collect();
+    assert_eq!(parts, ["eileen-learned", "late"], "each once, though the first came twice");
+    assert_eq!(failed[0].fields["error_type"], "not-found");
+    let compactions = logs.events_named(names::WORKER_COMPACTED);
+    assert_eq!(compactions.len(), 1);
+    assert_eq!(compactions[0].fields["trigger"], "auto");
+    assert_eq!(compactions[0].fields["pre_tokens"], 155_000);
+    assert!(!format!("{logs:?}").contains("someone"), "no message or path of the CLI's");
+}
+
+#[test]
 fn a_first_turn_without_an_init_that_can_be_checked_ends_the_session() {
     let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
     let unreadable =
