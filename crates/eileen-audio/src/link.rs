@@ -3,8 +3,9 @@
 //! without a connection"; decision D81).
 //!
 //! One task, the component's own, does everything: it captures into the ring from the core's
-//! start, takes each connection the [`SpeechTransport`] verified, writes every frame the core
-//! sends and reads every frame the speech process sends, and serves the effects routed to it.
+//! start (unless a mute already waits for it then, as in a run that starts muted), takes each
+//! connection the [`SpeechTransport`] verified, writes every frame the core sends and reads every
+//! frame the speech process sends, and serves the effects routed to it.
 //!
 //! On each new connection it first sends the latest `SetMode` and `SetHotwords`, which a new
 //! process lacks, then the commands it held while no connection was up, then what the ring holds
@@ -131,7 +132,12 @@ async fn run(component: AudioComponent, ctx: ComponentCtx) -> Result<(), Compone
     let ComponentCtx { inputs, effects, shutdown, .. } = ctx;
     let speakers = Speakers::start(component.playback.as_ref());
     let mut speech = Link::new(inputs, effects, component.speech, component.capture, speakers);
-    speech.capture.set(true);
+    // The core steps before its components start, so the mute of a run that starts muted is the
+    // first effect here already, and the microphone is not opened only to be closed.
+    speech.incoming.waiting(&mut speech.capture, &mut speech.speakers).await;
+    if speech.capture.mutes() == 0 {
+        speech.capture.set(true);
+    }
     let mut stop = shutdown.wait();
     let mut pump = ticker(PUMP_EVERY);
     let mut ping = ticker(PING_EVERY);
