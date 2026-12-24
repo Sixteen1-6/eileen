@@ -78,7 +78,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Task Manager, Windows Security, and the Settings security pages and the pages below them by
   the page's breadcrumb), the recorders (OBS, ShareX, Loom and others) and the browsers. A
   window is matched by process, package family or class, and a browser page by its address
-  bar's host, or by the site name in its title when the host is unknown.
+  bar's host, or by the site name in its title when the host is unknown or on no listed site.
 - `send-like-words.toml` and `eileen_desktop::send_like` hold section 2.6's send-like words
   with their forms in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian,
   Japanese, Chinese (both scripts) and Korean, and read a control's name or automation id word
@@ -122,6 +122,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   however they are written (`Export…`, `Sign-in`), and every automation id that was recorded is
   picked. A label with another word, number or sign hands off, and so do several candidates, an
   element without a name and a tree a limit cut short.
+- `eileen_desktop::address` gives the page a browser window shows from two readings: the host from
+  the text of the address bar, for `WindowInfo.url_host` and the page's category, and the host and
+  the whole address from the value of the page's `Document`, for the ledger. A text counts only
+  when it is written as a browser writes a loaded web page's address, so a focused bar, a search, a
+  page of another scheme and a user name in front give nothing. The `address_bar` fuzz target and
+  its seeds guard both. Taking the readings, the rest of acceptance 13, needs the backend.
 
 ## Surprises
 
@@ -239,6 +245,45 @@ Every pull request also meets the rules section 6.1 sets for every package.
     page's host is not part of a selector, so whoever runs a step in a browser checks it first.
     When the backend lands, `Automation::find` should hand its candidates to these rules rather
     than score them its own way.
+- The page's address (`wp5/address`), after reading how three projects read a browser's bar and
+  what Chromium and Firefox put in it:
+  - **Read.** screenpipe
+    ([the bar](https://github.com/screenpipe/screenpipe/blob/35d8627cb8df0b5b66da27eebf8346a44c9de870/crates/screenpipe-screen/src/browser_utils/windows.rs),
+    [the page's value](https://github.com/screenpipe/screenpipe/blob/35d8627cb8df0b5b66da27eebf8346a44c9de870/crates/screenpipe-a11y/src/tree/windows.rs#L1138-L1181);
+    a commercial licence, so read only), x-win
+    ([the bar by its id](https://github.com/miniben-90/x-win/blob/46ffbce1cad065e9bf3f5fe10327eb0c890cb64c/x-win-rs/src/win32/mod.rs#L559),
+    MIT) and NOCA (Apache-2.0), which has no page address. Chromium's own code shows
+    [what the bar hides](https://github.com/chromium/chromium/blob/82d80ef58c5649e3c0adce480df0e1e476d55c7e/components/omnibox/browser/location_bar_model_impl.cc#L68-L161)
+    and [what a page's value is](https://github.com/chromium/chromium/blob/82d80ef58c5649e3c0adce480df0e1e476d55c7e/ui/accessibility/platform/ax_platform_node_win.cc#L8393-L8401),
+    and so does Firefox's
+    ([bar](https://github.com/mozilla-firefox/firefox/blob/d3afe0fae96bc8cba019db843c74cc3178fdeb05/browser/modules/BrowserUIUtils.sys.mjs#L144),
+    [value](https://github.com/mozilla-firefox/firefox/blob/d3afe0fae96bc8cba019db843c74cc3178fdeb05/accessible/windows/uia/uiaRawElmProvider.cpp#L1159)).
+    Ideas only; no code was copied.
+  - **Taken.** From x-win: find the bar by its id first (`view_1022` in Edge, `urlbar-input` in
+    Firefox). From screenpipe: the page's own `Document` carries the address as its value.
+  - **Better here.** screenpipe takes the window's first edit field and any word in it for a site,
+    so a search box on the page or half-typed text names one. x-win falls back to pressing keys in
+    the user's browser. Here a text counts only when a browser would write a page's address that
+    way.
+  - **The bar gives the host and no more.** The plan has the ledger's address come from the bar
+    too. The bar cannot give it: Chromium hides both `http` and `https`, Firefox only `https`, both
+    show some escapes as their characters, and Chromium drops a `www.`. The URL rule would then
+    vouch for an address nobody opened. The page's value has the address as it was loaded. In
+    Chromium its `Document` has the automation id `RootWebArea`, which no page can give an element
+    of its own.
+  - **The title counts beside a host.** The bar can hold an edit the user left in it, or on
+    Firefox the words of a search. A host alone would take a Gmail tab out of the mail rules. A
+    title that names a site the page is not on only asks for more approvals. Section 2.6 has the
+    title "failing" the host; a host on no listed site is read as one that failed.
+  - **What stays open.** A host in another script (`bücher.example`) and a bare name on the local
+    network (`intranet/wiki`) give nothing from the bar. The URL rule then asks more often while
+    such a page is in sight.
+  - For the backend: take the window's own address field, never one inside the page's `Document`.
+    In Chromium the button before it has an empty name
+    [while the bar holds an edit](https://github.com/chromium/chromium/blob/82d80ef58c5649e3c0adce480df0e1e476d55c7e/chrome/browser/ui/views/location_bar/location_icon_view.cc#L269-L290),
+    so an edit left in the bar can be told from the page's address, and the last host kept.
+  - For `url_vouched`: compare hosts without a leading `www.` and a trailing point, because the bar
+    hides the first and a link can add the second.
 
 ## Outcome
 
