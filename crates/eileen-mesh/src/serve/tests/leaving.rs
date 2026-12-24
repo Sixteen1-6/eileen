@@ -16,6 +16,7 @@ use crate::backend::{Carry as _, Happened, MeshError, Reach};
 use crate::conn::{CLOSE_DEADLINE, End, SILENT_AFTER};
 use crate::host::STOP_DEADLINE;
 use crate::host::tests::{self as host, ended, page, settle, start};
+use crate::node::Body;
 use crate::remote::AWAY_DEADLINE;
 use crate::roster::{Paired, Roster, RosterError};
 use crate::serve::{NOT_ALLOWED, Node, NodeError};
@@ -151,6 +152,30 @@ async fn a_computer_that_is_paired_in_another_role_is_left_and_taken_anew() {
     assert_eq!(told(&mut events), [Happened::Up]);
     let Err(MeshError::Refused(refusal)) = list(&home, 2).await else { panic!("it was asked") };
     assert_eq!(refusal.code, NOT_ALLOWED);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_is_paired_anew_at_another_place_is_dialled_there() {
+    let wires = Wires::default();
+    let (_home, node) = connected(&wires).await;
+    wires.also("other:1", HOME);
+    let pairs = |roster: &mut Roster| roster.pair(key(1), "desk", Some("other:1"));
+    node.node.change(pairs).await.unwrap().1.unwrap();
+    node.is_up().await;
+    assert_eq!([HOME, "other:1"].map(|place| wires.opened(place)), [1, 1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_waits_for_a_computer_that_is_forgotten_hears_so_at_once() {
+    // Also before the node runs, when nothing else would tell them.
+    let (mut home, _) = paired();
+    home.met(key(2), &id(2)).unwrap();
+    let (node, _service) = Node::new(parts(home, &Wires::default(), 1).0).unwrap();
+    let (worker, began) = (id(2), Instant::now());
+    let asks = node.carry(&worker, name::LIST, Body::new());
+    let (answer, forgotten) = tokio::join!(asks, node.forget(key(2)));
+    assert!(forgotten.is_ok() && matches!(answer, Err(MeshError::Away(_))), "{answer:?}");
+    assert_eq!(began.elapsed(), Duration::ZERO);
 }
 
 /// Lets every task go on, while a disk that takes long keeps the time from passing.

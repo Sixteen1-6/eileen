@@ -12,7 +12,7 @@ use super::*;
 use crate::agents::SERVES;
 use crate::backend::{Happened, MeshEvent};
 use crate::conn::tests::slow;
-use crate::conn::{Accepted, accept, dial};
+use crate::conn::{Accepted, SILENT_AFTER, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
@@ -279,6 +279,25 @@ async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_th
     assert_eq!((end, since.elapsed()), (End::HostClosed, Duration::ZERO));
     here.close().await;
     assert_eq!(since.elapsed(), LAST_NEWS_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_turns_out_to_be_gone_is_not_waited_for_any_more() {
+    let host = host();
+    let (_home, here) = linked(256).await;
+    let left = Duration::from_secs(2);
+    let closes = async {
+        // Nothing was heard of it for almost as long as it takes to give it up.
+        sleep(SILENT_AFTER.saturating_sub(left)).await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        settle().await;
+        host.close().await;
+        Instant::now()
+    };
+    let ((end, here), since) = tokio::join!(talk(here, Some(&host), None), closes);
+    assert_eq!((end, since.elapsed()), (End::HostClosed, Duration::ZERO));
+    here.close().await;
+    assert!(since.elapsed() <= left, "it was told goodbye: {:?}", since.elapsed());
 }
 
 #[tokio::test(start_paused = true)]

@@ -5,26 +5,29 @@ mod log;
 mod strangers;
 mod world;
 
+use std::future::pending;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentNews, name};
+use eileen_stdx::clock::ManualClock;
+use serde_json::{Value, json};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 use tokio::time::{Instant, sleep, timeout};
 
 use self::world::{
-    Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at,
+    Computer, Disk, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at,
 };
 use super::*;
 use crate::backend::{Carry as _, Happened, Machine, MeshError, MeshEvent, Reach};
-use crate::conn::{DOUBT_AFTER, End};
+use crate::conn::{DOUBT_AFTER, End, OPEN_DEADLINE};
 use crate::host::tests::{page, settle, start};
 use crate::node::Body;
 use crate::remote::AWAY_DEADLINE;
+use crate::roster::Roster;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -181,17 +184,36 @@ async fn whoever_hears_that_a_computer_is_there_can_ask_it_something_at_once() {
     assert_eq!(hears.await.unwrap().what, Happened::Up);
 }
 
-/// A network on which looking for a computer fails once, as a fault in this program does.
-struct Faulty {
-    network: Box<dyn Network>,
-    fails: Arc<AtomicBool>,
+/// What goes wrong once when a computer is looked for.
+#[derive(Clone, Copy)]
+enum Flaw {
+    /// It takes for ever.
+    Hangs,
+    /// This program has a fault.
+    Panics,
 }
 
-impl Network for Faulty {
+struct Flawed {
+    network: Box<dyn Network>,
+    flaw: Arc<Mutex<Option<Flaw>>>,
+}
+
+impl Network for Flawed {
     fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
-        assert!(!self.fails.swap(false, Ordering::Relaxed), "a fault in this program");
-        self.network.ways(place)
+        let flaw = self.flaw.lock().unwrap().take();
+        match flaw {
+            Some(Flaw::Hangs) => Box::pin(pending()),
+            Some(Flaw::Panics) => panic!("a fault in this program"),
+            None => self.network.ways(place),
+        }
     }
+}
+
+/// A computer on whose network something can go wrong.
+fn flawed((parts, disk): (Parts, Disk)) -> ((Parts, Disk), Arc<Mutex<Option<Flaw>>>) {
+    let flaw = Arc::<Mutex<_>>::default();
+    let network = Box::new(Flawed { network: parts.network, flaw: Arc::clone(&flaw) });
+    ((Parts { network, ..parts }, disk), flaw)
 }
 
 #[tokio::test(start_paused = true)]
@@ -199,15 +221,13 @@ async fn a_fault_in_this_program_costs_a_connection_and_no_computer() {
     let wires = Wires::default();
     let (home, node) = paired();
     let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
-    let (node, disk) = parts(node, &wires, 2);
-    let fails = Arc::new(AtomicBool::new(false));
-    let network = Box::new(Faulty { network: node.network, fails: Arc::clone(&fails) });
-    let node = Computer::start((Parts { network, ..node }, disk), None);
+    let (node, flaw) = flawed(parts(node, &wires, 2));
+    let node = Computer::start(node, None);
     node.is_up().await;
     // Once nothing is heard any more the home is dialled anew.
-    fails.store(true, Ordering::Relaxed);
+    *flaw.lock().unwrap() = Some(Flaw::Panics);
     wires.all(HOME, Line::Held);
-    while fails.load(Ordering::Relaxed) {
+    while flaw.lock().unwrap().is_some() {
         sleep(SECOND / 100).await;
     }
     settle().await;
@@ -234,6 +254,28 @@ async fn a_connection_that_died_is_replaced_and_nobody_notices() {
     sleep(100 * SECOND).await;
     assert!(!flickered(&mut home_hears) && !flickered(&mut node_hears));
     assert_eq!(wires.opened(HOME), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_is_there_since_the_first_of_its_connections() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let clock = Arc::new(ManualClock::new(WallTime(5)));
+    let wall = Arc::clone(&clock);
+    let (home, disk) = parts(home, &wires, 1);
+    let home = Computer::start((Parts { clock, ..home }, disk), Some(wires.listen(HOME).1));
+    let _node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    wall.set_wall(WallTime(6));
+    // In the place of one that is in doubt, and then after one that is cut.
+    for (line, since) in [(Line::Held, 5), (Line::Cut, 6)] {
+        wires.all(HOME, line);
+        settle().await;
+        list(&home, 2).await.unwrap();
+        let Reach::Up { since: shown, .. } = home.other() else { panic!("it is up") };
+        assert_eq!(shown, WallTime(since), "{line:?}");
+    }
+    assert_eq!(wires.opened(HOME), 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -315,6 +357,32 @@ async fn a_name_with_many_addresses_is_tried_at_each_side_by_side() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn of_a_name_with_very_many_addresses_only_the_first_are_tried() {
+    let wires = Wires::default();
+    let (_, node) = paired();
+    let places: Vec<_> = (0..12).map(|number| format!("old:{number}")).collect();
+    // Each of them takes connections and says nothing.
+    let _strangers: Vec<_> = places.iter().map(|place| wires.listen(place)).collect();
+    let _node = Computer::start(parts(reached_at(&node, &[&places.join("+")]), &wires, 2), None);
+    sleep(SECOND).await;
+    let opened: Vec<_> = places.iter().map(|place| wires.opened(place)).collect();
+    assert_eq!(opened, [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_that_is_not_found_in_time_is_looked_up_again() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let (node, flaw) = flawed(parts(node, &wires, 2));
+    *flaw.lock().unwrap() = Some(Flaw::Hangs);
+    let _node = Computer::start(node, None);
+    let began = Instant::now();
+    home.is_up().await;
+    assert!(began.elapsed() < OPEN_DEADLINE + SECOND, "{:?}", began.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_home_that_is_reached_in_two_ways_at_once_is_greeted_on_one() {
     let wires = Wires::default();
     let (home, node) = paired();
@@ -333,19 +401,35 @@ async fn a_home_that_is_reached_in_two_ways_at_once_is_greeted_on_one() {
 
 #[tokio::test(start_paused = true)]
 async fn what_somebody_answered_is_shown_before_that_nobody_was_there() {
-    let wires = Wires::default();
-    let (_, node) = paired();
-    // The home has forgotten this computer.
-    let home = parts(world::roster(1), &wires, 1);
-    let _home = Computer::start(home, Some(wires.listen(HOME).1));
-    let node = reached_at(&node, &["nobody:1", HOME, "nobody:2"]);
-    let node = Computer::start(parts(node, &wires, 2), None);
-    sleep(SECOND).await;
-    for _ in 0..100 {
-        let why = Some(End::TurnedAway.to_string());
-        assert_eq!(node.other(), Reach::Away { since: None, why });
+    // At several places, and at several addresses of one name.
+    for places in [&["nobody:1", HOME, "nobody:2"][..], &["nobody:1+home:1+nobody:2"]] {
+        let wires = Wires::default();
+        let (_, node) = paired();
+        // The home has forgotten this computer.
+        let home = parts(world::roster(1), &wires, 1);
+        let _home = Computer::start(home, Some(wires.listen(HOME).1));
+        let node = Computer::start(parts(reached_at(&node, places), &wires, 2), None);
         sleep(SECOND).await;
+        for _ in 0..100 {
+            let why = Some(End::TurnedAway.to_string());
+            assert_eq!(node.other(), Reach::Away { since: None, why }, "{places:?}");
+            sleep(SECOND).await;
+        }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_whose_key_is_of_a_later_kind_is_shown_and_cannot_be_asked() {
+    let (mut home, _) = paired();
+    home.met(key(2), &id(2)).unwrap();
+    let mut file: Value = serde_json::from_slice(&home.write()).unwrap();
+    file["paired"][0]["keys"] = json!([{"type": "ml-kem", "public": "a later kind"}]);
+    let home = Roster::read(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let home = Computer::start(parts(home, &Wires::default(), 1), None);
+    sleep(SECOND).await;
+    let why = "this Eileen has no key for it that it can use".to_owned();
+    assert_eq!(home.other(), Reach::Away { since: None, why: Some(why.clone()) });
+    assert_eq!(list(&home, 2).await, Err(MeshError::Away(why)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -360,6 +444,7 @@ async fn a_connection_that_held_for_a_while_is_replaced_at_once_each_time_it_is_
         assert!(began.elapsed() < SECOND, "cut {cut} took {:?}", began.elapsed());
         assert_eq!(wires.opened(HOME), 1 + cut);
     }
+    assert_eq!(home.disk.stored.lock().unwrap().len(), 1, "its id was new only once");
 }
 
 #[tokio::test(start_paused = true)]

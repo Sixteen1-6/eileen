@@ -34,6 +34,15 @@ pub(super) async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<Du
     dial(stream, roster, key(1), about, Fresh::new([seed; 33])).await.unwrap()
 }
 
+/// How the connection ends, whatever is heard on it before.
+async fn end(conn: &mut Conn<DuplexStream>) -> End {
+    loop {
+        if let Err(end) = conn.next().await {
+            return end;
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_newest_connection_of_a_computer_ends_the_one_before() {
     let wires = Wires::default();
@@ -43,8 +52,8 @@ async fn the_newest_connection_of_a_computer_ends_the_one_before() {
     let mut first = dialled(&wires, &node, 11).await;
     home.is_up().await;
     let mut second = dialled(&wires, &node, 12).await;
-    let ends = async { while first.next().await.is_ok() {} };
-    assert!(timeout(SECOND, ends).await.is_ok(), "the first one was cut");
+    // Not a goodbye, after which a computer that knows of no other one dials ever more slowly.
+    assert_eq!(timeout(SECOND, end(&mut first)).await, Ok(End::Cut));
     // It is told over the newer one, and only once that there is one.
     let hears = async { while second.next().await.is_ok() {} };
     assert!(timeout(SECOND, hears).await.is_err(), "the second one stays");
@@ -150,6 +159,22 @@ async fn connections_that_are_reset_before_they_are_taken_hold_up_nobody() {
     let _node = Computer::start(over_tcp(node), None);
     let heard = timeout(10 * SECOND, events.recv()).await.expect("it is there soon");
     assert_eq!(heard.unwrap().what, Happened::Up);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_comes_once_this_computer_has_closed_is_told_goodbye() {
+    let wires = Wires::default();
+    let (mut one, two) = paired();
+    // The second one gives it orders too, so it is told how the agents ended, and goodbye.
+    one.pair(key(2), "worker", Some("worker:1")).unwrap();
+    let one = Computer::start(parts(one, &wires, 1), Some(wires.listen(HOME).1));
+    let mut first = dialled(&wires, &two, 11).await;
+    one.host.close().await;
+    assert_eq!(end(&mut first).await, End::Closed);
+    drop(first);
+    settle().await;
+    let mut second = dialled(&wires, &two, 12).await;
+    assert_eq!(end(&mut second).await, End::Closed);
 }
 
 #[tokio::test(start_paused = true)]

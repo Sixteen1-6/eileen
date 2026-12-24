@@ -267,3 +267,50 @@ async fn keep_until(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::pin::pin;
+    use std::task::{Context, Wake, Waker};
+
+    use eileen_rt::channel;
+
+    use super::*;
+    use crate::roster::Roster;
+
+    /// Somebody who hears an event, and sees whether the state could change at that moment.
+    struct Looks {
+        contact: Contact,
+        held: Mutex<Vec<bool>>,
+    }
+
+    impl Wake for Looks {
+        fn wake(self: Arc<Self>) {
+            let held = self.contact.reach.try_lock().is_err();
+            self.held.lock().unwrap().push(held);
+        }
+    }
+
+    #[test]
+    fn nothing_changes_between_a_change_and_the_event_that_tells_of_it() {
+        let mut roster = Roster::new([1; 16], [1; 32]).unwrap();
+        let other = Roster::new([2; 16], [2; 32]).unwrap();
+        let key = other.keys().public();
+        roster.pair(key, "worker", None).unwrap();
+        let (events, mut heard) = channel::broadcast(NonZeroUsize::MIN);
+        let contact = Contact::new(key, &roster.paired()[0], events);
+        contact.is(other.machine());
+        let looks = Arc::new(Looks { contact, held: Mutex::default() });
+        let waker = Waker::from(Arc::clone(&looks));
+        let mut hears = |changes: &dyn Fn(&Contact)| {
+            let mut next = pin!(heard.recv());
+            assert!(next.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+            changes(&looks.contact);
+            assert!(next.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
+        };
+        hears(&|contact| contact.up("0.1.0".to_owned(), WallTime(1)));
+        hears(&|contact| contact.leave(WallTime(2)));
+        assert_eq!(*looks.held.lock().unwrap(), [true, true]);
+    }
+}
