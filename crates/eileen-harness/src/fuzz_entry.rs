@@ -20,7 +20,7 @@ use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
-    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_LOAD_ERRORS,
+    self, ApiRetry, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_LOAD_ERRORS,
     MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
@@ -157,11 +157,11 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     {
         return Err("a tool result that is not an error was read as a denial");
     }
-    if let Line::ApiRetry(retry) = &line
-        && let RetryCause::Other(cause) = &retry.cause
+    if let Line::ApiRetry(ApiRetry { cause, .. }) | Line::CallFailed(cause) = &line
+        && let RetryCause::Other(cause) = cause
         && cause.len() > MAX_KIND_BYTES
     {
-        return Err("a retry cause longer than MAX_KIND_BYTES");
+        return Err("the cause of a failed call longer than MAX_KIND_BYTES");
     }
     if let Line::Init(init) = &line
         && (init.load_errors.len() > 2 * MAX_LOAD_ERRORS

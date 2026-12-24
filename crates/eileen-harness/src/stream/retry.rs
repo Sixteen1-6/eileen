@@ -23,7 +23,9 @@ pub struct ApiRetry {
     pub cause: RetryCause,
 }
 
-/// The categories the documentation lists, and any other, cut to [`MAX_KIND_BYTES`].
+/// Why a call to the model failed: the categories the documentation lists, and any other, cut to
+/// [`MAX_KIND_BYTES`]. The CLI gives one for each retry, and marks the message it writes when it
+/// gives up with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryCause {
     /// `authentication_failed`.
@@ -55,7 +57,7 @@ pub enum RetryCause {
 }
 
 impl RetryCause {
-    fn from_name(name: &str) -> Self {
+    pub(super) fn from_name(name: &str) -> Self {
         match name {
             "authentication_failed" => Self::AuthenticationFailed,
             "oauth_org_not_allowed" => Self::OauthOrgNotAllowed,

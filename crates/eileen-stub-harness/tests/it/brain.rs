@@ -18,7 +18,7 @@ use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
-use super::worker::{Scratch, faults, refusals, script, spec, with_logs};
+use super::worker::{SIGN_IN, Scratch, faults, refusals, script, signed_out, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
 /// The readiness deadline of the test whose stub never gets ready: a real wait, as in `it::worker`.
@@ -369,40 +369,23 @@ fn a_brain_not_ready_by_its_deadline_took_too_long() {
     assert_eq!(faults(&logs), [DriverError::ReadyDeadline { secs: 1 }.to_string()]);
 }
 
-/// A turn as a signed-out CLI answers it: `text` in a failed `result`, as recorded
-/// (`docs/research/2026-10-subscription-harnesses.md`, lesson 2), after a message of its own, as
-/// projects that drive the CLI read it (`docs/wp/WP3-harness.md`, `wp3/brain-exit-reasons`), and
-/// the process stays up. Without `init_first` it writes no init for that turn.
-fn signed_out(init_first: bool, text: &str) -> String {
-    let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
-    let message = event(json!({
-        "type": "assistant", "error": "authentication_failed",
-        "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] },
-    }));
-    let result = event(json!({
-        "type": "result", "subtype": "success", "is_error": true, "num_turns": 1,
-        "duration_ms": 120, "duration_api_ms": 0, "api_error_status": null, "result": text,
-    }));
-    let stays_up = json!({ "kind": "delay", "ms": 600_000 }).to_string();
-    let mut turns = TURNS.lines().map(str::to_owned);
-    let (question, init) = (turns.next().unwrap(), turns.next().unwrap());
-    let script = if init_first {
-        vec![question, init, message, result, stays_up]
-    } else {
-        // Behind the delay the init is never played, but the stub gets ready by its servers.
-        vec![question, message, result, stays_up, init]
-    };
-    script.join("\n")
-}
-
 #[test]
 fn a_signed_out_cli_ends_the_brain_with_that_reason() {
     let dir = Scratch::new();
     let never = "Not logged in \u{b7} Please run /login";
     let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
-    for (init_first, text) in [(true, never), (true, expired), (false, never)] {
+    // The words change with the CLI, and it does not mark every missing sign-in as one.
+    let marked = "Your session has ended.";
+    let unmarked = "Login expired \u{b7} Run /login to sign in again";
+    for (init_first, cause, text) in [
+        (true, SIGN_IN, never),
+        (true, SIGN_IN, expired),
+        (true, SIGN_IN, marked),
+        (true, "invalid_request", unmarked),
+        (false, SIGN_IN, never),
+    ] {
         let ((), logs) = with_logs(async {
-            let mut brain = ready(&dir, &signed_out(init_first, text)).await;
+            let mut brain = ready(&dir, &signed_out(TURNS, init_first, cause, text)).await;
             brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
             exited(&mut brain, BrainExit::SignedOut).await;
         });

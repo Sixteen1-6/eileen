@@ -69,6 +69,7 @@ fn kind(line: &Line) -> &'static str {
     match line {
         Line::Init(_) => "init",
         Line::Assistant(_) => "assistant",
+        Line::CallFailed(_) => "call failed",
         Line::ToolResults(_) => "tool results",
         Line::TextDelta(_) => "text delta",
         Line::Partial => "partial",
@@ -507,6 +508,25 @@ fn a_token_right_after_another_match_is_redacted() {
     assert_eq!(call.input.get(), &json!({ all: all }), "a key and a value, in three passes");
     assert_eq!(name, all, "a skill's name");
     assert_eq!(args.get(), all, "and its arguments");
+}
+
+#[test]
+fn a_message_marked_with_a_failed_call_is_the_clis_own() {
+    let line = |error: Value, block: Value| {
+        parse_value(&json!({ "type": "assistant", "error": error, "parent_tool_use_id": null,
+                             "message": { "role": "assistant", "content": [block] } }))
+    };
+    let words = || json!({ "type": "text", "text": "> API Error" });
+    let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} });
+    let failed = line(json!("billing_error"), words());
+    assert_eq!(failed, Line::CallFailed(RetryCause::BillingError));
+    assert_eq!(worker_events(failed), [], "no word of the worker's, and no narration");
+    let long = line(json!("x".repeat(MAX_KIND_BYTES * 2)), words());
+    assert_eq!(long, Line::CallFailed(RetryCause::Other("x".repeat(MAX_KIND_BYTES))), "cut");
+    for (error, block) in [(json!("billing_error"), call), (Value::Null, words())] {
+        let model = line(error, block);
+        assert!(matches!(model, Line::Assistant(_)), "the model's own: {model:?}");
+    }
 }
 
 #[test]

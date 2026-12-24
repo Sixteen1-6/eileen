@@ -24,8 +24,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, ClaudeSession, EXIT_DEADLINE, Pipes, Process, STATUS_POLL, Session, Status, check_init,
-    eileen_status, reply_to, unsupported, user_line, write_files,
+    Asked, ClaudeSession, EXIT_DEADLINE, Output, Pipes, Process, STATUS_POLL, Session, Status,
+    check_init, eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
@@ -527,6 +527,7 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         id: WorkerSessionId::from_parts(1_700_000_000_000, 21),
         process,
         init: None,
+        failed: None,
         requests: Requests::default(),
         _secrets: secrets,
     }
@@ -623,6 +624,42 @@ fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
         let exit = timeout(HANG, worker.next_event()).await.unwrap();
         assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
         assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
+    });
+}
+
+#[test]
+fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
+    let read = |line: Value| parse(line.to_string().as_bytes(), &Redactor::new());
+    let said = |error: &str| {
+        read(json!({ "type": "assistant", "error": error, "message": {
+            "role": "assistant", "content": [{ "type": "text", "text": "Something failed." }] } }))
+    };
+    let missing = "authentication_failed";
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        for (lines, signed_out) in [
+            (vec![said(missing)], true),
+            (vec![said("rate_limit"), said(missing)], true),
+            // The model went on, or a new turn began: that cause is not this result's.
+            (vec![said(missing), Line::Assistant(Vec::new())], false),
+            (vec![said(missing), Line::Init(Box::new(init("connected", None)))], false),
+            (Vec::new(), false),
+        ] {
+            for line in lines {
+                let given = worker.cli.on_line(line.clone()).await;
+                let own = matches!(line, Line::CallFailed(_));
+                assert_eq!(given.is_none(), own, "the driver's own: {line:?}");
+            }
+            let end = json!({ "type": "result", "subtype": "success", "is_error": true,
+                              "num_turns": 1, "duration_ms": 1, "duration_api_ms": 0,
+                              "result": "Something failed." });
+            let Some(Output::Line(Line::Result(result))) = worker.cli.on_line(read(end)).await
+            else {
+                panic!("a result")
+            };
+            assert_eq!(result.auth_failed, signed_out);
+        }
+        worker.cli.kill().await;
     });
 }
 

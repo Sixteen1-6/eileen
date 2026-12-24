@@ -36,6 +36,7 @@
 pub mod control;
 mod notices;
 mod retry;
+mod sign_in;
 
 use std::borrow::Cow;
 
@@ -77,12 +78,6 @@ const MAX_REDACT_PASSES: usize = 8;
 /// What a string the [`Redactor`] was still changing after [`MAX_REDACT_PASSES`] becomes.
 const UNSETTLED_MARK: &str = "[redacted:unsettled]";
 
-/// Texts of a failed sign-in in an errored `result`, as the subscription-harnesses report saw them
-/// change by CLI version ("Not logged in" on 2.1.175, "Failed to authenticate" on 2.1.294), with
-/// the API's own error type. An errored result with HTTP status 401 is one too.
-const AUTH_FAILURE_TEXTS: [&str; 4] =
-    ["Not logged in", "Failed to authenticate", "Please run /login", "authentication_error"];
-
 /// One stream-json line, typed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
@@ -90,6 +85,9 @@ pub enum Line {
     Init(Box<Init>),
     /// An `assistant` message's blocks, in order.
     Assistant(Vec<Block>),
+    /// An `assistant` message of the CLI's own, which says that a call to the model failed: why
+    /// it did. Its words come again in the `result`.
+    CallFailed(RetryCause),
     /// The tool results a `user` line carries.
     ToolResults(Vec<ToolResult>),
     /// Text from a partial message (`stream_event`, a `content_block_delta` of `text_delta`).
@@ -285,7 +283,10 @@ pub struct TurnResult {
     pub text: Untrusted<String>,
     /// The calls listed in `permission_denials`.
     pub denials: Vec<Denial>,
-    /// Whether the turn failed because the CLI is not signed in.
+    /// The HTTP status of the call that failed the turn, if it got a response.
+    pub error_status: Option<u16>,
+    /// Whether the turn failed because the CLI is not signed in, or its sign-in does not work:
+    /// by the status and the words, until the driver adds the cause of the message before.
     pub auth_failed: bool,
 }
 
@@ -371,6 +372,7 @@ impl Line {
             Self::Result(result) => result.denials.clone(),
             Self::Init(_)
             | Self::Assistant(_)
+            | Self::CallFailed(_)
             | Self::TextDelta(_)
             | Self::Partial
             | Self::RateLimit(_)
@@ -448,7 +450,8 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
             events
         }
         Line::Malformed { line_len, .. } => vec![WorkerEvent::Malformed { line_len }],
-        Line::TextDelta(_)
+        Line::CallFailed(_)
+        | Line::TextDelta(_)
         | Line::Partial
         | Line::RateLimit(_)
         | Line::HookStarted(_)
@@ -506,6 +509,7 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
             .collect(),
         Line::Init(_)
         | Line::Assistant(_)
+        | Line::CallFailed(_)
         | Line::RateLimit(_)
         | Line::ToolResults(_)
         | Line::Partial
@@ -591,6 +595,12 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
             // Thinking, redacted thinking and server-side tool blocks carry nothing for Eileen.
             _ => {}
         }
+    }
+    // Only words, whatever the mark says: a call to a tool is the model's.
+    if let Some(cause) = value.get("error").and_then(Value::as_str)
+        && blocks.iter().all(|block| matches!(block, Block::Text(_) | Block::Narration(_)))
+    {
+        return Ok(Line::CallFailed(RetryCause::from_name(cause)));
     }
     Ok(Line::Assistant(blocks))
 }
@@ -834,9 +844,11 @@ fn result(value: &Value) -> Result<Line, &'static str> {
         Some(text) => text.to_owned(),
         None => names(value.get("errors")).join("; "),
     };
-    let unauthorised = value.get("api_error_status").and_then(Value::as_u64) == Some(401);
-    let auth_failed =
-        is_error && (unauthorised || AUTH_FAILURE_TEXTS.iter().any(|sign| text.contains(sign)));
+    let error_status = value
+        .get("api_error_status")
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok());
+    let auth_failed = is_error && sign_in::missing(None, error_status, &text);
     let denials =
         value.get("permission_denials").and_then(Value::as_array).map_or_else(Vec::new, |list| {
             list.iter().map(|entry| denial(entry, DenialKind::Listed)).collect()
@@ -847,6 +859,7 @@ fn result(value: &Value) -> Result<Line, &'static str> {
         context_tokens: context_tokens(usage),
         text: Untrusted::new(text),
         denials,
+        error_status,
         auth_failed,
     })))
 }
