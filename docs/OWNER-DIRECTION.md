@@ -205,7 +205,8 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 ## 2026-12-24
 
 - **Fast, open, and plug and play with any agent.** In notes on NVIDIA's NOCA, an open-source agent that controls the computer, the owner wrote: "Eileen cares most about speed, efficiency and openness. Plug and play with any model and any agent, through its modular design." And on control: "The plan is to hand off to outside agents like Skydive and trust the model, while Eileen controls what it can. Control features only where they're cheap."
-- **Outside agents may use Eileen's tools.** Asked "Should outside agents be allowed to use Eileen's desktop and app tools?", which the plan blocked until then, the owner said: "Yes that's fine". The change to the plan was promised for the owner's review first (decision D105).
+- **Outside agents may use Eileen's tools.** Asked "Should outside agents be allowed to use Eileen's desktop and app tools?", which the plan blocked until then, the owner said: "Yes that's fine". After a summary of the change to the plan the owner said "Merge it" (decision D105).
+- **"Stop" also stops the agent itself.** With that, the owner asked, spelling tidied: "if we say stop, we should also say that to the handoff thing. If we start Skydive we can still stop Skydive like I would do it, by clicking it. Same for the chat of Codex, by telling it stop. Because we have trust for it." So one stop reaches Eileen's own jobs, every handoff and every connected agent, each stopped the way the user would do it (decisions D97 and D105).
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 

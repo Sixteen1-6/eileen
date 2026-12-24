@@ -140,7 +140,7 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 **Goal.** Codex, Claude Code or any other agent that speaks MCP opens apps, arranges windows and controls media through Eileen, after one yes from the user.
 
-**Scope.** WP16 (BUILD.md sections 2.19 and 6.17): connecting an agent, the level Actions, then See and control, a stop for each agent, and a documented set of tools. It follows slice S1; only its pure rules may land earlier.
+**Scope.** WP16 (BUILD.md sections 2.19 and 6.17): connecting an agent, the level Actions, then See and control, a stop that also tells the agent itself, and a documented set of tools. It follows slice S1; only its pure rules may land earlier.
 
 **Acceptance.** BUILD.md section 6.17's list: three different agents connected with the entry Eileen shows and no code for any of them, a stop that holds, and no risky step without the user's yes.
 
