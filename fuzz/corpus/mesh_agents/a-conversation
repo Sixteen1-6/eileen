@@ -1,0 +1,21 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":1}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":1,"at":0,"event":{"kind":"told","input":null,"text":"fix it"}}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":2,"at":0,"event":{"kind":"started","model":"opus","folder":"/home/a/work"}}}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"asked","parts":[{"text":"Which one?","choices":["this","that"]}]}}
+agent.answer {"agent":"agent_00000000010000000000000001","question":3,"answers":["this"]}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":4}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"tool_used","id":"t1","tool":"Bash","input":{"command":"ls"}}}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"tool_done","id":"t1","ok":true}}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"turn_ended","failed":false,"summary":"done"}}
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001","text":"and that one"}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":9}
+agent.read {"agent":"agent_00000000010000000000000001","after":0,"limit":3}
+ok 0 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":9},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"said","text":"x"}},{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}]}
+agent.stop {"agent":"agent_00000000010000000000000001"}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":10}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"ended","reason":"stopped"}}}
+agent.list {}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"ended","since":null,"question":null,"last":3}]}

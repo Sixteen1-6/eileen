@@ -8,8 +8,9 @@
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended, and then goodbye, before a computer that closes lets it go
-//!   ([`End::HostClosed`]), if it takes that in within [`LAST_NEWS_DEADLINE`].
+//! - A home that has read all it missed hears how each agent ended, and then goodbye, before a
+//!   computer that closes lets it go ([`End::HostClosed`]), if it takes that in within
+//!   [`LAST_NEWS_DEADLINE`]. One that is still reading is refused the rest ([`Host::close`]).
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +37,12 @@ pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
 
 /// Runs a connection until it ends, or until `host` has closed and the other computer was told how
 /// each agent ended. `host` settles what the other computer asks, if that one is this one's home;
-/// `remote` is that computer, if it takes this one's orders.
+/// `remote` is that computer, if it takes this one's orders. Without a `host` it does not end when
+/// this computer closes.
+///
+/// Run one connection to a computer at a time, and run it to its end: only there does `remote` hear
+/// that the computer is away. If this is dropped before, whoever asks something of the computer
+/// waits for all of [`crate::remote::CARRY_DEADLINE`].
 pub async fn talk<S: AsyncRead + AsyncWrite>(
     conn: &mut Conn<S>,
     host: Option<&Host>,

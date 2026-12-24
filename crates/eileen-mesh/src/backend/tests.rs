@@ -128,9 +128,12 @@ async fn a_wait_ends_though_the_end_of_the_turn_was_never_told() {
     assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(10), 2));
     // Its computer no longer had what it did, so the end may have been among that.
     let lost = |number| Happened::Lost { agent: id(number), until: 9 };
-    let told = vec![(3, here(), lost(2)), (4, here(), lost(1))];
-    let (state, took, looks) = waited(IDLE_AT_THREE, told).await;
-    assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(4), 2));
+    let gone = |number| Happened::Gone { agent: id(number) };
+    for told in [[lost(2), lost(1)], [gone(2), gone(1)]] {
+        let told = told.into_iter().zip(3..).map(|(what, second)| (second, here(), what));
+        let (state, took, looks) = waited(IDLE_AT_THREE, told.collect()).await;
+        assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(4), 2));
+    }
     // One that missed some events looks at once, for the same reason.
     let burst = (0..9).map(|_| (4, here(), Happened::Away)).collect();
     let (state, took, _) = waited(IDLE_AT_THREE, burst).await;

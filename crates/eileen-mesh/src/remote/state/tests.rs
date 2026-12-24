@@ -10,12 +10,12 @@ use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     Agent, AgentEnd, AgentEntry, AgentEvent, AgentNews, AgentPage, AgentState, MAX_ENTRIES,
-    ReadAgent,
+    MAX_TEXT_BYTES, ReadAgent,
 };
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, channel};
 
-use super::super::follow::{MAX_FOLLOWED, MAX_READS};
+use super::super::follow::{MAX_FOLLOWED, MAX_LEFT, MAX_READS};
 use super::*;
 use crate::node::{BUSY, NOT_SUPPORTED};
 
@@ -501,12 +501,72 @@ fn a_run_that_forgot_what_it_was_asked_is_not_asked_it_again() {
     for answer in made[1..].iter_mut().chain([&mut waits]) {
         assert!(answer.try_recv().is_err(), "it is on its way");
     }
-    // An agent it has now is another one, also under the same id.
-    let answer = Ok(listed([(id(1), runs(2))]));
+    let answer = Ok(listed([(id(3), runs(2))]));
     assert_eq!(state.heard(Heard::Answer { id: again[0].0, answer }), []);
     let made = wire.made(&mut state);
-    let page = Heard::Answer { id: made[0].0, answer: Ok(runs(2).page(id(1), 0, 10)) };
-    assert_eq!(state.heard(page).len(), 2, "all of its entries");
+    let page = Heard::Answer { id: made[0].0, answer: Ok(runs(2).page(id(3), 0, 10)) };
+    assert_eq!(state.heard(page).len(), 2, "all of the entries of one it has now");
+}
+
+#[test]
+fn an_agent_that_is_gone_is_never_followed_again() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    for number in 1..=3 {
+        assert_eq!(state.heard(runs(1).news(id(number))).len(), 1);
+    }
+    let gone = |number| [Happened::Gone { agent: id(number) }];
+    // Of the first a page is refused, the second is not on the next list, and the third was of a
+    // run that is over.
+    assert_eq!(state.heard(runs(3).news(id(1))), []);
+    let page = wire.made(&mut state)[0].0;
+    let refused = Err(Refusal::new(NO_AGENT, "it is not here"));
+    assert_eq!(state.heard(Heard::Answer { id: page, answer: refused }), gone(1));
+    assert_eq!(wire.link(&mut state, Ok(listed([(id(3), runs(1))]))), gone(2));
+    assert_eq!(state.up(&run(2), Duration::ZERO), gone(3));
+
+    let list = wire.made(&mut state)[0].0;
+    let answer = Ok(listed((1..=3).map(|number| (id(number), runs(5)))));
+    assert_eq!(state.heard(Heard::Answer { id: list, answer }), []);
+    for number in 1..=3 {
+        assert_eq!(state.heard(runs(1).news(id(number))), []);
+    }
+    assert!(wire.made(&mut state).is_empty(), "nothing is read of them");
+}
+
+#[test]
+fn only_so_many_agents_that_are_gone_are_remembered() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    let last = MAX_LEFT as u128;
+    for (restart, agents) in [(2, 0..last), (3, last..last + 1)] {
+        for number in agents {
+            state.heard(runs(1).news(id(number)));
+        }
+        state.up(&run(restart), Duration::ZERO);
+    }
+    assert_eq!(state.heard(runs(1).news(id(last))), []);
+    assert_eq!(state.heard(runs(1).news(id(1))), []);
+    assert_eq!(state.heard(runs(1).news(id(0))).len(), 1, "the oldest is the one forgotten");
+}
+
+#[test]
+fn what_is_past_the_limits_of_the_contract_is_cut() {
+    let mut wire = Wire::default();
+    let (mut state, asked) = behind(&mut wire);
+    let most = u64::from(MAX_ENTRIES);
+    let page = Ok(runs(most + 9).page(id(1), 0, 1000));
+    let told = state.heard(Heard::Answer { id: asked, answer: page });
+    assert_eq!(told.len() as u64, most, "no more than were asked for");
+    let next: ReadAgent = read(wire.made(&mut state)[0].2.clone()).unwrap();
+    assert_eq!(next.after, most, "the rest comes with the next page");
+
+    let said = |text: String| AgentEvent::Said { text: Untrusted::new(text) };
+    let news =
+        |event| AgentNews { agent: id(2), entry: AgentEntry { seq: 1, at: WallTime(0), event } };
+    let long = body(&news(said("x".repeat(MAX_TEXT_BYTES + 1))));
+    let told = state.heard(Heard::Event { name: name::ENTRY.to_owned(), with: long });
+    assert_eq!(told, [Happened::News(news(said("x".repeat(MAX_TEXT_BYTES))))]);
 }
 
 #[test]
@@ -691,6 +751,9 @@ fn only_so_many_agents_are_followed() {
     let ends = Kept { first: 1, last: 2, ended: true };
     assert_eq!(state.heard(ends.news(id(5))).len(), 1);
     assert_eq!(state.heard(runs(1).news(id(many + 1))).len(), 1, "one that ended makes room");
+    let all = (3..=many + 1).map(|number| (id(number), if number == 5 { ends } else { runs(1) }));
+    wire.link(&mut state, Ok(listed(all)));
+    assert!(wire.made(&mut state).is_empty(), "and is not read from its start again");
 }
 
 #[test]

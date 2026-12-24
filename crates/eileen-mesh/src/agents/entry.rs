@@ -92,24 +92,30 @@ fn weight(event: &AgentEvent) -> usize {
 /// The event within the limits of the contract. Words are kept whole, in several entries; the
 /// rest is cut.
 fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
+    if let AgentEvent::Said { text } = &event {
+        let said = |text: &str| AgentEvent::Said { text: Untrusted::new(text.to_owned()) };
+        return parts(text.get()).map(said).collect();
+    }
+    vec![within(event)]
+}
+
+/// The event with all that is past the limits of the contract cut off. One that is within them
+/// stays as it is, so whoever reads what another computer says can apply it again.
+pub(crate) fn within(event: AgentEvent) -> AgentEvent {
     match event {
-        AgentEvent::Said { text } => parts(text.get())
-            .map(|text| AgentEvent::Said { text: Untrusted::new(text.to_owned()) })
-            .collect(),
-        AgentEvent::Told { input, text } => vec![AgentEvent::Told { input, text: cut(&text) }],
+        AgentEvent::Said { text } => AgentEvent::Said { text: cut(&text) },
+        AgentEvent::Told { input, text } => AgentEvent::Told { input, text: cut(&text) },
         AgentEvent::Started { model, folder } => {
             let [model, folder] = [model, folder].map(|text| text.as_ref().map(cut));
-            vec![AgentEvent::Started { model, folder }]
+            AgentEvent::Started { model, folder }
         }
         AgentEvent::TurnEnded { failed, summary } => {
-            vec![AgentEvent::TurnEnded { failed, summary: cut(&summary) }]
+            AgentEvent::TurnEnded { failed, summary: cut(&summary) }
         }
-        AgentEvent::ToolUsed { id, tool, input } => vec![AgentEvent::ToolUsed {
-            id: cut_id(&id),
-            tool: cut_id(&tool),
-            input: cut_value(input),
-        }],
-        AgentEvent::ToolDone { id, ok } => vec![AgentEvent::ToolDone { id: cut_id(&id), ok }],
+        AgentEvent::ToolUsed { id, tool, input } => {
+            AgentEvent::ToolUsed { id: cut_id(&id), tool: cut_id(&tool), input: cut_value(input) }
+        }
+        AgentEvent::ToolDone { id, ok } => AgentEvent::ToolDone { id: cut_id(&id), ok },
         AgentEvent::Asked { parts } => {
             let mut left = PAGE_BYTES;
             let mut cut = |text: &Untrusted<String>| {
@@ -121,10 +127,10 @@ fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
                 text: cut(&part.text),
                 choices: part.choices.iter().take(MAX_PARTS).map(&mut cut).collect(),
             };
-            vec![AgentEvent::Asked { parts: parts.iter().take(MAX_PARTS).map(part).collect() }]
+            AgentEvent::Asked { parts: parts.iter().take(MAX_PARTS).map(part).collect() }
         }
         event @ (AgentEvent::Settled { .. } | AgentEvent::Ended { .. } | AgentEvent::Other) => {
-            vec![event]
+            event
         }
     }
 }
@@ -152,7 +158,8 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
 
 /// A tool's input as it is, or the start of its text when it is too long or nested too deeply.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
-    let text = input.get().to_string();
+    // A text counts without its quotes and escapes, so that one that was cut is not cut again.
+    let text = input.get().as_str().map_or_else(|| input.get().to_string(), str::to_owned);
     if text.len() <= MAX_TEXT_BYTES && fits_in(input.get(), MAX_NESTING) {
         input
     } else {

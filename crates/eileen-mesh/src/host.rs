@@ -228,8 +228,12 @@ impl Host {
     }
 
     /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. Keep serving
-    /// the connections, so that the homes hear of it: each [`crate::serve::talk`] ends by itself, at
-    /// most [`crate::serve::LAST_NEWS_DEADLINE`] later.
+    /// the connections, so that the homes hear of it: each [`crate::serve::talk`] that was given
+    /// this host ends by itself, at most [`crate::serve::LAST_NEWS_DEADLINE`] later.
+    ///
+    /// From here on every request is refused, a list and a page too. So a home that is connected
+    /// and has read all it missed hears how each agent ended. One that is still reading, or that
+    /// connects later, does not: once Eileen has started again here, it is told that they are gone.
     pub async fn close(&self) {
         let running: Vec<_> = {
             let mut book = self.book();

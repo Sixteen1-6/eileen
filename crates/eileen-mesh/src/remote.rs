@@ -46,7 +46,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-use self::state::State;
+pub(crate) use self::follow::{MAX_LEFT, MAX_READS};
+pub(crate) use self::state::{Answer, State};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;
@@ -151,7 +152,10 @@ impl Remote {
         if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }
     }
 
-    /// A connection to `run` of the computer is there.
+    /// A connection to `run` of the computer is there. Whoever runs it uses no other to this
+    /// computer meanwhile, since an answer over one would be taken for an answer over the other.
+    /// Once it is gone, however it went, [`Remote::away`] must say so: until then requests wait
+    /// for it.
     pub(crate) fn up(&self, run: &RunId) {
         let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
         let happened = self.state().up(run, since);

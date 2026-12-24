@@ -5,7 +5,8 @@ use std::pin::pin;
 use eileen_contracts::mesh::AgentEntry;
 
 use super::*;
-use crate::host::tests::interrupt;
+use crate::agents::MAX_AGENTS;
+use crate::host::tests::{interrupt, said};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -98,6 +99,43 @@ async fn an_interrupt_made_again_after_a_cut_ends_nothing_that_was_given_after_i
         () = stop_and_do_this_instead(&remote) => {}
     }
     assert_eq!(turns(&host), (1, AgentState::Working), "it does what it was told instead");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_an_agent_says_last_while_its_home_is_away_is_heard_though_others_start() {
+    let (events, mut told) = broadcast::channel(1024);
+    let (remote, host) = (Remote::new(MachineId::from_random([2; 16]), events), host());
+    let begin = |number: usize, task| {
+        let start = start(number as u128, task);
+        let remote = &remote;
+        async move {
+            remote.carry(name::START, start).await.unwrap();
+            settle().await;
+        }
+    };
+    let all_places = async {
+        begin(1, "work").await;
+        for number in 2..=MAX_AGENTS {
+            begin(number, "leave").await;
+        }
+    };
+    during(linked(1 << 16).await, (&remote, &host), all_places).await;
+    host.ask(name::TELL, tell(1, 1, "the result")).unwrap();
+    settle().await;
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    // For this one another has to go before the home could read anything.
+    let next = begin(MAX_AGENTS + 1, "work");
+    during(linked(1 << 16).await, (&remote, &host), next).await;
+    let mut last = Vec::new();
+    while let Ok(MeshEvent { what, .. }) = told.try_recv() {
+        match what {
+            Happened::News(news) if news.agent == id(1) => last.push(news.entry.event),
+            Happened::News(_) | Happened::Up | Happened::Away => {}
+            missing @ (Happened::Lost { .. } | Happened::Gone { .. }) => panic!("{missing:?}"),
+        }
+    }
+    assert_eq!(last[3..], [said("the result"), ended(AgentEnd::Stopped)]);
 }
 
 /// `behind` agents write two megabytes each while the home is away, and `now` others once it is
