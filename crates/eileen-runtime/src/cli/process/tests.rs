@@ -1,18 +1,22 @@
 //! How a process that starts others stops, what its work ends with, and the session id it mints.
 
 use std::future::{Future, pending, ready};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::{MonoTime, SessionId, WallTime};
 use eileen_contracts::ports::ShutdownSignal;
+use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
 use eileen_supervisor::ipc::IpcError;
-#[cfg(unix)]
 use eileen_trace::names;
 #[cfg(unix)]
 use eileen_trace::test_support::{Captured, capture};
+use tokio::sync::Semaphore;
 #[cfg(unix)]
 use tokio::time::error::Elapsed;
 use tokio::time::timeout;
@@ -141,6 +145,43 @@ fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
     }
 }
 
+/// A data folder of a test's own, which goes with it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        // Each test has a process of its own.
+        let folder = std::env::temp_dir().join(format!("e-process-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+
+    /// Every line the process logged there.
+    fn logged(&self) -> String {
+        let files = std::fs::read_dir(self.0.join("logs")).unwrap();
+        files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _best_effort = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Listens for each stop signal, as above, so that none is ignored while this is held.
+#[cfg(unix)]
+fn heeded() -> impl Sized {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let listeners = runtime.block_on(async {
+        [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()]
+            .map(|kind| signal(kind).unwrap())
+    });
+    (listeners, runtime)
+}
+
 /// Real signals again, and all of a process: one that comes while its parts are made is heard once
 /// the work runs, and once the work stops only a second Ctrl+C drops it.
 #[cfg(unix)]
@@ -149,18 +190,17 @@ fn a_signal_while_its_parts_are_made_stops_the_work_once_it_runs() {
     use rustix::process::Signal;
     use tokio::signal::unix::{SignalKind, signal};
 
-    // As above, so that none is ignored here.
-    let holder = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let _held = holder.block_on(async {
-        [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()]
-            .map(|kind| signal(kind).unwrap())
-    });
-    let data_dir = std::env::temp_dir().join(format!("e-process-stop-{}", std::process::id()));
-    std::fs::create_dir_all(&data_dir).unwrap();
+    let _heeded = heeded();
+    let folder = Folder::new();
     let mut outlived = false;
     let goes_on = &mut outlived;
-    let done = Process::scope(&data_dir, |process| {
-        process.enter(|_root| send(Signal::TERM));
+    let done = Process::scope(&folder.0, |process| {
+        process.block_on(async {
+            let mut terminate = signal(SignalKind::terminate()).unwrap();
+            send(Signal::TERM);
+            // Delivered by now, so nobody who listens from the run's start on hears it.
+            terminate.recv().await;
+        });
         process.run("the work", |shutdown| async move {
             timeout(HANG, ShutdownSignal::wait(&shutdown)).await.expect("the first was heard");
             let mut hangup = signal(SignalKind::hangup()).unwrap();
@@ -173,9 +213,25 @@ fn a_signal_while_its_parts_are_made_stops_the_work_once_it_runs() {
             pending::<Result<(), CliError>>().await
         })
     });
-    let _best_effort = std::fs::remove_dir_all(data_dir);
     assert_eq!(done, Ok(()), "the second Ctrl+C drops work that will not end");
     assert!(outlived, "SIGHUP leaves work that is stopping to end by itself");
+}
+
+/// What the first run did not need of its listening is not what the second one goes by.
+#[cfg(unix)]
+#[test]
+fn any_stop_signal_stops_a_second_run_too() {
+    let _heeded = heeded();
+    let folder = Folder::new();
+    let done = Process::scope(&folder.0, |process| {
+        process.run("the first", |_shutdown| ready(Ok::<(), CliError>(())))?;
+        process.run("the second", |shutdown| async move {
+            send(rustix::process::Signal::TERM);
+            ShutdownSignal::wait(&shutdown).await;
+            Ok::<(), CliError>(())
+        })
+    });
+    assert_eq!(done, Ok(()));
 }
 
 /// `run` until it is stopped as `eileen run` stops it, within the guard.
@@ -254,11 +310,10 @@ fn the_session_id_carries_the_wall_clock_and_the_random_bits() {
 
 #[test]
 fn work_that_panics_fails_and_what_is_left_to_do_is_still_done() {
-    let data_dir = std::env::temp_dir().join(format!("e-process-{}", std::process::id()));
-    std::fs::create_dir_all(&data_dir).unwrap();
-    let done = Process::scope(&data_dir, |process| {
+    let folder = Folder::new();
+    let done = Process::scope(&folder.0, |process| {
         let session = process.enter(|root| {
-            assert_eq!(root.data_dir, data_dir, "its parts are made for its own folder");
+            assert_eq!(root.data_dir, folder.0, "its parts are made for its own folder");
             tokio::runtime::Handle::try_current().expect("they can bind ports and pipes");
             root.session
         });
@@ -271,25 +326,55 @@ fn work_that_panics_fails_and_what_is_left_to_do_is_still_done() {
         ran
     });
     assert_eq!(done, Err(CliError::Stopped("the work panicked".to_owned())));
-    assert!(data_dir.join("logs").is_dir(), "its logs are in its folder");
-    let _best_effort = std::fs::remove_dir_all(data_dir);
+    assert!(folder.0.join("logs").is_dir(), "its logs are in its folder");
+}
+
+/// A thread cannot be told to stop. One that ends soon after the work still logs how, and one that
+/// never ends holds the process up for [`super::RUNTIME_STOP_WITHIN`] and no longer.
+#[test]
+fn a_thread_has_a_moment_to_end_after_the_work_and_to_say_so() {
+    let folder = Folder::new();
+    let (never, waits) = mpsc::channel::<()>();
+    let done = Process::scope(&folder.0, |process| {
+        process.run("the work", |_shutdown| async move {
+            let begun = Arc::new(Semaphore::new(0));
+            let (held, let_go) = mpsc::channel::<()>();
+            // Ends with the runtime, and lets go of `held` then.
+            drop(spawn("test.held", async move {
+                let _held = held;
+                pending::<()>().await;
+            }));
+            for (name, ends) in [("test.soon", let_go), ("test.never", waits)] {
+                let begun = Arc::clone(&begun);
+                drop(spawn_blocking(name, move || {
+                    begun.add_permits(1);
+                    let _none = ends.recv();
+                    tracing::info!(name: names::SIGNAL_RECEIVED, signal = name);
+                }));
+            }
+            drop(begun.acquire_many(2).await.unwrap());
+            Ok::<(), CliError>(())
+        })
+    });
+    assert_eq!(done, Ok(()));
+    let logged = folder.logged();
+    assert!(logged.contains("test.soon") && !logged.contains("test.never"), "{logged}");
+    drop(never);
 }
 
 /// Neither its own caller checks nor a later run's could tell what it starts without that.
 #[test]
 fn a_process_that_cannot_keep_track_of_what_it_starts_does_no_work() {
-    let data_dir = std::env::temp_dir().join(format!("e-process-track-{}", std::process::id()));
-    std::fs::create_dir_all(&data_dir).unwrap();
+    let folder = Folder::new();
     let mut worked = false;
     let ended = Process::until_ended(
-        &data_dir,
+        &folder.0,
         || Err(IpcError::Unsupported),
         |_process| {
             worked = true;
             Ok::<(), CliError>(())
         },
     );
-    let _best_effort = std::fs::remove_dir_all(data_dir);
     assert!(!worked, "the work can start the first child");
     assert!(matches!(ended, Err(CliError::Wiring(_))), "{ended:?}");
 }

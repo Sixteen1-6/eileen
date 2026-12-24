@@ -6,9 +6,11 @@
 //! - **Callers are told apart.** [`adopt_orphans`] comes before the work, which can start the
 //!   first child, and [`end_run`] after everything else. Between them a caller check knows all
 //!   that this process starts: on Linux it adopts what its jobs orphan, and on macOS it leaves the
-//!   run's mark for other runs. So no process that starts agents can forget either.
+//!   run's mark for other runs. Whoever uses [`Process::scope`] cannot forget either. Only a crash
+//!   skips the second, and so does a panic anywhere but in [`Process::run`]'s work.
 //! - **Stopping.** The first stop signal triggers the [`Shutdown`] that the work was given
-//!   ([`Process::run`]). A second Ctrl+C drops the work at once, which aborts the tasks it holds.
+//!   ([`Process::run`]). A second Ctrl+C drops the work at once, and what ends when the work lets
+//!   go of it. A task that it only spawned ends with the runtime, right after.
 //! - **Stop signals.** Ctrl+C everywhere. On Unix also SIGTERM, which a log out, `systemctl
 //!   --user stop` and `kill` send, and SIGHUP, which the terminal the process started in sends as
 //!   it closes: by default each would end the process at once, with no stop for its parts and the
@@ -19,8 +21,9 @@
 //!   started with ignored, as `nohup` leaves SIGHUP, stays ignored. On Unix they are listened
 //!   for from before the work, so one that comes while its parts are made stops it once it runs.
 //!   A `signal.received` names each stop signal heard.
-//! - **Panics.** A panic in the work is caught, so the runtime still stops within its deadline and
-//!   the trace guard still writes the last lines; the work then fails.
+//! - **Panics.** A panic in the work that [`Process::run`] runs is caught, so the runtime still
+//!   stops within its deadline and the trace guard still writes the last lines; the work then
+//!   fails.
 //!
 //! Prior art read: Vector's `src/signal.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken) stops at
 //! SIGINT and SIGTERM, quits at once at SIGQUIT, and reloads its configuration at SIGHUP, as a
@@ -28,6 +31,7 @@
 //! means the terminal has gone and no Ctrl+C can follow, so SIGHUP stops it.
 
 use std::future::Future;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
@@ -80,7 +84,7 @@ pub struct Process {
     session: SessionId,
     clock: Arc<dyn Clock>,
     jobs: Jobs,
-    /// Ends at the first stop signal since the process started.
+    /// Ends at the first stop signal since the process started, until a run waits for it.
     first_stop: Option<StopAsked>,
     runtime: Runtime,
     trace: TraceGuard,
@@ -93,8 +97,11 @@ impl std::fmt::Debug for Process {
 }
 
 impl Process {
-    /// Does `work` in this process, whose data folder `data_dir` is there already. When this
-    /// returns, everything of the process has ended but itself.
+    /// Does `work` in this process, whose data folder `data_dir` is there already and is no other
+    /// process's, since the logs go there too. When this returns, everything of the process has
+    /// ended but itself.
+    ///
+    /// Call it once in a process, outside of a tokio runtime, since it starts its own.
     ///
     /// # Errors
     ///
@@ -170,7 +177,8 @@ impl Process {
     }
 
     /// Runs `work` until it ends by itself, or until it is stopped (see the module). `what` is what
-    /// the error calls it when it panics.
+    /// the error calls it when it panics. The first run hears a stop signal from the start of the
+    /// process on, and one after it from its own start on.
     ///
     /// # Errors
     ///
@@ -181,8 +189,11 @@ impl Process {
         E: From<CliError>,
     {
         let shutdown = Shutdown::new();
-        let mut first_stop = self.first_stop.take();
-        let stops = move || first_stop.take().unwrap_or_else(|| Box::pin(stop_asked(Stop::Again)));
+        let (mut listened, mut next) = (self.first_stop.take(), Stop::First);
+        let stops = move || {
+            let stop = mem::replace(&mut next, Stop::Again);
+            listened.take().unwrap_or_else(|| Box::pin(stop_asked(stop)))
+        };
         // A panic in the work unwinds out of `block_on`. It is caught so the runtime still stops
         // within its deadline and the trace guard still writes the last lines, which a plain drop
         // of the runtime would hold up with no deadline while a blocking task runs.

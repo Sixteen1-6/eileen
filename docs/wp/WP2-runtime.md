@@ -931,9 +931,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   composition root gets what the runtime made instead of building beside it. Tests:
   `cli::process::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
   `a_second_ctrl_c_drops_a_run_that_will_not_end`,
-  `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
-  `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
-  `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
+  `a_component_that_fails_ends_the_run_with_its_name_and_no_press` and
+  `the_session_id_carries_the_wall_clock_and_the_random_bits`, and
+  `cli::run::tests::a_flag_whose_part_is_not_built_is_refused_not_ignored`; in `eileen-cli`,
   `it::commands::eileen_run_wires_the_core_and_the_same_components` (now
   `eileen_run_wires_the_core_and_brings_the_servers_their_parts`) and
   `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
