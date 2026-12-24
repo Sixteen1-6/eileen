@@ -13,6 +13,8 @@
 //! - `cargo xtask fuzz --list` prints the targets to fuzz, one per line: every one whose entry
 //!   reads its input. A stub's does not (check 17), so a "clean" run of it would claim a parser
 //!   that nobody wrote yet, and a run refuses one by name.
+//! - `cargo xtask fuzz --touched [--base <rev>]` prints those of them that the commits since the
+//!   base touch ([`touched`]). `fuzz.yml` fuzzes them for the `fuzz-10m` label.
 //!
 //! Before cargo runs, the root `Cargo.lock` is copied into `fuzz/` (`fuzz/AGENTS.md`), so the
 //! targets build the versions the root workspace tests. cargo runs under the nightly that
@@ -21,6 +23,7 @@
 //! outranks the file. It builds for this machine's target triple, named outright.
 
 mod report;
+mod touched;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -38,7 +41,7 @@ use crate::repo::{GitRepo, bounded_output};
 const WORKSPACE: &str = "fuzz";
 
 /// cargo-fuzz's version in BUILD.md section 4.1.
-const CARGO_FUZZ: &str = "0.13.2";
+pub(crate) const CARGO_FUZZ: &str = "0.13.2";
 
 /// Where a run keeps the inputs it finds, its targets' logs and its report, from the fuzz
 /// workspace: under cargo's target folder, which git ignores.
@@ -51,8 +54,9 @@ const REPORT: &str = "target/fuzz-report.md";
 const FUZZER_ARGS: [&str; 3] = ["-timeout=30", "-rss_limit_mb=2048", "-print_final_stats=1"];
 
 /// The minutes a target may take on top of its own, for a cold build of the crates under it. One
-/// that still runs after that hangs and is stopped.
-const BUILD_MINUTES: u32 = 45;
+/// that still runs after that hangs and is stopped. `fuzz.yml` gives a job time for that, so that
+/// the report is written before GitHub ends the job.
+pub(crate) const BUILD_MINUTES: u32 = 45;
 
 /// How long cargo-fuzz may take to say its version: rustup installs the nightly first if it has
 /// to.
@@ -72,6 +76,11 @@ pub(crate) fn main(
         FuzzCommand::Run { guard, targets, minutes } => run(root, *guard, targets, *minutes, out),
         FuzzCommand::Build(guard) => build(root, *guard, out),
         FuzzCommand::List => fuzzable(root).and_then(|targets| print(&targets, out)),
+        FuzzCommand::Touched { base } => fuzzable(root).and_then(|fuzzable| {
+            let mut targets = touched::since(root, base)?;
+            targets.retain(|target| fuzzable.contains(target));
+            print(&targets, out)
+        }),
     };
     result.or_else(|problem| {
         writeln!(out, "fuzz: {problem}")?;

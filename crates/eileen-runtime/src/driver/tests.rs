@@ -579,6 +579,7 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
             reason: TurnEndReason::SmartTurn,
             source: 3,
             level_db: -28,
+            frame: 0,
         })
     };
     let live = [
@@ -600,8 +601,7 @@ async fn call_speech_reaches_the_core_but_its_words_stay_out_of_the_recording() 
     assert_eq!(run.await.unwrap(), Ok(()), "the run ends well");
 
     let mut expected = steps_of(&steps);
-    // After the run's first step.
-    let taken = expected.iter().skip(1).map(|s| &s.input.body);
+    let taken = expected.iter().skip(1).map(|s| &s.input.body); // after the run's first step
     assert!(taken.eq(&live), "the core gets every word");
     expected[4].input.body = partial(2, "");
     expected[6].input.body = end(2, "");
