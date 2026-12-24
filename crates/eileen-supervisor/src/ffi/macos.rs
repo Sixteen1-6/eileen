@@ -1,15 +1,15 @@
 //! The supervisor's only unsafe code on macOS, all in libSystem: libproc for what the kernel
 //! records of a process and its sockets, `getsockopt` for the process at the other end of a Unix socket,
-//! `confstr` for the user's cache folder, and the access control list of an open file. Every
-//! function here is safe to call; each unsafe block holds one call and says why its
-//! preconditions hold.
+//! `confstr` for the user's cache folder, `sysctl` for the id of this boot, how many processes a
+//! coalition has had, and the access control list of an open file. Every function here is safe to
+//! call; each unsafe block holds one call and says why its preconditions hold.
 //!
 //! The kernel fills whole records, which are read as 8-byte words ([`Record`]) and taken apart
 //! by offset in safe code. The offsets are those of `<sys/proc_info.h>` on a 64-bit Mac, and of
 //! `struct proc_uniqidentifierinfo` in XNU's `bsd/sys/proc_info_private.h`, whose own comment
 //! calls it API. A record of another size is an error, so a changed layout refuses.
 
-use std::ffi::{OsString, c_char, c_void};
+use std::ffi::{CStr, OsString, c_char, c_void};
 use std::io;
 use std::mem::size_of;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -17,8 +17,9 @@ use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::PathBuf;
 
-// From libproc.h, unistd.h, sys/socket.h and sys/acl.h. `pid_t`, `int` and `acl_type_t` are 32
-// bits; an `acl_t` is a pointer to an object only these calls look into.
+// From libproc.h, unistd.h, sys/socket.h, sys/sysctl.h and sys/acl.h, and the coalition call from
+// XNU's libsyscall/wrappers/coalition.c. `pid_t`, `int` and `acl_type_t` are 32 bits; an `acl_t`
+// is a pointer to an object only these calls look into.
 unsafe extern "C" {
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
     fn proc_pidfdinfo(pid: i32, fd: i32, flavor: i32, buffer: *mut c_void, size: i32) -> i32;
@@ -26,6 +27,14 @@ unsafe extern "C" {
     fn proc_pidpath(pid: i32, buffer: *mut c_void, size: u32) -> i32;
     fn getsockopt(socket: i32, level: i32, name: i32, value: *mut c_void, length: *mut u32) -> i32;
     fn confstr(name: i32, buffer: *mut c_char, size: usize) -> usize;
+    fn sysctlbyname(
+        name: *const c_char,
+        value: *mut c_void,
+        size: *mut usize,
+        new: *const c_void,
+        new_size: usize,
+    ) -> i32;
+    fn coalition_info_resource_usage(coalition: u64, usage: *mut c_void, size: usize) -> i32;
     fn acl_get_fd_np(fd: i32, kind: u32) -> *mut c_void;
     fn acl_init(count: i32) -> *mut c_void;
     fn acl_set_fd_np(fd: i32, acl: *mut c_void, kind: u32) -> i32;
@@ -65,6 +74,10 @@ const PEER_TOKEN: i32 = 6;
 const USER_CACHE_DIR: i32 = 65_538;
 /// `ACL_TYPE_EXTENDED`: the only kind of access control list macOS keeps.
 const EXTENDED: u32 = 0x100;
+/// The id the kernel draws at each boot, as text.
+const BOOT_SESSION: &CStr = c"kern.bootsessionuuid";
+/// How long that text is, as any UUID's.
+const UUID_LENGTH: usize = 36;
 
 /// A record the kernel filled, as 8-byte words, the largest alignment any of them has.
 struct Record<const WORDS: usize>([u64; WORDS]);
@@ -151,6 +164,11 @@ fn kin_of(pid: u32, arg: u64) -> io::Result<Kin> {
     })
 }
 
+/// Whether `error` says that no process, or no coalition, has the id asked about.
+pub(crate) fn is_gone(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+}
+
 /// The id of process `pid`'s parent now.
 pub(crate) fn parent(pid: u32) -> io::Result<u32> {
     // struct proc_bsdshortinfo, 64 bytes.
@@ -164,6 +182,45 @@ pub(crate) fn coalition(pid: u32) -> io::Result<u64> {
     // struct proc_pidcoalitioninfo, 40 bytes.
     let record: Record<5> = info(pid, COALITIONS, 0)?;
     Ok(record.u64_at(0))
+}
+
+/// How many processes `coalition` has had, and how many of them have ended, counted at one
+/// moment: the kernel counts one in as its fork makes it and out as its last thread ends, before
+/// it is reaped. An exec adds one to each. None and none once the coalition is gone.
+pub(crate) fn had_and_ended(coalition: u64) -> io::Result<(u64, u64)> {
+    // The first two fields of struct coalition_resource_usage. The kernel fills what is asked for.
+    let mut counts = [0_u64; 2];
+    // SAFETY: `counts` is writable for the size given, any bytes are valid `u64`s, and the kernel
+    // checks the id itself.
+    let result = unsafe {
+        coalition_info_resource_usage(coalition, counts.as_mut_ptr().cast(), size_of_val(&counts))
+    };
+    let [had, ended] = counts;
+    if result == 0 {
+        return Ok((had, ended));
+    }
+    let error = io::Error::last_os_error();
+    if is_gone(&error) { Ok((0, 0)) } else { Err(error) }
+}
+
+/// The id of this boot: no other has it, and sleep does not change it.
+pub(crate) fn boot_session() -> io::Result<String> {
+    // The text and the NUL after it.
+    let mut text = vec![0_u8; UUID_LENGTH + 1];
+    let mut size = text.len();
+    // SAFETY: the name is a C string, `text` is writable for `size` bytes, `size` is a separate
+    // writable value, and a null new value of no length sets nothing.
+    let result = unsafe {
+        let (value, none) = (text.as_mut_ptr().cast(), std::ptr::null());
+        sysctlbyname(BOOT_SESSION.as_ptr(), value, &raw mut size, none, 0)
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    text.truncate(UUID_LENGTH);
+    let is_id = text.iter().all(|byte| byte.is_ascii_hexdigit() || *byte == b'-');
+    let id = String::from_utf8(text).ok().filter(|_| is_id);
+    id.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a boot with no id"))
 }
 
 /// A list that `fill` writes into the buffer it is given, saying how many entries. The kernel

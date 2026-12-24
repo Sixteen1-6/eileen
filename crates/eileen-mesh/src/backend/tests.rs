@@ -357,7 +357,7 @@ async fn an_answer_about_another_agent_is_no_answer() {
             backend.start(&machine, start).await,
             backend.tell(&machine, TellAgent { agent, input, text: String::new() }).await,
             backend.answer(&machine, AnswerAgent { agent, question: 1, answers: vec![] }).await,
-            backend.interrupt(&machine, agent).await,
+            backend.interrupt(&machine, InterruptAgent { agent, input }).await,
             backend.stop(&machine, agent).await,
         ];
         for answer in answers {
@@ -372,7 +372,8 @@ fn only_what_time_may_mend_may_pass() {
     for passes in [MeshError::Away(String::new()), MeshError::NoAnswer, refused(BUSY)] {
         assert!(passes.may_pass(), "{passes:?}");
     }
-    for stays in [MeshError::NoMachine, MeshError::Unreadable, refused("no_agent")] {
+    let never = [MeshError::NoMachine, MeshError::Restarted, MeshError::Unreadable];
+    for stays in never.into_iter().chain([refused("no_agent")]) {
         assert!(!stays.may_pass(), "{stays:?}");
     }
 }

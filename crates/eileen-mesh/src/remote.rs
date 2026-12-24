@@ -1,0 +1,190 @@
+//! One of the person's other computers, for the one that gives it orders (decision D96, BUILD.md
+//! section 6.13, stage S2). A [`Remote`] outlives every connection to it: [`crate::serve::talk`]
+//! runs one connection at a time, and what the last one lost is made good on the next.
+//!
+//! - **A request ends once.** It waits while the computer is away, and is made again when a
+//!   connection is lost before the answer or the answer is late, in its order and unchanged; each
+//!   is safe to repeat ([`crate::agents`]). It ends with an answer or an error: at once when the
+//!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest. What
+//!   was asked before this computer slept for longer than that is not made after it.
+//! - **Nothing is done twice.** A node remembers what it was asked only while it runs, so what one
+//!   run was asked to do is never asked of a later one. It ends as [`MeshError::Restarted`], also
+//!   when somebody asks the same again. The agents of the earlier run are gone
+//!   ([`Happened::Gone`]).
+//! - **Following has no gaps.** Every entry of an agent is told once, in the order of its number.
+//!   What a cut or a slow connection swallowed is read from the last number that is here, and what
+//!   the computer no longer has is told as [`Happened::Lost`].
+//! - **It starts with a list.** Agents that are there when this computer first asks are followed
+//!   from now on, and any it finds later from their first entry.
+//! - **An interrupt ends one turn.** It has an id, as a message has, so one that is made again ends
+//!   nothing that the agent was given after it.
+//!
+//! # Prior art
+//!
+//! Read on 2026-12-24: Syncthing `lib/protocol/protocol.go` (3875bc4), Tailscale
+//! `derp/derphttp/mesh_client.go` (71dd0c8), rust-libp2p `swarm/src/connection` and
+//! `protocols/request-response` (d1d9a59), and Paseo `docs/timeline-sync.md` and
+//! `packages/client/src/daemon-client-core.ts` (bc15df2).
+//!
+//! - Taken: a gap is read page by page until nothing newer is left, and a request that comes to
+//!   nothing says whether it may have been carried out (Paseo).
+//! - Better here: a request outlives its connection, which ends it in Syncthing, libp2p and Paseo;
+//!   and a computer that returns tells only what is new, where Tailscale's watcher takes back all
+//!   it knew and is told it again.
+
+mod follow;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Notify, broadcast, oneshot, watch};
+use tokio::time::{Instant, sleep_until};
+
+use self::state::State;
+use crate::backend::{Happened, MeshError, MeshEvent};
+use crate::conn::Conn;
+use crate::elapsed::Elapsed;
+use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
+
+/// How long requests wait for a computer that is away, from when it was lost. No job is lost to a
+/// drop of up to this long (BUILD.md section 6.13).
+pub const AWAY_DEADLINE: Duration = Duration::from_secs(60);
+/// The longest a request takes, however often the connection is lost meanwhile.
+pub const CARRY_DEADLINE: Duration = Duration::from_secs(120);
+/// The most requests that wait for one computer, those on their way among them.
+pub const MAX_CARRIED: usize = 256;
+
+/// Since when the computer is away, and why.
+#[derive(Debug, Clone)]
+struct Away {
+    since: Instant,
+    why: String,
+}
+
+struct Shared {
+    machine: MachineId,
+    events: broadcast::Sender<MeshEvent>,
+    state: Mutex<State>,
+    clock: Mutex<Elapsed>,
+    /// Told of each new request.
+    asked: Notify,
+    /// `None` while there is a connection.
+    away: watch::Sender<Option<Away>>,
+}
+
+/// A computer that takes this one's orders. A clone is the same.
+#[derive(Clone)]
+pub struct Remote(Arc<Shared>);
+
+impl fmt::Debug for Remote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Remote").field("machine", &self.0.machine).finish_non_exhaustive()
+    }
+}
+
+impl Remote {
+    /// The computer `machine`, which is away until a connection to it is there. What its agents do
+    /// is told to `events`.
+    #[must_use]
+    pub fn new(machine: MachineId, events: broadcast::Sender<MeshEvent>) -> Self {
+        let away = Away { since: Instant::now(), why: "it was not seen yet".to_owned() };
+        Self(Arc::new(Shared {
+            machine,
+            events,
+            state: Mutex::default(),
+            clock: Mutex::new(Elapsed::start()),
+            asked: Notify::new(),
+            away: watch::Sender::new(Some(away)),
+        }))
+    }
+
+    /// Makes the request `name` of the computer, and gives its answer. Dropping the future gives up
+    /// the wait: the request is not made any more, and one that is on its way is not taken back.
+    pub async fn carry(&self, name: &str, with: Body) -> Result<Body, MeshError> {
+        let latest = Instant::now() + CARRY_DEADLINE;
+        let mut away = self.0.away.subscribe();
+        let (asker, mut answer) = oneshot::channel();
+        let now = self.clock().now();
+        let number = self.state().ask(name, with, asker, now).ok_or_else(busy)?;
+        self.0.asked.notify_one();
+        loop {
+            // Past already when it has been away for that long.
+            let until = match &*away.borrow_and_update() {
+                Some(Away { since, .. }) => latest.min(*since + AWAY_DEADLINE),
+                None => latest,
+            };
+            tokio::select! {
+                biased;
+                answer = &mut answer => return answer.unwrap_or(Err(MeshError::NoAnswer)),
+                // `self` holds the other end.
+                _ = away.changed() => {}
+                () = sleep_until(until) => {
+                    let given_up = self.state().give_up(number);
+                    match given_up {
+                        Some(true) => return Err(MeshError::NoAnswer),
+                        Some(false) => {
+                            let away = away.borrow().clone();
+                            return Err(away.map_or_else(busy, |away| MeshError::Away(away.why)));
+                        }
+                        // Its answer has just come.
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// A connection to `run` of the computer is there.
+    pub(crate) fn up(&self, run: &RunId) {
+        let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
+        let happened = self.state().up(run, since);
+        self.0.away.send_replace(None);
+        self.tell(happened);
+    }
+
+    /// The connection was lost.
+    pub(crate) fn away(&self, why: &str) {
+        self.0.away.send_replace(Some(Away { since: Instant::now(), why: why.to_owned() }));
+    }
+
+    /// Makes what is wanted, as far as `conn` has room.
+    pub(crate) fn make<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>) {
+        self.state().make(|name, with| conn.ask(name, with));
+    }
+
+    /// Waits for a new request to make.
+    pub(crate) async fn asked(&self) {
+        self.0.asked.notified().await;
+    }
+
+    /// Takes what the connection brought, and tells what happened.
+    pub(crate) fn heard(&self, heard: Heard) {
+        let happened = self.state().heard(heard);
+        self.tell(happened);
+    }
+
+    fn tell(&self, happened: Vec<Happened>) {
+        for what in happened {
+            // Nobody may listen.
+            let _unheard = self.0.events.send(MeshEvent { machine: self.0.machine.clone(), what });
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn clock(&self) -> MutexGuard<'_, Elapsed> {
+        self.0.clock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Nothing was asked: too much waits already.
+fn busy() -> MeshError {
+    Refusal::new(BUSY, "too many requests wait for that computer").into()
+}

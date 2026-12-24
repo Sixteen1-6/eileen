@@ -40,7 +40,9 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::{Content, Rung, ToolResult};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted};
-use eileen_contracts::mesh::{Agent, AgentList, AnswerAgent, StartAgent, TellAgent};
+use eileen_contracts::mesh::{
+    Agent, AgentList, AnswerAgent, InterruptAgent, StartAgent, TellAgent,
+};
 use eileen_contracts::tools::mesh::{
     MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshTell,
 };
@@ -209,7 +211,9 @@ impl MeshTools {
     async fn interrupt(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
         let MeshOne { agent } = args;
         let (machines, machine) = self.on(agent, by).await?;
-        let answer = ask(by, self.backend.interrupt(&machine, agent)).await;
+        let input = self.new_id(AgentInputId::from_parts);
+        let interrupt = InterruptAgent { agent, input };
+        let answer = ask(by, self.backend.interrupt(&machine, interrupt)).await;
         let answer = self.over(&machine, answer, by).await;
         self.agent(&machines, &machine, Of::Order, answer)
     }

@@ -5,7 +5,8 @@
 //! - **A backend is replaceable**, one computer at a time. Eileen's own nodes are one
 //!   ([`Carried`]), an `OpenHarness` daemon can be another. No type here is one vendor's own.
 //! - **A request is safe to make again.** The asker makes the ids, so after [`MeshError::NoAnswer`]
-//!   or a cut the same request again starts or tells nothing twice.
+//!   or a cut the same request again starts, tells or ends nothing twice, not even when the
+//!   computer's Eileen started again meanwhile ([`MeshError::Restarted`]).
 //! - **Nothing here answers a permission request.** Those go to the owner's core.
 //! - All of an agent's words are another computer's, so they are untrusted.
 //! - **An event is a hint, never the truth.** One can be missed, so whoever waits looks at the
@@ -25,8 +26,8 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, OneAgent, QuestionPart,
-    ReadAgent, StartAgent, TellAgent, name,
+    Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, InterruptAgent, OneAgent,
+    QuestionPart, ReadAgent, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -96,6 +97,12 @@ pub enum Happened {
         /// The last number that is gone.
         until: u64,
     },
+    /// Its computer no longer has this agent, whose end was not told: Eileen started again there.
+    /// Nothing more comes of it.
+    Gone {
+        /// The agent.
+        agent: AgentId,
+    },
 }
 
 /// Why a request came to nothing.
@@ -107,9 +114,14 @@ pub enum MeshError {
     /// The computer is off, asleep or away. Nothing was asked of it.
     #[error("that computer cannot be reached: {0}")]
     Away(String),
-    /// It gave no answer in time. It may have done what it was asked: ask the same again.
+    /// It gave no answer in time. It may have done what it was asked: ask the same again, with the
+    /// same ids.
     #[error("that computer gave no answer in time")]
     NoAnswer,
+    /// Its Eileen started again since it was asked this. It may have done it before, so it is not
+    /// asked again: whoever wants it done all the same makes a new request, with a new id.
+    #[error("that computer's Eileen started again; it may have done what it was asked")]
+    Restarted,
     /// It answered no.
     #[error(transparent)]
     Refused(#[from] Refusal),
@@ -125,7 +137,7 @@ impl MeshError {
         match self {
             Self::Away(_) | Self::NoAnswer => true,
             Self::Refused(refusal) => refusal.code == BUSY,
-            Self::NoMachine | Self::Unreadable => false,
+            Self::NoMachine | Self::Restarted | Self::Unreadable => false,
         }
     }
 }
@@ -175,8 +187,13 @@ pub trait MeshBackend: Send + Sync {
     fn answer<'a>(&'a self, machine: &'a MachineId, answer: AnswerAgent) -> Pending<'a, Agent>;
     /// Reads what an agent did. With `after` at [`u64::MAX`] it gives the agent alone.
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage>;
-    /// Ends an agent's turn, not the agent, also when its first one is yet to begin.
-    fn interrupt<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent>;
+    /// Ends an agent's turn, not the agent, also when its first one is yet to begin. Asked again
+    /// under its id, it ends nothing that the agent was given since.
+    fn interrupt<'a>(
+        &'a self,
+        machine: &'a MachineId,
+        interrupt: InterruptAgent,
+    ) -> Pending<'a, Agent>;
     /// Ends an agent. Until it is gone it counts as working.
     fn stop<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent>;
     /// What happens from now on. A receiver that falls behind misses the oldest, and is told so.
@@ -213,7 +230,7 @@ pub trait Carry: Send + Sync {
     /// [`MeshBackend::machines`].
     fn machines(&self) -> Pending<'_, Vec<Machine>>;
     /// Makes the request `name` of a computer. When the connection is cut before the answer, it
-    /// is made again once the computer returns.
+    /// is made again once the computer returns, if its Eileen has run on.
     fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body>;
     /// [`MeshBackend::events`].
     fn events(&self) -> broadcast::Receiver<MeshEvent>;
@@ -278,8 +295,12 @@ impl<C: Carry> MeshBackend for Carried<C> {
         about(read.agent, self.ask(machine, name::READ, &read))
     }
 
-    fn interrupt<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
-        about(agent, self.ask(machine, name::INTERRUPT, &OneAgent { agent }))
+    fn interrupt<'a>(
+        &'a self,
+        machine: &'a MachineId,
+        interrupt: InterruptAgent,
+    ) -> Pending<'a, Agent> {
+        about(interrupt.agent, self.ask(machine, name::INTERRUPT, &interrupt))
     }
 
     fn stop<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {

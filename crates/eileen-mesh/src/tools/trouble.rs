@@ -95,6 +95,9 @@ fn problem(machine: &str, error: &MeshError) -> String {
             format!("{machine} cannot be reached now ({}).", name(why, WORDS_ROOM))
         }
         MeshError::NoAnswer => format!("{machine} gave no answer in time."),
+        MeshError::Restarted => {
+            format!("The Eileen on {machine} started again before it answered.")
+        }
         MeshError::Refused(Refusal { text, .. }) => {
             format!("{machine} refused: {}.", name(text, WORDS_ROOM))
         }
@@ -109,6 +112,10 @@ fn advice(error: &MeshError, of: Of) -> &'static str {
     match (error, of) {
         (MeshError::Away(_), _) => "Nothing was asked of it.",
         (MeshError::NoAnswer, Of::Look) => "Try again.",
+        (MeshError::Restarted, Of::Start) => {
+            "If it had started the agent, that agent has ended. Call again to start one."
+        }
+        (MeshError::Restarted, Of::Look | Of::Tell | Of::Order) => GONE,
         (MeshError::NoAnswer, Of::Start) => {
             "It may have started the agent. Make this same call again within five minutes, word for \
              word: it takes this start up, and never starts a second agent."

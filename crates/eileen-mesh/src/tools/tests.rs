@@ -12,8 +12,8 @@ use eileen_contracts::core_io::Content;
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::jobs::{ObservedSource, Route, Tier};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentPage, AgentState, AnswerAgent, ReadAgent, RouteOffer, StartAgent,
-    TellAgent,
+    Agent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent, ReadAgent, RouteOffer,
+    StartAgent, TellAgent,
 };
 use eileen_contracts::tools::mesh::{MeshAgent, MeshListOutput};
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
@@ -212,8 +212,8 @@ impl MeshBackend for Anything {
         Box::pin(async { Err(MeshError::NoAnswer) })
     }
 
-    fn interrupt<'a>(&'a self, _: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
-        self.answer(move |make| make.agent(agent))
+    fn interrupt<'a>(&'a self, _: &'a MachineId, asked: InterruptAgent) -> Pending<'a, Agent> {
+        self.answer(move |make| make.agent(asked.agent))
     }
 
     fn stop<'a>(&'a self, _: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {

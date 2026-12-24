@@ -225,13 +225,31 @@ Refuse a call if membership or its absence cannot be verified. A token, user ID 
 process group alone proves too little. A job here is the child the supervisor started and
 every process whose living parents lead to it, each link shown by the kernel's unique
 process numbers and id versions. A child can change its session, group and responsible
-process, so none of those is used. A process that outlives the core that started it reads as
-outside every job of the next core, and so does all it starts later. So the owner's `session`
-row stays closed, with no owner's token written, until such a survivor is refused, which the
-watchdog's part adds. The
-[module](../crates/eileen-supervisor/src/ipc/macos/lineage.rs) says what a descendant can
-still do. macOS records the parent's id version from 15.4, so on 15.0 to 15.3 a session's
-shim cannot be placed and is refused.
+process, so none of those is used.
+
+What another run of Eileen started is refused too, whether that run lives beside this one or
+crashed hours ago. macOS ends no child with its parent, so each run leaves a mark before its
+first child: an empty file, in `runs.d` beside the sockets, whose name says which process of
+which boot the run is. A caller is outside every Eileen job only when it is shown to be outside
+this run and outside every other run that left a mark in this boot. If a mark cannot be read,
+or this run's own is gone, nobody from outside is let in. A run that ends in order takes its
+mark away once nothing it started lives, and a run that starts takes away every mark that nothing
+needs any more. After that there is at most one for each run that lives and one for each app that
+a run was started from.
+
+Some processes of the user's own are refused as well, because nothing tells them from what a run
+left behind: a background process whose parent has exited, such as a `tmux` server, or whose
+parent lives but has run another program since, as after `foo & exec bar` in a shell. So is
+everything started under one, such as every shell and every Claude Code inside that `tmux`. This
+holds for a background process that started in the same app after this Eileen, or after another
+whose mark is still there, earlier or later than this one. One that started while an Eileen ran
+keeps that one's mark there itself, so it is refused for as long as it lives, however often Eileen
+restarts. This concerns an Eileen started from a terminal, and not one that is an app of its own.
+
+The [lineage](../crates/eileen-supervisor/src/ipc/macos/lineage.rs) and
+[runs](../crates/eileen-supervisor/src/ipc/macos/runs.rs) modules say how each is shown and what a
+descendant can still do. macOS records the parent's id version from 15.4, so on 15.0 to 15.3 a
+session's shim cannot be placed and is refused.
 
 Every cross-process wait has a deadline, including startup, permission checks, file
 access on mounted homes, shutdown and reaping. Use bounded queues. Set the

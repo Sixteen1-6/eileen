@@ -32,8 +32,8 @@ use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, MAX_ENTRIES,
-    OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
+    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
+    MAX_ENTRIES, OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -64,8 +64,8 @@ pub const MAX_LABEL_BYTES: usize = 1024;
 pub const MAX_ROUTES: usize = 64;
 /// The most of a program's version that a list gives, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
-/// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
-/// are remembered.
+/// How many of an agent's latest messages, answers and interrupts, and of the ids of agents that are
+/// no longer kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -131,10 +131,12 @@ struct Record {
     journal: Journal,
     /// The open questions by number, since the journal may drop theirs before the answer.
     open: BTreeMap<u64, AgentEntry>,
-    /// The question answered last and its answers, for one that comes again.
-    answered: Option<(u64, Hash)>,
+    /// The latest questions answered and their answers, for one that comes again.
+    answered: VecDeque<(u64, Hash)>,
     /// The latest messages given.
     told: VecDeque<(AgentInputId, Hash)>,
+    /// The latest interrupts, those that found nothing to end among them.
+    interrupted: VecDeque<AgentInputId>,
     /// How many messages, its first task among them, still wait for their turn to end.
     owed: usize,
     /// It was told to end, and takes no more words.
@@ -173,17 +175,7 @@ impl Agents {
             name::TELL => self.tell(read(with)?, now),
             name::ANSWER => self.answer(read(with)?, now),
             name::READ => self.page(read(with)?),
-            name::INTERRUPT => {
-                let OneAgent { agent } = read(with)?;
-                let record = self.record_of(agent)?;
-                let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
-                if idle || record.ending {
-                    return record.settle(None, Vec::new());
-                }
-                // Nobody waits for an answer in a turn that is to end.
-                let news = record.withdraw(now);
-                record.settle(Some(Order::Interrupt(agent)), news)
-            }
+            name::INTERRUPT => self.interrupt(read(with)?, now),
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
@@ -262,8 +254,8 @@ impl Agents {
             // Each on its own, so that no two lists of answers read as one text.
             words.update(blake3::hash(text.as_bytes()).as_bytes());
         }
-        let given = Some((answer.question, words.finalize()));
-        if record.answered == given {
+        let given = (answer.question, words.finalize());
+        if record.answered.contains(&given) {
             return record.settle(None, Vec::new());
         }
         let open = record.open.get(&answer.question).map(|asked| &asked.event);
@@ -278,10 +270,27 @@ impl Agents {
         for text in &answer.answers {
             fits(text, MAX_WORDS_BYTES)?;
         }
-        record.answered = given;
+        remember(&mut record.answered, given);
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
+    }
+
+    fn interrupt(&mut self, asked: InterruptAgent, now: WallTime) -> Result<Settled, Refusal> {
+        let InterruptAgent { agent, input } = asked;
+        let record = self.record_of(agent)?;
+        let again = record.interrupted.contains(&input);
+        if !again {
+            // Whatever it finds to end. When it comes again, the agent may have been given more.
+            remember(&mut record.interrupted, input);
+        }
+        let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
+        if again || idle || record.ending {
+            return record.settle(None, Vec::new());
+        }
+        // Nobody waits for an answer in a turn that is to end.
+        let news = record.withdraw(now);
+        record.settle(Some(Order::Interrupt(agent)), news)
     }
 
     fn page(&mut self, wanted: ReadAgent) -> Result<Settled, Refusal> {
@@ -359,8 +368,9 @@ impl Record {
             since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
-            answered: None,
+            answered: VecDeque::new(),
             told: VecDeque::new(),
+            interrupted: VecDeque::new(),
             owed: 0,
             ending: false,
         }
