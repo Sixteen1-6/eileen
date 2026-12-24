@@ -167,6 +167,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
   to itself and finds what is there when the time is up. Reading the window and the handler need the
   backend.
+- `eileen_desktop::intent` says where input is about to land and names it (`Click "Send"`, `Type 42
+  characters into "Subject"`) for the HUD to show, and runs the wait in which the user can stop it.
+  A window the user cannot see shows nothing and does not wait, and what is typed never shows.
+  Speech that begins during the wait holds the action until the core has said whether it was meant
+  for Eileen. After a cancel it gives the elements that "no, the other one" can mean. Sending the
+  event, the core's messages and the action itself need the backend.
 
 ## Surprises
 
@@ -504,6 +510,44 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
     something is gone. A Chromium window shows only its frame until its page has been asked for, so
     mark such a read `truncated`.
+- What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
+  - **Read.** cua
+    ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
+    MIT), terminator
+    ([a frame before an action](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator/src/element.rs#L1351-L1400),
+    MIT), Microsoft's UFO
+    ([an outline for a second](https://github.com/microsoft/UFO/blob/eae3c0a8d168c47cb10df0652e293e092eda1078/config/ufo/system.yaml#L18-L22),
+    off by default, MIT), Peekaboo
+    ([an effect after a click](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BOperations.swift#L343-L360),
+    MIT), Windows-MCP
+    ([a ripple at a click](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_overlay.py#L686-L693),
+    MIT) and browser-use
+    ([a box after an action](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L1-L10),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From terminator, a frame with words on it before the action. From cua, that an
+    action waits for what shows only while the user can see it.
+  - **Better here.** Three of them show an action once it has happened. terminator draws its frame,
+    with the element's type on it, and acts at once. cua waits until its cursor has arrived, but the
+    cursor does not say what comes. Here the label names the action and its target before it
+    happens, the action waits, and the user can stop it.
+  - **A word begun in time counts.** Section 2.6 lets a stop word cancel during the wait of 400 ms.
+    But a word is recognized only after it was said, and the core takes up to 600 ms to decide
+    whether speech was meant for Eileen (section 2.8), so most stop words would come too late. So
+    speech that begins during the wait holds the action, for a second after the wait at most. When
+    the core has not judged every turn by then, the action does not happen. The amendment adds this.
+  - **Which windows the user can see.** One wholly behind the window in front counts as unseen, so
+    a job in the background neither waits nor draws over the user's work. Only the window in front
+    counts as hiding another: a see-through overlay over the whole screen would otherwise end every
+    wait. A target partly behind it is named with its app.
+  - **"No, the other one"** is first an element of the same type and name, such as the "Delete" of
+    the next row, then one beside it. The saved order was that of the tree.
+  - **What stays open.** Every action waits, also the second one on the same field. A click on a
+    point says only which app it lands in, until the backend gives the element at the point.
+  - For the backend: a message with which the core holds an action and lets it go, by turn. Hold
+    from the start when someone is speaking already. When the window has to come to the front
+    first, ask for the intent after that. Send the event again while the action is held, so that
+    the outline stays. Keep the outline off the screenshots a model reads, as Windows-MCP
+    (`WDA_EXCLUDEFROMCAPTURE`) and browser-use do.
 
 ## Outcome
 
