@@ -20,8 +20,8 @@ fn roster(seed: u8) -> Roster {
 /// The rosters of two paired computers.
 fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
-    one.pair(two.keys().public(), "two").unwrap();
-    two.pair(one.keys().public(), "one").unwrap();
+    one.pair(two.keys().public(), "two", None).unwrap();
+    two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 
@@ -92,8 +92,8 @@ async fn two_computers_pair_then_link_over_tcp_and_one_asks_the_other() {
             meeting.settle(ready(true)).await
         },
     );
-    one.pair(near.unwrap(), "two").unwrap();
-    two.pair(far.unwrap(), "one").unwrap();
+    one.pair(near.unwrap(), "two", None).unwrap();
+    two.pair(far.unwrap(), "one", None).unwrap();
 
     let (near, far) = tokio::join!(
         async {

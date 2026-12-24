@@ -25,9 +25,9 @@ fn changed(from: &str, to: &str) -> Result<Roster, RosterError> {
 #[test]
 fn format_1_reads_and_is_written_as_it_always_was() {
     let mut written = roster();
-    written.pair(key(2), "Desk PC").unwrap();
+    written.pair(key(2), "Desk PC", None).unwrap();
     written.met(key(2), &machine(2)).unwrap();
-    written.pair(key(3), "Laptop").unwrap();
+    written.pair(key(3), "Laptop", Some("laptop.local:4848")).unwrap();
     assert_eq!(String::from_utf8(written.write()).unwrap(), FORMAT_1);
 
     let read = Roster::read(FORMAT_1.as_bytes()).unwrap();
@@ -39,15 +39,18 @@ fn format_1_reads_and_is_written_as_it_always_was() {
         (desk.label(), desk.machine(), desk.key()),
         ("Desk PC", Some(&machine(2)), Some(key(2)))
     );
-    assert_eq!(read.find(key(3)).unwrap().machine(), None, "it has not greeted yet");
+    let laptop = read.find(key(3)).unwrap();
+    assert_eq!(laptop.machine(), None, "it has not greeted yet");
+    assert!(laptop.home() && !desk.home());
+    assert_eq!((laptop.reach(), desk.reach()), (&["laptop.local:4848".to_owned()][..], &[][..]));
     assert_eq!(read.find(key(4)), None);
 }
 
 #[test]
 fn an_id_is_held_to_the_key_that_first_greeted_with_it() {
     let mut roster = roster();
-    roster.pair(key(2), "two").unwrap();
-    roster.pair(key(3), "three").unwrap();
+    roster.pair(key(2), "two", None).unwrap();
+    roster.pair(key(3), "three", None).unwrap();
     assert_eq!(roster.met(key(2), &machine(1)), Err(RosterError::WrongMachine), "this one's id");
     assert_eq!(roster.met(key(2), &machine(2)), Ok(true), "new, so write it");
     assert_eq!(roster.met(key(2), &machine(2)), Ok(false), "nothing to write");
@@ -60,10 +63,10 @@ fn an_id_is_held_to_the_key_that_first_greeted_with_it() {
 #[test]
 fn pairing_again_keeps_the_computer_and_forgetting_removes_it() {
     let mut roster = roster();
-    assert_eq!(roster.pair(key(1), "me"), Err(RosterError::Itself));
-    roster.pair(key(2), "old name").unwrap();
+    assert_eq!(roster.pair(key(1), "me", None), Err(RosterError::Itself));
+    roster.pair(key(2), "old name", None).unwrap();
     roster.met(key(2), &machine(2)).unwrap();
-    roster.pair(key(2), "new\nname").unwrap();
+    roster.pair(key(2), "new\nname", None).unwrap();
     assert_eq!(roster.paired().len(), 1);
     let peer = roster.find(key(2)).unwrap();
     assert_eq!((peer.label(), peer.machine()), ("newname", Some(&machine(2))));
@@ -76,10 +79,10 @@ fn pairing_again_keeps_the_computer_and_forgetting_removes_it() {
 fn no_more_computers_pair_than_a_listener_tries() {
     let mut roster = roster();
     for seed in (2_u8..).take(MAX_PEERS) {
-        roster.pair(key(seed), &"é".repeat(MAX_LABEL_BYTES)).unwrap();
+        roster.pair(key(seed), &"é".repeat(MAX_LABEL_BYTES), None).unwrap();
     }
-    assert_eq!(roster.pair(key(99), "one more"), Err(RosterError::Full));
-    assert_eq!(roster.pair(key(2), "there already"), Ok(()));
+    assert_eq!(roster.pair(key(99), "one more", None), Err(RosterError::Full));
+    assert_eq!(roster.pair(key(2), "there already", None), Ok(()));
     assert_eq!(roster.paired()[1].label().len(), MAX_LABEL_BYTES, "whole characters");
     let bytes = roster.write();
     assert!(bytes.len() < MAX_FILE_BYTES, "a full roster reads back");
@@ -97,7 +100,7 @@ fn a_key_type_of_a_later_release_is_kept_and_not_used() {
     assert_eq!(roster.keys().public(), key(1), "its own key of a known type is found");
     assert_eq!(roster.paired()[1].key(), None, "nothing to dial with");
     assert_eq!(roster.pinned(), [key(2)], "nor to answer to");
-    roster.pair(key(5), "five").unwrap();
+    roster.pair(key(5), "five", None).unwrap();
     let written: Value = serde_json::from_slice(&roster.write()).unwrap();
     assert_eq!(written["keys"][1], json!({"type": "ml-kem", "secret": "own later"}));
     assert_eq!(written["paired"][1]["keys"], json!([{"type": "ml-kem", "public": "their later"}]));
@@ -140,4 +143,31 @@ fn printing_a_roster_shows_no_secret() {
     let shown = format!("{:?}", Roster::read(FORMAT_1.as_bytes()).unwrap());
     assert!(!shown.contains(&"01".repeat(KEY_BYTES)), "{shown}");
     assert!(!shown.contains("1, 1, 1"), "{shown}");
+}
+
+#[test]
+fn orders_are_taken_only_where_the_file_plainly_says_so() {
+    let home = |to: &str| changed("\"home\": true", to).unwrap().paired()[1].home();
+    assert!(home("\"home\": true"));
+    for other in ["\"home\": \"true\"", "\"home\": 1", "\"house\": true"] {
+        assert!(!home(other), "{other}");
+    }
+    // Pairing again the other way round takes the right away.
+    let mut roster = Roster::read(FORMAT_1.as_bytes()).unwrap();
+    roster.pair(key(3), "Laptop", None).unwrap();
+    let laptop = roster.find(key(3)).unwrap();
+    assert!(!laptop.home() && laptop.reach().is_empty());
+}
+
+#[test]
+fn a_place_to_dial_is_a_host_and_a_port() {
+    let long = format!("{}:1", "x".repeat(MAX_REACH_BYTES));
+    for bad in ["", "mac", "mac:", ":4848", "mac:0", "mac:99999", "a b:1", &long] {
+        assert_eq!(roster().pair(key(2), "x", Some(bad)), Err(RosterError::NoPlace), "{bad}");
+        let read = changed("laptop.local:4848", bad).unwrap();
+        assert!(read.paired()[1].reach().is_empty(), "{bad}");
+    }
+    for good in ["mac:4848", "10.0.0.2:1", "[fe80::1]:65535"] {
+        assert_eq!(roster().pair(key(2), "x", Some(good)), Ok(()), "{good}");
+    }
 }
