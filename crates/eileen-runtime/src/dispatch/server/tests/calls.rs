@@ -31,7 +31,7 @@ async fn each_role_is_served_its_own_tools_and_gets_the_core_s_replies() {
         ),
         (2, ShimRole::Worker(ws(2)), job(2), &["ask_user", "report"]),
         (3, ShimRole::Librarian, job(3), &["learn_skill_list"]),
-        (4, ShimRole::Session, CallOrigin::Session, &["session_say"]),
+        (4, ShimRole::Session, CallOrigin::Session, &["session_say", "mesh_list"]),
     ];
     for (n, role, origin, tools) in table {
         let mut shim = if role == ShimRole::Session {

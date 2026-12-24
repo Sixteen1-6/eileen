@@ -12,8 +12,8 @@
 //! alone can take many minutes to notice. What waits to be sent is bounded too: requests and
 //! events by [`MAX_UNSENT`], and answers by how many the other node may wait for ([`MAX_OPEN`]).
 //!
-//! After the greeting all sending happens inside [`Conn::next`], so call it in a loop. Dropping its future loses
-//! nothing, so it can sit in a `select!`.
+//! After the greeting all sending happens inside [`Conn::next`], so call it in a loop. Dropping its
+//! future loses nothing, so it can sit in a `select!`.
 //!
 //! # Prior art
 //!
@@ -25,7 +25,7 @@
 
 mod pipe;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -52,10 +52,13 @@ pub const ALIVE_EVERY: Duration = Duration::from_secs(10);
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// How long a TCP connection may take to open.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
-/// How long a goodbye may take to leave.
+/// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
 /// The most bytes that wait to be sent: a few of the largest messages.
 pub const MAX_UNSENT: usize = 4 * 1024 * 1024;
+/// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
+/// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
+const SPARE: usize = MAX_OPEN * 1024;
 
 /// The event a node sends when it has nothing else to say.
 const ALIVE: &str = "alive";
@@ -91,8 +94,8 @@ pub enum End {
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
-    /// This computer closes, and the other one was told all there is ([`crate::host::Host::close`]).
-    /// Say goodbye with [`Conn::close`].
+    /// This computer closes ([`crate::host::Host::close`]). The other one was told all there is
+    /// and goodbye, if it took that in in time. Drop the connection.
     #[error("this computer closed")]
     HostClosed,
 }
@@ -378,6 +381,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
                 Event::Message(message) => {
                     let mut out = Vec::new();
                     self.heard.extend(self.talk.receive(&message, &mut out)?);
+                    // One that has said goodbye reads no more, and what it said first still counts.
+                    let out = if self.line.ended() { Vec::new() } else { out };
                     for refusal in out {
                         self.send(&refusal)?;
                         self.pipe.answers();
@@ -426,11 +431,11 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         })
     }
 
-    /// Whether a request or an event would be taken now. When it is not, wait for
-    /// [`Conn::next_or_room`].
+    /// Whether a request or an event is taken, now and after a wait in [`Conn::next`]. When it is
+    /// not, wait for [`Conn::next_or_room`].
     #[must_use]
     pub const fn has_room(&self) -> bool {
-        self.room().is_ok()
+        self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
     }
 
     /// Whether there is room for one more message.
@@ -473,9 +478,16 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.talk.end()
     }
 
-    /// Says goodbye, after what still waits to be sent, for at most [`CLOSE_DEADLINE`].
-    pub async fn close(mut self) {
+    /// Says goodbye after what still waits to be sent, and waits for the other computer to take it
+    /// all in and hang up. What it says meanwhile is not heard. It may never do so: give this a
+    /// limit, and drop the connection afterwards.
+    pub async fn leave(&mut self) {
         self.line.close(self.pipe.out());
-        self.pipe.finish().await;
+        self.pipe.leave().await;
+    }
+
+    /// [`Conn::leave`], for at most [`CLOSE_DEADLINE`].
+    pub async fn close(mut self) {
+        drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 }

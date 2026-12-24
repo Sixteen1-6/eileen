@@ -248,7 +248,7 @@ impl Run {
         };
         world.order(name::START, to_value(start).unwrap());
         world.messages.push(task.clone());
-        let agent = Agent::begin(spec(), job(), task, &mut world);
+        let agent = Agent::begin(spec(), String::new(), job(), task, &mut world);
         Self { agent, world, now: Duration::ZERO }
     }
 
