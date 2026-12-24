@@ -509,3 +509,16 @@ pub(crate) mod owner_pc {
         measure(4);
     }
 }
+
+#[test]
+fn the_pins_are_the_files_models_toml_lists() {
+    let pins: std::collections::BTreeMap<String, Model> = toml::from_str(PINS).unwrap();
+    for (name, pin) in pins {
+        let listed = crate::models::listed(&name).unwrap();
+        assert_eq!(
+            (&listed.file, listed.size, &listed.sha256, listed.role),
+            (&pin.file, pin.size, &pin.sha256, pin.role),
+            "{name}"
+        );
+    }
+}
