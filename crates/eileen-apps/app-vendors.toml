@@ -9,8 +9,10 @@
 #
 # Each key is an app-index key. `name` is the maker's name as Eileen says it ("not by Blackmagic
 # Design"). `app_names` is what the descriptions of servers call the app, which puts the servers
-# about it first. An app whose name is an everyday word needs more than that word ("every word
-# counts"). Namespaces are lowercase, two or more labels, written as the registry writes them.
+# about it first. An app whose name is an everyday word there needs more than that word ("every
+# word counts"). "Excel" does not: the registry's search finds only names with "excel" in them, and
+# on 2026-12-24 none of those servers used the verb. Namespaces are lowercase, two or more labels,
+# written as the registry writes them.
 
 [resolve]
 name = "Blackmagic Design"

@@ -13,8 +13,9 @@
 //! gets only the few variables `PASSED` lists, so tokens in the environment stay here. The
 //! registry learns that Eileen asks and about which app, and nothing about the user.
 //!
-//! curl stops on its own at the deadline and the size cap. The handler still kills it at the
-//! deadline and reads at most one byte past [`MAX_REPLY_BYTES`].
+//! curl stops on its own at the deadline, and at the size cap when the reply says its length or
+//! curl is 8.4 or newer. The handler kills it at the deadline all the same, and reads at most one
+//! byte past [`MAX_REPLY_BYTES`].
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -23,8 +24,6 @@ use super::registry::{MAX_REPLY_BYTES, PageUrl};
 
 /// How long one lookup may take, all its pages together, in milliseconds.
 pub const LOOKUP_DEADLINE_MS: u64 = 10_000;
-/// How long curl may spend connecting, in seconds.
-const CONNECT_TIMEOUT_S: u64 = 5;
 /// All the registry learns of who asks.
 const USER_AGENT: &str = "eileen";
 
@@ -75,7 +74,6 @@ impl PageQuery {
             .chain(["--tlsv1.2", "--proto", "=https", "--user-agent", USER_AGENT])
             .chain(["--header", "Accept: application/json"])
             .map(str::to_owned)
-            .chain(["--connect-timeout".to_owned(), CONNECT_TIMEOUT_S.to_string()])
             .chain(["--max-time".to_owned(), max_time])
             .chain(["--max-filesize".to_owned(), MAX_REPLY_BYTES.to_string()])
             .chain(["--url".to_owned(), page.as_str().to_owned()])
@@ -93,7 +91,7 @@ pub enum QueryFailure {
     #[error("the MCP registry could not be reached")]
     Unreachable,
     /// The lookup passed its deadline.
-    #[error("the MCP registry did not answer within {} seconds", LOOKUP_DEADLINE_MS / 1000)]
+    #[error("the MCP registry did not answer in time")]
     TimedOut,
     /// The reply passed the size cap.
     #[error("the MCP registry's reply was over the {MAX_REPLY_BYTES}-byte cap")]
@@ -104,9 +102,12 @@ pub enum QueryFailure {
     /// The TLS handshake or the certificate check failed.
     #[error("no secure connection to the MCP registry could be made")]
     Insecure,
+    /// Something outside Eileen stopped curl.
+    #[error("the query to the MCP registry was stopped before it ended")]
+    Stopped,
     /// curl failed for another reason.
-    #[error("the registry query failed (curl exit code {0:?})")]
-    Other(Option<i32>),
+    #[error("the query to the MCP registry failed with curl's exit code {0}")]
+    Other(i32),
 }
 
 impl QueryFailure {
@@ -120,7 +121,7 @@ impl QueryFailure {
             return Some(Self::TimedOut);
         }
         let Some(code) = code else {
-            return Some(Self::Other(None));
+            return Some(Self::Stopped);
         };
         Some(match code {
             0 => return None,
@@ -129,7 +130,7 @@ impl QueryFailure {
             28 => Self::TimedOut,
             35 | 51 | 53 | 54 | 58 | 59 | 60 | 66 | 77 | 80 | 83 | 90 | 91 => Self::Insecure,
             63 => Self::TooLarge,
-            other => Self::Other(Some(other)),
+            other => Self::Other(other),
         })
     }
 }

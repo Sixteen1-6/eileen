@@ -35,8 +35,6 @@ fn the_arguments_are_fixed_but_for_the_address_and_the_time_left() {
             "eileen",
             "--header",
             "Accept: application/json",
-            "--connect-timeout",
-            "5",
             "--max-time",
             "10.000",
             "--max-filesize",
@@ -98,15 +96,31 @@ fn curl_exit_codes_become_failures() {
         (&[28], QueryFailure::TimedOut),
         (&[63], QueryFailure::TooLarge),
         (&[22], QueryFailure::Refused),
-        (&[35, 58, 59, 60, 77, 83, 91], QueryFailure::Insecure),
-        (&[1], QueryFailure::Other(Some(1))),
-        (&[2], QueryFailure::Other(Some(2))),
+        (&[35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 83, 90, 91], QueryFailure::Insecure),
+        (&[1], QueryFailure::Other(1)),
+        (&[2], QueryFailure::Other(2)),
     ] {
         for code in codes {
             assert_eq!(exit(*code), Some(failure), "{code}");
         }
     }
-    assert_eq!(QueryFailure::from_exit(None, false), Some(QueryFailure::Other(None)), "a signal");
+    assert_eq!(QueryFailure::from_exit(None, false), Some(QueryFailure::Stopped), "a signal");
+}
+
+#[test]
+fn every_failure_reads_as_a_plain_sentence() {
+    let cap = format!("the MCP registry's reply was over the {MAX_REPLY_BYTES}-byte cap");
+    for (failure, says) in [
+        (QueryFailure::Unreachable, "the MCP registry could not be reached"),
+        (QueryFailure::TimedOut, "the MCP registry did not answer in time"),
+        (QueryFailure::TooLarge, cap.as_str()),
+        (QueryFailure::Refused, "the MCP registry answered with an error"),
+        (QueryFailure::Insecure, "no secure connection to the MCP registry could be made"),
+        (QueryFailure::Stopped, "the query to the MCP registry was stopped before it ended"),
+        (QueryFailure::Other(2), "the query to the MCP registry failed with curl's exit code 2"),
+    ] {
+        assert_eq!(failure.to_string(), says);
+    }
 }
 
 #[test]

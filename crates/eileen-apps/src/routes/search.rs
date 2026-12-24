@@ -6,9 +6,12 @@
 //! they drive `DaVinci` Resolve, 4 of them past the first 30, and of the 212 for `word`, none of
 //! the 5 that named Microsoft Word was among the first 30. A [`Search`] therefore reads up to
 //! [`MAX_PAGES`] pages, keeps only the entries that name the app, and gives the best first.
+//!
+//! Anyone can publish there, so an entry's place is no vouch for it, and no publisher gets more
+//! than [`MAX_PER_PUBLISHER`] places.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::tools::worker::{RegistryServer, RoutesLookupOutput};
 
@@ -23,6 +26,8 @@ use crate::install::plan_install;
 pub const MAX_PAGES: usize = 10;
 /// The most entries one lookup returns.
 pub const MAX_SERVERS: usize = 30;
+/// The most of them from one publisher, so that nobody can fill the list alone.
+pub const MAX_PER_PUBLISHER: usize = 5;
 
 /// What one lookup gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,10 +35,10 @@ pub struct Lookup {
     /// The entries for the worker, the best first, at most [`MAX_SERVERS`].
     pub output: RoutesLookupOutput,
     /// How many entries were read and left out: malformed, a repeat, about something else, or
-    /// past [`MAX_SERVERS`].
+    /// past [`MAX_SERVERS`] or [`MAX_PER_PUBLISHER`].
     pub dropped: usize,
-    /// Whether every page there was to read was read: a failed query or the deadline did not cut
-    /// it short.
+    /// Whether nothing cut it short: not a failed query, the deadline or a cursor too long to
+    /// follow. One that stopped at [`MAX_PAGES`] is whole, since the next would stop there too.
     pub whole: bool,
 }
 
@@ -73,19 +78,19 @@ impl Wanted {
     /// How `entry` fits the app, or `None` when neither its text nor its own name has the app in
     /// it. The search term is then part of another word, or of the publisher's name.
     fn fit(&self, entry: &Listed) -> Option<Fit> {
-        let says = |text: &str| {
-            let text = words(text);
-            self.names.iter().any(|name| has_phrase(&text, name))
-        };
+        let texts = [&entry.title, &entry.server.description].map(|text| words(text.get()));
+        let says = |name: &Vec<String>| texts.iter().any(|text| has_phrase(text, name));
+        let maker = entry.server.from_app_vendor;
         let own_name = split_name(entry.server.name.get()).map_or("", |(_, name)| name);
         let fit = Fit {
-            maker: entry.server.from_app_vendor,
-            described: says(&entry.title) || says(entry.server.description.get()),
+            maker,
+            // Its maker may well call it by its key alone: Microsoft's "Word" is Microsoft Word.
+            described: self.names.iter().any(says) || (maker && says(&self.key)),
             // Any plain folder will do: whether it installs does not depend on where.
             installs: plan_install(&entry.server, "mcp").is_ok(),
             named: has_phrase(&words(own_name), &self.key),
         };
-        (fit.maker || fit.described || fit.named).then_some(fit)
+        (fit.described || fit.named).then_some(fit)
     }
 }
 
@@ -97,7 +102,10 @@ pub struct Search<'a> {
     app: &'a str,
     vendors: &'a AppVendors,
     wanted: Wanted,
+    /// The page to ask for next.
     next: Option<PageUrl>,
+    /// Whether a page is still to be read, also when its cursor is too long to ask for it.
+    unread: bool,
     pages: usize,
     entries: usize,
     seen: BTreeSet<String>,
@@ -116,6 +124,7 @@ impl<'a> Search<'a> {
             vendors,
             wanted: Wanted::new(app, vendors),
             next: Some(first),
+            unread: true,
             pages: 0,
             entries: 0,
             seen: BTreeSet::new(),
@@ -123,7 +132,7 @@ impl<'a> Search<'a> {
         })
     }
 
-    /// The page to ask for, or `None` once every page there was to read has been read.
+    /// The page to ask for, or `None` when there is no other this lookup may read.
     #[must_use]
     pub const fn next_page(&self) -> Option<&PageUrl> {
         self.next.as_ref()
@@ -142,6 +151,7 @@ impl<'a> Search<'a> {
             }
         }
         let cursor = page.cursor.filter(|_| self.pages < MAX_PAGES);
+        self.unread = cursor.is_some();
         self.next = cursor.and_then(|cursor| PageUrl::new(self.app, Some(&cursor)));
         Ok(())
     }
@@ -152,12 +162,22 @@ impl<'a> Search<'a> {
     pub fn finish(mut self) -> Option<Lookup> {
         // The sort is stable, so entries that fit equally well keep the registry's order.
         self.found.sort_by_key(|(fit, _)| Reverse(*fit));
-        let servers: Vec<_> =
-            self.found.into_iter().take(MAX_SERVERS).map(|(_, server)| server).collect();
+        let mut places = BTreeMap::<String, usize>::new();
+        let servers: Vec<_> = self
+            .found
+            .into_iter()
+            .map(|(_, server)| server)
+            .filter(|server| {
+                let taken = places.entry(server.namespace.clone()).or_default();
+                *taken += 1;
+                *taken <= MAX_PER_PUBLISHER
+            })
+            .take(MAX_SERVERS)
+            .collect();
         (self.pages > 0).then(|| Lookup {
             dropped: self.entries - servers.len(),
             output: RoutesLookupOutput { servers },
-            whole: self.next.is_none(),
+            whole: !self.unread,
         })
     }
 }

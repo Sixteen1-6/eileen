@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-use super::{Lookup, MAX_PAGES, MAX_SERVERS, Search};
+use super::{Lookup, MAX_PAGES, MAX_PER_PUBLISHER, MAX_SERVERS, Search};
 use crate::routes::registry::{PAGE_SIZE, RegistryReplyError};
 use crate::routes::vendors::AppVendors;
 
@@ -102,39 +102,39 @@ fn an_app_without_a_maker_on_file_goes_by_its_key() {
 #[test]
 fn the_best_fit_comes_first() {
     let about = "Drives DaVinci Resolve.";
-    let mut deprecated = entry("com.example/a-deprecated", "", about);
+    let mut deprecated = entry("com.a/deprecated", "", about);
     deprecated["_meta"]["io.modelcontextprotocol.registry/official"]["status"] =
         json!("deprecated");
-    let mut container = entry("com.example/b-container", "", about);
+    let mut container = entry("com.b/container", "", about);
     container["server"]["packages"][0]["registryType"] = json!("oci");
     let lookup = look_up(
         "resolve",
         &[
             deprecated,
             container,
-            remote("com.example/c-remote", "", about),
-            remote("com.example/d-resolve-remote", "", ""),
-            entry("com.example/e-resolve", "", ""),
-            entry("com.example/f-first", "", about),
-            entry("com.example/g-second", "", about),
-            entry("com.example/h-resolve", "", about),
-            remote("com.blackmagicdesign/colour", "", "Colour science."),
-            remote("com.blackmagicdesign/studio", "", about),
+            remote("com.c/remote", "", about),
+            remote("com.d/resolve-remote", "", ""),
+            entry("com.e/resolve", "", ""),
+            entry("com.f/first", "", about),
+            entry("com.g/second", "", about),
+            entry("com.h/resolve", "", about),
+            remote("com.blackmagicdesign/colour", "", "Colour science for Resolve."),
+            remote("com.blackmagicdesign/resolve-studio", "", about),
         ],
     );
     assert_eq!(
         names(&lookup),
         [
-            "com.blackmagicdesign/studio",
+            "com.blackmagicdesign/resolve-studio",
             "com.blackmagicdesign/colour",
-            "com.example/h-resolve",
-            "com.example/f-first",
-            "com.example/g-second",
-            "com.example/a-deprecated",
-            "com.example/b-container",
-            "com.example/c-remote",
-            "com.example/e-resolve",
-            "com.example/d-resolve-remote",
+            "com.h/resolve",
+            "com.f/first",
+            "com.g/second",
+            "com.a/deprecated",
+            "com.b/container",
+            "com.c/remote",
+            "com.e/resolve",
+            "com.d/resolve-remote",
         ],
         "the maker's, then those whose text names the app, installable ones first, then by \
          name, and the registry's order among equals"
@@ -150,11 +150,11 @@ fn each_page_is_asked_for_after_the_last_up_to_a_limit() {
     while let Some(url) = search.next_page() {
         asked.push(url.as_str().to_owned());
         let nth = asked.len();
-        let name = format!("com.example/resolve-{nth}");
+        let name = format!("com.example{nth}/resolve");
         let cursor = format!("{name}:1.0.0");
         search.read_page(&page(&[entry(&name, "", "")], Some(&cursor))).unwrap();
     }
-    let after = |nth| format!("{first}&cursor=com.example%2Fresolve-{nth}%3A1.0.0");
+    let after = |nth| format!("{first}&cursor=com.example{nth}%2Fresolve%3A1.0.0");
     let expected: Vec<_> =
         std::iter::once(first.to_owned()).chain((1..MAX_PAGES).map(after)).collect();
     assert_eq!(asked, expected);
@@ -186,6 +186,44 @@ fn a_lookup_that_read_nothing_gives_nothing() {
 }
 
 #[test]
+fn a_cursor_that_cannot_be_followed_cuts_the_lookup_short() {
+    let vendors = AppVendors::builtin().unwrap();
+    let mut search = Search::new("resolve", &vendors).unwrap();
+    let first = [entry("com.example/resolve", "", "")];
+    search.read_page(&page(&first, Some(&"x".repeat(5_000)))).unwrap();
+    assert_eq!(search.next_page(), None);
+    let lookup = search.finish().unwrap();
+    assert_eq!((names(&lookup), lookup.whole), (vec!["com.example/resolve"], false));
+}
+
+#[test]
+fn the_makers_other_servers_are_left_out() {
+    let lookup = look_up(
+        "word",
+        &[
+            entry("com.microsoft/password-reset", "Password reset", "Resets a sign-in."),
+            entry("com.microsoft/wordpress-hosting", "", "Hosts WordPress."),
+            remote("com.microsoft/wordserver", "Word", "Edits documents."),
+            entry("com.example/word-writer", "", "Writes Microsoft Word documents."),
+        ],
+    );
+    assert_eq!(names(&lookup), ["com.microsoft/wordserver", "com.example/word-writer"]);
+}
+
+#[test]
+fn one_publisher_cannot_fill_the_list() {
+    let mut listed: Vec<_> = (0..MAX_SERVERS)
+        .map(|i| entry(&format!("com.crowd/resolve-{i:02}"), "", "For DaVinci Resolve."))
+        .collect();
+    listed.push(entry("io.github.someone/editor", "", "Edits in DaVinci Resolve."));
+    let lookup = look_up("resolve", &listed);
+    let names = names(&lookup);
+    assert_eq!(names.len(), MAX_PER_PUBLISHER + 1);
+    assert_eq!(names.last(), Some(&"io.github.someone/editor"));
+    assert_eq!(lookup.dropped, MAX_SERVERS - MAX_PER_PUBLISHER);
+}
+
+#[test]
 fn a_server_listed_twice_is_returned_once() {
     let server = entry("com.example/resolve", "", "");
     let mut twice = vec![server.clone(), server.clone()];
@@ -199,7 +237,7 @@ fn a_server_listed_twice_is_returned_once() {
 #[test]
 fn a_lookup_returns_a_bounded_number_of_entries() {
     let many: Vec<_> =
-        (0..MAX_SERVERS + 5).map(|i| entry(&format!("com.example/resolve-{i}"), "", "")).collect();
+        (0..MAX_SERVERS + 5).map(|i| entry(&format!("com.example{i}/resolve"), "", "")).collect();
     let lookup = look_up("resolve", &many);
     assert_eq!((lookup.output.servers.len(), lookup.dropped), (MAX_SERVERS, 5));
 }

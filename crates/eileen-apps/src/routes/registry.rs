@@ -24,8 +24,8 @@ use super::vendors::AppVendors;
 
 /// The one host `routes_lookup` may call in v0.1.
 pub const REGISTRY_HOST: &str = "registry.modelcontextprotocol.io";
-/// The largest reply read, which is one page; curl gets the same cap. A page took up to 96 KB on
-/// 2026-12-24.
+/// The largest reply read, which is one page; curl gets the same cap. Of the pages read on
+/// 2026-12-24, the largest had 130 KB.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// How many entries a page holds: the most the registry gives.
 pub const PAGE_SIZE: usize = 100;
@@ -38,8 +38,8 @@ const MIN_SEARCH_LEN: usize = 3;
 /// The longest search term: an app-index key.
 const MAX_SEARCH_LEN: usize = 64;
 /// The longest cursor followed, in bytes. The registry's is a server's name, a colon and its
-/// version, which it limits to 200 and 255 characters.
-const MAX_CURSOR_BYTES: usize = 512;
+/// version, which it limits to 200 and 255 characters: at most 1,221 bytes.
+const MAX_CURSOR_BYTES: usize = 2 * 1024;
 /// The longest version kept in a registry id.
 const MAX_VERSION_LEN: usize = 64;
 /// The status used when the reply gives none.
@@ -63,7 +63,7 @@ pub enum RegistryReplyError {
 }
 
 /// The address of one page of a search. Only this module builds one, from a checked app key and
-/// an encoded cursor, so nothing a worker or a publisher typed reaches curl's command line.
+/// an encoded cursor, so nothing a worker or a publisher typed gets out of its place in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageUrl(String);
 
@@ -119,7 +119,7 @@ pub(super) struct Listed {
     pub server: RegistryServer,
     /// Its title, at most [`MAX_TEXT_CHARS`] characters, which only its place in the list goes
     /// by: the worker's reply has no field for it.
-    pub title: String,
+    pub title: Untrusted<String>,
 }
 
 /// Parses one page of the reply for `app`, deciding `from_app_vendor` from `vendors` alone.
@@ -234,7 +234,7 @@ fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<Listed> 
             version: capped(&package.version),
         })
         .collect();
-    let title = cut(server.title.as_deref().unwrap_or_default());
+    let title = capped(server.title.as_deref().unwrap_or_default());
     let server = RegistryServer {
         registry_id: registry_id(&server.name, &server.version),
         from_app_vendor: vendors.is_vendor(app, &namespace),
@@ -252,11 +252,7 @@ fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<Listed> 
 
 /// Untrusted text cut to [`MAX_TEXT_CHARS`] characters.
 fn capped(text: &str) -> Untrusted<String> {
-    Untrusted::new(cut(text))
-}
-
-fn cut(text: &str) -> String {
-    text.chars().take(MAX_TEXT_CHARS).collect()
+    Untrusted::new(text.chars().take(MAX_TEXT_CHARS).collect())
 }
 
 #[cfg(test)]
@@ -309,7 +305,7 @@ mod tests {
         assert_eq!(squatter.server.registry_id, "io.github.someone/resolve-mcp@1.2.0");
         assert_eq!(squatter.server.namespace, "io.github.someone");
         assert!(!squatter.server.from_app_vendor, "a GitHub user is never the maker");
-        assert_eq!(maker.title, "Resolve");
+        assert_eq!(maker.title.get(), "Resolve");
         let maker = &maker.server;
         assert_eq!(maker.namespace, "com.blackmagicdesign");
         assert!(maker.from_app_vendor);
@@ -378,7 +374,7 @@ mod tests {
         assert_eq!(remote_only.server.registry_id, "com.example/c@2.0.0");
         assert!(remote_only.server.packages.is_empty(), "remote-only: no package");
         assert_eq!(remote_only.server.description.get(), "", "no description");
-        assert_eq!(remote_only.title, "", "no title");
+        assert_eq!(remote_only.title.get(), "", "no title");
     }
 
     #[test]
@@ -402,7 +398,7 @@ mod tests {
         let page = parse(&json!({ "servers": [long] }));
         let long = &page.entries[0];
         assert_eq!(long.server.description.get().chars().count(), MAX_TEXT_CHARS);
-        assert_eq!(long.title.chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(long.title.get().chars().count(), MAX_TEXT_CHARS);
         assert_eq!(long.server.packages.len(), MAX_PACKAGES);
     }
 
@@ -440,6 +436,8 @@ mod tests {
             let expected = format!("{FIRST_PAGE}&cursor={encoded}");
             assert_eq!(url("resolve", Some(cursor)), Some(expected), "{cursor:?}");
         }
+        let longest = format!("{}:{}", "n".repeat(200), "\u{10ffff}".repeat(255));
+        assert!(url("resolve", Some(&longest)).is_some(), "the longest the registry should give");
         let longest = "x".repeat(MAX_CURSOR_BYTES);
         assert!(url("resolve", Some(&longest)).is_some());
         assert_eq!(url("resolve", Some(&format!("{longest}x"))), None);
