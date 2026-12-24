@@ -1306,6 +1306,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-rt",
  "eileen-stdx",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",

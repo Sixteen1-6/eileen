@@ -5,9 +5,9 @@
 //!
 //! - A brain's turn is known from just before its line is written until the CLI's own `result`
 //!   for it has been read.
-//! - From the moment an interrupt is about to be written, no turn sent before it has an origin.
-//!   A turn sent after it gets one only once every turn before it has ended, so a call left over
-//!   from an interrupted turn is refused until then.
+//! - From the moment the core no longer wants a turn, which is before its interrupt is written,
+//!   the turn has no origin. The next one gets an origin only once every turn before it has
+//!   ended, so a call left over from an interrupted turn is refused until then.
 //! - After that its own id refuses it: a call whose id was read in another turn than the one the
 //!   brain is in has no origin. The CLI writes a call's `tool_use` block before the `result` of
 //!   its turn, so an ended turn's ids are known here when the next turn's calls are first
@@ -153,7 +153,8 @@ impl Entry {
         });
     }
 
-    /// An interrupt is about to be written to the brain: it covers every turn sent so far.
+    /// The core wants none of the turns sent so far any more, so each is interrupted as soon as
+    /// the brain can take it.
     pub(crate) fn interrupted(&self) {
         self.change(|work| {
             if let Work::Turns(turns) = work {

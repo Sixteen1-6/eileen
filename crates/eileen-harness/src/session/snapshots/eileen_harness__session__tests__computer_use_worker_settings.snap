@@ -3,6 +3,7 @@ source: crates/eileen-harness/src/session/tests.rs
 expression: portable_json(&files.settings)
 ---
 {
+  "crossSessionInbound": "refuse",
   "disableSkillShellExecution": true,
   "fileCheckpointingEnabled": false,
   "hooks": {

@@ -325,7 +325,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "DesktopTree": {
-      "description": "`desktop_tree`: a window's UI Automation tree. Tier 0.",
+      "description": "`desktop_tree`: an outline of a window's UI Automation tree, or with `snapshot_id` more of one\nthat was read before. An element without a name that does nothing is not listed, but a `query`\nfor its control type finds it. Tier 0.",
       "properties": {
         "hwnd": {
           "description": "The window.",
@@ -333,7 +333,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "max_depth": {
-          "description": "How deep, 12 by default.",
+          "description": "How many levels below the window or `subtree`, 12 by default.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -352,10 +352,40 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "null"
           ]
         },
+        "page": {
+          "description": "Which part of a long answer from the snapshot, 1 by default.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "query": {
-          "description": "Only elements matching this text.",
+          "description": "Only elements whose name, automation id or control type holds this text.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "snapshot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Answer from this earlier read of the window, not from a new one."
+        },
+        "subtree": {
+          "description": "Only the element with this index in the snapshot, and what is under it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }
@@ -510,7 +540,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The element and the window it belongs to."
         },
         "parent": {
-          "description": "The parent index, when included in the tree.",
+          "description": "The index of the nearest element above it in the same result.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -987,6 +1017,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "SnapshotId": {
+      "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
     "StateOutput": {
       "description": "What `desktop_state` returns.",
       "properties": {
@@ -1015,19 +1051,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What `desktop_tree` returns.",
       "properties": {
         "elements": {
-          "description": "Matching elements, parents before children.",
+          "description": "The elements the outline lists, parents before children: with a query the matching ones and\nthose they are under.",
           "items": {
             "$ref": "#/$defs/IndexedElement"
           },
           "type": "array"
         },
+        "left_out": {
+          "description": "How many more elements the outline would list for this call.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_id": {
+          "$ref": "#/$defs/SnapshotId",
+          "description": "The read the indexes belong to."
+        },
         "truncated": {
-          "description": "Whether a limit cut the tree short.",
+          "description": "Whether anything is missing: some are left out, or the read itself was cut short.",
           "type": "boolean"
         }
       },
       "required": [
+        "snapshot_id",
         "elements",
+        "left_out",
         "truncated"
       ],
       "type": "object"
@@ -2409,8 +2457,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "desktop_tree": {
+      "$defs": {
+        "SnapshotId": {
+          "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`desktop_tree`: a window's UI Automation tree. Tier 0.",
+      "description": "`desktop_tree`: an outline of a window's UI Automation tree, or with `snapshot_id` more of one\nthat was read before. An element without a name that does nothing is not listed, but a `query`\nfor its control type finds it. Tier 0.",
       "properties": {
         "hwnd": {
           "description": "The window.",
@@ -2418,7 +2474,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "max_depth": {
-          "description": "How deep, 12 by default.",
+          "description": "How many levels below the window or `subtree`, 12 by default.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -2437,10 +2493,40 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "null"
           ]
         },
+        "page": {
+          "description": "Which part of a long answer from the snapshot, 1 by default.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "query": {
-          "description": "Only elements matching this text.",
+          "description": "Only elements whose name, automation id or control type holds this text.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "snapshot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Answer from this earlier read of the window, not from a new one."
+        },
+        "subtree": {
+          "description": "Only the element with this index in the snapshot, and what is under it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }
@@ -4504,7 +4590,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "The element and the window it belongs to."
               },
               "parent": {
-                "description": "The parent index, when included in the tree.",
+                "description": "The index of the nearest element above it in the same result.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -4561,6 +4647,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "SnapshotId": {
+            "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "WindowRef": {
             "description": "A window, by handle and process.",
             "properties": {
@@ -4587,19 +4679,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "description": "What `desktop_tree` returns.",
         "properties": {
           "elements": {
-            "description": "Matching elements, parents before children.",
+            "description": "The elements the outline lists, parents before children: with a query the matching ones and\nthose they are under.",
             "items": {
               "$ref": "#/$defs/IndexedElement"
             },
             "type": "array"
           },
+          "left_out": {
+            "description": "How many more elements the outline would list for this call.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "$ref": "#/$defs/SnapshotId",
+            "description": "The read the indexes belong to."
+          },
           "truncated": {
-            "description": "Whether a limit cut the tree short.",
+            "description": "Whether anything is missing: some are left out, or the read itself was cut short.",
             "type": "boolean"
           }
         },
         "required": [
+          "snapshot_id",
           "elements",
+          "left_out",
           "truncated"
         ],
         "title": "TreeOutput",
@@ -4851,7 +4955,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "The element and the window it belongs to."
               },
               "parent": {
-                "description": "The parent index, when included in the tree.",
+                "description": "The index of the nearest element above it in the same result.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [

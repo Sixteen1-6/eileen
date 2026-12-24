@@ -97,7 +97,7 @@ fn session_question() -> HudPanel {
 }
 
 /// Every text panel, under a heading.
-fn all() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
     vec![
         ("markdown", markdown()),
         ("learned", learned()),
