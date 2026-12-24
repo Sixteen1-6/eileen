@@ -1,6 +1,7 @@
 //! The console view of a run (`eileen run --console`, BUILD.md sections 3.5 and 6.4): the bus the
-//! core's events go out on, and [`Console::follow`] on a thread of its own, since a terminal can
-//! stop taking output for as long as it likes and must never hold a runtime worker.
+//! core's events go out on, a copy of what the core wants shown and said ([`tee`]), and
+//! [`Console::follow`] on a thread of its own, since a terminal can stop taking output for as long
+//! as it likes and must never hold a runtime worker.
 //!
 //! - **Its end.** The bus stops with the other components and the view ends once it has printed
 //!   what the bus kept, so the last lines of a run are printed. A terminal that has stopped taking
@@ -22,6 +23,8 @@ use crate::bus;
 use crate::cli::CliError;
 use crate::console::Console;
 
+mod tee;
+
 /// The view's thread, and the name its end is logged under. Linux keeps 15 bytes of it.
 const NAME: &str = "eileen-console";
 
@@ -35,18 +38,19 @@ pub(super) struct View {
     over: oneshot::Receiver<()>,
 }
 
-/// Adds the bus to `components` and prints its events on `out`, from the first one on. Needs the
-/// process's tokio runtime entered.
+/// Adds the bus to `components` and prints its events on `out`, from the first one on, with what
+/// is new on the screen the core sends. Needs the process's tokio runtime entered.
 pub(super) fn start(
     components: &mut Vec<Box<dyn Component>>,
     out: impl Write + Send + 'static,
 ) -> Result<View, CliError> {
     let (bus, handle) = bus::bounded(bus::CAPACITY);
     let mut events = handle.subscribe();
+    let mut screen = tee::watch(components);
     let runtime = Handle::current();
     let (running, over) = oneshot::channel::<()>();
     spawn_named(NAME, move || {
-        if let Err(error) = runtime.block_on(Console::new(out).follow(&mut events)) {
+        if let Err(error) = runtime.block_on(Console::new(out).follow(&mut events, &mut screen)) {
             tracing::warn!(
                 name: names::COMPONENT_ENDED,
                 component = NAME,

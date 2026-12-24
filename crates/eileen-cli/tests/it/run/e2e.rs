@@ -4,7 +4,7 @@
 //!
 //! The recording holds two sounds, and what the speech process hears in them is the two lines of
 //! its script. The answers come back as lines of `--console`, each waited for with a deadline,
-//! so nothing here waits for a length of time.
+//! so nothing here waits for a length of time. Between them the console says what she is doing.
 //!
 //! - **Its own folder.** Each run has an emptied environment and a folder of its own for its
 //!   data, its home and, on Linux, its sockets, so it finds nothing of the user's: no `claude`,
@@ -21,6 +21,8 @@ use std::env::{temp_dir, var_os};
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::pin::pin;
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -267,7 +269,15 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
     ];
     let mut lines = Vec::new();
     for is_expected in expected {
-        let line = run.line().await;
+        // What she is doing is told in between; only the talk has an order.
+        let line = loop {
+            let line = run.line().await;
+            let talk = |line: &String| line.starts_with("heard") || line.starts_with("says");
+            if !line.as_ref().is_ok_and(|line| !talk(line)) {
+                break line;
+            }
+            lines.push(line);
+        };
         let right = line.as_deref().is_ok_and(is_expected);
         lines.push(line);
         // A process started again hears the script from its first line, so on a machine that stood
@@ -278,6 +288,12 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
             folder.starts_of("eileen-speech")
         );
     }
+    let told =
+        |start: &str| lines.iter().position(|line| line.as_ref().unwrap().starts_with(start));
+    assert_eq!(told("eileen starting"), Some(0), "{lines:#?}");
+    let listening = told("mic    listening").expect("she says when she listens");
+    assert!(told("heard").is_some_and(|heard| listening < heard), "{lines:#?}");
+    assert!(told("brain  ready").is_some(), "{lines:#?}");
     run.stops().await;
 
     assert_eq!(folder.routes(), [SOURCE, SINK, SPEECH, HARNESS]);
@@ -327,16 +343,25 @@ async fn a_muted_run_starts_the_scripted_claude_and_completes_its_capture_when_s
         return;
     }
     let mut run = folder.starts(&["--muted", HARNESS, script.to_str().unwrap()]);
-    let at_work = async {
+    let mut at_work = pin!(async {
         while !folder.is_at_work() {
             tokio::task::yield_now().await;
         }
-    };
-    tokio::select! {
-        () = at_work => {}
-        line = run.line() => panic!("the run is not at work: {line:?}"),
+    });
+    let (mut works, mut told) = (false, Vec::<String>::new());
+    // The console says at once that she starts, and that she is muted once the core runs. Where
+    // the brain cannot start, as on an OS with no pipes, it says that too.
+    while !works || !told.iter().any(|line| line.starts_with("mic    muted: ")) {
+        tokio::select! {
+            () = &mut at_work, if !works => works = true,
+            line = run.line() => match line {
+                Ok(line) => told.push(line),
+                Err(why) => panic!("the run is not at work: {why}, after {told:#?}"),
+            },
+        }
     }
     run.stops().await;
+    assert!(told[0].starts_with("eileen starting: "), "{told:#?}");
     assert_eq!(folder.routes(), [SOURCE, SINK, HARNESS]);
     let log = folder.log();
     assert!(log.iter().any(|line| line["fields"]["child"] == "claude.model_probe"), "it started");
@@ -356,14 +381,19 @@ async fn a_capture_alone_hears_nobody() {
     let capture = [SINK.to_owned(), format!("capture:{}", folder.file("says.wav").display())];
     let stub = [HARNESS.to_owned(), script.display().to_string()];
     let mut run = folder.run(capture.into_iter().chain(stub));
-    let started = async {
+    let mut started = std::pin::pin!(async {
         while !folder.has_a_session() {
             tokio::task::yield_now().await;
         }
-    };
-    tokio::select! {
-        () = started => {}
-        line = run.line() => panic!("the run did not start: {line:?}"),
+    });
+    // The console's lines, such as that she starts, are no failure; only the end of the run is.
+    loop {
+        tokio::select! {
+            () = &mut started => break,
+            line = run.line() => if let Err(why) = line {
+                panic!("the run did not start: {why}");
+            },
+        }
     }
     run.stops().await;
     assert_eq!(folder.routes(), [SINK, HARNESS]);
