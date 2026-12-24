@@ -3,6 +3,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 ---
 {
   "definitions": {
+    "AgentId": {
+      "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+      "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "AgentInputId": {
+      "description": "A ULID with the prefix `input_`, upper-case Crockford base32",
+      "pattern": "^input_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
     "ApprovalId": {
       "description": "A ULID with the prefix `appr_`, upper-case Crockford base32",
       "pattern": "^appr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

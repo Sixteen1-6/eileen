@@ -94,6 +94,7 @@ pub mod intent;
 pub mod jobs;
 pub mod learn;
 pub mod machine;
+pub mod mesh;
 pub mod ports;
 pub mod record;
 pub mod scenario;
