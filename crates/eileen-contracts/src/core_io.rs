@@ -257,7 +257,8 @@ pub enum UserInput {
     /// Mute or unmute.
     SetMute(bool),
     /// Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and
-    /// for the Windows shell until each moves to `MutePress`; a later amendment removes it.
+    /// the HUD until each moves to `MutePress`; the Windows shell turns each one into a
+    /// `MutePress` before the core. A later amendment removes it.
     ToggleMute,
     /// A press of the mute hotkey or a click of the tray's mute item that a device made. It
     /// unmutes only when `seen` is a mute whose `epoch` is the core's mute now; every other press
