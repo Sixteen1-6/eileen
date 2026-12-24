@@ -125,10 +125,9 @@ impl Follow {
         let mut told = Vec::new();
         if let Some(page) = page {
             followed.last = followed.last.max(page.agent.last);
-            told.extend(followed.lose(agent, page.first_kept.saturating_sub(1)));
             for entry in page.entries {
                 if entry.seq > followed.have {
-                    // Those the page skips are not on that computer.
+                    // Those the page skips are not on that computer, or not any more.
                     told.extend(followed.lose(agent, entry.seq.saturating_sub(1)));
                     told.push(followed.tell(agent, entry));
                 }

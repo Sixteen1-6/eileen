@@ -493,6 +493,31 @@ fn a_page_that_is_refused_waits_for_more_to_read() {
 }
 
 #[test]
+fn what_gets_no_answer_in_time_is_asked_again_over_the_same_connection() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    let mut answer = order(&mut state, ORDER);
+    state.up();
+    let mut late = |state: &mut State, name: &str| {
+        for _ in 0..2 {
+            let made = wire.made(state);
+            assert_eq!((made.len(), made[0].1.as_str()), (1, name));
+            assert!(wire.made(state).is_empty(), "it is on its way");
+            assert_eq!(state.heard(Heard::Expired(made[0].0)), []);
+        }
+        wire.made(state)[0].0
+    };
+    let list = late(&mut state, name::LIST);
+    assert_eq!(state.heard(Heard::Answer { id: list, answer: Ok(listed([])) }), []);
+    let asked = late(&mut state, ORDER);
+    assert_eq!(state.heard(Heard::Answer { id: asked, answer: Ok(Body::new()) }), []);
+    assert_eq!(answer.try_recv().unwrap(), Ok(Body::new()));
+    assert_eq!(state.heard(runs(2).news(id(1))), []);
+    let page = late(&mut state, name::READ);
+    let page = Heard::Answer { id: page, answer: Ok(runs(2).page(id(1), 0, 10)) };
+    assert_eq!(state.heard(page).len(), 2);
+}
+
+#[test]
 fn pages_are_read_a_few_at_a_time_and_each_agent_in_its_turn() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     wire.link(&mut state, Ok(listed([])));

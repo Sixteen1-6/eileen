@@ -2,7 +2,7 @@
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
 //! ([`link`]), what their nodes say over it ([`node`]), the agents a node runs ([`host`]), what
 //! their home asks and hears of them ([`remote`]), what everything above talks to ([`backend`]),
-//! and the client of an `OpenHarness` daemon ([`session`]). The tools and `eileen mesh` are to come.
+//! and the client of an `OpenHarness` daemon ([`session`]). The tools and commands are to come.
 //!
 //! # Owns
 //!

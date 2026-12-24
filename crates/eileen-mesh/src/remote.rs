@@ -101,15 +101,11 @@ impl Remote {
     pub async fn carry(&self, name: &str, with: Body) -> Result<Body, MeshError> {
         let latest = Instant::now() + CARRY_DEADLINE;
         let mut away = self.0.away.subscribe();
-        if let Some(Away { since, why }) = &*away.borrow()
-            && since.elapsed() >= AWAY_DEADLINE
-        {
-            return Err(MeshError::Away(why.clone()));
-        }
         let (asker, mut answer) = oneshot::channel();
         let number = self.state().ask(name, with, asker).ok_or_else(busy)?;
         self.0.asked.notify_one();
         loop {
+            // Past already when it has been away for that long.
             let until = match &*away.borrow_and_update() {
                 Some(Away { since, .. }) => latest.min(*since + AWAY_DEADLINE),
                 None => latest,
