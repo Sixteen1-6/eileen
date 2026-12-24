@@ -21,12 +21,11 @@
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
-//!   its caller must be outside every job of the run. No owner's session can reach it until a
-//!   later part writes the owner's token file, which must wait until the harness enters each
-//!   session it starts in the run's `Jobs`, and may be written only where
-//!   `eileen_supervisor::ipc::refuses_what_other_runs_started` says yes. Before the first, a
-//!   session Eileen started would be outside every job too. Without the second, so would whatever
-//!   outlived an earlier run, as a crash can leave on Linux.
+//!   its caller must be outside every job of the run, which holds each session the harness starts.
+//!   No owner's session can reach it until a later part writes the owner's token file. That part
+//!   may write it only where `eileen_supervisor::ipc::refuses_what_other_runs_started` says yes:
+//!   elsewhere what outlived an earlier run, as a crash can leave on Linux, is outside every job
+//!   of this one too.
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs

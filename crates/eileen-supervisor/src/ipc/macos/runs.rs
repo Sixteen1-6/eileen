@@ -1,12 +1,12 @@
 //! The mark each run of Eileen leaves on macOS, by which every other run tells what it started from
 //! the user's own processes ([`super::lineage`]).
 //!
-//! macOS ends no child with its parent, and keeps nothing of a process that has ended. So a run
-//! says which process it is itself, before it starts its first child: in an empty file, whose name
-//! holds the id of this boot (`kern.bootsessionuuid`), the number of the name's form, and the
-//! run's process id, number and coalition. The file is in a folder of its own beside the sockets,
-//! checked as theirs is. Each run makes one file, at once or not at all, and writes to no other's,
-//! so there is nothing to parse, to lock or to lose.
+//! macOS ends no child with its parent, and keeps nothing of a process that has ended. So each run
+//! says which process it is before it starts its first child: in an empty file whose name holds the
+//! id of this boot (`kern.bootsessionuuid`), the number of the name's form, and the run's process
+//! id, number and coalition. The file is in a folder of its own beside the sockets, checked as
+//! theirs is. A name is there or it is not, so no mark is found half written, and each run makes
+//! only its own, so none is lost to another's.
 //!
 //! A caller check reads the marks anew, so a run that started later counts too, and then the
 //! caller's parents, so a run whose mark was gone by then cannot be one of them. No caller from
@@ -36,15 +36,13 @@
 //! A run that ends in order starts no child from then on and takes its own mark away by the second
 //! rule. After a crash the mark stays until the next run starts, and as long as anything lives that
 //! could be the run's. Until then a process of the same coalition that started after that run and
-//! has lost its parent, as a `tmux` server from the same terminal, is refused with what the run left.
+//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
 //!
 //! # Prior art
 //!
-//! Chromium's process singleton (`chrome/browser/process_singleton_posix.cc`, b184f317) keeps its
-//! mark in a name too, but tells a dead owner by its process id and its program's name, which
-//! another process can have; GitHub's Actions runner (`src/Runner.Worker/JobExtension.cs`, cf65f3ec)
-//! finds what a job left by a variable in its environment, which a process can clear. The kernel's
-//! number and chain of parents are neither given twice nor shed.
+//! Chromium's process singleton (`process_singleton_posix.cc`, b184f317) has a mark that is a name
+//! too. Better here: no process can get its number, as it can an id and a program's name, or shed
+//! its parents, as it can the variable GitHub's runner looks for (`JobExtension.cs`, cf65f3ec).
 
 use std::collections::BTreeSet;
 use std::io;

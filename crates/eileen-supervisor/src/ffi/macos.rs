@@ -188,7 +188,7 @@ pub(crate) fn coalition(pid: u32) -> io::Result<u64> {
 /// moment: the kernel counts one in as its fork makes it and out as its last thread ends, before
 /// it is reaped. An exec adds one to each. None and none once the coalition is gone.
 pub(crate) fn had_and_ended(coalition: u64) -> io::Result<(u64, u64)> {
-    // The first two fields of struct coalition_resource_usage. The kernel fills as much as is asked.
+    // The first two fields of struct coalition_resource_usage. The kernel fills what is asked for.
     let mut counts = [0_u64; 2];
     // SAFETY: `counts` is writable for the size given, any bytes are valid `u64`s, and the kernel
     // checks the id itself.
