@@ -103,11 +103,10 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    `cargo xtask pr-meta` checks: `## Evidence` first, at least one test or scenario for a feature,
    fix or refactor, a regression for a fix, and an imperative title under 72 characters.
 7. Merge only when `all-green` and `pr-meta` pass; merges are squashed.
-8. A change to `docs/BUILD.md`, `docs/DECISIONS.md` or `docs/OWNER-DIRECTION.md`, to another
+8. A change to `docs/BUILD.md` (with its entry in `docs/revisions/`), `docs/DECISIONS.md` (with
+   `docs/PLAYBOOK.md`, or why not under "Playbook") or `docs/OWNER-DIRECTION.md`, to another
    package's merged files, or to the root manifest's feature lists is a separate `amendment` pull
-   request that touches only that, and the owner reviews it. One that changes `docs/BUILD.md` adds
-   its entry to `docs/revisions/`. A change to `docs/DECISIONS.md` also updates
-   `docs/PLAYBOOK.md`, or says under "Playbook" why it is unaffected.
+   request that touches only that, and the owner reviews it.
 9. Keep your `docs/wp/` file current, and crate docs and ARCHITECTURE.md true, in each pull request.
 
 ## Testing
