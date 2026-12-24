@@ -179,6 +179,8 @@ pub enum Icon {
     Paused,
     /// The machine chip: memory, a paused warm session or battery saver.
     Machine,
+    /// A ticked box.
+    Tick,
 }
 
 /// A colour, red, green, blue and alpha, 8 bits each.
