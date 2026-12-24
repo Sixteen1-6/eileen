@@ -91,7 +91,7 @@ pub fn decide(conditions: &ShowConditions) -> Result<(), ShowRefusal> {
 
 /// Whether a presentation state keeps windows where they are. Quiet hours do not: they limit
 /// what Eileen says, which the core's speech rules decide, not what the screen shows.
-const fn presents(state: PresentationState) -> bool {
+pub(crate) const fn presents(state: PresentationState) -> bool {
     match state {
         PresentationState::Busy
         | PresentationState::FullScreen
