@@ -50,7 +50,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
 use self::pipe::Pipe;
 use self::signs::Signs;
@@ -69,14 +69,16 @@ pub const DOUBT_AFTER: Duration = Duration::from_secs(12);
 /// How long after it was last heard a node is given up.
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// How long a node's own signs may go without being confirmed: what a slow network may take for
-/// all that waits to be sent, and the most that anybody on the path can hold an order back.
+/// all that waits to be sent. It and [`SIGN_EVERY`] together are the longest that anybody on the
+/// path can hold an order back.
 pub const HELD_AFTER: Duration = Duration::from_secs(60);
 /// How long a TCP connection may take to open.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
-/// The most bytes that wait to be sent, and one message more. A sign of life waits behind them, so
-/// it is what a slow network carries well within [`HELD_AFTER`].
+/// The most bytes of requests and events that wait to be sent, and one message more. A sign of life
+/// waits behind them, so it is what a slow network carries well within [`HELD_AFTER`]. Answers go
+/// past it: how much the other node asks for at once is up to that node.
 pub const MAX_UNSENT: usize = 1024 * 1024;
 /// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
 /// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
@@ -205,8 +207,13 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
     let Some(offer) = offered else {
         return Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?)));
     };
-    let meeting = meet(pipe, line).await?;
-    if offer.claim() { Ok(Accepted::Meeting(Box::new(meeting))) } else { Err(End::NoOffer) }
+    let mut meeting = meet(pipe, line).await?;
+    if !offer.claim() {
+        return Err(End::NoOffer);
+    }
+    // The other end still waits for this one's proof, and the caller may not go on at once.
+    meeting.pipe.flush().await?;
+    Ok(Accepted::Meeting(Box::new(meeting)))
 }
 
 async fn greet<S: AsyncRead + AsyncWrite>(
@@ -311,6 +318,8 @@ impl<S: AsyncRead + AsyncWrite> Meeting<S> {
                 self.pipe.finish().await;
                 return Err(End::Refused);
             }
+            // This computer may have slept while it asked.
+            self.line.tick(self.pipe.now())?;
             let event = self.line.approve(self.pipe.out()).map_err(|_| LinkError::Crypto)?;
             self.events.extend(event);
         }
@@ -375,10 +384,10 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.peer.as_ref()
     }
 
-    /// When the other node was last heard. See [`DOUBT_AFTER`].
-    #[must_use]
-    pub fn heard_at(&self) -> Instant {
-        self.pipe.instant(self.signs.heard_at())
+    /// How long the other node has not been heard, also while this computer slept. See
+    /// [`DOUBT_AFTER`].
+    pub fn quiet(&mut self) -> Duration {
+        self.pipe.now().saturating_sub(self.signs.heard_at())
     }
 
     /// Sends what waits and gives the next thing heard. An error ends the connection; then call
