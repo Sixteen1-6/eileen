@@ -1,0 +1,24 @@
+# What `cargo xtask fuzz` needs on a Linux runner, for the jobs that build or run fuzz targets
+# (`ci.yml` and `fuzz.yml`).
+name: Install cargo-fuzz
+description: The toolchains the repository and its fuzz workspace pin, and cargo-fuzz
+runs:
+  using: composite
+  steps:
+    - name: Install the toolchains rust-toolchain.toml and fuzz/rust-toolchain.toml pin
+      shell: bash
+      run: |
+        rustup toolchain install --no-self-update
+        cd fuzz && rustup toolchain install --no-self-update && rustup show active-toolchain
+    - name: Install cargo-fuzz, prebuilt and checked against its SHA-256
+      shell: bash
+      env:
+        VERSION: 0.13.2
+        SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+      run: |
+        archive="$RUNNER_TEMP/cargo-fuzz.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+          "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$VERSION/cargo-fuzz-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+        echo "$SHA256  $archive" | sha256sum --check --strict
+        tar --extract --gzip --file "$archive" --directory "$HOME/.cargo/bin" cargo-fuzz
+        cargo fuzz --version

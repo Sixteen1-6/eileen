@@ -143,6 +143,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Every other window is silent and is asked about first. A window that Eileen set text in is asked
   about too, until its app is seen to take note of the text, which is the part of acceptance 1 that
   the app's own prompt can miss. Leaving that mark and reading the tabs need the backend.
+- `eileen_desktop::placement` numbers the monitors left to right, and from the top where one stands
+  above another, whatever order the system lists them in. A monitor that is nudged or goes to sleep
+  leaves the numbers as they are. It finds the monitor a window is on (the one its frame overlaps
+  most, else the nearest) and gives the rectangle `desktop_window` `Snap` puts a window in: a side
+  or a quarter of a monitor's work area, at half its width or height unless the call names another
+  share, with opposite zones tiling exactly; or the centre, as large to the eye as the window was
+  on its own monitor. A window that refuses the size is put where it stays on its screen. Moving
+  the window, with its invisible borders, needs the backend.
 
 ## Surprises
 
@@ -362,6 +370,33 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - For the backend: mark the window before `SetValue`, never after, and do not set the text when
     the mark cannot be made. After setting the text of a window of class `Edit`, send it
     `EM_SETMODIFY`, so that the app's own prompt comes too.
+- Monitor numbers and snapped windows (`wp5/placement`), after reading how three window tools do it:
+  - **Read.** PowerToys' FancyZones
+    ([the order of monitors](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/util.cpp#L44-L134),
+    [placing a window](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/WindowUtils.cpp#L213-L275),
+    MIT), Rectangle
+    ([a window that refuses its size](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/WindowMover/WindowMover.swift),
+    MIT) and Talon's community commands
+    ([snapping by voice](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/windows_and_tabs/window_snap.py),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From FancyZones, that how two monitors overlap decides their order and not their
+    edges alone, so a laptop below a monitor comes second wherever it is centred.
+    From Rectangle, that a window with a fixed size or a large smallest size keeps to the edge its
+    zone is on. Without that, a wide app snapped to the right half hangs off the screen.
+  - **Better here.** A monitor counts as above or below another when a tenth of the narrower one is.
+    In FancyZones one pixel is enough, so a nudge can swap two numbers where monitors meet at a
+    corner. Numbers stay while a monitor sleeps, where Talon and FancyZones count only the screens
+    that are on. A window keeps its size to the eye on a monitor of another DPI, where
+    Talon keeps its pixels or its share of the screen.
+  - **"Matched by device path across reboots"** (section 2.6) needs nothing on disk: the same
+    monitors in the same places get the same numbers again. Numbers remembered on disk would leave
+    a gap for good once a monitor is sold.
+  - For the backend: give each monitor's interface path (`\\?\DISPLAY#...`) as its device path,
+    because Windows can give a short name such as `\\.\DISPLAY1` to another monitor. The example on
+    `Monitor.device_path` in the contracts shows the short name, to correct with the amendment.
+    Restore a maximized window before placing it. Place it twice when it crosses to
+    a monitor of another DPI, as FancyZones does, because the app sizes itself again on the way.
+    Read the frame back, and move the window to what `align` gives when it differs.
 
 ## Outcome
 

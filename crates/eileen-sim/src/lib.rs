@@ -72,7 +72,7 @@
 //!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
 //!   the world's own check (`it::barge_in`), and
 //!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly);
-//!   and invariant 17 over one handoff (`it::handoff`).
+//!   and invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps

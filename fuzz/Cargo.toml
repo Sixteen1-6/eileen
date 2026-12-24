@@ -33,8 +33,12 @@ cargo-fuzz = true
 [workspace]
 members = ["."]
 
+# What `cargo xtask fuzz --build` builds, only to show that every target builds.
+[profile.dev]
+debug = false
+
 [dependencies]
-libfuzzer-sys = "0.4.13"
+libfuzzer-sys = "=0.4.13" # exact, since the root lockfile the build copies does not hold it
 eileen-apps = { path = "../crates/eileen-apps" }
 eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
 eileen-audioserver-linux = { path = "../crates/eileen-audioserver-linux" }
