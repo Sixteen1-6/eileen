@@ -183,7 +183,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   list the session's job kind, is refused, and so is any third-party server on the brain. Every
   session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
-  both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
+  both tokens, `TRACEPARENT`, `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000` and
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`.
   `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
   Insta snapshots in `session::tests` hold the three files for a coding worker, a
   computer-use worker and the brain, and the other tests check the denylist and the
