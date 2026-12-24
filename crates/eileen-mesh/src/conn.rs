@@ -75,11 +75,14 @@ pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 pub const HELD_AFTER: Duration = Duration::from_secs(60);
 /// How long a TCP connection may take to open.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
-/// How long a goodbye may take to leave.
+/// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
 /// The most bytes that wait to be sent, and one message more. A sign of life waits behind them, so
 /// it is what a slow network carries well within [`HELD_AFTER`].
 pub const MAX_UNSENT: usize = 1024 * 1024;
+/// What of [`MAX_UNSENT`] is kept for what a connection says by itself: its signs of life, and that
+/// nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
+const SPARE: usize = MAX_OPEN * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -116,8 +119,8 @@ pub enum End {
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
-    /// This computer closes, and the other one was told all there is ([`crate::host::Host::close`]).
-    /// Say goodbye with [`Conn::close`].
+    /// This computer closes ([`crate::host::Host::close`]). Its [`crate::serve::Service`] still
+    /// tells a home how each agent ended, and then goodbye.
     #[error("this computer closed")]
     HostClosed,
 }
@@ -490,11 +493,11 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.line.send(message, self.pipe.out()).map_err(ended)
     }
 
-    /// Whether a request or an event would be taken now. When it is not, wait for
-    /// [`Conn::next_or_room`].
+    /// Whether a request or an event is taken, now and after a wait in [`Conn::next`]. When it is
+    /// not, wait for [`Conn::next_or_room`].
     #[must_use]
     pub const fn has_room(&self) -> bool {
-        self.room().is_ok()
+        self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
     }
 
     /// Whether there is room for one more message.
@@ -537,16 +540,16 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.talk.end()
     }
 
-    /// Waits until everything said so far has left this computer, for at most
-    /// [`crate::node::GREETING_DEADLINE`]. It hears nothing meanwhile. Dropping its future loses
-    /// nothing.
-    pub async fn flush(&mut self) -> Result<(), End> {
-        self.pipe.flush().await
+    /// Says goodbye after what still waits to be sent, and waits for the other computer to take it
+    /// all in and hang up. What it says meanwhile is not heard. It may never do so: give this a
+    /// limit, and drop the connection afterwards.
+    pub async fn leave(&mut self) {
+        self.line.close(self.pipe.out());
+        self.pipe.leave().await;
     }
 
-    /// Says goodbye, after what still waits to be sent, for at most [`CLOSE_DEADLINE`].
+    /// [`Conn::leave`], for at most [`CLOSE_DEADLINE`].
     pub async fn close(mut self) {
-        self.line.close(self.pipe.out());
-        self.pipe.finish().await;
+        drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 }

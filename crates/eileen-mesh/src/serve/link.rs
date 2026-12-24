@@ -101,31 +101,32 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
     }
 
     /// Says goodbye, and hears nothing more. If the host has closed, the other computer is told
-    /// first how each agent ended, for at most [`LAST_NEWS_DEADLINE`].
+    /// first how each agent ended, and all of it takes at most [`LAST_NEWS_DEADLINE`].
     pub(super) async fn close(self) {
         let Self { mut conn, orders, .. } = self;
-        if let Some(Orders { mut news, .. }) = orders
-            && news.is_closed()
-        {
-            drop(timeout(LAST_NEWS_DEADLINE, tell_rest(&mut conn, &mut news)).await);
-        }
-        conn.close().await;
+        let Some(Orders { mut news, .. }) = orders.filter(|orders| orders.news.is_closed()) else {
+            return conn.close().await;
+        };
+        let last = async {
+            if tell_rest(&mut conn, &mut news).await.is_ok() {
+                conn.leave().await;
+            }
+        };
+        drop(timeout(LAST_NEWS_DEADLINE, last).await);
     }
 }
 
-/// Tells all that waits, until it has left.
+/// Tells all that waits. What the other computer says meanwhile counts for nothing.
 async fn tell_rest<S: AsyncRead + AsyncWrite>(
     conn: &mut Conn<S>,
     news: &mut Receiver<AgentNews>,
 ) -> Result<(), End> {
     while let Ok(news) = news.try_recv() {
-        if !conn.has_room() {
-            conn.flush().await?;
-        }
         let news = fields(&news).ok_or(End::Cut)?;
+        while conn.next_or_room().await?.is_some() {}
         conn.tell(name::ENTRY, &news).map_err(|_| End::Cut)?;
     }
-    conn.flush().await
+    Ok(())
 }
 
 /// An entry as the event's fields.

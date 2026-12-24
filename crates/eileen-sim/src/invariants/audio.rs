@@ -281,7 +281,8 @@ impl BargeInWatch {
             | AudioCmd::SetCapture(_)
             | AudioCmd::PlayPhrase { .. }
             | AudioCmd::Earcon(_)
-            | AudioCmd::Record { .. } => {}
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
     }
 

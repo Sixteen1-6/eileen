@@ -97,20 +97,19 @@ fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
             .map(|text| AgentEvent::Said { text: Untrusted::new(text.to_owned()) })
             .collect(),
         AgentEvent::Told { input, text } => vec![AgentEvent::Told { input, text: cut(&text) }],
-        AgentEvent::Started { model } => {
-            vec![AgentEvent::Started { model: model.as_ref().map(cut) }]
+        AgentEvent::Started { model, folder } => {
+            let [model, folder] = [model, folder].map(|text| text.as_ref().map(cut));
+            vec![AgentEvent::Started { model, folder }]
         }
         AgentEvent::TurnEnded { failed, summary } => {
             vec![AgentEvent::TurnEnded { failed, summary: cut(&summary) }]
         }
         AgentEvent::ToolUsed { id, tool, input } => vec![AgentEvent::ToolUsed {
-            id: head(&id, MAX_ID_BYTES).to_owned(),
-            tool: head(&tool, MAX_ID_BYTES).to_owned(),
+            id: cut_id(&id),
+            tool: cut_id(&tool),
             input: cut_value(input),
         }],
-        AgentEvent::ToolDone { id, ok } => {
-            vec![AgentEvent::ToolDone { id: head(&id, MAX_ID_BYTES).to_owned(), ok }]
-        }
+        AgentEvent::ToolDone { id, ok } => vec![AgentEvent::ToolDone { id: cut_id(&id), ok }],
         AgentEvent::Asked { parts } => {
             let mut left = PAGE_BYTES;
             let mut cut = |text: &Untrusted<String>| {
@@ -145,6 +144,10 @@ fn head(text: &str, limit: usize) -> &str {
 
 fn cut(text: &Untrusted<String>) -> Untrusted<String> {
     Untrusted::new(head(text.get(), MAX_TEXT_BYTES).to_owned())
+}
+
+fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
+    Untrusted::new(head(id.get(), MAX_ID_BYTES).to_owned())
 }
 
 /// A tool's input as it is, or the start of its text when it is too long or nested too deeply.

@@ -494,7 +494,8 @@ impl Device {
             | AudioCmd::Unduck
             | AudioCmd::PlayPhrase { .. }
             | AudioCmd::Earcon(_)
-            | AudioCmd::Record { .. } => {}
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
         None
     }
@@ -717,7 +718,12 @@ impl Bench {
             TurnId::from_parts(id, u128::from(id))
         };
         self.user.turn = Some(turn);
-        self.input(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }))?;
+        self.input(Input::Voice(VoiceEvent::SpeechStarted {
+            turn,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }))?;
         self.turns.speech_started(turn);
         Ok(())
     }
@@ -737,6 +743,7 @@ impl Bench {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -30,
+            frame: 0,
         }))?;
         let during_call = self.turns.heard_during_call(turn);
         self.turns.end_of_turn();

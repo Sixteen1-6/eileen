@@ -1,10 +1,21 @@
-//! Opens the one ONNX Runtime an install ships, on Linux x64 (BUILD.md section 4.1, decisions D98
-//! and D100), before anything else of `ort` runs.
+//! Opens the one ONNX Runtime an install ships, on Windows, macOS and Linux x64 (BUILD.md section
+//! 4.1, decisions D98 and D100), before anything else of `ort` runs.
 //!
 //! Left to itself, `ort` opens a library on its first call: the one `ORT_DYLIB_PATH` names, else
-//! `libonnxruntime.so` by that bare name, which the loader looks for in `LD_LIBRARY_PATH`, its own
-//! cache and the system's folders. Ubuntu 26.04 can have an older ONNX Runtime there. So [`open`]
-//! hands `ort` a full path or nothing at all.
+//! the library by its bare name, which the loader looks for itself: on Linux in `LD_LIBRARY_PATH`,
+//! its own cache and the system's folders, where Ubuntu 26.04 can have an older ONNX Runtime; on
+//! Windows in `System32`, which holds an older `onnxruntime.dll`. So [`open`] hands `ort` a full
+//! path or nothing at all.
+//!
+//! Opening a library runs its code. The check of its build comes after that, so it finds an
+//! installation that went wrong, or a folder the loader looked in first (`DYLD_LIBRARY_PATH`,
+//! which macOS ignores for a program with the hardened runtime). It is no defence against a file
+//! put there on purpose: that is the work of the signature, which macOS checks as it opens it.
+//! Windows looks for the libraries this one needs beside Eileen's own program and in its system
+//! folders first; the pinned build has the C runtime in it, so it needs nothing but Windows' own.
+//! ONNX Runtime can report use to its makers through Windows' event tracing, once while it makes
+//! its environment, before `ort` can turn that off; the event stays on the PC unless something
+//! there collects it. On macOS and Linux 1.28.2 reports nothing.
 //!
 //! Two habits of `ort` 2.0.0-rc.13 shape this file:
 //!
@@ -24,8 +35,15 @@ use ort::environment::Environment;
 
 use super::COMMIT;
 
-/// The library's file name in an install, beside this program.
-const LIBRARY: &str = "libonnxruntime.so.1.28.2";
+/// The library's file name in an install, beside this program: the one file section 4.1 ships
+/// from its system's archive.
+const LIBRARY: &str = if cfg!(windows) {
+    "onnxruntime.dll"
+} else if cfg!(target_os = "macos") {
+    "libonnxruntime.dylib"
+} else {
+    "libonnxruntime.so.1.28.2"
+};
 
 /// The variable by which `cargo xtask` names the copy `fetch-native` checked. A release never
 /// reads it, so that nobody picks the code it runs by setting a variable.

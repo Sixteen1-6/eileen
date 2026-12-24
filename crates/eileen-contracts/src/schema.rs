@@ -30,6 +30,7 @@ const MODULES: &[(&str, RegisterFn)] = &[
     ("tools/apps", crate::tools::apps::register),
     ("tools/learn", crate::tools::learn::register),
     ("tools/session", crate::tools::session::register),
+    ("tools/mesh", crate::tools::mesh::register),
     ("tools/dev", crate::tools::dev::register),
     ("intent", crate::intent::register),
     ("config", crate::config::register),

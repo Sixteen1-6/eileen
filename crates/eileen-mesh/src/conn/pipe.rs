@@ -213,15 +213,30 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         if self.deaf { Err(End::Cut) } else { Ok(()) }
     }
 
-    /// Sends what waits and closes this end's half, for at most [`CLOSE_DEADLINE`].
-    pub(super) async fn finish(&mut self) {
-        let out = std::mem::take(&mut self.out);
-        let last = async {
-            self.write.write_all(&out).await?;
-            self.write.shutdown().await
+    /// Sends what waits, closes this end's half and waits for the other end to close its own.
+    ///
+    /// What it says meanwhile counts for nothing and still has to be read. A TCP connection that
+    /// is dropped with something unread, or that gets more later, is reset, and a reset takes back
+    /// whatever has not reached the other end yet.
+    pub(super) async fn leave(&mut self) {
+        let Self { read, write, buffer, out, .. } = self;
+        let sends = async {
+            while !out.is_empty() {
+                match write.write(out).await {
+                    Ok(length @ 1..) => drop(out.drain(..length)),
+                    // The other end is gone, which is what this end wants too.
+                    Ok(_) | Err(_) => return,
+                }
+            }
+            drop(write.shutdown().await);
         };
-        // Failing or late, the other end is gone, which is what this end wants too.
-        drop(timeout(CLOSE_DEADLINE, last).await);
+        let reads = async { while matches!(read.read(buffer).await, Ok(1..)) {} };
+        tokio::join!(sends, reads);
+    }
+
+    /// [`Pipe::leave`], for at most [`CLOSE_DEADLINE`].
+    pub(super) async fn finish(&mut self) {
+        drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 
     /// This computer sleeps for `time`, and its clock stands still.

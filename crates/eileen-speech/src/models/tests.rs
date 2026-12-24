@@ -1,12 +1,14 @@
 //! The list as shipped, and files that do and do not match an entry.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use eileen_contracts::machine::ModelRole;
 use eileen_contracts::speech::LanguageSupport;
+use sha2::{Digest as _, Sha256};
 
-use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, list, listed};
+use super::{Checked, Model, ModelError, Residency, SILERO_VAD, SMART_TURN, hex, list, listed};
 
 /// An entry for a file that holds `abc`, whose hash is the first example of FIPS 180-4.
 fn abc() -> Model {
@@ -26,6 +28,16 @@ fn abc() -> Model {
 
 /// What reading [`abc`] gives when its file holds `content`, or when there is none.
 pub(crate) fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
+    with_abc(content, Model::read)
+}
+
+/// The path checking [`abc`] gives when its file holds `content`, or when there is none.
+fn check(content: Option<&[u8]>) -> Result<PathBuf, ModelError> {
+    with_abc(content, |model, models| Ok(model.check(models)?.path().to_owned()))
+}
+
+/// Calls `then` with [`abc`] and a models folder where its file holds `content`, if any.
+pub(crate) fn with_abc<T>(content: Option<&[u8]>, then: impl FnOnce(&Model, &Path) -> T) -> T {
     static READS: AtomicU32 = AtomicU32::new(0);
     let nth = READS.fetch_add(1, Ordering::Relaxed);
     let models = std::env::temp_dir().join(format!("eileen-models-{}-{nth}", std::process::id()));
@@ -33,9 +45,9 @@ pub(crate) fn read(content: Option<&[u8]>) -> Result<Checked, ModelError> {
     if let Some(content) = content {
         fs::write(models.join("vad/abc.onnx"), content).unwrap();
     }
-    let read = abc().read(&models);
+    let given = then(&abc(), &models);
     fs::remove_dir_all(models).unwrap();
-    read
+    given
 }
 
 #[test]
@@ -101,4 +113,43 @@ fn a_changed_short_long_or_missing_file_is_refused() {
     assert!(matches!(read(Some(b"ab")), Err(ModelError::WrongSize { size: 3, .. })));
     assert!(matches!(read(Some(b"abcd")), Err(ModelError::WrongSize { size: 3, .. })));
     assert!(matches!(read(None), Err(ModelError::Unreadable { .. })));
+}
+
+#[test]
+fn a_large_models_file_is_checked_without_keeping_its_bytes() {
+    let path = check(Some(b"abc")).unwrap();
+    assert!(path.ends_with("vad/abc.onnx"), "{path:?}");
+    assert!(matches!(check(Some(b"abd")), Err(ModelError::WrongHash { .. })));
+    assert!(matches!(check(Some(b"ab")), Err(ModelError::WrongSize { size: 3, .. })));
+    assert!(matches!(check(Some(b"abcd")), Err(ModelError::WrongSize { size: 3, .. })));
+    assert!(matches!(check(None), Err(ModelError::Unreadable { .. })));
+}
+
+/// More bytes than one read takes, against the hash of them all at once.
+#[test]
+fn every_piece_of_a_large_models_file_counts() {
+    let mut bytes = vec![7_u8; 1_000_003];
+    let whole = Model { size: 1_000_003, sha256: hex(&Sha256::digest(&bytes)), ..abc() };
+    let checked = with_abc(Some(&bytes), |_, models| whole.check(models).map(drop));
+    assert!(checked.is_ok(), "{checked:?}");
+    bytes[1_000_002] = 8;
+    let changed = with_abc(Some(&bytes), |_, models| whole.check(models).map(drop));
+    assert!(matches!(changed, Err(ModelError::WrongHash { .. })), "{changed:?}");
+}
+
+/// Between the check and the engine's own read of the file, Windows keeps others off it.
+#[cfg(windows)]
+#[test]
+fn a_checked_file_cannot_be_changed_while_it_is_held() {
+    with_abc(Some(b"abc"), |model, models| {
+        let checked = model.check(models).unwrap();
+        let (path, other) = (checked.path().to_owned(), models.join("other"));
+        fs::write(&other, b"abd").unwrap();
+        assert!(fs::write(&path, b"abd").is_err(), "written over");
+        assert!(fs::rename(&other, &path).is_err(), "replaced");
+        assert!(fs::remove_file(&path).is_err(), "deleted");
+        assert_eq!(fs::read(&path).unwrap(), b"abc", "an engine can read it");
+        drop(checked);
+        fs::write(&path, b"abd").unwrap();
+    });
 }

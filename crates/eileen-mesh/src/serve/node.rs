@@ -364,7 +364,8 @@ pub struct Service(Node);
 impl Service {
     /// Keeps the connections to the paired computers, and answers those who come to `listener`,
     /// until `stop` ends. Then it ends the agents here, tells their homes, and says goodbye. That
-    /// takes [`HOST_CLOSE_DEADLINE`], [`LAST_NEWS_DEADLINE`] and [`CLOSE_DEADLINE`] at the most.
+    /// takes [`HOST_CLOSE_DEADLINE`](crate::host::HOST_CLOSE_DEADLINE) and
+    /// [`LAST_NEWS_DEADLINE`](super::LAST_NEWS_DEADLINE) at the most.
     ///
     /// Nobody gives this computer an order before this is polled. So end first whatever agents an
     /// earlier run left behind when it crashed.
