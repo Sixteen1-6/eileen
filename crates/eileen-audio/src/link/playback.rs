@@ -342,7 +342,7 @@ impl Playback {
     /// sink runs on another. A device that comes back is another one to the sink, which opened it;
     /// it is news once it takes buffers, not each time it is tried.
     fn device_event(&mut self) -> Option<PlaybackEvent> {
-        let StreamHealth { stalled, devices } = self.stream.health();
+        let StreamHealth { stalled, devices, .. } = self.stream.health();
         let was_lost = std::mem::replace(&mut self.lost, stalled);
         if stalled {
             if was_lost {

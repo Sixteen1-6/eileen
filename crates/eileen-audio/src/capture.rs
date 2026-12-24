@@ -26,13 +26,13 @@ use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 use crate::SharedSource;
 use crate::resample::{ResampleError, Resampler, downmix};
 use crate::ring::{CaptureFlags, CaptureWriter, HANDOFF_FRAMES, STORE_FRAMES, SpeechRing};
-use crate::stream::{AudioStream, CaptureCallback, CaptureInfo, StreamFormat};
+use crate::stream::{AudioStream, CaptureCallback, CaptureInfo, StreamFormat, StreamHealth};
 
 /// The speech pipe's rate.
 pub(crate) const SPEECH_RATE_HZ: u32 = 16_000;
 
 /// The most device frames taken in one step: 10 ms at 48 kHz, a WASAPI endpoint's default
-/// period, so a usual buffer is one step.
+/// period, so a usual buffer is one step. A Mac's 512 frames are two.
 const CHUNK_FRAMES: usize = 480;
 
 /// Turns a device's interleaved buffers into the speech pipe's 16 kHz mono, a chunk at a time. Its
@@ -186,15 +186,40 @@ pub(crate) struct Capture {
     stream: Option<Box<dyn AudioStream>>,
     /// Mutes so far, so a write of audio can tell that one came while it waited.
     mutes: u64,
-    /// The last look found the stream giving nothing.
-    stalled: bool,
+    /// What the last look found.
+    hears: Hears,
+}
+
+/// What a microphone's stream gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hears {
+    /// Audio, or nothing for a moment.
+    Audio,
+    /// No buffers.
+    Nothing,
+    /// Buffers of exact zeros.
+    Zeros,
+    /// The system keeps the microphone from Eileen, which the device thread has logged.
+    Refused,
+}
+
+impl From<StreamHealth> for Hears {
+    /// The cause comes before what follows from it: a refused microphone gives no buffers either.
+    fn from(health: StreamHealth) -> Self {
+        match health {
+            StreamHealth { refused: Some(_), .. } => Self::Refused,
+            StreamHealth { stalled: true, .. } => Self::Nothing,
+            StreamHealth { blank: true, .. } => Self::Zeros,
+            StreamHealth { .. } => Self::Audio,
+        }
+    }
 }
 
 impl Capture {
     /// Capture from `source`, into an empty ring; nothing runs until [`Self::set`] starts it.
     pub(crate) fn new(source: Option<SharedSource>) -> Self {
         let ring = SpeechRing::new(STORE_FRAMES, HANDOFF_FRAMES);
-        Self { ring, source, stream: None, mutes: 0, stalled: false }
+        Self { ring, source, stream: None, mutes: 0, hears: Hears::Audio }
     }
 
     /// Whether the capture stream runs.
@@ -237,24 +262,30 @@ impl Capture {
         match started {
             Ok(stream) => {
                 self.stream = Some(stream);
-                self.stalled = false;
+                self.hears = Hears::Audio;
             }
             Err(error) => tracing::warn!(%error, "capture did not start"),
         }
     }
 
-    /// Logs a microphone that stopped giving audio, or never did, and one that is back: a device
-    /// thread stuck in the driver logs nothing itself.
+    /// Logs a microphone that stopped giving audio, or never did, or gives only exact zeros, and
+    /// one that is back: a device thread stuck in the driver logs nothing itself, and zeros are no
+    /// trouble to it.
     pub(crate) fn look(&mut self) {
         let Some(stream) = self.stream.as_mut() else { return };
-        let stalled = stream.health().stalled;
-        if stalled == std::mem::replace(&mut self.stalled, stalled) {
+        let hears = Hears::from(stream.health());
+        let before = std::mem::replace(&mut self.hears, hears);
+        if hears == before {
             return;
         }
-        if stalled {
-            tracing::warn!("the microphone gives no audio");
-        } else {
-            tracing::info!("the microphone gives audio again");
+        match hears {
+            Hears::Audio => tracing::info!("the microphone gives audio again"),
+            Hears::Nothing => tracing::warn!("the microphone gives no audio"),
+            Hears::Zeros => tracing::warn!(
+                "the microphone gives exact zeros, not the noise of a quiet room: look for a mute \
+                 on it, a closed lid, or a privacy setting"
+            ),
+            Hears::Refused => {}
         }
     }
 
@@ -268,7 +299,6 @@ impl Capture {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -278,15 +308,15 @@ mod tests {
     use super::{Capture, Framer, to_i16};
     use crate::ring::SpeechRing;
     use crate::stream::{
-        AudioError, AudioSource, AudioStream, CaptureCallback, CaptureInfo, StreamFormat,
+        AudioError, AudioSource, AudioStream, CaptureCallback, CaptureInfo, Refusal, StreamFormat,
         StreamHealth,
     };
 
-    /// A microphone, and its stream, that stalls when the test says so.
+    /// A microphone, and its stream, that does as the test says.
     #[derive(Clone, Default)]
-    struct Stalls(Arc<AtomicBool>);
+    struct Told(Arc<Mutex<StreamHealth>>);
 
-    impl AudioSource for Stalls {
+    impl AudioSource for Told {
         fn format(&self) -> StreamFormat {
             StreamFormat { sample_rate_hz: 16_000, channels: 1 }
         }
@@ -296,33 +326,57 @@ mod tests {
         }
     }
 
-    impl AudioStream for Stalls {
+    impl AudioStream for Told {
         fn stop(self: Box<Self>) {}
 
         fn health(&mut self) -> StreamHealth {
-            StreamHealth { stalled: self.0.load(Ordering::Relaxed), devices: 1 }
+            *self.0.lock().unwrap()
         }
     }
 
     #[test]
     fn a_microphone_that_gives_nothing_is_logged_once_and_once_more_when_it_is_back() {
-        let source = Stalls::default();
-        let stalled = Arc::clone(&source.0);
+        let source = Told::default();
+        let health = Arc::clone(&source.0);
         let mut microphone = Capture::new(Some(Arc::new(Mutex::new(source))));
+        let runs = StreamHealth { devices: 1, ..StreamHealth::default() };
+        let stalled = StreamHealth { stalled: true, ..runs };
+        let blank = StreamHealth { blank: true, ..runs };
         let ((), captured) = capture(|| {
             microphone.look();
             microphone.set(true);
-            for now in [false, true, true, false, false, true] {
-                stalled.store(now, Ordering::Relaxed);
+            for now in [runs, stalled, stalled, runs, runs, blank, blank, runs, stalled] {
+                *health.lock().unwrap() = now;
                 microphone.look();
             }
             microphone.set(false);
             microphone.look();
             microphone.set(true);
             microphone.look();
+            // The device thread has said why this one gives no buffers, so nothing is told here.
+            microphone.set(false);
+            microphone.set(true);
+            *health.lock().unwrap() = StreamHealth { refused: Some(Refusal::Denied), ..stalled };
+            microphone.look();
         });
-        let logged: Vec<_> = captured.events.iter().map(|event| event.level.as_str()).collect();
-        assert_eq!(logged, ["WARN", "INFO", "WARN", "WARN"], "{captured:?}");
+        let told: Vec<_> = captured
+            .events
+            .iter()
+            .map(|event| {
+                let message = event.fields["message"].as_str().unwrap();
+                (event.level.as_str(), message.split(',').next().unwrap())
+            })
+            .collect();
+        let (nothing, back) = ("the microphone gives no audio", "the microphone gives audio again");
+        let expected = [
+            ("WARN", nothing),
+            ("INFO", back),
+            ("WARN", "the microphone gives exact zeros"),
+            ("INFO", back),
+            ("WARN", nothing),
+            ("WARN", nothing),
+        ];
+        assert_eq!(told, expected, "zeros are not taken for a quiet room, nor for no audio");
     }
 
     fn at(ms: u64) -> CaptureInfo {
