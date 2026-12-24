@@ -157,7 +157,7 @@ async fn busy(rate: u32, behind: u128, now: u128) -> Duration {
 
     let mut slowest = Duration::ZERO;
     let orders = async {
-        for number in 1.. {
+        for number in 1..=u128::MAX {
             let asked = Instant::now();
             remote.carry(name::TELL, tell(1, number, "and this")).await.unwrap();
             slowest = slowest.max(asked.elapsed());
