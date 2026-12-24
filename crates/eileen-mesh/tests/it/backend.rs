@@ -114,8 +114,9 @@ async fn another_computer_over_tcp_conforms() {
             let guest = invite.guest().await.unwrap();
             guest.settle(ready(Some("two".to_owned()))).await
         };
-        let paired = tokio::try_join!(says_yes, other.join(&place, &code, None, "one"));
-        paired.unwrap();
+        let says_yes_too = |_| ready(Some("one".to_owned()));
+        let joins = other.join(&place, &code, None, says_yes_too);
+        tokio::try_join!(says_yes, joins).unwrap();
         assert_eq!(events.recv().await.unwrap().what, Happened::Up);
         every_case(&Bench { backend: &backend, machine, reach: None }).await;
     };

@@ -1,26 +1,48 @@
-//! Pairing: one computer shows a code, a person types it on the other, and the first one's person
-//! says yes to the computer that came with it (decision D96). [`crate::link`] does the proving.
+//! Pairing: one computer shows a code, a person types it on the other, and on both a person says
+//! yes to the computer at the other end (decision D96). [`crate::link`] does the proving.
 //!
-//! Read on 2026-12-24: Paseo `server/access` and `pairing-offer.ts` (bc15df2). Taken: an invitation
-//! is good for one computer and can be taken back. Better here: it is good for a minute, not a day,
-//! and whoever has it still needs a person's yes, where Paseo lets them in.
+//! - **Both people are asked**, since the code tells neither of them who came with it. Somebody who
+//!   saw it could join in the other computer's place, or answer in the home's. So each computer
+//!   shows the fingerprint of the one it met, for its person to compare with what that one shows.
+//! - **A code is good for one computer and one minute**, and only until a newer one is shown or its
+//!   [`Invite`] is dropped. It is taken back also from the connections that try it at that moment.
+//! - **All addresses of the home are tried side by side**, so that somebody who takes connections
+//!   at one of them and says nothing holds up nobody. The home answers the right code on only one
+//!   of them ([`crate::link::Line::accept_pairing`]).
+//! - **The last yes cannot be taken back.** From then on the other computer may count this one as
+//!   paired. So the rest is done also when nobody waits for it any more, and what it needs here is
+//!   made sure of before: a computer that cannot be paired is told no. One of the two can still end
+//!   up paired alone ([`crate::conn::Agreed`] says when), and pairing again puts it right.
+//!
+//! # Prior art
+//!
+//! Read on 2026-12-24: Paseo `server/access` and `pairing-offer.ts` (bc15df2), KDE Connect
+//! `core/backends/pairinghandler.cpp` (45e8557), magic-wormhole `_dilation/connector.py` (fbe1a35)
+//! and Matter `src/app/server/CommissioningWindowManager.cpp` (5a205d1).
+//!
+//! - Taken: an invitation is good for one computer and can be taken back (Paseo); both people
+//!   compare (KDE Connect); one end picks the connection, and the other learns which one it is by
+//!   what is sent on it (magic-wormhole).
+//! - Better here: whoever has the code still needs a person's yes, where Paseo lets them in. The
+//!   end that says yes last waits to hear that it arrived, where KDE Connect counts itself as
+//!   paired once it is sent. A wrong code costs nothing, where Matter closes the window after 20,
+//!   and so any stranger can close it.
 
 use std::fmt;
-use std::future::{Future, ready};
+use std::future::Future;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use eileen_rt::channel::{self, Receiver, Sender};
+use eileen_rt::task::spawn;
 use tokio::time::timeout;
 
-use super::dial::{telling, ways};
+use super::dial::{first_of, ways};
 use super::net::Wire;
 use super::node::{Node, NodeError};
 use super::several::Several;
-#[cfg(doc)]
-use crate::conn::End;
-use crate::conn::{Meeting, dial_pairing};
+use crate::conn::{End, Meeting, dial_pairing};
 use crate::elapsed::Elapsed;
 use crate::link::{
     CODE_LIFETIME, Desk, Fingerprint, HANDSHAKE_DEADLINE, Offer, PairingCode, PublicKey,
@@ -31,50 +53,55 @@ use crate::roster::{Paired, RosterError, is_place};
 /// sleeps, and the code's minute does not.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The code that this computer shows now, if it shows one.
-#[derive(Default)]
-pub(super) struct Front(Mutex<Weak<Open>>);
+/// Takes the computer that comes with a code to whoever showed that code.
+type Guests = Sender<Box<Meeting<Wire>>>;
+
+/// Where this computer pairs.
+pub(super) struct Front {
+    show: Mutex<Show>,
+    /// The computers that are being paired now, each of which has a place kept in the roster.
+    seats: Mutex<Vec<PublicKey>>,
+}
+
+/// The code on show, if there is one.
+struct Show {
+    desk: Desk,
+    /// By which the desk tells the time.
+    clock: Elapsed,
+    guests: Option<Guests>,
+}
+
+impl Default for Front {
+    fn default() -> Self {
+        let show = Show { desk: Desk::default(), clock: Elapsed::start(), guests: None };
+        Self { show: Mutex::new(show), seats: Mutex::default() }
+    }
+}
 
 impl Front {
-    /// For a connection that asks to pair.
-    pub(super) fn open(&self) -> Option<Arc<Open>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).upgrade()
+    fn show(&self) -> MutexGuard<'_, Show> {
+        self.show.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn show(&self, open: &Arc<Open>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(open);
-    }
-}
-
-/// An invitation that somebody waits on.
-#[derive(Debug)]
-pub(super) struct Open {
-    desk: Desk,
-    /// Since the code was shown.
-    clock: Mutex<Elapsed>,
-    guest: Sender<Box<Meeting<Wire>>>,
-}
-
-impl Open {
-    pub(super) fn offer(&self) -> Option<Offer> {
-        self.desk.offer(self.shown())
+    /// For a connection that asks to pair: the code it has to know, and where it goes then.
+    pub(super) fn offer(&self) -> Option<(Offer, Guests)> {
+        let mut show = self.show();
+        let now = show.clock.now();
+        show.desk.offer(now).zip(show.guests.clone())
     }
 
-    /// How long the code has been shown, also while this computer slept.
-    fn shown(&self) -> Duration {
-        self.clock.lock().unwrap_or_else(PoisonError::into_inner).now()
+    fn now(&self) -> Duration {
+        self.show().clock.now()
+    }
+
+    fn seats(&self) -> MutexGuard<'_, Vec<PublicKey>> {
+        self.seats.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// This computer sleeps for `time`.
     #[cfg(test)]
     pub(super) fn sleep(&self, time: Duration) {
-        self.clock.lock().unwrap().sleep(time);
-    }
-
-    /// Hands on whoever came with the code, which is one computer at the most. If nobody waits for
-    /// it any more it is let go.
-    pub(super) fn came(&self, guest: Box<Meeting<Wire>>) {
-        drop(self.guest.try_send(guest));
+        self.show().clock.sleep(time);
     }
 }
 
@@ -83,8 +110,17 @@ impl Open {
 pub struct Invite {
     node: Node,
     code: PairingCode,
-    open: Arc<Open>,
-    guest: Receiver<Box<Meeting<Wire>>>,
+    offer: Offer,
+    /// When nobody can come with it any more, by the clock of the [`Front`].
+    until: Duration,
+    guests: Receiver<Box<Meeting<Wire>>>,
+}
+
+impl Drop for Invite {
+    fn drop(&mut self) {
+        // A connection may have it already, and not have proved yet that it knows the code.
+        _ = self.offer.claim();
+    }
 }
 
 impl Invite {
@@ -94,14 +130,14 @@ impl Invite {
         &self.code
     }
 
-    /// Waits for the computer that the code is typed on. `None` when it does not come within
-    /// [`CODE_LIFETIME`], and the few seconds more that one which came at the last moment needs.
+    /// Waits for the computer that the code is typed on. `None` once nobody can come with it any
+    /// more: when a newer code is shown, and otherwise after [`CODE_LIFETIME`] and the few seconds
+    /// more that a computer needs which came at the last moment.
     pub async fn guest(mut self) -> Option<Guest> {
-        let until = CODE_LIFETIME.saturating_add(HANDSHAKE_DEADLINE);
         loop {
-            let left = until.saturating_sub(self.open.shown());
-            match timeout(left.min(LOOK_EVERY), self.guest.recv()).await {
-                Ok(meeting) => return Some(Guest { node: self.node, meeting: meeting? }),
+            let left = self.until.saturating_sub(self.node.front().now());
+            match timeout(left.min(LOOK_EVERY), self.guests.recv()).await {
+                Ok(meeting) => return Some(Guest { node: self.node.clone(), meeting: meeting? }),
                 Err(_) if left.is_zero() => return None,
                 Err(_) => {}
             }
@@ -122,21 +158,75 @@ impl fmt::Debug for Guest {
 }
 
 impl Guest {
-    /// Its key. Show the fingerprint, for the person to compare with what that computer shows.
+    /// Its key. Show the fingerprint, for the person to compare with what that computer shows as
+    /// its own ([`Node::fingerprint`]).
     #[must_use]
     pub const fn key(&self) -> PublicKey {
         self.meeting.machine()
     }
 
-    /// Pairs with it once this computer's person has said yes, and from then on gives it orders.
-    /// `answer` is what to call it, or `None` to refuse it. Ends early if it leaves, and within
-    /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE): a yes that comes later, as after a
-    /// sleep, does not count.
+    /// Pairs with it once both people have said yes, and from then on gives it orders. `answer` is
+    /// what to call it, or `None` to refuse it.
+    ///
+    /// It ends early if that computer leaves, or its person says no. A yes that comes later than
+    /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE), as after a sleep, does not count.
+    /// Dropping this turns the other computer away, but only until both have said yes.
     pub async fn settle(
         self,
         answer: impl Future<Output = Option<String>> + Send,
     ) -> Result<Paired, NodeError> {
         self.node.settle(*self.meeting, None, answer).await
+    }
+}
+
+/// A place in the roster, kept for a computer until it is paired. Two that pair at the same time
+/// would else both be promised the last one.
+struct Seat {
+    node: Node,
+    key: PublicKey,
+    label: String,
+    /// Where it is dialled, if it is to give this computer orders.
+    home: Option<String>,
+}
+
+impl Seat {
+    /// Keeps a place, if the computer can be paired.
+    fn keep(
+        node: &Node,
+        key: PublicKey,
+        label: String,
+        home: Option<&str>,
+    ) -> Result<Self, RosterError> {
+        let mut seats = node.front().seats();
+        let mut roster = node.copy()?;
+        seats.iter().try_for_each(|other| roster.pair(*other, "", None))?;
+        roster.pair(key, &label, home)?;
+        seats.push(key);
+        drop(seats);
+        Ok(Self { node: node.clone(), key, label, home: home.map(str::to_owned) })
+    }
+
+    /// Pairs the computer.
+    async fn take(self) -> Result<Paired, NodeError> {
+        let before = self.node.contact(self.key);
+        let pairs = self.node.change(|roster| {
+            roster.pair(self.key, &self.label, self.home.as_deref())?;
+            roster.find(self.key).cloned().ok_or(RosterError::Unknown)
+        });
+        let (paired, kept) = pairs.await?;
+        if let Some(contact) = before {
+            contact.again();
+        }
+        kept.map(|()| paired).map_err(NodeError::NotKept)
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut seats = self.node.front().seats();
+        if let Some(at) = seats.iter().position(|key| *key == self.key) {
+            seats.swap_remove(at);
+        }
     }
 }
 
@@ -147,83 +237,78 @@ impl Node {
     /// Somebody can come only while [`Service::run`](super::Service::run) listens.
     pub fn invite(&self, expected: Option<Fingerprint>) -> Result<Invite, NodeError> {
         let code = PairingCode::from_random(self.draw().map_err(NodeError::NoRandom)?);
-        let (mut desk, mut clock) = (Desk::default(), Elapsed::start());
-        desk.open(code.clone(), expected, clock.now());
-        let (sender, guest) = channel::bounded("mesh.guest", NonZeroUsize::MIN);
-        let open = Arc::new(Open { desk, clock: Mutex::new(clock), guest: sender });
-        self.front().show(&open);
-        Ok(Invite { node: self.clone(), code, open, guest })
+        let (sender, guests) = channel::bounded("mesh.guest", NonZeroUsize::MIN);
+        let mut show = self.front().show();
+        let now = show.clock.now();
+        let offer = show.desk.open(code.clone(), expected, now);
+        show.guests = Some(sender);
+        drop(show);
+        let until = now.saturating_add(CODE_LIFETIME).saturating_add(HANDSHAKE_DEADLINE);
+        Ok(Invite { node: self.clone(), code, offer, until, guests })
     }
 
-    /// Joins the computer at `place` (`host:port`) that shows `code`, once that one's person has
-    /// said yes: this computer takes its orders from then on, and calls it `label`. `expected` is
-    /// its fingerprint, if it is known.
+    /// Joins the computer at `place` (`host:port`) that shows `code`, and takes its orders from
+    /// then on. `expected` is its fingerprint, if it is known.
     ///
-    /// This computer's person says yes with the code. Mostly it is the wrong one if this ends with
-    /// [`End::TurnedAway`], and no longer shown there if it ends with [`End::Cut`].
-    pub async fn join(
+    /// `ask` is called with the key of the computer that has the code there. Show its fingerprint,
+    /// for this computer's person to compare with what that one shows as its own
+    /// ([`Node::fingerprint`]). The answer is what to call it, or `None` to refuse it. It is asked
+    /// within half a minute, or not at all. What [`Guest::settle`] says of the rest holds here too.
+    ///
+    /// Mostly the code is wrong if this ends with [`End::TurnedAway`], and no longer shown there
+    /// if it ends with [`End::Cut`].
+    pub async fn join<A>(
         &self,
         place: &str,
         code: &PairingCode,
         expected: Option<Fingerprint>,
-        label: &str,
-    ) -> Result<Paired, NodeError> {
+        ask: impl FnOnce(PublicKey) -> A + Send,
+    ) -> Result<Paired, NodeError>
+    where
+        A: Future<Output = Option<String>> + Send,
+    {
         if !is_place(place) {
             return Err(RosterError::NoPlace.into());
         }
         let roster = self.roster();
-        let mut opens = Several::new();
+        let mut tries = Several::new();
         for opened in ways(self, place).await {
-            opens.push((), opened);
+            let (keys, code, fresh) = (roster.keys(), code.clone(), self.fresh()?);
+            tries.push((), async move {
+                dial_pairing(opened.await?, keys, code, expected, fresh).await
+            });
         }
-        let mut ends = Vec::new();
-        // One after the other, since the code is good for one connection.
-        while let Some(opened) = opens.next().await {
-            let met = match opened {
-                Ok(stream) => {
-                    let (keys, fresh) = (roster.keys(), self.fresh()?);
-                    dial_pairing(stream, keys, code.clone(), expected, fresh).await
-                }
-                Err(end) => Err(end),
-            };
-            match met {
-                Ok(meeting) => {
-                    let answer = ready(Some(label.to_owned()));
-                    return self.settle(meeting, Some(place), answer).await;
-                }
-                Err(end) => ends.push(end),
-            }
-        }
-        Err(telling(ends).into())
+        let meeting = first_of(tries).await?;
+        let answer = ask(meeting.machine());
+        self.settle(meeting, Some(place), answer).await
     }
 
     /// Pairs with the computer that was met once both people said yes. `home` is where it is
     /// dialled, if it is to give this one orders.
     async fn settle(
         &self,
-        meeting: Meeting<Wire>,
+        mut meeting: Meeting<Wire>,
         home: Option<&str>,
         answer: impl Future<Output = Option<String>> + Send,
     ) -> Result<Paired, NodeError> {
-        let met = meeting.machine();
-        let (mut label, mut cannot) = (String::new(), None);
-        let says_yes = async {
-            let Some(name) = answer.await else { return false };
-            // The other computer would else be paired with one that is not paired with it.
-            cannot = self.copy().and_then(|mut roster| roster.pair(met, &name, home)).err();
-            label = name;
-            cannot.is_none()
+        let Some(label) = meeting.ask(answer).await? else {
+            meeting.refuse().await;
+            return Err(End::Refused.into());
         };
-        let settled = meeting.settle(says_yes).await;
-        if let Some(error) = cannot {
-            return Err(error.into());
-        }
-        let key = settled?;
-        let pairs = self.change(|roster| {
-            roster.pair(key, &label, home)?;
-            roster.find(key).cloned().ok_or(RosterError::Unknown)
+        let seat = match Seat::keep(self, meeting.machine(), label, home) {
+            Ok(seat) => seat,
+            // The other computer would else be paired with one that is not paired with it.
+            Err(error) => {
+                meeting.refuse().await;
+                return Err(error.into());
+            }
+        };
+        let agreed = meeting.approve().await?;
+        // The other computer may pair from here on, so nothing stops this one any more.
+        let pairs = spawn("mesh.pair", async move {
+            agreed.key().await?;
+            seat.take().await
         });
-        let (paired, kept) = pairs.await?;
-        kept.map(|()| paired).map_err(NodeError::NotKept)
+        pairs.await.unwrap_or_else(|panicked| Err(NodeError::NotKept(panicked.into())))
     }
 }

@@ -75,10 +75,14 @@ fn is_one_connections(error: &io::Error) -> bool {
 }
 
 async fn answer(node: &Node, stream: Wire) {
-    let mut open = None;
+    let mut guests = None;
     let accepted = match node.fresh() {
         Ok(fresh) => {
-            let offer = || open.insert(node.front().open()?).offer();
+            let offer = || {
+                let (offer, to) = node.front().offer()?;
+                guests = Some(to);
+                Some(offer)
+            };
             accept(stream, &node.roster(), node.about(), offer, fresh).await
         }
         Err(end) => Err(end),
@@ -92,9 +96,8 @@ async fn answer(node: &Node, stream: Wire) {
             }
         },
         Ok(Accepted::Meeting(guest)) => {
-            if let Some(open) = open {
-                open.came(guest);
-            }
+            // To whoever showed the code that it knew, and to nobody if that one waits no more.
+            drop(guests.map(|guests| guests.try_send(guest)));
         }
         Err(end) => tracing::debug!(why = %end, "a connection ended before it was linked"),
     }

@@ -93,14 +93,7 @@ impl<'a> Dial<'a> {
                 async move { prove(opened.await?, keys, self.contact.key(), fresh).await },
             );
         }
-        let mut ends = Vec::new();
-        while let Some(tried) = tries.next().await {
-            match tried {
-                Ok(proved) => return Ok(proved),
-                Err(end) => ends.push(end),
-            }
-        }
-        Err(telling(ends))
+        first_of(tries).await
     }
 
     fn failed(&self, place: &'a str, end: End) {
@@ -124,8 +117,20 @@ pub(super) async fn ways(
     })
 }
 
+/// What the first of `tries` gives that succeeds. The others are dropped.
+pub(super) async fn first_of<T>(mut tries: Several<'_, (), Result<T, End>>) -> Result<T, End> {
+    let mut ends = Vec::new();
+    while let Some(tried) = tries.next().await {
+        match tried {
+            Ok(one) => return Ok(one),
+            Err(end) => ends.push(end),
+        }
+    }
+    Err(telling(ends))
+}
+
 /// The end to show of several: what somebody answered at one address says more than that nobody was
 /// at another.
-pub(super) fn telling(ends: impl IntoIterator<Item = End>) -> End {
+fn telling(ends: impl IntoIterator<Item = End>) -> End {
     ends.into_iter().find(|end| *end != End::Unreachable).unwrap_or(End::Unreachable)
 }

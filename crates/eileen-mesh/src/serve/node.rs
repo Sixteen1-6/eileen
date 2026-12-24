@@ -300,6 +300,11 @@ impl Node {
         copy(&self.roster())
     }
 
+    /// This node's side of the computer that `key` is pinned for.
+    pub(super) fn contact(&self, key: PublicKey) -> Option<Arc<Contact>> {
+        self.book().known.get(&key).map(|known| Arc::clone(&known.contact))
+    }
+
     pub(super) fn front(&self) -> &Front {
         &self.0.front
     }

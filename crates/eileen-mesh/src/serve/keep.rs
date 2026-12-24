@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 use tokio::time::{Instant, sleep};
 
 use super::Node;
@@ -34,6 +34,8 @@ pub(super) struct Contact {
     events: broadcast::Sender<MeshEvent>,
     met: OnceLock<Met>,
     reach: Mutex<Reach>,
+    /// Told when the computer was paired once more.
+    again: Notify,
 }
 
 /// What is known of a computer once it has greeted.
@@ -56,6 +58,7 @@ impl Contact {
             events,
             met: OnceLock::new(),
             reach: Mutex::new(Reach::Away { since: None, why: None }),
+            again: Notify::new(),
         }
     }
 
@@ -70,6 +73,11 @@ impl Contact {
     /// Whether the computer is still paired as it was.
     pub(super) fn fits(&self, paired: &Paired) -> bool {
         self.home == paired.home() && self.places == paired.reach()
+    }
+
+    /// The computer was paired once more, as it was. Whatever it answered before counts no more.
+    pub(super) fn again(&self) {
+        self.again.notify_one();
     }
 
     /// The computer greeted as `machine`, now or at an earlier time.
@@ -142,6 +150,8 @@ enum Next {
     /// A new connection, which has greeted.
     Up(Box<Conn<Wire>>),
     Ended(End),
+    /// The computer was paired once more.
+    Again,
     /// This node ends, or the computer is no longer paired as it was.
     Leave,
 }
@@ -176,6 +186,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
                 Some(link) => link.run().await,
                 None => pending().await,
             } } => Next::Ended(end),
+            () = contact.again.notified() => Next::Again,
             () = sleep(look), if link.is_some() => continue,
         };
         match next {
@@ -188,6 +199,9 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
                 // this one, it dials again at once.
                 link = Some(Link::new(*conn, host, contact.remote().cloned()));
             }
+            // The dial that waits by what the home answered before makes room for a new one.
+            Next::Again if turn.try_lock().is_ok() => dialled = None,
+            Next::Again => {}
             // This computer closes, and its home was told everything.
             Next::Ended(End::HostClosed) | Next::Leave => {
                 contact.leave(node.now());
