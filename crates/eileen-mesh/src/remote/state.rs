@@ -41,8 +41,8 @@ struct Order {
     asked: Duration,
     /// Whether it is on its way over this connection.
     open: bool,
-    /// Whether it ever was, over any: the computer may have done it.
-    made: bool,
+    /// How often it was, over any. Once it was, the computer may have done it.
+    made: u32,
 }
 
 impl Order {
@@ -102,7 +102,7 @@ impl State {
         for (_, order) in self.orders.extract_if(.., |_, order| order.asked < since) {
             let away = || MeshError::Away(SLEPT.to_owned());
             // Nobody may wait for it any more.
-            drop(order.asker.send(Err(if order.made { MeshError::NoAnswer } else { away() })));
+            drop(order.asker.send(Err(if order.made > 0 { MeshError::NoAnswer } else { away() })));
         }
         self.open.clear();
         self.list = Listing::Wanted;
@@ -133,14 +133,20 @@ impl State {
         }
         self.number = self.number.wrapping_add(1);
         let name = name.to_owned();
-        let order = Order { name, with, asker, asked: now, open: false, made: false };
+        let order = Order { name, with, asker, asked: now, open: false, made: 0 };
         self.orders.insert(self.number, order);
         Some(self.number)
     }
 
     /// Forgets request `number`, and says whether it was ever made. `None` when it has ended.
     pub(super) fn give_up(&mut self, number: u64) -> Option<bool> {
-        self.orders.remove(&number).map(|order| order.made)
+        self.orders.remove(&number).map(|order| order.made > 0)
+    }
+
+    /// Whether nothing can be asked yet, since the first list is not there. It says from where on
+    /// the agents are followed, and one started before it would be taken for one that was there.
+    pub(super) fn waits_for_list(&self) -> bool {
+        !self.follow.listed() && self.list != Listing::Done
     }
 
     /// Makes what is wanted and not on its way, for as long as `ask` takes it: the list first, then
@@ -159,9 +165,7 @@ impl State {
             self.open.insert(id, Asked::Page(read.agent));
             self.follow.reads(read);
         }
-        // The first list says from where on its agents are followed. One started before it was
-        // answered would be taken for one that was there.
-        if !self.follow.listed() && self.list != Listing::Done {
+        if self.waits_for_list() {
             return;
         }
         self.drop_unwanted();
@@ -173,11 +177,11 @@ impl State {
             }
             match ask(&order.name, &order.with) {
                 Ok(id) => {
-                    if !order.made && !order.reads() {
+                    if order.made == 0 && !order.reads() {
                         self.asked.push_back(hash);
                         keep_latest(&mut self.asked);
                     }
-                    (order.open, order.made) = (true, true);
+                    (order.open, order.made) = (true, order.made.saturating_add(1));
                     self.open.insert(id, Asked::Order(number));
                 }
                 Err(ConnError::Ask(error @ (AskError::TooLarge(_) | AskError::Name))) => {
@@ -207,6 +211,9 @@ impl State {
         };
         match (self.open.remove(&id), answer) {
             (Some(Asked::Order(number)), Some(answer)) => {
+                if answer.is_err() {
+                    self.was_refused(number);
+                }
                 self.settle(number, answer.map_err(MeshError::from));
                 Vec::new()
             }
@@ -235,6 +242,17 @@ impl State {
                 Vec::new()
             }
             (None, Some(_) | None) => Vec::new(),
+        }
+    }
+
+    /// The computer refused order `number`, so a later run may be asked for it. Not when it was
+    /// made before: that time it may have been done.
+    fn was_refused(&mut self, number: u64) {
+        let once = self.orders.get(&number).filter(|order| order.made == 1 && !order.reads());
+        let Some(hash) = once.map(Order::hash) else { return };
+        // The same may have been asked before, and that one stays.
+        if let Some(at) = self.asked.iter().rposition(|asked| *asked == hash) {
+            self.asked.remove(at);
         }
     }
 

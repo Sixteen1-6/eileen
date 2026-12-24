@@ -17,7 +17,7 @@ use tokio::sync::oneshot::{Receiver, channel};
 
 use super::super::follow::{MAX_FOLLOWED, MAX_READS};
 use super::*;
-use crate::node::NOT_SUPPORTED;
+use crate::node::{BUSY, NOT_SUPPORTED};
 
 const SEEDS: Range<u64> = 0..500;
 const STEPS: u32 = 600;
@@ -524,6 +524,38 @@ fn what_an_earlier_run_was_asked_to_do_is_never_asked_of_a_later_one() {
         assert_eq!(wire.made(&mut state).len(), 1, "only the list");
         assert_eq!(again.try_recv().unwrap(), Err(MeshError::Restarted));
         again = order(&mut state, ORDER);
+    }
+}
+
+#[test]
+fn what_was_refused_may_be_asked_of_a_later_run() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    let refused = |id| Heard::Answer { id, answer: Err(Refusal::new(BUSY, "too many agents")) };
+    let names = ["once", "late", "twice"];
+    // Whoever asked for this one is gone. It may have been done.
+    let gone = order(&mut state, "twice");
+    assert_eq!(wire.made(&mut state).len(), 1);
+    drop(gone);
+    let mut answers = names.map(|name| order(&mut state, name));
+    let made = wire.made(&mut state);
+    state.heard(refused(made[0].0));
+    // This one too, before its answer was late.
+    state.heard(Heard::Expired(made[1].0));
+    state.heard(refused(made[2].0));
+    let made = wire.made(&mut state);
+    state.heard(refused(made[0].0));
+    for answer in &mut answers {
+        assert!(matches!(answer.try_recv().unwrap(), Err(MeshError::Refused(_))));
+    }
+
+    state.up(&run(2), Duration::ZERO);
+    let mut answers = names.map(|name| order(&mut state, name));
+    let made = wire.made(&mut state);
+    let made: Vec<_> = made.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!(made, [name::LIST, "once"]);
+    for answer in &mut answers[1..] {
+        assert_eq!(answer.try_recv().unwrap(), Err(MeshError::Restarted));
     }
 }
 
