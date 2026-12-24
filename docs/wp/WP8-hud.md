@@ -148,7 +148,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   app's own text: it goes through `sanitize`, stays off the HUD's own boxes, and is left out when
   there is nothing in it to read. Only a target that touches the HUD's work area is outlined, so a
   rectangle an app reports far off screen never stretches the overlay. Of acceptance 1's layout,
-  the Back button is left, and section 2.9's "Save a test" button too.
+  the Back button is left, and section 2.9's "Save a test" button too (Surprises).
+- The accessibility table and test (toward acceptance 9): `eileen_hud::access::reach` says, for
+  every `HudInput`, which phrase of BUILD.md sections 2.4 to 2.16 or which hotkey of
+  `HotkeysConfig` reaches it without a mouse. The match is exhaustive, so a new input does not
+  build without an answer. The test takes one sample of every input the contract's schema lists,
+  pins the whole table as a snapshot, and fails on an input with no answer beyond the four known
+  gaps below; a second one checks that everything the strip draws is an input the table answers
+  for. Once `eileen-intent` holds the grammar, its tests can check that each phrase resolves to
+  the same input.
 
 ## Surprises
 
@@ -191,6 +199,27 @@ is still open. The platform-neutral parts that need no window are built ahead of
   which would do it here too, and would keep the overlay from growing over the HUD's own monitor.
   BUILD.md section 2.9 gives the HUD two windows, so a window for the outline comes with an
   amendment, before the HUD process is built.
+
+- Four clicks have no phrase in BUILD.md and no hotkey: a panel's Close (`DismissPanel`),
+  "Approve line" (`ApproveSkillLine`), "Approve the draft" (`ApproveDraft`) and emptying the
+  first run's consent box (`ConsentOwnVoice` with `ticked: false`). BUILD.md says only that the
+  user approves a draft on the HUD, and gives "yes, use my voice" to tick the box but nothing to
+  empty it, though taking consent back should be as easy as giving it. Which phrase or hotkey
+  should reach them is for the owner. Separately, `hotkeys.approve`, `hotkeys.deny` and
+  `hotkeys.hands_off` are unbound by default, so an approval shown only on the HUD (other audio
+  playing, the mic in use, a command that runs code) needs a mouse until the user binds the
+  approve chord; the table counts the hotkey as a way in.
+
+- Two phrases say less than the click they stand for. "Start it anyway" names no job
+  (`CoreCommand::StartAnyway`), while each queued job has a button of its own, so with several
+  queued for memory the phrase reaches one and the others need the mouse. "Back to automatic"
+  alone sets every fitted setting back (BUILD.md section 2.16), so a user who means one row of the
+  machine panel has to name the setting. "Cancel <job>" names its job, and "start <job> anyway"
+  could do the same; that is an `intent` amendment for WP7's grammar.
+
+- BUILD.md section 2.9 also lists "Save a test" among the strip's clickable parts, but `HudState`
+  does not say when there is a request to save, so the strip has no such button yet; "save that as
+  a test" reaches `SaveScenario` by voice.
 
 - The Back button after a `Show` (BUILD.md section 2.6, "Showing the user something") has no
   field in `HudState` to say a window was brought forward, so the layout cannot know when to
@@ -241,6 +270,23 @@ is still open. The platform-neutral parts that need no window are built ahead of
     its app covers, so an intent is only for a target the user can see (BUILD.md section 2.6). The
     HUD cannot check that: it gets a rectangle.
 
+- How each click is reached without a mouse is one table in code, `access::reach`.
+  - **Read.** Codex's shortcut settings
+    ([picker.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/keymap_setup/picker.rs)
+    and the tests of
+    [keymap_setup.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/keymap_setup.rs),
+    Apache-2.0) and AccessKit's
+    [Action](https://github.com/AccessKit/accesskit/blob/e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63/accesskit/src/lib.rs)
+    (MIT or Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Codex keeps one catalogue of actions, a test that every action in it can be
+    bound, and a tab that lists the actions without a key, so a gap is seen instead of guessed.
+  - **Better here.** Codex's catalogue is a list, so an action nobody added to it is missed. Here
+    the compiler asks about every input, and the test's samples are held to the contract's schema,
+    so neither the table nor the test can leave one out
+    (`every_kind_of_input_the_contract_defines_has_a_sample`).
+  - **Later.** AccessKit gives each control a name and the actions it takes, and reports them to
+    the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
+    phrases are then the controls' names.
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a

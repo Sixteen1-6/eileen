@@ -18,7 +18,7 @@ use crate::agents::{ENDED, SERVES};
 use crate::conn::tests::slow;
 use crate::conn::{Accepted, MAX_UNSENT, accept, dial};
 use crate::link::Fresh;
-use crate::node::{About, MachineId};
+use crate::node::{About, MachineId, RunId};
 use crate::roster::Roster;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
@@ -93,6 +93,10 @@ impl SessionStarter for Player {
                     let answered = session.next().await;
                     assert_eq!(answered, Some(Told::Answer(question, vec!["blue".into()])));
                     session.report(said("blue it is"));
+                }
+                "wonder" => {
+                    let text = Untrusted::new("which?".into());
+                    session.ask(vec![QuestionPart { text, choices: vec![] }]).unwrap();
                 }
                 _ => {}
             }
@@ -230,6 +234,26 @@ async fn an_answer_reaches_the_session_under_the_number_it_was_given() {
     host.ask(name::ANSWER, body(&answer)).unwrap();
     settle().await;
     assert_eq!(events(&host, 1).last(), Some(&said("blue it is")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_tells_that_its_question_is_withdrawn() {
+    let host = host();
+    let mut news = host.news();
+    host.ask(name::START, start(1, "wonder")).unwrap();
+    settle().await;
+    let question = page(&host, 1).agent.question.unwrap();
+    host.ask(name::INTERRUPT, one(1)).unwrap();
+    settle().await;
+    let page = page(&host, 1);
+    let mut told = Vec::new();
+    while told.len() < page.entries.len() {
+        told.push(news.try_recv().unwrap().entry);
+    }
+    assert_eq!(told, page.entries, "each is told, in order");
+    let withdrawn = AgentEvent::Settled { question, answered: false };
+    assert!(told.iter().any(|entry| entry.event == withdrawn), "{told:?}");
+    assert_eq!(page.agent.state, AgentState::Idle);
 }
 
 #[tokio::test(start_paused = true)]
@@ -410,6 +434,7 @@ async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::new(),
         serves: SERVES,

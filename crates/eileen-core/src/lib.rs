@@ -19,11 +19,11 @@
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
 //!   `Core::step` does not use yet.
-//! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
-//!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
-//!   accept, the approval deadline, which job a request names (names, ordinals, kind and route
-//!   words, pronouns), the focus job, a restart, and a coding job's checkout (in place behind
-//!   a snapshot ref, or in a worktree), which the core does not send yet.
+//! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
+//!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
+//!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
+//!   focus job, a restart, and a coding job's checkout, which the core does not send yet. And
+//!   [`worker_policy`], pure: what a worker may do, here and on a Mesh node (section 6.13).
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
 //!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
@@ -202,6 +202,7 @@ mod speech;
 pub mod turn;
 mod user_error;
 mod worker;
+pub mod worker_policy;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;

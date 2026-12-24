@@ -1,0 +1,5 @@
+Local.UI.Language = English
+System.Memory.Limit = 24
+System.GPU.ProcessingMode = 0
+System.Scripting.ModeOfUse = 1
+User.System.Scripting.Mode = 1

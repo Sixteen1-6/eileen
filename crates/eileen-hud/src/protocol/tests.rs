@@ -7,6 +7,7 @@ use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 use serde_json::json;
 
+use super::samples::every_input;
 use super::{
     JsonFault, LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, decode_input, decode_state,
     encode_input, encode_state,
@@ -81,37 +82,6 @@ fn busy_state() -> HudState {
             ..Indicators::default()
         },
     }
-}
-
-/// One input of every kind a click or the strip's text box sends.
-fn every_input() -> Vec<HudInput> {
-    let job = JOB.parse().unwrap();
-    let approval = APPROVAL.parse().unwrap();
-    let skill = "rename-photos".parse().unwrap();
-    vec![
-        HudInput::ToggleMute,
-        HudInput::Approve(approval),
-        HudInput::Deny(approval),
-        HudInput::CancelJob(job),
-        HudInput::PauseDesktopJobs,
-        HudInput::ContinueDesktopJobs,
-        HudInput::SaveScenario,
-        HudInput::DismissPanel,
-        HudInput::ApproveSkillLine { skill: "rename-photos".parse().unwrap(), line: 3 },
-        HudInput::ApproveDraft { skill },
-        HudInput::Answer { id: 7, option: 1 },
-        HudInput::RunHeardLine { turn: TURN.parse().unwrap() },
-        HudInput::SetSetting {
-            key: "hud.corner".to_owned(),
-            value: Personal::new(json!("top_left")),
-        },
-        HudInput::ConsentOwnVoice { ticked: true },
-        HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true },
-        HudInput::StartAnyway(job),
-        HudInput::Fix { error: 2 },
-        HudInput::Back,
-        HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
-    ]
 }
 
 /// A valid input line padded with JSON whitespace to exactly `len` body bytes.

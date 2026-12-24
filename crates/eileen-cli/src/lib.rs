@@ -13,7 +13,8 @@
 //!   the runtime's speech connections, the harness's `SessionEndpoints` over the runtime's session
 //!   registry with the run-wide folders (or `eileen_replay::responder` under `--replay-models`),
 //!   the run's sound ([`wiring::sound`]) and its test routes ([`wiring::routes`]).
-//! - `eileen about`'s credits and the framework of `setup` and `doctor` (WP2).
+//! - `eileen about`'s credits and the framework of `setup` and `doctor` (WP2); [`mesh`], the
+//!   `eileen mesh` commands (WP12).
 //!
 //! # Does not own
 //!
@@ -23,9 +24,8 @@
 //!
 //! # Invariants
 //!
-//! - Every subcommand of section 3.5 exists, and while its package has not landed it says it is
-//!   not built yet (integration test
-//!   `it::commands::every_command_of_section_3_5_says_not_built_yet`); `eileen --version` runs
+//! - Every subcommand of section 3.5 exists, and says it is not built yet until its package lands
+//!   (`it::commands::every_command_of_section_3_5_says_not_built_yet`); `eileen --version` runs
 //!   (`it::process::eileen_version_runs`).
 //! - A test's part stands in for a real one only when this run's command line names it, never
 //!   for a setting or a variable, and each one in use is in the log
@@ -81,6 +81,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod mesh;
 pub mod wiring;
 
 use std::convert::Infallible;
@@ -100,6 +101,8 @@ use eileen_runtime::cli::{
     DebugCommand, DoctorCheck, IncidentCommand, JobsCommand, RunArgs, SayArgs, TraceArgs,
 };
 use eileen_scenarios::cli::ScenarioCommand;
+
+use crate::mesh::{MeshCommand, MeshError};
 
 /// `eileen <command>`.
 #[derive(Debug, Parser)]
@@ -215,6 +218,12 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<ClaudeCommand>,
     },
+    /// Agents on your other computers.
+    Mesh {
+        /// The form.
+        #[command(subcommand)]
+        command: MeshCommand,
+    },
     /// Probe the MCP tools (a developer command).
     McpProbe,
 }
@@ -279,6 +288,9 @@ pub enum CommandError {
     /// `eileen skills`, `facts`, `notes` and `apps proposals`.
     #[error(transparent)]
     Learn(#[from] eileen_learn::cli::CliError),
+    /// `eileen mesh`.
+    #[error(transparent)]
+    Mesh(#[from] MeshError),
     /// `eileen record`.
     #[error(transparent)]
     Record(#[from] eileen_record::cli::CliError),
@@ -376,6 +388,7 @@ pub fn run(cli: Cli) -> Result<(), CommandError> {
         Command::Claude { command } => {
             eileen_harness::cli::claude(command).map_err(CommandError::from)
         }
+        Command::Mesh { command } => mesh::run(&command).map_err(CommandError::from),
         Command::McpProbe => eileen_runtime::cli::mcp_probe().map_err(CommandError::from),
     }
 }

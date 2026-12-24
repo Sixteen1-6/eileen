@@ -12,6 +12,7 @@ use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
+mod access;
 mod first_run;
 mod intent;
 mod machine;

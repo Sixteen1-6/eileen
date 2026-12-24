@@ -57,7 +57,7 @@ pub enum TalkError {
     /// The two nodes share no version of this layer.
     #[error("the two computers share no node version; update Eileen on the older one")]
     NoCommonVersion,
-    /// The first message was no greeting, or it named no machine.
+    /// The first message was no greeting, or it named no machine or no run of it.
     #[error("the other computer did not say which machine it is")]
     NoGreeting,
     /// The pinned key belongs to another machine than the one the greeting names.
@@ -148,16 +148,16 @@ impl Talk {
         let Some(Message::Hello(hello)) = envelope::read(message) else {
             return Err(TalkError::NoGreeting);
         };
-        let Hello { speaks, machine, release, can } = hello;
+        let Hello { speaks, machine, run, release, can } = hello;
         let shared = VERSIONS.into_iter().filter(|version| speaks.contains(version)).max();
         // First, since a version that names its machine another way is a newer one.
         let version = shared.ok_or(TalkError::NoCommonVersion)?;
-        let machine = machine.ok_or(TalkError::NoGreeting)?;
+        let (machine, run) = machine.zip(run).ok_or(TalkError::NoGreeting)?;
         if self.about.expects.as_ref().is_some_and(|expected| *expected != machine) {
             return Err(TalkError::WrongMachine);
         }
         self.state = State::Greeted;
-        Ok(Heard::Greeted(Peer { machine, release, version, can }))
+        Ok(Heard::Greeted(Peer { machine, run, release, version, can }))
     }
 
     fn heard(&mut self, message: Message, out: &mut Vec<Vec<u8>>) -> Option<Heard> {
