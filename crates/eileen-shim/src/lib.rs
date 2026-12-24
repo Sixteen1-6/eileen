@@ -7,9 +7,10 @@
 //! - The process: its arguments and variables (`options`), stdin and stdout, and the one task
 //!   that tells the bridge of each line, pipe event and deadline (`session`).
 //! - Its end of the dispatcher's pipe (`pipe`): the check of who serves it, the hello, and
-//!   connecting again.
+//!   connecting again; for a session the user started, also the file that says which Eileen runs
+//!   (`session_file`, which lists what that protects and what not).
 //! - Still to come: the `--notify <kind>` mode that posts to the loopback endpoint and always
-//!   exits 0, and the session role for the owner's own Claude sessions.
+//!   exits 0.
 //!
 //! # Does not own
 //!
@@ -19,9 +20,12 @@
 //! # Invariants
 //!
 //! - Nothing is written to a pipe, the token least of all, before the OS says that the core's
-//!   process serves it, running `eileen` from this shim's own folder
-//!   (`pipe::tests::a_server_that_is_not_the_core_or_cannot_be_checked_is_told_nothing`,
-//!   `it::core::the_shim_tells_a_server_that_is_not_the_core_nothing`).
+//!   process serves it, running `eileen` from this shim's own folder, whatever a session file
+//!   says (`pipe::tests::a_server_that_is_not_the_core_or_cannot_be_checked_is_told_nothing`,
+//!   `it::core::the_shim_tells_a_server_that_is_not_the_core_nothing`,
+//!   `it::core::a_session_file_that_names_another_process_gets_it_no_token`).
+//! - A session the user started gets its tools each time Eileen starts, without starting again
+//!   itself (`it::core::a_session_the_user_started_finds_eileen_each_time_it_starts`).
 //! - It answers `initialize` within 100 ms once it is up, with or without a core
 //!   (`it::process::the_binary_answers_initialize_within_100_ms`).
 //! - Neither end can fill or hold this process: calls stop being read while the dispatcher does
@@ -29,18 +33,20 @@
 //!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`,
 //!   `pipe::tests::a_dispatcher_that_takes_nothing_for_30_s_is_left`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
-//!   acceptance 4); the dispatcher decides, not the shim.
+//!   acceptance 4, `it::core::the_same_shim_in_a_job_of_eileen_s_is_refused`); the dispatcher
+//!   decides, not the shim.
 //!
 //! # Boundaries
 //!
 //! - Started by the claude CLI from the generated `--mcp-config`, and by the plugin's
-//!   `.mcp.json` with `--role session`.
+//!   `.mcp.json` with `--role session --file <path>`.
 //! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
 //!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the
 //!   dispatcher's pipe, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
 //!   (section 3.1); nor on a `-win` or `-linux` crate (check 15).
-//! - Wire types: MCP's JSON-RPC on stdio; `tools::ShimLine` and `DispatcherLine` on the pipe.
+//! - Wire types: MCP's JSON-RPC on stdio; `tools::ShimLine` and `DispatcherLine` on the pipe;
+//!   `tools::SessionFile`, which it only reads.
 //!
 //! # Testing
 //!
