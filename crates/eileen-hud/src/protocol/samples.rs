@@ -7,14 +7,15 @@ use eileen_contracts::ids::{ApprovalId, JobId, Personal, SkillId, TurnId};
 use eileen_contracts::schema::catalogue;
 use serde_json::json;
 
-/// One input of every kind, with every first-run choice and the consent box both ways.
+/// One input of every kind, with the mic and the consent box both ways and every first-run choice.
 pub(crate) fn every_input() -> Vec<HudInput> {
     let job = JobId::from_parts(5, 1);
     let approval = ApprovalId::from_parts(6, 2);
     let skill = SkillId::new("rename-photos").unwrap();
     let first_run = |choice| HudInput::FirstRun { choice, consent_own_voice: true };
     vec![
-        HudInput::ToggleMute,
+        HudInput::Mute,
+        HudInput::Unmute { epoch: 7 },
         HudInput::Approve(approval),
         HudInput::Deny(approval),
         HudInput::CancelJob(job),

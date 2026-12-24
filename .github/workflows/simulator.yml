@@ -1,0 +1,107 @@
+# Random seeds of the simulator, for the workflows that call it (BUILD.md sections 4.6 and 4.7).
+# `long.yml` runs it on demand and for the `sim-30m` label. It runs on Linux and on Windows, each
+# with seeds of its own, since the core has to behave the same on both. A runner takes a seed on
+# each of its processors until every profile has had its minutes of one: with four processors, 30
+# minutes for each of seven profiles take 53. The run's summary has the report `cargo xtask sim`
+# writes on each: how many seeds of each profile passed and, for a failure, how to replay it. What
+# the failed seeds printed and the report are kept as an artifact.
+#
+# Like `fuzz.yml` it neither reads nor writes a cache: the simulator builds in a few minutes, and
+# `ref` can name anybody's commit.
+name: simulator
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit, branch or tag to run (empty for the one the run is for)
+        type: string
+        default: ""
+      profiles:
+        description: Profile names separated by spaces, or "every"
+        type: string
+        default: every
+      minutes:
+        description: Minutes of a processor for each profile, 1 to 150
+        type: string
+        default: "30"
+
+permissions: {}
+
+cache-mode: none
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  seeds:
+    name: random seeds on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false # one that fails says nothing about the other's seeds
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    # xtask stops a seed that hangs, so it ends by itself and with a report. These limits are for
+    # when it does not: the longest run takes four hours, and GitHub ends a job after six.
+    timeout-minutes: ${{ inputs.minutes > 30 && 345 || 100 }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Run random seeds
+        id: seeds
+        env:
+          PROFILES: ${{ inputs.profiles }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          case "$MINUTES" in
+            [1-9] | [1-9][0-9] | 1[0-4][0-9] | 150) ;;
+            *)
+              echo "::error::The minutes are not a whole number from 1 to 150"
+              exit 1
+              ;;
+          esac
+          named=()
+          if [ "$PROFILES" != every ]; then
+            read -r -a names <<< "${PROFILES//$'\n'/ }"
+            for name in "${names[@]}"; do named+=(--profile "$name"); done
+            if [ "${#named[@]}" -eq 0 ]; then
+              echo '::error::No profile is named; "every" runs all of them'
+              exit 1
+            fi
+          fi
+          cargo --locked xtask sim --minutes "$MINUTES" "${named[@]}"
+      - name: Put the report in the summary
+        if: always() && steps.seeds.outcome != 'skipped'
+        env:
+          ARTIFACT: simulator-${{ matrix.runner }}
+        run: |
+          report=target/sim-report.md
+          if [ -e "$report" ]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The run ended before its report. See this job's log and, for the seeds that had" \
+              "failed or still ran, what they printed in the artifact \`$ARTIFACT\`." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep what the failed seeds printed and the report
+        if: always() && steps.seeds.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-${{ matrix.runner }}
+          path: |
+            target/sim-logs/
+            target/sim-report.md
+          if-no-files-found: ignore

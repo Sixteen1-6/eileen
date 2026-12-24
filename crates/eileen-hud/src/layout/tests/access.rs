@@ -1,21 +1,22 @@
 //! The accessibility test's half on the drawn strip (BUILD.md section 2.9): every input a click
-//! sends, in a crowded HUD in each corner, every panel, a greyed heard line and the first run's
-//! choices, is one the table in `access` answers for.
+//! sends, in a crowded HUD in each corner, a muted mic, every panel, a greyed heard line and the
+//! first run's choices, is one the table in `access` answers for.
 
 use std::collections::BTreeSet;
 
-use eileen_contracts::hud::{Corner, HudPanel, HudState};
+use eileen_contracts::hud::{Corner, HudPanel, HudState, MicState};
 use eileen_contracts::ids::{SkillId, Untrusted};
 
 use super::{CORNERS, DESKTOP, crowded, lay, machine, state};
 use crate::access::reach;
 use crate::protocol::samples::kind;
 
-/// Every state whose strip has something to click: a crowded HUD in each corner, every panel,
-/// drafts held both ways, the machine panel, a greyed heard line, and the first run with the
-/// consent box empty and ticked.
+/// Every state whose strip has something to click: a crowded HUD in each corner, a muted mic,
+/// every panel, drafts held both ways, the machine panel, a greyed heard line, and the first run
+/// with the consent box empty and ticked.
 fn states() -> Vec<HudState> {
     let mut states: Vec<_> = CORNERS.into_iter().map(crowded).collect();
+    states.push(HudState { mic: MicState::Muted, ..state(Corner::TopRight) });
     let mut panels: Vec<HudPanel> = super::panels::all().into_iter().map(|(_, p)| p).collect();
     panels.extend(super::picks::all().into_iter().map(|(_, panel)| panel));
     panels.push(HudPanel::Machine(machine::owners_shape()));
@@ -64,10 +65,11 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
             "deny",
             "dismiss_panel",
             "first_run",
+            "mute",
             "run_heard_line",
             "set_setting",
             "start_anyway",
-            "toggle_mute",
+            "unmute",
         ]
         .map(str::to_owned)
         .into(),
