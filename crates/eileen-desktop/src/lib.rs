@@ -11,10 +11,10 @@
 //!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
 //!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
 //!   those rules set ([`tiers`]).
-//! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
-//!   the app-name scorer, the insertion ladder's decisions, the capture-to-screen mapping and its
-//!   line ([`mapping`]), and when `Show` may bring a window forward with the line Eileen says
-//!   ([`show`]).
+//! - Selector identity and evidence-based re-finding ([`refind`]), element indexing, set-of-mark
+//!   drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
+//!   mapping and its line ([`mapping`]), and when `Show` may bring a window forward with the line
+//!   Eileen says ([`show`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -80,6 +80,7 @@ pub mod cli;
 pub mod fuzz_entry;
 pub mod keys;
 pub mod mapping;
+pub mod refind;
 pub mod send_like;
 pub mod show;
 pub mod tiers;

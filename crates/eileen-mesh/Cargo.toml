@@ -16,8 +16,12 @@ unsafe = "forbid"
 [dependencies]
 # Derives a pairing code's key and a machine key's fingerprint, each under its own context.
 blake3.workspace = true
+# What two computers ask each other about agents, and the ids and texts in it.
+eileen-contracts.workspace = true
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true
+# Reads and writes the bodies of the requests.
+serde.workspace = true
 # The WebSocket handshake's Sec-WebSocket-Accept check; the frames are read here, sans-IO.
 sha1.workspace = true
 # The Noise handshakes and ciphers of the link; only `link` names it.
