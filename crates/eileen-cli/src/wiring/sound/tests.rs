@@ -65,7 +65,7 @@ impl Fake {
     }
 
     fn does(&self, stalled: bool, devices: u32) {
-        lock(&self.0).health = StreamHealth { stalled, devices };
+        lock(&self.0).health = StreamHealth { stalled, devices, ..StreamHealth::default() };
     }
 }
 
@@ -303,7 +303,7 @@ fn a_missing_or_lost_device_is_told_once_for_each_change_with_what_to_do() {
                 device.does(stalled, count);
             }
             for _ in 0..2 {
-                let health = StreamHealth { stalled, devices: count };
+                let health = StreamHealth { stalled, devices: count, ..StreamHealth::default() };
                 assert_eq!((hears.health(), speaks.health()), (health, health), "passed on");
             }
             at.advance(FIRST_BUFFER);

@@ -125,3 +125,9 @@ provisional = false
 file = "src/machine.rs"
 provisional = false
 pinned_by = "WP0"
+
+# What two computers ask each other about agents (section 3.3.18, decision D96).
+[modules.mesh]
+file = "src/mesh.rs"
+provisional = true
+pinned_by = "WP12"
