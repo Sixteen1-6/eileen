@@ -205,9 +205,9 @@
 //! - CI never holds vendor credentials, and no code path opens a vendor credential file.
 //! - Only a CLI from [`locate::MIN_CLI`] on blocks a tool call when its guard hook fails, so every
 //!   init's version is checked, and a session that gives output before a readable init is ended
-//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`). Only the CLI's own
-//!   message that a call to the model failed, and the failed `result` after it, may come first,
-//!   since a CLI with no sign-in can write both with no init
+//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`). A CLI with no
+//!   sign-in may write no init at all, so two things may come first: its own message that a call
+//!   to the model failed, and a failed `result`, which ends a worker's job or the brain's process
 //!   (`eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
@@ -252,10 +252,12 @@
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
 //!   (`eileen` not connected, a memory folder, a version too old, no sign-in, say), with Eileen's
 //!   session id and the driver's reason. `worker.fault` (warn) covers every other
-//!   start failure, failed writes, a silent brain turn, a control reply that matched nothing
+//!   start failure, failed writes, a silent brain turn, a call to the model that the CLI gave up
+//!   on (with its cause, by a name the documentation lists), a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
 //!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
-//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries CLI text or a path
+//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither
+//!   carries CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the

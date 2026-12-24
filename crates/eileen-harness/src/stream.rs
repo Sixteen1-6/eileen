@@ -22,11 +22,14 @@
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
 //! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
+//!   An `assistant` message in which the CLI itself says that a call to the model failed is
+//!   [`Line::CallFailed`], and no word of the model's.
 //! - `system/compact_boundary` is [`Line::Compacted`], and `system/init` keeps the plugins and MCP
 //!   servers the CLI did not load (the `notices` module). The driver logs both.
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
-//! - A failed sign-in is read from the `result` event, never from the exit code.
+//! - A failed sign-in is read from the `result` event and the CLI's message before it (the
+//!   `sign_in` module), never from the exit code.
 //! - The drivers check every turn's `system/init`. Only the worker passes on its first `Init`.
 //!   The brain gets ready through the control protocol before the first turn.
 //! - The stdio control protocol's lines (`control_request`, `control_response`,
@@ -47,7 +50,7 @@ use eileen_trace::Redactor;
 use serde_json::Value;
 
 pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
-pub use retry::{ApiRetry, RetryCause};
+pub use retry::{ApiRetry, CallFailed, RetryCause};
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
 /// tool result can carry a screenshot as a base64 image block.
@@ -85,9 +88,8 @@ pub enum Line {
     Init(Box<Init>),
     /// An `assistant` message's blocks, in order.
     Assistant(Vec<Block>),
-    /// An `assistant` message of the CLI's own, which says that a call to the model failed: why
-    /// it did. Its words come again in the `result`.
-    CallFailed(RetryCause),
+    /// An `assistant` message of the CLI's own: a call to the model failed, and why.
+    CallFailed(CallFailed),
     /// The tool results a `user` line carries.
     ToolResults(Vec<ToolResult>),
     /// Text from a partial message (`stream_event`, a `content_block_delta` of `text_delta`).
@@ -286,7 +288,7 @@ pub struct TurnResult {
     /// The HTTP status of the call that failed the turn, if it got a response.
     pub error_status: Option<u16>,
     /// Whether the turn failed because the CLI is not signed in, or its sign-in does not work:
-    /// by the status and the words, until the driver adds the cause of the message before.
+    /// by the status and the CLI's words, until the driver adds its message before this one.
     pub auth_failed: bool,
 }
 
@@ -583,6 +585,9 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
         .pointer("/message/content")
         .and_then(Value::as_array)
         .ok_or("an assistant line without a content list")?;
+    if let Some(failed) = retry::call_failed(value, content) {
+        return Ok(Line::CallFailed(failed));
+    }
     let mut blocks = Vec::new();
     for block in content {
         match str_at(block, "type") {
@@ -595,12 +600,6 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
             // Thinking, redacted thinking and server-side tool blocks carry nothing for Eileen.
             _ => {}
         }
-    }
-    // Only words, whatever the mark says: a call to a tool is the model's.
-    if let Some(cause) = value.get("error").and_then(Value::as_str)
-        && blocks.iter().all(|block| matches!(block, Block::Text(_) | Block::Narration(_)))
-    {
-        return Ok(Line::CallFailed(RetryCause::from_name(cause)));
     }
     Ok(Line::Assistant(blocks))
 }
@@ -840,15 +839,14 @@ fn result(value: &Value) -> Result<Line, &'static str> {
         tokens_out: count(usage, "output_tokens"),
         tokens_cache_read: count(usage, "cache_read_input_tokens"),
     };
-    let text = match value.get("result").and_then(Value::as_str) {
-        Some(text) => text.to_owned(),
-        None => names(value.get("errors")).join("; "),
-    };
+    let own = value.get("result").and_then(Value::as_str);
+    let text = own.map_or_else(|| names(value.get("errors")).join("; "), str::to_owned);
     let error_status = value
         .get("api_error_status")
         .and_then(Value::as_u64)
         .and_then(|status| u16::try_from(status).ok());
-    let auth_failed = is_error && sign_in::missing(None, error_status, &text);
+    // The CLI's words only: its `errors` can quote a program that wants a sign-in of its own.
+    let auth_failed = is_error && sign_in::missing(None, error_status, own.unwrap_or_default());
     let denials =
         value.get("permission_denials").and_then(Value::as_array).map_or_else(Vec::new, |list| {
             list.iter().map(|entry| denial(entry, DenialKind::Listed)).collect()

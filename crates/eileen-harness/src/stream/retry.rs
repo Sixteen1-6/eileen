@@ -1,12 +1,20 @@
-//! `system/api_retry`: the CLI is retrying a failed model call (BUILD.md section 3.3.8, "Claude
-//! CLI 2.1.346"). The shape is the headless documentation's ("Handle API retries", read
-//! 2026-12-13) until a recorded run confirms it. The line gives no contract event yet: the HUD
-//! line and the job's end on the last attempt wait for the event WP3 proposes with a recorded
-//! line, and until then the brain counts it as the CLI being at work.
+//! A failed call to the model, in the CLI's two ways to say so (BUILD.md section 3.3.8, "Claude
+//! CLI 2.1.346"):
+//!
+//! - `system/api_retry`: it tries the call again. The shape is the headless documentation's
+//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it. The line gives no
+//!   contract event yet: the HUD line and the job's end on the last attempt wait for the event WP3
+//!   proposes with a recorded line, and until then the brain counts it as the CLI being at work.
+//! - An `assistant` message of its own, marked with the cause: it gave up, and the turn's failed
+//!   `result` follows. The mark is the vendor's Agent SDK's (`AssistantMessageError`).
 
+use eileen_contracts::ids::Untrusted;
 use serde_json::Value;
 
-use super::{Line, MAX_KIND_BYTES, cut};
+use super::{Line, MAX_KIND_BYTES, cut, str_at};
+
+/// The `model` of a message that the CLI wrote itself, in place of the model.
+const SYNTHETIC: &str = "<synthetic>";
 
 /// One retry the CLI reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +29,15 @@ pub struct ApiRetry {
     pub error_status: Option<u16>,
     /// The documented category.
     pub cause: RetryCause,
+}
+
+/// The CLI's own word that a call to the model failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallFailed {
+    /// Why, as the CLI marked it.
+    pub cause: RetryCause,
+    /// What it says about it.
+    pub text: Untrusted<String>,
 }
 
 /// Why a call to the model failed: the categories the documentation lists, and any other, cut to
@@ -56,24 +73,50 @@ pub enum RetryCause {
     Other(String),
 }
 
+/// The categories the documentation lists, by the CLI's names for them.
+static NAMED: [(&str, RetryCause); 12] = [
+    ("authentication_failed", RetryCause::AuthenticationFailed),
+    ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
+    ("account_on_hold", RetryCause::AccountOnHold),
+    ("billing_error", RetryCause::BillingError),
+    ("rate_limit", RetryCause::RateLimit),
+    ("overloaded", RetryCause::Overloaded),
+    ("invalid_request", RetryCause::InvalidRequest),
+    ("model_not_found", RetryCause::ModelNotFound),
+    ("server_error", RetryCause::ServerError),
+    ("max_output_tokens", RetryCause::MaxOutputTokens),
+    ("cloud_credential_error", RetryCause::CloudCredentialError),
+    ("unknown", RetryCause::Unknown),
+];
+
 impl RetryCause {
-    pub(super) fn from_name(name: &str) -> Self {
-        match name {
-            "authentication_failed" => Self::AuthenticationFailed,
-            "oauth_org_not_allowed" => Self::OauthOrgNotAllowed,
-            "account_on_hold" => Self::AccountOnHold,
-            "billing_error" => Self::BillingError,
-            "rate_limit" => Self::RateLimit,
-            "overloaded" => Self::Overloaded,
-            "invalid_request" => Self::InvalidRequest,
-            "model_not_found" => Self::ModelNotFound,
-            "server_error" => Self::ServerError,
-            "max_output_tokens" => Self::MaxOutputTokens,
-            "cloud_credential_error" => Self::CloudCredentialError,
-            "unknown" => Self::Unknown,
-            other => Self::Other(cut(other, MAX_KIND_BYTES).to_owned()),
-        }
+    fn from_name(name: &str) -> Self {
+        let named = NAMED.iter().find(|(known, _)| *known == name);
+        named.map_or_else(
+            || Self::Other(cut(name, MAX_KIND_BYTES).to_owned()),
+            |(_, cause)| cause.clone(),
+        )
     }
+
+    /// Its name for the log. One that is not listed is the CLI's text, which no log takes.
+    pub(crate) fn name(&self) -> &'static str {
+        NAMED.iter().find(|(_, known)| known == self).map_or("not listed", |(name, _)| *name)
+    }
+}
+
+/// An `assistant` line with `content` as the CLI's own word that a call to the model failed, if it
+/// is one: marked with a cause, under the CLI's own name in place of a model's, and nothing but
+/// text. Anything else is the model's, whatever the mark says.
+pub(super) fn call_failed(value: &Value, content: &[Value]) -> Option<CallFailed> {
+    let cause = value.get("error").and_then(Value::as_str)?;
+    let own = value.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC);
+    let words = content
+        .iter()
+        .map(|block| (str_at(block, "type") == "text").then(|| str_at(block, "text")))
+        .collect::<Option<Vec<_>>>()
+        .filter(|words| own && !words.is_empty())?;
+    let text = Untrusted::new(words.join("\n"));
+    Some(CallFailed { cause: RetryCause::from_name(cause), text })
 }
 
 /// A `system/api_retry` line. The counts are required; a missing or unknown category is

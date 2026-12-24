@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
-    ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
+    ApiRetry, Block, BrainAt, CallFailed, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
     MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
     RetryCause, ToolResult, brain_events, parse, worker_events,
 };
@@ -512,20 +512,38 @@ fn a_token_right_after_another_match_is_redacted() {
 
 #[test]
 fn a_message_marked_with_a_failed_call_is_the_clis_own() {
-    let line = |error: Value, block: Value| {
+    let line = |error: Value, model: &str, content: &Value| {
         parse_value(&json!({ "type": "assistant", "error": error, "parent_tool_use_id": null,
-                             "message": { "role": "assistant", "content": [block] } }))
+                             "message": { "role": "assistant", "model": model, "content": content } }))
     };
-    let words = || json!({ "type": "text", "text": "> API Error" });
+    let (own, billing) = ("<synthetic>", || json!("billing_error"));
+    let words = json!({ "type": "text", "text": "> API Error" });
+    let failed = |cause: RetryCause, text: &str| {
+        Line::CallFailed(CallFailed { cause, text: Untrusted::new(text.to_owned()) })
+    };
+    let both = line(billing(), own, &json!([words, words]));
+    assert_eq!(both, failed(RetryCause::BillingError, "> API Error\n> API Error"));
+    assert_eq!(worker_events(both), [], "no word of the worker's, and no narration");
+    let long = line(json!("x".repeat(MAX_KIND_BYTES * 2)), own, &json!([words]));
+    let cut = RetryCause::Other("x".repeat(MAX_KIND_BYTES));
+    assert_eq!(long, failed(cut, "> API Error"), "a new cause, cut");
     let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} });
-    let failed = line(json!("billing_error"), words());
-    assert_eq!(failed, Line::CallFailed(RetryCause::BillingError));
-    assert_eq!(worker_events(failed), [], "no word of the worker's, and no narration");
-    let long = line(json!("x".repeat(MAX_KIND_BYTES * 2)), words());
-    assert_eq!(long, Line::CallFailed(RetryCause::Other("x".repeat(MAX_KIND_BYTES))), "cut");
-    for (error, block) in [(json!("billing_error"), call), (Value::Null, words())] {
-        let model = line(error, block);
-        assert!(matches!(model, Line::Assistant(_)), "the model's own: {model:?}");
+    let skill =
+        json!({ "type": "tool_use", "id": "toolu_2", "name": "Skill", "input": { "skill": "s" } });
+    let server = json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search" });
+    let models = [
+        (json!([]), "nothing"),
+        (json!([{ "type": "thinking", "thinking": "Let me see." }]), "thoughts, which are dropped"),
+        (json!([words, { "type": "redacted_thinking", "data": "x" }]), "hidden thoughts"),
+        (json!([server]), "a call to a tool of the vendor's"),
+        (json!([call]), "a call"),
+        (json!([words, skill]), "a skill's call after words"),
+    ]
+    .map(|(content, what)| (line(billing(), own, &content), what));
+    let named = (line(billing(), "a-model", &json!([words])), "words under a model's name");
+    let unmarked = (line(Value::Null, own, &json!([words])), "words without a mark");
+    for (model, what) in models.into_iter().chain([named, unmarked]) {
+        assert!(matches!(model, Line::Assistant(_)), "{what}: {model:?}");
     }
 }
 
@@ -548,13 +566,22 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
         };
         assert_eq!(message.get(), text, "the vendor's message");
     }
-    let answer = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
-                         "result": "Failed to authenticate with the registry, so I stopped." });
-    let events = worker_events(parse_value(&answer));
-    assert!(
-        matches!(&events[..], [WorkerEvent::TurnDone { .. }]),
-        "an answer is no failure: {events:?}"
-    );
+    // The errors of a turn that failed otherwise can quote another program, which wants a sign-in
+    // of its own.
+    let answer = "Failed to authenticate with the registry, so I stopped.";
+    let quoted = "gh: You are not logged in to any host. Failed to authenticate.";
+    for (line, what) in [
+        (json!({ "is_error": false, "result": answer }), "an answer is no failure"),
+        (json!({ "is_error": true, "errors": [quoted] }), "a tool's words are not the CLI's"),
+    ] {
+        let mut line = line;
+        line["type"] = json!("result");
+        let events = worker_events(parse_value(&line));
+        let [WorkerEvent::TurnDone { summary, .. }] = &events[..] else {
+            panic!("{what}: {events:?}")
+        };
+        assert!([answer, quoted].contains(&summary.get().as_str()), "kept as the turn's end");
+    }
 }
 
 #[test]

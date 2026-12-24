@@ -57,7 +57,7 @@ use tokio::time::Instant;
 
 use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
 use crate::stream::control::{Message, Reply, Requests, SendError};
-use crate::stream::{self, Init, Line, RetryCause};
+use crate::stream::{self, CallFailed, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
 use self::init::{check_init, log_compaction, log_load_errors};
@@ -221,25 +221,28 @@ impl ClaudeSession {
             }
             // v0.1 answers no request the CLI makes.
             Line::Control(_) => None,
-            // Neither driver needs it, and a signed-out CLI writes it with no init before it.
-            Line::CallFailed(cause) => {
-                session.failed = Some(cause);
+            // Neither driver needs it, and a signed-out CLI may write it with no init before it.
+            Line::CallFailed(failed) => {
+                let fault = format!("a call to the model failed: {}", failed.cause.name());
+                tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
+                session.failed = Some(failed);
                 None
             }
-            Line::Assistant(blocks) => {
-                session.failed = None;
-                Some(Output::Line(Line::Assistant(blocks)))
-            }
             Line::Result(mut result) => {
-                if let Some(cause) = session.failed.take() {
-                    result.caused_by(&cause);
+                if let Some(failed) = session.failed.take() {
+                    result.after(&failed);
                 }
                 Some(Output::Line(Line::Result(result)))
             }
-            line @ (Line::ToolResults(_)
+            // The turn went on, so that call is not what ends it.
+            line @ (Line::Assistant(_)
+            | Line::ToolResults(_)
             | Line::TextDelta(_)
-            | Line::Partial
-            | Line::RateLimit(_)
+            | Line::Partial) => {
+                session.failed = None;
+                Some(Output::Line(line))
+            }
+            line @ (Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
@@ -329,8 +332,8 @@ struct Session {
     /// The newest `system/init`, `None` before the first turn's: its capabilities say whether
     /// an interrupt may be sent.
     init: Option<Init>,
-    /// The cause, when the turn's last message is the CLI's word that a call to the model failed.
-    failed: Option<RetryCause>,
+    /// The CLI's word that a call to the model failed, while nothing of the turn's came after it.
+    failed: Option<CallFailed>,
     requests: Requests,
     /// The session's tokens, registered with the redactor while it lives, and in `Ending`
     /// until its last stderr line is logged.

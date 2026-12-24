@@ -18,7 +18,7 @@ use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
-use super::signed_out::{SIGN_IN, signed_out};
+use super::signed_out::{NO_CREDIT, SIGN_IN, failed_turn};
 use super::worker::{Scratch, faults, refusals, script, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
@@ -386,12 +386,41 @@ fn a_signed_out_cli_ends_the_brain_with_that_reason() {
         (false, SIGN_IN, never),
     ] {
         let ((), logs) = with_logs(async {
-            let mut brain = ready(&dir, &signed_out(TURNS, init_first, cause, text)).await;
+            let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
             brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
             exited(&mut brain, BrainExit::SignedOut).await;
         });
         assert_eq!(refusals(&logs), [DriverError::SignedOut.to_string()]);
+        assert_eq!(faults(&logs), [format!("a call to the model failed: {cause}")]);
         assert!(!format!("{logs:?}").contains(text), "no CLI text in the log");
+    }
+}
+
+/// Another failure is the turn's end alone, but not before the init: the turn never began, and
+/// nothing says that the process is any use.
+#[test]
+fn a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one() {
+    let dir = Scratch::new();
+    let (cause, text) = NO_CREDIT;
+    for init_first in [true, false] {
+        let ((), logs) = with_logs(async {
+            let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
+            brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+            if init_first {
+                let end = next(&mut brain).await;
+                assert!(
+                    matches!(end, Some(BrainEvent::TurnDone { is_error: true, .. })),
+                    "{end:?}"
+                );
+                timeout(HANG, brain.stop()).await.unwrap();
+                exited(&mut brain, BrainExit::Ordered).await;
+            } else {
+                exited(&mut brain, BrainExit::Other).await;
+            }
+        });
+        let missing = DriverError::MissingInit.to_string();
+        assert_eq!(refusals(&logs), if init_first { vec![] } else { vec![missing] });
+        assert_eq!(faults(&logs), [format!("a call to the model failed: {cause}")]);
     }
 }
 
