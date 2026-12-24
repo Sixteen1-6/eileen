@@ -3,6 +3,8 @@
 //! today ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
 //!
 //! - [`dial`] and [`accept`] bring a line up and greet, and give a [`Conn`], on which nodes talk.
+//!   Whoever dials at several places at once takes the two steps apart: [`prove`] at each, and
+//!   [`Proved::greet`] at the first that succeeds.
 //! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for this side's person.
 //!
 //! Everything waits with a limit. A connection has [`crate::link::HANDSHAKE_DEADLINE`] to link and
@@ -35,7 +37,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use self::pipe::Pipe;
 use crate::link::{
@@ -101,8 +103,7 @@ pub async fn tcp(address: SocketAddr) -> Result<TcpStream, End> {
     Ok(stream)
 }
 
-/// Links with the paired computer that `peer` is pinned for, and greets it. `about.machine` and
-/// `about.expects` are taken from the roster.
+/// Links with the paired computer that `peer` is pinned for, and greets it.
 pub async fn dial<S: AsyncRead + AsyncWrite>(
     stream: S,
     roster: &Roster,
@@ -110,10 +111,20 @@ pub async fn dial<S: AsyncRead + AsyncWrite>(
     about: About,
     fresh: Fresh,
 ) -> Result<Conn<S>, End> {
+    prove(stream, roster.keys(), peer, fresh).await?.greet(roster, about).await
+}
+
+/// Links with the paired computer that `peer` is pinned for, up to the proof that it is that one.
+pub async fn prove<S: AsyncRead + AsyncWrite>(
+    stream: S,
+    keys: &MachineKeys,
+    peer: PublicKey,
+    fresh: Fresh,
+) -> Result<Proved<S>, End> {
     let mut pipe = Pipe::new(stream);
-    let (line, hello) = Line::dial_link(roster.keys(), peer, fresh, pipe.now());
+    let (line, hello) = Line::dial_link(keys, peer, fresh, pipe.now());
     pipe.queue(&hello);
-    greet(pipe, line, roster, about).await
+    up(pipe, line).await
 }
 
 /// Dials a computer to pair with it, with the code it shows.
@@ -169,38 +180,57 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
         }
     };
     match hello.purpose() {
-        Purpose::Link => Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?))),
+        Purpose::Link => {
+            let conn = up(pipe, line).await?.greet(roster, about).await?;
+            Ok(Accepted::Linked(Box::new(conn)))
+        }
         Purpose::Pair => Ok(Accepted::Meeting(Box::new(meet(pipe, line).await?))),
     }
 }
 
-async fn greet<S: AsyncRead + AsyncWrite>(
+async fn up<S: AsyncRead + AsyncWrite>(
     mut pipe: Pipe<S>,
     mut line: Line,
-    roster: &Roster,
-    about: About,
-) -> Result<Conn<S>, End> {
+) -> Result<Proved<S>, End> {
     let mut events = VecDeque::new();
-    let key = loop {
+    loop {
         pipe.first(&mut line, &mut events).await?;
         match events.pop_front() {
-            Some(Event::Up(key)) => break key,
+            Some(Event::Up(key)) => return Ok(Proved { pipe, line, events, key }),
             Some(_) => return Err(LinkError::Protocol("an event before the link was up").into()),
             None => {}
         }
-    };
-    let expects = roster.find(key).and_then(Paired::machine).cloned();
-    let about = About { machine: roster.machine().clone(), expects, ..about };
-    let (talk, hello) = Talk::new(about, pipe.now());
-    line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
-    let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard: VecDeque::new() };
-    loop {
-        if let Heard::Greeted(peer) = conn.hear().await? {
-            conn.peer = Some(peer);
-            // The other node may still wait for this one's greeting, and the caller may not listen
-            // at once.
-            conn.pipe.flush().await?;
-            return Ok(conn);
+    }
+}
+
+/// A computer that proved its key and was not greeted. Whoever drops it was never there: the other
+/// computer takes no connection for one before the greeting.
+#[derive(Debug)]
+pub struct Proved<S> {
+    pipe: Pipe<S>,
+    line: Line,
+    events: VecDeque<Event>,
+    key: PublicKey,
+}
+
+impl<S: AsyncRead + AsyncWrite> Proved<S> {
+    /// Greets it, and waits for its greeting. `about.machine` and `about.expects` are taken from
+    /// the roster.
+    pub async fn greet(self, roster: &Roster, about: About) -> Result<Conn<S>, End> {
+        let Self { mut pipe, mut line, events, key } = self;
+        let expects = roster.find(key).and_then(Paired::machine).cloned();
+        let about = About { machine: roster.machine().clone(), expects, ..about };
+        let (talk, hello) = Talk::new(about, pipe.now());
+        line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
+        let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard: VecDeque::new() };
+        loop {
+            if let Heard::Greeted(peer) = conn.hear().await? {
+                conn.peer = Some(peer);
+                // The other node may still wait for this one's greeting, and the caller may not
+                // listen at once.
+                conn.pipe.flush().await?;
+                return Ok(conn);
+            }
         }
     }
 }
@@ -325,6 +355,14 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     #[must_use]
     pub const fn peer(&self) -> Option<&Peer> {
         self.peer.as_ref()
+    }
+
+    /// When the other node was last heard. Once that is longer ago than its signs of life are apart,
+    /// the connection may be dead: a caller that can dial another does so, and keeps this one
+    /// until then.
+    #[must_use]
+    pub fn heard_at(&self) -> Instant {
+        self.pipe.heard_at_instant()
     }
 
     /// Sends what waits and gives the next thing heard. An error ends the connection; then call

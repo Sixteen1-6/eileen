@@ -63,6 +63,10 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         self.heard_at
     }
 
+    pub(super) fn heard_at_instant(&self) -> Instant {
+        self.start + self.heard_at
+    }
+
     pub(super) const fn queued_at(&self) -> Duration {
         self.queued_at
     }
