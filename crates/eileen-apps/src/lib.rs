@@ -3,22 +3,25 @@
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
 //! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]),
-//! recent-work ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`])
-//! and the media history ([`media`]) exist; the binary still says it is not built yet.
+//! recent-work ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`]),
+//! the media history ([`media`]) and the Resolve gate ([`resolve`]) exist; the binary still says
+//! it is not built yet.
 //!
 //! # Owns
 //!
 //! - The tool handlers and their `ToolSpec`s with per-op tiers (`apps_open_path`'s per-call tier
-//!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`; the
-//!   bridge line protocol, drop-frame-aware timecode math and the render events ([`render`]);
-//!   the media history, a session's position and video links ([`media`]); recent-work ranking
-//!   ([`recent`]); face picking, crops and tracking ([`faces`]).
+//!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`;
+//!   waiting for Resolve and asking which project ([`resolve`]), the bridge line protocol,
+//!   drop-frame-aware timecode math and the render events ([`render`]); the media history, a
+//!   session's position and video links ([`media`]); recent-work ranking ([`recent`]); face
+//!   picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
 //!   are about the app, the day's cache, verified namespaces and `app-vendors.toml`, the only
 //!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: the
-//!   plan and its refusals); `models.toml` for the face model and `eileen-apps setup` and
-//!   `doctor` ([`cli`]).
-//! - The `resolve_reply`, `registry_reply` and `media_link` fuzz targets' entries (`fuzz_entry`).
+//!   plan, the check of npm's lockfile, the one Eileen writes from it, and their refusals);
+//!   `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
+//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link` and `npm_lock` fuzz
+//!   targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -61,6 +64,8 @@
 //! - The registry's 2025-12-11 schema keeps an entry's status only in its `_meta` block, and its
 //!   search matches any part of a server's name, sorted by name: the first page is mostly about
 //!   something else (see [`routes`]).
+//! - A publisher can write parts of the lockfile npm writes, and npm reads more into one than
+//!   JSON says, so `npm ci` gets only a lockfile that Eileen wrote (see [`install::lock`]).
 //!
 //! # Logs and tracing
 //!
@@ -84,4 +89,5 @@ pub mod media;
 pub mod open;
 pub mod recent;
 pub mod render;
+pub mod resolve;
 pub mod routes;

@@ -71,7 +71,7 @@ pub(super) const DENIED: [(&str, &str); 6] = [
 
 /// The variables Eileen sets in every session after the policy has run, whatever the user's
 /// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 12] = [
+const SESSION_VARS: [&str; 13] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -83,6 +83,7 @@ const SESSION_VARS: [&str; 12] = [
     "EILEEN_SHIM_TOKEN",
     "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
+    "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
     "TRACEPARENT",
 ];
 
@@ -231,7 +232,7 @@ async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
 }
 
 /// A worker on `name` with its job bound.
-async fn started(dir: &Path, name: &str) -> ClaudeWorker {
+pub(super) async fn started(dir: &Path, name: &str) -> ClaudeWorker {
     let mut worker = worker(dir, name);
     start_and_bind(&mut worker).await;
     worker
@@ -242,7 +243,7 @@ async fn next(worker: &mut ClaudeWorker) -> Option<WorkerEvent> {
 }
 
 /// Events up to and including the first that `last` matches.
-async fn events_until(
+pub(super) async fn events_until(
     worker: &mut ClaudeWorker,
     last: impl Fn(&WorkerEvent) -> bool,
 ) -> Vec<WorkerEvent> {
@@ -296,7 +297,7 @@ fn summaries(events: &[WorkerEvent]) -> Vec<String> {
 
 /// Cancels the session and checks it ends: any events already read come first, then one
 /// `Exited`, then nothing. Gives the exit code.
-async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
+pub(super) async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
     timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
     let rest = rest(worker).await;
     let exits = rest.iter().filter(|e| matches!(e, WorkerEvent::Exited { .. })).count();

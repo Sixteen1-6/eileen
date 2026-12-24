@@ -1,12 +1,14 @@
 //! Eileen's on-screen layer (BUILD.md sections 2.9 and 3.3.6): the platform-neutral layout from
 //! `HudState` to a draw list (the mic, the conversation ring, the heard line, jobs, approvals,
-//! panels, suggestions, the first run, the machine panel), the HUD protocol, and the
-//! `eileen-hud` process that drives `eileen-hud-win`. A lib and a binary. Built so far: the
-//! protocol's reader and writer ([`protocol`]), the draw list ([`draw`]) and the layout's strip
-//! (mic and conversation ring, the first run, approvals, lease, queued jobs, every panel, heard
-//! line, live thumbnail) and overlay (indicators, machine chip, the input lock, what
-//! Eileen says, jobs, suggestions) ([`layout`]); the rest of the layout and the process are not,
-//! and the binary says so.
+//! panels, suggestions, the first run, the machine panel), the HUD protocol, and the `eileen-hud`
+//! process that drives `eileen-hud-win`. A lib and a binary. Built so far: the protocol's reader
+//! and writer ([`protocol`]), the accessibility table ([`access`]), the draw list ([`draw`]) and
+//! the layout's strip (mic and conversation ring, the first run, approvals, lease, queued jobs,
+//! every panel, heard line, live thumbnail) and overlay (indicators, machine chip, the input lock,
+//! what Eileen says, jobs, suggestions, the intent outline) ([`layout`]). The process's logic
+//! ([`session`]) reads state lines, keeps the frame to draw and turns the clicks that count into
+//! input lines; the binary that runs it on the pipe is not built and says so. The Back button
+//! after a `Show` waits for a state field that says a window was shown.
 //!
 //! # Owns
 //!
@@ -28,7 +30,10 @@
 //!   2.9's check (WP8 acceptance 2: a synthetic click on Allow is ignored).
 //! - The core holds everything the HUD shows, the first run's consent box included: a click asks,
 //!   and the next state answers.
-//! - Every clickable `HudInput` maps to a grammar entry or a hotkey (the accessibility test, WP8
+//! - A click allows, answers or starts something only on a control that the user had time to see
+//!   there ([`session`]), and what a click sends names what it asks for, never a flip.
+//! - Every clickable `HudInput` maps to a grammar phrase or a hotkey ([`access::reach`]); the
+//!   accessibility test fails on any gap beyond the four docs/wp/WP8-hud.md names (WP8
 //!   acceptance 9).
 //! - The window is excluded from capture (WP8 acceptance 2: a `desktop_screenshot` lacks it).
 //! - An accepted protocol line is at most `MAX_LINE_BYTES` without its ending, one line, valid
@@ -68,9 +73,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod access;
 pub mod cli;
 pub mod draw;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod layout;
 pub mod protocol;
+pub mod session;

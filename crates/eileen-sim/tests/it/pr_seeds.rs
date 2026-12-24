@@ -2,9 +2,11 @@
 //! with every invariant the world checks so far and doublechecked: run twice, one trace hash.
 //! The tests and the list the coverage test compares with `PR_SEEDS` and the profile names come
 //! from one list of seeds (`with_seeds!`) and one of profiles (`profiles!`), so a seed or a
-//! profile cannot be listed without its tests, or the other way round.
+//! profile cannot be listed without its tests, or the other way round. The same seeds run the
+//! handoffs to screen drivers, which have a world of their own (`eileen_sim::handoff`).
 
 use eileen_sim::Profile;
+use eileen_sim::handoff::{self, Fault, TURNS};
 use eileen_sim::profile::names;
 use eileen_sim::run::{PR_SEEDS, doublecheck};
 
@@ -26,6 +28,15 @@ fn check(profile: &str, seed: u64) {
             panic!("seed {seed} of `{}`: trace {first:#018x} then {second:#018x}", profile.name)
         }
     }
+}
+
+/// Runs the handoffs of `seed` twice; fails on a broken invariant or two traces.
+fn check_handoffs(seed: u64) {
+    let run = || {
+        handoff::run_seed(seed, TURNS, Fault::Off)
+            .unwrap_or_else(|broken| panic!("the handoffs of seed {seed} failed: {broken}"))
+    };
+    assert_eq!(run(), run(), "one seed gives one trace");
 }
 
 /// Calls the macro `$m` with `$args`, then every pull request seed as `test_name = seed;`, in
@@ -66,6 +77,22 @@ macro_rules! seed_tests {
     };
 }
 
+/// The tests of the handoffs: one per seed.
+macro_rules! handoff_tests {
+    ($($name:ident = $seed:expr;)*) => {
+        mod handoffs {
+            use super::check_handoffs;
+
+            $(
+                #[test]
+                fn $name() {
+                    check_handoffs($seed);
+                }
+            )*
+        }
+    };
+}
+
 /// The seeds, as an array.
 macro_rules! seed_list {
     ($($name:ident = $seed:expr;)*) => {
@@ -91,6 +118,8 @@ profiles! {
     media_playing = "media-playing";
     low_memory = "low-memory";
 }
+
+with_seeds!(handoff_tests!);
 
 #[test]
 fn every_pull_request_seed_and_profile_has_a_test() {

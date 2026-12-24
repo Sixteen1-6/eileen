@@ -1,0 +1,1 @@
+{"type":"assistant","error":"invalid_request","message":{"role":"assistant","content":[{"type":"text","text":"> Reading it."},{"type":"tool_use","id":"toolu_f1","name":"Read","input":{"file_path":"notes.txt"}}],"model":"<synthetic>"}}

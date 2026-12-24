@@ -3,17 +3,19 @@
 //! [`Order`] for the caller to carry out, and [`Agents::record`] takes what a session then did.
 //!
 //! - **Asking twice is asking once.** The asker makes the ids, so a request that comes again
-//!   after a lost connection gets the same answer and no second order. One that comes again
-//!   with other contents is refused ([`CONFLICT`]).
+//!   after a lost connection gets the same answer and no second order, for as long as this node
+//!   runs ([`crate::node::RunId`]). One that comes again with other contents is refused
+//!   ([`CONFLICT`]).
 //! - **Every entry has a number**, one more than the last, and what is dropped to keep within
-//!   [`KEPT_ENTRIES`] and [`KEPT_BYTES`] shows in [`AgentPage::first_kept`].
+//!   [`KEPT_ENTRIES`] and [`KEPT_BYTES`] shows in [`AgentPage::first_kept`]. An open question is
+//!   kept until it is settled, however much comes after it.
 //! - **An answer needs its question open.** It is never kept for a later one, and nothing here
 //!   answers a permission request.
 //! - An order means "accepted", not "done": what comes of it arrives as entries. A session that
 //!   fails to start is recorded as [`AgentEvent::Ended`].
 //!
-//! Every peer that is paired may ask all of this. The caller stops a phone, which starts
-//! nothing (section 6.13, stage S5), before it gets here.
+//! Whoever gets here may ask all of this: [`crate::host::Host`] lets only this computer's home
+//! through.
 //!
 //! # Prior art
 //!
@@ -26,6 +28,7 @@ mod tests;
 
 use std::collections::{BTreeMap, VecDeque};
 
+use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
@@ -51,10 +54,16 @@ pub const MAX_AGENTS: usize = 128;
 pub const KEPT_ENTRIES: usize = 4096;
 /// The most bytes of entries kept of one agent.
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
+/// The most questions of one agent that are open at once. One more is not asked.
+pub const MAX_OPEN_QUESTIONS: usize = 16;
 /// The longest task, message or answer, in bytes.
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
-/// The longest label, folder or model name, in bytes.
+/// The longest label, folder or model name, in bytes. None holds a control character.
 pub const MAX_LABEL_BYTES: usize = 1024;
+/// The most routes a list names.
+pub const MAX_ROUTES: usize = 64;
+/// The most of a program's version that a list gives, in bytes.
+pub const MAX_VERSION_BYTES: usize = 64;
 /// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
 /// are remembered.
 const REMEMBERED: usize = 1024;
@@ -63,11 +72,11 @@ const REMEMBERED: usize = 1024;
 pub const CONFLICT: &str = "conflict";
 /// Refused: no such agent.
 pub const NO_AGENT: &str = "no_agent";
-/// Refused: the agent has ended.
+/// Refused: the agent has ended, or is being ended.
 pub const ENDED: &str = "ended";
 /// Refused: this node cannot start that route.
 pub const NO_ROUTE: &str = "no_route";
-/// Refused: the question is not open, or has another number of parts.
+/// Refused: the question is not open.
 pub const NOT_OPEN: &str = "not_open";
 /// Refused: the agent waits for an answer, which other words are not.
 pub const WAITING: &str = "waiting";
@@ -87,6 +96,19 @@ pub enum Order {
     Stop(AgentId),
 }
 
+impl Order {
+    /// The agent it is for.
+    #[must_use]
+    pub const fn agent(&self) -> AgentId {
+        match self {
+            Self::Start(start) => start.agent,
+            Self::Tell(tell) => tell.agent,
+            Self::Answer(answer) => answer.agent,
+            Self::Interrupt(agent) | Self::Stop(agent) => *agent,
+        }
+    }
+}
+
 /// What a request came to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settled {
@@ -102,14 +124,21 @@ pub struct Settled {
 #[derive(Debug)]
 struct Record {
     start: StartAgent,
+    /// Where it works, by its own word once it gave it.
+    folder: Untrusted<String>,
     state: AgentState,
+    since: WallTime,
     journal: Journal,
-    /// The open questions, by entry number, with how many parts each has.
-    open: BTreeMap<u64, usize>,
-    /// The latest answer given, for one that comes again.
-    answered: Option<AnswerAgent>,
+    /// The open questions by number, since the journal may drop theirs before the answer.
+    open: BTreeMap<u64, AgentEntry>,
+    /// The question answered last and its answers, for one that comes again.
+    answered: Option<(u64, Hash)>,
     /// The latest messages given.
-    told: VecDeque<TellAgent>,
+    told: VecDeque<(AgentInputId, Hash)>,
+    /// How many messages, its first task among them, still wait for their turn to end.
+    owed: usize,
+    /// It was told to end, and takes no more words.
+    ending: bool,
 }
 
 /// The agents of one node.
@@ -133,7 +162,7 @@ impl Agents {
     ) -> Result<Settled, Refusal> {
         match asked {
             name::LIST => settled(&AgentList {
-                routes: offers.to_vec(),
+                routes: offers.iter().take(MAX_ROUTES).map(shown).collect(),
                 agents: self
                     .order
                     .iter()
@@ -147,13 +176,19 @@ impl Agents {
             name::INTERRUPT => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
-                let works = matches!(record.state, AgentState::Working | AgentState::Waiting);
-                record.settle(works.then_some(Order::Interrupt(agent)), Vec::new())
+                let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
+                if idle || record.ending {
+                    return record.settle(None, Vec::new());
+                }
+                // Nobody waits for an answer in a turn that is to end.
+                let news = record.withdraw(now);
+                record.settle(Some(Order::Interrupt(agent)), news)
             }
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
-                let runs = record.state != AgentState::Ended;
+                let runs = record.takes_words().is_ok();
+                record.ending = true;
                 record.settle(runs.then_some(Order::Stop(agent)), Vec::new())
             }
             _ => Err(Refusal::new(NOT_SUPPORTED, "this computer does not know that request")),
@@ -178,6 +213,10 @@ impl Agents {
         }
         for text in [&start.label, &start.folder, start.model.as_ref().unwrap_or(&start.label)] {
             fits(text, MAX_LABEL_BYTES)?;
+            // With one, a list of agents might not fit in a message, and a terminal might obey it.
+            if text.contains(char::is_control) {
+                return Err(Refusal::new(BAD_REQUEST, "a name holds a control character"));
+            }
         }
         fits(&start.task, MAX_WORDS_BYTES)?;
         if !offers.iter().any(|offer| offer.route == start.route) {
@@ -187,7 +226,7 @@ impl Agents {
             return Err(Refusal::new(BUSY, "too many agents run on this computer"));
         }
         self.make_room();
-        let mut record = Record::new(start.clone());
+        let mut record = Record::new(start.clone(), now);
         let told = AgentEvent::Told { input: None, text: Untrusted::new(start.task.clone()) };
         let news = record.add(told, now);
         self.order.push_back(agent);
@@ -197,22 +236,20 @@ impl Agents {
 
     fn tell(&mut self, tell: TellAgent, now: WallTime) -> Result<Settled, Refusal> {
         let record = self.record_of(tell.agent)?;
-        if let Some(before) = record.told.iter().find(|before| before.input == tell.input) {
-            if *before != tell {
+        let words = blake3::hash(tell.text.as_bytes());
+        if let Some((_, before)) = record.told.iter().find(|(input, _)| *input == tell.input) {
+            if *before != words {
                 return Err(Refusal::new(CONFLICT, "another message had this id"));
             }
             return record.settle(None, Vec::new());
         }
         fits(&tell.text, MAX_WORDS_BYTES)?;
-        match record.state {
-            AgentState::Ended => return Err(Refusal::new(ENDED, "this agent has ended")),
-            AgentState::Waiting => {
-                return Err(Refusal::new(WAITING, "this agent waits for an answer"));
-            }
-            AgentState::Starting | AgentState::Working | AgentState::Idle | AgentState::Other => {}
+        record.takes_words()?;
+        if record.state == AgentState::Waiting {
+            return Err(Refusal::new(WAITING, "this agent waits for an answer"));
         }
         let input: AgentInputId = tell.input;
-        remember(&mut record.told, tell.clone());
+        remember(&mut record.told, (input, words));
         let text = Untrusted::new(tell.text.clone());
         let news = record.add(AgentEvent::Told { input: Some(input), text }, now);
         record.settle(Some(Order::Tell(tell)), news)
@@ -220,16 +257,28 @@ impl Agents {
 
     fn answer(&mut self, answer: AnswerAgent, now: WallTime) -> Result<Settled, Refusal> {
         let record = self.record_of(answer.agent)?;
-        if record.answered.as_ref() == Some(&answer) {
+        let mut words = Hasher::new();
+        for text in &answer.answers {
+            // Each on its own, so that no two lists of answers read as one text.
+            words.update(blake3::hash(text.as_bytes()).as_bytes());
+        }
+        let given = Some((answer.question, words.finalize()));
+        if record.answered == given {
             return record.settle(None, Vec::new());
         }
-        if record.open.get(&answer.question) != Some(&answer.answers.len()) {
+        let open = record.open.get(&answer.question).map(|asked| &asked.event);
+        let Some(AgentEvent::Asked { parts }) = open else {
             return Err(Refusal::new(NOT_OPEN, "that question is not open"));
+        };
+        if parts.len() != answer.answers.len() {
+            let text = format!("that question takes {} answers, one for each part", parts.len());
+            return Err(Refusal::new(BAD_REQUEST, &text));
         }
+        record.takes_words()?;
         for text in &answer.answers {
             fits(text, MAX_WORDS_BYTES)?;
         }
-        record.answered = Some(answer.clone());
+        record.answered = given;
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
@@ -241,21 +290,40 @@ impl Agents {
         settled(&AgentPage {
             agent: record.agent(),
             first_kept: record.journal.first_kept(),
-            entries: record.journal.after(wanted.after, limit),
+            entries: record.journal.after(wanted.after, limit, &record.open),
         })
     }
 
     /// Takes what a session did, and gives the entries it made, to tell every connected computer.
-    /// A long text becomes several entries. Nothing is recorded for an agent that has ended.
+    /// A long text becomes several entries. Nothing is recorded for an agent that has ended, nor a
+    /// question past [`MAX_OPEN_QUESTIONS`].
     pub fn record(&mut self, agent: AgentId, event: AgentEvent, now: WallTime) -> Vec<AgentEntry> {
         let Some(record) = self.records.get_mut(&agent) else { return Vec::new() };
-        if record.state == AgentState::Ended { Vec::new() } else { record.add(event, now) }
+        let asks = matches!(event, AgentEvent::Asked { .. });
+        if record.state == AgentState::Ended || asks && record.open.len() >= MAX_OPEN_QUESTIONS {
+            return Vec::new();
+        }
+        record.add(event, now)
+    }
+
+    /// The caller ends `agent` by itself, so it takes no more words.
+    pub fn ends(&mut self, agent: AgentId) {
+        if let Some(record) = self.records.get_mut(&agent) {
+            record.ending = true;
+        }
+    }
+
+    /// How many agents have not ended.
+    #[must_use]
+    pub fn running(&self) -> usize {
+        self.unended().len()
     }
 
     /// The agents that have not ended.
     #[must_use]
-    pub fn running(&self) -> usize {
-        self.records.values().filter(|record| record.state != AgentState::Ended).count()
+    pub fn unended(&self) -> Vec<AgentId> {
+        let runs = |(_, record): &(_, &Record)| record.state != AgentState::Ended;
+        self.records.iter().filter(runs).map(|(id, _)| *id).collect()
     }
 
     fn record_of(&mut self, agent: AgentId) -> Result<&mut Record, Refusal> {
@@ -283,43 +351,72 @@ impl Agents {
 }
 
 impl Record {
-    fn new(start: StartAgent) -> Self {
+    fn new(start: StartAgent, now: WallTime) -> Self {
         Self {
+            folder: Untrusted::new(start.folder.clone()),
             start,
             state: AgentState::Starting,
+            since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
             answered: None,
             told: VecDeque::new(),
+            owed: 0,
+            ending: false,
+        }
+    }
+
+    /// Whether it would still hear what it is told now.
+    fn takes_words(&self) -> Result<(), Refusal> {
+        if self.state == AgentState::Ended {
+            Err(Refusal::new(ENDED, "this agent has ended"))
+        } else if self.ending {
+            Err(Refusal::new(ENDED, "this agent is being ended"))
+        } else {
+            Ok(())
         }
     }
 
     fn agent(&self) -> Agent {
         let route: Route = self.start.route;
-        Agent {
+        let mut agent = Agent {
             id: self.start.agent,
             route,
             label: Untrusted::new(self.start.label.clone()),
-            folder: Untrusted::new(self.start.folder.clone()),
+            folder: self.folder.clone(),
             state: self.state,
+            since: Some(self.since),
+            question: self.open.keys().next().copied(),
             last: self.journal.last(),
+        };
+        if self.ending && self.state != AgentState::Ended {
+            // It takes no words and no answer any more, whatever it did last, so nobody is to take
+            // it for one that waits for them.
+            agent = Agent { state: AgentState::Working, since: None, question: None, ..agent };
         }
+        agent
     }
 
     fn settle(&self, order: Option<Order>, news: Vec<AgentEntry>) -> Result<Settled, Refusal> {
         Ok(Settled { order, news, ..settled(&self.agent())? })
     }
 
+    /// Settles every open question without an answer.
+    fn withdraw(&mut self, now: WallTime) -> Vec<AgentEntry> {
+        let mut news = Vec::new();
+        // Each one settled is no longer open.
+        while let Some(question) = self.open.keys().next().copied() {
+            news.extend(self.add(AgentEvent::Settled { question, answered: false }, now));
+        }
+        news
+    }
+
     /// Adds an event, and moves the agent's state with it.
     fn add(&mut self, event: AgentEvent, now: WallTime) -> Vec<AgentEntry> {
-        let mut news = Vec::new();
         // Whoever reads the entries must not find a question open that nobody can answer.
-        if matches!(event, AgentEvent::TurnEnded { .. } | AgentEvent::Ended { .. }) {
-            for question in std::mem::take(&mut self.open).into_keys() {
-                let withdrawn = AgentEvent::Settled { question, answered: false };
-                news.extend(self.journal.add(withdrawn, now));
-            }
-        }
+        let over = matches!(event, AgentEvent::TurnEnded { .. } | AgentEvent::Ended { .. });
+        let mut news = if over { self.withdraw(now) } else { Vec::new() };
+        let before = self.state;
         match &event {
             AgentEvent::Settled { question, .. } if self.open.remove(question).is_none() => {
                 return news;
@@ -327,25 +424,39 @@ impl Record {
             AgentEvent::Settled { .. } if self.open.is_empty() => {
                 self.state = AgentState::Working;
             }
-            AgentEvent::Told { .. } if self.state == AgentState::Idle => {
-                self.state = AgentState::Working;
+            AgentEvent::Told { .. } => {
+                self.owed = self.owed.saturating_add(1);
+                if self.state == AgentState::Idle {
+                    self.state = AgentState::Working;
+                }
             }
             // Its first task went with the start, so it works from the moment it is ready.
-            AgentEvent::Started { .. } => self.state = AgentState::Working,
+            AgentEvent::Started { folder, .. } => {
+                self.state = AgentState::Working;
+                if let Some(folder) = folder {
+                    self.folder = listed(folder);
+                }
+            }
             AgentEvent::Asked { .. } => self.state = AgentState::Waiting,
-            AgentEvent::TurnEnded { .. } => self.state = AgentState::Idle,
+            AgentEvent::TurnEnded { .. } => {
+                // One told meanwhile is next, so it is not idle yet.
+                self.owed = self.owed.saturating_sub(1);
+                self.state = if self.owed == 0 { AgentState::Idle } else { AgentState::Working };
+            }
             AgentEvent::Ended { .. } => self.state = AgentState::Ended,
             AgentEvent::Settled { .. }
-            | AgentEvent::Told { .. }
             | AgentEvent::Said { .. }
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }
             | AgentEvent::Other => {}
         }
+        if self.state != before {
+            self.since = now;
+        }
         news.extend(self.journal.add(event, now));
-        // Counted as the reader sees them, since that is what it answers.
-        if let Some(AgentEntry { seq, event: AgentEvent::Asked { parts }, .. }) = news.last() {
-            self.open.insert(*seq, parts.len());
+        // As the reader sees it, since that is what it answers.
+        if let Some(asked @ AgentEntry { event: AgentEvent::Asked { .. }, .. }) = news.last() {
+            self.open.insert(asked.seq, asked.clone());
         }
         news
     }
@@ -363,6 +474,27 @@ fn settled(answer: &impl Serialize) -> Result<Settled, Refusal> {
         Ok(Value::Object(answer)) => Ok(Settled { answer, order: None, news: Vec::new() }),
         Ok(_) | Err(_) => Err(Refusal::new("failed", "the answer could not be written")),
     }
+}
+
+/// A route as a list gives it. Its version is whatever the program behind it printed.
+fn shown(offer: &RouteOffer) -> RouteOffer {
+    let version = offer.version.as_ref().map(|version| {
+        let version = version.get();
+        let end = version.floor_char_boundary(MAX_VERSION_BYTES);
+        Untrusted::new(version.get(..end).unwrap_or_default().to_owned())
+    });
+    RouteOffer { route: offer.route, version }
+}
+
+/// A folder as a list gives it: within what a start may name. A path that had to be changed for it
+/// names no folder, so nothing is started in another one by mistake.
+fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
+    let mut path = folder.get().replace(char::is_control, "\u{fffd}");
+    if path.len() > MAX_LABEL_BYTES {
+        path.truncate(path.floor_char_boundary(MAX_LABEL_BYTES - '…'.len_utf8()));
+        path.push('…');
+    }
+    Untrusted::new(path)
 }
 
 fn fits(text: &str, limit: usize) -> Result<(), Refusal> {

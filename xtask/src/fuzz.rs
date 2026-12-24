@@ -9,10 +9,14 @@
 //!   inputs it finds in `fuzz/target/fuzz-corpus/<target>/`, a failing input in
 //!   `fuzz/artifacts/<target>/`, where cargo-fuzz puts it, and the report it prints at the end
 //!   ([`report`]) in `fuzz/target/fuzz-report.md`.
-//! - `cargo xtask fuzz --build` builds every target, on Linux only.
+//! - `cargo xtask fuzz --build` builds every target, on Linux only, to show that each one builds:
+//!   it does not optimize them, which takes a quarter of the time a run's build does. CI's
+//!   `fuzz-build` job runs it on every pull request that changes code.
 //! - `cargo xtask fuzz --list` prints the targets to fuzz, one per line: every one whose entry
 //!   reads its input. A stub's does not (check 17), so a "clean" run of it would claim a parser
 //!   that nobody wrote yet, and a run refuses one by name.
+//! - `cargo xtask fuzz --touched [--base <rev>]` prints those of them that the commits since the
+//!   base touch ([`touched`]). `fuzz.yml` fuzzes them for the `fuzz-10m` label.
 //!
 //! Before cargo runs, the root `Cargo.lock` is copied into `fuzz/` (`fuzz/AGENTS.md`), so the
 //! targets build the versions the root workspace tests. cargo runs under the nightly that
@@ -21,6 +25,7 @@
 //! outranks the file. It builds for this machine's target triple, named outright.
 
 mod report;
+mod touched;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -32,27 +37,29 @@ use self::report::{End, Input, Outcome};
 use crate::cli::{FuzzCommand, GuardOptions};
 use crate::guard::{self, Ran, Step};
 use crate::lint_repo::{FuzzEntry, fuzz_entries};
-use crate::repo::{GitRepo, bounded_output};
+use crate::repo::bounded_output;
+use crate::report::{began_at, commit, publish};
 
 /// The fuzz workspace, from the repository root.
 const WORKSPACE: &str = "fuzz";
 
 /// cargo-fuzz's version in BUILD.md section 4.1.
-const CARGO_FUZZ: &str = "0.13.2";
+pub(crate) const CARGO_FUZZ: &str = "0.13.2";
 
 /// Where a run keeps the inputs it finds, its targets' logs and its report, from the fuzz
 /// workspace: under cargo's target folder, which git ignores.
 const GROWN: &str = "target/fuzz-corpus";
-const LOGS: &str = "target/fuzz-logs";
-const REPORT: &str = "target/fuzz-report.md";
+pub(crate) const LOGS: &str = "target/fuzz-logs";
+pub(crate) const REPORT: &str = "target/fuzz-report.md";
 
 /// libFuzzer's limits for one input, the seconds after which it counts as a hang and the memory
 /// in MB after which it counts as a blow-up, and its closing count of the inputs it ran.
 const FUZZER_ARGS: [&str; 3] = ["-timeout=30", "-rss_limit_mb=2048", "-print_final_stats=1"];
 
 /// The minutes a target may take on top of its own, for a cold build of the crates under it. One
-/// that still runs after that hangs and is stopped.
-const BUILD_MINUTES: u32 = 45;
+/// that still runs after that hangs and is stopped. `fuzz.yml` gives a job time for that, so that
+/// the report is written before GitHub ends the job.
+pub(crate) const BUILD_MINUTES: u32 = 45;
 
 /// How long cargo-fuzz may take to say its version: rustup installs the nightly first if it has
 /// to.
@@ -72,6 +79,11 @@ pub(crate) fn main(
         FuzzCommand::Run { guard, targets, minutes } => run(root, *guard, targets, *minutes, out),
         FuzzCommand::Build(guard) => build(root, *guard, out),
         FuzzCommand::List => fuzzable(root).and_then(|targets| print(&targets, out)),
+        FuzzCommand::Touched { base } => fuzzable(root).and_then(|fuzzable| {
+            let mut targets = touched::since(root, base)?;
+            targets.retain(|target| fuzzable.contains(target));
+            print(&targets, out)
+        }),
     };
     result.or_else(|problem| {
         writeln!(out, "fuzz: {problem}")?;
@@ -99,17 +111,12 @@ fn run(
     let fuzzed = commit(root);
     let line = format!("cargo xtask fuzz {} --minutes {minutes}", names.join(" "));
     let Work { options, steps, limit } = work(root, options, names, minutes, &toolchain);
-    let ran = guard::run_side_by_side(&line, options, steps, limit, out)
+    let mut steps = steps.into_iter();
+    let ran = guard::run_side_by_side(&line, options, Vec::new(), &mut steps, limit, out)
         .map_err(|error| error.to_string())?;
     if let Ran::Steps(ended) | Ran::CutShort(ended) = &ran {
         let ended = ended.iter().map(|(name, passed)| (name.as_str(), *passed)).collect();
-        let now = commit(root);
-        let fuzzed = if now == fuzzed {
-            fuzzed
-        } else {
-            format!("{fuzzed} (the checkout changed to {now} meanwhile)")
-        };
-        report_on(&root.join(WORKSPACE), &fuzzed, minutes, &targets, &ended, out)
+        report_on(root, fuzzed, minutes, &targets, &ended, out)
             .map_err(|error| format!("cannot write the report: {error}"))?;
     }
     crate::cargo_run::finish(&ran, &mut io::sink()).map_err(|error| error.to_string())
@@ -147,28 +154,19 @@ fn work(
     }
 }
 
-/// What the report calls the code in the checkout: the commit, and whether there are changes
-/// that are in no commit.
-fn commit(root: &Path) -> String {
-    let Ok(repo) = GitRepo::open(root, "HEAD", "HEAD") else {
-        return "an unknown commit".to_owned();
-    };
-    let changed = if repo.is_clean() == Ok(true) { "" } else { " with uncommitted changes" };
-    format!("`{}`{changed}", repo.head().get(..12).unwrap_or_default())
-}
-
 /// Prints the end of each failed target's log, then the report, which it also writes to
-/// [`REPORT`]. `targets` pairs each target with its entry's crate, and `ended` says of those
-/// that ran whether they passed.
+/// [`REPORT`]. `fuzzed` is the commit the run began with, `targets` pairs each target with its
+/// entry's crate, and `ended` says of those that ran whether they passed.
 fn report_on(
-    workspace: &Path,
-    commit: &str,
+    root: &Path,
+    fuzzed: String,
     minutes: u32,
     targets: &[(String, String)],
     ended: &BTreeMap<&str, bool>,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    let mut outcomes = Vec::new();
+    let workspace = root.join(WORKSPACE);
+    let (mut outcomes, mut ends) = (Vec::new(), Vec::new());
     for (name, package) in targets {
         let mut outcome = Outcome {
             target: name.clone(),
@@ -186,10 +184,10 @@ fn report_on(
             outcome.end = if *passed {
                 End::Clean
             } else {
-                writeln!(out, "\nxtask: the end of {WORKSPACE}/{log}:")?;
+                writeln!(ends, "\nxtask: the end of {WORKSPACE}/{log}:")?;
                 let skipped = text.lines().count().saturating_sub(TAIL_LINES);
                 for line in text.lines().skip(skipped) {
-                    writeln!(out, "{}", report::printable(line))?;
+                    writeln!(ends, "{}", report::printable(line))?;
                 }
                 End::Failed(outcome.log.input.as_deref().and_then(|input| {
                     let file = workspace.join("artifacts").join(name).join(input);
@@ -200,9 +198,8 @@ fn report_on(
         }
         outcomes.push(outcome);
     }
-    let text = report::render(commit, minutes, &outcomes);
-    std::fs::write(workspace.join(REPORT), &text)?;
-    write!(out, "\n{text}")
+    let text = report::render(&began_at(fuzzed, root), minutes, &outcomes);
+    publish(&ends, &text, &workspace.join(REPORT), out)
 }
 
 /// A target's log, from the fuzz workspace.
@@ -219,17 +216,15 @@ fn build(root: &Path, options: GuardOptions, out: &mut dyn Write) -> Result<Exit
     }
     let toolchain = prepare(root)?;
     installed(root, &toolchain, out)?;
-    let (options, step) = building(root, options, &toolchain);
-    guard::run("cargo xtask fuzz --build", options, vec![step], false, out)
+    guard::run("cargo xtask fuzz --build", options, vec![building(root, &toolchain)], false, out)
         .and_then(|ran| crate::cargo_run::finish(&ran, out))
         .map_err(|error| error.to_string())
 }
 
-/// The build of every target. cargo-fuzz builds in release mode, and a release build takes every
-/// slot.
-fn building(root: &Path, options: GuardOptions, toolchain: &str) -> (GuardOptions, Step) {
-    let args = vec!["build".to_owned(), "--target".to_owned(), host().to_owned()];
-    (GuardOptions { exclusive: true, ..options }, step("build", args, root, toolchain))
+/// The build of every target, without optimizing.
+fn building(root: &Path, toolchain: &str) -> Step {
+    let args = ["build", "--dev", "--target", host()].map(str::to_owned).to_vec();
+    step("build", args, root, toolchain)
 }
 
 /// The targets whose entry reads its input, in name order.

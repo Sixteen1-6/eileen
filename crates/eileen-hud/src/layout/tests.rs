@@ -3,16 +3,18 @@ use std::fmt::Write as _;
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
-    HudWatch, Indicators, MicState,
+    HudWatch, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
-use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
+use super::{OPACITY_RANGE, SCALE_RANGE, Screen, Standing, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
+mod access;
 mod first_run;
+mod intent;
 mod machine;
 mod panels;
 mod parts;
@@ -22,9 +24,9 @@ mod speech;
 /// The HUD's clock in every test.
 const NOW: WallTime = WallTime(1_765_000_000_000_000);
 
-/// Lays out a frame at [`NOW`].
+/// Lays out a frame at [`NOW`], from the last state the core sent.
 fn lay(state: &HudState, screen: &Screen) -> Frame {
-    layout(state, screen, NOW)
+    layout(state, Standing::Latest, screen, NOW)
 }
 
 /// An approval answered by its action word, 12 s left to say it, declining 40 s from [`NOW`].
@@ -124,6 +126,7 @@ fn state(corner: Corner) -> HudState {
             high_contrast: false,
         },
         mic: MicState::Listening,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,
@@ -198,10 +201,23 @@ fn every_mic_state_has_its_icon_label_and_colour() {
         .map(|mic| {
             let mut state = state(Corner::BottomRight);
             state.mic = mic.clone();
+            state.mute.epoch = 7;
             (format!("{mic:?}"), lay(&state, &DESKTOP))
         })
         .collect();
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
+}
+
+#[test]
+fn an_out_of_date_display_says_so_and_claims_nothing_about_the_mic() {
+    let mut frames = Vec::new();
+    for mic in mic_states() {
+        let state = HudState { mic, conversation: Some(20), ..state(Corner::BottomRight) };
+        frames.push(layout(&state, Standing::OutOfDate, &DESKTOP, NOW));
+        assert_ne!(frames.last(), Some(&lay(&state, &DESKTOP)), "{:?}", state.mic);
+    }
+    assert!(frames.iter().all(|frame| *frame == frames[0]), "the same whatever the mic was doing");
+    insta::assert_snapshot!(render(&frames[0]));
 }
 
 #[test]
@@ -275,13 +291,16 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
     for mic in mic_states() {
         let mut state = state(Corner::TopRight);
         state.mic = mic;
+        state.mute.epoch = 7;
         state.indicators = all_on();
         let frame = lay(&state, &DESKTOP);
         assert_eq!(frame.overlay.hits().count(), 0, "the overlay is click-through");
         let hits: Vec<_> = frame.strip.hits().collect();
         assert_eq!(hits.len(), 1);
         let (rect, input) = hits[0];
-        assert_eq!(input, &HudInput::ToggleMute);
+        let muted = state.mic == MicState::Muted;
+        let asks = if muted { HudInput::Unmute { epoch: 7 } } else { HudInput::Mute };
+        assert_eq!(input, &asks, "{:?}", state.mic);
         let button = frame.strip.items.iter().find_map(|item| match item {
             Item::Fill { rect, radius, .. } if *radius == rect.w / 2 => Some(*rect),
             Item::Fill { .. }

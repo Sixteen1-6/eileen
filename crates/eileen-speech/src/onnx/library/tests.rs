@@ -1,5 +1,5 @@
-//! The choice of the file, and files that are no ONNX Runtime. The library itself is not here
-//! unless `cargo xtask fetch-native` has run, so CI meets every refusal and no model. A process
+//! The choice of the file, and files that are no ONNX Runtime. The library itself is here
+//! only where `cargo xtask fetch-native` has run, as CI's test jobs do first. A process
 //! opens one library at most, so a test opens one too: nextest gives each its own process.
 
 use std::ffi::OsString;

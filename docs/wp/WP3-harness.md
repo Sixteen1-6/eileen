@@ -183,7 +183,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   list the session's job kind, is refused, and so is any third-party server on the brain. Every
   session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
-  both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
+  both tokens, `TRACEPARENT`, `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000` and
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`.
   `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
   Insta snapshots in `session::tests` hold the three files for a coding worker, a
   computer-use worker and the brain, and the other tests check the denylist and the
@@ -248,7 +249,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reply the CLI wrote to an interrupt is recorded yet, and acceptance 3's owner-run check
   records one to replace it. The stub answers and plays on: what the real CLI
   does to the turn after an interrupt is acceptance 3's owner-run check, and a script can
-  then carry it. A `permission_request` line ends the run with `RunError::NotPlayed` and
+  then carry it. Since `wp3/question-while-starting` an interrupt after a turn's init also ends
+  that turn's delays. A `permission_request` line ends the run with `RunError::NotPlayed` and
   plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
   guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
   job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
@@ -396,7 +398,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
   driver's own start error, kept whole so the component can give `Refused` for
   `EileenNotConnected` (`StartError::events`, since `wp3/worker-ready`), and
-  `StartError::exit_code` gives the code an exit before readiness carries. A start that ends
+  `StartError::exit_code` gives the code an exit before readiness carries (a brain's also comes
+  with its reason, `BrainEnd`, since `wp3/brain-exit-reasons`). A start that ends
   before any spawn logs
   `worker.fault` under the session's `ws_` id, a brain instance's included, since
   `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
@@ -409,8 +412,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
   and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
   only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
-  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
-  old result keep the old turn id. The replacement then needs a fresh init.
+  no event. Since `wp3/question-while-starting` an interrupted turn runs until its own result,
+  and only then does the next prompt go out, which needs a fresh init (one could go out behind
+  the interrupt before).
   `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
   folder so the brain keeps its environment allowlist. The script waits for a user line
   while the test waits for `Ready`. Both answers then stream on the same instance with
@@ -634,11 +638,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the constructed allowlist, low effort) with the brain's prompt (`component/brain-prompt.txt`,
   under 1,500 tokens) and, after a recycle, the core's summary as a `[summary]` block after the
   CLI's dynamic boundary, so the fixed part stays cached and the summary reads as data. One
-  task drives one process, with a channel of its own: commands queue in order while it starts,
-  and its `Exited` goes only after its endpoints are closed, its channel is closed and each
-  turn still queued in it has ended as an error `TurnDone`, so a command the core sends once it
-  has the `Exited` finds the slot empty and is never lost. A turn no process can take ends at
-  once the same way (instance 0 for an empty slot), and a stop while starting drops the start.
+  task drives one process, with a channel of its own, which holds only the newest question (since
+  `wp3/question-while-starting`; it queued every command before), and its `Exited` goes only after
+  its endpoints and its channel are closed, so a question the core sends once it has the `Exited`
+  finds the slot empty and is never lost; the `Exited` ends the one still waiting in it too (since
+  `wp3/brain-exit-reasons`; an error `TurnDone` did before). A turn no process can take ends at
+  once with an error `TurnDone` (instance 0 for an empty slot), and a stop while starting drops
+  the start.
   A recycle stops the old process and starts the fresh one at once, so a turn sent after it
   waits for the fresh process. `Promote` hands the primary's place to the named process, which
   keeps its instance and sends a fresh `Ready` as the `Primary`; a promoted spare is replaced.
@@ -662,9 +668,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   a core recycle must stop stamping turns with the instance it recycles (the core shows the part of
   a reply after `---hud---` since `wp1/hud-part`, and writes the `[addressee: unsure]` the prompt
   names since `wp1/brain-ignore`); and `eileen-cli` building `BrainSetup` from `routing` with
-  `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
-  and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
-  a queued interrupt with no turn running could be dropped instead.
+  `wp2/s1-live`.
 - `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
   takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
   rules as its files: the working folder they start the process in, the environment the process
@@ -739,10 +743,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `doing`, a `Doing`, whose clones are one record and whose `origin(session)` answers with the
   brain's turn and its authority or the worker's job. `BrainCmd::Turn`'s authority, which the
   component dropped, now reaches the brain's task. The record changes just before each line is
-  written (a turn, an interrupt, a bind), and on the `TurnDone` the task reads, a cancel, a stop
-  and the task's end. From an interrupt on a brain has no origin until every turn sent before it
-  has ended, so a call left from an interrupted ambient turn is refused, not taken for the
-  addressed turn sent after it. A worker keeps its job through an interrupt.
+  written (a turn, a bind), when the core replaces a turn or takes it back, and on the `TurnDone`
+  the task reads, a cancel, a stop and the task's end. From an interrupt on a brain has no origin
+  until every turn sent before it has ended, so a call left from an interrupted ambient turn is
+  refused, not taken for the addressed turn sent after it. A worker keeps its job through an
+  interrupt.
   Prior art read: OpenAI Codex (`openai/codex` at `f3db1713`): `codex-rs/core/src/mcp_tool_call.rs`
   (`build_mcp_tool_call_request_meta`) puts the call's id and the turn's own metadata
   (`turn_metadata.rs`) in each MCP request's `_meta`, which it can because its loop makes the
@@ -754,6 +759,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   gap itself: its `tools/call` carries `_meta["claudecode/toolUseId"]` (recorded in
   `docs/research/fixtures/wp3-approval/mcp-approve.json`), the id of the `tool_use` block the
   harness read in one turn. `wp3/late-calls` checks it. Tests: `doing::tests`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
   and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
 - `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
@@ -781,6 +787,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the call to be one's own. A call with no id is still taken for the current turn's: refusing it
   would stop every tool if a CLI version dropped the id. Tests: `doing::tests`,
   `brain::tests::a_call_read_between_turns_is_not_the_next_ones`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
   `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
   and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
@@ -796,8 +803,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
   cannot parse does not skip the check; a failed `result` still passes, because it ends the job
   and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
-  which the core says as a sentence; a brain gives its exit and the log has the reason. Not
-  reproduced on a CLI between the two versions. Tests:
+  which the core says as a sentence; a brain gives its exit, whose reason says so too since
+  `wp3/brain-exit-reasons`, and the log has it. Not reproduced on a CLI between the two versions. Tests:
   `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
   `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
   `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
@@ -820,6 +827,185 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
   `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
   and two seeds of the `stream_json_line` corpus.
+- `wp3/brain-exit-reasons` (feature, the code behind `amend/console`): Eileen says why she cannot
+  answer, where she said "Sorry, I could not get an answer to that" to every cause. A brain's
+  `Exited` carries a `BrainExit`, the core makes it a sentence and a fix (WP1-core.md), and the
+  console prints both.
+  - **How.** `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one
+    has to choose its reason. The shared session keeps the error it is ended for until its exit,
+    and `AnyBrain::stop` marks the exit as ordered before the kill. A turn's `result` that reports
+    a sign-in failure ends the brain, with an init before it or none, since the CLI can stay up
+    after one. It says so in a message first, which `wp3/worker-signed-out` tells from the model's.
+  - **Put right on the way.** A start that failed before its process existed (no CLI, a refused
+    spec) left no line in the log, for a worker either; now each one is logged once. And a turn
+    still queued when its process ended, or sent to one already ending, got an error `TurnDone`
+    just before the `Exited`, so a question asked while the brain could not start was closed before
+    the reason came. A write that failed was logged twice.
+  - **Read**, on 2026-12-24. For the causes: Zed's `LoadError`, with the title and the button it
+    gives each (`zed-industries/zed` at 51241d45, `crates/acp_thread/src/acp_thread.rs` and
+    `crates/agent_ui/src/conversation_view.rs`), Vibe Kanban's `ExecutorError`
+    (`BloopAI/vibe-kanban` at 09576b3e, `crates/executors/src/executors/mod.rs`), Codex's
+    `CodexErrorInfo` (`openai/codex` at 1c48bf80,
+    `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`), systemd's `ServiceResult`
+    (`systemd/systemd` at e909a001, `src/core/service.h`) and the Claude Agent SDK's errors
+    (`anthropics/claude-agent-sdk-python` at 6194733e, `src/claude_agent_sdk/_errors.py`). For a
+    voice assistant on the same CLI: the one that `ethanplusai` publishes on GitHub (commit
+    16e37bd8: `brain.py`, `server.py` and `preflight.py`). For what a signed-out CLI writes:
+    claude-code-chat (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and
+    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`): both
+    have a message of its own before the failed `result`, which is all that lesson 2 of
+    `docs/research/2026-10-subscription-harnesses.md` records.
+  - **Taken.** One closed list of causes beside the exit code, an ordered stop kept apart from the
+    failures (systemd), and its own words and way out for each cause (Zed).
+  - **Better than.** That voice assistant names an expired sign-in only, says of anything else that
+    its language systems are down and to check the server's log, and gives up after the first of
+    those or after three restarts in five minutes, until it is started again. Eileen names each
+    cause and keeps trying with a backoff, so a new sign-in needs no restart of hers. Zed waits for
+    a click on Retry, while someone who asked aloud may be at no screen.
+  - **`eileen doctor claude`**, the fix of nearly every reason, reads `claude auth status` by its
+    exit code, which that assistant saw pass for a sign-in that had expired. So its "yes" now says
+    that, and what to run when Eileen says that nobody is signed in. The assistant reads the expiry
+    in the stored credential instead, which Eileen never opens.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session. The turn is played in the shape
+    recorded elsewhere. Whether that CLI gets ready and stays up, and whether a process that was up
+    before a new sign-in finds it, is not known; at worst one more question fails, and the process
+    started after it finds the sign-in.
+  - **Left.** The mark on that turn's message, and a worker with no sign-in, are
+    `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
+    was still apologised for, until `wp3/question-while-starting`. The simulator's brain ends only
+    with `Ordered` or `Other`, and no invariant says yet that a question sent to the brain must end.
+  - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
+    `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
+    `it::component_brain::a_turn_waiting_for_a_brain_that_never_gets_ready_ends_with_the_exit_that_says_why`,
+    `it::component_brain::a_brain_that_cannot_start_says_why_and_logs_it_once`,
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`,
+    `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models`,
+    `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
+    `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
+- `wp3/question-while-starting` (fix): a question that someone goes on with while the brain is
+  starting is answered. She said "Sorry, I could not get an answer to that" to it.
+  - **What was wrong.** When someone adds to a question, the core interrupts the one it sent and
+    sends all of it as a new one. The component queued both for the process. But the CLI offers an
+    interrupt only in a turn's `system/init`, so the first question was written, its interrupt was
+    refused, and the whole question was refused as well, because the first was still being
+    answered (`TurnInProgress`). Eight such additions in one start also filled the queue of 16,
+    which ended the process.
+  - **Now.** A slot holds the one question the core wants answered, not a queue of commands. A new
+    question takes the place of the one before, and an interrupt leaves none, so while a process
+    starts only the newest is kept and only that one is asked. The process's task then keeps the
+    process in line with it, one turn at a time. A question that is replaced while it is being
+    answered is interrupted once the CLI has begun it, which its driver now says
+    (`brain::Heard::Begun`, at the turn's own init), and the next is asked after the `result` of
+    the one before. On a CLI that offers no interrupt, the question waits for the answer before it;
+    it was refused before. The slot holds a question until the next one comes, but not its words,
+    which go as it is asked or with its process: they may come from a call, and of those nothing is
+    kept (section 2.12).
+  - **Read**, on 2026-12-24. For what the CLI does: claude-agent-acp
+    (`agentclientprotocol/claude-agent-acp` at 05afa93d). Its
+    `src/tests/interrupt-queued-prompt-integration.test.ts`, run against the real CLI with a
+    scripted model, has an interrupted turn end with a `result` of its own
+    (`error_during_execution`, `terminal_reason: "aborted_streaming"`), and the prompt queued behind
+    it run next. Its changelog (#1618) and `src/steering-priority.ts` show that a prompt sent during
+    a turn can be folded into that turn. For what waits at an interruption: Pipecat
+    (`pipecat-ai/pipecat` at 7d96b511, `frame_processor.py`, `_start_interruption`), LiveKit Agents
+    (`livekit/agents` at a1e3c415, `agent_activity.py`, `interrupt`) and Codex (`openai/codex` at
+    1c48bf80, `codex-rs/tui/src/chatwidget/input_submission.rs` and `input_flow.rs`).
+  - **Taken.** An interruption drops what waits, unless it is marked to be kept (Pipecat, LiveKit).
+    Nothing is sent before the session is ready, and one turn is sent at a time (Codex).
+  - **Better than.** claude-agent-acp writes each prompt at once, so for one it cancels it has to
+    work out later whether an answer still comes (`pendingOrphanResults` and `orphanCommands` in
+    `src/v1/acp-agent.ts`). Here a question that is replaced before it was asked never reaches the
+    CLI, so it costs nothing and needs no bookkeeping. And an interrupt goes only to a turn the CLI
+    has begun, so none is lost.
+  - **Not recorded yet**, for the owner-run check of acceptance 3: the `result` of an interrupted
+    turn in Eileen's own session, and what an interrupt does before the turn's init. The stub plays
+    the worst case for the second, in which it does nothing.
+  - **Left.** claude-agent-acp also has interrupted turns that end with no `result` at all, and
+    others whose `result` comes late because the interrupt crossed the turn's start, which is when
+    many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
+    before. So this is the first thing for that owner-run check to look at: if the CLI does it to
+    Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
+    its first init either. The simulator's brain still gives a `TurnDone` for a question taken back
+    before it was asked, which the component does not; the core drops it.
+  - Tests:
+    `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
+    `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
+    `it::component_brain::a_question_replaced_before_its_turn_begins_is_interrupted_once_it_has`,
+    `it::component_brain::a_question_waits_for_the_one_before_it_when_the_cli_takes_no_interrupt`,
+    `it::brain::an_interrupted_turn_runs_until_its_own_result`,
+    `it::brain::a_turn_takes_no_interrupt_before_its_own_init`,
+    `it::play::an_interrupt_during_a_delay_is_answered_at_once_and_ends_it`,
+    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays`,
+    `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`,
+    `eileen-harness::component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due` and
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`.
+- `wp3/worker-signed-out` (fix): when nobody is signed in to the CLI, a job says so, and neither it
+  nor the brain depends on the words the CLI has for it.
+  - **What was wrong.** Before its first init, a worker was ended at the first thing the CLI wrote.
+    A CLI with no sign-in may write a message and a failed `result` there, and no init. So the
+    `result` was not read, and Eileen said that "the worker stopped before it finished". Where the
+    `result` was read, for the brain too, only its words and a status of 401 told a missing sign-in,
+    and those words have changed with the CLI's version before.
+  - **Now.** The CLI marks the message it writes when a call to the model fails with the cause
+    (`error` on the `assistant` line). The parser gives such a message as `Line::CallFailed`, with
+    the cause and its words, so it is no narration, and it ends no session before the init. The
+    shared session logs the cause and keeps both until the turn's `result`, or until the turn goes
+    on, and `stream::sign_in` judges that `result` by the cause, the HTTP status and the words, in
+    one place for the brain and workers.
+  - **What must not pass for it.** A mark alone does not make a message the CLI's own: it has to be
+    text and nothing else, under `<synthetic>` where a model's name stands. Anything else is the
+    model's, and ends a session that gave no init, as does a message that the CLI did not mark,
+    which the brain let through before. And only the CLI's own words tell a missing sign-in: the
+    `errors` that a `result` can list instead quote other programs, and `gh` says "not logged in"
+    too. Before its init, any failed `result` ends a worker's job. It ends a brain's process too,
+    but only one for a missing sign-in is told as the reason.
+  - **Read**, on 2026-12-24: claude-agent-acp (`agentclientprotocol/claude-agent-acp` at 05afa93d:
+    `src/result-end.ts`, `src/message-filters.ts` and `src/session-failure-extension.ts`) and the
+    vendor's Agent SDK, which names the mark (`AssistantMessageError` in
+    `src/claude_agent_sdk/types.py`, `anthropics/claude-agent-sdk-python` at 6194733e, with six
+    values; the TypeScript SDK's reference lists more, `oauth_org_not_allowed` among them).
+  - **Taken**, from claude-agent-acp, how a message of the CLI's own is told, and the cases in which
+    the mark alone is wrong. A 403 is marked as a missing sign-in, but a firewall or an access rule
+    gives one too, and a new sign-in helps only with a revoked one, which the words name. An expired
+    sign-in can be marked `invalid_request`, and then "run /login" tells it. And the words of a
+    usage limit can name `/login` as well, which their opening ("You've hit your") tells.
+  - **Better than.** There the words, the mark and the status are read in three files, each for a
+    purpose of its own, and one of them goes by the words alone. Here one function gives one answer,
+    and its table of cases is its test.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
+  - **Left.** Section 3.3.8 wants `billing_error` and `account_on_hold` said with their own reason.
+    The harness knows both causes now and logs them, but neither `WorkerEvent` nor `BrainExit` can
+    carry them, so such a job still says that the worker reported an error; that is an amendment
+    first. `oauth_org_not_allowed` needs one of its own too: it counts as a missing sign-in, where
+    another account helps, but it is the organization that takes no subscription sign-in. A worker
+    whose CLI writes nothing for its first prompt, or no `result` after such a message, waits until
+    the user cancels the job: a worker has no deadline, and the brain has one. And a marked message
+    of a helper agent would count as the session's own: no session has helper agents in v0.1, and
+    whoever gives it some has to tell their messages apart anyway.
+  - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
+    `it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
+    `eileen-core::tests::jobs::a_signed_out_worker_fails_its_job_once_and_eileen_says_so`,
+    `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,
+    `stream::retry::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
+    `stream::tests::an_auth_failure_in_the_result_becomes_auth_failed`,
+    `worker::claude::tests::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models` and five seeds of the
+    `stream_json_line` corpus.
+
+- `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
+  while an agent on a Mesh node was reviewed.
+  - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
+    of its own. Every session's settings refuse that (`crossSessionInbound`).
+  - The CLI reads `@path` and a leading `/` in a user line. Every line says `client_composed` now, so
+    a text that holds one is only text. The path guard would not have seen the read.
+  - Not tried against the real CLI. Its documentation gives both, for versions older than the oldest
+    one that Eileen accepts.
+  - Tests: `session::tests::no_session_takes_messages_from_the_users_other_sessions`,
+    `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
+    snapshots of the settings.
 
 ## Surprises
 
@@ -929,10 +1115,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Vec<String>` for "the MCP servers and their status".
 - A `Skill` call without a skill name stays a `ToolUse`, so it is never a `SkillInvoked` with an
   empty name.
-- A failed sign-in is an errored `result` with HTTP status 401 or one of the texts the
-  subscription-harnesses report recorded ("Not logged in", "Failed to authenticate",
-  "Please run /login", and the API's `authentication_error`); it gives `AuthFailed` and then
-  `TurnDone`, so the turn still ends.
+- A failed sign-in is an errored `result` that `stream::sign_in` judges by the cause the CLI marked
+  on its message before it, by the HTTP status and by the CLI's own words, never by what it quotes
+  (`wp3/worker-signed-out`); it gives `AuthFailed` and then `TurnDone`, so the turn still ends.
 - `serde` is not a dependency: the parser walks `serde_json::Value`, which tolerates the fields
   a CLI release adds, and an unused `serde` would fail cargo-machete.
 

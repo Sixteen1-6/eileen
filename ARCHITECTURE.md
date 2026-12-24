@@ -59,7 +59,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-guard` | bin | neutral, Windows module | Minidump server and core watchdog |
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
-| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers and the client of an OpenHarness daemon (both built without IO); the node, its messages and the Mesh tools to come |
+| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers, the messages and agents of the node at each end, and the client of an OpenHarness daemon; the commands and the Mesh tools to come |
 | `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
 | `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, and the user's permission for the microphone |
@@ -101,7 +101,7 @@ Every serialized type: IDs, `TraceCtx` and `Envelope`, `Input`, `Effect`, `BusEv
 
 The drivers that carry out effects and turn the world into inputs, and the binary that composes them. They hold no decisions.
 **Architecture invariant:** only `eileen-mcp` knows rmcp. Every child process starts through `eileen-supervisor` (the build guard, the guard's restart of the core and the development tools are the listed exceptions); every task through `eileen-rt`, every thread through `eileen-stdx`.
-**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session tools.
+**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session and Mesh tools.
 **API boundary:** the loopback endpoint (hooks, state, control) and the shim protocol. The bus token reaches status and control only; nothing reachable with it can approve.
 
 ### `eileen-harness`

@@ -657,9 +657,9 @@ struct Instance {
     /// Until when it is stuck in a stalled answer, ms: it hears no interrupt before then, and a
     /// later turn's answer starts no sooner.
     busy_until: u64,
-    /// When it dies part way through an answer, ms: it keeps its slot until its `Exited` is
-    /// delivered, and a turn sent to it before then ends as an error just before that.
-    dies_at: Option<u64>,
+    /// Whether it dies part way through the answer it gives: it keeps its slot until its
+    /// `Exited` is delivered, which ends a turn sent to it before then too.
+    dying: bool,
 }
 
 /// The scripted brain: one process per slot, each with its own instance number. The primary
@@ -677,7 +677,7 @@ pub struct Brain {
 
 impl Default for Brain {
     fn default() -> Self {
-        let primary = Instance { number: 1, ready_at: 0, live: None, busy_until: 0, dies_at: None };
+        let primary = Instance { number: 1, ready_at: 0, live: None, busy_until: 0, dying: false };
         Self {
             script: VecDeque::new(),
             slots: BTreeMap::from([(BrainSlot::Primary, primary)]),
@@ -706,7 +706,7 @@ impl Brain {
     pub fn core_gone(&mut self, now_ms: u64, due: &mut Due) {
         self.last = self.last.saturating_add(1);
         let primary =
-            Instance { number: self.last, ready_at: 0, live: None, busy_until: 0, dies_at: None };
+            Instance { number: self.last, ready_at: 0, live: None, busy_until: 0, dying: false };
         self.slots = BTreeMap::from([(BrainSlot::Primary, primary)]);
         self.primary_ready(now_ms, due);
     }
@@ -771,7 +771,7 @@ impl Brain {
         self.last = self.last.saturating_add(1);
         let ready_at = now_ms.saturating_add(BRAIN_START_MS);
         let instance =
-            Instance { number: self.last, ready_at, live: None, busy_until: 0, dies_at: None };
+            Instance { number: self.last, ready_at, live: None, busy_until: 0, dying: false };
         self.slots.insert(slot, instance);
         let ready = BrainEvent::Ready {
             which: slot,
@@ -783,14 +783,15 @@ impl Brain {
         instance
     }
 
-    /// Ends `instance`, which ran in `slot`: nothing more of it comes, then its `Exited`.
+    /// Ends `instance`, which ran in `slot`, as the core ordered: nothing more of it comes, then
+    /// its `Exited`.
     fn end(now_ms: u64, slot: BrainSlot, instance: Instance, code: Option<i32>, due: &mut Due) {
         due.drop_where(|input| of_instance(input, instance.number, None));
         let exited = BrainEvent::Exited {
             which: slot,
             instance: instance.number,
             code,
-            reason: BrainExit::Other,
+            reason: BrainExit::Ordered,
         };
         due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(exited));
     }
@@ -811,19 +812,8 @@ impl Brain {
             due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(refused));
             return;
         };
-        if let Some(dies_at) = instance.dies_at {
-            // The harness ends a turn still queued for a process as it exits, before its exit.
-            let number = instance.number;
-            due.drop_where(|input| exit_of(input, number));
-            let at = dies_at.max(now_ms);
-            due.schedule(at, Input::Brain(turn_done(number, turn, true)));
-            let exited = BrainEvent::Exited {
-                which: slot,
-                instance: number,
-                code: Some(CRASH_CODE),
-                reason: BrainExit::Other,
-            };
-            due.schedule(at, Input::Brain(exited));
+        if instance.dying {
+            // It waits for the process, and the exit already due ends it, as in the harness.
             return;
         }
         let mut reply =
@@ -850,7 +840,7 @@ impl Brain {
                 matches!(input, Input::Brain(BrainEvent::TurnDone { instance, .. })
                     if *instance == number)
             });
-            instance.dies_at = Some(end);
+            instance.dying = true;
             self.slots.insert(slot, instance);
             let exited = BrainEvent::Exited {
                 which: slot,
@@ -932,15 +922,6 @@ impl Brain {
                 }
             }
         }
-    }
-}
-
-/// Whether `input` is the `Exited` of brain instance `number`.
-const fn exit_of(input: &Input, number: u32) -> bool {
-    if let Input::Brain(BrainEvent::Exited { instance, .. }) = input {
-        *instance == number
-    } else {
-        false
     }
 }
 
@@ -1487,8 +1468,7 @@ mod tests {
         let (two, cmd) = turn(2);
         brain.command(2_000, &cmd, BrainTurn { crash: true, ..pace }, &mut due);
         assert_eq!(brain.instance(BrainSlot::Primary), Some(1), "it runs until it exits");
-        let (three, cmd) = turn(3);
-        brain.command(2_100, &cmd, pace, &mut due);
+        brain.command(2_100, &turn(3).1, pace, &mut due);
         let first = BrainEvent::TextDelta {
             instance: 1,
             turn: two,
@@ -1502,12 +1482,8 @@ mod tests {
         };
         assert_eq!(
             all(&mut due),
-            [
-                (2_300, Input::Brain(first)),
-                (2_400, Input::Brain(turn_done(1, three, true))),
-                (2_400, Input::Brain(exited)),
-            ],
-            "its first text, the turn sent to it ended, then its exit, and no end of the first"
+            [(2_300, Input::Brain(first)), (2_400, Input::Brain(exited))],
+            "its first text, then its exit, which alone ends both turns"
         );
         brain.exited(BrainSlot::Primary, 1);
         assert_eq!(brain.instance(BrainSlot::Primary), None, "gone once its exit is delivered");
@@ -1547,7 +1523,7 @@ mod tests {
             which: BrainSlot::Fallback,
             instance: 2,
             code: Some(0),
-            reason: BrainExit::Other,
+            reason: BrainExit::Ordered,
         };
         assert_eq!(all(&mut due), [(30_050, Input::Brain(exited))], "and its exit reported");
     }
@@ -1577,7 +1553,7 @@ mod tests {
             which: BrainSlot::Primary,
             instance: 3,
             code: None,
-            reason: BrainExit::Other,
+            reason: BrainExit::Ordered,
         };
         assert!(items.contains(&(10_150, Input::Brain(killed))), "{items:?}");
         // A spare promoted while it still loads is ready once, as the primary, when loaded.

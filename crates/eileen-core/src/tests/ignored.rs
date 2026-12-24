@@ -237,9 +237,14 @@ fn an_unsure_turn_with_no_answer_is_not_ignored_and_its_words_are_greyed() {
                 let (turn, effects) = replied(&mut h, reply, split, end);
                 let said: Vec<_> =
                     spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
-                let sorry = ["Sorry, I could not get an answer to that."];
-                let expected = if which < 2 { &sorry[..] } else { &[] };
-                assert_eq!(said, expected, "{reply:?} {which}: as a sure turn");
+                // As a sure turn: it failed, or its process exited, or it is done.
+                let expected: &[&str] = match which {
+                    0 => &["Sorry, I could not get an answer to that."],
+                    1 => &["The Claude session that answers your questions stopped, so I am \
+                            restarting it: ask me again in a moment."],
+                    _ => &[],
+                };
+                assert_eq!(said, expected, "{reply:?} {which}");
                 assert!(heard(&effects).is_empty(), "{reply:?} {which}: {effects:?}");
                 let reasons = events(&effects).into_iter().filter_map(|e| {
                     if let BusEvent::TurnRouted { reason, .. } = e {

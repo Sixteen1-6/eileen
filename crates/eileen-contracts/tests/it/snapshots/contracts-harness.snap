@@ -40,7 +40,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "Send a turn.",
+          "description": "Send a turn. A slot answers only the newest, so this one takes the place of any it still\nhas. One that was not asked yet then gets no `TurnDone`.",
           "properties": {
             "turn": {
               "properties": {
@@ -77,7 +77,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Interrupt the turn in progress.",
+          "description": "Interrupt the turn in progress. One that was not asked yet is taken back instead, and gets\nno `TurnDone`.",
           "properties": {
             "interrupt": {
               "properties": {

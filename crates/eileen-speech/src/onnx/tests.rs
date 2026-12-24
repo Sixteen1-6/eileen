@@ -11,16 +11,15 @@ use sha2::{Digest as _, Sha256};
 use super::*;
 use crate::models::{Model, SILERO_VAD, hex, listed};
 
-/// The pinned library, or `None` where nobody fetched it. CI's Windows and macOS test jobs fetch
-/// it first, so there a missing one fails; its Linux jobs build and test without it.
+/// The pinned library, or `None` where nobody fetched it. CI's test jobs fetch it first on every
+/// system, so there a missing one fails.
 fn pinned() -> Option<PathBuf> {
     let named = env::var_os("ORT_DYLIB_PATH").filter(|path| !path.is_empty()).map(PathBuf::from);
     if let Some(path) = named.filter(|path| path.is_file()) {
         return Some(path);
     }
     let missing = "no ONNX Runtime in ORT_DYLIB_PATH: run `cargo xtask fetch-native`";
-    let fetched_first = cfg!(any(windows, target_os = "macos")) && env::var_os("CI").is_some();
-    assert!(!fetched_first, "{missing}");
+    assert!(env::var_os("CI").is_none(), "{missing}");
     eprintln!("skipped: {missing}");
     None
 }
