@@ -83,6 +83,20 @@ fn hello() -> ShimHello {
     ShimHello { v: 1, token: SessionToken::new("a-token".to_owned()), role: ShimRole::Brain }
 }
 
+/// The next event while something runs on the blocking pool, which holds paused time still: so
+/// the test moves it.
+async fn next_while_held(pipe: &mut Pipe) -> Event {
+    loop {
+        tokio::select! {
+            biased;
+            event = pipe.next() => break event,
+            () = tokio::task::yield_now() => {
+                tokio::time::advance(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
 /// The dispatcher's end of one connection.
 pub(crate) struct Far(BufReader<DuplexStream>);
 
@@ -315,23 +329,39 @@ async fn a_check_that_hangs_is_not_started_twice() {
     });
     let (_first, mut second) = (pipes.serve_as(hangs, 1024), pipes.serve());
     let mut pipe = pipes.pipe();
-    // A blocking task holds paused time still, so the test moves it.
     for _ in 0..2 {
-        let event = async {
-            loop {
-                tokio::select! {
-                    biased;
-                    event = pipe.next() => break event,
-                    () = tokio::task::yield_now() => {
-                        tokio::time::advance(Duration::from_millis(50)).await;
-                    }
-                }
-            }
-        };
-        assert_eq!(event.await, Event::Lost);
+        assert_eq!(next_while_held(&mut pipe).await, Event::Lost);
     }
     assert_eq!(second.next().await, None, "refused while the first still runs");
     drop(release);
+}
+
+/// Eileen may well run while the OS takes its time, so its silence is not taken for hers.
+#[test]
+fn a_session_file_the_os_does_not_give_in_time_holds_one_thread_and_says_nothing() {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_all().start_paused(true).max_blocking_threads(1).build().unwrap();
+    runtime.block_on(async {
+        let (folder, pipes) = (Folder::new("slow"), Pipes::default());
+        folder.says("one", CORE, "a-token");
+        // The one thread that could read the file is taken, as a disk that hangs would take it.
+        let (release, wait) = std::sync::mpsc::sync_channel::<()>(1);
+        let _hangs = eileen_rt::task::spawn_blocking("test.hangs", move || wait.recv());
+        let mut pipe = pipes.pipe_by(&folder);
+        // The first look has 5 s. While it lasts there is no other, so each later try ends with
+        // the wait before it.
+        for after in [5_000, 250, 500] {
+            let since = Instant::now();
+            assert_eq!(next_while_held(&mut pipe).await, Event::Lost);
+            let took = since.elapsed().as_millis();
+            assert!((after..after + 100).contains(&took), "{took} ms, not {after} ms");
+        }
+        assert!(pipes.1.lock().unwrap().is_empty(), "no pipe was asked for");
+        drop(release);
+        let mut far = pipes.serve();
+        let (event, _hello) = tokio::join!(pipe.next(), far.greet(Welcome { tools: Vec::new() }));
+        assert_eq!(event, Event::Welcomed(Welcome { tools: Vec::new() }), "the next one is given");
+    });
 }
 
 /// Eileen starts later than the session, then again as another process: each time the file says
@@ -382,13 +412,30 @@ async fn only_the_session_file_can_say_that_no_eileen_runs() {
     folder.says("one", CORE, "a-token");
     assert_eq!(pipes.pipe_by(&folder).next().await, Event::Absent, "one a crash left");
     assert_eq!(pipes.pipe().next().await, Event::Lost, "the core's own session");
-    let mut slow = pipes.pipe_by(&folder);
-    let _earlier = Arc::clone(&slow.looking).try_acquire_owned().unwrap();
-    assert_eq!(slow.next().await, Event::Absent, "one the OS does not give");
 
     let far = pipes.serve();
     drop(far);
     assert_eq!(pipes.pipe_by(&folder).next().await, Event::Lost, "something serves the pipe");
+}
+
+/// While a check of the server hangs there is no other look at the file, and none is needed: that
+/// server is an Eileen, or something in its place.
+#[tokio::test(start_paused = true)]
+async fn a_server_whose_check_hangs_is_not_taken_for_none() {
+    let (folder, pipes) = (Folder::new("hangs"), Pipes::default());
+    folder.says("one", CORE, "a-token");
+    let (release, wait) = std::sync::mpsc::sync_channel::<()>(1);
+    let hangs: Look = Box::new(move || {
+        let _released = wait.recv();
+        Ok(server(CORE, EILEEN))
+    });
+    let _far = pipes.serve_as(hangs, 1024);
+    let mut pipe = pipes.pipe_by(&folder);
+    for _ in 0..3 {
+        assert_eq!(next_while_held(&mut pipe).await, Event::Lost);
+    }
+    assert_eq!(*pipes.1.lock().unwrap(), ["one"], "one connection, and no other until it ends");
+    drop(release);
 }
 
 #[tokio::test(start_paused = true)]

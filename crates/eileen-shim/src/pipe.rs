@@ -116,12 +116,14 @@ enum NoPipe {
 
 impl NoPipe {
     /// Whether it says, to a shim that finds its core through a file, that no Eileen is running:
-    /// one that is has written a file this shim can read, and serves the pipe in it. On macOS a
-    /// pipe with too many callers waiting looks like one nobody serves, until a later try.
+    /// one that is has written a file this shim can read, and serves the pipe in it. An OS that
+    /// gives no answer in time says nothing of the kind. On macOS a pipe with too many callers
+    /// waiting looks like one nobody serves, until a later try.
     const fn is_absence(&self) -> bool {
         match self {
-            Self::File(_) | Self::Unread(_) | Self::Connect(IpcError::NoServer { .. }) => true,
-            Self::Connect(_)
+            Self::File(_) | Self::Connect(IpcError::NoServer { .. }) => true,
+            Self::Unread(_)
+            | Self::Connect(_)
             | Self::Unchecked(_)
             | Self::NotTheCore
             | Self::NoWelcome
@@ -193,8 +195,8 @@ pub(crate) struct Pipe {
     wait: Duration,
     /// The last failure that was logged, so one that lasts is told once.
     told: Option<String>,
-    /// One look at a server at a time, kept by the look itself: one the OS never ends holds one
-    /// blocking thread, however often the pipe is tried.
+    /// One look at the file or a server at a time, kept by the look itself: one the OS never ends
+    /// holds one blocking thread, however often the pipe is tried.
     looking: Arc<Semaphore>,
 }
 
