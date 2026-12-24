@@ -379,7 +379,11 @@ fn mute_and_unmute_during_a_call_change_capture_silently() {
         let mic = if muted { MicState::Muted } else { MicState::Listening };
         assert_eq!(h.mic(), Some(&mic), "the HUD confirms the change");
     }
-    assert!(h.step(microphone(false)).is_empty(), "no change to capture");
+    assert_eq!(
+        h.step(microphone(false)),
+        [Effect::Audio(AudioCmd::MicElsewhere(false))],
+        "no change to capture, only the release to stamp"
+    );
     assert!(h.core.turns().muted(), "ending a call never unmutes");
     assert!(h.say("Eileen, what time is it?").is_empty(), "still muted");
 }
