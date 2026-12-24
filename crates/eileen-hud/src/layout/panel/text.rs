@@ -1,19 +1,21 @@
-//! The panels made of text alone, whose only control is Close: the brain's `---hud---` part,
-//! what Eileen learned and knows, a scenario share's preview, a job's changes, a settings
-//! proposal, an error, the about panel with its credits, and a question from the user's own
-//! Claude session. Each is answered by voice where it asks something, because none of these
-//! panels carries the id a click would need.
+//! The panels made mostly of text: the brain's `---hud---` part, what Eileen learned and knows,
+//! a scenario share's preview, a job's changes, a settings proposal, an error, the about panel
+//! with its credits, and a question from the user's own Claude session. Their only control is
+//! Close, but for an error's Fix button. The others are answered by voice where they ask
+//! something, because `HudInput` has no input that answers them by click.
 
 use eileen_contracts::config::DiffLine;
-use eileen_contracts::hud::{Credit, HudJob, SettingsPanel};
+use eileen_contracts::hud::{Credit, HudInput, HudJob, SettingsPanel};
 use eileen_contracts::ids::{JobId, Personal};
 
-use super::{Block, Panel, Tone};
+use super::{Block, Button, Panel, Tone, blank, shown};
 
 /// The most blocks a Markdown panel is split into; the panel's fitting cuts it further.
 const MAX_MARKDOWN_BLOCKS: usize = 64;
 /// The most lines one Markdown paragraph or a question takes.
 const PARAGRAPH_LINES: u8 = 6;
+/// The most characters of a fix's label its button shows.
+const FIX_LABEL_CHARS: usize = 60;
 
 /// The brain's `---hud---` part, up to [`MAX_MARKDOWN_BLOCKS`] blocks and then a line saying
 /// the rest was cut. Headings (`#` or an underline of `=` or `-`), bullets (`-`, `*`, `+`),
@@ -185,12 +187,19 @@ fn change(line: &DiffLine) -> Block {
     Block::entry(line.key.clone(), detail, Tone::Plain, None)
 }
 
-/// An error in the user's words, and the fix it offers by its button label. The panel carries
-/// no error id, so the fix runs by voice ("fix it") until it does.
-pub(super) fn error(sentence: &str, fix_label: Option<&str>) -> Panel {
+/// An error in the user's words and, when it offers a fix, the phrase that runs it, then a
+/// button with the fix's label that sends `Fix` with the error's id. The phrase comes first, so
+/// a short work area that cuts the button still says how to run the fix. The label is shown on
+/// one line, at most [`FIX_LABEL_CHARS`] characters and without hidden characters, and the
+/// button says "Fix" when nothing of the label is left to show.
+pub(super) fn error(id: u64, sentence: &str, fix_label: Option<&str>) -> Panel {
     let mut blocks = vec![Block::body(sentence.to_owned(), 4)];
     if let Some(label) = fix_label {
-        blocks.push(Block::line(format!("Fix: {label}. Say \"fix it\"."), Tone::Plain, 2));
+        let label = shown(label, FIX_LABEL_CHARS);
+        let label = if blank(&label) { "Fix".to_owned() } else { label };
+        let input = HudInput::Fix { error: id };
+        blocks.push(Block::line("Say \"fix it\" to run the fix.".to_owned(), Tone::Dim, 1));
+        blocks.push(Block::Button(Button { label, input, width: 0 }));
     }
     Panel { title: "Something went wrong".to_owned(), blocks }
 }

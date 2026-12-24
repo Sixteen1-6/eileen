@@ -65,6 +65,7 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
             "deny",
             "dismiss_panel",
             "first_run",
+            "fix",
             "mute",
             "run_heard_line",
             "set_setting",
