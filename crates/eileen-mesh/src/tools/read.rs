@@ -30,10 +30,12 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// The first entries after number `after`.
+    /// The first entries after number `after`, at most `limit` whatever its computer sends.
     async fn page(self, after: u64, limit: u16) -> Result<AgentPage, MeshError> {
         let read = ReadAgent { agent: self.agent, after, limit };
-        self.backend.read(self.machine, read).await
+        let mut page = self.backend.read(self.machine, read).await?;
+        page.entries.truncate(limit.into());
+        Ok(page)
     }
 
     /// At most `limit` entries: the first after `after`, or its newest.
@@ -47,7 +49,13 @@ impl Reader<'_> {
             return self.page(after, limit.unwrap_or(MAX_ENTRIES)).await;
         }
         let look = self.page(u64::MAX, 1).await?;
-        self.to_the_end(look, 0, limit.map_or(USUAL, u64::from)).await
+        let mut page = self.to_the_end(look, 0, limit.map_or(USUAL, u64::from)).await?;
+        if let Some(limit) = limit {
+            // It may have gone on while it was read.
+            let over = page.entries.len().saturating_sub(limit.into());
+            page.entries.drain(..over);
+        }
+        Ok(page)
     }
 
     /// What a recap of all since it was last told something is made of. `last` is its newest entry
@@ -133,7 +141,9 @@ pub(super) fn fit(
         let before = first_kept.saturating_sub(1).saturating_sub(after);
         before.saturating_sub(u64::try_from(still).unwrap_or(u64::MAX))
     });
-    let mut out = MeshReadOutput { agent, entries: Vec::new(), gone, cut: false, next: Some(last) };
+    // Without anything newer it is `null`, which takes more room than a number below 1,000.
+    let next = Some(last.max(1_000));
+    let mut out = MeshReadOutput { agent, entries: Vec::new(), gone, cut: false, next };
     let mut left = most.saturating_sub(written(&out));
     let mut wanted: Vec<_> = entries
         .into_iter()

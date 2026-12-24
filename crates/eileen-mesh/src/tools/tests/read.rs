@@ -12,10 +12,14 @@ use crate::tools::{Machines, spec};
 /// An agent that was told something at some of its entries, and wrote something at the others.
 struct Script {
     told: Vec<u64>,
+    /// Those that ask something, and the one of them that is open.
+    asked: Vec<u64>,
     question: Option<u64>,
     last: AtomicU64,
     /// How many more entries it has after each page that is read.
     writes: u64,
+    /// How many entries its computer sends, when that is not what it is asked for.
+    sends: Option<u64>,
     /// What was read.
     pages: Mutex<Vec<(u64, u16)>>,
 }
@@ -23,12 +27,13 @@ struct Script {
 impl Script {
     fn new(told: &[u64], last: u64) -> Self {
         let (told, last) = (told.to_vec(), AtomicU64::new(last));
-        Self { told, question: None, last, writes: 0, pages: Mutex::default() }
+        let pages = Mutex::default();
+        Self { told, asked: Vec::new(), question: None, last, writes: 0, sends: None, pages }
     }
 
     fn entry(&self, seq: u64) -> AgentEntry {
         let text = Untrusted::new(seq.to_string());
-        let event = if self.question == Some(seq) {
+        let event = if self.asked.contains(&seq) {
             AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }] }
         } else if self.told.contains(&seq) {
             let input = (seq > 1).then(|| AgentInputId::from_parts(1, seq.into()));
@@ -41,7 +46,7 @@ impl Script {
 
     fn page(&self, read: &ReadAgent) -> AgentPage {
         let last = self.last.fetch_add(self.writes, Ordering::Relaxed);
-        let to = last.min(read.after.saturating_add(read.limit.into()));
+        let to = last.min(read.after.saturating_add(self.sends.unwrap_or(read.limit.into())));
         let entries = (read.after.saturating_add(1)..=to).map(|seq| self.entry(seq)).collect();
         AgentPage { agent: agent(read.agent, self.question, last), first_kept: 1, entries }
     }
@@ -107,6 +112,22 @@ async fn the_newest_entries_are_read_unless_others_are_asked_for() {
 }
 
 #[tokio::test]
+async fn no_more_entries_are_read_than_were_asked_for() {
+    // The agent goes on while it is read.
+    let mut script = Script::new(&[1], 1_000);
+    script.writes = 10;
+    let page = reader!(script).entries(None, Some(3)).await.unwrap();
+    let newest = page.agent.last;
+    assert_eq!(seqs(&page.entries), (newest - 2..=newest).collect::<Vec<_>>());
+
+    // A computer that sends more than it was asked for.
+    let mut script = Script::new(&[1], 1_000);
+    script.sends = Some(9);
+    let page = reader!(script).entries(Some(10), Some(2)).await.unwrap();
+    assert_eq!(seqs(&page.entries), [11, 12]);
+}
+
+#[tokio::test]
 async fn what_an_agent_did_since_its_last_message_is_found_with_few_pages() {
     for (told, last, reads, after, covers) in [
         // All in the first look.
@@ -128,7 +149,7 @@ async fn what_an_agent_did_since_its_last_message_is_found_with_few_pages() {
 #[tokio::test]
 async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
     let mut script = Script::new(&[1, 2_000], 5_000);
-    script.question = Some(5);
+    (script.asked, script.question) = (vec![5], Some(5));
     let story = reader!(script).story(None).await.unwrap();
     assert_eq!(story.task, Some(Untrusted::new("1".to_owned())));
     assert_eq!(story.asked.map(|asked| asked.seq), Some(5));
@@ -137,6 +158,19 @@ async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
 
     let since = reader!(script).story(Some(4_990)).await.unwrap();
     assert_eq!((since.task, since.entries.len(), since.asked.is_some()), (None, 10, true));
+}
+
+#[tokio::test]
+async fn the_question_that_is_open_is_shown_and_not_another_one() {
+    // The first was answered, and the last waits for its turn.
+    let mut script = Script::new(&[1], 40);
+    (script.asked, script.question) = (vec![10, 20, 30], Some(20));
+    for after in [None, Some(5), Some(25)] {
+        let story = reader!(script).story(after).await.unwrap();
+        assert_eq!(story.asked.map(|asked| asked.seq), Some(20), "{after:?}");
+    }
+    script.question = None;
+    assert_eq!(reader!(script).story(None).await.unwrap().asked, None);
 }
 
 #[tokio::test]
@@ -212,6 +246,19 @@ fn many_short_entries_keep_to_the_room_with_all_that_is_between_them() {
 }
 
 #[test]
+fn an_answer_with_nothing_newer_keeps_to_the_room_too() {
+    let entries = vec![long(1, "a"), long(2, "b")];
+    let whole = crate::tools::fit::written(&shows(entries.clone(), 1, None, 2));
+    for most in whole - 9..whole + 9 {
+        for after in [None, Some(0)] {
+            // `within` sees to the room.
+            let out = within(entries.clone(), 1, after, 2, most);
+            assert_eq!(out.entries.len() == 2, most > whole, "{most} of {whole}");
+        }
+    }
+}
+
+#[test]
 fn an_answer_says_how_many_entries_are_gone() {
     let entries = vec![long(3, "a"), long(10, "a"), long(11, "a")];
     // Entry 3 asks an open question, so it was kept.
@@ -234,6 +281,12 @@ fn an_entry_that_is_too_long_by_itself_is_cut() {
             id: words("1"),
             tool: words("Write"),
             input: Untrusted::new(json!({"content": long})),
+        },
+        // No node keeps ids and names this long, but another computer may send anything.
+        AgentEvent::ToolUsed {
+            id: words(&long),
+            tool: words(&long),
+            input: Untrusted::new(json!({"content": "x"})),
         },
         AgentEvent::ToolDone { id: words(&long), ok: true },
         AgentEvent::Asked {
