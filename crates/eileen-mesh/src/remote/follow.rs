@@ -124,7 +124,8 @@ impl Follow {
         let Some(followed) = self.agents.get_mut(&agent) else { return Vec::new() };
         let after = followed.reading.take().unwrap_or(followed.have);
         let mut told = Vec::new();
-        if let Some(page) = page {
+        // Another agent's entries must not be told as this one's.
+        if let Some(page) = page.filter(|page| page.agent.id == agent) {
             followed.last = followed.last.max(page.agent.last);
             for entry in page.entries {
                 if entry.seq > followed.have {

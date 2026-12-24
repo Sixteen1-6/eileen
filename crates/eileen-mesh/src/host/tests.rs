@@ -88,6 +88,10 @@ impl SessionStarter for Player {
                     assert_eq!(answered, Some(Told::Answer(question, vec!["blue".into()])));
                     session.report(said("blue it is"));
                 }
+                "wonder" => {
+                    let text = Untrusted::new("which?".into());
+                    session.ask(vec![QuestionPart { text, choices: vec![] }]).unwrap();
+                }
                 _ => {}
             }
             while let Some(told) = session.next().await {
@@ -224,6 +228,26 @@ async fn an_answer_reaches_the_session_under_the_number_it_was_given() {
     host.ask(name::ANSWER, body(&answer)).unwrap();
     settle().await;
     assert_eq!(events(&host, 1).last(), Some(&said("blue it is")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_tells_that_its_question_is_withdrawn() {
+    let host = host();
+    let mut news = host.news();
+    host.ask(name::START, start(1, "wonder")).unwrap();
+    settle().await;
+    let question = page(&host, 1).agent.question.unwrap();
+    host.ask(name::INTERRUPT, one(1)).unwrap();
+    settle().await;
+    let page = page(&host, 1);
+    let mut told = Vec::new();
+    while told.len() < page.entries.len() {
+        told.push(news.try_recv().unwrap().entry);
+    }
+    assert_eq!(told, page.entries, "each is told, in order");
+    let withdrawn = AgentEvent::Settled { question, answered: false };
+    assert!(told.iter().any(|entry| entry.event == withdrawn), "{told:?}");
+    assert_eq!(page.agent.state, AgentState::Idle);
 }
 
 #[tokio::test(start_paused = true)]
