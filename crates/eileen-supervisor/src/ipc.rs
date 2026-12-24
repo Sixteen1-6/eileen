@@ -187,10 +187,11 @@
 //!   in between passes, as on Linux; an accept that is always waiting keeps that time short. A
 //!   client that runs another program in between is taken for it, which is no more than it could
 //!   have started.
-//! - On macOS a background process whose parent has exited is refused as a caller, in a job or not,
-//!   when it started after this Eileen, or after another whose mark is still there, and in the same
-//!   app, such as a terminal; Windows accepts it in its job. Before macOS 15.4 the kernel does not
-//!   record what shows a parent, so only a job's own child is in it.
+//! - On macOS a background process whose parent has exited, or has run another program since, is
+//!   refused as a caller, in a job or not, and so is all that starts under it, as the shells of a
+//!   `tmux` do. This holds for one that started after this Eileen, or after another whose mark is
+//!   still there, and in the same app, such as a terminal; Windows accepts it in its job. Before
+//!   macOS 15.4 the kernel does not record what shows a parent, so only a job's own child is in it.
 //! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
 //!   for 900 processes: call it off the runtime's workers. It counts open descriptors alone, so a
 //!   client that hands its connection on by a Mach file port, or in a message not yet read, is
@@ -706,10 +707,10 @@ pub(crate) fn adopt_orphans_in(cache_dir: &Path) -> Result<(), IpcError> {
 
 /// Ends the run that [`adopt_orphans`] began, as the last thing it does. On macOS this process
 /// starts no child and makes no pipe from then on: each is an error. The run's mark goes once it is
-/// shown that nothing the run started lives, for which this can hold its thread for half a second.
-/// The mark stays otherwise, as after a crash, until a later run finds nothing left, and till then
-/// a background process of the user's own can be refused with what the run left behind
-/// ([`Peer::facts`]). On every other OS it does nothing.
+/// shown that nothing the run started lives, for which this can hold its thread for half a second,
+/// or for 2 s behind a child whose start hangs. The mark stays otherwise, as after a crash, until a
+/// later run finds nothing left, and till then a background process of the user's own can be
+/// refused with what the run left behind ([`Peer::facts`]). On every other OS it does nothing.
 #[cfg_attr(
     not(target_os = "macos"),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it does nothing")
@@ -736,7 +737,8 @@ pub(crate) fn end_run_in(cache_dir: &Path) {
 ///   not kept apart.
 /// - On macOS [`Peer::facts`] refuses it, whether that run lives or not, once both runs have called
 ///   [`adopt_orphans`]. It cannot for a run of an Eileen from before there were marks, nor once a
-///   process of the user's has taken the run's mark away.
+///   process of the user's has taken the run's mark away. A file that one adds there lets nothing
+///   in, but can refuse every caller from outside until the next boot.
 /// - On Linux what outlives a run is a child of the user's service manager, as the user's own
 ///   background processes are.
 ///

@@ -237,12 +237,14 @@ mark away once nothing it started lives, and a run that starts takes away every 
 needs any more. After that there is at most one for each run that lives and one for each app that
 a run was started from.
 
-One kind of process of the user's own is refused as well, because nothing tells it from what a
-run left behind: a background process whose parent has exited, such as a `tmux` server, that
-started in the same app after this Eileen, or after an earlier one whose mark is still there. It
-keeps that mark there itself, so one that started while an earlier Eileen ran is refused for as
-long as it lives. This concerns an Eileen started from a terminal, and not one that is an app of
-its own.
+Some processes of the user's own are refused as well, because nothing tells them from what a run
+left behind: a background process whose parent has exited, such as a `tmux` server, or whose
+parent lives but has run another program since, as after `foo & exec bar` in a shell. So is
+everything started under one, such as every shell and every Claude Code inside that `tmux`. This
+holds for a background process that started in the same app after this Eileen, or after another
+whose mark is still there, earlier or later than this one. One that started while an Eileen ran
+keeps that one's mark there itself, so it is refused for as long as it lives, however often Eileen
+restarts. This concerns an Eileen started from a terminal, and not one that is an app of its own.
 
 The [lineage](../crates/eileen-supervisor/src/ipc/macos/lineage.rs) and
 [runs](../crates/eileen-supervisor/src/ipc/macos/runs.rs) modules say how each is shown and what a

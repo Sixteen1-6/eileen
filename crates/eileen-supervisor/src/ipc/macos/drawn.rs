@@ -40,12 +40,14 @@ enum What {
     Begins,
     /// A run ends in order.
     Ends,
-    /// A run checks a caller.
+    /// A run checks a caller that a run started, one that another did if there is any.
     Checks,
+    /// The caller that is being checked exits, and a run that starts just then takes marks away.
+    Leaves,
 }
 
-/// What happens, to which process, with which other, and before which of the kernel's answers to
-/// it the next events happen, a bit for each.
+/// What happens, to which process, with which other, and what comes next while that one asks the
+/// kernel, a bit for each: the next event, or an answer.
 #[derive(Debug, Clone)]
 struct Event {
     what: What,
@@ -63,10 +65,12 @@ fn event() -> impl Strategy<Value = Event> {
         1 => Just(What::Adopts),
         4 => Just(What::Begins),
         1 => Just(What::Ends),
-        4 => Just(What::Checks),
+        6 => Just(What::Checks),
+        2 => Just(What::Leaves),
     ];
-    // Most of the kernel's answers follow each other at once.
-    let meanwhile = (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(|(a, b, c)| a & b & c);
+    // In half of the events the kernel's answers mostly follow each other at once.
+    let few = (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(|(a, b, c)| a & b & c);
+    let meanwhile = prop_oneof![few, any::<u64>()];
     (what, any::<Index>(), any::<Index>(), meanwhile)
         .prop_map(|(what, who, with, meanwhile)| Event { what, who, with, meanwhile })
 }
@@ -88,6 +92,8 @@ struct World {
     tidying: bool,
     /// The process that waits for the kernel's answers, which cannot exit meanwhile.
     asks: Option<u32>,
+    /// The caller it checks, by its id and its number.
+    caller: Option<(u32, u64)>,
 }
 
 impl World {
@@ -101,6 +107,7 @@ impl World {
             over: BTreeSet::new(),
             tidying: false,
             asks: None,
+            caller: None,
         }
     }
 
@@ -189,8 +196,26 @@ impl World {
             }
             What::Checks => {
                 let run = self.pick(who, |pid| self.is_run(pid) && self.asks.is_none());
-                if let Some((run, pid)) = run.zip(self.pick(with, |_| true)) {
-                    self.checks(run, pid, next, meanwhile);
+                if let Some(run) = run {
+                    let of_runs = |pid| &self.of_runs[&self.number(pid)];
+                    let us = self.number(run);
+                    let anothers = self.pick(with, |pid| of_runs(pid).iter().any(|&run| run != us));
+                    let pid = anothers.or_else(|| self.pick(with, |pid| !of_runs(pid).is_empty()));
+                    if let Some(pid) = pid {
+                        self.checks(run, pid, next, meanwhile);
+                    }
+                }
+            }
+            What::Leaves => {
+                if let Some((pid, number)) = self.caller.take()
+                    && self.table.processes.get(&pid).is_some_and(|now| now.kin.unique == number)
+                    && Some(pid) != self.asks
+                {
+                    self.table.exits(pid);
+                    if !self.tidying {
+                        let go = spent(&self.table, self.table.marks.clone());
+                        self.table.marks.retain(|run| !go.contains(run));
+                    }
                 }
             }
         }
@@ -250,17 +275,18 @@ impl World {
         self.table.exits(pid);
     }
 
-    /// The run `run` checks the caller `pid`.
+    /// The run `run` checks the caller `pid`, as `Peer::facts` does: it is pinned, the marks are
+    /// read, and then its parents.
     fn checks(&mut self, run: u32, pid: u32, next: &mut VecDeque<Event>, meanwhile: u64) {
         let peer = self.table.processes[&pid].kin;
         let (us, leaders) = self.runs[&self.number(run)].clone();
+        self.caller = Some((pid, peer.unique));
         let found = self.asking(run, next, meanwhile, |kernel| {
-            let marked = || Ok(kernel.world.borrow().table.marks.clone());
+            let marked = || Ok(kernel.answers(|table| table.marks.clone()));
             leader_of(kernel, us, &leaders, marked, pid, peer)
         });
-        if found.is_ok_and(|leader| leader.is_none()) {
-            assert!(self.of_runs[&peer.unique].is_empty(), "{peer:?} is outside to {us:?}");
-        }
+        self.caller = None;
+        assert!(!matches!(found, Ok(None)), "{peer:?} is outside to {us:?}");
     }
 
     /// Whether every parent of `pid`, up to launchd, lives and runs the program it started the
@@ -320,14 +346,18 @@ struct Meanwhile<'a> {
     when: Cell<u64>,
 }
 
-impl Changes for Meanwhile<'_> {
-    fn answers<T>(&self, asks: impl FnOnce(&Table) -> T) -> T {
+impl Meanwhile<'_> {
+    /// The event that comes before the next answer, if one does.
+    fn event(&self) -> Option<Event> {
         let when = self.when.get();
         self.when.set(when.rotate_right(1));
-        if when & 1 == 1
-            && let Some(next) = self.next.borrow_mut().as_mut()
-            && let Some(event) = next.pop_front()
-        {
+        if when & 1 == 1 { self.next.borrow_mut().as_mut()?.pop_front() } else { None }
+    }
+}
+
+impl Changes for Meanwhile<'_> {
+    fn answers<T>(&self, asks: impl FnOnce(&Table) -> T) -> T {
+        while let Some(event) = self.event() {
             let mut world = self.world.borrow_mut();
             world.happens(&event, &mut VecDeque::new());
             world.holds();

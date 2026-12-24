@@ -9,6 +9,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
 use tokio::time::timeout;
@@ -21,6 +22,10 @@ use super::{facts, starts, until};
 use crate::ChildSpec;
 use crate::ipc::macos::TRIED;
 use crate::ipc::{IpcError, Jobs, adopt_orphans_in, end_run_in, refuses_what_other_runs_started};
+
+/// How long the runs that end in order have until one ends with nothing in its way, on a Mac where
+/// much starts and ends in the same app. nextest stops a test after 30 s.
+const ONE_ENDS_WITHIN: Duration = Duration::from_secs(25);
 
 /// The helpers only these tests use.
 pub(super) fn helper_entry(mode: &str, dir: &Path) {
@@ -190,7 +195,7 @@ fn a_run_that_ends_in_order_takes_its_mark_away_once_nothing_it_started_lives() 
                 tokio::task::yield_now().await;
             }
         };
-        timeout(EXITS_WITHIN, goes).await.expect("the mark goes with nothing left");
+        timeout(ONE_ENDS_WITHIN, goes).await.expect("the mark goes with nothing left");
     });
 }
 

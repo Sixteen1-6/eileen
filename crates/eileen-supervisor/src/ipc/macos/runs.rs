@@ -9,10 +9,11 @@
 //! only its own, so none is lost to another's.
 //!
 //! A caller check reads the marks anew, so a run that started later counts too, and then the
-//! caller's parents, so a run whose mark was gone by then cannot be one of them. No caller from
-//! outside is let in when the marks cannot be read, when one of this boot has a form this version
-//! does not know, or when this run's own is not among them, as in a process that never left one
-//! and in a folder that was emptied.
+//! caller's parents, so a run whose mark was gone by then cannot be one of them. Last it sees that
+//! the caller still lives, since the mark of the run that left it can go once it has ended. No
+//! caller from outside is let in when the marks cannot be read, when one of this boot has a form
+//! this version does not know, or when this run's own is not among them, as in a process that never
+//! left one and in a folder that was emptied.
 //!
 //! # Which marks go
 //!
@@ -36,7 +37,8 @@
 //! A run that ends in order starts no child from then on and takes its own mark away by the second
 //! rule. After a crash the mark stays until the next run starts, and as long as anything lives that
 //! could be the run's. Until then a process of the same coalition that started after that run and
-//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
+//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left,
+//! and so is all that such a server starts.
 //!
 //! The kernel counts a process until it is torn down, some time after its number can no longer be
 //! read, so while processes of the coalition end at every moment, as in a large build, nothing can
@@ -84,8 +86,9 @@ const MOST: usize = 256;
 /// While one process after another started in it, 750 a second, these always sufficed.
 const LOOKS: usize = 32;
 
-/// How long a run that ends tries to take its mark away. The slowest of 24 needed 284 ms, amid
-/// the tests of two crates.
+/// How long a run that ends tries to take its mark away, its wait for a turn in [`the_last`]
+/// included; after a longer wait it tries once. The slowest of 24 needed 284 ms, amid the tests of
+/// two crates.
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
 
 /// How long it leaves the marks to others between two tries.
@@ -452,6 +455,21 @@ mod tests {
         // Once its run was seen to have ended and the processes were listed.
         let table = Changing::new(table, 2, starts);
         assert_eq!(spent(&table, vec![run]), [run], "nothing of the run lives");
+    }
+
+    /// The kernel refuses the list or the count from the first look on, for one look or for all.
+    #[test]
+    fn a_list_or_a_count_that_is_refused_keeps_the_mark() {
+        for (no_list, no_count) in [(true, false), (false, true)] {
+            for answers in 0..60 {
+                let (mut table, run) = crashed();
+                (table.no_list, table.no_count) = (no_list, no_count);
+                let gives_in = |table: &mut Table| (table.no_list, table.no_count) = (false, false);
+                let table = Changing::new(table, answers, gives_in);
+                let said = format!("refused for {answers} answers: {no_list}, {no_count}");
+                assert_eq!(spent(&table, vec![run]), [], "601 lives, {said}");
+            }
+        }
     }
 
     #[test]

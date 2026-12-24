@@ -267,10 +267,14 @@ connection is (`ipc/macos/tcp.rs`):
   its core lives and after. It can ask a program outside the job to start something for it:
   launchd (`launchctl`, `open`), a terminal, a `tmux` or `ssh` server already running. What that
   starts is outside. Job Objects have the same limit with the Task Scheduler and WMI. And it can
-  take away the mark its run left, a file of the user's own.
-- **What it costs.** A background process whose parent has exited is refused where Windows accepts
-  it, when it started in the same coalition after this core, or after an earlier one whose mark is
-  still there. One that started while an earlier core ran keeps that mark there itself. The
+  take away the mark its run left, a file of the user's own; a file it adds there can refuse every
+  caller from outside until the next boot, but lets none in.
+- **What it costs.** A background process is refused, where Windows accepts it, when its parent has
+  exited, as a `tmux` server's has, or lives but has run another program since, as after
+  `foo & exec bar`. So is all that starts under it, such as every shell and every Claude Code inside
+  that `tmux`. This holds for one that started in the same coalition after this core, or after
+  another whose mark is still there, earlier or later than this one. One that started while a core
+  ran keeps that core's mark there itself, so it is refused however often Eileen restarts. The
   coalition is a terminal's for an Eileen started from one, and an Eileen that is an app of its own
   shares its coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's
   version, so there only a registered child itself is in its job and a session's shim is refused.
@@ -297,7 +301,8 @@ connection is (`ipc/macos/tcp.rs`):
   - **Refused with no sure answer.** A mark that cannot be read, a folder that is not the user's
     alone, more than 256 files, and no mark of this run's own among them. The marks are read before
     the parents: the other way round, a run could be passed in the walk, end, and have its mark taken
-    away before the marks are read.
+    away before the marks are read. And the caller must still live after them: a mark goes with the
+    last process its run left, which may have been the caller.
   - **Which marks go.** Those of another boot. That of a run that has ended, once nothing it started
     lives: when the processes shown to be in its coalition and outside it are as many as the kernel
     counts there after them. A list of processes alone can miss one, since macOS cuts it to the
@@ -312,7 +317,8 @@ connection is (`ipc/macos/tcp.rs`):
     process until it is torn down, some time after its number can no longer be read: while some of
     the coalition end at every moment, nothing can be shown. If they do all that time, the mark
     stays until the next run starts, and for longer if a background process of the user's has
-    started in the same coalition meanwhile.
+    started in the same coalition meanwhile. Behind a child whose start hangs it first waits for
+    its turn, as every start does, for up to 2 s.
   - **Measured** on 27.2.1 (26B8132, arm64), in a debug build: 0.07 ms for a whole check with one or
     two marks and 0.24 ms with 250; 1.9 ms for a first look at a coalition of 235 among 1320
     processes and half a millisecond for each later one, up to 32. With nothing left that showed

@@ -41,7 +41,8 @@
 //! a terminal or another app told to by Apple events, a `tmux` or `ssh` server already running.
 //! What that starts is that process's child, and outside. Windows' Job Objects have the same
 //! limit (the Task Scheduler, WMI, the shell). It can also take away a run's mark, a file of the
-//! user's own. Only what a worker may run closes either.
+//! user's own. Only what a worker may run closes either. A file it adds beside the marks lets
+//! nothing in, but can refuse every caller from outside until the next boot.
 //!
 //! # What was measured
 //!
@@ -168,7 +169,8 @@ pub(super) enum Place {
 ///
 /// `marked` reads the marks, and is called before the process's parents are read: a mark that has
 /// gone by then is no loss, since its run had ended, and no chain of living parents read after
-/// goes through it.
+/// goes through it. Nor is one that went because this process was the last its run had left, and
+/// ended: a process is outside only if it still lives after that.
 pub(super) fn leader_of(
     kernel: &impl Kernel,
     us: Run,
@@ -181,7 +183,10 @@ pub(super) fn leader_of(
     match place(kernel, us, leaders, marked.as_deref().unwrap_or_default(), pid, peer) {
         Place::In(leader) => Ok(Some(leader)),
         Place::Outside if peer.unique == us.number => Ok(None),
-        Place::Outside => marked.map(|_read| None),
+        Place::Outside => {
+            marked?;
+            still(kernel, pid, peer).map(|()| None)
+        }
         Place::Unknown => {
             let why = "whether the process is in one of Eileen's jobs cannot be shown";
             Err(denied("proc_pidinfo", why))
@@ -190,6 +195,17 @@ pub(super) fn leader_of(
             Err(denied("proc_pidinfo", "another run of Eileen started the process, or may have"))
         }
     }
+}
+
+/// [`IpcError::PeerGone`] unless process `pid`, pinned as `peer`, still runs the program it ran
+/// then.
+pub(super) fn still(kernel: &impl Kernel, pid: u32, peer: Kin) -> Result<(), IpcError> {
+    let gone = |source| IpcError::PeerGone { pid, source };
+    if kernel.kin(pid).map_err(gone)? == peer {
+        return Ok(());
+    }
+    let why = "the process ended or ran another program while it was checked";
+    Err(gone(io::Error::new(io::ErrorKind::NotFound, why)))
 }
 
 /// Where process `pid`, pinned as `peer`, stands among the jobs of `leaders`, which the run `us`
@@ -274,6 +290,7 @@ impl Kin {
 
 #[cfg(test)]
 mod tests {
+    use super::super::runs::spent;
     use super::super::table::{CORE, Changes as _, Changing, LAUNCHD, OURS, THEIRS, Table};
     use super::{IpcError, Kernel as _, Place, Run, leader_of, place};
 
@@ -407,6 +424,43 @@ mod tests {
             let marked = || Ok(table.answers(|table| table.marks.clone()));
             let found = leader_of(&table, us, &[], marked, 711, peer);
             assert!(found.is_err(), "it ends after {answers} answers: {found:?}");
+        }
+    }
+
+    /// What an earlier core left behind calls and ends, or runs another program, before the marks
+    /// are read. A run that starts then finds nothing left of that core and takes its mark away.
+    #[test]
+    fn a_caller_that_has_ended_once_the_marks_are_read_is_refused() {
+        let ends: [fn(&mut Table); 4] = [
+            |table| table.exits(601),
+            // Another process has its id by then.
+            |table| {
+                table.exits(601);
+                table.starts(601, LAUNCHD, THEIRS);
+            },
+            |table| table.execs(601),
+            |_table| {},
+        ];
+        for (at, end) in ends.into_iter().enumerate() {
+            let mut table = Table::new();
+            table.forks(CORE, 600);
+            table.forks(600, 601);
+            table.exits(600);
+            table.exits(CORE);
+            table.starts(CORE, LAUNCHD, OURS);
+            let (us, peer) = (table.marks(CORE), table.kin(601).unwrap());
+            let tidied = |table: &mut Table| {
+                end(table);
+                let go = spent(table, table.marks.clone());
+                table.marks.retain(|run| !go.contains(run));
+            };
+            let table = Changing::new(table, 0, tidied);
+            let marked = || Ok(table.answers(|table| table.marks.clone()));
+            let found = leader_of(&table, us, &[], marked, 601, peer);
+            let left = table.answers(|table| table.marks.len());
+            assert_eq!(left, if at < 2 { 1 } else { 2 }, "the mark goes with the last one alive");
+            let gone = matches!(found, Err(IpcError::PeerGone { pid: 601, .. }));
+            assert!(gone || (at >= 2 && found.is_err()), "end {at}: {found:?}");
         }
     }
 

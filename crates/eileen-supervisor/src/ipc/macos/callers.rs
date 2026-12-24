@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 
-use super::lineage::{Darwin, Run, leader_of};
+use super::lineage::{Darwin, Run, leader_of, still};
 use super::{Leader, Moment, cache_dir, os, runs, started};
 use crate::ffi::{self, Kin};
 use crate::ipc::{IpcError, JobKey, Jobs, PeerFacts};
@@ -53,12 +53,7 @@ impl Peer {
 
     /// [`IpcError::PeerGone`] unless the process pinned still runs the program it ran then.
     fn still(&self) -> Result<(), IpcError> {
-        let gone = |source| IpcError::PeerGone { pid: self.pid, source };
-        if ffi::kin(self.pid).map_err(gone)? == self.kin {
-            return Ok(());
-        }
-        let why = "the process ended or ran another program while it was checked";
-        Err(gone(io::Error::new(io::ErrorKind::NotFound, why)))
+        still(&Darwin, self.pid, self.kin)
     }
 
     /// The path of the file it runs, when that file is still at the path: `None` for a path
