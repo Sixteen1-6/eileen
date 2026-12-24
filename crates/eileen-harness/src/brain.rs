@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::session::{is_brain, mcp_tool_timeout_ms};
 use crate::stream::{self, Block, BrainAt, Line};
-use crate::worker::claude::{ClaudeSession, Output};
+use crate::worker::claude::{ClaudeSession, Output, start_failed};
 use crate::{Doing, DriverError, HarnessConfig};
 
 /// Silence during a brain turn (section 2.3). An idle session has no turn deadline.
@@ -48,7 +48,8 @@ pub trait BrainBackend: Send {
 }
 
 /// One warm Claude process. The component supplies the slot and a fresh instance number
-/// when it starts the process. A failed start gives just that instance's exit.
+/// when it starts the process. A failed start gives just that instance's exit. Every exit says
+/// why, from the error that ended the process, which is logged each time (section 3.3.8).
 #[derive(Debug)]
 pub struct ClaudeBrain {
     cfg: Box<HarnessConfig>,
@@ -67,6 +68,8 @@ struct Active {
     instance: u32,
     tool_timeout: Duration,
     turn: Option<Turn>,
+    /// Whether it was told to stop, which is then what its exit says, whatever came of it.
+    ordered: bool,
 }
 
 /// The turn whose output we are reading. The CLI queues the next user line, so we only
@@ -169,6 +172,13 @@ impl Active {
         {
             return Err(DriverError::UnexpectedMcpServer);
         }
+        // Before the guards below, since a CLI with no sign-in may write no init for the turn. It
+        // may also stay up, so nothing else would end the brain and say why.
+        if let Line::Result(result) = &line
+            && result.auth_failed
+        {
+            return Err(DriverError::SignedOut);
+        }
         // Before the guard below: a call read between turns belongs to none that is still to come.
         if let Line::Assistant(blocks) = &line {
             let turn = self.turn.as_ref().map(|turn| turn.id);
@@ -219,14 +229,14 @@ impl ClaudeBrain {
             || !spec.plugin_dirs.is_empty()
             || spec.model.is_empty()
         {
-            Err(DriverError::NotBrain)
+            Err(start_failed(spec.session, DriverError::NotBrain))
         } else {
             cli.start(&spec, &self.cfg, redactor).await
         };
         if let Err(error) = started {
             let code = if let DriverError::EndedBeforeReady { code } = error { code } else { None };
-            self.pending =
-                Some(BrainEvent::Exited { which, instance, code, reason: BrainExit::Other });
+            let reason = error.brain_exit();
+            self.pending = Some(BrainEvent::Exited { which, instance, code, reason });
             return Err(error);
         }
         let tool_timeout_ms = mcp_tool_timeout_ms(self.cfg.hook_hold_s);
@@ -239,6 +249,7 @@ impl ClaudeBrain {
             instance,
             tool_timeout: Duration::from_millis(u64::from(tool_timeout_ms)),
             turn: None,
+            ordered: false,
         }));
         self.pending =
             Some(BrainEvent::Ready { which, instance, route: Route::CLAUDE, model: spec.model });
@@ -299,15 +310,15 @@ impl BrainBackend for ClaudeBrain {
         loop {
             let until = active.turn.as_ref().map(|turn| turn.until);
             match active.cli.next(&active.redactor, until).await? {
-                Output::Exited { code } => {
+                Output::Exited { code, fault } => {
                     let (which, instance) = (active.which, active.instance);
+                    let reason = if active.ordered {
+                        BrainExit::Ordered
+                    } else {
+                        fault.map_or(BrainExit::Other, DriverError::brain_exit)
+                    };
                     self.active = None;
-                    return Some(BrainEvent::Exited {
-                        which,
-                        instance,
-                        code,
-                        reason: BrainExit::Other,
-                    });
+                    return Some(BrainEvent::Exited { which, instance, code, reason });
                 }
                 // A brain gives only its exit for a failed check (section 3.3.8).
                 Output::Refused(_) => {}
@@ -418,12 +429,15 @@ impl AnyBrain {
         }
     }
 
-    /// Stops the process and waits for its exit. The next event carries the exit code.
+    /// Stops the process and waits for its exit. The next event carries the exit code, with
+    /// `Ordered` as the reason.
     pub async fn stop(&mut self) {
         if let Self::Claude(brain) = self
             && let Some(active) = &mut brain.active
         {
             brain.pending = None;
+            // Before the kill, so a dropped stop leaves an exit that says so.
+            active.ordered = true;
             active.cli.kill().await;
         }
     }
@@ -571,6 +585,7 @@ mod tests {
             instance: 1,
             tool_timeout: Duration::from_secs(150),
             turn: None,
+            ordered: false,
         };
         let call = parse(
             br#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_late","name":"mcp__eileen__jobs_control","input":{}}]},"parent_tool_use_id":null}"#,

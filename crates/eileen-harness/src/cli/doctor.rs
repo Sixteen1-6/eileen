@@ -7,7 +7,10 @@
 //! forwarded into the logs. Exit code 0 is the only one recorded as signed in, so any other
 //! code counts as signed out: the report names the code, asks the user to run `claude auth
 //! login` and starts nothing else; Eileen never runs a login. Nothing here opens a credential
-//! file or anything under a `.claude` folder.
+//! file or anything under a `.claude` folder. So a sign-in that has expired can pass, as JARVIS
+//! saw (`ethanplusai/jarvis` at 16e37bd8, `preflight.py`, which then reads the stored expiry):
+//! only a turn shows it, whose failure Eileen then says (section 3.3.8), and the report says what
+//! to do about it.
 //!
 //! Every probe starts through `eileen_supervisor` as a short tool run, with a deadline, in the
 //! environment a coding worker gets (`session::worker_env`), and the CLI and the toolchains are
@@ -614,7 +617,11 @@ impl fmt::Display for RunningCheck {
 impl fmt::Display for AuthCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SignedIn => f.write_str("yes"),
+            Self::SignedIn => f.write_str(
+                "yes, as far as `claude auth status` knows. It can miss a sign-in that has \
+                 expired, so if Eileen says that Claude Code is not signed in, run `claude auth \
+                 login` yourself.",
+            ),
             Self::SignedOut { exit_code } => write!(
                 f,
                 "no (`claude auth status` exited with code {exit_code}). Please run `claude auth \

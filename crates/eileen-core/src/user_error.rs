@@ -3,6 +3,7 @@
 //! sentences and fixes as the core meets them.
 
 use eileen_contracts::bus::{FixAction, UserError, UserErrorKind};
+use eileen_contracts::harness::BrainExit;
 
 /// A `jobs_dispatch` of `ml_project`, the one kind v0.1 does not run (section 2.5): the
 /// sentence says ML projects on the user's Colab come in the next version and offers what runs
@@ -19,15 +20,48 @@ pub(crate) fn job_kind_unavailable() -> UserError {
     }
 }
 
-/// The primary brain process ended by itself and is started again (`brain/life.rs`). The core is
-/// told no reason, only an exit code, so the fix is the check that finds one: whether the
-/// `claude` CLI is there, new enough and signed in.
-pub(crate) fn brain_stopped() -> UserError {
-    UserError {
-        kind: UserErrorKind::Unexpected,
-        sentence: "The Claude session that answers your questions stopped, and I am starting it \
-                   again."
-            .to_owned(),
-        fix: Some(FixAction::Doctor { area: "claude".to_owned() }),
-    }
+/// The primary brain process ended by itself or could not start, for `reason`, and is started
+/// again (`brain/life.rs`); `None` when the core ordered the exit, which is no error. The fix is
+/// the check of the `claude` CLI, which says how to install, update and sign in to it. It reads no
+/// setting, so a setting that names no brain has none.
+pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
+    let doctor = FixAction::Doctor { area: "claude".to_owned() };
+    Some(UserError {
+        kind: UserErrorKind::BrainStopped,
+        sentence: brain_stopped_sentence(reason)?.to_owned(),
+        fix: (reason != BrainExit::BadSetting).then_some(doctor),
+    })
+}
+
+/// What [`brain_stopped`] says, which is also the answer to a question the exit ended. That
+/// question is not asked again by itself, so each sentence says what to do next.
+///
+/// The CLI is looked for once, as Eileen starts, and an update can put it in another folder, so
+/// one that is missing or too old needs a new start of hers. A new sign-in does not, since a
+/// failed one ends the process, and the next process started finds the new one.
+pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static str> {
+    Some(match reason {
+        BrainExit::Ordered => return None,
+        BrainExit::CliNotFound => {
+            "I can't find Claude Code, so I can't answer: make sure it is installed, then start \
+             me again."
+        }
+        BrainExit::CliTooOld => {
+            "Claude Code is too old for me to use safely, so I can't answer: update it, then \
+             start me again."
+        }
+        BrainExit::SignedOut => {
+            "Claude Code is not signed in, so I can't answer: sign in to it, then ask me again."
+        }
+        BrainExit::TimedOut => {
+            "Claude Code took too long to respond, so I am restarting it: ask me again in a moment."
+        }
+        BrainExit::BadSetting => {
+            "My settings name a brain I can't run, so I can't answer until that is changed."
+        }
+        BrainExit::Other => {
+            "The Claude session that answers your questions stopped, so I am restarting it: ask \
+             me again in a moment."
+        }
+    })
 }

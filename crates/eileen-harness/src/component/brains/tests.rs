@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use eileen_contracts::core_io::{Input, ShimRole};
-use eileen_contracts::harness::{BrainEvent, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint};
+use eileen_contracts::harness::{
+    BrainEvent, BrainExit, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint,
+};
 use eileen_contracts::ids::{Envelope, SessionId, WorkerSessionId};
 use eileen_contracts::jobs::{Route, Toolset};
 use eileen_contracts::ports::{Backpressure, InputSink};
@@ -9,7 +11,7 @@ use eileen_trace::Redactor;
 use tokio::sync::{mpsc, watch};
 
 use super::{
-    BOUNDARY, ModelIds, Out, PROMPT, Process, Shared, brain_session, brain_spec, prompt, run,
+    BOUNDARY, ModelIds, Out, PROMPT, Process, Shared, Stop, brain_session, brain_spec, prompt, run,
 };
 use crate::session::{is_brain, shim_role};
 use crate::{BrainModel, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds};
@@ -97,7 +99,7 @@ impl SessionEndpoints for Closed {
 
 /// Runs a process whose route has no driver, so it ends at once, and gives what the core was
 /// told. `slot` does what the component does to the slot's stop flag first.
-async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
+async fn told(slot: impl FnOnce(watch::Sender<Stop>) -> Option<watch::Sender<Stop>>) -> Vec<Input> {
     let session = SessionId::from_parts(1_700_000_000_000, 41);
     let cfg = HarnessConfig::default();
     let told = Arc::new(Told::default());
@@ -112,7 +114,7 @@ async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<boo
     };
     let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
     let (_commands, commands) = mpsc::channel(1);
-    let (stop, stopped) = watch::channel(false);
+    let (stop, stopped) = watch::channel(None);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let spec = brain_spec(brain_session(session, 1), &model, "");
     let _held = slot(stop);
@@ -122,13 +124,18 @@ async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<boo
 
 #[tokio::test]
 async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
-    let is_exit =
-        |inputs: &[Input]| matches!(inputs, [Input::Brain(BrainEvent::Exited { instance: 1, .. })]);
-    assert!(is_exit(&told(Some).await), "its slot is still held");
-    let retired = told(|stop| {
-        stop.send_replace(true);
-        None
-    });
-    assert!(is_exit(&retired.await), "the core stopped it, and its slot has gone");
+    let why = |inputs: Vec<Input>| match inputs[..] {
+        [Input::Brain(BrainEvent::Exited { instance: 1, reason, .. })] => Some(reason),
+        _ => None,
+    };
+    // Its route is not built.
+    assert_eq!(why(told(Some).await), Some(BrainExit::BadSetting), "its slot is still held");
+    for reason in [BrainExit::Ordered, BrainExit::Other] {
+        let stopped = told(|stop| {
+            stop.send_replace(Some(reason));
+            None
+        });
+        assert_eq!(why(stopped.await), Some(reason), "what stopped it, and its slot has gone");
+    }
     assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
 }

@@ -18,9 +18,11 @@ use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
-use super::worker::{Scratch, refusals, script, spec, with_logs};
+use super::worker::{Scratch, faults, refusals, script, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
+/// The readiness deadline of the test whose stub never gets ready: a real wait, as in `it::worker`.
+const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 const SLOT: BrainSlot = BrainSlot::Spare;
 const INSTANCE: u32 = 17;
 const TURN_ONE: TurnId = TurnId::from_parts(1, 1);
@@ -28,6 +30,16 @@ const TURN_TWO: TurnId = TurnId::from_parts(1, 2);
 const TURNS: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
 
 fn brain(dir: &Path, lines: &str) -> (AnyBrain, SessionSpec) {
+    brain_running(dir, lines, PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness")), HANG)
+}
+
+/// [`brain`], with `claude_exe` as its CLI and `init_deadline` as its readiness deadline.
+fn brain_running(
+    dir: &Path,
+    lines: &str,
+    claude_exe: PathBuf,
+    init_deadline: Duration,
+) -> (AnyBrain, SessionSpec) {
     let spec = SessionSpec {
         kind: JobKind::Act,
         toolsets: vec![Toolset::Brain, Toolset::Act],
@@ -50,9 +62,9 @@ fn brain(dir: &Path, lines: &str) -> (AnyBrain, SessionSpec) {
     let cfg = HarnessConfig {
         data_dir: dir.to_owned(),
         shim_exe: dir.join("eileen-shim"),
-        claude_exe: PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness")),
+        claude_exe,
         host: HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() },
-        init_deadline: HANG,
+        init_deadline,
         ..HarnessConfig::default()
     };
     (brain_for(Route::CLAUDE, &cfg).unwrap(), spec)
@@ -111,11 +123,12 @@ async fn first_answer(brain: &mut AnyBrain) {
     finish_answer(brain, TURN_ONE, &["It is ", "half past three."]).await;
 }
 
-async fn exited(brain: &mut AnyBrain) {
+async fn exited(brain: &mut AnyBrain, why: BrainExit) {
     let event = next(brain).await;
     assert!(
-        matches!(event, Some(BrainEvent::Exited { which: SLOT, instance: INSTANCE, .. })),
-        "only the instance's exit: {event:?}"
+        matches!(event, Some(BrainEvent::Exited { which: SLOT, instance: INSTANCE, reason, .. })
+            if reason == why),
+        "only the instance's exit, for {why:?}: {event:?}"
     );
     assert_eq!(next(brain).await, None, "the exit is final");
     assert_eq!(
@@ -138,7 +151,7 @@ async fn ready_precedes_both_turns_and_never_repeats() {
     prompt(&mut brain, TURN_TWO, "What's next?").await;
     finish_answer(&mut brain, TURN_TWO, &["You have ", "one meeting ", "at four."]).await;
     timeout(HANG, brain.stop()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Ordered).await;
 }
 
 #[tokio::test]
@@ -153,7 +166,7 @@ async fn an_interrupt_allows_one_replacement_before_the_previous_result() {
     finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
     finish_answer(&mut brain, TURN_TWO, &["You have ", "one meeting ", "at four."]).await;
     timeout(HANG, brain.stop()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Ordered).await;
 }
 
 #[tokio::test]
@@ -168,7 +181,7 @@ async fn a_failed_interrupt_cannot_admit_a_replacement() {
     );
     finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;
     timeout(HANG, brain.stop()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Ordered).await;
 }
 
 /// The delta proves the driver has read the init and any preceding tool events. The stub
@@ -208,7 +221,7 @@ async fn a_silent_turn_expires_even_when_reads_are_dropped() {
     time::advance(Duration::from_secs(2)).await;
     // The OS waits for the child on the real clock.
     time::resume();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::TimedOut).await;
 }
 
 #[tokio::test]
@@ -231,7 +244,7 @@ async fn only_outstanding_eileen_tools_pause_the_silence_deadline() {
     // Even a lost result pauses for at most MCP_TOOL_TIMEOUT (150 s by default).
     time::advance(Duration::from_secs(121)).await;
     time::resume();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::TimedOut).await;
 
     // An error also finishes the call. An unrelated tool buys no extra time.
     events.push(json!({"type":"user","message":{"content":[
@@ -241,7 +254,7 @@ async fn only_outstanding_eileen_tools_pause_the_silence_deadline() {
     time::pause();
     time::advance(Duration::from_secs(31)).await;
     time::resume();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::TimedOut).await;
 }
 
 #[tokio::test]
@@ -275,7 +288,7 @@ fn a_second_turn_cannot_use_the_first_turns_init() {
         brain.interrupt().await.unwrap();
         prompt(&mut brain, TURN_TWO, "What's next?").await;
         finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
-        exited(&mut brain).await;
+        exited(&mut brain, BrainExit::Other).await;
     });
     assert_eq!(refusals(&logs), [DriverError::MissingInit.to_string()]);
     assert!(!format!("{logs:?}").contains("You have "), "no CLI text in the log");
@@ -292,20 +305,101 @@ fn an_extra_server_at_init_stops_the_brain_before_its_text() {
     let ((), logs) = with_logs(async {
         let mut brain = ready(&dir, &lines).await;
         prompt(&mut brain, TURN_ONE, "What time is it?").await;
-        exited(&mut brain).await;
+        exited(&mut brain, BrainExit::Other).await;
     });
     assert_eq!(refusals(&logs), [DriverError::UnexpectedMcpServer.to_string()]);
     assert!(!format!("{logs:?}").contains("unexpected-connector"));
 }
 
-#[tokio::test]
-async fn a_worker_spec_cannot_start_a_brain() {
+#[test]
+fn a_worker_spec_cannot_start_a_brain() {
     let dir = Scratch::new();
-    let (mut brain, _) = brain(&dir, TURNS);
-    let redactor = Arc::new(Redactor::new());
-    assert_eq!(brain.start(spec(), SLOT, INSTANCE, &redactor).await, Err(DriverError::NotBrain));
-    assert_eq!(redactor.literal_count(), 0);
-    exited(&mut brain).await;
+    let ((), logs) = with_logs(async {
+        let (mut brain, _) = brain(&dir, TURNS);
+        let redactor = Arc::new(Redactor::new());
+        let started = brain.start(spec(), SLOT, INSTANCE, &redactor).await;
+        assert_eq!(started, Err(DriverError::NotBrain));
+        assert_eq!(redactor.literal_count(), 0);
+        exited(&mut brain, BrainExit::Other).await;
+    });
+    assert_eq!(faults(&logs), [DriverError::NotBrain.to_string()]);
+}
+
+#[test]
+fn a_cli_that_is_not_there_is_the_reason_and_is_logged_once() {
+    let dir = Scratch::new();
+    let gone = DriverError::Spawn { kind: std::io::ErrorKind::NotFound };
+    // Gone since Eileen started, as an update leaves the release it replaced, and never found.
+    for (exe, error) in
+        [(dir.join("no-such-claude"), gone), (PathBuf::new(), DriverError::NoExecutable)]
+    {
+        let ((), logs) = with_logs(async {
+            let (mut brain, spec) = brain_running(&dir, TURNS, exe, HANG);
+            let redactor = Arc::new(Redactor::new());
+            let started = brain.start(spec, SLOT, INSTANCE, &redactor).await;
+            assert_eq!(started, Err(error));
+            assert_eq!(redactor.literal_count(), 0, "the session released its tokens");
+            exited(&mut brain, BrainExit::CliNotFound).await;
+        });
+        assert_eq!(faults(&logs), [error.to_string()]);
+        assert!(!format!("{logs:?}").contains("no-such-claude"), "no path in the log");
+    }
+}
+
+#[test]
+fn a_brain_not_ready_by_its_deadline_took_too_long() {
+    let dir = Scratch::new();
+    let pending = fs::read_to_string(script("driver-pending.ndjson")).unwrap();
+    let ((), logs) = with_logs(async {
+        let exe = PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness"));
+        let (mut brain, spec) = brain_running(&dir, &pending, exe, SHORT_DEADLINE);
+        let redactor = Arc::new(Redactor::new());
+        let started = timeout(HANG, brain.start(spec, SLOT, INSTANCE, &redactor)).await.unwrap();
+        assert_eq!(started, Err(DriverError::ReadyDeadline { secs: 1 }));
+        exited(&mut brain, BrainExit::TimedOut).await;
+    });
+    assert_eq!(faults(&logs), [DriverError::ReadyDeadline { secs: 1 }.to_string()]);
+}
+
+/// A turn as a signed-out CLI answers it (`docs/research/2026-10-subscription-harnesses.md`,
+/// lesson 2): `text` in a message of its own and again in a failed `result`, and the process
+/// stays up. Without `init_first` the failed `result` is all it writes.
+fn signed_out(init_first: bool, text: &str) -> String {
+    let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
+    let message = event(json!({
+        "type": "assistant", "error": "authentication_failed",
+        "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] },
+    }));
+    let result = event(json!({
+        "type": "result", "subtype": "success", "is_error": true, "num_turns": 1,
+        "duration_ms": 120, "duration_api_ms": 0, "api_error_status": null, "result": text,
+    }));
+    let stays_up = json!({ "kind": "delay", "ms": 600_000 }).to_string();
+    let mut turns = TURNS.lines().map(str::to_owned);
+    let (question, init) = (turns.next().unwrap(), turns.next().unwrap());
+    let script = if init_first {
+        vec![question, init, message, result, stays_up]
+    } else {
+        // Behind the delay the init is never played, but the stub gets ready by its servers.
+        vec![question, result, stays_up, init]
+    };
+    script.join("\n")
+}
+
+#[test]
+fn a_signed_out_cli_ends_the_brain_with_that_reason() {
+    let dir = Scratch::new();
+    let never = "Not logged in \u{b7} Please run /login";
+    let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
+    for (init_first, text) in [(true, never), (true, expired), (false, never)] {
+        let ((), logs) = with_logs(async {
+            let mut brain = ready(&dir, &signed_out(init_first, text)).await;
+            brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+            exited(&mut brain, BrainExit::SignedOut).await;
+        });
+        assert_eq!(refusals(&logs), [DriverError::SignedOut.to_string()]);
+        assert!(!format!("{logs:?}").contains(text), "no CLI text in the log");
+    }
 }
 
 #[tokio::test]
@@ -317,7 +411,7 @@ async fn a_failed_readiness_check_gives_only_exited() {
     let started = timeout(HANG, brain.start(spec, SLOT, INSTANCE, &redactor)).await.unwrap();
     assert_eq!(started, Err(DriverError::EileenNotConnected), "failed at mcp_status");
     assert_eq!(redactor.literal_count(), 0, "the session released its tokens");
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Other).await;
 }
 
 #[tokio::test]
@@ -327,7 +421,7 @@ async fn a_memory_path_on_the_first_turn_stops_the_brain_before_its_text() {
         TURNS.replacen(r#""tools":[]"#, r#""tools":[],"memory_paths":{"auto":"unexpected"}"#, 1);
     let mut brain = ready(&dir, &lines).await;
     brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Other).await;
 }
 
 #[test]
@@ -344,7 +438,7 @@ fn a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load
         let mut brain = ready(&dir, &lines.join("\n")).await;
         first_answer(&mut brain).await;
         brain.turn(TURN_TWO, "What's next?".to_owned()).await.unwrap();
-        exited(&mut brain).await;
+        exited(&mut brain, BrainExit::Other).await;
     });
     assert_eq!(logs.events_named(names::WORKER_COMPACTED)[0].fields["trigger"], "manual");
     assert_eq!(refusals(&logs), [DriverError::EileenNotConnected.to_string()]);
@@ -361,7 +455,7 @@ async fn a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text() {
     assert_ne!(lines, TURNS, "the script names the CLI it was recorded on");
     let mut brain = ready(&dir, &lines).await;
     brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::CliTooOld).await;
 }
 
 #[tokio::test]
@@ -372,5 +466,5 @@ async fn losing_eileen_at_the_second_init_stops_the_brain_before_its_text() {
     let mut brain = ready(&dir, &lines).await;
     first_answer(&mut brain).await;
     brain.turn(TURN_TWO, "What's next?".to_owned()).await.unwrap();
-    exited(&mut brain).await;
+    exited(&mut brain, BrainExit::Other).await;
 }

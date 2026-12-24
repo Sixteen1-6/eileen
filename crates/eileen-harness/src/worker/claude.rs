@@ -14,7 +14,7 @@
 //!   `initialize`, then `mcp_status` until `eileen` is `connected`, all within
 //!   `HarnessConfig::init_deadline`. A session whose `eileen` is `failed` (or any status but
 //!   `pending`) is killed and never bound (section 2.5), with a `worker.refused` log; any other
-//!   start that fails (the deadline, an exit, an error reply) logs `worker.fault`.
+//!   start that fails, before its process exists too, logs `worker.fault`.
 //! - `prompt` writes one user line. An interrupt needs a capability from a checked init.
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
 //! - `next` checks every init before handing it to either driver. A CLI under
@@ -77,11 +77,12 @@ const KEPT_LINE_CAPACITY: usize = 64 * 1024;
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
 /// The shared driver passes on checked lines and exactly one exit per started session, with
-/// the refusal of an init it held back just before that exit.
+/// the refusal of an init it held back just before that exit. The exit carries the error the
+/// session was ended for, none when it exited by itself or was told to stop.
 pub(crate) enum Output {
     Line(Line),
     Refused(WorkerRefusal),
-    Exited { code: Option<i32> },
+    Exited { code: Option<i32>, fault: Option<DriverError> },
 }
 
 #[derive(Debug)]
@@ -96,12 +97,14 @@ pub(crate) struct ClaudeSession {
     ending: Option<Ending>,
     /// Set before awaiting the kill so a dropped read cannot lose the reason for the exit.
     refusal: Option<WorkerRefusal>,
+    /// The error the session was ended for, set as `refusal` is.
+    fault: Option<DriverError>,
     exit: Option<Exit>,
 }
 
 impl ClaudeSession {
     pub(crate) const fn new() -> Self {
-        Self { session: None, ending: None, refusal: None, exit: None }
+        Self { session: None, ending: None, refusal: None, fault: None, exit: None }
     }
 
     pub(crate) const fn running(&self) -> bool {
@@ -112,6 +115,7 @@ impl ClaudeSession {
     pub(super) async fn discard_exit(&mut self) {
         self.finish_ending().await;
         self.refusal = None;
+        self.fault = None;
         self.exit = None;
     }
 
@@ -152,24 +156,32 @@ impl ClaudeSession {
     /// session; a write after one that was dropped partway does the same.
     async fn write(&mut self, line: &str) -> Result<(), DriverError> {
         let session = self.session_mut()?;
-        let id = session.id;
         let written = if session.process.io.torn {
             Err(DriverError::Write { kind: io::ErrorKind::Interrupted })
         } else {
             session.process.io.write(line).await
         };
         if let Err(error) = written {
-            tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault = %error);
-            self.kill().await;
+            self.fail(error).await;
             return Err(error);
         }
         Ok(())
     }
 
-    /// Kills the session for a policy reason (section 2.5, D77) and logs why.
+    /// Kills the session for what the CLI reported (sections 2.5 and 3.3.8, D77) and logs why.
     pub(crate) async fn refuse(&mut self, reason: DriverError) {
         if let Some(session) = &self.session {
             tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session.id, reason = %reason);
+            self.fault = Some(reason);
+        }
+        self.kill().await;
+    }
+
+    /// Kills the session for a fault in it, and logs the fault.
+    async fn fail(&mut self, fault: DriverError) {
+        if let Some(session) = &self.session {
+            tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault = %fault);
+            self.fault = Some(fault);
         }
         self.kill().await;
     }
@@ -225,6 +237,8 @@ impl ClaudeSession {
         }
     }
 
+    /// Starts the session `spec` describes, waits until it is ready and gives its process id.
+    /// A start that fails is logged here, whatever failed.
     pub(crate) async fn start(
         &mut self,
         spec: &SessionSpec,
@@ -234,43 +248,11 @@ impl ClaudeSession {
         if self.session.is_some() {
             return Err(DriverError::AlreadyStarted);
         }
-        unsupported(spec)?;
-        if !cfg.claude_exe.is_absolute() {
-            return Err(DriverError::NoExecutable);
-        }
-        let files = session_files(spec, cfg, &cfg.host)?;
-        let secrets = register_tokens(redactor, spec)?;
-        write_files(&files).await?;
-        let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
-        let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
-        if let Err(asked) = process.wait_ready(cfg.init_deadline).await {
-            let id = spec.session;
-            // Ended like any session, so its tokens stay registered to its last stderr line.
-            let mut ending = Ending::new(id, process, secrets);
-            let error = match asked {
-                // Its own exit code says why, so it is waited for before any kill.
-                Asked::Ended => DriverError::EndedBeforeReady { code: ending.finish().await },
-                Asked::Failed(error) => {
-                    ending.kill();
-                    ending.finish().await;
-                    error
-                }
-            };
-            if error == DriverError::EileenNotConnected {
-                tracing::warn!(name: names::WORKER_REFUSED, ws_id = %id, reason = %error);
-            } else {
-                tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault = %error);
-            }
-            return Err(error);
-        }
-        let pid = process.pid;
-        self.session = Some(Session {
-            id: spec.session,
-            process,
-            init: None,
-            requests: Requests::default(),
-            _secrets: secrets,
-        });
+        let session = Session::start(spec, cfg, redactor)
+            .await
+            .map_err(|error| start_failed(spec.session, error))?;
+        let pid = session.process.pid;
+        self.session = Some(session);
         Ok(pid)
     }
 
@@ -297,7 +279,7 @@ impl ClaudeSession {
                 return Some(Output::Refused(reason));
             }
             if let Some(Exit { code }) = self.exit.take() {
-                return Some(Output::Exited { code });
+                return Some(Output::Exited { code, fault: self.fault.take() });
             }
             let session = self.session.as_mut()?;
             let stdout = &mut session.process.io.stdout;
@@ -306,9 +288,7 @@ impl ClaudeSession {
                 tokio::select! {
                     biased;
                     () = tokio::time::sleep_until(until) => {
-                        let fault = "the brain turn passed its silence deadline";
-                        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
-                        self.kill().await;
+                        self.fail(DriverError::SilenceDeadline).await;
                         continue;
                     }
                     body = stdout.next() => body,
@@ -340,6 +320,49 @@ struct Session {
     /// The session's tokens, registered with the redactor while it lives, and in `Ending`
     /// until its last stderr line is logged.
     _secrets: Vec<LiteralGuard>,
+}
+
+impl Session {
+    async fn start(
+        spec: &SessionSpec,
+        cfg: &HarnessConfig,
+        redactor: &Arc<Redactor>,
+    ) -> Result<Self, DriverError> {
+        unsupported(spec)?;
+        if !cfg.claude_exe.is_absolute() {
+            return Err(DriverError::NoExecutable);
+        }
+        let files = session_files(spec, cfg, &cfg.host)?;
+        let secrets = register_tokens(redactor, spec)?;
+        write_files(&files).await?;
+        let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
+        let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
+        let id = spec.session;
+        if let Err(asked) = process.wait_ready(cfg.init_deadline).await {
+            // Ended like any session, so its tokens stay registered to its last stderr line.
+            let mut ending = Ending::new(id, process, secrets);
+            return Err(match asked {
+                // Its own exit code says why, so it is waited for before any kill.
+                Asked::Ended => DriverError::EndedBeforeReady { code: ending.finish().await },
+                Asked::Failed(error) => {
+                    ending.kill();
+                    ending.finish().await;
+                    error
+                }
+            });
+        }
+        Ok(Self { id, process, init: None, requests: Requests::default(), _secrets: secrets })
+    }
+}
+
+/// Logs why a session's start failed, and gives the error back.
+pub(crate) fn start_failed(session: WorkerSessionId, error: DriverError) -> DriverError {
+    if error == DriverError::EileenNotConnected {
+        tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session, reason = %error);
+    } else {
+        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);
+    }
+    error
 }
 
 /// A session being ended. The wait it is in keeps its deadline here, so a dropped
