@@ -4,7 +4,7 @@
 //! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
 //! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
-//! ([`EXHAUSTIVE`]). WP1 adds the others.
+//! ([`EXHAUSTIVE`]), and [`crate::handoff`] checks 17. WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -55,6 +55,12 @@
 //!   one utterance; and if it lands while the user talks, its text is never said (`speeds`).
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
+//! - 17, `handoffs_stop_and_end_truly` ([`HandoffWatch`]): a stop reaches a handoff to a screen
+//!   driver in its step, and within [`STOP_BOUND_MS`] the handoff is over or the user is told that
+//!   the driver did not stop. The driver's processes are ended only after a stop, no sooner than
+//!   [`ENDED_AFTER_MS`]. It gets the task once, never after a stop and never while it is at work
+//!   on something else. No end is reported while it acts on the task or still may, two never share
+//!   a desktop, and once it is done its handoff ends.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -69,6 +75,7 @@ use serde_json::Value;
 mod audio;
 mod audio_watch;
 mod brain;
+mod handoffs;
 mod jobs;
 mod rows;
 mod speeds;
@@ -81,6 +88,7 @@ pub use audio::{
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
+pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 pub(crate) use rows::{
