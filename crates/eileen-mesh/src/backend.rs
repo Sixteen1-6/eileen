@@ -152,12 +152,14 @@ pub struct Question {
     pub parts: Vec<QuestionPart>,
 }
 
-/// Whether an agent in this state does nothing more until somebody acts: its turn is over, it asks
-/// something, or it is gone.
+/// Whether an agent does nothing more until whoever gave it work acts: its turn is over, it asks
+/// something, or it is gone. One that waits for a permission is not among them. Only the person
+/// gives that, at the owner's core, so whoever waits for the agent can do nothing but go on waiting.
 #[must_use]
-pub const fn needs_somebody(state: AgentState) -> bool {
-    match state {
-        AgentState::Waiting | AgentState::Idle | AgentState::Ended => true,
+pub const fn needs_somebody(agent: &Agent) -> bool {
+    match agent.state {
+        AgentState::Waiting => agent.question.is_some(),
+        AgentState::Idle | AgentState::Ended => true,
         AgentState::Starting | AgentState::Working | AgentState::Other => false,
     }
 }

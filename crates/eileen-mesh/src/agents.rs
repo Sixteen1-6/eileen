@@ -262,9 +262,12 @@ impl Agents {
             return record.settle(None, Vec::new());
         }
         let open = record.open.get(&answer.question).map(|asked| &asked.event);
-        if !matches!(open, Some(AgentEvent::Asked { parts }) if parts.len() == answer.answers.len())
-        {
+        let Some(AgentEvent::Asked { parts }) = open else {
             return Err(Refusal::new(NOT_OPEN, "that question is not open"));
+        };
+        if parts.len() != answer.answers.len() {
+            let text = format!("that question takes {} answers, one for each part", parts.len());
+            return Err(Refusal::new(BAD_REQUEST, &text));
         }
         record.takes_words()?;
         for text in &answer.answers {

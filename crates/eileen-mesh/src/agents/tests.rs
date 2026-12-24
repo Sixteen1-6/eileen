@@ -123,7 +123,7 @@ fn an_answer_goes_only_to_the_question_it_names_and_once() {
     let question = news[0].seq;
     assert_eq!(state(&mut agents, 1), AgentState::Waiting);
     assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "blue")), WAITING, "no answer");
-    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question, &["blue"])), NOT_OPEN);
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question, &["blue"])), BAD_REQUEST);
     assert_eq!(refused(&mut agents, name::ANSWER, &answer(question + 1, &["a", "b"])), NOT_OPEN);
 
     let good = answer(question, &["blue", "two"]);

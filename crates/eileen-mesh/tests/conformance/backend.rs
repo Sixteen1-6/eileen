@@ -17,7 +17,7 @@ use eileen_contracts::mesh::{
 use eileen_mesh::agents::{CONFLICT, ENDED, NO_AGENT, NOT_OPEN, WAITING};
 use eileen_mesh::backend::{Happened, MeshBackend, MeshError, MeshEvent, Reach};
 use eileen_mesh::host::{Running, Session, SessionStarter, Told};
-use eileen_mesh::node::MachineId;
+use eileen_mesh::node::{BAD_REQUEST, MachineId};
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -173,8 +173,12 @@ impl Bench<'_> {
             question: number,
             answers: words.iter().map(|&word| word.to_owned()).collect(),
         };
-        for wrong in [answer(question.number, &["blue"]), answer(9999, &["blue", "2"])] {
-            assert_eq!(refused(self.backend.answer(&self.machine, wrong).await), NOT_OPEN);
+        let wrong = [
+            (answer(question.number, &["blue"]), BAD_REQUEST),
+            (answer(9999, &["blue", "2"]), NOT_OPEN),
+        ];
+        for (wrong, code) in wrong {
+            assert_eq!(refused(self.backend.answer(&self.machine, wrong).await), code);
         }
         let right = answer(question.number, &["blue", "2"]);
         self.backend.answer(&self.machine, right.clone()).await.unwrap();
