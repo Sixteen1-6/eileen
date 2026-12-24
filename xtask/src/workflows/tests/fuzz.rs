@@ -1,10 +1,11 @@
-//! `fuzz.yml`, the fuzzing other workflows call, and `long.yml`, which calls it on demand and for
-//! the `fuzz-10m` label (BUILD.md section 4.6). The step that picks the targets and splits them
-//! over the runners is run here with a stand-in cargo, since a mistake in it would show only as
-//! a night that fuzzed less than it says.
+//! `fuzz.yml`, the fuzzing other workflows call, `long.yml`, which calls it on demand and for the
+//! `fuzz-10m` label, and `ci.yml`'s build of the fuzz targets (BUILD.md section 4.6). The step
+//! that picks the targets and splits them over the runners is run here with a stand-in cargo,
+//! since a mistake in it would show only as a night that fuzzed less than it says.
 
-use super::{job, position, steps};
+use super::{CI, job, position, steps};
 
+const INSTALL: &str = include_str!("../../../../.github/actions/cargo-fuzz/action.yml");
 const FUZZ: &str = include_str!("../../../../.github/workflows/fuzz.yml");
 const LONG: &str = include_str!("../../../../.github/workflows/long.yml");
 
@@ -38,7 +39,7 @@ fn long_runs_start_from_the_actions_tab_or_the_fuzz_label() {
 }
 
 #[test]
-fn each_part_is_fuzzed_by_xtask_with_the_pinned_cargo_fuzz() {
+fn each_part_keeps_what_a_failed_run_leaves() {
     let job = job(FUZZ, "fuzz");
     let text = job.join("\n");
     for line in [
@@ -51,26 +52,48 @@ fn each_part_is_fuzzed_by_xtask_with_the_pinned_cargo_fuzz() {
     }
 
     let steps = steps(&job);
-    let nightly = position(&steps, &["cd fuzz && rustup toolchain install --no-self-update"]);
-    let install = &steps[position(&steps, &["cargo-fuzz.tar.gz"])];
-    let version = format!("VERSION: {}\n", crate::fuzz::CARGO_FUZZ);
-    assert!(install.contains(&version), "the one `cargo xtask fuzz` asks for: {install}");
-    let sha = install
-        .lines()
-        .find_map(|line| line.strip_prefix("SHA256: "))
-        .expect("the archive's SHA-256");
-    assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "{sha}");
-    assert!(install.contains("sha256sum --check --strict"), "{install}");
-    let fuzz = position(&steps, &["id: fuzz\n"]);
-    assert!(nightly < fuzz, "the nightly is installed before the run");
-    for step in &steps[nightly..fuzz] {
-        assert!(step.contains("timeout-minutes: 5\n"), "the job has ten minutes for both: {step}");
-    }
     let keep = &steps[position(&steps, &["uses: actions/upload-artifact@"])];
     for path in ["fuzz/artifacts/\n", "fuzz/target/fuzz-logs/\n", "fuzz/target/fuzz-report.md\n"] {
         assert!(keep.contains(path), "{path} is kept: {keep}");
     }
     assert!(keep.contains("if: always() && steps.fuzz.outcome != 'success'"), "{keep}");
+}
+
+/// Both jobs that need cargo-fuzz and its nightly install them the same way, before they use them.
+#[test]
+fn the_tools_are_pinned_and_there_before_they_are_used() {
+    let install = steps(&INSTALL.lines().collect::<Vec<_>>());
+    position(&install, &["cd fuzz && rustup toolchain install --no-self-update"]);
+    let archive = &install[position(&install, &["cargo-fuzz.tar.gz"])];
+    let version = format!("VERSION: {}\n", crate::fuzz::CARGO_FUZZ);
+    assert!(archive.contains(&version), "the one `cargo xtask fuzz` asks for: {archive}");
+    let sha = archive.lines().find_map(|line| line.strip_prefix("SHA256: ")).unwrap();
+    assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "{sha}");
+    let checked = archive.find("| sha256sum --check --strict\n").unwrap();
+    assert!(checked < archive.find("tar --extract").unwrap(), "checked, then unpacked: {archive}");
+
+    let build = "run: cargo --locked xtask fuzz --build\n";
+    for (workflow, name, used) in [(FUZZ, "fuzz", "id: fuzz\n"), (CI, "fuzz-build", build)] {
+        let steps = steps(&job(workflow, name));
+        let install =
+            position(&steps, &["uses: $/.github/actions/cargo-fuzz\n", "timeout-minutes: 10\n"]);
+        assert!(install < position(&steps, &[used]), "{name}: {steps:#?}");
+    }
+}
+
+/// `all-green` takes a skipped job for a passed one, so nothing but `plan` may skip the build.
+#[test]
+fn a_pull_request_that_breaks_a_target_cannot_merge() {
+    let job = job(CI, "fuzz-build");
+    let lines: Vec<&str> = job.iter().map(|line| line.trim()).collect();
+    assert!(lines.contains(&"needs: plan"), "{job:#?}");
+    let conditions: Vec<&&str> = lines.iter().filter(|line| line.contains("if:")).collect();
+    let code = "if: github.event_name == 'pull_request' && needs.plan.outputs.rust == 'true'";
+    assert_eq!(conditions, [&code], "the job's own, and none on a step");
+    assert!(!lines.iter().any(|line| line.contains("continue-on-error")), "{job:#?}");
+    let all_green = super::job_text("all-green");
+    let needs = all_green.lines().find_map(|line| line.trim().strip_prefix("needs: [")).unwrap();
+    assert!(needs.trim_end_matches(']').split(", ").any(|name| name == "fuzz-build"), "{needs}");
 }
 
 /// What a job is given reaches the scripts that the tests below run.

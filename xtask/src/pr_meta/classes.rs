@@ -202,6 +202,7 @@ mod tests {
             "fuzz/Cargo.lock",
             "rust-toolchain.toml",
             "fuzz/rust-toolchain.toml",
+            "fuzz/fuzz_targets/hud_line.rs",
             ".cargo/config.toml",
             ".config/nextest.toml",
             ".github/PULL_REQUEST_TEMPLATE.md",
