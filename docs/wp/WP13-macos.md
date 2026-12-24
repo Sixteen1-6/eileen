@@ -285,14 +285,15 @@ connection is (`ipc/macos/tcp.rs`):
 - **More rules no test fails without**, found the same way: the IPv4 flag of a socket's record, the
   addresses beside the ports in the loopback match, and the kill of a child that could not be
   entered in its job.
-- **What another run started** is refused (`ipc/macos/runs.rs`). A crash leaves processes behind that
-  are older than the next core, and a second Eileen, as a Mesh node beside `eileen run`, starts some
-  that no registry of the first holds. So each run says which process it is before its first
-  child, with an empty file: `eileen/runs.d/<boot>.<form>.<process id>.<number>.<coalition>`, made by
-  `ipc::adopt_orphans`. A check reads the names and walks the caller's parents once, and the caller
-  is outside only if that chain shows it outside this run and outside each of those. Saving the
-  leaders of a run's jobs would not help, since an orphan's chain is broken already, and asking for
-  a whole chain to launchd would refuse everything under a `tmux` server older than the core.
+- **What another run started** is refused (`ipc/macos/runs.rs`). A crash leaves processes behind
+  that are older than the next core, and a second Eileen, as a Mesh node beside `eileen run`, starts
+  some that no registry of the first holds. So each run says which process it is before its first
+  child, with an empty file made by `ipc::adopt_orphans`:
+  `eileen/runs.d/<boot>.<form>.<process id>.<number>.<coalition>`. A check reads the names and walks
+  the caller's parents once, and the caller is outside only if that chain shows it outside this run
+  and outside each of those. Saving the leaders of a run's jobs would not help, since an orphan's
+  chain is broken already, and asking for a whole chain to launchd would refuse everything under a
+  `tmux` server older than the core.
   - **Refused with no sure answer.** A mark that cannot be read, a folder that is not the user's
     alone, more than 256 files, and no mark of this run's own among them. The marks are read before
     the parents: the other way round, a run could be passed in the walk, end, and have its mark taken
@@ -302,8 +303,8 @@ connection is (`ipc/macos/tcp.rs`):
     counts there after them. A list of processes alone can miss one, since macOS cuts it to the
     number of processes counted before it. And that of a run that has ended while an earlier one of
     the same coalition stays, since whoever is outside the earlier one is outside this one too. One
-    run at a time takes marks away, under a lock that none waits for: two at once could each drop a
-    mark that the other relied on.
+    run at a time takes marks away, under a lock that a run that starts does not wait for: two at
+    once could each drop a mark that the other relied on.
   - **At the end.** `ipc::end_run` lets the process start no more children, and takes its mark away
     if nothing it started lives. Without it every run that ends in order would leave a mark, and
     refuse the background processes that the user starts later from the same terminal. It tries for
