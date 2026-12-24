@@ -88,9 +88,10 @@ fn a_session_file_of_another_format_is_refused_with_its_number() {
     assert!(said.contains("is of format 2") && said.contains("only format 1"), "{said}");
 }
 
+/// 1 KiB, as BUILD.md section 3.3.9 has it.
 #[test]
 fn a_session_file_is_read_up_to_its_bound_and_no_further() {
-    let longest = format!("{:<SESSION_FILE_MAX_BYTES$}", whole());
+    let longest = format!("{:<1024}", whole());
     assert_eq!(longest.len(), SESSION_FILE_MAX_BYTES);
     assert!(SessionFile::read(longest.as_bytes()).is_ok());
     let longer = format!("{longest} ");

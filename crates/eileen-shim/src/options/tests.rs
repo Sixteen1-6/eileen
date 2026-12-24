@@ -67,6 +67,8 @@ fn the_session_role_takes_its_file_alone_and_no_other_role_takes_one() {
         (format!("--role session --file {FILE} --session {worker}"), UsageError::Role),
         (format!("--file {FILE}"), UsageError::Arguments),
         (format!("--pipe p --role brain --file {FILE}"), UsageError::Role),
+        (format!("--pipe p --role librarian --file {FILE}"), UsageError::Role),
+        (format!("--pipe p --role dev --file {FILE}"), UsageError::Role),
         (format!("--pipe p --role worker --session {worker} --file {FILE}"), UsageError::Role),
     ] {
         assert_eq!(read(&args, "t", "42"), Err(expected), "{args}");

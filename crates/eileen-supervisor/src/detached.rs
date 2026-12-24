@@ -1,5 +1,5 @@
-//! The guard's spawn: the one child started outside every Eileen Job Object, so it survives
-//! the core (section 2.1 rule 1).
+//! The guard's spawn: the one child that leaves every Eileen Job Object, so it survives the core
+//! (section 2.1 rule 1).
 //!
 //! On Windows it is created with `CREATE_BREAKAWAY_FROM_JOB`, which matters only when Eileen
 //! itself runs inside someone else's job; when that job refuses breakaway (access denied) it

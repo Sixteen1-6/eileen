@@ -11,9 +11,14 @@ use crate::child::{ChildSpec, base_command};
 /// and whoever started this process and waits for it waits for the program. Of `spec` only the
 /// program, its arguments, its environment and its folder count.
 ///
+/// Call it before this process prints or starts anything, and after an error only report that and
+/// end. Text that waits for the end of its line is lost, and a start that failed has changed this
+/// process: it may be in the folder of `spec`, and a write to a closed pipe ends it.
+///
 /// On Unix the program takes over the process, with its id, so this returns only when it could not
-/// start. Windows cannot do that. There it is a child in no job, which this waits for and says how
-/// it ended. When only this process is ended there, the program goes on until its input closes.
+/// start. Windows cannot do that. There it is a child in no job of its own, which this waits for,
+/// however long it runs, and says how it ended. When only this process is ended there, the program
+/// goes on until its input closes.
 ///
 /// # Errors
 ///
