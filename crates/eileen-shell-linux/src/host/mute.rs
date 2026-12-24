@@ -36,8 +36,8 @@ fn mute_input(event: &LinuxShellEvent) -> Option<UserInput> {
     }
 }
 
-/// What settles whether a press unmutes: what the tray was last told of the core's mute, and when
-/// something no press asked for last muted, if no press has come since.
+/// What settles whether a press unmutes: whether the tray shows the core muted, and when something
+/// no press asked for last muted, if no press has come since.
 ///
 /// A toggle flips whatever the core has once it gets there, so a press made to mute would open
 /// the microphone if a mute of another's overtook it. So a press toggles only a mute the tray has
@@ -47,8 +47,8 @@ fn mute_input(event: &LinuxShellEvent) -> Option<UserInput> {
 /// the one before it, as a doubled one is, comes here with no `made` and only mutes.
 #[derive(Debug, Default)]
 pub(super) struct Unmuting {
-    /// Since when `set_tray` has been told that the core is muted: `None` while it is not, and
-    /// for a root that does not follow the core, which leaves every press a mute.
+    /// Since when the tray has shown the core muted: `None` while it does not, as while no watcher
+    /// has its item, and for a root that does not follow the core, which leaves every press a mute.
     muted: Option<MonoTime>,
     /// Whether the last press toggled and the tray has shown no change since, so `muted` may be
     /// out of date.
@@ -60,8 +60,10 @@ pub(super) struct Unmuting {
 }
 
 impl Unmuting {
-    /// Takes what `set_tray` is told of the core's mute, at `now`. A mute that no press of the
-    /// hotkey asked for, such as a choice of the tray's or a spoken one, starts the doubt.
+    /// Takes whether the tray shows the core muted, at `now`: the tray holder's word, and
+    /// `set_tray`'s for an unmute. A mute that no press of the hotkey asked for, such as a choice of
+    /// the tray's, a spoken one, or one a new watcher shows again with no press while none did,
+    /// starts the doubt.
     pub(super) fn shown(&mut self, muted: bool, now: MonoTime) {
         if muted == self.muted.is_some() {
             return;
@@ -235,6 +237,20 @@ mod tests {
             "they may have meant it too"
         );
         assert_eq!(unmuting.settle(&press(1, 6_600), at(6_600)), toggle, "again, so they mean it");
+    }
+
+    #[test]
+    fn a_mute_shown_again_is_in_doubt_unless_a_press_came_while_none_showed_it() {
+        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
+        let mut unmuting = muted_since(0);
+        unmuting.shown(false, at(2_000));
+        unmuting.shown(true, at(7_000));
+        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), mute, "no press asked for it");
+        let mut unmuting = muted_since(0);
+        unmuting.shown(false, at(2_000));
+        assert_eq!(unmuting.settle(&press(1, 3_000), at(3_000)), mute, "no tray shows the mute");
+        unmuting.shown(true, at(7_000));
+        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), toggle, "the press asked for it");
     }
 
     #[test]

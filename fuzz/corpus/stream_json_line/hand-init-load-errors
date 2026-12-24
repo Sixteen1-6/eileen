@@ -1,0 +1,1 @@
+{"type":"system","subtype":"init","session_id":"s","model":"m","plugin_errors":[{"plugin":"eileen-learned","type":"not-found","message":"no such folder","path":"/x"}],"mcp_server_errors":[{"name":"eileen","type":"invalid-config","message":"m"}]}

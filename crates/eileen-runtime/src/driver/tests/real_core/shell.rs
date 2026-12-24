@@ -117,7 +117,13 @@ async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoe
     let run = driver.run(vec![shell, elsewhere], shutdown.clone());
     let run = eileen_rt::task::spawn("test.driver", run);
 
-    assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen is starting"));
+    // The core's first step needs no input, so its first snapshot may reach the shell before the
+    // shell's thread first draws the tray, or just after it.
+    let mut first = next(&mut drawn).await;
+    if first.as_deref() == Some("Eileen is starting") {
+        first = next(&mut drawn).await;
+    }
+    assert_eq!(first.as_deref(), Some("Eileen: not muted"), "the core's first step");
     let sink = sink.await.unwrap();
     let mute = || sink.send(envelope(Input::User(UserInput::SetMute(true)))).unwrap();
     mute();

@@ -89,6 +89,7 @@ fn kind(line: &Line) -> &'static str {
         }
         Line::PermissionDenied(_) => "permission denied",
         Line::ApiRetry(_) => "api retry",
+        Line::Compacted(_) => "compacted",
         Line::Result(_) => "result",
         Line::Control(_) => "control",
         Line::Unknown { .. } => "unknown",
