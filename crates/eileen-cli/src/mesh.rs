@@ -5,6 +5,7 @@
 //! another's arguments, so `pair` shows the code and `join` asks for it in the terminal.
 
 pub mod agent;
+pub mod hub;
 mod question;
 
 use clap::Subcommand;
