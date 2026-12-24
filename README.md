@@ -125,6 +125,7 @@ The product is Eileen, chosen by the owner on 2026-10-11, and the choice is fina
 
 ## Docs
 
+- [docs/HANDOFF.md](docs/HANDOFF.md): start here to pick the project up: how far it is, what comes next and how to take part
 - [docs/CONTEXT.md](docs/CONTEXT.md): where Eileen stands today, kept current
 - [ARCHITECTURE.md](ARCHITECTURE.md): the map, the processes, the invariants and the boundaries
 - [docs/BUILD.md](docs/BUILD.md): the v0.1 specification, contracts and work packages
