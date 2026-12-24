@@ -21,6 +21,8 @@ use eileen_trace::Redactor;
 
 use super::parts;
 use crate::cli::CliError;
+#[cfg(any(windows, target_os = "macos"))]
+use crate::cli::run::Root;
 #[cfg(any(windows, target_os = "linux"))]
 use crate::cli::run::servers::make;
 use crate::cli::run::servers::session_file::{Announced, OtherRuns, allowed};
@@ -83,10 +85,14 @@ async fn the_file_says_where_a_run_is_reached_and_goes_with_it() {
 
     let run = Run::new("names");
     fs::write(run.file(), "what a crash left, for anybody to read").unwrap();
-    let made = run.starts(1).unwrap();
+    let start = |root: &Root<'_>| (make_allowed(root, run.parts()), Arc::clone(root.redactor));
+    let (made, log) = with_root(session(1), start);
+    let made = made.unwrap();
     let said = SessionFile::read(&fs::read(run.file()).unwrap()).unwrap();
     assert_eq!((said.format, said.pid), (SESSION_FILE_FORMAT, id()));
     assert_eq!(said.pipe, run.owner_pipe);
+    let token = said.token.expose();
+    assert!(!log.redact(token).contains(token), "the run's log never shows it");
     let _conn = PipeConn::connect(&said.pipe).expect("it can be reached already");
     #[cfg(target_os = "macos")]
     assert_eq!(may_open(&run) & 0o777, 0o600, "only the user can open it");
