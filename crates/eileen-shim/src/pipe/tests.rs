@@ -382,6 +382,9 @@ async fn only_the_session_file_can_say_that_no_eileen_runs() {
     folder.says("one", CORE, "a-token");
     assert_eq!(pipes.pipe_by(&folder).next().await, Event::Absent, "one a crash left");
     assert_eq!(pipes.pipe().next().await, Event::Lost, "the core's own session");
+    let mut slow = pipes.pipe_by(&folder);
+    let _earlier = Arc::clone(&slow.looking).try_acquire_owned().unwrap();
+    assert_eq!(slow.next().await, Event::Absent, "one the OS does not give");
 
     let far = pipes.serve();
     drop(far);

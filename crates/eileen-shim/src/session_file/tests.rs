@@ -91,6 +91,16 @@ fn nothing_but_a_file_is_opened() {
     assert_eq!(read(Path::new("/dev/zero")), Err(NoFile::NotAFile));
 }
 
+/// Read whole, one of this length would need more memory than there is. macOS keeps such a file
+/// without room for it on the disk.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_of_any_length_is_read_no_further_than_the_bound() {
+    let folder = Folder::new("long");
+    fs::File::create(folder.file()).unwrap().set_len(1 << 50).unwrap();
+    assert_eq!(read(&folder.file()), Err(NoFile::Refused(SessionFileError::TooLong)));
+}
+
 /// The reason goes to the log, which others may be shown.
 #[test]
 fn no_reason_shows_the_path_or_what_the_file_says() {
