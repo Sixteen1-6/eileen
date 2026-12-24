@@ -38,8 +38,8 @@
 //!
 //! # Boundaries
 //!
-//! - Started by the claude CLI from the generated `--mcp-config`, and by the plugin's
-//!   `.mcp.json` with `--role session --file <path>`.
+//! - Started by the claude CLI from the generated `--mcp-config`, and with `--role session --file
+//!   <path>` by the plugin's `.mcp.json` and in the place of `eileen mesh mcp`.
 //! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
 //!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the

@@ -16,12 +16,13 @@ pub const PROTOCOL_VERSION: &str = "2025-11-25";
 /// What a session that the user started is told of this server in `initialize`. A client may load
 /// tools only when it looks for them, so this says when to, and says it first: Codex shows its
 /// model only the first line, and of that 250 characters. Which tools there are depends on the
-/// Eileen that runs, and none may run yet.
+/// Eileen that runs, and none may run yet: `eileen run` may serve the session, and no Mesh node.
 pub const USER_SESSION: &str = "\
 Use the mesh_* tools when the person names another of their computers, or wants something done, \
-checked or stopped on one: they run coding agents such as Claude Code and Codex there. Start with \
-mesh_list, which shows the computers and agents.
-The tools come from Eileen, a program on this computer, and are there only while it runs.";
+checked or stopped on one: these run coding agents there. Start with mesh_list, which shows each \
+computer, what it can start and its agents.
+Without mesh_* tools, no Mesh node serves this session: say so, and that `eileen mesh serve` \
+starts one.";
 
 /// JSON-RPC's code for a line that is not JSON.
 const PARSE_ERROR: i64 = -32_700;

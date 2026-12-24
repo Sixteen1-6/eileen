@@ -168,6 +168,8 @@ fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
     // All that Codex shows its model until it looks for the tools.
     let first = USER_SESSION.lines().next().unwrap();
     assert!(first.chars().count() <= 250 && first.contains("mesh_list"), "{first}");
+    let second = USER_SESSION.lines().nth(1).unwrap();
+    assert!(second.contains("eileen mesh serve"), "what to do when there are none: {second}");
 }
 
 #[test]
