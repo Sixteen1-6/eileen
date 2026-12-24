@@ -1,3 +1,4 @@
+use std::path::MAIN_SEPARATOR_STR;
 use std::time::Duration;
 
 use eileen_contracts::config::KindRouting;
@@ -140,6 +141,7 @@ fn config() -> HarnessConfig {
         claude_exe: there.clone(),
         shim_exe: there,
         claude_version: ClaudeVersion::parse("2.1.316"),
+        data_dir: "/there".into(),
         ..HarnessConfig::default()
     };
     adapt(&mut config);
@@ -172,9 +174,15 @@ fn init() -> WorkerEvent {
     }
 }
 
+/// The session of every agent whose ids [`Halves`] makes.
+fn session() -> WorkerSessionId {
+    WorkerSessionId::from_parts(5_000, u128::from_be_bytes([1; 16]))
+}
+
 /// What its [`init`] is to its home.
 fn started() -> AgentEvent {
-    AgentEvent::Started { model: Some(words("a-model")) }
+    let folder = ["", "there", "run", &session().to_string(), "cwd"].join(MAIN_SEPARATOR_STR);
+    AgentEvent::Started { model: Some(words("a-model")), folder: Some(words(&folder)) }
 }
 
 fn words(text: &str) -> Untrusted<String> {
@@ -197,7 +205,7 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
     node.start(start());
     let (session, spec) = node.started().await;
     let job = spec.trace.job.unwrap();
-    assert_eq!(session, WorkerSessionId::from_parts(5_000, u128::from_be_bytes([1; 16])));
+    assert_eq!(session, self::session());
     assert_eq!(job, JobId::from_parts(5_000, u128::from_be_bytes([2; 16])));
     let policy = session_spec(Worker {
         session,

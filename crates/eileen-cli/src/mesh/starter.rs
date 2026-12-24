@@ -4,8 +4,9 @@
 //!
 //! - **Dropping the future is enough.** Its line goes with it, and that cancels the session.
 //! - **Whoever starts an agent reads why it did not start**, as the end of a failed turn.
-//! - **An agent works in a new folder of its own**, `run/<session>/cwd` in the node's data folder.
-//!   A start that names a folder is refused for now (`Starter::begin` says what is missing).
+//! - **An agent works in a new folder of its own**, `run/<session>/cwd` in the node's data folder,
+//!   and its home hears where that is. A start that names a folder is refused for now
+//!   (`Starter::begin` says what is missing).
 //! - **A question may wait half a day.** The tool, the CLI's own limit for a call and the agent
 //!   take that time from one constant.
 //! - **A program that is installed later** is offered once the node starts again.
@@ -22,7 +23,7 @@ mod tests;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::mem;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eileen_contracts::config::RoutingConfig;
@@ -163,6 +164,8 @@ pub struct Starter {
     models: BTreeSet<String>,
     /// The model of an agent whose home names none.
     model: String,
+    /// Where the harness makes an agent's folder.
+    data_dir: PathBuf,
     clock: Arc<dyn Clock>,
     random: Arc<dyn TokenSource>,
 }
@@ -189,6 +192,7 @@ impl Starter {
             offers: offer.into_iter().collect(),
             models: config.models.keys().cloned().collect(),
             model: model.to_owned(),
+            data_dir: config.data_dir.clone(),
             clock,
             random,
         }
@@ -219,7 +223,10 @@ impl Starter {
             model: &model,
             trace: TraceCtx { job: Some(job), ..TraceCtx::default() },
         });
-        Ok(Begin { spec, job, task })
+        // Put together of its parts, so that Windows shows one kind of separator. The harness
+        // starts nothing in a folder whose path is not text.
+        let folder: PathBuf = self.data_dir.join(&spec.cwd).components().collect();
+        Ok(Begin { spec, folder: folder.to_string_lossy().into_owned(), job, task })
     }
 
     fn ids(&self) -> Result<(WorkerSessionId, JobId), Refused> {
@@ -257,6 +264,8 @@ impl fmt::Debug for Starter {
 
 struct Begin {
     spec: SessionSpec,
+    /// The whole path of the folder it works in.
+    folder: String,
     job: JobId,
     task: String,
 }
@@ -277,14 +286,14 @@ enum Refused {
 
 /// Runs one agent, from the start of its session until that is gone or the node closes.
 async fn work(begin: Begin, lines: Lines, home: Session) -> AgentEnd {
-    let Begin { spec, job, task } = begin;
+    let Begin { spec, folder, job, task } = begin;
     let Some(mut line) = lines.open(spec.session, spec.trace).await else {
         return AgentEnd::NodeClosed;
     };
     let start = Instant::now();
     let mut stopped = false;
     let mut says = Says { home, effects: Vec::new() };
-    let mut agent = Agent::begin(spec, job, task, &mut says);
+    let mut agent = Agent::begin(spec, folder, job, task, &mut says);
     loop {
         for effect in mem::take(&mut says.effects) {
             line.send(effect).await;

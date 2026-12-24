@@ -246,8 +246,8 @@ impl Node {
         Shim { stdin, lines, _child: child }
     }
 
-    /// What the hook before a tool runs is answered, as the CLI asks it by the session's settings.
-    async fn may(&self, tool: &str, input: Value) -> Value {
+    /// Whether a tool may run, by the hook that the session's settings have the CLI ask before.
+    async fn passes(&self, tool: &str, input: Value) -> bool {
         let mut hook = self.file(SETTINGS_FILE)["hooks"]["PreToolUse"][0]["hooks"][0].take();
         let headers = std::mem::take(hook["headers"].as_object_mut().unwrap());
         let line = |(name, value): (&String, &Value)| {
@@ -265,7 +265,11 @@ impl Node {
         let mut stdout = child.take_stdout().unwrap();
         timeout(HANG, stdout.read_to_string(&mut said)).await.expect("a hang").unwrap();
         let answer = said.lines().find_map(|line| line.strip_prefix("answer "));
-        serde_json::from_str(answer.unwrap_or_else(|| panic!("no answer: {said}"))).unwrap()
+        let answer = answer.unwrap_or_else(|| panic!("no answer: {said}"));
+        let answer: Value = serde_json::from_str(answer).unwrap();
+        let denied = answer["hookSpecificOutput"]["permissionDecision"] == "deny";
+        assert!(denied || answer == json!({}), "never an allow: {answer}");
+        !denied
     }
 
     /// Closes it, which leaves no process of an agent.
@@ -331,8 +335,8 @@ fn said(text: &str) -> Value {
     json!({"kind": "said", "text": text})
 }
 
-fn started() -> Value {
-    json!({"kind": "started", "model": MODEL})
+fn started(folder: &Value) -> Value {
+    json!({"kind": "started", "model": MODEL, "folder": folder})
 }
 
 fn ended(reason: &str) -> Value {
@@ -359,9 +363,15 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     let node = Node::new(place, &[HELLO, &HELLO.replace(HELLO_ENDS, "It does.")].concat());
     // The model is the node's own choice, so its CLI is asked what that name means there.
     node.start(None, "Write hi to hello.txt.");
-    let mut all = vec![told(None, "Write hi to hello.txt."), started()];
+    let did = node.until("turn_ended", 1).await;
+    let folder = &did[1]["folder"];
+    let mut all = vec![told(None, "Write hi to hello.txt."), started(folder)];
     all.extend(hello(HELLO_ENDS));
-    assert_eq!(node.until("turn_ended", 1).await, all);
+    assert_eq!(did, all);
+    let own = node.place.join("data").join("run").join(node.session().to_string()).join("cwd");
+    assert!(own.is_dir(), "it works in a new folder of its own");
+    let named = fs::canonicalize(folder.as_str().unwrap()).unwrap();
+    assert_eq!(named, fs::canonicalize(own).unwrap(), "and its home knows where that is");
 
     let input = AgentInputId::from_parts(1, 1);
     node.ask(name::TELL, json!({"agent": agent(), "input": input, "text": "Does it say hi?"}));
@@ -369,8 +379,6 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     all.extend(hello("It does."));
     assert_eq!(node.until("turn_ended", 2).await, all, "the same session, another turn");
 
-    let own = node.place.join("data").join("run").join(node.session().to_string());
-    assert!(own.join("cwd").is_dir(), "it works in a new folder of its own");
     node.ask(name::STOP, json!({"agent": agent()}));
     all.push(ended("stopped"));
     assert_eq!(node.until("ended", 1).await, all);
@@ -384,12 +392,17 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, HOLD);
     node.start(Some(MODEL), "Run the build.");
-    node.until("said", 1).await;
+    let did = node.until("said", 1).await;
 
-    let refused = node.may("Bash", json!({"command": "cargo build"})).await;
-    assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny", "{refused}");
+    let write = |folder: &Path| json!({"file_path": folder.join("a.txt"), "content": "hi"});
+    let own = Path::new(did[1]["folder"].as_str().unwrap());
+    // Where a path really leads is not known on macOS yet, so nothing passes there.
+    let known = cfg!(any(windows, target_os = "linux"));
+    assert_eq!(node.passes("Write", write(own)).await, known, "in its own folder");
+    assert!(!node.passes("Write", write(&node.place)).await, "outside of it");
+    assert!(!node.passes("Bash", json!({"command": "cargo build"})).await);
     let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
-    assert_eq!(node.may("mcp__eileen__ask_user", question.clone()).await, json!({}));
+    assert!(node.passes("mcp__eileen__ask_user", question.clone()).await);
 
     let mut shim = node.shim();
     shim.asks("tools/list", json!({})).await;
@@ -416,7 +429,7 @@ async fn gone(place: PathBuf, script: &str) -> Vec<Value> {
     node.start(Some(MODEL), "Run the build.");
     let mut did = node.until("ended", 1).await;
     node.close().await;
-    assert_eq!(did[..2], [told(None, "Run the build."), started()]);
+    assert_eq!(did[..2], [told(None, "Run the build."), started(&did[1]["folder"])]);
     did.split_off(2)
 }
 
