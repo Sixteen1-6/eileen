@@ -319,6 +319,11 @@ jobs:
         # As in logic-linux: without --all-targets, the features only dev-dependencies turn on
         # stay out, so this lints what eileen-cli links.
         run: cargo clippy --workspace --locked -- -D warnings
+      - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
+        # BUILD.md section 4.1: nothing links the library, so only the tests need it. With it
+        # eileen-speech's `onnx::tests` open the pinned file and read which build it is, and under
+        # CI they fail without it.
+        run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV"
       - name: Tests
         run: cargo nextest run --workspace --locked --profile ci
       - name: Doc tests
@@ -405,10 +410,6 @@ jobs:
         with:
           shared-key: win-clippy
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Fetch the pinned native libraries and check them (cargo xtask fetch-native)
-        # BUILD.md section 4.1: sherpa-onnx-sys and ort get the archive xtask checked by size and
-        # SHA-256, instead of downloading their own.
-        run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV"
       - name: Clippy, warnings denied
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy of the shipped configuration, warnings denied
@@ -481,13 +482,14 @@ jobs:
         with:
           shared-key: win-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Fetch the pinned native libraries and check them (cargo xtask fetch-native)
-        # BUILD.md section 4.1: sherpa-onnx-sys and ort get the archive xtask checked by size and
-        # SHA-256, instead of downloading their own.
-        run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
           tool: cargo-nextest@0.9.148
+      - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
+        # BUILD.md section 4.1: nothing links the library, so only the tests need it. With it
+        # eileen-speech's `onnx::tests` open the pinned file and read which build it is, and under
+        # CI they fail without it.
+        run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV"
       - name: Tests
         run: cargo nextest run --workspace --locked --profile ci
       - name: Doc tests

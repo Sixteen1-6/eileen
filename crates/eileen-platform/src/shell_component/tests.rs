@@ -9,7 +9,7 @@ use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
+use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::ports::Backpressure;
 use ports::{Bell, Effects, Stop};
@@ -112,6 +112,7 @@ fn hud_body(mic: MicState) -> Effect {
         v: 1,
         layout,
         mic,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,

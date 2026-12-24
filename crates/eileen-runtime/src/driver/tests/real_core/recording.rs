@@ -20,7 +20,7 @@ use crate::driver::recorder::tests::{end, partial, saved_inputs};
 /// The speech process's start of a turn: the core routes a final only for the turn it is
 /// hearing.
 const fn started(turn: TurnId) -> Input {
-    Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false })
+    Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 })
 }
 
 #[test]

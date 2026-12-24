@@ -12,7 +12,7 @@
 //!   classes of section 4.6; and `fuzz`, which runs cargo-fuzz and says how to replay what it
 //!   finds.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table), `lock`, `deps-age` and `tidy denylist-add`.
+//!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -66,7 +66,7 @@
 //!   command xtask starts removes them.
 //! - A `## ` line inside a fenced code block is not a heading, and HTML comments outside code
 //!   are removed before anything is read.
-//! - Under `fetch-native --print-env`, standard output carries only the variables.
+//! - Under `fetch-native --print-env`, standard output carries only the variable.
 //!
 //! # Logs and tracing
 //!

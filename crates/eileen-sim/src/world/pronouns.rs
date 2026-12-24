@@ -25,7 +25,10 @@ fn settle(world: &mut World, ms: u64) {
 
 fn say(world: &mut World, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), 1);
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(world, 400);
     let end = VoiceEvent::EndOfTurn {
         turn,
@@ -36,6 +39,7 @@ fn say(world: &mut World, text: &str) {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -28,
+        frame: 0,
     };
     step(world, Input::Voice(end));
 }
