@@ -24,8 +24,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, ClaudeSession, EXIT_DEADLINE, Pipes, Process, STATUS_POLL, Session, Status, check_init,
-    eileen_status, reply_to, unsupported, user_line, write_files,
+    Asked, ClaudeSession, EXIT_DEADLINE, Output, Pipes, Process, STATUS_POLL, Session, Status,
+    check_init, eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
@@ -527,6 +527,7 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         id: WorkerSessionId::from_parts(1_700_000_000_000, 21),
         process,
         init: None,
+        failed: None,
         requests: Requests::default(),
         _secrets: secrets,
     }
@@ -623,6 +624,69 @@ fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
         let exit = timeout(HANG, worker.next_event()).await.unwrap();
         assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
         assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
+    });
+}
+
+#[test]
+fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
+    let read = |line: Value| parse(line.to_string().as_bytes(), &Redactor::new());
+    let said = |error: &str, text: &str| {
+        read(json!({ "type": "assistant", "error": error, "message": {
+            "role": "assistant", "model": "<synthetic>",
+            "content": [{ "type": "text", "text": text }] } }))
+    };
+    let nameless = "Something failed.";
+    let missing = || said("authentication_failed", nameless);
+    let expired = || said("invalid_request", "Login expired \u{b7} Run /login to sign in again");
+    // A failed `result` with those words, but for what `other` says.
+    let end = |other: Value| {
+        let mut line = json!({ "type": "result", "subtype": "success", "is_error": true,
+                               "num_turns": 1, "duration_ms": 1, "duration_api_ms": 0,
+                               "result": nameless });
+        line.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+        read(line)
+    };
+    let same = || end(json!({}));
+    let quoted = json!({ "result": null, "errors": ["gh: You are not logged in."] });
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        for (lines, result, signed_out, what) in [
+            (vec![missing()], same(), true, "the cause alone"),
+            (Vec::new(), same(), false, "no cause, for that one had its result"),
+            (vec![said("rate_limit", nameless), missing()], same(), true, "the last cause"),
+            (vec![missing(), said("rate_limit", nameless)], same(), false, "not an earlier one"),
+            (vec![expired()], end(json!({ "result": "" })), true, "the message's own words"),
+            (vec![missing()], end(json!({ "api_error_status": 403 })), false, "a refused call"),
+            (vec![missing()], end(json!({ "is_error": false })), false, "a turn that went well"),
+            (vec![said("invalid_request", nameless)], end(quoted), false, "another program's"),
+            // The model went on, or a new turn began: that cause is not this result's.
+            (vec![missing(), Line::Assistant(Vec::new())], same(), false, "a message after it"),
+            (vec![missing(), Line::Partial], same(), false, "part of a message after it"),
+            (
+                vec![missing(), Line::TextDelta(Untrusted::new("Hello".to_owned()))],
+                same(),
+                false,
+                "words after it",
+            ),
+            (vec![missing(), Line::ToolResults(Vec::new())], same(), false, "a tool's result"),
+            (
+                vec![missing(), Line::Init(Box::new(init("connected", None)))],
+                same(),
+                false,
+                "a new turn",
+            ),
+        ] {
+            for line in lines {
+                let given = worker.cli.on_line(line.clone()).await;
+                let own = matches!(line, Line::CallFailed(_));
+                assert_eq!(given.is_none(), own, "the driver's own: {line:?}");
+            }
+            let Some(Output::Line(Line::Result(result))) = worker.cli.on_line(result).await else {
+                panic!("a result")
+            };
+            assert_eq!(result.auth_failed, signed_out, "{what}");
+        }
+        worker.cli.kill().await;
     });
 }
 

@@ -10,10 +10,11 @@
 //! - **Then the process.** [`shim_caller`] admits only Eileen's own `eileen-shim`. A session's
 //!   claim needs it inside that session's job, so a worker that copied the brain's token is
 //!   still in its own job and refused. The owner's claim needs it outside every job Eileen
-//!   started, which refuses a worker for as long as the OS shows its job. On macOS a process
-//!   that outlived the Eileen that started it passes this check, so there only the owner's token
-//!   keeps it from the session tools: `cli/run/servers.rs` says what must hold before that token
-//!   is written. On Linux a job's orphan is refused once the core has adopted orphans.
+//!   started, which refuses a worker for as long as the OS shows its job. On Linux and macOS a
+//!   job's orphan is refused too, once the core has called `adopt_orphans`, and on macOS so is
+//!   whatever another run of Eileen started. On Linux what outlived an earlier run passes this
+//!   check, so there only the owner's token keeps it from the session tools: `cli/run/servers.rs`
+//!   says what must hold before that token is written.
 //!
 //! A [`Refusal`] says what was wrong for the log and holds no text from the hello. The shim is
 //! told nothing: the pipe closes.
