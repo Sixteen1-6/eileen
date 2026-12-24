@@ -7,10 +7,11 @@ use eileen_contracts::hud::{Corner, Credit, HudInput, HudPanel, HudState, Settin
 use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::JobStatus;
 
-use super::super::{Ctx, NORMAL, Scale, panel};
-use super::{DESKTOP, NOW, frames, job, lay, state, within};
+use super::super::panel;
+use super::{DESKTOP, all_in_place, ctx, frames, job, lay, state, within};
 use crate::draw::{Frame, Item, Rect};
-use crate::layout::{Screen, Standing};
+use crate::layout::Screen;
+use crate::text::FixedWidth;
 
 /// A tall portrait monitor, where whole panels fit.
 const PORTRAIT: Screen = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 2520 }, dpi_pct: 100 };
@@ -308,9 +309,8 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
-    let ctx = Ctx { scale: Scale(10_000), theme: &NORMAL, standing: Standing::Latest, now: NOW };
     for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
-        let built = panel::build(&open, &[], 10_000, ctx).unwrap();
+        let built = panel::build(&open, &[], 10_000, ctx(&FixedWidth)).unwrap();
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam's headphones", "eileen", "config format"] {
             assert!(!debug.contains(personal), "{debug}");
@@ -341,8 +341,7 @@ pub(super) fn stay_on_the_strip(panels: &[HudPanel]) {
 }
 
 /// Lays out the base state with `set` applied on four work areas, in every corner, at three
-/// scales and in both themes, and checks that every item stays on the strip, the strip stays in
-/// the work area, and no two hit areas overlap.
+/// scales and in both themes, and checks that everything is where it belongs.
 pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
     let screens = [
         DESKTOP,
@@ -359,18 +358,7 @@ pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
                 state.layout.high_contrast = high_contrast;
                 set(&mut state);
                 let frame = lay(&state, &screen);
-                let case = format!("{corner:?} {scale_pct}% on {screen:?}");
-                let strip = &frame.strip;
-                assert!(within(&strip.bounds, &screen.work_area), "{case}");
-                for item in &strip.items {
-                    assert!(within(item.rect(), &strip.bounds), "{case}: {item:?}");
-                }
-                let hits: Vec<_> = strip.hits().map(|(rect, _)| rect).collect();
-                for (i, a) in hits.iter().enumerate() {
-                    for b in &hits[i + 1..] {
-                        assert!(!super::overlaps(a, b), "{case}: one click, two inputs");
-                    }
-                }
+                all_in_place(&frame, &screen, &format!("{corner:?} {scale_pct}% on {screen:?}"));
             }
         }
     }
