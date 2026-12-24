@@ -2340,7 +2340,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "toggle_mute",
-          "description": "Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and\nfor the Windows shell until each moves to `MutePress`; a later amendment removes it.",
+          "description": "Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and\nthe HUD until each moves to `MutePress`; the Windows shell turns each one into a\n`MutePress` before the core. A later amendment removes it.",
           "type": "string"
         },
         {
