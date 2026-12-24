@@ -258,10 +258,11 @@ impl<V: VoiceActivity, R: Recognizer> Listener<V, R> {
             return;
         }
         let Some(open) = self.open.as_ref() else { return };
-        let Minted { id: turn, replayed, .. } = open.turn;
+        let Minted { id: turn, since, replayed } = open.turn;
         let source = self.source;
         if started || opened {
-            out.say(source, frame.seq, VoiceEvent::SpeechStarted { turn, source, replayed });
+            let start = VoiceEvent::SpeechStarted { turn, source, replayed, frame: since };
+            out.say(source, frame.seq, start);
         } else if stopped {
             out.say(source, frame.seq, VoiceEvent::SpeechEnded { turn });
             self.asr.settle();

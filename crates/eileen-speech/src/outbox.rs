@@ -86,7 +86,7 @@ impl Ended {
         true
     }
 
-    fn event(self, source: u16) -> VoiceEvent {
+    fn event(self, source: u16, frame: u64) -> VoiceEvent {
         let Heard { text, confidence_pct } = match self.words {
             Final::Ready(heard) => heard,
             Final::Awaited(_) => {
@@ -103,6 +103,7 @@ impl Ended {
             reason: self.end.reason,
             source,
             level_db: self.level_db,
+            frame,
         }
     }
 }
@@ -126,11 +127,11 @@ impl Item {
     fn send(self, replies: &mut Replies<'_>) {
         let late = replies.heard().saturating_sub(self.seq) >= LATE;
         let event = match self.what {
-            What::Event(VoiceEvent::SpeechStarted { turn, source, replayed }) => {
-                VoiceEvent::SpeechStarted { turn, source, replayed: replayed || late }
+            What::Event(VoiceEvent::SpeechStarted { turn, source, replayed, frame }) => {
+                VoiceEvent::SpeechStarted { turn, source, replayed: replayed || late, frame }
             }
             What::Event(event) => event,
-            What::End(ended) => ended.event(self.source),
+            What::End(ended) => ended.event(self.source, self.seq),
         };
         let frame = SpeechEventFrame { ctx: TraceCtx::default(), span: 0, event };
         if let Err(why) = replies.event_at(self.seq, frame) {

@@ -216,7 +216,7 @@ async fn a_turn_grows_word_by_word_on_the_recognizer_s_thread_and_is_whole_at_it
     run.hear(20, 1_600, AudioFlags::default());
     let events = run.events(1).await;
     let turn = TurnId::from_parts(1, 1_001);
-    assert_eq!(events[0], VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    assert_eq!(events[0], VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 1 });
     let partials: Vec<&str> = events
         .iter()
         .filter_map(|event| {

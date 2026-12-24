@@ -210,6 +210,7 @@ impl Generator {
                 turn,
                 source: 0,
                 replayed: false,
+                frame: 0,
             }));
         }
         let Some(turn) = self.turn else {
@@ -220,12 +221,13 @@ impl Generator {
                 turn,
                 source: 0,
                 replayed: false,
+                frame: 0,
             }));
         };
         let event = match bytes.int_in_range(0_u8..=3)? {
             0 if !self.spoke => {
                 self.spoke = true;
-                VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }
+                VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }
             }
             0 | 1 => VoiceEvent::Partial { turn, text: phrase(bytes)?, stable: bytes.arbitrary()? },
             2 if self.spoke => {
@@ -251,6 +253,7 @@ impl Generator {
                     ])?,
                     source: 0,
                     level_db: bytes.int_in_range(-60..=-10)?,
+                    frame: 0,
                 }
             }
         };
@@ -365,7 +368,10 @@ mod tests {
                 | VoiceEvent::Embedding { .. }
                 | VoiceEvent::CheckResult { .. }
                 | VoiceEvent::SpeakerMatch { .. }
-                | VoiceEvent::Health { .. }) => panic!("the generator does not draw {other:?}"),
+                | VoiceEvent::Health { .. }
+                | VoiceEvent::MicElsewhereAt { .. }) => {
+                    panic!("the generator does not draw {other:?}")
+                }
             }
         }
     }
