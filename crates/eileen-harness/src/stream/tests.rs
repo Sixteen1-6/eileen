@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
-    ApiRetry, Block, BrainAt, CallFailed, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
+    ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
     MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
     RetryCause, ToolResult, brain_events, parse, worker_events,
 };
@@ -508,43 +508,6 @@ fn a_token_right_after_another_match_is_redacted() {
     assert_eq!(call.input.get(), &json!({ all: all }), "a key and a value, in three passes");
     assert_eq!(name, all, "a skill's name");
     assert_eq!(args.get(), all, "and its arguments");
-}
-
-#[test]
-fn a_message_marked_with_a_failed_call_is_the_clis_own() {
-    let line = |error: Value, model: &str, content: &Value| {
-        parse_value(&json!({ "type": "assistant", "error": error, "parent_tool_use_id": null,
-                             "message": { "role": "assistant", "model": model, "content": content } }))
-    };
-    let (own, billing) = ("<synthetic>", || json!("billing_error"));
-    let words = json!({ "type": "text", "text": "> API Error" });
-    let failed = |cause: RetryCause, text: &str| {
-        Line::CallFailed(CallFailed { cause, text: Untrusted::new(text.to_owned()) })
-    };
-    let both = line(billing(), own, &json!([words, words]));
-    assert_eq!(both, failed(RetryCause::BillingError, "> API Error\n> API Error"));
-    assert_eq!(worker_events(both), [], "no word of the worker's, and no narration");
-    let long = line(json!("x".repeat(MAX_KIND_BYTES * 2)), own, &json!([words]));
-    let cut = RetryCause::Other("x".repeat(MAX_KIND_BYTES));
-    assert_eq!(long, failed(cut, "> API Error"), "a new cause, cut");
-    let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} });
-    let skill =
-        json!({ "type": "tool_use", "id": "toolu_2", "name": "Skill", "input": { "skill": "s" } });
-    let server = json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search" });
-    let models = [
-        (json!([]), "nothing"),
-        (json!([{ "type": "thinking", "thinking": "Let me see." }]), "thoughts, which are dropped"),
-        (json!([words, { "type": "redacted_thinking", "data": "x" }]), "hidden thoughts"),
-        (json!([server]), "a call to a tool of the vendor's"),
-        (json!([call]), "a call"),
-        (json!([words, skill]), "a skill's call after words"),
-    ]
-    .map(|(content, what)| (line(billing(), own, &content), what));
-    let named = (line(billing(), "a-model", &json!([words])), "words under a model's name");
-    let unmarked = (line(Value::Null, own, &json!([words])), "words without a mark");
-    for (model, what) in models.into_iter().chain([named, unmarked]) {
-        assert!(matches!(model, Line::Assistant(_)), "{what}: {model:?}");
-    }
 }
 
 #[test]

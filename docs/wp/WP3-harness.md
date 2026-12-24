@@ -989,7 +989,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
     `eileen-core::tests::jobs::a_signed_out_worker_fails_its_job_once_and_eileen_says_so`,
     `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,
-    `stream::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
+    `stream::retry::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
     `stream::tests::an_auth_failure_in_the_result_becomes_auth_failed`,
     `worker::claude::tests::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
     `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models` and five seeds of the
