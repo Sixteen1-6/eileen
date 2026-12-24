@@ -171,6 +171,7 @@ impl Driver {
         match event {
             Event::Starts => false,
             Event::Opens => self.body == Body::Closed,
+            Event::OwnBegins => open && self.hand == Hand::Nothing,
             Event::OwnEnds => open && self.hand == Hand::Own,
             Event::TaskArrives => open && self.awaits_delivery(),
             Event::TaskLost => self.awaits_delivery(),
@@ -194,6 +195,7 @@ impl Driver {
         match event {
             Event::Starts => {}
             Event::Opens | Event::Returns => self.body = Body::Open,
+            Event::OwnBegins => self.hand = Hand::Own,
             Event::OwnEnds | Event::TaskLost | Event::Finishes => self.hand = Hand::Nothing,
             Event::TaskArrives => self.hand = Hand::Waiting,
             Event::Begins => self.hand = Hand::AtWork,
