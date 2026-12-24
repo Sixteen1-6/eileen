@@ -373,7 +373,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "BrainExit": {
-      "description": "Why a brain process ended or could not start, without any vendor text or paths. A cause has a\nvariant of its own only where the user is told, or can do, something else about it; the log\nhas the rest.",
+      "description": "Why a brain process ended or could not start, without any vendor text or paths. A cause has a\nvariant of its own only where the user is told, or can do, something else about it; the\nharness logs the rest.",
       "oneOf": [
         {
           "const": "ordered",
@@ -392,7 +392,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "signed_out",
-          "description": "Nobody is signed in to the CLI, or its sign-in has run out.",
+          "description": "Nobody is signed in to the CLI, or its sign-in does not work.",
           "type": "string"
         },
         {
@@ -402,7 +402,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "bad_setting",
-          "description": "The settings name a route this version does not run, or an unknown model.",
+          "description": "The settings name a route this version does not run, or a model name that stands for no\nfull id.",
           "type": "string"
         },
         {
