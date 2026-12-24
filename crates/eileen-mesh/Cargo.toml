@@ -22,7 +22,7 @@ eileen-contracts.workspace = true
 eileen-rt.workspace = true
 # When an entry was made.
 eileen-stdx.workspace = true
-# Accepts a connection so that no agent started meanwhile inherits it.
+# Opens and accepts connections so that no agent started meanwhile inherits them.
 eileen-supervisor.workspace = true
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true

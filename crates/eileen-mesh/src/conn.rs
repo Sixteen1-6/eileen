@@ -46,12 +46,15 @@ pub(crate) mod tests;
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
+use std::task::Poll;
 use std::time::Duration;
 
+use eileen_supervisor::ipc::accept_uninherited;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 
 use self::pipe::Pipe;
@@ -131,11 +134,17 @@ pub enum End {
 
 /// Opens a TCP connection to another computer.
 pub async fn tcp(address: SocketAddr) -> Result<TcpStream, End> {
-    let opened = timeout(OPEN_DEADLINE, TcpStream::connect(address)).await;
-    let stream = opened.ok().and_then(Result::ok).ok_or(End::Unreachable)?;
-    // Messages are small and answered one by one, so none waits to be sent with the next.
-    stream.set_nodelay(true).map_err(|_| End::Unreachable)?;
-    Ok(stream)
+    let opens = async {
+        // An agent that this computer starts meanwhile would else hold the connection open too.
+        let socket = accept_uninherited(|_| {
+            Poll::Ready(if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() })
+        });
+        let stream = socket.await?.connect(address).await?;
+        // Messages are small and answered one by one, so none waits to be sent with the next.
+        stream.set_nodelay(true)?;
+        Ok::<_, io::Error>(stream)
+    };
+    timeout(OPEN_DEADLINE, opens).await.ok().and_then(Result::ok).ok_or(End::Unreachable)
 }
 
 /// Links with the paired computer that `peer` is pinned for, and greets it.
