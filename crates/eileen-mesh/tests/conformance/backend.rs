@@ -34,7 +34,7 @@ impl SessionStarter for Player {
 
     fn run(&self, start: StartAgent, mut session: Session) -> Running {
         Box::pin(async move {
-            session.report(AgentEvent::Started { model: None });
+            session.report(AgentEvent::Started { model: None, folder: None });
             let mut task = Some(start.task);
             loop {
                 let words = match task.take() {

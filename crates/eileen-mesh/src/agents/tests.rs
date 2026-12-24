@@ -219,7 +219,10 @@ fn an_agent_says_since_when_it_is_in_its_state() {
         page(&mut agents, 1, 0, 1).agent.since
     };
     assert_eq!(since(None, 10), Some(WallTime(10)));
-    assert_eq!(since(Some(AgentEvent::Started { model: None }), 20), Some(WallTime(20)));
+    assert_eq!(
+        since(Some(AgentEvent::Started { model: None, folder: None }), 20),
+        Some(WallTime(20))
+    );
     assert_eq!(since(Some(said("still at it")), 30), Some(WallTime(20)));
     assert_eq!(since(Some(asked(1)), 40), Some(WallTime(40)));
     assert_eq!(since(Some(turn_ended()), 50), Some(WallTime(50)));
