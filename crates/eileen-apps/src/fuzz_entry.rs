@@ -25,6 +25,7 @@ use crate::resolve::bridge::methods::clip::{
     AddVersion, ApplyDrx, DeleteFusionComp, FusionComps, ImportFusionComp, LoadFusionComp,
     LoadVersion, Versions,
 };
+use crate::resolve::bridge::methods::render::{IsRendering, RenderStart, RenderStatus};
 use crate::resolve::bridge::methods::timeline::{
     CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, TimelineInfo,
 };
@@ -136,9 +137,15 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     let marker = Marker { frame: 120, name: own(), color: "Blue".to_owned() };
     let still = ExportStill { file: own(), tc: Some("01:00:07;13".to_owned()) };
     let grade = ApplyDrx { item: own(), version: own(), file: own(), all_layers: true };
+    let start = RenderStart { preset: own(), file_name: own(), overwrite: false };
+    let status = RenderStatus { render_job: own() };
     let same_time = text("tc")
         .is_some_and(|tc| tc.bytes().filter(u8::is_ascii_digit).eq(b"01000713".iter().copied()));
     let same_marker = result.get("frame").and_then(Value::as_i64) == Some(120) && is_own("name");
+    let begun = result.pointer("/at/rendering").and_then(Value::as_bool) == Some(true)
+        || result.get("pct").and_then(Value::as_f64).is_some_and(|pct| pct >= 100.0)
+        || text("error").is_some_and(|error| !error.is_empty());
+    let to_own_file = text("file").is_some_and(|file| file.contains("eileen-j7"));
     let empty = result.as_object().is_some_and(Map::is_empty);
     let new_and_current = is_own("current") && !has_own("before");
     // Whether each takes the result for its own, and whether the result shows what it asked for.
@@ -160,6 +167,8 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
         (reads(&LoadFusionComp { item: own(), name: own() }, result)?, empty),
         (reads(&DeleteFusionComp { item: own(), name: own() }, result)?, !has_own("names")),
         (reads(&grade, result)?, new_and_current && has_own("labels")),
+        (reads(&start, result)?, begun && to_own_file && text("render_job") != Some("")),
+        (reads(&status, result)?, is_own("render_job")),
     ];
     // A list can stand for a map with its values in order, which no bridge of Eileen's writes.
     if !result.is_array() && changes.iter().any(|(taken, shown)| *taken && !shown) {
@@ -168,6 +177,9 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     let timeline = TimelineInfo.read(Ok(result.clone()));
     if timeline.is_ok_and(|timeline| !(1.0..=1_000.0).contains(&timeline.fps)) {
         return Err("a timeline has a rate that nothing can count with");
+    }
+    if status.read(Ok(result.clone())).is_ok_and(|render| render.percent() > 100) {
+        return Err("a render is over 100 percent");
     }
     reads(&Hello, result)?;
     reads(&ProjectsRecent, result)?;
@@ -178,6 +190,7 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     reads(&Markers, result)?;
     reads(&Versions { item: own() }, result)?;
     reads(&FusionComps { item: own() }, result)?;
+    reads(&IsRendering, result)?;
     Ok(())
 }
 
