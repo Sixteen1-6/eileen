@@ -5,7 +5,7 @@
 
 use eileen_contracts::bus::{BusEvent, FixAction, UserError, UserErrorKind};
 use eileen_contracts::core_io::{Effect, Input, TimerId};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{Cost, Route};
@@ -24,7 +24,7 @@ fn ready(instance: u32) -> Input {
 }
 
 fn exited(which: BrainSlot, instance: u32) -> Input {
-    Input::Brain(BrainEvent::Exited { which, instance, code: Some(1) })
+    Input::Brain(BrainEvent::Exited { which, instance, code: Some(1), reason: BrainExit::Other })
 }
 
 /// The timer set in `effects`, with when it fires in ms of virtual time.

@@ -1,0 +1,339 @@
+use eileen_contracts::mesh::{AgentEnd, MAX_TEXT_BYTES, QuestionPart};
+use serde_json::json;
+
+use super::*;
+use crate::link::MAX_MESSAGE_BYTES;
+
+const NOW: WallTime = WallTime(5);
+
+fn id(number: u128) -> AgentId {
+    AgentId::from_parts(1, number)
+}
+
+fn offers() -> Vec<RouteOffer> {
+    vec![RouteOffer { route: Route::CLAUDE, version: None }]
+}
+
+fn start(number: u128) -> StartAgent {
+    StartAgent {
+        agent: id(number),
+        route: Route::CLAUDE,
+        label: "fixer".to_owned(),
+        folder: "~/work".to_owned(),
+        model: None,
+        task: "fix it".to_owned(),
+    }
+}
+
+fn tell(number: u128, input: u128, text: &str) -> TellAgent {
+    let input = AgentInputId::from_parts(1, input);
+    TellAgent { agent: id(number), input, text: text.to_owned() }
+}
+
+fn body(request: &impl Serialize) -> Body {
+    serde_json::to_value(request).unwrap().as_object().unwrap().clone()
+}
+
+fn ask(agents: &mut Agents, name: &str, with: &impl Serialize) -> Result<Settled, Refusal> {
+    agents.ask(name, body(with), &offers(), NOW)
+}
+
+fn refused(agents: &mut Agents, name: &str, with: &impl Serialize) -> String {
+    ask(agents, name, with).unwrap_err().code
+}
+
+fn state(agents: &mut Agents, number: u128) -> AgentState {
+    let list = agents.ask(name::LIST, Body::new(), &offers(), NOW).unwrap();
+    let list: AgentList = serde_json::from_value(Value::Object(list.answer)).unwrap();
+    assert_eq!(list.routes, offers());
+    list.agents.iter().find(|agent| agent.id == id(number)).unwrap().state
+}
+
+fn page(agents: &mut Agents, number: u128, after: u64, limit: u16) -> AgentPage {
+    let read = ReadAgent { agent: id(number), after, limit };
+    let settled = ask(agents, name::READ, &read).unwrap();
+    serde_json::from_value(Value::Object(settled.answer)).unwrap()
+}
+
+fn numbers(entries: &[AgentEntry]) -> Vec<u64> {
+    entries.iter().map(|entry| entry.seq).collect()
+}
+
+fn started() -> Agents {
+    let mut agents = Agents::default();
+    ask(&mut agents, name::START, &start(1)).unwrap();
+    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    agents
+}
+
+fn said(text: &str) -> AgentEvent {
+    AgentEvent::Said { text: Untrusted::new(text.to_owned()) }
+}
+
+fn asked(parts: usize) -> AgentEvent {
+    let part = QuestionPart { text: Untrusted::new("which?".to_owned()), choices: Vec::new() };
+    AgentEvent::Asked { parts: vec![part; parts] }
+}
+
+fn turn_ended() -> AgentEvent {
+    AgentEvent::TurnEnded { failed: false, summary: Untrusted::new("done".to_owned()) }
+}
+
+const GONE: AgentEvent = AgentEvent::Ended { reason: AgentEnd::Exited };
+
+#[test]
+fn a_start_that_comes_twice_starts_once() {
+    let mut agents = Agents::default();
+    let first = ask(&mut agents, name::START, &start(1)).unwrap();
+    assert_eq!(first.order, Some(Order::Start(start(1))));
+    assert_eq!(numbers(&first.news), [1], "its task is its first entry");
+    let again = ask(&mut agents, name::START, &start(1)).unwrap();
+    assert_eq!((again.order, again.news, again.answer), (None, Vec::new(), first.answer));
+    let other = StartAgent { task: "break it".to_owned(), ..start(1) };
+    assert_eq!(refused(&mut agents, name::START, &other), CONFLICT);
+    assert_eq!(agents.running(), 1);
+}
+
+#[test]
+fn a_message_that_comes_twice_is_told_once() {
+    let mut agents = started();
+    let words = tell(1, 1, "and the tests");
+    let first = ask(&mut agents, name::TELL, &words).unwrap();
+    assert_eq!(first.order, Some(Order::Tell(words.clone())));
+    assert_eq!(numbers(&first.news), [3]);
+    // Even once it has ended: it was told.
+    agents.record(id(1), GONE, NOW);
+    let again = ask(&mut agents, name::TELL, &words).unwrap();
+    assert_eq!((again.order, again.news), (None, Vec::new()));
+    assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "other words")), CONFLICT);
+    assert_eq!(refused(&mut agents, name::TELL, &tell(1, 2, "more")), ENDED);
+    assert_eq!(refused(&mut agents, name::TELL, &tell(2, 1, "more")), NO_AGENT);
+}
+
+#[test]
+fn an_answer_goes_only_to_the_question_it_names_and_once() {
+    let mut agents = started();
+    let answer = |question, words: &[&str]| AnswerAgent {
+        agent: id(1),
+        question,
+        answers: words.iter().map(|&word| word.to_owned()).collect(),
+    };
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(1, &[])), NOT_OPEN, "no question");
+    let news = agents.record(id(1), asked(2), NOW);
+    let question = news[0].seq;
+    assert_eq!(state(&mut agents, 1), AgentState::Waiting);
+    assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "blue")), WAITING, "no answer");
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question, &["blue"])), NOT_OPEN);
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question + 1, &["a", "b"])), NOT_OPEN);
+
+    let good = answer(question, &["blue", "two"]);
+    let first = ask(&mut agents, name::ANSWER, &good).unwrap();
+    assert_eq!(first.order, Some(Order::Answer(good.clone())));
+    assert_eq!(first.news[0].event, AgentEvent::Settled { question, answered: true });
+    assert_eq!(state(&mut agents, 1), AgentState::Working);
+    let again = ask(&mut agents, name::ANSWER, &good).unwrap();
+    assert_eq!((again.order, again.news), (None, Vec::new()));
+    let changed = answer(question, &["red", "two"]);
+    assert_eq!(refused(&mut agents, name::ANSWER, &changed), NOT_OPEN, "it is answered");
+}
+
+#[test]
+fn a_question_is_withdrawn_when_its_turn_or_its_agent_ends() {
+    for (end, after) in [(turn_ended(), AgentState::Idle), (GONE, AgentState::Ended)] {
+        let mut agents = started();
+        let question = agents.record(id(1), asked(1), NOW)[0].seq;
+        let news = agents.record(id(1), end.clone(), NOW);
+        assert_eq!(news[0].event, AgentEvent::Settled { question, answered: false });
+        assert_eq!(news[1].event, end);
+        assert_eq!(state(&mut agents, 1), after);
+        let late = AnswerAgent { agent: id(1), question, answers: vec!["yes".to_owned()] };
+        assert_eq!(refused(&mut agents, name::ANSWER, &late), NOT_OPEN);
+    }
+}
+
+#[test]
+fn an_agent_waits_until_its_last_question_is_settled() {
+    let mut agents = started();
+    let one = agents.record(id(1), asked(1), NOW)[0].seq;
+    let two = agents.record(id(1), asked(1), NOW)[0].seq;
+    let settle = |question| AgentEvent::Settled { question, answered: false };
+    agents.record(id(1), settle(one), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Waiting);
+    agents.record(id(1), settle(two), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Working);
+    assert_eq!(agents.record(id(1), settle(two), NOW), [], "it is settled already");
+}
+
+#[test]
+fn the_state_follows_what_the_session_does() {
+    let mut agents = Agents::default();
+    ask(&mut agents, name::START, &start(1)).unwrap();
+    assert_eq!(state(&mut agents, 1), AgentState::Starting);
+    ask(&mut agents, name::TELL, &tell(1, 1, "early")).unwrap();
+    assert_eq!(state(&mut agents, 1), AgentState::Starting, "it is told once it is ready");
+    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Working);
+    agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Idle);
+    ask(&mut agents, name::TELL, &tell(1, 2, "next")).unwrap();
+    assert_eq!(state(&mut agents, 1), AgentState::Working);
+    agents.record(id(1), GONE, NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Ended);
+    assert_eq!(agents.record(id(1), said("a ghost"), NOW), []);
+    assert_eq!(agents.record(id(7), said("nobody"), NOW), []);
+}
+
+#[test]
+fn stopping_and_interrupting_ask_nothing_of_an_agent_that_does_nothing() {
+    let mut agents = started();
+    let one = OneAgent { agent: id(1) };
+    let order = |agents: &mut Agents, name| ask(agents, name, &one).unwrap().order;
+    assert_eq!(order(&mut agents, name::INTERRUPT), Some(Order::Interrupt(id(1))));
+    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))));
+    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))), "until it is gone");
+    agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(order(&mut agents, name::INTERRUPT), None);
+    agents.record(id(1), GONE, NOW);
+    assert_eq!(order(&mut agents, name::STOP), None);
+}
+
+#[test]
+fn a_reader_goes_on_from_the_last_number_it_has() {
+    let mut agents = started();
+    for text in ["a", "b", "c", "d"] {
+        agents.record(id(1), said(text), NOW);
+    }
+    assert_eq!(numbers(&page(&mut agents, 1, 0, 100).entries), [1, 2, 3, 4, 5, 6]);
+    let two = page(&mut agents, 1, 3, 2);
+    assert_eq!((numbers(&two.entries), two.agent.last, two.first_kept), (vec![4, 5], 6, 1));
+    assert_eq!(two.entries[0].event, said("b"));
+    assert_eq!(numbers(&page(&mut agents, 1, 5, 0).entries), [6], "at least one");
+    assert_eq!(page(&mut agents, 1, 6, 9).entries, []);
+    assert_eq!(page(&mut agents, 1, u64::MAX, 9).entries, []);
+}
+
+#[test]
+fn what_is_dropped_shows_and_a_page_always_fits_a_message() {
+    let mut agents = started();
+    // The worst text for JSON: each byte becomes six.
+    let long = said(&"\u{1}".repeat(MAX_TEXT_BYTES));
+    for _ in 0..200 {
+        agents.record(id(1), long.clone(), NOW);
+    }
+    let first = page(&mut agents, 1, 0, u16::MAX);
+    assert!(first.first_kept > 1, "the oldest are gone, and it says so");
+    assert_eq!(first.entries[0].seq, first.first_kept);
+    let (mut after, mut read) = (0, 0);
+    loop {
+        let page = page(&mut agents, 1, after, u16::MAX);
+        assert!(serde_json::to_vec(&page).unwrap().len() < MAX_MESSAGE_BYTES / 2);
+        let Some(last) = page.entries.last() else { break };
+        after = last.seq;
+        read += page.entries.len();
+    }
+    assert_eq!(after, 202, "a reader gets to the end");
+    assert_eq!(u64::try_from(read).unwrap(), 202 - first.first_kept + 1);
+    for _ in 0..KEPT_ENTRIES + 5 {
+        agents.record(id(1), said("x"), NOW);
+    }
+    let last = page(&mut agents, 1, 0, 1).agent.last;
+    let kept = usize::try_from(last - page(&mut agents, 1, 0, 1).first_kept + 1).unwrap();
+    assert_eq!(kept, KEPT_ENTRIES);
+}
+
+#[test]
+fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
+    let mut agents = started();
+    let words = "é".repeat(MAX_TEXT_BYTES);
+    let news = agents.record(id(1), said(&words), NOW);
+    let mut read = String::new();
+    for entry in &news {
+        let AgentEvent::Said { text } = &entry.event else { panic!("{entry:?}") };
+        assert!(text.get().len() <= MAX_TEXT_BYTES);
+        read += text.get();
+    }
+    assert_eq!((news.len(), read), (2, words));
+    assert_eq!(agents.record(id(1), said(""), NOW), [], "nothing was said");
+
+    let used = |input: Value| AgentEvent::ToolUsed {
+        id: "t".repeat(9999),
+        tool: "Write".to_owned(),
+        input: Untrusted::new(input),
+    };
+    let long = agents.record(id(1), used(json!({"text": "x".repeat(MAX_TEXT_BYTES)})), NOW);
+    let AgentEvent::ToolUsed { id: tool_id, input, .. } = &long[0].event else { panic!() };
+    assert!(tool_id.len() < 1000);
+    assert_eq!(input.get().as_str().unwrap().len(), MAX_TEXT_BYTES, "its start, as text");
+    let short = agents.record(id(1), used(json!({"text": "x"})), NOW);
+    let AgentEvent::ToolUsed { input, .. } = &short[0].event else { panic!() };
+    assert_eq!(*input.get(), json!({"text": "x"}));
+
+    let question = agents.record(id(1), asked(99), NOW);
+    let AgentEvent::Asked { parts } = &question[0].event else { panic!() };
+    let answers = vec!["yes".to_owned(); parts.len()];
+    let answer = AnswerAgent { agent: id(1), question: question[0].seq, answers };
+    assert!(ask(&mut agents, name::ANSWER, &answer).is_ok(), "one answer to each part it shows");
+}
+
+#[test]
+fn a_node_takes_only_so_many_agents_and_never_starts_an_old_one_again() {
+    let mut agents = Agents::default();
+    let most = u128::try_from(MAX_RUNNING).unwrap();
+    for number in 1..=most {
+        ask(&mut agents, name::START, &start(number)).unwrap();
+    }
+    assert_eq!(refused(&mut agents, name::START, &start(most + 1)), BUSY);
+    assert!(ask(&mut agents, name::START, &start(1)).is_ok(), "it runs already");
+    let total = u128::try_from(MAX_AGENTS).unwrap() + 3;
+    for number in most + 1..=total {
+        // The second is the oldest that ended, then the third, and so on.
+        agents.record(id(number - most + 1), GONE, NOW);
+        ask(&mut agents, name::START, &start(number)).unwrap();
+    }
+    assert_eq!(agents.records.len(), MAX_AGENTS);
+    assert_eq!(agents.order.len(), MAX_AGENTS);
+    assert_eq!(state(&mut agents, 1), AgentState::Starting, "a running one is never dropped");
+    assert_eq!(refused(&mut agents, name::READ, &OneAgentRead::of(2)), NO_AGENT);
+    assert_eq!(refused(&mut agents, name::START, &start(2)), ENDED, "a late request");
+    assert_eq!(state(&mut agents, 5), AgentState::Ended, "the next oldest is still here");
+}
+
+/// A read from the beginning.
+#[derive(Serialize)]
+struct OneAgentRead {
+    agent: AgentId,
+    after: u64,
+    limit: u16,
+}
+
+impl OneAgentRead {
+    fn of(number: u128) -> Self {
+        Self { agent: id(number), after: 0, limit: 1 }
+    }
+}
+
+#[test]
+fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
+    let mut agents = Agents::default();
+    let long = "x".repeat(MAX_WORDS_BYTES + 1);
+    let cases = [
+        (StartAgent { task: long.clone(), ..start(1) }, TOO_LARGE),
+        (StartAgent { label: "x".repeat(MAX_LABEL_BYTES + 1), ..start(1) }, TOO_LARGE),
+        (StartAgent { folder: "x".repeat(MAX_LABEL_BYTES + 1), ..start(1) }, TOO_LARGE),
+        (StartAgent { model: Some("x".repeat(MAX_LABEL_BYTES + 1)), ..start(1) }, TOO_LARGE),
+        (StartAgent { route: Route::CODEX, ..start(1) }, NO_ROUTE),
+    ];
+    for (start, code) in cases {
+        assert_eq!(refused(&mut agents, name::START, &start), code);
+    }
+    assert_eq!(refused(&mut agents, name::START, &json!({"agent": "x"})), BAD_REQUEST);
+    assert_eq!(refused(&mut agents, "agent.dance", &json!({})), NOT_SUPPORTED);
+    assert!(agents.records.is_empty());
+
+    let mut agents = started();
+    assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, &long)), TOO_LARGE);
+    let question = agents.record(id(1), asked(1), NOW)[0].seq;
+    let answer = AnswerAgent { agent: id(1), question, answers: vec![long] };
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer), TOO_LARGE);
+    assert_eq!(state(&mut agents, 1), AgentState::Waiting, "the question is still open");
+}

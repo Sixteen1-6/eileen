@@ -158,6 +158,7 @@ where
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
         Ok(cli::Command::Sim(options)) => cargo_run::sim(&options, out),
+        Ok(cli::Command::Eval(options)) => cargo_run::eval(&options, out),
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
