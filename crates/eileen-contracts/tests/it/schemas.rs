@@ -410,6 +410,14 @@ fn path_and_match_fields_carry_their_extensions() {
         open_url["properties"]["wait_for_media_title"]["x-eileen-match"], true,
         "apps_open_url.wait_for_media_title"
     );
+    let wait = &inputs["desktop_wait_for"].schema["$defs"];
+    let opens = &wait["WaitCondition"]["oneOf"][0]["properties"]["window_open"];
+    for (field, schema) in [
+        ("title_contains", &opens["properties"]["title_contains"]),
+        ("query", &wait["ElementQuery"]["properties"]["query"]),
+    ] {
+        assert_eq!(schema["x-eileen-match"], true, "desktop_wait_for's {field}");
+    }
 }
 
 #[test]

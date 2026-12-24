@@ -512,27 +512,27 @@ fn tools(info: &ElementInfo) -> Vec<&'static str> {
 /// Text to find, whichever way it is written: in capitals or not, with an ellipsis or three
 /// points, and with characters in between that nobody sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Query {
+pub(crate) struct Query {
     plain: String,
     folded: String,
 }
 
 impl Query {
     /// `None` when there is nothing to find.
-    fn new(text: &str) -> Option<Self> {
+    pub(crate) fn new(text: &str) -> Option<Self> {
         let plain = text.trim().to_lowercase();
         (!plain.is_empty()).then(|| Self { folded: fold(&plain), plain })
     }
 
     /// Whether an element's name, automation id or type holds the text.
-    fn finds(&self, info: &ElementInfo) -> bool {
+    pub(crate) fn finds(&self, info: &ElementInfo) -> bool {
         let id = info.automation_id.as_ref().map_or("", |id| id.get());
         [info.name.get(), id, &info.control_type].iter().any(|text| self.is_in(text))
     }
 
     /// Folding drops a sign between two letters but not at the end of a text (`btn_`), and it can
     /// leave nothing, so the text counts as it is written too.
-    fn is_in(&self, text: &str) -> bool {
+    pub(crate) fn is_in(&self, text: &str) -> bool {
         text.to_lowercase().contains(&self.plain)
             || (!self.folded.is_empty() && fold(text).contains(&self.folded))
     }
