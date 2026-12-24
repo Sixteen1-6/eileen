@@ -1422,11 +1422,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "UserErrorKind": {
-      "description": "The stable kinds of user error. The plan names one kind; WP1 owns the rest and adds each\nwith its sentence and fix (section 2.13).",
+      "description": "The stable kinds of user error, by which code tells one error from another, never by its\nsentence or its fix. WP1 owns them and adds each with its sentence and fix (section 2.13).",
       "oneOf": [
         {
           "const": "job_kind_unavailable",
           "description": "A job kind v0.1 does not run (`ml_project`, section 2.5).",
+          "type": "string"
+        },
+        {
+          "const": "brain_stopped",
+          "description": "The brain's process ended by itself or could not start, and the core starts it again. The\nsentence and the fix come from the reason its exit gave.",
           "type": "string"
         },
         {

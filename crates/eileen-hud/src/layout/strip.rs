@@ -1,11 +1,11 @@
-//! The strip's rows: the controls the user can click (the mic, the open approvals with Allow and
-//! Deny, Continue after the user took over, "start it anyway" for each queued job, the open
-//! panel and a greyed heard line), a count of approvals that did not fit, the lease's countdown,
-//! what was heard, and the live thumbnail of a window a job works in (a DWM thumbnail, which
-//! BUILD.md section 2.9 places in the strip). The rows that change most often come last, so
-//! streaming words never move a button under the pointer. The strip sends what a click hits
-//! with the click's `physical` flag; the core ignores an approval, a mute change or "start it
-//! anyway" that was not physical.
+//! The strip's rows: the controls the user can click (the mic, the first run's choices, the open
+//! approvals with Allow and Deny, Continue after the user took over, "start it anyway" for each
+//! queued job, the open panel and a greyed heard line), a count of approvals that did not fit, the
+//! lease's countdown, what was heard, and the live thumbnail of a window a job works in (a DWM
+//! thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most often come
+//! last, so streaming words never move a button under the pointer. The strip sends what a click
+//! hits with the click's `physical` flag; the core ignores an approval, a mute change, "start it
+//! anyway" or first-run consent that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -14,6 +14,7 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{JobId, Personal, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
+use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
 use super::{
     BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, WIDTH, bold, centred,
@@ -55,6 +56,8 @@ const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 pub(super) enum Row<'a> {
     /// The mic button and the mic's state, and whether the conversation window is open.
     Mic(&'a MicState, bool),
+    /// The first run's choices, its getting-ready bar or its reveal.
+    FirstRun(FirstRun),
     /// An open approval.
     Approval(&'a HudApproval),
     /// How many approvals did not fit.
@@ -105,18 +108,19 @@ impl Row<'_> {
             Self::Approval(_) => APPROVAL,
             Self::More(_) => SMALL_LINE,
             Self::Panel(panel) => panel.height(),
+            Self::FirstRun(first_run) => first_run.height(),
             Self::Watch(_) => WATCH,
         }
     }
 }
 
-/// The rows that fit in `room` pixels: the mic always, then up to [`MAX_APPROVALS`] approvals
-/// and a count of the rest, the lease, one row per queued job, the open panel (cut to the room
-/// left), what was heard (unless the user turned the transcript off), and the watched window.
-/// Controls come first, so they keep the room when it is short, and words that change as they
-/// stream come after them; an open panel takes the room it needs before the heard words and the
-/// thumbnail, which show only in what it leaves. The caller leaves out of `room` what the
-/// overlay must keep, such as the indicators.
+/// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, up
+/// to [`MAX_APPROVALS`] approvals and a count of the rest, the lease, one row per queued job, the
+/// open panel (cut to the room left), what was heard (unless the user turned the transcript off),
+/// and the watched window. Controls come first, so they keep the room when it is short, and words
+/// that change as they stream come after them; an open panel takes the room it needs before the
+/// heard words and the thumbnail, which show only in what it leaves. The caller leaves out of
+/// `room` what the overlay must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
     let mut rows = vec![Row::Mic(&state.mic, state.conversation.is_some())];
     let mut used = height(&rows, ctx);
@@ -129,6 +133,9 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         }
         fits
     };
+    if let Some(first_run) = state.first_run.as_ref().and_then(FirstRun::new) {
+        push(&mut rows, Row::FirstRun(first_run));
+    }
     let mut hidden = state.approvals.len().saturating_sub(MAX_APPROVALS);
     for approval in state.approvals.iter().take(MAX_APPROVALS) {
         if !push(&mut rows, Row::Approval(approval)) {
@@ -197,6 +204,7 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
         let Some(rect) = stack.take(ctx.px(row.height())) else { break };
         match row {
             Row::Mic(state, ring) => mic(items, state, *ring, rect, ctx),
+            Row::FirstRun(first_run) => first_run::draw(items, first_run, rect, ctx),
             Row::Heard(heard) => self::heard(items, heard, rect, ctx),
             Row::Lease(lease) => self::lease(items, lease, rect, ctx),
             Row::Approval(approval) => self::approval(items, approval, rect, ctx),

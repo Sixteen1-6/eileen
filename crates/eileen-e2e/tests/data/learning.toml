@@ -1,0 +1,23 @@
+# A made-up suite for the tests: the scenarios it names do not exist.
+name = "learning-rehearsal"
+repeats = 2
+cost = "turns"
+per_run = { turns = 20, minutes = 5 }
+budget = { turns = 1200, minutes = 300 }
+
+[[skills]]
+id = "play-at"
+cases = [
+    "play-at/15-30",
+    "play-at/42-10",
+    "play-at/1-02-10",
+    "play-at/0-45",
+    "play-at/3-00",
+    "play-at/27-15",
+    "play-at/58-01",
+    "play-at/12-12",
+]
+
+[[skills]]
+id = "tidy-downloads"
+cases = ["tidy/pictures", "tidy/invoices", "tidy/installers"]

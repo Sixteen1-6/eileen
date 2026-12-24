@@ -133,8 +133,14 @@ fn an_answer_goes_only_to_the_question_it_names_and_once() {
     assert_eq!(state(&mut agents, 1), AgentState::Working);
     let again = ask(&mut agents, name::ANSWER, &good).unwrap();
     assert_eq!((again.order, again.news), (None, Vec::new()));
-    let changed = answer(question, &["red", "two"]);
-    assert_eq!(refused(&mut agents, name::ANSWER, &changed), NOT_OPEN, "it is answered");
+    for changed in [["red", "two"], ["bluetwo", ""]] {
+        let changed = answer(question, &changed);
+        assert_eq!(refused(&mut agents, name::ANSWER, &changed), NOT_OPEN, "it is answered");
+    }
+    let next = agents.record(id(1), asked(2), NOW)[0].seq;
+    let same = answer(next, &["blue", "two"]);
+    let second = ask(&mut agents, name::ANSWER, &same).unwrap();
+    assert_eq!(second.order, Some(Order::Answer(same)), "the same words, for another question");
 }
 
 #[test]
@@ -330,6 +336,41 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
 }
 
 #[test]
+fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
+    let mut agents = started();
+    let part = |text: String, choices| QuestionPart {
+        text: Untrusted::new(text.clone()),
+        choices: vec![Untrusted::new(text); choices],
+    };
+    let long = AgentEvent::Asked { parts: vec![part("\u{1}".repeat(MAX_TEXT_BYTES), 16); 16] };
+    let entry = agents.record(id(1), long, NOW).remove(0);
+    assert!(serde_json::to_vec(&entry).unwrap().len() < MAX_MESSAGE_BYTES * 9 / 10);
+    let AgentEvent::Asked { parts } = entry.event else { panic!() };
+    assert_eq!((parts.len(), parts[0].choices.len()), (16, 16));
+    assert_eq!(parts[0].text.get().len(), MAX_TEXT_BYTES, "the first is whole");
+
+    let usual = AgentEvent::Asked { parts: vec![part("x".repeat(1000), 4); 4] };
+    assert_eq!(agents.record(id(1), usual.clone(), NOW)[0].event, usual);
+}
+
+#[test]
+fn a_tools_input_nested_deeper_than_a_reader_takes_becomes_text() {
+    let mut agents = started();
+    let nested = |levels| (0..levels).fold(json!("x"), |inner, _| json!({"in": [inner]}));
+    let mut input = |value: &Value| {
+        let (id_, tool) = ("t".to_owned(), "Write".to_owned());
+        let used = AgentEvent::ToolUsed { id: id_, tool, input: Untrusted::new(value.clone()) };
+        let AgentEvent::ToolUsed { input, .. } = agents.record(id(1), used, NOW).remove(0).event
+        else {
+            panic!("not a tool")
+        };
+        input.get().clone()
+    };
+    assert_eq!(input(&nested(16)), nested(16), "as it is");
+    assert_eq!(input(&nested(60)), Value::String(nested(60).to_string()));
+}
+
+#[test]
 fn a_node_takes_only_so_many_agents_and_never_starts_an_old_one_again() {
     let mut agents = Agents::default();
     let most = u128::try_from(MAX_RUNNING).unwrap();
@@ -375,6 +416,9 @@ fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
         (StartAgent { label: "x".repeat(MAX_LABEL_BYTES + 1), ..start(1) }, TOO_LARGE),
         (StartAgent { folder: "x".repeat(MAX_LABEL_BYTES + 1), ..start(1) }, TOO_LARGE),
         (StartAgent { model: Some("x".repeat(MAX_LABEL_BYTES + 1)), ..start(1) }, TOO_LARGE),
+        (StartAgent { label: "two\nlines".to_owned(), ..start(1) }, BAD_REQUEST),
+        (StartAgent { folder: "\u{1b}[2J".to_owned(), ..start(1) }, BAD_REQUEST),
+        (StartAgent { model: Some("\0".to_owned()), ..start(1) }, BAD_REQUEST),
         (StartAgent { route: Route::CODEX, ..start(1) }, NO_ROUTE),
     ];
     for (start, code) in cases {
@@ -390,6 +434,20 @@ fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
     let answer = AnswerAgent { agent: id(1), question, answers: vec![long] };
     assert_eq!(refused(&mut agents, name::ANSWER, &answer), TOO_LARGE);
     assert_eq!(state(&mut agents, 1), AgentState::Waiting, "the question is still open");
+}
+
+#[test]
+fn the_longest_list_of_agents_fits_in_a_message() {
+    let mut agents = Agents::default();
+    for number in 0..MAX_AGENTS as u128 {
+        let long = "\"".repeat(MAX_LABEL_BYTES);
+        let start = StartAgent { label: long.clone(), folder: long, ..start(number) };
+        ask(&mut agents, name::START, &start).unwrap();
+        agents.record(id(number), GONE, NOW);
+    }
+    let list = ask(&mut agents, name::LIST, &json!({})).unwrap().answer;
+    assert_eq!(list["agents"].as_array().unwrap().len(), MAX_AGENTS);
+    assert!(serde_json::to_vec(&list).unwrap().len() < MAX_MESSAGE_BYTES * 9 / 10);
 }
 
 #[test]

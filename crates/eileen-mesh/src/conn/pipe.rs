@@ -22,6 +22,10 @@ pub(super) struct Pipe<S> {
     /// Bytes that were read but belong to the line, which was not there yet.
     early: Vec<u8>,
     out: Vec<u8>,
+    /// How many bytes were sent.
+    sent: u64,
+    /// Where each answer that has not left whole ends, counted in bytes since the start.
+    answers: VecDeque<u64>,
     /// Nothing more can be sent. What the other end sent before it left is still read.
     deaf: bool,
     /// Whether the line was given anything.
@@ -46,6 +50,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             buffer: vec![0; READ_BYTES],
             early: Vec::new(),
             out: Vec::new(),
+            sent: 0,
+            answers: VecDeque::new(),
             deaf: false,
             answered: false,
             start: Instant::now(),
@@ -73,6 +79,16 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
 
     pub(super) const fn unsent(&self) -> usize {
         self.out.len()
+    }
+
+    /// What was queued last answers a request of the other end's.
+    pub(super) fn answers(&mut self) {
+        self.answers.push_back(self.sent.saturating_add(self.out.len() as u64));
+    }
+
+    /// How many answers have not left whole.
+    pub(super) fn owed(&self) -> usize {
+        self.answers.len()
     }
 
     /// Where to append what is to be sent.
@@ -135,6 +151,10 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
                 match written {
                     Ok(length) if length > 0 => {
                         self.out.drain(..length.min(self.out.len()));
+                        self.sent = self.sent.saturating_add(length as u64);
+                        while self.answers.front().is_some_and(|end| *end <= self.sent) {
+                            self.answers.pop_front();
+                        }
                         Ok(())
                     }
                     Ok(_) | Err(_) => {
@@ -179,7 +199,9 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     pub(super) async fn flush(&mut self) -> Result<(), End> {
         let sent = timeout(GREETING_DEADLINE, self.write.write_all(&self.out)).await;
         sent.map_err(|_| End::Silent)?.map_err(|_| End::Cut)?;
+        self.sent = self.sent.saturating_add(self.out.len() as u64);
         self.out.clear();
+        self.answers.clear();
         Ok(())
     }
 

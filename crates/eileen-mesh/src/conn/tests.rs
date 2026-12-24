@@ -274,25 +274,92 @@ async fn what_waits_to_be_sent_is_bounded() {
     assert_eq!(near.ask("agent.start", &Body::new()), Err(ConnError::Busy));
 }
 
+/// Serves every request with `answer` until the connection ends.
+async fn serve(node: &mut Conn<DuplexStream>, answer: Result<Body, Refusal>) -> End {
+    loop {
+        // What one read may ask for, on top of all that may be open.
+        assert!(node.pipe.unsent() < 2 * MAX_OPEN * 130 * 1024, "{} wait", node.pipe.unsent());
+        match node.next().await {
+            Ok(Heard::Ask { id, .. }) => node.answer(id, answer.clone()).unwrap(),
+            Ok(_) => {}
+            Err(end) => break end,
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_node_that_asks_and_never_reads_is_cut_off() {
-    let (mut near, mut far) = linked(4096).await;
-    let flood = async {
-        let long = "n".repeat(60);
-        loop {
-            let ask = json!({"id": 1, "ask": long}).to_string();
-            let mut out = Vec::new();
-            for _ in 0..100 {
+    let page = body(&"x".repeat(128 * 1024));
+    // The connection itself refuses the first, since nobody serves it.
+    for (name, answer) in [
+        ("hologram.show", Ok(Body::new())),
+        ("agent.start", Err(Refusal::new("not_allowed", "no"))),
+        ("agent.start", Ok(page)),
+    ] {
+        // So narrow that fewer arrive at once than may be open.
+        let (mut near, mut far) = linked(1000).await;
+        let flood = async {
+            for id in 0_u64.. {
+                let mut out = Vec::new();
+                let ask = json!({"id": id, "ask": name}).to_string();
                 near.line.send(ask.as_bytes(), &mut out).unwrap();
+                if near.pipe.write_raw(&out).await.is_err() {
+                    break;
+                }
             }
-            if near.pipe.write_raw(&out).await.is_err() {
-                std::future::pending::<()>().await;
+            std::future::pending::<()>().await;
+        };
+        let end = tokio::select! { end = serve(&mut far, answer) => end, () = flood => continue };
+        let why = "requests from a node that reads no answers";
+        assert_eq!(end, End::Link(LinkError::Protocol(why)), "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_asks_as_much_as_it_may_gets_every_answer() {
+    let (mut near, mut far) = linked(4096).await;
+    let page = body(&"x".repeat(128 * 1024));
+    let asks = async {
+        for _ in 0..3 {
+            for _ in 0..MAX_OPEN {
+                near.ask("agent.start", &Body::new()).unwrap();
+            }
+            for _ in 0..MAX_OPEN {
+                let heard = near.next().await.unwrap();
+                assert!(matches!(heard, Heard::Answer { answer: Ok(_), .. }), "{heard:?}");
             }
         }
     };
-    let end = tokio::select! { end = far.next() => end, () = flood => unreachable!() };
-    let why = "requests from a node that reads no answers";
-    assert_eq!(end, Err(End::Link(LinkError::Protocol(why))));
+    tokio::select! { end = serve(&mut far, Ok(page)) => panic!("{end}"), () = asks => {} }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_comes_with_a_goodbye_is_heard_before_it() {
+    let (mut near, mut far) = linked(1 << 16).await;
+    let id = near.ask("agent.start", &Body::new()).unwrap();
+    let asked = tokio::select! { heard = far.next() => heard, _ = near.next() => unreachable!() };
+    assert!(matches!(asked, Ok(Heard::Ask { .. })));
+    far.tell("agent.said", &body("one")).unwrap();
+    far.tell("agent.said", &body("two")).unwrap();
+    far.answer(id, Ok(body("done"))).unwrap();
+    far.close().await;
+    let said = |text| Ok(Heard::Event { name: "agent.said".to_owned(), with: body(text) });
+    assert_eq!(near.next().await, said("one"));
+    assert_eq!(near.next_or_room().await, said("two").map(Some));
+    assert_eq!(near.next().await, Ok(Heard::Answer { id, answer: Ok(body("done")) }));
+    assert_eq!(near.next_or_room().await, Err(End::Closed));
+    assert!(near.unanswered().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_is_heard_while_there_is_no_room() {
+    let (mut near, mut far) = linked(4096).await;
+    let id = far.ask("agent.start", &Body::new()).unwrap();
+    far.pipe.flush().await.unwrap();
+    while near.tell("file", &body(&"x".repeat(1_000_000))).is_ok() {}
+    let ask = Heard::Ask { id, name: "agent.start".to_owned(), with: Body::new() };
+    assert_eq!(near.next_or_room().await, Ok(Some(ask)), "the other end reads nothing");
+    assert!(!near.has_room());
 }
 
 #[tokio::test(start_paused = true)]

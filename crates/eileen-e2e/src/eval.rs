@@ -2,9 +2,11 @@
 //! of BUILD.md section 4.9 (decision D87). It starts with the question the learning loop needs
 //! first: does a skill beat doing the same job without it?
 //!
-//! [`plan`] lists every run before the first one starts. Something else does the runs. [`judge`]
-//! pairs them up and gives each skill a [`Verdict`]. Nothing here starts a process, reads a clock
-//! or calls a model, so the same results always give the same verdict.
+//! A [`suite`] says what to compare and what it may spend. [`plan`] lists every run before the
+//! first one starts, [`run`] does them through a driver, [`judge`] pairs them up and gives each
+//! skill a [`Verdict`], and [`report`] says it in words. The one driver so far is [`standin`],
+//! which plays scripted answers. Nothing here starts a process, reads a clock or calls a model,
+//! so the same answers always give the same report.
 //!
 //! # Prior art, read on 2026-12-23
 //!
@@ -19,17 +21,26 @@
 //!   is the case, and the test is exact, since these runs are few.
 
 mod compare;
+pub mod report;
+pub mod run;
 mod skill;
+pub mod standin;
 pub mod stats;
+pub mod suite;
 
 #[cfg(test)]
+mod run_tests;
+#[cfg(test)]
 mod tests;
+
+use serde::Deserialize;
 
 pub use compare::{Change, Comparison, LostPair, LostReason};
 pub use skill::{CostKind, SkillReport, SkillRuns, UnprovenReason, Verdict, cases_needed, judge};
 
 /// Which side of a comparison a run is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Arm {
     /// The job done without the skill: the baseline.
     Without,
@@ -49,7 +60,8 @@ pub struct Trial {
 }
 
 /// How a run ended. Only the first two are results; the others are never a pass, a fail or a tie.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     /// Every expectation held.
     Passed,

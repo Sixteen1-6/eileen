@@ -8,6 +8,8 @@
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
+//! - A home hears how each agent ended before a computer that closes lets it go
+//!   ([`End::HostClosed`]).
 
 #[cfg(test)]
 mod tests;
@@ -26,8 +28,9 @@ use crate::remote::Remote;
 /// Refused: the asking computer is not one this computer takes orders from.
 pub const NOT_ALLOWED: &str = "not_allowed";
 
-/// Runs a connection until it ends. `host` settles what the other computer asks, if that one is
-/// this one's home; `remote` is that computer, if it takes this one's orders.
+/// Runs a connection until it ends, or until `host` has closed and the other computer was told how
+/// each agent ended. `host` settles what the other computer asks, if that one is this one's home;
+/// `remote` is that computer, if it takes this one's orders.
 pub async fn talk<S: AsyncRead + AsyncWrite>(
     conn: &mut Conn<S>,
     host: Option<&Host>,
@@ -51,8 +54,9 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
             biased;
             heard = listen => heard,
             told = entry(news.as_mut()), if room => match told {
-                Some(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
-                Some(_) | None => break End::Cut,
+                Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
+                Ok(_) => break End::Cut,
+                Err(end) => break end,
             },
             () = asked(remote), if room => continue,
         };
@@ -87,12 +91,14 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
     end
 }
 
-/// The next entry to tell, as the event's fields. `None` when some were missed.
-async fn entry(news: Option<&mut broadcast::Receiver<AgentNews>>) -> Option<Body> {
+/// The next entry to tell, as the event's fields.
+async fn entry(news: Option<&mut broadcast::Receiver<AgentNews>>) -> Result<Body, End> {
     let Some(news) = news else { return std::future::pending().await };
     match news.recv().await.map(serde_json::to_value) {
-        Ok(Ok(Value::Object(entry))) => Some(entry),
-        Ok(_) | Err(RecvError::Lagged(_) | RecvError::Closed) => None,
+        Ok(Ok(Value::Object(entry))) => Ok(entry),
+        Err(RecvError::Closed) => Err(End::HostClosed),
+        // Some were missed.
+        Ok(_) | Err(RecvError::Lagged(_)) => Err(End::Cut),
     }
 }
 

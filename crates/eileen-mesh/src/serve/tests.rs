@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::future::ready;
 use std::time::Duration;
 
-use eileen_contracts::mesh::{AgentEvent, AgentState};
+use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentPage, AgentState, ReadAgent};
 use tokio::io::{DuplexStream, duplex};
 use tokio::time::{Instant, sleep};
 
@@ -11,7 +11,7 @@ use crate::agents::SERVES;
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Accepted, accept, dial};
 use crate::host::MAX_NEWS;
-use crate::host::tests::{BURST, host, id, one, page, settle, start, tell};
+use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
 use crate::node::{About, MachineId};
 use crate::remote::AWAY_DEADLINE;
@@ -134,6 +134,79 @@ async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
         let mut entries = 0;
         while entries < BURST + 2 {
             entries += usize::from(matches!(home.next().await.unwrap(), Heard::Event { .. }));
+        }
+        home.close().await;
+    };
+    assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let serves = async {
+        let end = talk(&mut here, Some(&host), None).await;
+        here.close().await;
+        end
+    };
+    let closes = async {
+        settle().await;
+        for (number, task) in [(1, "work"), (2, "hang")] {
+            host.ask(name::START, start(number, task)).unwrap();
+        }
+        settle().await;
+        host.close().await;
+    };
+    let hears = async {
+        let mut ends = Vec::new();
+        loop {
+            match home.next().await {
+                Ok(Heard::Event { with, .. }) => {
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    if matches!(news.entry.event, AgentEvent::Ended { .. }) {
+                        ends.push((news.agent, news.entry.event));
+                    }
+                }
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, ends),
+            }
+        }
+    };
+    let (end, (), (heard_end, ends)) = tokio::join!(serves, closes, hears);
+    assert_eq!((end, heard_end), (End::HostClosed, End::Closed));
+    let both = [1, 2].map(|number| (id(number), ended(AgentEnd::NodeClosed)));
+    assert_eq!(ends, both);
+    // One that comes later is let go at once.
+    let (_home, mut here) = linked(1 << 16).await;
+    assert_eq!(talk(&mut here, Some(&host), None).await, End::HostClosed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whatever_an_agent_does_reaches_its_home() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let asks = async {
+        for (number, task) in [(1, "huge"), (2, "deep")] {
+            home.ask(name::START, &start(number, task)).unwrap();
+            // Told as it happens, and read again later.
+            let mut told = None;
+            while told.is_none() {
+                if let Heard::Event { with, .. } = home.next().await.unwrap() {
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    told = (news.entry.seq == 3).then_some(news.entry);
+                }
+            }
+            let read = body(&ReadAgent { agent: id(number), after: 2, limit: 1 });
+            let read = home.ask(name::READ, &read).unwrap();
+            let page = loop {
+                if let Heard::Answer { id, answer } = home.next().await.unwrap()
+                    && id == read
+                {
+                    break answer.unwrap();
+                }
+            };
+            let page: AgentPage = serde_json::from_value(Value::Object(page)).unwrap();
+            assert_eq!(page.entries.first(), told.as_ref(), "{task}");
         }
         home.close().await;
     };
