@@ -122,7 +122,8 @@ impl Session {
     }
 
     /// Asks the person something, and gives the number its answer comes under
-    /// ([`Told::Answer`]). `None` when the agent has ended.
+    /// ([`Told::Answer`]). `None` when nobody will answer: the agent has ended, or
+    /// [`MAX_OPEN_QUESTIONS`](crate::agents::MAX_OPEN_QUESTIONS) of its questions are open.
     #[must_use]
     pub fn ask(&self, parts: Vec<QuestionPart>) -> Option<u64> {
         self.host.record(self.agent, AgentEvent::Asked { parts })
@@ -260,8 +261,10 @@ impl Host {
         }
     }
 
-    /// What the agents do from now on.
-    fn news(&self) -> broadcast::Receiver<AgentNews> {
+    /// What the agents do from now on. A receiver that falls behind misses the oldest, and is told
+    /// so. It ends once the host has closed and nothing more can happen.
+    #[must_use]
+    pub fn news(&self) -> broadcast::Receiver<AgentNews> {
         let book = self.book();
         // The receiver of a channel that has no sender ends at once.
         book.news

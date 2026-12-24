@@ -26,9 +26,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "minimum": 0,
           "type": "integer"
         },
+        "question": {
+          "description": "The number of the entry that asks its open question, the oldest one's if it has several;\n`None` when it asks nothing.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "route": {
           "$ref": "#/$defs/Route",
           "description": "Its route."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WallTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when, by the node's own clock."
         },
         "state": {
           "$ref": "#/$defs/AgentState",
@@ -393,14 +413,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The agent as it is now. There is more to read while its `last` is past this page's."
         },
         "entries": {
-          "description": "The entries.",
+          "description": "The entries, such an open question first.",
           "items": {
             "$ref": "#/$defs/AgentEntry"
           },
           "type": "array"
         },
         "first_kept": {
-          "description": "The first number the node still has. When it is past the one the reader wanted next, the\nentries between them are gone.",
+          "description": "The first number from which on the node has every entry. When it is past the one the reader\nwanted next, the entries between them are gone, except for questions that are still open.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -516,7 +536,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "Reads what an agent did.",
       "properties": {
         "after": {
-          "description": "The last number the reader has; 0 for none.",
+          "description": "The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
