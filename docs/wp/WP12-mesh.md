@@ -86,6 +86,7 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 
 ## What nodes say to each other
 
@@ -155,6 +156,20 @@ requests' types go there, by amendment. The envelope stays here, since only this
   refused at once, and the driver answers it.
 - **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
   cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
+- **One tool of Eileen's for the model, `ask_user`.** Its answer may take 12 hours. The tool, the CLI's
+  own limit for a call and the agent take that time from one constant. An answer has at most 40,000 bytes,
+  since a tool's result has room for no more in every script. The CLI is served `approve` as well, because
+  it ends when it needs that tool and finds none.
+- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the name of
+  its pipe, the tools behind it and who takes the calls. Without a door none of their tools is served, a
+  call of theirs is refused at once, and `eileen run` can have the owner's pipe. Section 6.13 says on which
+  system a node may have one.
+- **A node offers what it can start.** It lists Claude only when the CLI and `eileen-shim` are both there.
+- **A folder of its own.** An agent works in `run/<session>/cwd` in the node's data folder. Its home hears
+  the whole path, and what the agent made there stays.
+
+`crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
+of the claude CLI. No real Claude has run on one yet.
 
 ## The backend trait, as built
 
@@ -180,3 +195,9 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   the computer there is still the same one. While a code is open, whoever connects learns this computer's
   public key. Neither gives them a line.
 - The link is Eileen's own composition and has had no outside review.
+- A start that names a folder is refused. It waits for the code that makes the jobs folder and checks
+  `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
+  What happens when two agents write in one folder at once is not decided.
+- On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
+  a tool use with every call, needs a run on a signed-in computer.

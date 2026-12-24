@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::path::MAIN_SEPARATOR_STR;
 use std::time::Duration;
 
@@ -11,9 +12,12 @@ use eileen_contracts::jobs::{Cost, Toolset};
 use eileen_contracts::mesh::{AgentPage, AnswerAgent, OneAgent, ReadAgent, TellAgent, name};
 use eileen_contracts::tools::toolset_members;
 use eileen_harness::locate::ClaudeVersion;
+use eileen_harness::session::APPROVE_TOOL;
 use eileen_mesh::agents::MAX_ANSWER_BYTES;
 use eileen_mesh::host::{Host, STOP_DEADLINE};
 use eileen_mesh::node::Body;
+use eileen_rt::channel;
+use eileen_runtime::cli::{NoOrigins, NoProbe};
 use eileen_runtime::sessions::RandomFailed;
 use eileen_stdx::clock::ManualClock;
 use eileen_trace::names::HARNESS_UNSET;
@@ -410,11 +414,63 @@ fn a_nodes_harness_has_no_brain_and_knows_a_model_by_both_names() {
     assert_eq!(models, [older, ("best", "opus"), ("opus", "an-older-one")]);
 }
 
+/// What a node's servers are made of with this `door`, and what takes the calls that come by it.
+fn fitted(door: Option<Door>) -> (ServerParts, Option<Sender<OwnersCall>>) {
+    let mut brings = ServerParts {
+        probe: Arc::new(NoProbe),
+        origins: Arc::new(NoOrigins),
+        tools: vec![],
+        owner_pipe: OWNER_PIPE.to_owned(),
+    };
+    let calls = fit(&mut brings, door, SessionId::from_parts(1, 1)).unwrap();
+    (brings, calls)
+}
+
+#[test]
+fn only_a_door_lets_the_persons_own_sessions_in() {
+    let names = |brings: &ServerParts| {
+        brings.tools.iter().map(|tool| tool.name.as_str().to_owned()).collect::<Vec<_>>()
+    };
+    let (shut, calls) = fitted(None);
+    assert!(calls.is_none(), "so the hub refuses a call of theirs at once");
+    assert_eq!(names(&shut), [ASK_USER, APPROVE], "none of their tools is served");
+    assert_ne!(shut.owner_pipe, OWNER_PIPE, "`eileen run` can have that one, on every OS");
+
+    let theirs = Tool {
+        name: "mesh_list",
+        description: "Lists agents.",
+        ops: vec![Op::new("", TierRule::Fixed(Tier::Observe), ObservesRule::None)],
+        timeout_ms: 1_000,
+        budget: 100,
+        rung: Rung::AppApi,
+    };
+    let tools = specs(&ConnectorId::new(CONNECTOR).unwrap(), vec![theirs]).unwrap();
+    let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
+    let door = Door { pipe: "a-pipe".to_owned(), tools, calls };
+    let (open, calls) = fitted(Some(door));
+    assert_eq!(names(&open), [ASK_USER, APPROVE, "mesh_list"]);
+    assert_eq!(open.owner_pipe, "a-pipe");
+    let asks = (call_id(), call(shim(ShimRole::Session)));
+    calls.unwrap().try_send(asks.clone()).unwrap();
+    assert_eq!(taken.try_recv(), Ok(asks));
+}
+
+#[test]
+fn a_node_and_eileen_run_share_the_owners_pipe_only_on_windows() {
+    let [one, other] = [1, 2].map(|run| owner_pipe(SessionId::from_parts(1, run)));
+    assert_eq!(one == OWNER_PIPE, cfg!(windows));
+    assert_eq!(one == other, cfg!(windows), "each run of a node has its own elsewhere");
+    assert!(one.len() <= 64, "a longer name may not fit a socket's address on macOS");
+}
+
 #[test]
 fn an_agent_gets_one_tool_whose_answer_everything_waits_for_and_has_room_for() {
-    let [ask_user] = tools().unwrap().try_into().unwrap();
-    assert_eq!(ask_user.name.as_str(), ASK_USER);
-    assert!(toolset_members(Toolset::Worker).contains(&ASK_USER), "a worker is served it");
+    let [ask_user, approve] = tools().unwrap().try_into().unwrap();
+    assert_eq!([ask_user.name.as_str(), approve.name.as_str()], [ASK_USER, APPROVE]);
+    let served = toolset_members(Toolset::Worker);
+    assert!(served.contains(&ASK_USER) && served.contains(&APPROVE), "a worker is served both");
+    let asked_for = format!("mcp__eileen__{APPROVE}");
+    assert_eq!(APPROVE_TOOL, asked_for, "every session's CLI is told to ask with this one");
     assert_eq!(Duration::from_millis(ask_user.timeout_ms.into()), LONGEST_WAIT);
     assert_eq!(Duration::from_secs(config().hook_hold_s.into()), LONGEST_WAIT);
     for letter in ["a", "é", "語", "😀"] {

@@ -20,14 +20,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use eileen_cli::mesh::hub::{Hub, HubError};
-use eileen_cli::mesh::starter::{Door, Starter, make};
+use eileen_cli::mesh::hub::HubError;
+use eileen_cli::mesh::starter::{Door, make};
 use eileen_cli::wiring::routes;
-use eileen_cli::wiring::routes::stub::Stub;
-use eileen_contracts::config::RoutingConfig;
+use eileen_contracts::config::{KindRouting, RoutingConfig};
 use eileen_contracts::core_io::Rung;
 use eileen_contracts::ids::{AgentId, AgentInputId, ConnectorId, SessionId, WorkerSessionId};
-use eileen_contracts::jobs::Tier;
+use eileen_contracts::jobs::{JobKind, Tier};
 use eileen_contracts::mesh::name;
 use eileen_contracts::tools::{ObservesRule, TierRule};
 use eileen_harness::session::{MCP_FILE, SETTINGS_FILE};
@@ -61,10 +60,14 @@ const ENVS: &str = "env.ndjson";
 const HELLO: &str = include_str!("../../../../tests/harness-scripts/worker-hello.ndjson");
 const CRASH: &str = include_str!("../../../../tests/harness-scripts/worker-crash.ndjson");
 const HOLD: &str = include_str!("../../../../tests/harness-scripts/driver-hold.ndjson");
+/// A CLI that never comes to its first turn, since `eileen` does not connect there.
+const PENDING: &str = include_str!("../../../../tests/harness-scripts/driver-pending.ndjson");
 /// How [`HELLO`]'s one turn ends.
 const HELLO_ENDS: &str = "Created hello.txt containing hi.";
 /// The model in every script.
 const MODEL: &str = "claude-haiku-5-5";
+/// The vendor's id for each use of a tool that a test plays.
+const USE: &str = "toolu_01MeshTest";
 
 /// A test's folder, removed at its end.
 struct Folder(PathBuf);
@@ -132,16 +135,8 @@ async fn place(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// The parts of a node. Its door to the person's own sessions, which has a tool, is called `door`.
-fn parts(
-    data_dir: &Path,
-    session: SessionId,
-    door: &str,
-    clock: &Arc<dyn Clock>,
-    jobs: &Jobs,
-    stub: Option<Stub>,
-) -> Result<(Hub, Starter), CliError> {
-    let root = Root { data_dir, session, redactor: &Arc::new(Redactor::new()), clock, jobs };
+/// A door for the person's own sessions called `name`, with a tool.
+fn door(name: &str) -> Door {
     let mesh_stop = Tool {
         name: "mesh_stop",
         description: "Ends an agent.",
@@ -152,8 +147,7 @@ fn parts(
     };
     let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
     let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    let door = Door { pipe: format!("eileen-mesh-{door}-{}", id()), tools, calls };
-    make(&root, &RoutingConfig::default(), door, stub)
+    Door { pipe: format!("eileen-mesh-{name}-{}", id()), tools, calls }
 }
 
 /// A node in this process.
@@ -169,6 +163,11 @@ struct Node {
 impl Node {
     /// A node whose claude CLI plays `script`.
     fn new(place: PathBuf, script: &str) -> Self {
+        Self::with(place, script, &RoutingConfig::default())
+    }
+
+    /// The same, where the person has set `routing`.
+    fn with(place: PathBuf, script: &str, routing: &RoutingConfig) -> Self {
         let data = place.join("data");
         fs::create_dir_all(&data).unwrap();
         fs::write(place.join("script.ndjson"), script).unwrap();
@@ -179,7 +178,9 @@ impl Node {
         routes.make().unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let (session, jobs) = (SessionId::from_parts(1, id().into()), Jobs::new());
-        let (hub, starter) = parts(&data, session, "test", &clock, &jobs, routes.stub).unwrap();
+        let redactor = &Arc::new(Redactor::new());
+        let root = Root { data_dir: &data, session, redactor, clock: &clock, jobs: &jobs };
+        let (hub, starter) = make(&root, routing, Some(door("test")), routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -208,16 +209,22 @@ impl Node {
 
     /// The same, once it did a thing of `kind` for the `count`th time.
     async fn until(&self, kind: &str, count: usize) -> Vec<Value> {
+        let did =
+            |did: &Vec<Value>| did.iter().filter(|event| event["kind"] == kind).count() >= count;
+        self.once(|| Some(self.did()).filter(did)).await
+    }
+
+    /// What `there` gives, once it gives something.
+    async fn once<T>(&self, there: impl Fn() -> Option<T>) -> T {
         let wait = async {
             loop {
-                let did = self.did();
-                if did.iter().filter(|event| event["kind"] == kind).count() >= count {
-                    return did;
+                if let Some(there) = there() {
+                    return there;
                 }
                 yield_now().await;
             }
         };
-        timeout(HANG, wait).await.unwrap_or_else(|_| panic!("no {kind}: {:#?}", self.did()))
+        timeout(HANG, wait).await.unwrap_or_else(|_| panic!("a hang: {:#?}", self.did()))
     }
 
     /// The agent's session, by the folder it has.
@@ -287,7 +294,7 @@ impl Node {
         let headers = headers.iter().map(line).collect::<Vec<_>>().concat();
         let body = json!({"session_id": "a3b57c79-73b3-485d-8511-c5ae9b1cdac5",
             "hook_event_name": "PreToolUse", "permission_mode": "dontAsk", "tool_name": tool,
-            "tool_input": input, "tool_use_id": "toolu_01MeshTest"});
+            "tool_input": input, "tool_use_id": USE});
         let asks = format!("{}\t{headers}\t{body}", hook["url"].as_str().unwrap());
         let mut child = self.in_its_job(current_exe().unwrap(), |spec| {
             spec.args(["mesh::as_the_cli", "--exact", "--nocapture"]).envs([(HOOK, asks)])
@@ -320,6 +327,12 @@ struct Shim {
 }
 
 impl Shim {
+    /// Calls a tool for the use `used`.
+    async fn calls(&mut self, tool: &str, args: &Value, used: &str) -> Value {
+        self.asks("tools/call", called(tool, args, used)).await;
+        self.result().await
+    }
+
     async fn asks(&mut self, method: &str, params: Value) {
         let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         self.stdin.write_all(format!("{ask}\n").as_bytes()).await.unwrap();
@@ -356,6 +369,11 @@ async fn as_the_cli() {
 
 fn agent() -> AgentId {
     AgentId::from_parts(1, 1)
+}
+
+/// What the CLI sends to call a tool for the use `used`.
+fn called(tool: &str, args: &Value, used: &str) -> Value {
+    json!({"name": tool, "arguments": args, "_meta": {"claudecode/toolUseId": used}})
 }
 
 fn told(input: Option<AgentInputId>, text: &str) -> Value {
@@ -444,8 +462,10 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     shim.asks("tools/list", json!({})).await;
     let tools = shim.result().await["tools"].take();
     let names: Vec<_> = tools.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
-    assert_eq!(names, ["ask_user"], "and none of the person's own sessions");
-    shim.asks("tools/call", json!({"name": "ask_user", "arguments": question})).await;
+    assert_eq!(names, ["ask_user", "approve"], "and none of the person's own sessions");
+    let other = shim.calls("ask_user", &question, "toolu_02MeshTest").await;
+    assert_eq!(other["isError"], true, "nobody checked that use: {other}");
+    shim.asks("tools/call", called("ask_user", &question, USE)).await;
     let did = node.until("asked", 1).await;
     let parts = json!([{"text": "Which build?", "choices": ["Debug", "Release"]}]);
     assert_eq!(did.last(), Some(&json!({"kind": "asked", "parts": parts})));
@@ -459,17 +479,91 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     node.close().await;
 }
 
+/// A turn that waits, once it began, until it is interrupted. Then it goes on and ends in order.
+fn waits() -> String {
+    let lines: Vec<&str> = HELLO.lines().collect();
+    let [prompt, init, .., last, result] = lines.as_slice() else { panic!("{HELLO}") };
+    [prompt, init, r#"{"kind": "delay", "ms": 600000}"#, last, result].join("\n")
+}
+
+#[tokio::test]
+async fn a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on() {
+    let name = "a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, &waits());
+    node.start(Some(MODEL), "Push the fix.");
+    node.until("started", 1).await;
+
+    // What the CLI does once the guard answers `ask`. It would end here if it found no such tool.
+    let push = json!({"command": "git push"});
+    let asks = json!({"tool_name": "Bash", "input": push, "tool_use_id": USE});
+    let mut shim = node.shim();
+    let answer = shim.calls("approve", &asks, USE).await;
+    assert_eq!(answer["isError"], false, "an error would be a broken tool to it: {answer}");
+    let reply = answer["content"][0]["text"].as_str().unwrap();
+    let reply: Value = serde_json::from_str(reply).unwrap();
+    assert_eq!(reply["behavior"], "deny");
+    let why = reply["message"].as_str().unwrap();
+    assert!(why.contains("Go on without it, or ask with ask_user"), "{why}");
+    drop(shim);
+
+    node.ask(name::INTERRUPT, json!({"agent": agent()}));
+    let did = node.until("turn_ended", 1).await;
+    let ended = json!({"kind": "turn_ended", "failed": false, "summary": HELLO_ENDS});
+    assert_eq!(did[2..], [said(HELLO_ENDS), ended]);
+    node.close().await;
+}
+
+#[tokio::test]
+async fn a_dropped_run_leaves_no_program_that_is_still_starting() {
+    let name = "a_dropped_run_leaves_no_program_that_is_still_starting";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, PENDING);
+    node.start(Some(MODEL), "Run the build.");
+    node.once(|| (!node.jobs.is_empty()).then_some(())).await;
+    node.run.abort();
+    // It would have had two minutes to start in.
+    node.once(|| node.jobs.is_empty().then_some(())).await;
+    let did = node.until("ended", 1).await;
+    assert_eq!(did, [told(None, "Run the build."), ended("node_closed")]);
+    node.host.close().await;
+}
+
+#[tokio::test]
+async fn an_agent_gets_the_model_that_the_person_set_for_coding() {
+    let name = "an_agent_gets_the_model_that_the_person_set_for_coding";
+    let Some(place) = place(name).await else { return };
+    let coding = KindRouting { route: None, model: Some("my-own".to_owned()), depth: None };
+    let kinds = [(JobKind::Coding, coding)].into();
+    let node = Node::with(place, HELLO, &RoutingConfig { kinds, ..RoutingConfig::default() });
+    node.start(None, "Run the build.");
+    let did = node.until("ended", 1).await;
+    // No model has that name, so the agent does not start and says which one it was to have.
+    let why = did[1]["summary"].as_str().unwrap();
+    assert!(why.contains("knows no model \"my-own\""), "{why}");
+    node.close().await;
+}
+
 #[tokio::test]
 async fn a_node_has_the_door_it_was_given_and_shares_it_with_no_other() {
     let name = "a_node_has_the_door_it_was_given_and_shares_it_with_no_other";
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, HELLO);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let (data, session) = (node.place.join("other"), SessionId::from_parts(2, id().into()));
-    let another = |door| parts(&data, session, door, &clock, &Jobs::new(), None);
-    let Err(CliError::Wiring(why)) = another("test") else { panic!("one door for two nodes") };
+    let (data, redactor) = (node.place.join("other"), Arc::new(Redactor::new()));
+    let jobs = Jobs::new();
+    let another = |number, door| {
+        let session = SessionId::from_parts(number, id().into());
+        let root =
+            Root { data_dir: &data, session, redactor: &redactor, clock: &clock, jobs: &jobs };
+        make(&root, &RoutingConfig::default(), door, None)
+    };
+    let Err(CliError::Wiring(why)) = another(2, Some(door("test"))) else {
+        panic!("one door for two nodes")
+    };
     assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
-    assert!(another("other").is_ok(), "two nodes, as a node runs beside `eileen run`");
+    let _open = another(2, Some(door("other"))).expect("as a node runs beside `eileen run`");
+    let _shut = [3, 4].map(|number| another(number, None).expect("and those without a door"));
     node.close().await;
 }
 

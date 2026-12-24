@@ -9,6 +9,8 @@
 //!   refused for now (`Starter::begin` says what is missing).
 //! - **A question may wait half a day.** The tool, the CLI's own limit for a call and the agent
 //!   take that time from one constant.
+//! - **The person's own sessions come in by a [`Door`]** or not at all. Without one a node serves
+//!   none of their tools and takes none of their calls.
 //! - **A program that is installed later** is offered once the node starts again.
 //!
 //! # Prior art
@@ -29,7 +31,7 @@ use std::sync::Arc;
 use eileen_contracts::config::RoutingConfig;
 use eileen_contracts::core_io::{Effect, Rung};
 use eileen_contracts::harness::SessionSpec;
-use eileen_contracts::ids::{ConnectorId, JobId, TraceCtx, Untrusted, WorkerSessionId};
+use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route, Tier};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
@@ -39,13 +41,13 @@ use eileen_harness::models::is_full_id;
 use eileen_mcp::catalogue::{Op, Tool, specs};
 use eileen_mesh::host::{Running, Session, SessionStarter};
 use eileen_rt::channel::Sender;
-use eileen_runtime::cli::{CliError, Root, servers};
+use eileen_runtime::cli::{CliError, OWNER_PIPE, Root, ServerParts, servers};
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource};
 use eileen_stdx::clock::Clock;
 use eileen_trace::names;
 use tokio::time::{Instant, sleep_until};
 
-use super::agent::{ASK_USER, Agent, Out};
+use super::agent::{APPROVE, ASK_USER, Agent, Out};
 use super::hub::{Hub, Lines, OwnersCall};
 use super::question::LONGEST_WAIT_S;
 use crate::wiring::endpoints::Registry;
@@ -53,16 +55,21 @@ use crate::wiring::harness::{Parts, parts};
 use crate::wiring::routes::stub::Stub;
 use crate::wiring::{platform, server_parts};
 
-/// The connector an agent's own tool belongs to.
+/// The connector an agent's own tools belong to.
 const CONNECTOR: &str = "pc.mesh";
 /// The model of an agent when neither its home nor the person's routing names one: a name in
 /// `routing.models`.
 const MODEL: &str = "mid";
 
 /// How the person's own sessions reach a node.
+///
+/// A caller there must be outside the jobs of every Eileen on the computer, so a node has a door only
+/// where the system shows that (BUILD.md section 6.13). On Windows one name does: only one of a node
+/// and `eileen run` can have it. On macOS each run has to leave its mark first. On Linux a node has
+/// no door.
 #[derive(Debug)]
 pub struct Door {
-    /// The name of their pipe, which no other Eileen on this computer has.
+    /// The name of their pipe: [`owner_pipe`], or a test's own.
     pub pipe: String,
     /// The tools they get.
     pub tools: Vec<ToolSpec>,
@@ -70,9 +77,22 @@ pub struct Door {
     pub calls: Sender<OwnersCall>,
 }
 
+/// The name of the owner's pipe on this OS: on Windows the one name [`OWNER_PIPE`], so that only one
+/// of a node and `eileen run` has it, and elsewhere one of the node's own.
+#[must_use]
+pub fn owner_pipe(session: SessionId) -> String {
+    if cfg!(windows) { OWNER_PIPE.to_owned() } else { own_pipe(session) }
+}
+
+/// A name for the owner's pipe that only this run of a node has.
+fn own_pipe(session: SessionId) -> String {
+    format!("eileen-mesh-owner-{session}")
+}
+
 /// Makes what a node runs agents with, and starts none of it: Eileen's own servers and harness in
 /// a [`Hub`], and the [`Starter`] over them. `root.data_dir` is a folder of the node's own, so that
-/// it can run beside `eileen run`. `stub` plays the claude CLI when there is one.
+/// it can run beside `eileen run`. Without a `door` it serves none of the person's own sessions.
+/// `stub` plays the claude CLI when there is one.
 ///
 /// Needs the process's tokio runtime entered, as the pipes do.
 ///
@@ -82,14 +102,12 @@ pub struct Door {
 pub fn make(
     root: &Root<'_>,
     routing: &RoutingConfig,
-    door: Door,
+    door: Option<Door>,
     stub: Option<Stub>,
 ) -> Result<(Hub, Starter), CliError> {
     let platform = platform(root.data_dir)?;
     let (mut brings, doing) = server_parts(root, &platform)?;
-    brings.tools = tools()?;
-    brings.tools.extend(door.tools);
-    brings.owner_pipe = door.pipe;
+    let calls = fit(&mut brings, door, root.session)?;
     let probe = Arc::clone(&brings.probe);
     let made = servers(root, brings)?;
     let registry = Registry { sessions: made.sessions, probe };
@@ -97,10 +115,28 @@ pub fn make(
     adapt(&mut config);
     let mut components = made.components;
     components.push(eileen_harness::component(&config, endpoints, Arc::clone(root.redactor)));
-    let hub = Hub::new(components, Some(door.calls)).map_err(wiring)?;
+    let hub = Hub::new(components, calls).map_err(wiring)?;
     let (clock, random) = (Arc::clone(root.clock), Arc::new(OsRandom));
     let starter = Starter::new(hub.lines(), &config, model(routing), clock, random);
     Ok((hub, starter))
+}
+
+/// Puts a node's tools into what its servers are made of, and its `door` when it has one. Gives what
+/// takes the calls of the person's own sessions.
+fn fit(
+    brings: &mut ServerParts,
+    door: Option<Door>,
+    session: SessionId,
+) -> Result<Option<Sender<OwnersCall>>, CliError> {
+    brings.tools = tools()?;
+    let Some(Door { pipe, tools, calls }) = door else {
+        // The servers make this pipe in any case. Nobody is told its name or given its token.
+        brings.owner_pipe = own_pipe(session);
+        return Ok(None);
+    };
+    brings.tools.extend(tools);
+    brings.owner_pipe = pipe;
+    Ok(Some(calls))
 }
 
 /// The model of an agent whose home names none: the person's own for coding. As for a job of the
@@ -126,8 +162,10 @@ fn adapt(config: &mut HarnessConfig) {
     }
 }
 
-/// The tools of an agent: the one it asks its home with.
+/// The tools of an agent: the one it asks its home with, and the one its CLI asks for a permission
+/// with, which no model is told of. Neither touches anything.
 fn tools() -> Result<Vec<ToolSpec>, CliError> {
+    let ops = || vec![Op::new("", TierRule::Fixed(Tier::Observe), ObservesRule::None)];
     let ask_user = Tool {
         name: ASK_USER,
         description: "Asks the person you work for a question and waits for the answer. Ask when \
@@ -136,14 +174,21 @@ fn tools() -> Result<Vec<ToolSpec>, CliError> {
             most 140 characters, with up to 4 options as long. An answer can take hours: leave \
             timeout_s out unless you can go on without it. Never ask for a password, PIN, \
             one-time code or card number. You cannot send an image.",
-        // It touches nothing.
-        ops: vec![Op::new("", TierRule::Fixed(Tier::Observe), ObservesRule::None)],
+        ops: ops(),
         timeout_ms: u32::from(LONGEST_WAIT_S) * 1_000,
         budget: ResultBudget::MAX.tokens(),
         rung: Rung::AppApi,
     };
+    let approve = Tool {
+        name: APPROVE,
+        description: "Claude Code itself asks for a permission with this.",
+        ops: ops(),
+        timeout_ms: 10_000,
+        budget: 500,
+        rung: Rung::AppApi,
+    };
     let connector = ConnectorId::new(CONNECTOR).map_err(wiring)?;
-    specs(&connector, vec![ask_user]).map_err(wiring)
+    specs(&connector, vec![ask_user, approve]).map_err(wiring)
 }
 
 /// Whether this `part` of a harness is there. The log says which one is not.
