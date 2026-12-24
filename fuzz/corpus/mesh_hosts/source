@@ -1,4 +1,0 @@
-console.log(process.env.TOKEN)
-import './helper.ts'
-const host = 'relay.example.org'
-const url = `wss://harness-api.autonomous.ai${path}`
