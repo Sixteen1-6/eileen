@@ -4,7 +4,7 @@
 //! out of the tree and in the run's artifact, every changed one from a single run, that clippy
 //! lints the configuration that ships as well as every target, and check 11's configuration: the
 //! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
-//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! warnings. The lane fixtures run the shell steps that choose and enforce the lanes, including the
 //! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
 //! that drops or changes one of these steps fails the pull request that makes it.
 
@@ -15,10 +15,10 @@ pub(crate) use tests::bash_step;
 mod tests {
     mod deps_age;
     #[cfg(unix)]
+    mod lanes;
+    #[cfg(unix)]
     mod macos;
     mod mergify;
-    #[cfg(unix)]
-    mod mesh;
     mod pending;
     mod public_docs;
     mod zizmor;
@@ -108,7 +108,7 @@ mod tests {
     }
 
     /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
-    /// npm and cargo, and read the step's outputs in a scratch directory.
+    /// cargo, and read the step's outputs in a scratch directory.
     #[cfg(unix)]
     pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
         let steps = steps(&job(CI, name));
