@@ -264,7 +264,8 @@ fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
 /// path there is `Elsewhere`), and git and common directories, which section 2.12 finds by
 /// reading a `.git` file and `commondir` when the job starts: for a worktree Eileen makes, once
 /// the driver makes them, and for a user's checkout that is itself a linked worktree or a
-/// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s worker).
+/// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s
+/// `worker_policy`).
 #[must_use]
 pub(crate) fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
     let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
