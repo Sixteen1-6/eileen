@@ -15,7 +15,7 @@ strip 1584,938 320x86 opacity 90%
   fill 1584,938 320x86 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,946 304x16 12px bold #ffb020ff lines 1 "fix the face has the screen: 3 s"
   text 1592,962 304x16 12px #a0a0a8ff lines 1 "Move the mouse to stop"
@@ -31,7 +31,7 @@ strip 1584,938 320x86 opacity 90%
   fill 1584,938 320x86 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,946 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
   text 1592,962 218x16 12px #a0a0a8ff lines 1 "fix the face is paused"
@@ -54,7 +54,7 @@ strip 1584,777 320x247 opacity 90%
   fill 1584,777 320x247 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,785 304x16 12px #a0a0a8ff lines 1 "Watching DaVinci Resolve"
   thumbnail 1592,807 304x171 hwnd 264748
@@ -74,7 +74,7 @@ strip 4044,968 720x556 opacity 90%
   fill 4044,968 720x556 r23 #18181ce6
   fill 4062,1434 72x72 r36 #3a3a44ff
   icon 4075,1447 45x45 Mic #f2f2f2ff
-  hit 4062,1434 72x72 "toggle_mute"
+  hit 4062,1434 72x72 "mute"
   text 4148,1434 598x72 32px bold #f2f2f2ff lines 1 "Listening"
   text 4062,986 684x36 27px #a0a0a8ff lines 1 "Watching DaVinci Resolve"
   thumbnail 4062,1036 684x384 hwnd 264748

@@ -13,11 +13,11 @@
 //!   those rules set ([`tiers`]), whether closing a window could lose work ([`unsaved`]), and the
 //!   host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
-//!   gives its elements their indexes ([`tree`]) and the reads those belong to ([`snapshots`]),
-//!   set-of-mark drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
-//!   mapping and its line ([`mapping`]), monitor ordinals and where a snapped window goes
-//!   ([`placement`]), when `Show` may bring a window forward with the line Eileen says ([`show`]),
-//!   and the `DesktopState` cache ([`state`]).
+//!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]), what
+//!   `desktop_wait_for` waits for ([`wait`]), set-of-mark drawing, the app-name scorer, the
+//!   insertion ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]),
+//!   monitor ordinals and where a snapped window goes ([`placement`]), when `Show` may bring a
+//!   window forward with the line Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -94,3 +94,4 @@ pub mod state;
 pub mod tiers;
 pub mod tree;
 pub mod unsaved;
+pub mod wait;

@@ -96,7 +96,7 @@ pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
 
 /// The strip's inputs other than the mic and Close, with their rectangles.
 fn picks(frame: &Frame) -> Vec<(Rect, HudInput)> {
-    let skip = [HudInput::ToggleMute, HudInput::DismissPanel];
+    let skip = [HudInput::Mute, HudInput::DismissPanel];
     let hits = frame.strip.hits().filter(|(_, input)| !skip.contains(input));
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
 }
