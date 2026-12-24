@@ -44,7 +44,7 @@ impl SessionStarter for Player {
             _ => {}
         }
         Box::pin(async move {
-            session.report(AgentEvent::Started { model: None });
+            session.report(AgentEvent::Started { model: None, folder: None });
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
                 "stopped as it leaves" => {
@@ -79,8 +79,8 @@ impl SessionStarter for Player {
                     // As deep as what a vendor's program prints can be read at all.
                     let input = (0..126).fold(json!("x"), |inner, _| json!([inner]));
                     session.report(AgentEvent::ToolUsed {
-                        id: "t1".to_owned(),
-                        tool: "Write".to_owned(),
+                        id: Untrusted::new("t1".to_owned()),
+                        tool: Untrusted::new("Write".to_owned()),
                         input: Untrusted::new(input),
                     });
                 }
@@ -200,7 +200,10 @@ async fn an_agent_starts_is_told_and_stops() {
     let page = page(&host, 1);
     assert_eq!(page.agent.state, AgentState::Working);
     assert_eq!(page.entries[0].at, WallTime(5), "the host's clock");
-    assert_eq!(events(&host, 1)[2..], [AgentEvent::Started { model: None }, said("more")]);
+    assert_eq!(
+        events(&host, 1)[2..],
+        [AgentEvent::Started { model: None, folder: None }, said("more")]
+    );
 
     host.ask(name::INTERRUPT, one(1)).unwrap();
     settle().await;
