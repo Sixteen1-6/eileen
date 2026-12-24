@@ -1052,7 +1052,14 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **The end.** The connection drops `Speaking` first, so the voice's queue closes, and then
     the listening stages, which closes Smart Turn's. `engines::ended` stops the recognizer and
     joins its thread, Smart Turn's and the voice's within 1.5 s in all (ruling 2): the last two
-    are a `lane::EngineThread` each, which says when its thread has ended.
+    are a `lane::EngineThread` each, which says when its thread has ended. A start that gives
+    up waits the same way (ruling 2, every way out): `engines::NotLoaded` carries the threads
+    already started, a recognizer that failed or was late included (its `Starting::wait`, like
+    Smart Turn's and the voice's, gives the thread back with the error), and `run` waits for
+    them within 1.5 s before it says why. The runtime is built before any engine's thread
+    starts, so a runtime that cannot be built leaves none behind. A late Nemotron's thread is
+    now logged when it is left behind, and an `EngineThread` dropped without the wait logs a
+    warning.
   - **Systems without ONNX Runtime** (D100, for example Linux on Arm) build the process, which
     says `--stub` is all that runs there. Nothing there loads the engines, so one crate-level
     `expect(dead_code)` under that system's `cfg` stands for all of them. CI builds no such
@@ -1089,7 +1096,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     After the review: `engines::tests::the_end_waits_for_smart_turn_s_thread_to_come_out_of_its_model`,
     and in `engines::tests::real` `a_voice_late_to_load_costs_only_speech`,
     `a_missing_voice_costs_only_speech` and
-    `a_load_on_the_main_thread_that_took_the_whole_limit_is_named_late`.
+    `a_load_on_the_main_thread_that_took_the_whole_limit_is_named_late`. After the last check:
+    `engines::tests::real::a_start_that_gives_up_waits_for_the_threads_it_started` (Smart Turn
+    loaded and holding its session, then a recognizer that fails: the error waits for the
+    session to close); it failed with the wait left out, and with the threads dropped.
     Each rule was broken once and a test failed, but these: telling the voice the room is always
     quiet goes unseen, since no test yet holds a repair back for an open turn through `Speech`;
     `engines::real::load` itself runs only with real models (`owner_pc`), so leaving out its call

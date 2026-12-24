@@ -117,7 +117,7 @@ impl Asr {
         clock: Arc<dyn Clock>,
     ) -> io::Result<Self> {
         let starting = Self::spawn(move || Ok((decoder, cost)), stop, clock)?;
-        starting.wait(Duration::MAX).map_err(io::Error::other)
+        starting.wait(Duration::MAX).map_err(|(why, _)| io::Error::other(why))
     }
 
     /// Starts the thread, which loads its decoder with `load` and warms it up there, where it will
@@ -226,12 +226,18 @@ pub(crate) struct Starting {
 }
 
 impl Starting {
-    /// Waits for the decoder, for at most `within`. A load that failed, or was late, stops the
-    /// thread, which ends once the load returns.
-    pub(crate) fn wait(self, within: Duration) -> Result<Asr, LoadFailed> {
+    /// Waits for the decoder, for at most `within`. A load that failed, or was late, gives the
+    /// thread back with why, for whoever ends the process to wait for: [`Asr::ended`] stops it,
+    /// and it ends once the load returns.
+    pub(crate) fn wait(self, within: Duration) -> Result<Asr, (LoadFailed, Box<Asr>)> {
         let Self { mut asr, loading } = self;
-        (asr.languages, asr.cost) = loading.wait(within)?;
-        Ok(asr)
+        match loading.wait(within) {
+            Ok(loaded) => {
+                (asr.languages, asr.cost) = loaded;
+                Ok(asr)
+            }
+            Err(why) => Err((why, Box::new(asr))),
+        }
     }
 }
 

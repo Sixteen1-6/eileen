@@ -5,7 +5,9 @@
 //! It ends when the core closes the connection: the core sees the process go and decides whether
 //! another starts (BUILD.md section 6.6). Closing one itself to make another, around a reload of
 //! the models, comes with them. However the connection ends, the engines' threads are stopped and
-//! waited for before the process returns ([`engines::ended`]).
+//! waited for before the process returns ([`engines::ended`]), and so are those of a start that
+//! gives up ([`NotLoaded::given_up`]). The runtime that waits for them is built before any
+//! engine's thread starts, so that a runtime that cannot be built leaves none behind.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,7 +20,7 @@ use eileen_trace::{Console, ProcessKind, TraceConfig, TraceError};
 use tokio::time::Instant;
 
 use crate::connect::{Core, NoCore, NotStarted, OsPipe, connect};
-use crate::engines::{self, Loaded, StartError};
+use crate::engines::{self, Loaded, NotLoaded, StartError};
 use crate::listen::{MintTurn, VoiceActivity};
 use crate::pipe::{PipeError, serve};
 use crate::setup::data_folder;
@@ -67,11 +69,22 @@ pub(crate) fn run(pipe: String, stub: Option<&Path>) -> Result<(), RunError> {
     let trace = eileen_trace::init(ProcessKind::Speech, &config)?;
     let secret = trace.redactor().add_literal(core.token.expose());
     let clock: Arc<dyn Clock> = Arc::new(eileen_stdx::clock::SystemClock::new());
+    // Nothing here waits on a blocking thread but the question about the pipe's server.
+    let runtime =
+        eileen_rt::runtime::build("eileen-spch", Some(1), 1).map_err(RunError::Runtime)?;
     let ended = match (script, models) {
-        (Some(script), _) => connected(pipe, &core, engines::stub(script, &clock)?, turns),
-        (None, Some(models)) => connected(pipe, &core, real(&models, &clock)?, turns),
+        (Some(script), _) => match engines::stub(script, &clock) {
+            Ok(loaded) => connected(&runtime, pipe, &core, loaded, turns),
+            Err(not) => Err(runtime.block_on(not.given_up()).into()),
+        },
+        (None, Some(models)) => match real(&models, &clock) {
+            Ok(loaded) => connected(&runtime, pipe, &core, loaded, turns),
+            Err(not) => Err(runtime.block_on(not.given_up()).into()),
+        },
         (None, None) => Err(RunError::NoDataFolder),
     };
+    // That question can still be waiting for a file system that does not answer.
+    runtime.shutdown_background();
     drop(secret);
     ended
 }
@@ -90,13 +103,13 @@ fn real(
         impl FnMut() -> crate::silero::Silero<crate::silero::OnnxSilero> + use<>,
         crate::smart_turn::SmartTurn,
     >,
-    RunError,
+    NotLoaded,
 > {
-    Ok(engines::load(models, clock)?)
+    engines::load(models, clock)
 }
 
 #[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]
-fn real(_models: &Path, _clock: &Arc<dyn Clock>) -> Result<Stubbed, RunError> {
+fn real(_models: &Path, _clock: &Arc<dyn Clock>) -> Result<Stubbed, NotLoaded> {
     Err(StartError::NoEngines.into())
 }
 
@@ -104,8 +117,9 @@ fn real(_models: &Path, _clock: &Arc<dyn Clock>) -> Result<Stubbed, RunError> {
 #[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]
 type Stubbed = Loaded<fn() -> crate::stub::Loud, crate::stub::OnlySilence>;
 
-/// Connects to the core and serves it on `loaded`, then ends the engines' threads.
+/// Connects to the core and serves it on `loaded` on `runtime`, then ends the engines' threads.
 fn connected<F, V, D>(
+    runtime: &tokio::runtime::Runtime,
     pipe: String,
     core: &Core,
     loaded: Loaded<F, D>,
@@ -117,10 +131,7 @@ where
     D: TurnDetector,
 {
     let Loaded { ears, detector, voice, threads } = loaded;
-    // Nothing here waits on a blocking thread but the question about the pipe's server.
-    let runtime =
-        eileen_rt::runtime::build("eileen-spch", Some(1), 1).map_err(RunError::Runtime)?;
-    let ended = runtime.block_on(async {
+    runtime.block_on(async {
         let speaking = Speaking::new(voice, Instant::now());
         let mut stages = Speech::new(Listening::new(ears, detector, turns), speaking);
         let served = async {
@@ -130,14 +141,11 @@ where
         }
         .await;
         let asr = stages.into_engines().into_asr();
-        if !engines::ended(asr, threads).await {
+        if !engines::ended(Some(asr), threads).await {
             tracing::warn!("an engine's thread is still in its model as the process ends");
         }
         served
-    });
-    // That question can still be waiting for a file system that does not answer.
-    runtime.shutdown_background();
-    ended
+    })
 }
 
 /// Mints turn IDs: the time, and a number that starts at random and goes up by one, so no two of

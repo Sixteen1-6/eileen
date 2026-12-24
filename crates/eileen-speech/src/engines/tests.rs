@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use eileen_contracts::ids::TurnId;
@@ -31,7 +32,7 @@ async fn the_stub_s_threads_end_with_the_process() {
     assert!(voice.is_some() && threads.len() == 1);
     // What `Speaking` does as it goes: the voice's queue closes.
     drop(voice);
-    assert!(ended(ears.into_asr(), threads).await, "both threads came out at once");
+    assert!(ended(Some(ears.into_asr()), threads).await, "both threads came out at once");
 }
 
 /// The speaking half goes first, so the voice's queue closes and its thread comes out.
@@ -40,11 +41,11 @@ async fn the_stages_give_back_their_engines_with_the_voice_let_go() {
     let Loaded { ears, detector, voice, threads } = stub(Script::default(), &clock()).unwrap();
     let speaking = Speaking::new(voice, Instant::now());
     let stages = Speech::new(Listening::new(ears, detector, Turns), speaking);
-    assert!(ended(stages.into_engines().into_asr(), threads).await);
+    assert!(ended(Some(stages.into_engines().into_asr()), threads).await);
 }
 
-/// Answers the warm-up at once, then holds the first vote in its model until it is let go, and
-/// says when it is gone.
+/// Answers the warm-up at once, then holds the first vote in its model, and its session as it is
+/// dropped, until it is let go, and says when it is gone.
 struct Held {
     warm_ups: u32,
     began: SyncSender<()>,
@@ -66,7 +67,9 @@ impl Network for Held {
 }
 
 impl Drop for Held {
+    /// A session that takes until it is let go to close.
     fn drop(&mut self) {
+        let _let_go = self.let_go.recv();
         self.gone.store(true, Ordering::SeqCst);
     }
 }
@@ -78,14 +81,14 @@ async fn the_end_waits_for_smart_turn_s_thread_to_come_out_of_its_model() {
     let gone = Arc::new(AtomicBool::new(false));
     let network = Held { warm_ups: 2, began, let_go: held, gone: Arc::clone(&gone) };
     let starting = SmartTurn::spawn(move || Ok(network), LanguageSupport::Any, clock()).unwrap();
-    let (mut detector, thread) = starting.wait(HANG).unwrap();
+    let (mut detector, thread) = starting.wait(HANG).map_err(|(why, _)| why).unwrap();
     let ballot = detector.vote(&[], "open chrome");
     has_begun.recv_timeout(HANG).unwrap();
     // As the stages go: no more questions.
     drop((detector, ballot));
     let asr = Asr::spawn(|| Ok((Lines::new(Script::default()), None)), Stop::default(), clock());
-    let asr = asr.unwrap().wait(HANG).unwrap();
-    let (ended, ()) = tokio::join!(ended(asr, vec![thread]), async { drop(let_go) });
+    let asr = asr.unwrap().wait(HANG).map_err(|(why, _)| why).unwrap();
+    let (ended, ()) = tokio::join!(ended(Some(asr), vec![thread]), async { drop(let_go) });
     assert!(ended, "the thread came out once its vote was over");
     assert!(gone.load(Ordering::SeqCst), "and its network was dropped before the end was over");
 }
@@ -118,7 +121,7 @@ fn a_thread_whose_load_never_answers_is_late_once_the_limit_is_spent() {
     };
     let starting = Asr::spawn(load, Stop::default(), clock()).unwrap();
     // The whole limit is spent, so nothing is waited for.
-    assert_eq!(starting.wait(Duration::ZERO).err(), Some(LoadFailed::Late));
+    assert_eq!(starting.wait(Duration::ZERO).err().map(|(why, _)| why), Some(LoadFailed::Late));
     drop(gate);
 }
 
@@ -126,7 +129,7 @@ fn a_thread_whose_load_never_answers_is_late_once_the_limit_is_spent() {
 fn a_thread_whose_load_failed_says_why() {
     let load = || Err::<(Lines, _), _>("the model file is not there".to_owned());
     let starting = Asr::spawn(load, Stop::default(), clock()).unwrap();
-    let why = starting.wait(Duration::from_secs(20)).err();
+    let why = starting.wait(Duration::from_secs(20)).err().map(|(why, _)| why);
     assert_eq!(why, Some(LoadFailed::Failed("the model file is not there".to_owned())));
     let starting = Voice::spawn(|| Err::<Tone, _>("no voice".to_owned()), clock()).unwrap();
     let Err((why, thread)) = starting.wait(Duration::from_secs(20)) else { panic!("it loaded") };
@@ -141,7 +144,7 @@ mod real {
     use eileen_contracts::ids::WallTime;
     use eileen_stdx::clock::ManualClock;
 
-    use super::super::real::{VOICE_ACTIVITY, Watch, load_voice};
+    use super::super::real::{VOICE_ACTIVITY, Watch, listening, load_voice};
     use super::*;
 
     /// A watch whose limit is spent, and its clock.
@@ -187,11 +190,32 @@ mod real {
         assert!(thread.join_by(Instant::now() + HANG).await, "its thread ends once let go");
     }
 
+    /// A start that gives up once Smart Turn's thread holds its network waits for that thread to
+    /// end, network and all, before it says why (ruling 2).
+    #[tokio::test]
+    async fn a_start_that_gives_up_waits_for_the_threads_it_started() {
+        let ((began, _has_begun), (let_go, held)) = (sync_channel(1), sync_channel(1));
+        let gone = Arc::new(AtomicBool::new(false));
+        let network = Held { warm_ups: 2, began, let_go: held, gone: Arc::clone(&gone) };
+        let fails = || Err::<(Lines, Option<Duration>), _>("no encoder".to_owned());
+        let watch = Watch::start(clock()).unwrap();
+        let Err(not) = listening(move || Ok(network), LanguageSupport::Any, fails, &watch) else {
+            panic!("it started without its recognizer")
+        };
+        let mut given_up = Box::pin(not.given_up());
+        let first = given_up.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(first.is_pending(), "it said why while Smart Turn's session was still open");
+        drop(let_go);
+        let why = given_up.await;
+        assert_eq!(why.to_string(), "the recognizer did not load: no encoder");
+        assert!(gone.load(Ordering::SeqCst), "Smart Turn's network was dropped before the error");
+    }
+
     #[test]
     fn missing_models_are_all_named_with_the_command_that_fetches_them_before_any_loads() {
         let models = std::env::temp_dir().join(format!("eileen-no-models-{}", std::process::id()));
         let manual: Arc<dyn Clock> = Arc::new(ManualClock::new(WallTime(0)));
-        let Err(StartError::Missing(files)) = load(&models, &manual) else {
+        let Err(NotLoaded { why: StartError::Missing(files), .. }) = load(&models, &manual) else {
             panic!("it went on without its models")
         };
         let names: Vec<String> = files

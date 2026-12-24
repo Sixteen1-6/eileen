@@ -198,12 +198,18 @@ pub(crate) struct StartingTurn {
 }
 
 impl StartingTurn {
-    /// Waits for the model, for at most `within`, and gives back the thread with it, for whoever
-    /// ends the process.
-    pub(crate) fn wait(self, within: Duration) -> Result<(SmartTurn, EngineThread), LoadFailed> {
+    /// Waits for the model, for at most `within`, and gives back the thread with it, or with why
+    /// not, for whoever ends the process. On a failure the queue is dropped here, so a thread
+    /// that loaded late ends at once.
+    pub(crate) fn wait(
+        self,
+        within: Duration,
+    ) -> Result<(SmartTurn, EngineThread), (LoadFailed, EngineThread)> {
         let Self { questions, languages, loading, thread } = self;
-        let cost = loading.wait(within)?;
-        Ok((SmartTurn { questions, languages, cost, refused: false }, thread))
+        match loading.wait(within) {
+            Ok(cost) => Ok((SmartTurn { questions, languages, cost, refused: false }, thread)),
+            Err(why) => Err((why, thread)),
+        }
     }
 }
 

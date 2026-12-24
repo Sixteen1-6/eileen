@@ -4,17 +4,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use eileen_contracts::speech::LanguageSupport;
 use eileen_stdx::clock::Clock;
 use eileen_stdx::thread::spawn_named;
 
-use super::{Ears, LOAD_WITHIN, Loaded, RECOGNIZER, StartError, VOICE};
+use super::{Ears, LOAD_WITHIN, Loaded, NotLoaded, RECOGNIZER, StartError, VOICE};
 use crate::asr::Asr;
+use crate::decoder::Decoder;
 use crate::lane::EngineThread;
 use crate::models::{self, Model, ModelError, SILERO_VAD, SMART_TURN};
 use crate::nemotron::{self, Nemotron};
 use crate::phonon::{self, Options, Phonon};
 use crate::silero::{OnnxSilero, Silero};
-use crate::smart_turn::{self, OnnxSmartTurn, SmartTurn};
+use crate::smart_turn::{self, Network, OnnxSmartTurn, SmartTurn};
 use crate::synth::{Stop, Synth};
 use crate::voice::Voice;
 
@@ -27,15 +29,16 @@ const END_OF_TURN: &str = "end of turn (Smart Turn)";
 /// # Errors
 ///
 /// When a listening model is missing (all of them are named), a listening engine fails to load
-/// or is not loaded in time, or the OS gives no thread. A voice that is missing, fails or is late
-/// leaves replies to be shown only.
+/// or is not loaded in time, or the OS gives no thread; with the threads already started. A voice
+/// that is missing, fails or is late leaves replies to be shown only.
 pub(crate) fn load(
     models: &Path,
     clock: &Arc<dyn Clock>,
-) -> Result<Loaded<impl FnMut() -> Silero<OnnxSilero> + use<>, SmartTurn>, StartError> {
-    let (listening, voice_files) = missing(models).map_err(|why| failed(VOICE_ACTIVITY, &why))?;
-    if !listening.is_empty() {
-        return Err(StartError::Missing(listening.into_iter().chain(voice_files).collect()));
+) -> Result<Loaded<impl FnMut() -> Silero<OnnxSilero> + use<>, SmartTurn>, NotLoaded> {
+    let (unheard, voice_files) = missing(models).map_err(|why| failed(VOICE_ACTIVITY, &why))?;
+    if !unheard.is_empty() {
+        let files = unheard.into_iter().chain(voice_files).collect();
+        return Err(StartError::Missing(files).into());
     }
     let watch = Watch::start(Arc::clone(clock))?;
 
@@ -49,42 +52,66 @@ pub(crate) fn load(
     // On this thread the limit could not cut the load short: it is late if it took it all.
     watch.in_time(VOICE_ACTIVITY)?;
 
-    watch.now(END_OF_TURN);
     let turn = models::listed(SMART_TURN).map_err(|why| failed(END_OF_TURN, &why))?;
     let (dir, languages) = (models.to_owned(), turn.languages.clone());
-    let read = move || {
+    let turn = move || {
         let checked =
             turn.read(&dir).map_err(|why| smart_turn::NetworkError::Failed(why.to_string()))?;
         OnnxSmartTurn::load(&checked)
     };
-    let (detector, turn_thread) = SmartTurn::spawn(read, languages, Arc::clone(clock))
-        .map_err(|why| failed(END_OF_TURN, &why))?
-        .wait(watch.left())
-        .map_err(|why| StartError::of(END_OF_TURN, why))?;
-    let languages = crate::turn::TurnDetector::languages(&detector);
-    tracing::info!(?languages, "the end of turn hears");
-    watch.loaded(END_OF_TURN, crate::turn::TurnDetector::measured_cost(&detector));
-    let mut threads = vec![turn_thread];
-
-    watch.now(RECOGNIZER);
     let (dir, timer) = (models.to_owned(), Arc::clone(clock));
-    let read = move || {
+    let recognizer = move || {
         let nemotron = Nemotron::load(&dir, &*timer).map_err(|why| why.to_string())?;
         let cost = nemotron.measured_cost();
         Ok((nemotron, Some(cost)))
     };
-    let asr = Asr::spawn(read, Stop::default(), Arc::clone(clock))
-        .map_err(StartError::Thread)?
-        .wait(watch.left())
-        .map_err(|why| StartError::of(RECOGNIZER, why))?;
-    watch.loaded(RECOGNIZER, asr.cost());
+    let (detector, asr, mut threads) = listening(turn, languages, recognizer, &watch)?;
 
     let dir = models.to_owned();
     let open = move |timer: &dyn Clock| Phonon::open(&dir, Options::default(), timer);
-    let voice = load_voice(&voice_files, open, &watch, &mut threads)?;
+    let voice = match load_voice(&voice_files, open, &watch, &mut threads) {
+        Ok(voice) => voice,
+        Err(why) => return Err(NotLoaded::with(why, Some(Box::new(asr)), threads)),
+    };
     watch.done();
     let ears = Ears { vad: move || silero.another(), asr };
     Ok(Loaded { ears, detector, voice, threads })
+}
+
+/// Smart Turn's network, loaded with `turn` on its thread, then the recognizer with
+/// `recognizer` on its own, in what is left of the watch's limit. A start that gives up keeps
+/// every thread it started, and drops the vote's queue as it returns, so Smart Turn's thread
+/// can end.
+pub(super) fn listening<N: Network, D: Decoder>(
+    turn: impl FnOnce() -> Result<N, smart_turn::NetworkError> + Send + 'static,
+    languages: LanguageSupport,
+    recognizer: impl FnOnce() -> Result<(D, Option<Duration>), String> + Send + 'static,
+    watch: &Watch,
+) -> Result<(SmartTurn, Asr, Vec<EngineThread>), NotLoaded> {
+    watch.now(END_OF_TURN);
+    let starting = SmartTurn::spawn(turn, languages, Arc::clone(&watch.clock))
+        .map_err(|why| failed(END_OF_TURN, &why))?;
+    let (detector, turn_thread) = starting.wait(watch.left()).map_err(|(why, thread)| {
+        NotLoaded::with(StartError::of(END_OF_TURN, why), None, vec![thread])
+    })?;
+    let languages = crate::turn::TurnDetector::languages(&detector);
+    tracing::info!(?languages, "the end of turn hears");
+    watch.loaded(END_OF_TURN, crate::turn::TurnDetector::measured_cost(&detector));
+    let threads = vec![turn_thread];
+
+    watch.now(RECOGNIZER);
+    let starting = match Asr::spawn(recognizer, Stop::default(), Arc::clone(&watch.clock)) {
+        Ok(starting) => starting,
+        Err(why) => return Err(NotLoaded::with(StartError::Thread(why), None, threads)),
+    };
+    let asr = match starting.wait(watch.left()) {
+        Ok(asr) => asr,
+        Err((why, asr)) => {
+            return Err(NotLoaded::with(StartError::of(RECOGNIZER, why), Some(asr), threads));
+        }
+    };
+    watch.loaded(RECOGNIZER, asr.cost());
+    Ok((detector, asr, threads))
 }
 
 /// The voice, loaded with `open` on its thread, which goes to `threads`. `None` when a file of it

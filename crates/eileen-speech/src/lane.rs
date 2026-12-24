@@ -155,11 +155,17 @@ impl<T> Loading<T> {
 }
 
 /// A thread that holds an engine's model, for whoever ends the process: each is waited for, so
-/// that its session is gone before `main` returns (ruling 2 of the engines design).
+/// that its session is gone before `main` returns (ruling 2 of the engines design). One that is
+/// dropped without that wait is logged, since the process may then leave while it is in its model.
 pub(crate) struct EngineThread {
     /// The engine, as the log names it.
     engine: &'static str,
-    /// Closes as the thread ends.
+    /// `None` once [`EngineThread::join_by`] has taken it.
+    running: Option<Running>,
+}
+
+/// The thread, and a channel that closes as it ends.
+struct Running {
     is_over: oneshot::Receiver<()>,
     thread: JoinHandle<()>,
 }
@@ -177,7 +183,7 @@ impl EngineThread {
             let _over: oneshot::Sender<()> = over;
             run();
         })?;
-        Ok(Self { engine, is_over, thread })
+        Ok(Self { engine, running: Some(Running { is_over, thread }) })
     }
 
     /// Waits for the thread to end, until `by` at most; whatever feeds it has to be dropped first.
@@ -185,8 +191,9 @@ impl EngineThread {
     /// together they take no longer than one. False, and logged, when the thread is still in its
     /// model: the process then leaves without it, and its exit handlers run while that session is
     /// still in use.
-    pub(crate) async fn join_by(self, by: Instant) -> bool {
-        let Self { engine, is_over, thread } = self;
+    pub(crate) async fn join_by(mut self, by: Instant) -> bool {
+        let engine = self.engine;
+        let Some(Running { is_over, thread }) = self.running.take() else { return true };
         // Nothing is ever sent, so it closes or the time is up.
         if timeout_at(by, is_over).await.is_err() {
             tracing::warn!(
@@ -199,6 +206,20 @@ impl EngineThread {
             tracing::error!(engine, "an engine's thread panicked");
         }
         true
+    }
+}
+
+impl Drop for EngineThread {
+    /// A thread nobody waits for: said, so that a way out that forgets one is seen in the log.
+    fn drop(&mut self) {
+        let Some(Running { is_over, .. }) = self.running.as_mut() else { return };
+        // Closed when the thread has already ended: nothing was left behind.
+        if matches!(is_over.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+            tracing::warn!(
+                engine = self.engine,
+                "an engine's thread was let go without waiting for it; it may outlive the process's end"
+            );
+        }
     }
 }
 

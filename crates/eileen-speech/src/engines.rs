@@ -21,8 +21,11 @@
 //!
 //! **The end.** [`ended`] stops the recognizer's run and waits for it, Smart Turn's thread and the
 //! voice's together, for [`END_WITHIN`] in all, so their sessions are gone before `main` returns.
-//! A thread still in its model is logged and left behind: `main` returns without it, and the exit
-//! handlers run while its session is in use.
+//! A start that gives up does the same for the threads it had started: its error,
+//! [`NotLoaded`], carries them, a recognizer that failed or was late included, and
+//! [`NotLoaded::given_up`] waits for them before the error goes out. A thread still in its model
+//! is logged and left behind: `main` returns without it, and the exit handlers run while its
+//! session is in use. A `lane::EngineThread` dropped without that wait is logged too.
 //!
 //! **Prior art.** `LiveKit` Agents' `ipc/supervised_proc.py` and `worker.py` (livekit/agents at
 //! a1e3c415): the parent waits up to `initialize_process_timeout` (10 s) for a child's prewarm to
@@ -148,17 +151,74 @@ pub(crate) struct Loaded<F, D> {
     pub(crate) threads: Vec<EngineThread>,
 }
 
+/// A start that gave up, with the engines' threads it had already started, so that they are
+/// waited for too (ruling 2): [`NotLoaded::given_up`].
+pub(crate) struct NotLoaded {
+    why: StartError,
+    asr: Option<Box<Asr>>,
+    threads: Vec<EngineThread>,
+}
+
+impl std::fmt::Debug for NotLoaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let threads = self.threads.len() + usize::from(self.asr.is_some());
+        f.debug_struct("NotLoaded").field("why", &self.why).field("threads", &threads).finish()
+    }
+}
+
+impl From<StartError> for NotLoaded {
+    /// A start that gave up before any engine's thread.
+    fn from(why: StartError) -> Self {
+        Self { why, asr: None, threads: Vec::new() }
+    }
+}
+
+impl NotLoaded {
+    const fn with(why: StartError, asr: Option<Box<Asr>>, threads: Vec<EngineThread>) -> Self {
+        Self { why, asr, threads }
+    }
+
+    /// Ends the threads it started as [`ended`] does, within [`END_WITHIN`], and says why the
+    /// start gave up. Whatever fed them is gone by now: the start dropped it as it gave up.
+    pub(crate) async fn given_up(self) -> StartError {
+        let Self { why, asr, threads } = self;
+        if !ended(asr.map(|asr| *asr), threads).await {
+            tracing::warn!(
+                "a thread of an engine that loaded is left behind as the start gives up"
+            );
+        }
+        why
+    }
+}
+
 /// The stub's engines (`--stub`): the script as the recognizer and the tone as the voice, on
 /// their real threads.
 pub(crate) fn stub(
     script: Script,
     clock: &Arc<dyn Clock>,
-) -> Result<Loaded<impl FnMut() -> Loud + use<>, OnlySilence>, StartError> {
+) -> Result<Loaded<impl FnMut() -> Loud + use<>, OnlySilence>, NotLoaded> {
     let load = move || Ok((Lines::new(script), None));
     let asr = Asr::spawn(load, Stop::default(), Arc::clone(clock)).map_err(StartError::Thread)?;
-    let asr = asr.wait(LOAD_WITHIN).map_err(|why| StartError::of(RECOGNIZER, why))?;
-    let voice = Voice::spawn(|| Ok(Tone), Arc::clone(clock)).map_err(StartError::Thread)?;
-    let (voice, thread) = voice.wait(LOAD_WITHIN).map_err(|(why, _)| StartError::of(VOICE, why))?;
+    let asr = asr.wait(LOAD_WITHIN).map_err(|(why, asr)| {
+        NotLoaded::with(StartError::of(RECOGNIZER, why), Some(asr), Vec::new())
+    })?;
+    let voice = match Voice::spawn(|| Ok(Tone), Arc::clone(clock)) {
+        Ok(voice) => voice,
+        Err(why) => {
+            let asr = Some(Box::new(asr));
+            return Err(NotLoaded::with(StartError::Thread(why), asr, Vec::new()));
+        }
+    };
+    let (voice, thread) = match voice.wait(LOAD_WITHIN) {
+        Ok(loaded) => loaded,
+        Err((why, thread)) => {
+            return Err(NotLoaded::with(
+                StartError::of(VOICE, why),
+                Some(Box::new(asr)),
+                vec![thread],
+            ));
+        }
+    };
     let ears = Ears { vad: || Loud, asr };
     Ok(Loaded { ears, detector: OnlySilence, voice: Some(voice), threads: vec![thread] })
 }
@@ -167,12 +227,13 @@ pub(crate) fn stub(
 const RECOGNIZER: &str = "the recognizer";
 const VOICE: &str = "the voice";
 
-/// Stops the recognizer's run and waits for its thread and the others together, for
-/// [`END_WITHIN`] at most; the stages have to be gone first, which closes the others' queues.
-/// False, and logged, when a thread is left in its model.
-pub(crate) async fn ended(asr: Asr, threads: Vec<EngineThread>) -> bool {
+/// Stops the recognizer's run, when there is one, and waits for its thread and the others
+/// together, for [`END_WITHIN`] at most; the stages have to be gone first, which closes the
+/// others' queues. False, and logged, when a thread is left in its model.
+pub(crate) async fn ended(asr: Option<Asr>, threads: Vec<EngineThread>) -> bool {
     let by = Instant::now() + END_WITHIN;
     let asr = async {
+        let Some(asr) = asr else { return true };
         let ended = timeout_at(by, asr.ended()).await.is_ok();
         if !ended {
             tracing::warn!(
