@@ -1,5 +1,7 @@
 //! A run's session file: written once the run can be reached, for the user alone, and removed at
-//! its end unless it is another run's by then. On Linux there is none yet.
+//! its end unless it is another run's by then. On Linux there is none yet, and on Windows only the
+//! run with the owner's pipe's one name has one. No test takes that name, which a developer's own
+//! Eileen may have, so the tests that write a file start past that rule (`make_allowed`).
 
 use std::env::temp_dir;
 use std::fs;
@@ -19,8 +21,12 @@ use eileen_trace::Redactor;
 
 use super::parts;
 use crate::cli::CliError;
-use crate::cli::run::servers::session_file::{Announced, allowed};
-use crate::cli::run::servers::{Made, ServerParts, make};
+#[cfg(any(windows, target_os = "linux"))]
+use crate::cli::run::servers::make;
+use crate::cli::run::servers::session_file::{Announced, OtherRuns, allowed};
+#[cfg(any(windows, target_os = "macos"))]
+use crate::cli::run::servers::{Made, make_allowed};
+use crate::cli::run::servers::{OWNER_PIPE, ServerParts};
 use crate::cli::run::tests::with_root;
 use crate::pipes::{Incoming, Listener};
 
@@ -42,12 +48,19 @@ impl Run {
         self.folder.join("session.json")
     }
 
-    /// Makes the servers of the run whose session is number `n`.
-    fn starts(&self, n: u8) -> Result<Made, CliError> {
-        let session = SessionId::from_parts(1_790_000_000_000 + u64::from(id()), u128::from(n));
-        let parts = ServerParts { session_file: Some(self.file()), ..parts(&self.owner_pipe) };
-        with_root(session, |root| make(root, parts))
+    fn parts(&self) -> ServerParts {
+        ServerParts { session_file: Some(self.file()), ..parts(&self.owner_pipe) }
     }
+
+    /// Makes the servers of the run whose session is number `n`.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn starts(&self, n: u8) -> Result<Made, CliError> {
+        with_root(session(n), |root| make_allowed(root, self.parts()))
+    }
+}
+
+fn session(n: u8) -> SessionId {
+    SessionId::from_parts(1_790_000_000_000 + u64::from(id()), u128::from(n))
 }
 
 impl Drop for Run {
@@ -109,30 +122,40 @@ async fn a_file_that_is_another_run_s_by_the_end_stays() {
 #[tokio::test]
 async fn a_run_that_cannot_write_its_file_does_not_start() {
     let run = Run::new("no-folder");
+    fs::create_dir(run.file()).unwrap();
+    let a_folder_at_the_path = run.starts(1);
     fs::remove_dir_all(&run.folder).unwrap();
-    let Err(CliError::Wiring(why)) = run.starts(1) else { panic!("there is no folder for it") };
-    assert!(why.starts_with("the session file: "), "{why}");
+    for made in [a_folder_at_the_path, run.starts(1)] {
+        let Err(CliError::Wiring(why)) = made else { panic!("it has no file") };
+        assert!(why.starts_with("the session file: "), "{why}");
+    }
 }
 
-/// What another run started is not told apart there yet.
-#[cfg(target_os = "linux")]
+/// On Linux no run may have one yet, and on Windows none with an owner's pipe of its own.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
-async fn a_run_on_linux_writes_no_file_and_says_why() {
-    let run = Run::new("linux");
-    let Err(CliError::Wiring(why)) = run.starts(1) else { panic!("a path is refused") };
+async fn a_run_beside_another_is_refused_a_file_and_told_why() {
+    let run = Run::new("beside");
+    let made = with_root(session(1), |root| make(root, run.parts()));
+    let Err(CliError::Wiring(why)) = made else { panic!("a path is refused") };
     assert!(why.starts_with("the session file: on this OS"), "{why}");
     assert!(!run.file().exists());
 }
 
 #[test]
-fn a_path_is_taken_only_where_the_os_refuses_what_another_run_started() {
-    let path = PathBuf::from("session.json");
-    let Err(CliError::Wiring(why)) = allowed(Some(path.clone()), false) else {
-        panic!("a path is refused")
-    };
-    assert!(why.starts_with("the session file: on this OS"), "{why}");
-    assert_eq!(allowed(None, false), Ok(None), "a run with no file starts anywhere");
-    assert_eq!(allowed(Some(path.clone()), true), Ok(Some(path)));
+fn a_file_is_allowed_only_where_what_another_run_started_is_kept_out() {
+    let of_its_own = "eileen-dispatch-another";
+    for (others, owner_pipe, may) in [
+        (OtherRuns::Refused, OWNER_PIPE, true),
+        (OtherRuns::Refused, of_its_own, true),
+        (OtherRuns::KeptOutByTheName, OWNER_PIPE, true),
+        (OtherRuns::KeptOutByTheName, of_its_own, false),
+        (OtherRuns::LetIn, OWNER_PIPE, false),
+        (OtherRuns::LetIn, of_its_own, false),
+    ] {
+        let allowed = allowed(owner_pipe, others);
+        assert_eq!(allowed.is_ok(), may, "{others:?} as {owner_pipe}: {allowed:?}");
+    }
 }
 
 /// A pipe that sees, as its name becomes free, whether the file still says that it is served.

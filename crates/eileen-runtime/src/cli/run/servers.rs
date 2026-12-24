@@ -26,8 +26,8 @@
 //!   its caller must be outside every job of the run. The sessions the user starts find it by the
 //!   file at [`ServerParts::session_file`] (`session_file`), and reach nothing in a run that
 //!   writes none. What the run starts is in its `Jobs`, so it is refused. What another run
-//!   started is in none of them, so a path is refused where the OS does not keep that process
-//!   from passing for the user's own (`ipc::refuses_what_other_runs_started`).
+//!   started is in none of them, so a path is refused where that process would pass for the
+//!   user's own: on Linux, and on Windows without the one name of [`OWNER_PIPE`].
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -43,10 +43,10 @@ use eileen_contracts::ids::{SessionId, WorkerSessionId};
 use eileen_contracts::jobs::CallOrigin;
 use eileen_contracts::tools::ToolSpec;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
-use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer, refuses_what_other_runs_started};
+use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
 use eileen_trace::names;
 
-use self::session_file::Announced;
+use self::session_file::{Announced, OtherRuns};
 use super::Root;
 use crate::Component;
 use crate::cli::CliError;
@@ -73,12 +73,18 @@ pub struct ServerParts {
     /// something in this process answers.
     pub tools: Vec<ToolSpec>,
     /// The name of the owner's pipe: [`OWNER_PIPE`], or another one for a process that can run
-    /// beside the one that has it, such as a Mesh node or a test.
+    /// beside the one that has it, such as a test, or a Mesh node on macOS. On Windows only the
+    /// one name keeps two runs apart, so a run that starts agents takes it there, and a run with
+    /// another name gets no [`Self::session_file`].
     pub owner_pipe: String,
     /// The path of this run's session file, by which the sessions the user starts find it
     /// (`eileen-shim --role session --file <path>`). It is written once both pipes exist and
     /// removed when the owner's is served no more. Its folder must exist, and only the user may
-    /// write there. `None` for a run they are not to find.
+    /// write there. `None` for a run they are not to find. A path is refused on Linux, and on
+    /// Windows unless [`Self::owner_pipe`] is [`OWNER_PIPE`], since what another run started
+    /// would pass for the user's own. A run that cannot write its file, be it for a folder at the
+    /// path, does not start: one that those it serves tools to cannot find should not look as if
+    /// it runs.
     pub session_file: Option<PathBuf>,
 }
 
@@ -122,8 +128,8 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
-/// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written or that this
-/// OS may not have.
+/// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written, or that this
+/// run may not have on this OS.
 ///
 /// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
 /// cannot be made for a reason other than an OS with no pipes, or Eileen's own executable
@@ -148,8 +154,17 @@ struct Made {
 }
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
+    if parts.session_file.is_some() {
+        session_file::allowed(&parts.owner_pipe, OtherRuns::here())?;
+    }
+    make_allowed(root, parts)
+}
+
+/// [`make`], once the run may have the session file its parts name. The tests that write a file
+/// call it, since on Windows [`make`] gives one only to [`OWNER_PIPE`], a name no test may take
+/// from an Eileen that runs.
+fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
     let ServerParts { probe, origins, tools, owner_pipe, session_file } = parts;
-    let session_file = session_file::allowed(session_file, refuses_what_other_runs_started())?;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener

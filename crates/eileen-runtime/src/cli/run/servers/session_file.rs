@@ -14,8 +14,9 @@
 //! - **What reading it gives.** Not the tools by itself: the dispatcher takes the token only from
 //!   `eileen-shim` outside every job of the run, so a worker that has read it is refused. The
 //!   log never shows the token, though a worker may say what it read.
-//! - **What another run started** is in no job of this one's, so [`allowed`] refuses to write a
-//!   file where the OS does not keep it from passing for the user's own.
+//! - **What another run started** is in no job of this one's, so there is no file where it would
+//!   pass for the user's own ([`allowed`]): on Linux, and on Windows for a run whose owner's pipe
+//!   has not the one name that keeps a second run from starting beside it.
 //!
 //! Prior art read on 2026-12-24: Bazel's server (`CommandServer.java`, `ShutdownHooks.java` and
 //! `PidFileWatcher.java`, 20e2e12) also writes its files once it listens. It deletes them at its
@@ -30,32 +31,58 @@ use std::sync::Arc;
 
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::tools::{SESSION_FILE_FORMAT, SESSION_FILE_MAX_BYTES, SessionFile};
-use eileen_supervisor::ipc::{IpcError, read_at_most, write_user_only};
+use eileen_supervisor::ipc::{
+    IpcError, read_at_most, refuses_what_other_runs_started, write_user_only,
+};
 use eileen_trace::Redactor;
 use eileen_trace::redact::LiteralGuard;
 
+use super::OWNER_PIPE;
 use crate::cli::CliError;
 use crate::pipes::{Incoming, Listener};
 
-/// The session file a run may write: the one at `path`, as long as this OS
-/// `refuses_what_other_runs_started`, which is the answer of the function of that name in
-/// `eileen_supervisor::ipc`.
+/// What keeps a process that another run of Eileen started from passing for the user's own at the
+/// owner's pipe (`ipc::refuses_what_other_runs_started`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OtherRuns {
+    /// The check of the caller refuses it: macOS.
+    Refused,
+    /// The one name of the owner's pipe: while this run has it no second one starts, and what an
+    /// earlier one started ended with that run. Windows.
+    KeptOutByTheName,
+    /// Nothing: Linux.
+    LetIn,
+}
+
+impl OtherRuns {
+    /// What does so on this OS.
+    pub(super) const fn here() -> Self {
+        if !refuses_what_other_runs_started() {
+            Self::LetIn
+        } else if cfg!(windows) {
+            Self::KeptOutByTheName
+        } else {
+            Self::Refused
+        }
+    }
+}
+
+/// Lets a run whose owner's pipe is named `owner_pipe` write a session file, or says why not.
 ///
 /// # Errors
 ///
-/// [`CliError::Wiring`] when it does not.
-pub(super) fn allowed(
-    path: Option<PathBuf>,
-    refuses_what_other_runs_started: bool,
-) -> Result<Option<PathBuf>, CliError> {
-    if path.is_some() && !refuses_what_other_runs_started {
-        return Err(CliError::Wiring(
-            "the session file: on this OS a process that another run of Eileen started would \
-             pass for the user's own, so none may be written"
-                .to_owned(),
-        ));
-    }
-    Ok(path)
+/// [`CliError::Wiring`] when what another run started could use the token in the file.
+pub(super) fn allowed(owner_pipe: &str, others: OtherRuns) -> Result<(), CliError> {
+    let unless = match others {
+        OtherRuns::Refused => return Ok(()),
+        OtherRuns::KeptOutByTheName if owner_pipe == OWNER_PIPE => return Ok(()),
+        OtherRuns::KeptOutByTheName => format!(" unless the owner's pipe is named {OWNER_PIPE}"),
+        OtherRuns::LetIn => String::new(),
+    };
+    Err(CliError::Wiring(format!(
+        "the session file: on this OS a process that another run of Eileen started would pass for \
+         the user's own{unless}, so none may be written"
+    )))
 }
 
 /// The owner's pipe of a run whose session file names it, for as long as it is served.
