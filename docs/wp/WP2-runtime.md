@@ -929,7 +929,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
   and the crash watch were already the driver's, so this part only joins the pieces, and the
   composition root gets what the runtime made instead of building beside it. Tests:
-  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
+  `cli::process::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
   `a_second_ctrl_c_drops_a_run_that_will_not_end`,
   `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
   `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
