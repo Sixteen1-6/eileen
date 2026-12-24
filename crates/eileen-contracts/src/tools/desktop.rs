@@ -11,6 +11,7 @@
 //! Provisional: WP5 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,17 +42,39 @@ pub struct DesktopWindows {
     pub include_minimized: bool,
 }
 
-/// `desktop_tree`: a window's UI Automation tree. Tier 0.
+/// `desktop_tree`: an outline of a window's UI Automation tree, or with `snapshot_id` more of one
+/// that was read before. An element without a name that does nothing is not listed, but a `query`
+/// for its control type finds it. Tier 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopTree {
     /// The window.
     pub hwnd: i64,
-    /// Only elements matching this text.
+    /// Only elements whose name, automation id or control type holds this text.
     pub query: Option<String>,
-    /// How deep, 12 by default.
+    /// How many levels below the window or `subtree`, 12 by default.
     pub max_depth: Option<u8>,
     /// How many elements, 250 by default.
     pub max_elements: Option<u16>,
+    /// Answer from this earlier read of the window, not from a new one.
+    pub snapshot_id: Option<SnapshotId>,
+    /// Only the element with this index in the snapshot, and what is under it.
+    pub subtree: Option<u32>,
+    /// Which part of a long answer from the snapshot, 1 by default.
+    pub page: Option<u16>,
+}
+
+/// One read of a window, which element indexes belong to. Only the session it was given to can use
+/// it, until its job ends or it has read four more windows.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct SnapshotId(pub u32);
+
+impl fmt::Display for SnapshotId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// `desktop_screenshot`. Tier 0.
@@ -411,6 +434,7 @@ pub(super) fn inputs(out: &mut BTreeMap<&'static str, ToolInput>) {
 pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopWindows>();
     r.add::<DesktopTree>();
+    r.add::<SnapshotId>();
     r.add::<DesktopScreenshot>();
     r.add::<ShotTarget>();
     r.add::<DesktopClickElement>();
