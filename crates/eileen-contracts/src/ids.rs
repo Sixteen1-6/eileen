@@ -224,7 +224,7 @@ prefixed_ulid!(
     "agent"
 );
 prefixed_ulid!(
-    /// One message to an agent on another computer, made by whoever sends it.
+    /// One message or interrupt for an agent on another computer, made by whoever sends it.
     AgentInputId,
     "input"
 );
