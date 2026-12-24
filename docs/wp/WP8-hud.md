@@ -133,7 +133,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   as not checked, and says to answer "add that server"; the voice picker says what to say for
   each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
   now counts East Asian wide characters and emoji as two.
-  Toward acceptance 1; the intent outline, the Back button and the first run follow.
+- The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
+  something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
+  sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
+  sends `ConsentOwnVoice` with the other value; a line with the phrases that make each choice by
+  voice, and "yes, use my voice" while the box is empty; "Getting ready" with a bar while the
+  demo's lines render, never naming what is prepared; and the reveal's question. The row is kept
+  or cut whole, and the voice-rendering indicator stays off while "Getting ready" shows, since it
+  would say what is being prepared. Toward acceptance 1; the intent outline, the Back button and
+  section 2.9's "Save a test" button follow.
 
 ## Surprises
 
@@ -147,10 +155,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
   settles how `eileen-hud` reaches the trait.
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
-  changes, draft and line approvals, "start it anyway" and first-run consent. It leaves out
-  `ContinueDesktopJobs`, which lifts the pause after the user took over, and `RunHeardLine`.
-  The HUD sends the `physical` flag with every input either way; whether the core should
-  require it for those two is for the owner.
+  changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
+  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over. The HUD sends
+  the `physical` flag with every input either way; whether the core should require it for that
+  one is for the owner.
 
 - `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
   (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
@@ -159,14 +167,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   session's question has no option to click, so it says "Answer by voice."
 
 - `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
-  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer
-  "add that server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no
-  `HudInput` plays one and the picker has no id to answer, so each voice says its "use <voice>"
-  phrase. `DraftReview.held_lines` does not say where line numbers start or how lines are
-  split; the HUD counts from 1 over `str::lines` (a lone carriage return or U+2028 does not
-  start a line), as `ApproveSkillLine` does, and the core and `eileen-learn` must count the
-  same way. It also gives no flag for a draft held whole, so the HUD reads an empty
-  `held_lines` that way.
+  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
+  server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no `HudInput` plays
+  one and the picker has no id to answer, so each voice says its "use <voice>" phrase. The
+  reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`
+  either, so the reveal is answered by voice. `DraftReview.held_lines` does not say where line
+  numbers start or how lines are split; the HUD counts from 1 over `str::lines` (a lone carriage
+  return or U+2028 does not start a line), as `ApproveSkillLine` does, and the core and
+  `eileen-learn` must count the same way. It also gives no flag for a draft held whole, so the HUD
+  reads an empty `held_lines` that way.
 
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -176,6 +185,34 @@ is still open. The platform-neutral parts that need no window are built ahead of
   button back even when the estimate was wrong.
 
 ## Decisions
+
+- The first run's row comes right after the mic, before approvals: it is the first thing the
+  user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
+  that shrank with the tick would move "Show me something cool" down to where the box was, and a
+  second click on the box would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
+- The first run's consent box: the core holds the one tick, and a click on the box is an input of
+  its own, `HudInput::ConsentOwnVoice`, which BUILD.md section 3.3.6 gains with the amendment
+  that pins the `hud` module.
+  - **Read.** Codex's
+    [cloud_feedback_consent.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/cloud_feedback_consent.rs)
+    and
+    [bottom_pane/mod.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/mod.rs)
+    (Apache-2.0), and Handy's
+    [onboardingStore.ts](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/components/onboarding/onboardingStore.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** From Codex, nobody can agree to a text that was not shown whole: the row is
+    kept or cut whole, so no choice and no box shows without the whole sentence, tested at every
+    height from 60 to 500 pixels. From Handy, one store holds what the flow remembers and every
+    screen reads it.
+  - **Better here.** The box can be ticked by voice and by click, so a tick kept in the HUD would
+    be a second copy: after "yes, use my voice" and a click that empties the box, "show me
+    something cool" would still record. With the core's one tick that cannot happen, a HUD that
+    restarts loses nothing, and each click on the box brings its own `physical` flag, so a
+    synthetic click never gives consent. Emptying the box needs no such flag, so consent can be
+    taken back on Linux too, where no click has one. The click names the value it asks for
+    instead of flipping it, so a line sent twice changes nothing more. `FirstRun` still says how
+    the box looked, because a click can land on a frame the core has already moved on from (Codex
+    guards its prompts against the same); only when both agree is it consent.
 
 - Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
   the platform-neutral layout needs no font metrics and its snapshots match on every OS. It is
