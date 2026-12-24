@@ -129,7 +129,7 @@ fn follows(words: &[String], phrase: &[String]) -> bool {
 }
 
 /// The words of a name, folded to lower case, by the module doc's rules.
-fn tokens(name: &str) -> Vec<String> {
+pub(crate) fn tokens(name: &str) -> Vec<String> {
     let chars: Vec<char> = name.chars().filter(|c| !is_ignored(*c)).collect();
     let mut words = Vec::new();
     let mut word = String::new();
@@ -157,7 +157,7 @@ fn tokens(name: &str) -> Vec<String> {
 
 /// Characters a name may hold inside a word without ending it: the accelerator mark, the soft
 /// hyphen and the zero-width characters.
-const fn is_ignored(c: char) -> bool {
+pub(crate) const fn is_ignored(c: char) -> bool {
     matches!(c, '&' | '\u{AD}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
 }
 
