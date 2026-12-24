@@ -116,8 +116,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   each app's lookup for a day, at most 64 apps. `app-vendors.toml` now also says what descriptions
   call each app. Tried against the real registry with the very command it builds: of 60 servers
   for `resolve` the 6 for DaVinci Resolve come first, and of 212 for `word` Microsoft's own, then
-  11 more for Word documents. Starting curl through the supervisor and the 10-minute fuzz run are
-  still open.
+  11 more for Word documents. Starting curl through the supervisor is still open.
+- 2026-12-24: the npm lockfile (acceptance 8, in part). An npm install now takes two steps. The
+  plan's command only works out the tree and writes `package-lock.json`, without the user's npm
+  settings, without git and with every address but npmjs.org closed. `install::lock` takes that
+  lockfile only when every package npm will download comes from its own address on npmjs.org with a
+  SHA-512 checksum. From what it checked it writes a lockfile of its own, which `npm ci` then
+  installs from, and gives its digest, the `node` command that starts the server and the packages
+  whose install scripts will not run. Of 199 real servers it accepts 197, and the other two name no
+  script to start. Writing the files, running the commands and refusing a server that does not work
+  without its scripts are still open.
+- 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
+  inputs, `media_link` over 9,578,561 and `npm_lock` over 7,820,281, no failure.
 
 ## Surprises
 
@@ -242,6 +252,107 @@ Every pull request also meets the rules section 6.1 sets for every package.
     equally well keep the registry's order, by name, because the registry counts no installs or
     stars. The app index's own names, once this crate has them, would tell more than the key of an
     app that is not in the file.
+- The npm lockfile (`wp6/npm-lockfile`), after resolving 200 real servers with the plan's command,
+  and reading a lockfile linter, npm's own installer from npm 10 to 12 and the changes npm 12 made:
+  - **Measured** on 2026-12-24 with npm 10.9.9 on 200 npm servers taken at random from the MCP
+    registry. One is for another OS; the other 199 resolved in 1.8 s as a median. Their trees hold
+    17,139 packages, 96 as a median and 656 at most, 156 of them bundled in another. Every other
+    package had one SHA-512 checksum and the exact address the check expects, two aliases included.
+    The largest lockfile had 368 KB.
+  - **Read.** [lockfile-lint-api 5.10.2](https://www.npmjs.com/package/lockfile-lint-api/v/5.10.2)
+    (Apache-2.0), npm's [arborist 10.0.5](https://www.npmjs.com/package/@npmcli/arborist/v/10.0.5),
+    [libnpmexec 11.0.6](https://www.npmjs.com/package/libnpmexec/v/11.0.6) and
+    [pacote 19.0.2](https://www.npmjs.com/package/pacote/v/19.0.2), 21.5.2 and 22.0.1, which npm
+    10, 11 and 12 fetch with (ISC), LavaMoat's
+    [allow-scripts 5.1.1](https://www.npmjs.com/package/@lavamoat/allow-scripts/v/5.1.1) (MIT), and
+    what GitHub wrote on npm 12 in
+    [June](https://github.blog/changelog/2026-06-09-upcoming-breaking-changes-for-npm-v12/) and
+    [July](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation).
+    Ideas only; no code was copied.
+  - **Taken.** From lockfile-lint, what to ask of a lockfile: the registry's host over https, the
+    package's own name in the address and a full SHA-512 checksum. From arborist, that a package is
+    what its address says and not what its entry claims, and that npm does without an optional
+    package. From libnpmexec, which script `npx` starts: the only one, also under several names, or
+    else the one named after the package.
+  - **Better here: the whole address.** lockfile-lint skips an entry without an address, does not
+    compare names outside the public registries or for an alias, and takes an address it cannot
+    read as right. Here all of it is compared with the one npmjs.org has for the name and version,
+    so there is no part of it to read wrong, and whatever does not match refuses the server.
+  - **Better here: npm reaches npmjs.org and nothing else.** `--ignore-scripts` does not stop npm
+    10 from running a package's code. It fetches a dependency on GitHub at a full commit as a
+    tarball, without git, and runs its `prepare` script while it only works out the tree, before
+    there is a lockfile to check. A made-up server did so here with npm 10.9.9. npm 11 no longer
+    does, but npm 10 is what Node 22 comes with. npm opens no connection through a proxy of a kind
+    it does not know, and uses none for a host in `noproxy`, so it is given
+    `--https-proxy=closed://only-npmjs.org` and `--noproxy=registry.npmjs.org`. npm 10, 11 and 12
+    all read those the same way. With them a package cannot make npm ask the user's own network for
+    anything either. git does not read them, so npm gets a git that does not exist, and a shell
+    that does not.
+  - **Better here: npm installs from a lockfile Eileen writes.** A check of npm's own lockfile
+    holds only if npm reads it as the check did, and npm reads more into it. One with `<<<<<<<`,
+    `=======` and `>>>>>>>` anywhere counts as a file with merge conflicts and loses those lines.
+    npm 10 and 11 fetch what the shrinkwrap of a package with `hasShrinkwrap` lists, which the
+    lockfile need not show. A dependency asked for by a URL replaces a package whose own entry is
+    right. Behind them stands one rule: npm takes an entry for the package's whole manifest, so
+    each field of one counts, and each version of npm adds some. So `npm ci` gets a new lockfile
+    with only the twelve fields Eileen knows and has checked: a package's name, version, address
+    and checksum, whether it is optional and for which node and npm then, its platforms, its
+    commands, and the packages in its own folder at their exact versions, which stand in for
+    whatever it asked for itself.
+  - **The checksum is not enough.** npm takes whatever its cache holds under a checksum before it
+    asks for the address. A made-up server whose dependency's shrinkwrap gave zod the checksum of
+    another tarball got that one as its zod, from npm 10 and 11. With `--prefer-online` npm asks
+    npmjs.org for each package again, and fails when the two do not match.
+  - **Tried** offline with npm 10.9.9 and 11.21.3, against 18 made-up servers: dependencies on
+    GitHub with and without a commit, on a git server, on a tarball elsewhere, on a web service of
+    the user's own computer and on a folder; one that brings npm settings of its own; every install
+    script there is; another tarball's checksum; and a name that Windows could take for another
+    folder's. No script ran, npm asked no address but the registry's for anything, and it installed
+    nothing that was not checked.
+  - **Compared** on 2026-12-24 by installing servers twice, from npm's own lockfile and from
+    Eileen's: 220 of them with npm 10.9.9, 197 of the random ones and 23 well-known ones, and 113
+    of those with npm 11.21.3 as well. All of them install from Eileen's. With npm 10 three do not
+    from npm's own: two ship a shrinkwrap that lists packages for other platforms, and for the
+    third npm says its own two files disagree. The files on disk are the same for 213 servers with
+    npm 10 and 103 with npm 11, and differ for the rest in three things. The commands of a bundled
+    package get no link in `.bin`. The development tools in the shrinkwrap of two servers are left
+    out. And some small optional packages stay that npm drops: those only a package for another
+    platform needs, and one that is an optional peer.
+  - **Untrusted, although npm writes it.** The lockfile repeats what the packages say of
+    themselves, and npm 11 and older copy a package's own `npm-shrinkwrap.json` into it, so a
+    publisher can put any address, checksum or name there. npm 12 no longer does. Eileen uses the
+    npm the user has.
+  - **Left out** of the new lockfile are the packages npm does not download by themselves: those
+    bundled in another's tarball, which that one's checksum covers, and those npm marks as
+    extraneous, such as the development tools a server's own shrinkwrap lists.
+  - **Install scripts refuse nothing here.** 14 of the 197 accepted servers hold a package that npm
+    marks as having some and that is not optional. By reading those scripts, 11 of the 14 work
+    without them, one of them short of a single tool: the package already holds what the script
+    would fetch or build, or the script only prints or checks something. The other three would not
+    work: one downloads its program, and two fetch or build SQLite. npm 12 skips such scripts with
+    a warning, and [pnpm](https://pnpm.io/settings/build) ends with an error until someone has
+    reviewed them. Refusing at the lockfile would turn away the 11 that work, so `check_lock` names
+    those packages, and a server that does not start without them is refused after its install,
+    with the sentence section 2.5 asks for.
+  - **A refusal says how many packages, not which.** A package can be named
+    `urgent.your-pc-is-infected`, and Eileen would say it aloud.
+  - **A name must mean one folder.** npm's rules for new names are too strict for a tree, where
+    `JSONStream` and `-` still sit. But a name with a `~` could be another folder's short name on
+    Windows, a dot at the end is dropped there, and two names that differ only in case are one
+    folder on Windows and macOS. A server with one of those is refused; none of the 199 has any.
+  - **`--allow-remote=none` is no way to close the network.** It refuses every package in npm 11.14
+    and, in later ones, a server that bundles others, such as Snyk's. npm 12 has it by itself, and
+    needs `--allow-remote=all` to take those servers.
+  - **No npm settings of the user's.** `save=false` in them stops npm from writing the lockfile,
+    and they often hold the user's npm token, so npm is given settings paths that do not exist.
+  - **Limits.** On a computer that reaches the internet only through a proxy an npm install fails,
+    since npm takes one proxy for all addresses. A small proxy of Eileen's own, which passes on
+    only what goes to npmjs.org, would lift that, and could close the network for uv as well. npm 6
+    writes no lockfile the check can read. A server with several scripts, none of them named after
+    the package, is refused, as `npx` refuses it. Whether npmjs.org or the publisher's account was
+    broken into cannot be seen in a lockfile.
+  - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
+    written lockfile again without the check's own helpers.
 
 ## Outcome
 

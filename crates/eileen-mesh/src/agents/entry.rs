@@ -1,6 +1,6 @@
 //! One agent's numbered entries, bounded.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentEntry, AgentEvent, MAX_TEXT_BYTES, QuestionPart};
@@ -57,12 +57,22 @@ impl Journal {
         entry
     }
 
-    /// Up to `limit` entries after number `after`, at least one if there is one.
-    pub(super) fn after(&self, after: u64, limit: usize) -> Vec<AgentEntry> {
+    /// Up to `limit` entries after number `after`, at least one if there is one: of the dropped
+    /// ones those in `open`, and then the kept ones.
+    pub(super) fn after(
+        &self,
+        after: u64,
+        limit: usize,
+        open: &BTreeMap<u64, AgentEntry>,
+    ) -> Vec<AgentEntry> {
         let mut bytes = 0_usize;
         let from = self.entries.partition_point(|(entry, _)| entry.seq <= after);
-        self.entries
-            .range(from..)
+        let kept = self.entries.range(from..).map(|(entry, bytes)| (entry, *bytes));
+        let first_kept = self.first_kept();
+        open.values()
+            .filter(|asked| asked.seq > after && asked.seq < first_kept)
+            .map(|asked| (asked, weight(&asked.event)))
+            .chain(kept)
             .take(limit)
             .take_while(|(_, more)| {
                 let first = bytes == 0;

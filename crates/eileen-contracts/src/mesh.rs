@@ -127,7 +127,7 @@ pub struct OneAgent {
 pub struct ReadAgent {
     /// The agent.
     pub agent: AgentId,
-    /// The last number the reader has; 0 for none.
+    /// The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.
     pub after: u64,
     /// The most entries wanted, up to [`MAX_ENTRIES`].
     pub limit: u16,
@@ -138,10 +138,10 @@ pub struct ReadAgent {
 pub struct AgentPage {
     /// The agent as it is now. There is more to read while its `last` is past this page's.
     pub agent: Agent,
-    /// The first number the node still has. When it is past the one the reader wanted next, the
-    /// entries between them are gone.
+    /// The first number from which on the node has every entry. When it is past the one the reader
+    /// wanted next, the entries between them are gone, except for questions that are still open.
     pub first_kept: u64,
-    /// The entries.
+    /// The entries, such an open question first.
     pub entries: Vec<AgentEntry>,
 }
 
@@ -158,6 +158,11 @@ pub struct Agent {
     pub folder: Untrusted<String>,
     /// What it is doing.
     pub state: AgentState,
+    /// Since when, by the node's own clock.
+    pub since: Option<WallTime>,
+    /// The number of the entry that asks its open question, the oldest one's if it has several;
+    /// `None` when it asks nothing.
+    pub question: Option<u64>,
     /// The number of its newest entry; 0 for none.
     pub last: u64,
 }
@@ -343,6 +348,16 @@ mod tests {
         });
         let start: StartAgent = from_value(start).unwrap();
         assert_eq!((start.route.to_string().as_str(), start.model), ("some-new-ai", None));
+    }
+
+    #[test]
+    fn an_agent_of_a_node_that_tells_less_is_still_read() {
+        let agent = json!({
+            "id": AgentId::from_parts(1, 2), "route": "claude", "label": "x", "folder": "",
+            "state": "waiting", "last": 9,
+        });
+        let agent: Agent = from_value(agent).unwrap();
+        assert_eq!((agent.since, agent.question, agent.last), (None, None, 9));
     }
 
     #[test]

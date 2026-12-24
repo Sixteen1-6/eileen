@@ -9,8 +9,9 @@
 # files' `recently-used.xbel`, shared-mime-info's database, the `mimeapps.list` files and a
 # desktop entry's target, `mesh_daemon_line`, `mesh_websocket`, `mesh_link` and `mesh_node`, which
 # WP12 adds for the Mesh daemon's local socket frames, the WebSocket under them, the encrypted link
-# between two computers and what their nodes say over it (section 4.7's table lists none of them yet), `key_chord` and `address_bar`, which WP5 adds for the chord text of
-# `desktop_press_keys` and a browser's address bar (section 4.7's table lists neither yet), `linux_proc_stat` and
+# between two computers and what their nodes say over it, `key_chord` and `address_bar`, which WP5
+# adds for the chord text of `desktop_press_keys` and a browser's address bar (section 4.7's table
+# lists neither yet), `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
 # Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
 # audio-server client's packets in `eileen-audioserver-linux`, and `download_head`, which WP4 adds
@@ -32,8 +33,12 @@ cargo-fuzz = true
 [workspace]
 members = ["."]
 
+# What `cargo xtask fuzz --build` builds, only to show that every target builds.
+[profile.dev]
+debug = false
+
 [dependencies]
-libfuzzer-sys = "0.4.13"
+libfuzzer-sys = "=0.4.13" # exact, since the root lockfile the build copies does not hold it
 eileen-apps = { path = "../crates/eileen-apps" }
 eileen-apps-linux = { path = "../crates/eileen-apps-linux" }
 eileen-audioserver-linux = { path = "../crates/eileen-audioserver-linux" }
@@ -58,7 +63,6 @@ eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 eileen-supervisor = { path = "../crates/eileen-supervisor" }
-xtask = { path = "../xtask" }
 
 [[bin]]
 name = "audioserver_packet"
@@ -299,15 +303,15 @@ doc = false
 bench = false
 
 [[bin]]
-name = "mesh_hosts"
-path = "fuzz_targets/mesh_hosts.rs"
+name = "recent_xbel"
+path = "fuzz_targets/recent_xbel.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "recent_xbel"
-path = "fuzz_targets/recent_xbel.rs"
+name = "npm_lock"
+path = "fuzz_targets/npm_lock.rs"
 test = false
 doc = false
 bench = false

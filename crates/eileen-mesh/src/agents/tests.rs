@@ -123,7 +123,7 @@ fn an_answer_goes_only_to_the_question_it_names_and_once() {
     let question = news[0].seq;
     assert_eq!(state(&mut agents, 1), AgentState::Waiting);
     assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "blue")), WAITING, "no answer");
-    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question, &["blue"])), NOT_OPEN);
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(question, &["blue"])), BAD_REQUEST);
     assert_eq!(refused(&mut agents, name::ANSWER, &answer(question + 1, &["a", "b"])), NOT_OPEN);
 
     let good = answer(question, &["blue", "two"]);
@@ -158,15 +158,30 @@ fn a_question_is_withdrawn_when_its_turn_or_its_agent_ends() {
 }
 
 #[test]
+fn an_interrupt_withdraws_what_the_agent_asks() {
+    let mut agents = started();
+    let questions = [(); 2].map(|()| agents.record(id(1), asked(1), NOW)[0].seq);
+    let interrupt = ask(&mut agents, name::INTERRUPT, &OneAgent { agent: id(1) }).unwrap();
+    assert_eq!(interrupt.order, Some(Order::Interrupt(id(1))));
+    let withdrawn = questions.map(|question| AgentEvent::Settled { question, answered: false });
+    assert_eq!(interrupt.news.into_iter().map(|entry| entry.event).collect::<Vec<_>>(), withdrawn);
+    let agent = page(&mut agents, 1, 0, 1).agent;
+    assert_eq!((agent.state, agent.question), (AgentState::Working, None), "until its turn ends");
+}
+
+#[test]
 fn an_agent_waits_until_its_last_question_is_settled() {
     let mut agents = started();
     let one = agents.record(id(1), asked(1), NOW)[0].seq;
     let two = agents.record(id(1), asked(1), NOW)[0].seq;
     let settle = |question| AgentEvent::Settled { question, answered: false };
+    assert_eq!(page(&mut agents, 1, 0, 1).agent.question, Some(one), "the oldest");
     agents.record(id(1), settle(one), NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Waiting);
+    assert_eq!(page(&mut agents, 1, 0, 1).agent.question, Some(two));
     agents.record(id(1), settle(two), NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Working);
+    assert_eq!(page(&mut agents, 1, 0, 1).agent.question, None);
     assert_eq!(agents.record(id(1), settle(two), NOW), [], "it is settled already");
 }
 
@@ -192,6 +207,29 @@ fn the_state_follows_what_the_session_does() {
 }
 
 #[test]
+fn an_agent_says_since_when_it_is_in_its_state() {
+    let mut agents = Agents::default();
+    let mut since = |event: Option<AgentEvent>, at| {
+        match event {
+            Some(event) => drop(agents.record(id(1), event, WallTime(at))),
+            None => {
+                drop(agents.ask(name::START, body(&start(1)), &offers(), WallTime(at)).unwrap());
+            }
+        }
+        page(&mut agents, 1, 0, 1).agent.since
+    };
+    assert_eq!(since(None, 10), Some(WallTime(10)));
+    assert_eq!(
+        since(Some(AgentEvent::Started { model: None, folder: None }), 20),
+        Some(WallTime(20))
+    );
+    assert_eq!(since(Some(said("still at it")), 30), Some(WallTime(20)));
+    assert_eq!(since(Some(asked(1)), 40), Some(WallTime(40)));
+    assert_eq!(since(Some(turn_ended()), 50), Some(WallTime(50)));
+    assert_eq!(since(Some(turn_ended()), 60), Some(WallTime(50)));
+}
+
+#[test]
 fn an_agent_that_is_being_ended_takes_no_more_words() {
     // Because a home asked for it, and because this computer ends it by itself.
     for asked_for in [true, false] {
@@ -207,7 +245,9 @@ fn an_agent_that_is_being_ended_takes_no_more_words() {
         let answer = AnswerAgent { agent: id(1), question, answers: vec!["blue".to_owned()] };
         assert_eq!(refused(&mut agents, name::ANSWER, &answer), ENDED);
         for again in [name::STOP, name::INTERRUPT] {
-            assert_eq!(ask(&mut agents, again, &one).unwrap().order, None, "{again}");
+            let again = ask(&mut agents, again, &one).unwrap();
+            // What it would record nobody would be told, since there is nothing to do.
+            assert_eq!((again.order, again.news), (None, Vec::new()));
         }
         let settles = AgentEvent::Settled { question, answered: false };
         agents.record(id(1), settles, NOW);
@@ -215,6 +255,38 @@ fn an_agent_that_is_being_ended_takes_no_more_words() {
         assert_ne!(state(&mut agents, 1), AgentState::Ended, "it is not gone yet");
         assert_eq!(numbers(&agents.record(id(1), GONE, NOW)), [question + 2], "nor told that");
     }
+}
+
+#[test]
+fn an_agent_that_is_being_ended_counts_as_working_until_it_is_gone() {
+    let shows = |agent: &Agent| (agent.state, agent.since, agent.question);
+    let ending = (AgentState::Working, None, None);
+    for does in [turn_ended(), asked(1)] {
+        let mut agents = started();
+        agents.record(id(1), does.clone(), NOW);
+        let before = shows(&page(&mut agents, 1, 0, 1).agent);
+        assert_ne!(before.0, AgentState::Working);
+        let stop = ask(&mut agents, name::STOP, &OneAgent { agent: id(1) }).unwrap();
+        let answer: Agent = serde_json::from_value(Value::Object(stop.answer)).unwrap();
+        assert_eq!(shows(&answer), ending, "{does:?}");
+        // Whatever it still does, it takes neither words nor an answer.
+        for still in [turn_ended(), asked(1)] {
+            agents.record(id(1), still, NOW);
+            assert_eq!(shows(&page(&mut agents, 1, 0, 1).agent), ending);
+        }
+        agents.record(id(1), GONE, WallTime(60));
+        let gone = shows(&page(&mut agents, 1, 0, 1).agent);
+        assert_eq!(gone, (AgentState::Ended, Some(WallTime(60)), None));
+    }
+}
+
+#[test]
+fn an_interrupt_reaches_an_agent_that_is_yet_to_begin() {
+    let mut agents = Agents::default();
+    ask(&mut agents, name::START, &start(1)).unwrap();
+    let interrupt = ask(&mut agents, name::INTERRUPT, &OneAgent { agent: id(1) }).unwrap();
+    assert_eq!(interrupt.order, Some(Order::Interrupt(id(1))));
+    assert_eq!(state(&mut agents, 1), AgentState::Starting, "until its first turn ends");
 }
 
 #[test]
@@ -273,6 +345,58 @@ fn what_is_dropped_shows_and_a_page_always_fits_a_message() {
     let last = page(&mut agents, 1, 0, 1).agent.last;
     let kept = usize::try_from(last - page(&mut agents, 1, 0, 1).first_kept + 1).unwrap();
     assert_eq!(kept, KEPT_ENTRIES);
+}
+
+#[test]
+fn an_open_question_is_kept_until_it_is_settled() {
+    let mut agents = started();
+    let [first, second] = [1, 2].map(|parts| agents.record(id(1), asked(parts), NOW).remove(0));
+    // Another part of it works on meanwhile, and says more than is kept.
+    for _ in 0..KEPT_ENTRIES {
+        agents.record(id(1), said("still at it"), NOW);
+    }
+    let all = page(&mut agents, 1, 0, 3);
+    assert_eq!(all.agent.question, Some(first.seq));
+    assert_eq!(all.first_kept, second.seq + 1, "from here on nothing is missing");
+    assert_eq!(all.entries[..2], [first.clone(), second.clone()]);
+    assert_eq!(numbers(&all.entries[2..]), [all.first_kept]);
+    assert_eq!(page(&mut agents, 1, first.seq, 1).entries, std::slice::from_ref(&second));
+
+    let answer = AnswerAgent { agent: id(1), question: first.seq, answers: vec!["blue".into()] };
+    ask(&mut agents, name::ANSWER, &answer).unwrap();
+    assert_eq!(page(&mut agents, 1, 0, 1).entries, [second], "a settled one goes as the rest do");
+    agents.record(id(1), turn_ended(), NOW);
+    let rest = page(&mut agents, 1, 0, 1);
+    assert_eq!(numbers(&rest.entries), [rest.first_kept]);
+
+    // A question that is still kept is there once.
+    let third = agents.record(id(1), asked(1), NOW)[0].seq;
+    assert_eq!(numbers(&page(&mut agents, 1, third - 1, 9).entries), [third]);
+}
+
+#[test]
+fn an_agent_asks_only_so_many_questions_at_once() {
+    let mut agents = started();
+    // Each as long as one can be, so that a message carries only one.
+    let text = Untrusted::new("\u{1}".repeat(MAX_TEXT_BYTES));
+    let long = AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }; 9] };
+    for _ in 0..MAX_OPEN_QUESTIONS {
+        assert_eq!(agents.record(id(1), long.clone(), NOW).len(), 1);
+    }
+    assert_eq!(agents.record(id(1), long.clone(), NOW), [], "one too many is not asked");
+    for _ in 0..KEPT_ENTRIES {
+        agents.record(id(1), said("still at it"), NOW);
+    }
+    let (mut after, mut read) = (0, 0);
+    while read < MAX_OPEN_QUESTIONS {
+        let page = page(&mut agents, 1, after, u16::MAX);
+        assert!(serde_json::to_vec(&page).unwrap().len() < MAX_MESSAGE_BYTES);
+        after = page.entries.last().unwrap().seq;
+        read += page.entries.len();
+    }
+    let settles = AgentEvent::Settled { question: 3, answered: false };
+    agents.record(id(1), settles, NOW);
+    assert_eq!(agents.record(id(1), long, NOW).len(), 1, "there is room again");
 }
 
 #[test]

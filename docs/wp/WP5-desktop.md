@@ -137,6 +137,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   or microphone state keeps a window back. Two property tests compare it with random desktops: what
   the cache vouches for is what the desktop shows, however reads and changes overlap, and one read
   of each field makes good whatever the hooks missed. Acceptance 2's timings need the backend.
+- `eileen_desktop::unsaved` says what a window's app reports about unsaved work, and from that the
+  tier of closing it. Windows 11's Notepad says it in the name of each tab, the classic one in its
+  title, and File Explorer's folder windows, Settings, Calculator and the Store hold no documents.
+  Every other window is silent and is asked about first. A window that Eileen set text in is asked
+  about too, until its app is seen to take note of the text, which is the part of acceptance 1 that
+  the app's own prompt can miss. Leaving that mark and reading the tabs need the backend.
+- `eileen_desktop::placement` numbers the monitors left to right, and from the top where one stands
+  above another, whatever order the system lists them in. A monitor that is nudged or goes to sleep
+  leaves the numbers as they are. It finds the monitor a window is on (the one its frame overlaps
+  most, else the nearest) and gives the rectangle `desktop_window` `Snap` puts a window in: a side
+  or a quarter of a monitor's work area, at half its width or height unless the call names another
+  share, with opposite zones tiling exactly; or the centre, as large to the eye as the window was
+  on its own monitor. A window that refuses the size is put where it stays on its screen. Moving
+  the window, with its invisible borders, needs the backend.
 
 ## Surprises
 
@@ -324,6 +338,65 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `IsWindow`, which asks the app nothing, and report the ones that are gone as closed. Read the
     focus on demand while a `Chrome_WidgetWin_1` window is in front, because no event says that it
     moved inside the window.
+- What closing a window could lose (`wp5/unsaved`), after reading how others close windows and mark
+  them:
+  - **Read.** terminator
+    ([closing a window](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator/src/platforms/windows/element.rs#L1959),
+    MIT) closes it, then tries Alt+F4, then ends the process, and never asks what the window holds.
+    PowerToys' FancyZones
+    ([a mark on another app's window](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/FancyZonesWindowProperties.cpp#L20-L59),
+    MIT) keeps what it knows of a window in a property of that window. UI Automation's proxy for an
+    edit field
+    ([setting its text](https://github.com/dotnet/wpf/blob/6bdc37ecaa75215588bf41ee80704df115756be8/src/Microsoft.DotNet.Wpf/src/UIAutomation/UIAutomationClientSideProviders/MS/Internal/AutomationProxies/WindowsEditBox.cs#L297),
+    MIT) sends `WM_SETTEXT`, which clears the field's modified flag
+    ([as Wine has it](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/user32/edit.c#L3971),
+    LGPL-2.1). Ideas only; no code was copied.
+  - **Taken.** FancyZones' mark on the window itself. It lasts as long as the window and outlives a
+    restart of the server, so there is no list of edited windows to keep, to cap or to lose. A
+    Notepad tab can be dragged out into a window of its own, so the mark passes on to every window
+    that opens in the process of a marked one.
+  - **Better here.** Windows 11's Notepad names each tab `Untitled. Unmodified.`
+    ([a dump of its elements](https://github.com/pywinauto/pywinauto/issues/1405)), so "close
+    Notepad" needs no question when every tab is saved. The mark comes off when the app is seen to
+    take note of the text, so "write this, save it, close it" needs none either.
+  - **Windows without documents.** Section 3.3.9 has `Close` at tier 1 when the app reports nothing
+    unsaved. A folder window, Settings, Calculator and the Store have nothing to report on, and are
+    read as reporting nothing unsaved.
+  - **What stays open.** `. Modified.` is taken from `. Unmodified.`, and only English is known:
+    check both on the owner's PC, and add the words of other languages as they are seen. Check
+    there too whether tabs that are scrolled out of sight are in the elements that are read. If not,
+    only Notepad's own prompt stands before a close that loses one of them. Office can say through
+    its object model whether a document is saved, which is `eileen-apps`' to ask.
+  - For the backend: mark the window before `SetValue`, never after, and do not set the text when
+    the mark cannot be made. After setting the text of a window of class `Edit`, send it
+    `EM_SETMODIFY`, so that the app's own prompt comes too.
+- Monitor numbers and snapped windows (`wp5/placement`), after reading how three window tools do it:
+  - **Read.** PowerToys' FancyZones
+    ([the order of monitors](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/util.cpp#L44-L134),
+    [placing a window](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/WindowUtils.cpp#L213-L275),
+    MIT), Rectangle
+    ([a window that refuses its size](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/WindowMover/WindowMover.swift),
+    MIT) and Talon's community commands
+    ([snapping by voice](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/windows_and_tabs/window_snap.py),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From FancyZones, that how two monitors overlap decides their order and not their
+    edges alone, so a laptop below a monitor comes second wherever it is centred.
+    From Rectangle, that a window with a fixed size or a large smallest size keeps to the edge its
+    zone is on. Without that, a wide app snapped to the right half hangs off the screen.
+  - **Better here.** A monitor counts as above or below another when a tenth of the narrower one is.
+    In FancyZones one pixel is enough, so a nudge can swap two numbers where monitors meet at a
+    corner. Numbers stay while a monitor sleeps, where Talon and FancyZones count only the screens
+    that are on. A window keeps its size to the eye on a monitor of another DPI, where
+    Talon keeps its pixels or its share of the screen.
+  - **"Matched by device path across reboots"** (section 2.6) needs nothing on disk: the same
+    monitors in the same places get the same numbers again. Numbers remembered on disk would leave
+    a gap for good once a monitor is sold.
+  - For the backend: give each monitor's interface path (`\\?\DISPLAY#...`) as its device path,
+    because Windows can give a short name such as `\\.\DISPLAY1` to another monitor. The example on
+    `Monitor.device_path` in the contracts shows the short name, to correct with the amendment.
+    Restore a maximized window before placing it. Place it twice when it crosses to
+    a monitor of another DPI, as FancyZones does, because the app sizes itself again on the way.
+    Read the frame back, and move the window to what `align` gives when it differs.
 
 ## Outcome
 
