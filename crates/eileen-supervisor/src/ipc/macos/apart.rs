@@ -39,6 +39,9 @@
 //! started without a pause would shut them out. Tests give way for 200 ms, so the real 5 ms is
 //! not tested.
 //!
+//! The turn is also how a run ends: from [`the_last`] on, no child starts in this process and no
+//! socket is made, so what it has started by then is all it ever will.
+//!
 //! # Prior art
 //!
 //! - Go's `syscall.ForkLock` (`src/syscall/exec_unix.go`, 0066243b) is the same lock, and on
@@ -87,7 +90,8 @@ pub(crate) const AT_ONCE: usize = 4;
 static IN_ALONE: AtomicUsize = AtomicUsize::new(0);
 
 /// Whose turn it is. An accept holds the lock while it polls.
-pub(crate) static TURN: Mutex<Turn> = Mutex::new(Turn { taken: false, kept_out: BTreeMap::new() });
+pub(crate) static TURN: Mutex<Turn> =
+    Mutex::new(Turn { taken: false, over: false, kept_out: BTreeMap::new() });
 
 /// Told whenever a turn ends, and when the last accept that was kept out has polled.
 static FREE: Condvar = Condvar::new();
@@ -105,6 +109,8 @@ pub(crate) static GIVING_WAY: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct Turn {
     /// Whether something runs in [`alone`].
     pub(crate) taken: bool,
+    /// Whether [`the_last`] has run, and nothing runs in [`alone`] any more.
+    over: bool,
     /// Each accept that polled while something did, and has not polled since, by its number. A
     /// waker alone would not tell whose it is: one need not equal its own clone.
     pub(crate) kept_out: BTreeMap<u64, Waker>,
@@ -141,6 +147,20 @@ fn wait_while(
 pub(crate) fn alone<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let _counted = Counted::in_alone()?;
     off_the_workers(|| in_turn(act))
+}
+
+/// Runs `act` [`alone`], as the last thing that does until [`from_now_on`]: every later call fails,
+/// and every child this process started before is one `act` can see.
+pub(super) fn the_last<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    alone(|| {
+        turn().over = true;
+        act()
+    })
+}
+
+/// Lets children start, in a process whose earlier run was over.
+pub(super) fn from_now_on() {
+    turn().over = false;
 }
 
 /// One of the calls in [`alone`], counted while it lives.
@@ -201,6 +221,9 @@ fn in_turn<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         if late {
             break;
         }
+    }
+    if now.over {
+        return Err(io::Error::other("this run of Eileen is over, so it starts nothing more"));
     }
     now.taken = true;
     drop(now);
