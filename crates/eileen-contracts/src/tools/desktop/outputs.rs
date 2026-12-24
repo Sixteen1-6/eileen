@@ -12,6 +12,7 @@ use crate::desktop::{
 };
 use crate::ids::{Personal, Untrusted};
 use crate::schema::Registry;
+use crate::tools::desktop::SnapshotId;
 use crate::tools::tool_schema;
 
 mod result_windows;
@@ -58,7 +59,7 @@ pub struct WindowsOutput {
 pub struct IndexedElement {
     /// The index accepted by `desktop_click_element` and the text tools.
     pub index: u32,
-    /// The parent index, when included in the tree.
+    /// The index of the nearest element above it in the same result.
     pub parent: Option<u32>,
     /// The element and the window it belongs to.
     pub info: ElementInfo,
@@ -69,9 +70,14 @@ pub struct IndexedElement {
 /// What `desktop_tree` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TreeOutput {
-    /// Matching elements, parents before children.
+    /// The read the indexes belong to.
+    pub snapshot_id: SnapshotId,
+    /// The elements the outline lists, parents before children: with a query the matching ones and
+    /// those they are under.
     pub elements: Vec<IndexedElement>,
-    /// Whether a limit cut the tree short.
+    /// How many more elements the outline would list for this call.
+    pub left_out: u32,
+    /// Whether anything is missing: some are left out, or the read itself was cut short.
     pub truncated: bool,
 }
 
