@@ -30,13 +30,13 @@ impl History {
     /// A core that has asked question 1.
     fn asked() -> Self {
         let mut history = Self::default();
-        assert_eq!(history.step(other(), asks(1)), Ok(()), "asked at once");
+        assert_eq!(history.step(&other(), asks(1)), Ok(()), "asked at once");
         history
     }
 
     /// One step: what came, and what the core did about it.
-    fn step(&mut self, input: Input, effects: Vec<(TraceCtx, Effect)>) -> Result<(), Violation> {
-        self.watch.input(&input);
+    fn step(&mut self, input: &Input, effects: Vec<(TraceCtx, Effect)>) -> Result<(), Violation> {
+        self.watch.input(input);
         if let Input::Brain(
             BrainEvent::TurnDone { instance: PROCESS, .. }
             | BrainEvent::Exited { instance: PROCESS, .. },
@@ -45,13 +45,11 @@ impl History {
             self.waiting.clear();
         }
         for (ctx, body) in effects {
-            match &body {
-                Effect::Brain(BrainCmd::Turn { turn, .. }) => {
-                    self.waiting = vec![turn.to_string()];
-                    self.due.schedule(self.now_ms, done(*turn));
-                }
-                Effect::Brain(BrainCmd::Interrupt { .. }) => self.waiting.clear(),
-                _ => {}
+            if let Effect::Brain(BrainCmd::Turn { turn, .. }) = &body {
+                self.waiting = vec![turn.to_string()];
+                self.due.schedule(self.now_ms, done(*turn));
+            } else if let Effect::Brain(BrainCmd::Interrupt { .. }) = &body {
+                self.waiting.clear();
             }
             let effect = Envelope { seq: 1, at: WallTime(0), mono: MonoTime(0), ctx, body };
             self.watch.effect(self.now_ms, &effect, Some(PROCESS));
@@ -180,7 +178,7 @@ fn a_question_whose_end_the_user_is_told_of_keeps_it() {
     ] {
         let mut history = History::asked();
         for (input, effects) in steps {
-            assert_eq!(history.step(input, effects), Ok(()), "{what}");
+            assert_eq!(history.step(&input, effects), Ok(()), "{what}");
         }
     }
 }
@@ -188,23 +186,23 @@ fn a_question_whose_end_the_user_is_told_of_keeps_it() {
 #[test]
 fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
     let one = turn(1);
-    for end in [done(one), exited()] {
-        broken(History::asked().step(end.clone(), vec![]), "the user was told nothing");
+    for end in &[done(one), exited()] {
+        broken(History::asked().step(end, vec![]), "the user was told nothing");
 
         let mut cue = History::asked();
-        assert_eq!(cue.step(answers(one), vec![shows(Some("Thinking..."), None)]), Ok(()));
-        broken(cue.step(end.clone(), vec![shows(None, None)]), "the user was told nothing");
+        assert_eq!(cue.step(&answers(one), vec![shows(Some("Thinking..."), None)]), Ok(()));
+        broken(cue.step(end, vec![shows(None, None)]), "the user was told nothing");
 
         let mut notice = History::asked();
         let news = vec![shows(Some("The report is done."), None), says(2)];
-        assert_eq!(notice.step(other(), news), Ok(()), "of something else");
-        broken(notice.step(end.clone(), vec![]), "the user was told nothing");
+        assert_eq!(notice.step(&other(), news), Ok(()), "of something else");
+        broken(notice.step(end, vec![]), "the user was told nothing");
 
         for old in [shows(Some("Rivers"), None), shows(None, Some("Rivers"))] {
             let mut same = History::default();
-            assert_eq!(same.step(other(), vec![old.clone()]), Ok(()), "an older answer shows");
-            assert_eq!(same.step(other(), asks(1)), Ok(()), "asked");
-            broken(same.step(end.clone(), vec![old]), "the user was told nothing");
+            assert_eq!(same.step(&other(), vec![old.clone()]), Ok(()), "an older answer shows");
+            assert_eq!(same.step(&other(), asks(1)), Ok(()), "asked");
+            broken(same.step(end, vec![old]), "the user was told nothing");
         }
     }
 }
@@ -219,8 +217,8 @@ fn another_process_and_another_turn_neither_answer_nor_end_a_question() {
     ] {
         let mut history = History::asked();
         let shown = vec![shows(Some("Lakes"), None)];
-        assert_eq!(history.step(input, shown), Ok(()), "{what}: the question still waits");
-        broken(history.step(done(one), vec![]), "the user was told nothing");
+        assert_eq!(history.step(&input, shown), Ok(()), "{what}: the question still waits");
+        broken(history.step(&done(one), vec![]), "the user was told nothing");
     }
 }
 
@@ -229,11 +227,11 @@ fn a_question_that_is_taken_gives_a_sign_in_that_step() {
     let route = || routed(1, TurnRoute::Brain, "question");
     let mut seen = History::default();
     assert_eq!(
-        seen.step(other(), vec![route(), sent(1), shows(Some("Thinking..."), None)]),
+        seen.step(&other(), vec![route(), sent(1), shows(Some("Thinking..."), None)]),
         Ok(())
     );
     let newer = vec![takes_back(1), routed(2, TurnRoute::Brain, "question"), sent(2)];
-    assert_eq!(seen.step(other(), newer), Ok(()), "the cue still shows");
+    assert_eq!(seen.step(&other(), newer), Ok(()), "the cue still shows");
     for effects in [
         vec![route(), sent(1)],
         vec![route(), sent(1), shows(Some("Rivers"), None)],
@@ -241,7 +239,7 @@ fn a_question_that_is_taken_gives_a_sign_in_that_step() {
         // One that still waits for the device is taken all the same.
         vec![route()],
     ] {
-        broken(History::default().step(other(), effects), "nothing said so");
+        broken(History::default().step(&other(), effects), "nothing said so");
     }
 }
 
@@ -252,7 +250,7 @@ fn a_question_is_taken_back_only_for_something_else() {
     let command = vec![takes_back(1), routed(2, TurnRoute::FastPath, "cancel")];
     let own = vec![takes_back(1), job(JobKind::DeepAnswer, 1, JobStatus::Completed)];
     for effects in [newer, command, own] {
-        assert_eq!(History::asked().step(other(), effects), Ok(()));
+        assert_eq!(History::asked().step(&other(), effects), Ok(()));
     }
     for effects in [
         vec![takes_back(1)],
@@ -261,7 +259,7 @@ fn a_question_is_taken_back_only_for_something_else() {
         vec![takes_back(1), job(JobKind::DeepAnswer, 2, JobStatus::Completed)],
         vec![takes_back(1), job(JobKind::General, 1, JobStatus::Completed)],
     ] {
-        broken(History::asked().step(other(), effects), "taken back from the brain for nothing");
+        broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
     }
 }
 
@@ -270,12 +268,12 @@ fn the_core_waits_for_the_question_it_asked_and_for_no_other() {
     for waiting in [vec![], vec![turn(2).to_string()], vec![turn(1).to_string(); 2]] {
         let mut history = History::asked();
         history.waiting = waiting;
-        broken(history.step(other(), vec![]), "the core waits for");
+        broken(history.step(&other(), vec![]), "the core waits for");
     }
     let mut history = History::asked();
-    assert_eq!(history.step(done(turn(1)), vec![says(1)]), Ok(()));
+    assert_eq!(history.step(&done(turn(1)), vec![says(1)]), Ok(()));
     history.waiting = vec![turn(1).to_string()];
-    broken(history.step(other(), vec![]), "the core waits for");
+    broken(history.step(&other(), vec![]), "the core waits for");
 }
 
 #[test]
@@ -307,24 +305,24 @@ fn a_question_has_its_end_on_its_way_from_the_start() {
 fn a_question_waits_no_longer_than_the_device_to_be_asked() {
     let waits = || {
         let mut history = History::default();
-        assert_eq!(history.step(other(), takes(1)), Ok(()), "the device still has to report");
+        assert_eq!(history.step(&other(), takes(1)), Ok(()), "the device still has to report");
         history.now_ms = 100;
-        assert_eq!(history.step(other(), vec![]), Ok(()), "as long as the core waits");
+        assert_eq!(history.step(&other(), vec![]), Ok(()), "as long as the core waits");
         history
     };
     let mut asked = waits();
-    assert_eq!(asked.step(other(), vec![sent(1)]), Ok(()), "asked at the last moment");
+    assert_eq!(asked.step(&other(), vec![sent(1)]), Ok(()), "asked at the last moment");
     let mut late = waits();
     late.now_ms = 101;
-    broken(late.step(other(), vec![]), "not asked by 101 ms");
+    broken(late.step(&other(), vec![]), "not asked by 101 ms");
     let mut another = waits();
-    assert_eq!(another.step(other(), vec![sent(2)]), Ok(()), "that is no answer to this one");
+    assert_eq!(another.step(&other(), vec![sent(2)]), Ok(()), "that is no answer to this one");
     another.now_ms = 101;
-    broken(another.step(other(), vec![]), "not asked by 101 ms");
+    broken(another.step(&other(), vec![]), "not asked by 101 ms");
     let mut stopped = waits();
-    assert_eq!(stopped.step(other(), vec![routed(2, TurnRoute::FastPath, "stop")]), Ok(()));
+    assert_eq!(stopped.step(&other(), vec![routed(2, TurnRoute::FastPath, "stop")]), Ok(()));
     stopped.now_ms = 5_000;
-    assert_eq!(stopped.step(other(), vec![]), Ok(()), "a command took its place");
+    assert_eq!(stopped.step(&other(), vec![]), Ok(()), "a command took its place");
 }
 
 #[test]
@@ -332,7 +330,7 @@ fn a_core_that_restarts_lets_its_question_go() {
     let mut history = History::asked();
     history.watch.core_restarted();
     history.waiting.clear();
-    assert_eq!(history.step(done(turn(1)), vec![]), Ok(()), "nobody waits for it");
-    assert_eq!(history.step(other(), asks(1)), Ok(()), "the new core asks its own");
-    broken(history.step(done(turn(1)), vec![]), "the user was told nothing");
+    assert_eq!(history.step(&done(turn(1)), vec![]), Ok(()), "nobody waits for it");
+    assert_eq!(history.step(&other(), asks(1)), Ok(()), "the new core asks its own");
+    broken(history.step(&done(turn(1)), vec![]), "the user was told nothing");
 }

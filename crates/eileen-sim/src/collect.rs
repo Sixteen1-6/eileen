@@ -48,9 +48,23 @@ impl Records {
     }
 
     fn span_mut(&mut self, uid: u64) -> Option<&mut SpanRecord> {
-        let index = usize::try_from(uid.checked_sub(1)?).ok()?;
-        self.spans.get_mut(index)
+        self.spans.get_mut(index(uid)?)
     }
+
+    fn span(&self, uid: u64) -> Option<&SpanRecord> {
+        self.spans.get(index(uid)?)
+    }
+
+    /// The id of the turn that the `brain.turn` span `uid` belongs to.
+    fn asked_in(&self, uid: u64) -> Option<&str> {
+        let turn = self.span(self.span(uid)?.parent?)?;
+        turn.fields.get("turn_id")?.as_str()
+    }
+}
+
+/// Where the span `uid` stands, as the first one is 1.
+fn index(uid: u64) -> Option<usize> {
+    usize::try_from(uid.checked_sub(1)?).ok()
 }
 
 /// The record id a span carries in the registry's extensions.
@@ -121,16 +135,9 @@ impl Collector {
     /// The ids of the turns whose `brain.turn` span is open: the questions the core waits for.
     #[must_use]
     pub fn waiting(&self) -> Vec<String> {
-        let mut records = self.lock();
-        let open: Vec<u64> = records.brain_turns.iter().copied().collect();
-        open.into_iter()
-            .map(|uid| {
-                let turn = records.span_mut(uid).and_then(|span| span.parent);
-                let turn = turn.and_then(|uid| records.span_mut(uid));
-                let id = turn.and_then(|turn| turn.fields.get("turn_id")).and_then(Value::as_str);
-                id.unwrap_or_default().to_owned()
-            })
-            .collect()
+        let records = self.lock();
+        let turn = |uid: &u64| records.asked_in(*uid).unwrap_or_default().to_owned();
+        records.brain_turns.iter().map(turn).collect()
     }
 }
 

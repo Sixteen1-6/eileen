@@ -74,6 +74,7 @@ impl Asked {
 }
 
 /// What the step under way did.
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about one step")]
 #[derive(Debug, Default)]
 struct Step {
     /// The question whose end the step's input brought.
@@ -172,7 +173,23 @@ impl QuestionWatch {
             {
                 self.step.deep_answer_to = Some(job.spec.authorized_by);
             }
-            _ => {}
+            Effect::Speech(_)
+            | Effect::Audio(_)
+            | Effect::Brain(_)
+            | Effect::Worker(..)
+            | Effect::Hook(..)
+            | Effect::ToolForward { .. }
+            | Effect::ToolReply { .. }
+            | Effect::Sidecar(..)
+            | Effect::Learn(_)
+            | Effect::Settings(_)
+            | Effect::Persist(_)
+            | Effect::Emit(_)
+            | Effect::SetTimer { .. }
+            | Effect::CancelTimer(_)
+            | Effect::Incident(_)
+            | Effect::Notify(_)
+            | Effect::Machine(_) => {}
         }
     }
 

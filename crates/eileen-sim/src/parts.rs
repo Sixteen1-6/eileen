@@ -627,6 +627,7 @@ impl BrainReply {
 
 /// How the brain answers one turn: its pace, which the profile draws, and the faults that
 /// fired for it.
+#[expect(clippy::struct_excessive_bools, reason = "each is drawn by itself")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainTurn {
     /// Time to the first text, ms.

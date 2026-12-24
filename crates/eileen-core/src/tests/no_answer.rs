@@ -53,10 +53,13 @@ fn with_a_job() -> Harness {
     h
 }
 
+/// A tool call of the brain's in a turn, with its arguments.
+type Call = fn(TurnId, Value) -> Input;
+
 /// What the brain can do to that job, or for a new one, and what Eileen says about it.
-fn actions() -> Vec<(fn(TurnId, Value) -> Input, Value, &'static str)> {
+fn actions() -> Vec<(Call, Value, &'static str)> {
     let job = |action: Value| json!({ "job": { "name": "river report" }, "action": action });
-    let new: fn(TurnId, Value) -> Input = |turn, args| dispatch_from(BRAIN, addressed(turn), args);
+    let new: Call = |turn, args| dispatch_from(BRAIN, addressed(turn), args);
     let mut agents = job_args("coding", "flaky tests");
     agents["fanout"] = json!(3);
     vec![
