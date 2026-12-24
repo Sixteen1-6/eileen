@@ -401,7 +401,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Its open question."
         },
         "said": {
-          "description": "What it wrote last: its report, once it is done.",
+          "description": "What it wrote last: its report, once its turn is over.",
           "type": [
             "string",
             "null"
@@ -542,8 +542,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "done",
-          "description": "It has done what it was told, and takes the next message.",
+          "const": "idle",
+          "description": "Its turn is over, however it ended, and it takes the next message.",
           "type": "string"
         },
         {
@@ -655,14 +655,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "ready": {
-          "description": "Those that need the caller: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something. Many at once\nshare the room there is, so each is shorter.",
+          "description": "Those that need the caller: their turn is over, they ask something, or they are gone. Each\nrecap covers what the agent did since it was last told something. Many at once share the\nroom there is, so each is shorter.",
           "items": {
             "$ref": "#/$defs/MeshRecap"
           },
           "type": "array"
         },
         "working": {
-          "description": "Those that still work, or wait for the person's permission.",
+          "description": "All others that can be reached: they work, or wait for the person's permission.",
           "items": {
             "$ref": "#/$defs/MeshAgent"
           },
@@ -1006,8 +1006,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -1136,8 +1136,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -1398,8 +1398,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -1870,8 +1870,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -2123,8 +2123,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -2257,7 +2257,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Its open question."
           },
           "said": {
-            "description": "What it wrote last: its report, once it is done.",
+            "description": "What it wrote last: its report, once its turn is over.",
             "type": [
               "string",
               "null"
@@ -2338,8 +2338,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -2468,8 +2468,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -2598,8 +2598,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -2901,7 +2901,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Its open question."
               },
               "said": {
-                "description": "What it wrote last: its report, once it is done.",
+                "description": "What it wrote last: its report, once its turn is over.",
                 "type": [
                   "string",
                   "null"
@@ -2972,8 +2972,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "done",
-                "description": "It has done what it was told, and takes the next message.",
+                "const": "idle",
+                "description": "Its turn is over, however it ended, and it takes the next message.",
                 "type": "string"
               },
               {
@@ -3078,14 +3078,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "array"
           },
           "ready": {
-            "description": "Those that need the caller: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something. Many at once\nshare the room there is, so each is shorter.",
+            "description": "Those that need the caller: their turn is over, they ask something, or they are gone. Each\nrecap covers what the agent did since it was last told something. Many at once share the\nroom there is, so each is shorter.",
             "items": {
               "$ref": "#/$defs/MeshRecap"
             },
             "type": "array"
           },
           "working": {
-            "description": "Those that still work, or wait for the person's permission.",
+            "description": "All others that can be reached: they work, or wait for the person's permission.",
             "items": {
               "$ref": "#/$defs/MeshAgent"
             },

@@ -10,8 +10,9 @@
 //! [`Untrusted`].
 //!
 //! The tools make the ids of [`crate::mesh`]'s requests, so the caller never sees one it could
-//! repeat. A `mesh_start` or `mesh_tell` that the other computer did not answer is repeated by the
-//! same call, word for word: it picks up where the first was, and nothing starts or is told twice.
+//! repeat. When the answer to a `mesh_start` or `mesh_tell` did not reach the caller, because the
+//! other computer gave none in time or the call was given up, the same call within five minutes
+//! picks up where the first was: nothing starts or is told twice. The error of the first says so.
 
 use std::collections::BTreeMap;
 
@@ -187,8 +188,8 @@ pub enum MeshState {
     AsksYou,
     /// It waits for a permission, which only the person gives, in Eileen.
     NeedsPermission,
-    /// It has done what it was told, and takes the next message.
-    Done,
+    /// Its turn is over, however it ended, and it takes the next message.
+    Idle,
     /// It is gone. What it did can still be read for a while.
     Ended,
     /// A state this release does not know.
@@ -198,11 +199,11 @@ pub enum MeshState {
 /// What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWaitOutput {
-    /// Those that need the caller: they are done with what they were told, ask something, or are
-    /// gone. Each recap covers what the agent did since it was last told something. Many at once
-    /// share the room there is, so each is shorter.
+    /// Those that need the caller: their turn is over, they ask something, or they are gone. Each
+    /// recap covers what the agent did since it was last told something. Many at once share the
+    /// room there is, so each is shorter.
     pub ready: Vec<MeshRecap>,
-    /// Those that still work, or wait for the person's permission.
+    /// All others that can be reached: they work, or wait for the person's permission.
     pub working: Vec<MeshAgent>,
     /// Those whose computer cannot be reached. They may well still work.
     pub away: Vec<MeshAway>,
@@ -234,7 +235,7 @@ pub struct MeshRecap {
     pub told: Option<Untrusted<String>>,
     /// Its open question.
     pub question: Option<MeshQuestion>,
-    /// What it wrote last: its report, once it is done.
+    /// What it wrote last: its report, once its turn is over.
     pub said: Option<Untrusted<String>>,
     /// Whether its last turn ended in an error, which `said` then tells.
     pub failed: bool,
