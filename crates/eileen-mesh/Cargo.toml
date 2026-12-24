@@ -18,6 +18,10 @@ unsafe = "forbid"
 blake3.workspace = true
 # What two computers ask each other about agents, and the ids and texts in it.
 eileen-contracts.workspace = true
+# Named bounded queues and tasks, for the sessions a host runs.
+eileen-rt.workspace = true
+# When an entry was made.
+eileen-stdx.workspace = true
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true
 # Reads and writes the bodies of the requests.
