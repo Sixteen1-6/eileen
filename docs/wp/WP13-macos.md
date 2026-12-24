@@ -321,7 +321,7 @@ connection is (`ipc/macos/tcp.rs`):
     the processes that lived after it, in 121,000 readings, 40,000 of them amid 6,000 forks and
     execs a second. A folder that four threads change all the time never left out a file that
     stayed, in 110,000 readings.
-  - **Tried with a real crash**, once, by hand: `eileen run`, with the scripted stand-in for `claude`
+  - **Tried with a real crash**, by hand: `eileen run`, with the scripted stand-in for `claude`
     and no sound device, was killed. A later process that began a run through this library refused
     what the session had left behind and what that started since, and let in the shell and a process
     started after the crashed run. A later `eileen run` kept the mark and took away its own as it
