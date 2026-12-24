@@ -13,6 +13,7 @@ use eileen_contracts::tools::{
 use serde_json::{Value, json};
 
 use super::{Bridge, LATE, LOST, Limits, NOT_MADE, NOT_RUNNING, Out};
+use crate::handshake::USER_SESSION;
 
 const LIMITS: Limits = Limits {
     list_within: Duration::from_secs(10),
@@ -151,6 +152,20 @@ fn the_handshake_needs_no_pipe() {
     assert_eq!(replies[1]["result"]["capabilities"]["tools"]["listChanged"], true);
     assert_eq!(replies[2], json!({"jsonrpc": "2.0", "id": 2, "result": {}}));
     assert_eq!(rig.bridge.deadline(), None, "nothing is held");
+}
+
+#[test]
+fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
+    let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+    let mut rig = Rig::new();
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"].get("instructions"), None, "Eileen's prompt does");
+
+    rig.bridge = Bridge::new(LIMITS).instructed(USER_SESSION);
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"]["instructions"], USER_SESSION);
+    // Claude Code cuts a server's instructions at 2 KB, and loads them into every session.
+    assert!(USER_SESSION.len() < 512, "short enough for every session");
 }
 
 #[test]

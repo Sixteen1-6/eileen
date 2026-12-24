@@ -104,6 +104,7 @@ async fn a_session_the_user_started_finds_eileen_each_time_it_starts() {
     let mut cli = Cli::start(&user_shim(&install.0));
     let hello = cli.ask(1, "initialize", &json!({})).await;
     assert_eq!(hello["result"]["serverInfo"]["name"], "eileen");
+    assert!(hello["result"]["instructions"].is_string(), "when to look for tools: {hello}");
     let none = cli.ask(2, "tools/list", &json!({})).await;
     assert_eq!(none["result"]["tools"], json!([]), "no Eileen runs yet");
     for (id, tool) in [(3, "session_status"), (5, "session_jobs")] {
