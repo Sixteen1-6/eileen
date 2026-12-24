@@ -5,7 +5,7 @@
 //! the title and Close show whenever they and that line fit. The text of a block may be
 //! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
-//! Every panel is drawn: the machine panel ([`machine`]), the panels made of text alone
+//! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
 //! ([`text`]) and the panels that ask for a pick or an approval ([`pick`]).
 
 mod machine;
@@ -19,8 +19,8 @@ use eileen_contracts::record::BlobRef;
 
 use super::strip::{CONTROL, CONTROL_WIDTH, button};
 use super::{
-    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, lines_for, lines_needed, offset,
-    right, shown, signed, span, text,
+    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, blank, bold, lines_for, lines_needed,
+    offset, right, shown, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
@@ -245,7 +245,9 @@ pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) 
         }
         HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs),
         HudPanel::Settings(settings) => text::settings(settings),
-        HudPanel::Error { sentence, fix_label } => text::error(sentence, fix_label.as_deref()),
+        HudPanel::Error { id, sentence, fix_label } => {
+            text::error(*id, sentence, fix_label.as_deref())
+        }
         HudPanel::About { version, channel, credits } => text::about(version, channel, credits),
         HudPanel::SessionQuestion { repo, question, .. } => {
             text::session_question(repo.as_ref(), question.get())
