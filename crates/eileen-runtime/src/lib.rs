@@ -44,7 +44,8 @@
 //!   (`driver::tests::bus::a_subscriber_that_never_reads_never_holds_the_core`), and what it
 //!   missed is counted by a `Lagged` notice (`bus::tests::every_event_is_delivered_or_counted`).
 //! - No control character from an event's text reaches the console
-//!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`).
+//!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`), and words
+//!   that did not name Eileen are counted there and never printed (`console::tests::screen`).
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - A session's tokens open only its own session, and nothing once it is closed

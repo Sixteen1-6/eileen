@@ -333,6 +333,41 @@ fn a_recheck_passes_when_memory_is_fine() {
 }
 
 #[test]
+fn one_look_at_the_memory_keeps_the_slot_and_waits_for_nothing() {
+    let root = TempRoot::new("tight");
+    let store = Store::at(root.path());
+    prefill(&store, NOW, 3_072, 9_000, 100);
+    let clock = ManualClock::new(NOW);
+    let request = Request::new("cargo xtask fuzz", "wt");
+    let mut ticket = run(&store, &mut FakeMemory::default(), &clock, &request).0.unwrap();
+    let mut look = |paging_kb_s: u32| {
+        // Whatever was measured before no longer counts.
+        clock.advance(Duration::from_secs(60));
+        let before = clock.mono_ms();
+        let mut memory = FakeMemory::steady(3_072, 9_000, paging_kb_s);
+        let mut report = |_: &Reason, _: &[Holder]| {};
+        let mut env = Env {
+            store: &store,
+            memory: &mut memory,
+            clock: &clock,
+            free_disk_gb: Some(300),
+            logical_cores: None,
+            slot_held: None,
+            pid: std::process::id(),
+            report: &mut report,
+        };
+        let reason = ticket.tight(&mut env);
+        assert_eq!(clock.mono_ms(), before, "no wait");
+        reason
+    };
+    assert_eq!(look(100), None, "memory is fine");
+    let reason = look(25_000);
+    assert!(matches!(reason, Some(Reason::Recheck(_))), "the build pages hard: {reason:?}");
+    assert!(slots::is_slot_held(root.path(), Slot::Zero).unwrap(), "what runs keeps the slot");
+    assert_eq!(look(100), None, "and may start more later");
+}
+
+#[test]
 fn baseline_reads_back_the_keys_slots_baseline_wrote() {
     let root = TempRoot::new("baseline");
     let store = Store::at(root.path());

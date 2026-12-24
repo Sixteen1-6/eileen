@@ -1,26 +1,28 @@
 //! Eileen's audio (BUILD.md sections 2.8 and 4.7): capture, playback and loopback, on Windows
-//! through cpal at the endpoint's own rate (see Traps) and on Linux through Eileen's client of the
-//! audio server, echo cancellation with the loopback as the far-end reference, the 16 kHz frames
-//! into the speech ring buffer and the core end of the speech pipe (decision D81), mute, duck,
-//! pause and playback accounting, and the test sources and sinks. WP4 builds it in parts.
+//! through cpal at the endpoint's own rate (see Traps), on Linux through Eileen's client of the
+//! audio server and on macOS through Core Audio, with no loopback there yet, echo cancellation with
+//! the loopback as the far-end reference, the 16 kHz frames into the speech ring buffer and the
+//! core end of the speech pipe (decision D81), mute, duck, pause and playback accounting, and the
+//! test sources and sinks. WP4 builds it in parts.
 //!
 //! # Owns
 //!
 //! - The audio [`component`]: capture, render and loopback (cpal only under the Windows target
-//!   table, `eileen-audio-linux` under the Linux one, the logic around them neutral), sonora's AEC,
-//!   resampling, the ring buffer, and every frame of the speech pipe, over connections taken from
-//!   a [`SpeechTransport`].
+//!   table, `eileen-audio-linux` under the Linux one, `eileen-audio-mac` under the macOS one, the
+//!   logic around them neutral), sonora's AEC, resampling, the ring buffer, and every frame of the
+//!   speech pipe, over connections taken from a [`SpeechTransport`].
 //! - [`AudioSource`] and [`AudioSink`]: over the default devices (`device`; on Windows and Linux
-//!   `microphone`, `speakers` and `loopback`), each with a device thread that keeps a stream open
-//!   on whichever device is the default; and [`WavSource`], [`CaptureSink`] and [`RoomMixer`] on
-//!   paced virtual time ([`Pace`]), and the in-memory speech transport (`fake`), so the end-to-end
-//!   tests run without a sound card.
+//!   `microphone`, `speakers` and `loopback`, on macOS the first two), each with a device thread
+//!   that keeps a stream open on whichever device is the default; and [`WavSource`],
+//!   [`CaptureSink`] and [`RoomMixer`] on paced virtual time ([`Pace`]), and the in-memory speech
+//!   transport (`fake`), so the end-to-end tests run without a sound card.
 //! - Samples-played accounting, the energy barge-in fallback and the audio heartbeat.
 //!
 //! # Does not own
 //!
 //! - The endpoints, MMCSS and the Communications category (`eileen-audio-win`), the streams on
-//!   Linux's audio server and `RealtimeKit` (`eileen-audio-linux`), speech models
+//!   Linux's audio server and `RealtimeKit` (`eileen-audio-linux`), the Core Audio calls and asking
+//!   the user for the microphone on macOS (`eileen-audio-mac`), speech models
 //!   (`eileen-speech`), the speech pipe's transport (`eileen-runtime`), or barge-in decisions
 //!   (`eileen-core`).
 //!
@@ -37,9 +39,13 @@
 //!   (`device::tests`).
 //! - A device that is lost, changed, failed, or quiet for a second is opened again with the same
 //!   callback: at once, then after 0.25 s, doubling to 4 s, for as long as the stream is wanted.
-//!   Opens that gave nothing no longer count once a device works.
-//!   Every call into cpal or a Linux stream is made on the device thread, a panic there is a failed
-//!   open, and a start never waits for a device (`device::tests`).
+//!   Opens that gave nothing no longer count once a device works. Every call into cpal, a Linux
+//!   stream or Core Audio is made on the device thread, a panic there is a failed open, and a start
+//!   never waits for a device (`device::tests`).
+//! - A microphone the system keeps from Eileen is never opened, nor asked for: its stream's health
+//!   and the log name the refusal, and it opens within 4 s of being allowed. One that gives exact
+//!   zeros for 5 s is told from a quiet room, in both places too (`device::tests`,
+//!   `capture::tests`).
 //! - The core hears `Stalled` once when the speakers' device is lost and at the first PCM of each
 //!   utterance until one is back, and `DeviceChanged` when another device has taken the sink's
 //!   buffers; nothing of a stopped reply plays on it, a reply that was not stopped plays on, and
@@ -104,23 +110,25 @@
 //! - Called by `eileen-cli`, which builds the component and implements [`SpeechTransport`] over
 //!   WP2's transport; WP2's tests use `fake`. Cross-crate items: [`SpeechTransport`],
 //!   [`SpeechConnection`] and its halves and byte traits, [`AudioSource`], [`AudioSink`],
-//!   [`AudioStream`] with its [`StreamHealth`], `microphone`, `speakers` and `loopback` (Windows
-//!   and Linux), [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`], [`SetupError`], and
-//!   the test audio `eileen run --audio-source wav:<file> --audio-sink capture:<file>` selects and
-//!   other crates' tests use: [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its
-//!   speaker, microphone and loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and
-//!   `fake::played`, what playback hands a device for given synthesized samples. The component
-//!   never names the pipe, spawns a process or sees the token.
+//!   [`AudioStream`] with its [`StreamHealth`] and [`Refusal`], `microphone` and `speakers`
+//!   (Windows, Linux and macOS), `loopback` (Windows and Linux), [`AudioConfig`] with its
+//!   [`SharedSource`] and [`SharedSink`], [`SetupError`], and the test audio `eileen run
+//!   --audio-source wav:<file> --audio-sink capture:<file>` selects and other crates' tests use:
+//!   [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its speaker, microphone and
+//!   loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and `fake::played`, what
+//!   playback hands a device for given synthesized samples. The component never names the pipe,
+//!   spawns a process or sees the token.
 //! - May depend on `eileen-platform`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`,
 //!   `eileen-trace`, `tracing`, `tokio` and `thiserror`; `eileen-audio-win` and `cpal` under the
-//!   Windows target table, and `eileen-audio-linux` under the Linux one; `rtrb` for the ring's and
+//!   Windows target table, `eileen-audio-linux` under the Linux one and `eileen-audio-mac` under the
+//!   macOS one; `rtrb` for the ring's and
 //!   playback's handoffs, `hound` for WAV files, `sonora` for AEC3, noise suppression and the
 //!   high-pass filter, and `loom` only under `cfg(loom)`. `realfft` (the resamplers' measurements)
 //!   and `allocation-counter` (decision D82) are dev-dependencies, never outside
 //!   `[dev-dependencies]`.
 //! - Must not depend on `eileen-core`, `eileen-runtime`, `eileen-speech` (its own process) or
-//!   rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win` or `-linux` crate, or
-//!   on these outside their own target table (check 15).
+//!   rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`, `-linux` or `-mac`
+//!   crate, or on these outside their own target table (check 15).
 //! - Wire types: the speech pipe's frames (`eileen-contracts::speech`).
 //!
 //! # Testing
@@ -149,7 +157,9 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   takes their errors, losses and prebuffer, and no server or output device; unit tests for
+//!   takes their errors, losses and prebuffer, and no server or output device, while
+//!   `device::coreaudio`, as thin over Core Audio, also runs on a Mac's own devices in its
+//!   `owner_pc` tests; unit tests for
 //!   the capture framing (`capture::tests`, a buffer that ends inside a device frame among them,
 //!   and the callback inside `allocation_counter::measure`), the DSP, the ring's rules and the
 //!   memory transport (paused tokio time), loom for the ring's shared atomics
@@ -198,8 +208,13 @@
 //!   endpoint's microphone and echo reference both take Eileen's 160:441; only render streams get
 //!   Windows' converter. The device sink always renders at 48 kHz through it, 44.1 kHz endpoints
 //!   included, so a queued reply outlives a change of device (`device`'s doc has the reasons); the
-//!   147:80 conversion serves sinks at 44.1 kHz, which only tests have. A microphone at any other
-//!   rate is refused, logged, and tried again.
+//!   147:80 conversion serves sinks at 44.1 kHz, which only tests have. macOS works the same way,
+//!   and a Bluetooth headset's microphone there often runs at 24 kHz, which takes a 2:3 of its own
+//!   on macOS alone. A microphone at any other rate is refused, logged, and tried again; that is 8
+//!   kHz too, which an older hands-free headset gives.
+//! - macOS gives a microphone it keeps from Eileen as exact zeros, with no error, so silence alone
+//!   never proves that a room was quiet. The user's permission belongs to the app macOS holds
+//!   responsible: a build started from a terminal has the terminal's.
 //! - A device source's format never changes: it converts in its own callback, so a framer behind
 //!   it sees 16 kHz mono from every device. A change of device leaves a gap in capture that
 //!   nothing marks: the frame being filled then holds samples from both sides of it.
@@ -292,9 +307,10 @@
 //! - Each device by its kind (`device`: `microphone`, `speakers` or `loopback`), never by its
 //!   endpoint's name: open at info, once a buffer has moved; lost at warn with the reason, or not
 //!   opened at warn with the error, each once until the trouble changes or a buffer moves; and one
-//!   that did not close within a stop's 50 ms at warn. A microphone that gives nothing for 2 s, at
-//!   warn, and one that is back, at info, come from the component, which a stuck driver does not
-//!   hold. None from an audio callback.
+//!   that did not close within a stop's 50 ms at warn. A refused microphone is one that did not
+//!   open, and its error names the refusal. A microphone that gives nothing for 2 s, or only exact
+//!   zeros for 5 s, at warn, and one that is back, at info, come from the component, which a stuck
+//!   driver does not hold. None from an audio callback.
 //! - A `PlayPhrase` or `Record` effect, which the audio series does not serve, at warn with the
 //!   command and the reason, beside the failed `never!` (`soft_assert.failed` once tracing runs).
 //! - `channel.full` when playback drops something for want of room, each `channel` with its own
@@ -308,8 +324,8 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The sample rates and frame sizes of the speech pipe (devices at 48 kHz or 44.1 kHz, 16 kHz
-//!   512-sample frames), and who owns which part of the pipe (D81).
+//! - The sample rates and frame sizes of the speech pipe (devices at 48 or 44.1 kHz, and 24 kHz on
+//!   macOS; 16 kHz 512-sample frames), and who owns which part of the pipe (D81).
 
 #![forbid(unsafe_code)]
 
@@ -328,7 +344,12 @@ use eileen_contracts::ports::Component;
 mod aec;
 mod capture;
 #[cfg_attr(
-    not(any(test, windows, target_os = "linux")),
+    not(any(
+        test,
+        windows,
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    )),
     expect(dead_code, reason = "this OS has no devices behind it yet")
 )]
 mod device;
@@ -353,12 +374,14 @@ pub mod transport;
 pub mod wav;
 
 #[cfg(any(windows, target_os = "linux"))]
-pub use device::{loopback, microphone, speakers};
+pub use device::loopback;
+#[cfg(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+pub use device::{microphone, speakers};
 pub use pace::Pace;
 pub use room::{Bed, BedSource, RoomConfig, RoomLoopback, RoomMixer, RoomSink, RoomSource};
 pub use stream::{
-    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, CaptureInfo, RenderCallback,
-    RenderInfo, SetupError, StreamFormat, StreamHealth,
+    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, CaptureInfo, Refusal,
+    RenderCallback, RenderInfo, SetupError, StreamFormat, StreamHealth,
 };
 pub use transport::{
     AcceptError, ByteRead, ByteWrite, ConnectionError, ConnectionId, SpeechConnection,
@@ -381,10 +404,10 @@ pub struct AudioConfig {
     /// The speech process's connections; `None` runs without the speech pipe, as the stub and
     /// tests that need no speech process do.
     pub speech: Option<Arc<dyn SpeechTransport>>,
-    /// Where the microphone's audio comes from: the endpoint (`microphone`, on Windows and
-    /// Linux), or a test's [`WavSource`] or [`RoomMixer`] microphone. `None` captures nothing.
+    /// Where the microphone's audio comes from: the endpoint (`microphone`, on Windows, Linux and
+    /// macOS), or a test's [`WavSource`] or [`RoomMixer`] microphone. `None` captures nothing.
     pub capture: Option<SharedSource>,
-    /// Where Eileen's speech plays: the endpoint (`speakers`, on Windows and Linux), or a test's
+    /// Where Eileen's speech plays: the endpoint (`speakers`, on Windows, Linux and macOS), or a test's
     /// [`CaptureSink`] or [`RoomMixer`] speaker. `None` plays nothing, and the speech process's
     /// PCM is dropped.
     pub playback: Option<SharedSink>,
