@@ -5,7 +5,7 @@
 
 use eileen_contracts::bus::{BusEvent, FixAction, UserError, UserErrorKind};
 use eileen_contracts::core_io::{Effect, Input, TimerId};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
+use eileen_contracts::harness::{AccountProblem, BrainCmd, BrainEvent, BrainExit, BrainSlot};
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{Cost, Route};
@@ -33,42 +33,76 @@ fn gone(instance: u32, reason: BrainExit) -> Input {
     Input::Brain(BrainEvent::Exited { which, instance, code: None, reason })
 }
 
-/// Each reason that is an error, what Eileen says of it, and whether the doctor's check of the
-/// `claude` CLI is its fix.
-const REASONS: [(BrainExit, &str, bool); 6] = [
+/// What fixes a brain that is gone.
+#[derive(Clone, Copy)]
+enum Fix {
+    /// The doctor's check of the `claude` CLI.
+    Doctor,
+    /// A page of the vendor's.
+    Page(&'static str),
+    /// Nothing that Eileen can open.
+    Nothing,
+}
+
+/// Each reason that is an error, what Eileen says of it, and its fix.
+const REASONS: [(BrainExit, &str, Fix); 10] = [
     (
         BrainExit::CliNotFound,
         "I can't find Claude Code, so I can't answer: make sure it is installed, then start me \
          again.",
-        true,
+        Fix::Doctor,
     ),
     (
         BrainExit::CliTooOld,
         "Claude Code is too old for me to use safely, so I can't answer: update it, then start \
          me again.",
-        true,
+        Fix::Doctor,
     ),
     (
         BrainExit::SignedOut,
         "Claude Code is not signed in, so I can't answer: sign in to it, then ask me again.",
-        true,
+        Fix::Doctor,
+    ),
+    (
+        BrainExit::Account(AccountProblem::Unpaid),
+        "Your Claude account has a bill to pay or no credit left, so I can't answer: settle that, \
+         then ask me again.",
+        Fix::Nothing,
+    ),
+    (
+        BrainExit::Account(AccountProblem::OnHold),
+        "Your Claude account is on hold, so I can't answer: settle that with Anthropic, or sign \
+         in to Claude Code with another account, then ask me again.",
+        Fix::Page("https://claude.ai/restricted"),
+    ),
+    (
+        BrainExit::Account(AccountProblem::Unverified),
+        "Your Claude account has to be verified first, so I can't answer: do that on Anthropic's \
+         website, then ask me again.",
+        Fix::Nothing,
+    ),
+    (
+        BrainExit::Account(AccountProblem::SubscriptionOff),
+        "Your organization does not let Claude Code use its plan, so I can't answer: ask its \
+         administrator, or sign in to Claude Code with another account, then ask me again.",
+        Fix::Nothing,
     ),
     (
         BrainExit::TimedOut,
         "Claude Code took too long to respond, so I am restarting it: ask me again in a moment.",
-        true,
+        Fix::Doctor,
     ),
     (
         BrainExit::BadSetting,
         "My settings name a brain I can't run, so I can't answer: change that setting, then start \
          me again.",
-        false,
+        Fix::Nothing,
     ),
     (
         BrainExit::Other,
         "The Claude session that answers your questions stopped, so I am restarting it: ask me \
          again in a moment.",
-        true,
+        Fix::Doctor,
     ),
 ];
 
@@ -229,14 +263,16 @@ fn a_question_hears_why_the_brain_can_not_answer_it() {
 
 #[test]
 fn each_reason_has_its_sentence_and_the_check_that_can_tell_more() {
-    for (reason, sentence, doctor) in REASONS {
+    for (reason, sentence, fix) in REASONS {
         let mut h = up();
         let effects = h.step(gone(1, reason));
-        let error = UserError {
-            kind: UserErrorKind::BrainStopped,
-            sentence: sentence.to_owned(),
-            fix: doctor.then(|| FixAction::Doctor { area: "claude".to_owned() }),
+        let fix = match fix {
+            Fix::Doctor => Some(FixAction::Doctor { area: "claude".to_owned() }),
+            Fix::Page(uri) => Some(FixAction::OpenUri { uri: uri.to_owned() }),
+            Fix::Nothing => None,
         };
+        let error =
+            UserError { kind: UserErrorKind::BrainStopped, sentence: sentence.to_owned(), fix };
         assert_eq!(errors(&effects), [&error], "{reason:?}");
         assert!(said(&effects).is_empty(), "nobody asked: {effects:?}");
     }
