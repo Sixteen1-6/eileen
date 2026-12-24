@@ -1,0 +1,122 @@
+use tokio::time::sleep;
+
+use super::*;
+use crate::node::BAD_REQUEST;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn remote() -> (Remote, broadcast::Receiver<MeshEvent>) {
+    let (events, heard) = broadcast::channel(16);
+    (Remote::new(MachineId::from_random([1; 16]), events), heard)
+}
+
+/// A connection comes up, whose node has no agents and has just said so.
+fn link(remote: &Remote) {
+    remote.up();
+    let mut asked = None;
+    remote.state().make(|_, _| {
+        asked = Some(1);
+        Ok(1)
+    });
+    assert_eq!(asked, Some(1));
+    remote.heard(Heard::Answer { id: 1, answer: Err(Refusal::new(BAD_REQUEST, "")) });
+}
+
+/// The names of what is made now, each under its place from 10 on.
+fn made(remote: &Remote) -> Vec<String> {
+    let mut made = Vec::new();
+    remote.state().make(|name, _| {
+        made.push(name.to_owned());
+        Ok(9 + made.len() as u64)
+    });
+    made
+}
+
+/// How a request ends, and after how long.
+async fn carried(remote: &Remote, name: &str) -> (Result<Body, MeshError>, Duration) {
+    let asked = Instant::now();
+    let answer = remote.carry(name, Body::new()).await;
+    (answer, asked.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_away_is_waited_for_until_a_minute_after_it_was_lost() {
+    let (remote, _events) = remote();
+    let (answer, took) = carried(&remote, "one").await;
+    assert_eq!((answer, took), (Err(MeshError::Away("it was not seen yet".into())), AWAY_DEADLINE));
+    let (answer, took) = carried(&remote, "one").await;
+    assert!(matches!(answer, Err(MeshError::Away(_))));
+    assert_eq!(took, Duration::ZERO, "it has been away for too long already");
+
+    link(&remote);
+    sleep(100 * SECOND).await;
+    remote.away("it was cut");
+    sleep(20 * SECOND).await;
+    let (answer, took) = carried(&remote, "one").await;
+    assert_eq!((answer, took), (Err(MeshError::Away("it was cut".into())), 40 * SECOND));
+    link(&remote);
+    assert!(made(&remote).is_empty(), "nobody waits for it any more");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_is_made_again_after_a_cut_and_gets_its_answer() {
+    let (remote, _events) = remote();
+    let connections = async {
+        sleep(SECOND).await;
+        link(&remote);
+        assert_eq!(made(&remote), ["one"]);
+        remote.away("it was cut");
+        sleep(50 * SECOND).await;
+        link(&remote);
+        assert_eq!(made(&remote), ["one"], "again");
+        remote.heard(Heard::Answer { id: 10, answer: Ok(Body::new()) });
+    };
+    let (ended, ()) = tokio::join!(carried(&remote, "one"), connections);
+    assert_eq!(ended, (Ok(Body::new()), 51 * SECOND));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_may_have_been_carried_out_says_so_when_it_ends() {
+    let (remote, _events) = remote();
+    let connections = async {
+        link(&remote);
+        // The connection comes and goes, and each time takes the request with it.
+        for _ in 0..20 {
+            sleep(5 * SECOND).await;
+            _ = made(&remote);
+            remote.away("it was cut");
+            sleep(5 * SECOND).await;
+            link(&remote);
+        }
+    };
+    let (ended, ()) = tokio::join!(carried(&remote, "one"), connections);
+    assert_eq!(ended, (Err(MeshError::NoAnswer), CARRY_DEADLINE));
+
+    let cut = async {
+        sleep(SECOND).await;
+        assert_eq!(made(&remote), ["two"]);
+        remote.away("it was cut");
+    };
+    let (ended, ()) = tokio::join!(carried(&remote, "two"), cut);
+    assert_eq!(ended, (Err(MeshError::NoAnswer), SECOND + AWAY_DEADLINE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_a_connection_never_had_room_for_was_not_asked() {
+    let (remote, _events) = remote();
+    link(&remote);
+    let (answer, took) = carried(&remote, "one").await;
+    let Err(MeshError::Refused(refusal)) = answer else { panic!("{answer:?}") };
+    assert_eq!((refusal.code.as_str(), took), (BUSY, CARRY_DEADLINE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_nobody_waits_for_any_more_is_not_made() {
+    let (remote, _events) = remote();
+    tokio::select! {
+        answer = remote.carry("one", Body::new()) => panic!("{answer:?}"),
+        () = sleep(SECOND) => {}
+    }
+    link(&remote);
+    assert!(made(&remote).is_empty());
+}

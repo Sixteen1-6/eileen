@@ -1,25 +1,19 @@
-use std::collections::BTreeMap;
-
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentPage, AgentState, AnswerAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart, ReadAgent,
-    TellAgent,
+    TellAgent, name,
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
-use tokio::io::{DuplexStream, duplex};
+use serde_json::Value;
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::agents::SERVES;
-use crate::conn::{Accepted, MAX_UNSENT, accept, dial};
-use crate::link::Fresh;
-use crate::node::{About, MachineId};
-use crate::roster::Roster;
+use crate::conn::MAX_UNSENT;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
-const BURST: usize = MAX_UNSENT / MAX_TEXT_BYTES + 100;
+pub(crate) const BURST: usize = MAX_UNSENT / MAX_TEXT_BYTES + 100;
 
 /// Plays a session by its task's first word.
 struct Player;
@@ -75,15 +69,15 @@ impl SessionStarter for Player {
     }
 }
 
-fn said(text: &str) -> AgentEvent {
+pub(crate) fn said(text: &str) -> AgentEvent {
     AgentEvent::Said { text: Untrusted::new(text.to_owned()) }
 }
 
-fn host() -> Host {
+pub(crate) fn host() -> Host {
     Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(5))))
 }
 
-fn id(number: u128) -> AgentId {
+pub(crate) fn id(number: u128) -> AgentId {
     AgentId::from_parts(1, number)
 }
 
@@ -91,7 +85,7 @@ fn body(request: &impl Serialize) -> Body {
     serde_json::to_value(request).unwrap().as_object().unwrap().clone()
 }
 
-fn start(number: u128, task: &str) -> Body {
+pub(crate) fn start(number: u128, task: &str) -> Body {
     body(&StartAgent {
         agent: id(number),
         route: Route::CLAUDE,
@@ -102,16 +96,16 @@ fn start(number: u128, task: &str) -> Body {
     })
 }
 
-fn tell(number: u128, input: u128, text: &str) -> Body {
+pub(crate) fn tell(number: u128, input: u128, text: &str) -> Body {
     let input = AgentInputId::from_parts(1, input);
     body(&TellAgent { agent: id(number), input, text: text.to_owned() })
 }
 
-fn one(number: u128) -> Body {
+pub(crate) fn one(number: u128) -> Body {
     body(&OneAgent { agent: id(number) })
 }
 
-fn page(host: &Host, number: u128) -> AgentPage {
+pub(crate) fn page(host: &Host, number: u128) -> AgentPage {
     let read = body(&ReadAgent { agent: id(number), after: 0, limit: 256 });
     serde_json::from_value(Value::Object(host.ask(name::READ, read).unwrap())).unwrap()
 }
@@ -121,7 +115,7 @@ fn events(host: &Host, number: u128) -> Vec<AgentEvent> {
 }
 
 /// Lets every task run as far as it can.
-async fn settle() {
+pub(crate) async fn settle() {
     sleep(Duration::from_millis(1)).await;
 }
 
@@ -241,127 +235,4 @@ async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
     for number in [1, 2] {
         assert_eq!(events(&host, number).last(), Some(&ended(AgentEnd::NodeClosed)), "{number}");
     }
-}
-
-fn about() -> About {
-    About {
-        machine: MachineId::from_random([0; 16]),
-        release: "0.1.0".to_owned(),
-        can: BTreeMap::new(),
-        serves: SERVES,
-        expects: None,
-    }
-}
-
-/// The asking computer's end of a connection, and the host's.
-async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
-    let roster = |seed: u8| Roster::new([seed; 16], [seed; 32]).unwrap();
-    let (mut asks, mut runs) = (roster(1), roster(2));
-    asks.pair(runs.keys().public(), "runs", None).unwrap();
-    runs.pair(asks.keys().public(), "asks", Some("asks:4848")).unwrap();
-    let (near, far) = duplex(room);
-    let (near, far) = tokio::join!(
-        dial(near, &asks, runs.keys().public(), about(), Fresh::new([3; 33])),
-        accept(far, &runs, about(), || None, Fresh::new([4; 33])),
-    );
-    let Accepted::Linked(far) = far.unwrap() else { panic!("it asked to link") };
-    (near.unwrap(), *far)
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_home_starts_an_agent_and_hears_what_it_does_until_it_leaves() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        let asked = home.ask(name::START, &start(1, "work")).unwrap();
-        let mut heard = Vec::new();
-        let mut answered = false;
-        while heard.len() < 2 || !answered {
-            match home.next().await.unwrap() {
-                Heard::Answer { id, answer } => {
-                    assert_eq!(id, asked);
-                    answer.unwrap();
-                    answered = true;
-                }
-                Heard::Event { name, with } => {
-                    assert_eq!(name, name::ENTRY);
-                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
-                    assert_eq!(news.agent, id(1));
-                    heard.push(news.entry);
-                }
-                Heard::Greeted(_) | Heard::Ask { .. } | Heard::Expired(_) => panic!("not said"),
-            }
-        }
-        home.close().await;
-        heard
-    };
-    let (end, heard) = tokio::join!(host.talk(&mut here, true), asks);
-    assert_eq!(end, End::Closed);
-    let page = page(&host, 1);
-    assert_eq!(heard, page.entries, "the same entries, in order");
-    assert_eq!(page.agent.state, AgentState::Working, "it works on after the home left");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_computer_that_is_no_home_gets_no_orders_done_and_hears_nothing() {
-    let host = host();
-    host.ask(name::START, start(1, "work")).unwrap();
-    let (mut other, mut here) = linked(1 << 16).await;
-    let asks = async {
-        for (asked, with) in
-            [(name::LIST, Body::new()), (name::START, start(2, "work")), (name::STOP, one(1))]
-        {
-            let id = other.ask(asked, &with).unwrap();
-            let Heard::Answer { id: answered, answer } = other.next().await.unwrap() else {
-                panic!("an entry reached it")
-            };
-            assert_eq!((answered, answer.unwrap_err().code.as_str()), (id, NOT_ALLOWED));
-        }
-        host.ask(name::TELL, tell(1, 1, "secret")).unwrap();
-        tokio::select! {
-            heard = other.next() => panic!("{heard:?}"),
-            () = sleep(Duration::from_secs(5)) => {}
-        }
-        other.close().await;
-    };
-    assert_eq!(tokio::join!(host.talk(&mut here, false), asks).0, End::Closed);
-    assert_eq!(host.book().agents.running(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_home_that_falls_behind_is_cut_off_and_reads_the_rest() {
-    let host = host();
-    let (mut home, mut here) = linked(256).await;
-    let talk = async {
-        let end = host.talk(&mut here, true).await;
-        drop(here);
-        end
-    };
-    let asks = async {
-        settle().await;
-        host.ask(name::START, start(1, "flood")).unwrap();
-        loop {
-            if let Err(end) = home.next().await {
-                break end;
-            }
-        }
-    };
-    assert_eq!(tokio::join!(talk, asks), (End::Cut, End::Cut));
-    assert_eq!(page(&host, 1).agent.last, 2 + 2 * MAX_NEWS.get() as u64, "nothing was lost here");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        settle().await;
-        host.ask(name::START, start(1, "burst")).unwrap();
-        let mut entries = 0;
-        while entries < BURST + 2 {
-            entries += usize::from(matches!(home.next().await.unwrap(), Heard::Event { .. }));
-        }
-        home.close().await;
-    };
-    assert_eq!(tokio::join!(host.talk(&mut here, true), asks).0, End::Closed);
 }

@@ -1,11 +1,9 @@
 //! A computer that runs agents for the computer it joined (BUILD.md section 6.13, stage S2).
-//! [`Host`] keeps the book of them ([`Agents`]), starts and drives their sessions, and serves
-//! every connection given to [`Host::talk`].
+//! [`Host`] keeps the book of them ([`Agents`]), and starts and drives their sessions.
+//! [`crate::serve::talk`] brings it the requests of the other computer, and tells what happens.
 //!
 //! - **Any AI plugs in** as a [`SessionStarter`]: one future for each agent. Nothing here names a
 //!   vendor, and this crate does not depend on the harness (decision D96).
-//! - **Only a home gives orders.** A paired computer that is not this one's home is refused
-//!   ([`NOT_ALLOWED`]), whatever it asks.
 //! - **An agent outlives the connection.** Its sessions do not know that computers come and go;
 //!   whoever returns reads on from the last entry it has.
 //! - **Every agent that starts ends once**, also when its session panics or does not stop when
@@ -18,7 +16,7 @@
 //! nothing of it can be left running that the book calls ended.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -29,28 +27,22 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, AgentInputId};
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
+    AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent,
 };
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
-use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::time::timeout;
 
 use crate::agents::{Agents, Order};
-use crate::conn::{Conn, End};
-use crate::node::{BUSY, Body, Heard, Refusal};
+use crate::node::{BUSY, Body, Refusal};
 
-/// Refused: the asking computer is not one this computer takes orders from.
-pub const NOT_ALLOWED: &str = "not_allowed";
 /// How long a session may take to end once it was told to.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
 /// The most orders that wait for one session. One that leaves this many is stuck, and is ended.
 pub const MAX_ORDERS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 /// The most entries that wait for a slow connection before it is cut.
-const MAX_NEWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+pub(crate) const MAX_NEWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 /// One agent at work. It ends with why the agent is gone, and dropping it ends the agent's program
 /// at once.
@@ -158,53 +150,9 @@ impl Host {
         Self(Arc::new(Shared { starter, clock, book, news, ended: Notify::new() }))
     }
 
-    /// Serves one connection until it ends. `home` is [`crate::roster::Paired::home`] of the
-    /// computer at its other end.
-    ///
-    /// A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
-    /// see the last entries missing. It dials again and reads on from the last it has.
-    pub async fn talk<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
-        let mut news = self.0.news.subscribe();
-        loop {
-            let room = conn.has_room();
-            let listen = async {
-                // Entries wait for room, so the connection must say when there is some.
-                if home && !room { conn.next_or_room().await } else { conn.next().await.map(Some) }
-            };
-            let heard = tokio::select! {
-                heard = listen => heard,
-                news = news.recv(), if home && room => {
-                    match news.map(serde_json::to_value) {
-                        Ok(Ok(Value::Object(news))) if conn.tell(name::ENTRY, &news).is_ok() => {
-                            continue;
-                        }
-                        Ok(_) | Err(RecvError::Lagged(_) | RecvError::Closed) => return End::Cut,
-                    }
-                }
-            };
-            match heard {
-                Ok(Some(Heard::Ask { id, name, with })) => {
-                    let answer = if home {
-                        self.ask(&name, with)
-                    } else {
-                        Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
-                    };
-                    // A connection that has ended says so when it is next listened to.
-                    _ = conn.answer(id, answer);
-                }
-                // This computer asks nothing here, and no event tells it to do anything.
-                Ok(
-                    None
-                    | Some(
-                        Heard::Greeted(_)
-                        | Heard::Answer { .. }
-                        | Heard::Event { .. }
-                        | Heard::Expired(_),
-                    ),
-                ) => {}
-                Err(end) => return end,
-            }
-        }
+    /// What the agents do from now on. A receiver that falls [`MAX_NEWS`] entries behind is told so.
+    pub(crate) fn news(&self) -> broadcast::Receiver<AgentNews> {
+        self.0.news.subscribe()
     }
 
     /// Settles one request, and does what it orders.

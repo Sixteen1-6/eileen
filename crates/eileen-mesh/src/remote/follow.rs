@@ -1,0 +1,179 @@
+//! Following the agents of another computer: every entry is told once, in the order of its number,
+//! however many come late, come twice or never come.
+
+use std::collections::BTreeMap;
+
+use eileen_contracts::ids::AgentId;
+use eileen_contracts::mesh::{
+    Agent, AgentEntry, AgentEvent, AgentNews, AgentPage, AgentState, MAX_ENTRIES, ReadAgent,
+};
+
+use crate::backend::Happened;
+
+/// The most agents followed on one computer. One keeps [`crate::agents::MAX_AGENTS`] today.
+pub(super) const MAX_FOLLOWED: usize = 1024;
+/// The most pages on their way at once, so that catching up leaves room for what people ask.
+pub(super) const MAX_READS: usize = 8;
+
+/// One agent.
+#[derive(Debug, Default)]
+struct Followed {
+    /// The last entry told, or told as lost.
+    have: u64,
+    /// The newest entry heard of.
+    last: u64,
+    /// The page on its way, by the number it starts after.
+    reading: Option<u64>,
+    /// When its last page was asked for, in turns.
+    turn: u64,
+    /// Whether its end was told.
+    ended: bool,
+}
+
+impl Followed {
+    fn tell(&mut self, agent: AgentId, entry: AgentEntry) -> Happened {
+        self.have = entry.seq;
+        self.last = self.last.max(entry.seq);
+        self.ended |= matches!(entry.event, AgentEvent::Ended { .. });
+        Happened::News(AgentNews { agent, entry })
+    }
+
+    /// The entries up to `until` that were not told never come.
+    fn lose(&mut self, agent: AgentId, until: u64) -> Option<Happened> {
+        if until <= self.have {
+            return None;
+        }
+        self.have = until;
+        Some(Happened::Lost { agent, until })
+    }
+}
+
+/// The agents of one computer.
+#[derive(Debug, Default)]
+pub(super) struct Follow {
+    agents: BTreeMap<AgentId, Followed>,
+    listed: bool,
+    turn: u64,
+}
+
+impl Follow {
+    /// Whether the computer ever listed its agents. Nothing is followed before.
+    pub(super) const fn listed(&self) -> bool {
+        self.listed
+    }
+
+    /// Takes the list of its agents. Those of the first list are followed from now on, and what
+    /// they did before is history to read. One that a later list brings started meanwhile, so it is
+    /// followed from its first entry. One that is not in it is gone, and so is one whose numbers
+    /// start over: Eileen started again there.
+    pub(super) fn list(&mut self, agents: &[Agent]) -> Vec<Happened> {
+        let first = !std::mem::replace(&mut self.listed, true);
+        let newest = agents.iter().rev().take(MAX_FOLLOWED);
+        let there: BTreeMap<_, _> = newest.map(|agent| (agent.id, agent)).collect();
+        let still = |id, have| there.get(&id).is_some_and(|agent| agent.last >= have);
+        let gone = self.agents.extract_if(.., |id, followed| !still(*id, followed.have));
+        let gone = gone.filter(|(_, followed)| !followed.ended);
+        let told = gone.map(|(agent, _)| Happened::Gone { agent }).collect();
+        for (id, agent) in there {
+            let followed = self.agents.entry(id).or_default();
+            if first {
+                followed.have = agent.last;
+                followed.ended = agent.state == AgentState::Ended;
+            }
+            followed.last = followed.last.max(agent.last);
+        }
+        told
+    }
+
+    /// Takes an entry that came by itself. One that is further on than the next is told once those
+    /// before it were read.
+    pub(super) fn news(&mut self, AgentNews { agent, entry }: AgentNews) -> Option<Happened> {
+        if !self.listed || !(self.agents.contains_key(&agent) || self.make_room()) {
+            return None;
+        }
+        let followed = self.agents.entry(agent).or_default();
+        followed.last = followed.last.max(entry.seq);
+        let next = followed.have.checked_add(1) == Some(entry.seq);
+        next.then(|| followed.tell(agent, entry))
+    }
+
+    /// The next page to read, if one is missing and there is room for it. Call [`Follow::reads`]
+    /// once it is on its way.
+    pub(super) fn next(&self) -> Option<ReadAgent> {
+        if self.agents.values().filter(|agent| agent.reading.is_some()).count() >= MAX_READS {
+            return None;
+        }
+        // Each in its turn, so that one that never stops does not keep the others waiting.
+        let behind = |agent: &Followed| agent.reading.is_none() && agent.have < agent.last;
+        let behind = self.agents.iter().filter(|(_, agent)| behind(agent));
+        let (id, agent) = behind.min_by_key(|(_, agent)| agent.turn)?;
+        Some(ReadAgent { agent: *id, after: agent.have, limit: MAX_ENTRIES })
+    }
+
+    /// `read` was asked for.
+    pub(super) fn reads(&mut self, read: ReadAgent) {
+        self.turn = self.turn.saturating_add(1);
+        if let Some(agent) = self.agents.get_mut(&read.agent) {
+            (agent.reading, agent.turn) = (Some(read.after), self.turn);
+        }
+    }
+
+    /// Takes the page of `agent` that was on its way; `None` for one that makes no sense.
+    pub(super) fn page(&mut self, agent: AgentId, page: Option<AgentPage>) -> Vec<Happened> {
+        let Some(followed) = self.agents.get_mut(&agent) else { return Vec::new() };
+        let after = followed.reading.take().unwrap_or(followed.have);
+        let mut told = Vec::new();
+        if let Some(page) = page {
+            followed.last = followed.last.max(page.agent.last);
+            told.extend(followed.lose(agent, page.first_kept.saturating_sub(1)));
+            for entry in page.entries {
+                if entry.seq > followed.have {
+                    // Those the page skips are not on that computer.
+                    told.extend(followed.lose(agent, entry.seq.saturating_sub(1)));
+                    told.push(followed.tell(agent, entry));
+                }
+            }
+        }
+        if followed.have <= after {
+            // It gave nothing of what it says there is. Asking on would never end.
+            told.extend(followed.lose(agent, followed.last));
+        }
+        told
+    }
+
+    /// The page of `agent` was refused.
+    pub(super) fn refused(&mut self, agent: AgentId, gone: bool) -> Option<Happened> {
+        if gone {
+            let followed = self.agents.remove(&agent)?;
+            return (!followed.ended).then_some(Happened::Gone { agent });
+        }
+        if let Some(followed) = self.agents.get_mut(&agent) {
+            // Not asked for again before there is more to read or a new list.
+            (followed.reading, followed.last) = (None, followed.have);
+        }
+        None
+    }
+
+    /// The page of `agent` did not come.
+    pub(super) fn missed(&mut self, agent: AgentId) {
+        if let Some(followed) = self.agents.get_mut(&agent) {
+            followed.reading = None;
+        }
+    }
+
+    /// The connection was lost, and every page on its way with it.
+    pub(super) fn again(&mut self) {
+        for followed in self.agents.values_mut() {
+            followed.reading = None;
+        }
+    }
+
+    /// Whether there is a place for one more agent, if need be that of the oldest that ended.
+    fn make_room(&mut self) -> bool {
+        if self.agents.len() < MAX_FOLLOWED {
+            return true;
+        }
+        let ended = self.agents.iter().find_map(|(id, agent)| agent.ended.then_some(*id));
+        ended.is_some_and(|id| self.agents.remove(&id).is_some())
+    }
+}

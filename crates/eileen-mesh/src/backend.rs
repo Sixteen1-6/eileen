@@ -89,6 +89,12 @@ pub enum Happened {
         /// The last number that is gone.
         until: u64,
     },
+    /// Its computer no longer has this agent, whose end was not told: Eileen started again there.
+    /// Nothing more comes of it.
+    Gone {
+        /// The agent.
+        agent: AgentId,
+    },
 }
 
 /// Why a request came to nothing.
