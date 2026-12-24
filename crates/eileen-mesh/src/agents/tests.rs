@@ -517,6 +517,39 @@ fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
 }
 
 #[test]
+fn what_was_cut_once_is_not_cut_again_by_its_reader() {
+    // Of these a cut can fall within a character, an escape or a quote.
+    let long = |unit: &str| Untrusted::new(unit.repeat(MAX_TEXT_BYTES));
+    let used = |input: Value| AgentEvent::ToolUsed {
+        id: long("é"),
+        tool: long("\u{1}"),
+        input: Untrusted::new(input),
+    };
+    let nested = (0..60).fold(json!("x"), |inner, _| json!([inner]));
+    let part = QuestionPart { text: long("é\""), choices: vec![long("€"); MAX_OPEN_QUESTIONS] };
+    let events = [
+        AgentEvent::Started { model: Some(long("é")), folder: Some(long("\"")) },
+        said(long("é\"\u{1}").get()),
+        AgentEvent::Told { input: Some(AgentInputId::from_parts(1, 9)), text: long("€") },
+        used(json!(long("\"").get())),
+        used(json!({ "text": long("é").get() })),
+        used(nested),
+        AgentEvent::ToolDone { id: long("€"), ok: true },
+        AgentEvent::Asked { parts: vec![part; MAX_OPEN_QUESTIONS] },
+        AgentEvent::Other,
+        AgentEvent::TurnEnded { failed: true, summary: long("€\u{1}") },
+        GONE,
+    ];
+    let mut agents = started();
+    let entries: Vec<_> =
+        events.into_iter().flat_map(|event| agents.record(id(1), event, NOW)).collect();
+    assert!(entries.len() > 11, "the long words are in parts, and the question was settled");
+    for entry in entries {
+        assert_eq!(within(entry.event.clone()), entry.event);
+    }
+}
+
+#[test]
 fn a_tools_input_nested_deeper_than_a_reader_takes_becomes_text() {
     let mut agents = started();
     let nested = |levels| (0..levels).fold(json!("x"), |inner, _| json!({"in": [inner]}));

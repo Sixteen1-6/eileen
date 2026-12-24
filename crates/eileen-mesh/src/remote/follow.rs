@@ -1,13 +1,15 @@
 //! Following the agents of another computer: every entry is told once, in the order of its number,
-//! however many come late, come twice or never come.
+//! however many come late, come twice or never come. That computer may be broken or hostile, so
+//! what it says is cut to the limits of the contract, and an agent that is gone stays gone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::AgentId;
 use eileen_contracts::mesh::{
     Agent, AgentEntry, AgentEvent, AgentNews, AgentPage, AgentState, MAX_ENTRIES, ReadAgent,
 };
 
+use crate::agents::within;
 use crate::backend::Happened;
 
 /// The most agents followed on one computer. One keeps [`crate::agents::MAX_AGENTS`] today.
@@ -16,6 +18,9 @@ pub(super) const MAX_FOLLOWED: usize = 1024;
 /// them. Eight at 40 KiB a second took so long that the connection was given up before they arrived;
 /// two arrive at 20 KiB a second too, and orders get their answers meanwhile.
 pub(super) const MAX_READS: usize = 2;
+
+/// How many of the latest agents that are followed no more are remembered.
+pub(super) const MAX_LEFT: usize = 1024;
 
 /// One agent.
 #[derive(Debug, Default)]
@@ -37,6 +42,7 @@ impl Followed {
         self.have = entry.seq;
         self.last = self.last.max(entry.seq);
         self.ended |= matches!(entry.event, AgentEvent::Ended { .. });
+        let entry = AgentEntry { event: within(entry.event), ..entry };
         Happened::News(AgentNews { agent, entry })
     }
 
@@ -54,6 +60,8 @@ impl Followed {
 #[derive(Debug, Default)]
 pub(super) struct Follow {
     agents: BTreeMap<AgentId, Followed>,
+    /// The latest that are followed no more. No other agent ever gets their ids.
+    left: VecDeque<AgentId>,
     listed: bool,
     turn: u64,
 }
@@ -71,8 +79,12 @@ impl Follow {
         let first = !std::mem::replace(&mut self.listed, true);
         let newest = agents.iter().rev().take(MAX_FOLLOWED);
         let there: BTreeMap<_, _> = newest.map(|agent| (agent.id, agent)).collect();
-        let told = gone(self.agents.extract_if(.., |id, _| !there.contains_key(id)));
+        let gone = self.agents.extract_if(.., |id, _| !there.contains_key(id)).collect();
+        let told = self.leave(gone);
         for (id, agent) in there {
+            if self.has_left(id) {
+                continue;
+            }
             let followed = self.agents.entry(id).or_default();
             if first {
                 followed.have = agent.last;
@@ -85,13 +97,34 @@ impl Follow {
 
     /// The computer started again, and has none of the agents it had.
     pub(super) fn start_over(&mut self) -> Vec<Happened> {
-        gone(std::mem::take(&mut self.agents))
+        let gone = std::mem::take(&mut self.agents);
+        self.leave(gone)
+    }
+
+    /// Follows these no more, and gives what to tell of them.
+    fn leave(&mut self, gone: BTreeMap<AgentId, Followed>) -> Vec<Happened> {
+        let mut told = Vec::new();
+        for (agent, followed) in gone {
+            if self.left.len() >= MAX_LEFT {
+                self.left.pop_front();
+            }
+            self.left.push_back(agent);
+            if !followed.ended {
+                told.push(Happened::Gone { agent });
+            }
+        }
+        told
+    }
+
+    /// Whether this agent was followed, and is no more.
+    fn has_left(&self, agent: AgentId) -> bool {
+        !self.agents.contains_key(&agent) && self.left.contains(&agent)
     }
 
     /// Takes an entry that came by itself. One that is further on than the next is told once those
     /// before it were read.
     pub(super) fn news(&mut self, AgentNews { agent, entry }: AgentNews) -> Option<Happened> {
-        if !self.listed || !(self.agents.contains_key(&agent) || self.make_room()) {
+        if !self.listed || self.has_left(agent) || !self.has_place(agent) {
             return None;
         }
         let followed = self.agents.entry(agent).or_default();
@@ -129,7 +162,8 @@ impl Follow {
         // Another agent's entries must not be told as this one's.
         if let Some(page) = page.filter(|page| page.agent.id == agent) {
             followed.last = followed.last.max(page.agent.last);
-            for entry in page.entries {
+            // Any more than were asked for come with the next page.
+            for entry in page.entries.into_iter().take(usize::from(MAX_ENTRIES)) {
                 if entry.seq > followed.have {
                     // Those the page skips are not on that computer, or not any more.
                     told.extend(followed.lose(agent, entry.seq.saturating_sub(1)));
@@ -148,7 +182,7 @@ impl Follow {
     pub(super) fn refused(&mut self, agent: AgentId, gone: bool) -> Option<Happened> {
         if gone {
             let followed = self.agents.remove(&agent)?;
-            return (!followed.ended).then_some(Happened::Gone { agent });
+            return self.leave(BTreeMap::from([(agent, followed)])).pop();
         }
         if let Some(followed) = self.agents.get_mut(&agent) {
             // Not asked for again before there is more to read or a new list.
@@ -171,18 +205,17 @@ impl Follow {
         }
     }
 
-    /// Whether there is a place for one more agent, if need be that of the oldest that ended.
-    fn make_room(&mut self) -> bool {
-        if self.agents.len() < MAX_FOLLOWED {
+    /// Whether there is a place for this agent, if need be that of the oldest that ended.
+    fn has_place(&mut self, agent: AgentId) -> bool {
+        if self.agents.contains_key(&agent) || self.agents.len() < MAX_FOLLOWED {
             return true;
         }
         let ended = self.agents.iter().find_map(|(id, agent)| agent.ended.then_some(*id));
-        ended.is_some_and(|id| self.agents.remove(&id).is_some())
+        let Some((id, followed)) = ended.and_then(|id| self.agents.remove_entry(&id)) else {
+            return false;
+        };
+        // Its end was told, so there is nothing to say.
+        self.leave(BTreeMap::from([(id, followed)]));
+        true
     }
-}
-
-/// What to tell of agents that are no longer there.
-fn gone(agents: impl IntoIterator<Item = (AgentId, Followed)>) -> Vec<Happened> {
-    let open = agents.into_iter().filter(|(_, followed)| !followed.ended);
-    open.map(|(agent, _)| Happened::Gone { agent }).collect()
 }

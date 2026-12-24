@@ -40,6 +40,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::entry::Journal;
+pub(crate) use self::entry::within;
 use crate::node::{BAD_REQUEST, BUSY, Body, NOT_SUPPORTED, Refusal, TOO_LARGE};
 
 /// The requests this module settles: a node's [`crate::node::About::serves`].
