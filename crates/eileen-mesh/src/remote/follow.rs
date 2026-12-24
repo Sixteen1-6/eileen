@@ -133,10 +133,10 @@ impl Follow {
         next.then(|| followed.tell(agent, entry))
     }
 
-    /// The next page to read, if one is missing and there is room for it. Call [`Follow::reads`]
-    /// once it is on its way.
-    pub(super) fn next(&self) -> Option<ReadAgent> {
-        if self.agents.values().filter(|agent| agent.reading.is_some()).count() >= MAX_READS {
+    /// The next page to read, if one is missing and there is room for it beside the `open` ones,
+    /// which are on their way for any agent. Call [`Follow::reads`] once it is on its way.
+    pub(super) fn next(&self, open: usize) -> Option<ReadAgent> {
+        if open >= MAX_READS {
             return None;
         }
         // Each in its turn, so that one that never stops does not keep the others waiting.

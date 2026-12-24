@@ -160,7 +160,7 @@ impl State {
             self.open.insert(id, Asked::List);
             self.list = Listing::Asked;
         }
-        while let Some(read) = self.follow.next() {
+        while let Some(read) = self.follow.next(self.pages()) {
             let Ok(id) = ask(name::READ, &body(&read)) else { return };
             self.open.insert(id, Asked::Page(read.agent));
             self.follow.reads(read);
@@ -196,6 +196,11 @@ impl State {
                 ) => return,
             }
         }
+    }
+
+    /// How many pages are on their way, those of agents that are gone meanwhile among them.
+    fn pages(&self) -> usize {
+        self.open.values().filter(|asked| matches!(asked, Asked::Page(_))).count()
     }
 
     /// Takes what the connection brought, and gives what is to be told of it.
