@@ -35,6 +35,7 @@ on:
       - crates/eileen-cli/src/wiring.rs
       - crates/eileen-cli/src/wiring/**
       - crates/eileen-runtime/src/cli.rs
+      - crates/eileen-runtime/src/cli/process.rs
       - crates/eileen-runtime/src/cli/run.rs
       - crates/eileen-runtime/src/cli/run/**
       - crates/eileen-supervisor/src/ipc.rs
