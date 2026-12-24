@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use super::{Library, ONNX_RUNTIME};
+use super::{LOCK, Library, ONNX_RUNTIME};
 use crate::cli::FetchNativeOptions;
 use crate::machine::{LINUX_X64, NativeArchive, native_env_in};
 use crate::repo::mem::ScratchGit;
@@ -48,6 +48,7 @@ impl Machine {
                 folder: FOLDER,
             },
             prefix: "onnxruntime-t-",
+            unzip: "--gzip",
             file: "libort.so.9",
             size: BYTES.len().try_into().unwrap(),
         };
@@ -70,7 +71,7 @@ impl Machine {
         (ended, String::from_utf8(out).unwrap())
     }
 
-    /// Every file and folder of the native folder, by its path there.
+    /// Every file and folder of the native folder, by its path there, but the fetches' lock.
     fn kept(&self) -> Vec<String> {
         let mut kept = Vec::new();
         let mut folders = vec![self.root()];
@@ -80,7 +81,9 @@ impl Machine {
                 if entry.file_type().unwrap().is_dir() {
                     folders.push(entry.path());
                 }
-                kept.push(name);
+                if name != LOCK {
+                    kept.push(name);
+                }
             }
         }
         kept.sort();
@@ -276,7 +279,7 @@ fn the_pinned_library_is_section_4_1s() {
             digits.as_bytes().rchunks(3).rev().map(|g| str::from_utf8(g).unwrap()).collect();
         format!("{} bytes", groups.join(","))
     };
-    let Library { archive, prefix, file, size } = ONNX_RUNTIME;
+    let Library { archive, prefix, file, size, .. } = ONNX_RUNTIME;
     for pinned in [archive.file, archive.sha256, file, &grouped(archive.size), &grouped(size)] {
         assert!(row.contains(pinned), "{pinned}: {row}");
     }
