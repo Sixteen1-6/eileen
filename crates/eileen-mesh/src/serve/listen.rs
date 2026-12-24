@@ -1,0 +1,93 @@
+//! Answering whoever connects to this computer.
+
+use std::convert::Infallible;
+use std::io;
+use std::net::{IpAddr, Ipv6Addr};
+use std::time::Duration;
+
+use tokio::time::{Instant, sleep_until};
+
+use super::Node;
+use super::net::{Listener, Wire};
+use super::several::Several;
+use crate::conn::{Accepted, accept};
+
+/// The most connections that have not linked yet.
+pub const MAX_STRANGERS: usize = 32;
+/// The pause after an accept that failed, most often since the process has too many files open.
+const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
+
+/// Answers whoever connects, for as long as it is polled.
+///
+/// Anybody can connect and say nothing, and has a few seconds to prove more. Whoever does it over
+/// and over must keep no paired computer out, which proves itself in an instant: once all places
+/// are taken, a new connection gets the oldest one of whoever holds the most.
+pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infallible {
+    let mut strangers = Several::new();
+    let mut from = Instant::now();
+    loop {
+        let accepts = async {
+            sleep_until(from).await;
+            listener.accept().await
+        };
+        let accepted = tokio::select! {
+            biased;
+            Some(()) = strangers.next() => continue,
+            accepted = accepts => accepted,
+        };
+        match accepted {
+            Ok((stream, address)) => {
+                if strangers.names().len() >= MAX_STRANGERS {
+                    strangers.end(crowded(strangers.names()));
+                }
+                strangers.push(origin(address), answer(node, stream));
+            }
+            // Only that one connection failed.
+            Err(error) if is_one_connections(&error) => {}
+            Err(error) => {
+                tracing::warn!(%error, "no connection from another computer could be taken");
+                from = Instant::now() + ACCEPT_AGAIN;
+            }
+        }
+    }
+}
+
+/// Whom a connection counts for. One computer can have as many addresses of one IPv6 network as it
+/// wants.
+fn origin(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V4(address) => address.into(),
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() & (u128::MAX << 64)).into(),
+    }
+}
+
+/// The oldest place of whoever holds the most, or of those who do.
+fn crowded<'a>(places: impl Iterator<Item = &'a IpAddr> + Clone) -> usize {
+    let held = |one: &IpAddr| places.clone().filter(|other| *other == one).count();
+    let most = places.clone().map(held).max();
+    places.clone().position(|one| Some(held(one)) == most).unwrap_or_default()
+}
+
+fn is_one_connections(error: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset};
+    [ConnectionAborted, ConnectionRefused, ConnectionReset].contains(&error.kind())
+}
+
+async fn answer(node: &Node, stream: Wire) {
+    let accepted = match node.fresh() {
+        Ok(fresh) => accept(stream, &node.roster(), node.about(), || None, fresh).await,
+        Err(end) => Err(end),
+    };
+    match accepted {
+        Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()).await {
+            Ok(()) => node.connected(*conn).await,
+            Err(error) => {
+                tracing::warn!(%error, "a computer that connected was let go");
+                conn.close().await;
+            }
+        },
+        // No offer was given, so nobody meets here.
+        Ok(Accepted::Meeting(_)) => {}
+        Err(end) => tracing::debug!(why = %end, "a connection ended before it was linked"),
+    }
+}

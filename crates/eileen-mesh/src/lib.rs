@@ -89,6 +89,7 @@ pub mod host;
 pub mod link;
 pub mod node;
 pub mod ops;
+pub mod plain;
 pub mod redial;
 pub mod remote;
 pub mod roster;

@@ -1398,12 +1398,14 @@ dependencies = [
  "eileen-contracts",
  "eileen-rt",
  "eileen-stdx",
+ "eileen-supervisor",
  "serde",
  "serde_json",
  "sha1",
  "snow",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

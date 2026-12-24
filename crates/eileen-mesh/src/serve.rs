@@ -1,110 +1,47 @@
-//! What runs over the connections between a person's computers (decision D96, BUILD.md section
-//! 6.13, stage S2). [`talk`] is the one loop of a connection, whichever computer dialled it and
-//! whichever gives the orders.
+//! This computer's node: its connections to the person's other computers (decision D96, BUILD.md
+//! section 6.13, stage S2). [`Node`] is what the commands and the tools hold, and its [`Service`]
+//! dials, listens and keeps the connections while it runs.
 //!
-//! - **Only a home gives orders.** A computer that is not this one's home is given no [`Host`], and
-//!   is refused ([`NOT_ALLOWED`]) whatever it asks.
+//! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
+//!   dials, since it knows where its home is.
+//! - **The newest connection counts**, once it has greeted. A computer that returns with another
+//!   address is taken at once, however long the old connection seems to live.
+//! - **A quiet connection is doubted.** The home is dialled again beside it, and the old connection
+//!   goes on until the new one has greeted.
+//! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended before a computer that closes lets it go
-//!   ([`End::HostClosed`]).
+//! - A home hears how each agent ended before a computer that closes says goodbye.
+//!
+//! # Prior art
+//!
+//! Read on 2026-12-24: Syncthing `lib/connections` (3875bc4), Tailscale `control/controlhttp` and
+//! `derp/derphttp/mesh_client.go` (71dd0c8), and rust-libp2p `swarm/src/connection` (d1d9a59).
+//!
+//! - Taken: all places are dialled at once, each a little after the one before, and the first on
+//!   which the computer proves itself wins (all three).
+//! - Better here: the newest connection takes the place of the older, where Syncthing refuses it
+//!   until the old one has been silent for five minutes. A quiet connection is replaced before it
+//!   is given up, where all three first wait for its end. And strangers who hold every place that
+//!   is not linked yet lose them to whoever comes, where Syncthing and libp2p refuse the newcomer.
 
+mod dial;
+mod keep;
+mod link;
+mod listen;
+mod net;
+mod node;
+mod several;
 #[cfg(test)]
 mod tests;
 
-use eileen_contracts::mesh::{AgentNews, name};
-use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::broadcast;
-use tokio::sync::broadcast::error::RecvError;
-
-use crate::conn::{Conn, End};
-use crate::host::Host;
-use crate::node::{Body, Heard, Refusal};
-use crate::remote::Remote;
+pub use self::listen::MAX_STRANGERS;
+pub use self::net::{Listener, Network, Stream, Tcp, Way, Wire};
+pub use self::node::{Node, NodeError, Parts, Service};
+#[cfg(doc)]
+use crate::conn::End;
 
 /// Refused: the asking computer is not one this computer takes orders from.
 pub const NOT_ALLOWED: &str = "not_allowed";
-
-/// Runs a connection until it ends, or until `host` has closed and the other computer was told how
-/// each agent ended. `host` settles what the other computer asks, if that one is this one's home;
-/// `remote` is that computer, if it takes this one's orders.
-pub async fn talk<S: AsyncRead + AsyncWrite>(
-    conn: &mut Conn<S>,
-    host: Option<&Host>,
-    remote: Option<&Remote>,
-) -> End {
-    // From before the first request is settled, so that no entry falls between the two.
-    let mut news = host.map(Host::news);
-    if let Some(remote) = remote {
-        remote.up();
-    }
-    let end = loop {
-        if let Some(remote) = remote {
-            remote.make(conn);
-        }
-        let room = conn.has_room();
-        let listen = async {
-            // What waits for room must hear when there is some.
-            if room { conn.next().await.map(Some) } else { conn.next_or_room().await }
-        };
-        let heard = tokio::select! {
-            biased;
-            heard = listen => heard,
-            told = entry(news.as_mut()), if room => match told {
-                Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
-                Ok(_) => break End::Cut,
-                Err(end) => break end,
-            },
-            () = asked(remote), if room => continue,
-        };
-        match heard {
-            Ok(Some(Heard::Ask { id, name, with })) => {
-                let answer = match host {
-                    Some(host) => host.ask(&name, with),
-                    None => {
-                        Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
-                    }
-                };
-                // A connection that has ended says so when it is next listened to.
-                _ = conn.answer(id, answer);
-            }
-            Ok(Some(
-                heard @ (Heard::Greeted(_)
-                | Heard::Answer { .. }
-                | Heard::Expired(_)
-                | Heard::Event { .. }),
-            )) => {
-                if let Some(remote) = remote {
-                    remote.heard(heard);
-                }
-            }
-            Ok(None) => {}
-            Err(end) => break end,
-        }
-    };
-    if let Some(remote) = remote {
-        remote.away(&end.to_string());
-    }
-    end
-}
-
-/// The next entry to tell, as the event's fields.
-async fn entry(news: Option<&mut broadcast::Receiver<AgentNews>>) -> Result<Body, End> {
-    let Some(news) = news else { return std::future::pending().await };
-    match news.recv().await.map(serde_json::to_value) {
-        Ok(Ok(Value::Object(entry))) => Ok(entry),
-        Err(RecvError::Closed) => Err(End::HostClosed),
-        // Some were missed.
-        Ok(_) | Err(RecvError::Lagged(_)) => Err(End::Cut),
-    }
-}
-
-async fn asked(remote: Option<&Remote>) {
-    match remote {
-        Some(remote) => remote.asked().await,
-        None => std::future::pending().await,
-    }
-}

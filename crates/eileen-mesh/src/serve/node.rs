@@ -1,0 +1,397 @@
+//! [`Node`], and its book of the paired computers.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::{Future, pending};
+use std::io;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use eileen_contracts::ids::WallTime;
+use eileen_rt::channel::{self, Sender};
+use eileen_rt::task::{spawn, spawn_blocking};
+use eileen_stdx::clock::Clock;
+use thiserror::Error;
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+
+use super::NOT_ALLOWED;
+use super::keep::{Contact, keep};
+use super::listen::listen;
+use super::net::{Listener, Network, Wire};
+use crate::agents::SERVES;
+use crate::backend::{Carry, Machine, MeshError, MeshEvent, Pending, Reach};
+use crate::conn::{Conn, End};
+use crate::host::Host;
+use crate::link::{Fingerprint, Fresh, KEY_BYTES, LinkError, PublicKey};
+use crate::node::{About, Body, MachineId, Peer, Refusal};
+use crate::remote::Remote;
+use crate::roster::{Paired, Roster, RosterError};
+
+/// The most events that wait for a slow reader.
+const MAX_EVENTS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+/// The most connections of one computer that wait to be taken.
+const MAX_NEWER: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
+/// What a [`Node`] is made of.
+pub struct Parts {
+    /// This computer, and those it is paired with.
+    pub roster: Roster,
+    /// Stores the bytes of [`Roster::write`], whole or not at all, where the next start reads them.
+    /// It is called on a thread that may wait.
+    pub keep: Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>,
+    /// The agents of this computer, which its homes give orders.
+    pub host: Host,
+    /// Eileen's release, for people to read.
+    pub release: String,
+    /// Fills a buffer with bytes of the OS's generator.
+    pub random: Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>,
+    /// For the times people read.
+    pub clock: Arc<dyn Clock>,
+    /// How other computers are reached.
+    pub network: Box<dyn Network>,
+}
+
+impl fmt::Debug for Parts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Parts").field("host", &self.host).finish_non_exhaustive()
+    }
+}
+
+/// Why a node did not do what it was told.
+#[derive(Debug, Error)]
+pub enum NodeError {
+    /// The change cannot be made.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The change counts now, and is lost when this Eileen ends.
+    #[error("this computer's Mesh file could not be written: {0}")]
+    NotKept(#[source] io::Error),
+}
+
+struct Shared {
+    keep: Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>,
+    host: Host,
+    release: String,
+    random: Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>,
+    clock: Arc<dyn Clock>,
+    network: Box<dyn Network>,
+    events: broadcast::Sender<MeshEvent>,
+    /// Held from a change of the roster until it is stored, so that the last one is stored last.
+    changes: Arc<tokio::sync::Mutex<()>>,
+    book: Mutex<Book>,
+}
+
+struct Book {
+    roster: Arc<Roster>,
+    /// The paired computers that can be reached with a key of theirs, by that key.
+    known: BTreeMap<PublicKey, Known>,
+    /// Whether connections are kept.
+    running: bool,
+}
+
+struct Known {
+    contact: Arc<Contact>,
+    keeper: Option<Keeper>,
+}
+
+/// The task that keeps the connection to a computer. It ends once `newer` is dropped.
+struct Keeper {
+    /// Takes the connections that the computer opens.
+    newer: Sender<Conn<Wire>>,
+    task: JoinHandle<()>,
+}
+
+/// This computer among the person's others. A clone is the same.
+#[derive(Clone)]
+pub struct Node(Arc<Shared>);
+
+impl fmt::Debug for Node {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Node").field("machine", self.roster().machine()).finish_non_exhaustive()
+    }
+}
+
+impl Node {
+    /// The node, and its half that runs once. Neither does anything yet.
+    #[must_use]
+    pub fn new(parts: Parts) -> (Self, Service) {
+        let Parts { roster, keep, host, release, random, clock, network } = parts;
+        let book = Book { roster: Arc::new(roster), known: BTreeMap::new(), running: false };
+        let node = Self(Arc::new(Shared {
+            keep,
+            host,
+            release,
+            random,
+            clock,
+            network,
+            events: channel::broadcast(MAX_EVENTS).0,
+            changes: Arc::default(),
+            book: Mutex::new(book),
+        }));
+        drop(node.follow(&mut node.book()));
+        (node.clone(), Service(node))
+    }
+
+    /// What this computer's person compares with what another computer shows.
+    #[must_use]
+    pub fn fingerprint(&self) -> Fingerprint {
+        self.roster().keys().public().fingerprint()
+    }
+
+    /// The paired computers, in the order they paired.
+    #[must_use]
+    pub fn paired(&self) -> Vec<Paired> {
+        self.roster().paired().to_vec()
+    }
+
+    /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
+    /// go on until somebody stops them.
+    pub async fn forget(&self, key: PublicKey) -> Result<Paired, NodeError> {
+        self.change(|roster| roster.forget(key)).await
+    }
+
+    /// Changes who is paired, here and then where that is stored, and waits until the computers
+    /// that are no longer paired as they were are left.
+    async fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
+    ) -> Result<T, NodeError> {
+        let turn = Arc::clone(&self.0.changes).lock_owned().await;
+        let (made, bytes, left) = {
+            let mut book = self.book();
+            let mut roster = Roster::read(&book.roster.write())?;
+            let made = change(&mut roster)?;
+            let bytes = roster.write();
+            book.roster = Arc::new(roster);
+            (made, bytes, self.follow(&mut book))
+        };
+        let node = self.clone();
+        let kept = spawn_blocking("mesh.keep", move || {
+            // Nobody may wait for it any more, and the next change still comes after it.
+            let _turn = turn;
+            (node.0.keep)(&bytes)
+        });
+        let kept = kept.await;
+        for keeper in left {
+            drop(keeper.await);
+        }
+        kept.unwrap_or_else(|panicked| Err(panicked.into())).map_err(NodeError::NotKept)?;
+        Ok(made)
+    }
+
+    /// Makes the book follow the roster. Gives the tasks that now leave a computer.
+    fn follow(&self, book: &mut Book) -> Vec<JoinHandle<()>> {
+        let Book { roster, known, running } = book;
+        let paired: BTreeMap<_, _> =
+            roster.paired().iter().filter_map(|one| Some((one.key()?, one))).collect();
+        let stays = |key: &PublicKey, known: &mut Known| {
+            paired.get(key).is_some_and(|paired| known.contact.fits(paired))
+        };
+        let mut left = Vec::new();
+        for (_, Known { contact, keeper }) in known.extract_if(.., |key, known| !stays(key, known))
+        {
+            contact.leave(self.now());
+            left.extend(keeper.map(|keeper| keeper.task));
+        }
+        for (key, paired) in paired {
+            let known = known.entry(key).or_insert_with(|| Known {
+                contact: Arc::new(Contact::new(key, paired, self.0.events.clone())),
+                keeper: None,
+            });
+            if let Some(machine) = paired.machine() {
+                known.contact.is(machine);
+            }
+            if *running && known.keeper.is_none() {
+                let (newer, taken) = channel::bounded("mesh.newer", MAX_NEWER);
+                let keeps = keep(self.clone(), Arc::clone(&known.contact), taken);
+                known.keeper = Some(Keeper { newer, task: spawn("mesh.keeper", keeps) });
+            }
+        }
+        left
+    }
+
+    /// Begins to keep connections.
+    fn start(&self) {
+        let mut book = self.book();
+        book.running = true;
+        drop(self.follow(&mut book));
+    }
+
+    /// Leaves every computer. Gives the tasks that do it.
+    fn leave(&self) -> Vec<JoinHandle<()>> {
+        let mut book = self.book();
+        book.running = false;
+        let keepers = book.known.values_mut().filter_map(|known| known.keeper.take());
+        keepers.map(|keeper| keeper.task).collect()
+    }
+
+    /// Holds the computer that greeted over a link of `key` to its id, which the first greeting
+    /// gives.
+    pub(super) async fn met(&self, key: PublicKey, peer: Option<&Peer>) -> Result<(), RosterError> {
+        let machine = &peer.ok_or(RosterError::Unknown)?.machine;
+        if self.roster().find(key).and_then(Paired::machine) == Some(machine) {
+            return Ok(());
+        }
+        match self.change(|roster| roster.met(key, machine)).await {
+            Ok(_) => Ok(()),
+            Err(NodeError::Roster(error)) => Err(error),
+            Err(NodeError::NotKept(error)) => {
+                // It gives the same id again after the next start.
+                tracing::warn!(%error, "the id of a paired computer could not be stored");
+                Ok(())
+            }
+        }
+    }
+
+    /// Hands a connection that a paired computer opened to the task that keeps it.
+    pub(super) async fn connected(&self, conn: Conn<Wire>) {
+        let refused = {
+            let book = self.book();
+            let key = book.roster.find(conn.key()).and_then(Paired::key);
+            let known = key.and_then(|key| book.known.get(&key));
+            match known.and_then(|known| known.keeper.as_ref()) {
+                Some(keeper) => keeper.newer.try_send(conn).err().map(|error| error.into_inner()),
+                // It was forgotten just now, or this node ends.
+                None => Some(conn),
+            }
+        };
+        if let Some(conn) = refused {
+            conn.close().await;
+        }
+    }
+
+    pub(super) fn roster(&self) -> Arc<Roster> {
+        Arc::clone(&self.book().roster)
+    }
+
+    pub(super) fn host(&self) -> &Host {
+        &self.0.host
+    }
+
+    pub(super) fn network(&self) -> &dyn Network {
+        &*self.0.network
+    }
+
+    pub(super) fn now(&self) -> WallTime {
+        self.0.clock.wall()
+    }
+
+    /// What this node says of itself. Its id is the roster's.
+    pub(super) fn about(&self) -> About {
+        About {
+            machine: self.roster().machine().clone(),
+            release: self.0.release.clone(),
+            can: BTreeMap::new(),
+            serves: SERVES,
+            expects: None,
+        }
+    }
+
+    /// What one connection needs from the generator. Without it there is no connection.
+    pub(super) fn fresh(&self) -> Result<Fresh, End> {
+        let mut bytes = [0; KEY_BYTES + 1];
+        (self.0.random)(&mut bytes).map_err(|error| {
+            tracing::warn!(%error, "no random bytes, so no connection");
+            LinkError::Crypto
+        })?;
+        Ok(Fresh::new(bytes))
+    }
+
+    /// Keeps computers that were cut off together from returning together, so any byte will do.
+    pub(super) fn jitter(&self) -> u8 {
+        let mut byte = [0];
+        drop((self.0.random)(&mut byte));
+        let [byte] = byte;
+        byte
+    }
+
+    /// The computer `machine`, if it takes this one's orders.
+    fn remote(&self, machine: &MachineId) -> Result<Remote, MeshError> {
+        let book = self.book();
+        let paired = book.roster.paired().iter().find(|one| one.machine() == Some(machine));
+        let paired = paired.ok_or(MeshError::NoMachine)?;
+        if paired.home() {
+            let why = "this computer takes that one's orders, and gives it none";
+            return Err(Refusal::new(NOT_ALLOWED, why).into());
+        }
+        let known = paired.key().and_then(|key| book.known.get(&key));
+        let remote = known.and_then(|known| known.contact.remote()).cloned();
+        remote.ok_or_else(|| MeshError::Away(NO_KEY.to_owned()))
+    }
+
+    fn book(&self) -> MutexGuard<'_, Book> {
+        self.0.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Why a computer cannot be reached that a later Eileen paired in a way of its own.
+const NO_KEY: &str = "this Eileen has no key for it that it can use";
+
+impl Carry for Node {
+    fn machines(&self) -> Pending<'_, Vec<Machine>> {
+        let book = self.book();
+        let machine = |paired: &Paired| Machine {
+            id: paired.machine().cloned(),
+            label: paired.label().to_owned(),
+            reach: match paired.key().and_then(|key| book.known.get(&key)) {
+                Some(known) => known.contact.reach().clone(),
+                None => Reach::Away { since: None, why: Some(NO_KEY.to_owned()) },
+            },
+        };
+        let machines = book.roster.paired().iter().map(machine).collect();
+        Box::pin(async { Ok(machines) })
+    }
+
+    fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
+        Box::pin(async move { self.remote(machine)?.carry(name, with).await })
+    }
+
+    fn events(&self) -> broadcast::Receiver<MeshEvent> {
+        self.0.events.subscribe()
+    }
+}
+
+/// The half of a [`Node`] that runs. Dropping it leaves every computer.
+#[derive(Debug)]
+pub struct Service(Node);
+
+impl Service {
+    /// Keeps the connections to the paired computers, and answers those who come to `listener`,
+    /// until `stop` ends. Then it ends the agents here while their homes still listen, and says
+    /// goodbye: it is done in [`crate::host::HOST_CLOSE_DEADLINE`] and a little more.
+    ///
+    /// Nobody gives this computer an order before this is polled. So end first whatever agents an
+    /// earlier run left behind when it crashed.
+    pub async fn run(
+        self,
+        listener: Option<Box<dyn Listener>>,
+        stop: impl Future<Output = ()> + Send,
+    ) {
+        let Self(node) = &self;
+        node.start();
+        let listens = async {
+            match listener {
+                Some(listener) => listen(node, listener).await,
+                None => pending().await,
+            }
+        };
+        let stops = async {
+            stop.await;
+            node.host().close().await;
+        };
+        tokio::select! {
+            never = listens => match never {},
+            () = stops => {}
+        }
+        for keeper in node.leave() {
+            drop(keeper.await);
+        }
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        drop(self.0.leave());
+    }
+}

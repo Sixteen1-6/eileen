@@ -50,7 +50,7 @@ async fn a_computer_that_is_away_is_waited_for_until_a_minute_after_it_was_lost(
 
     link(&remote);
     sleep(100 * SECOND).await;
-    remote.away("it was cut");
+    remote.away("it was cut", AWAY_DEADLINE);
     sleep(20 * SECOND).await;
     let (answer, took) = carried(&remote, "one").await;
     assert_eq!((answer, took), (Err(MeshError::Away("it was cut".into())), 40 * SECOND));
@@ -65,7 +65,7 @@ async fn a_request_is_made_again_after_a_cut_and_gets_its_answer() {
         sleep(SECOND).await;
         link(&remote);
         assert_eq!(made(&remote), ["one"]);
-        remote.away("it was cut");
+        remote.away("it was cut", AWAY_DEADLINE);
         sleep(50 * SECOND).await;
         link(&remote);
         assert_eq!(made(&remote), ["one"], "again");
@@ -84,7 +84,7 @@ async fn a_request_that_may_have_been_carried_out_says_so_when_it_ends() {
         for _ in 0..20 {
             sleep(5 * SECOND).await;
             drop(made(&remote));
-            remote.away("it was cut");
+            remote.away("it was cut", AWAY_DEADLINE);
             sleep(5 * SECOND).await;
             link(&remote);
         }
@@ -95,7 +95,7 @@ async fn a_request_that_may_have_been_carried_out_says_so_when_it_ends() {
     let cut = async {
         sleep(SECOND).await;
         assert_eq!(made(&remote), ["two"]);
-        remote.away("it was cut");
+        remote.away("it was cut", AWAY_DEADLINE);
     };
     let (ended, ()) = tokio::join!(carried(&remote, "two"), cut);
     assert_eq!(ended, (Err(MeshError::NoAnswer), SECOND + AWAY_DEADLINE));
@@ -119,4 +119,18 @@ async fn a_request_that_nobody_waits_for_any_more_is_not_made() {
     }
     link(&remote);
     assert!(made(&remote).is_empty(), "nobody would hear the answer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_waits_for_a_computer_that_does_not_return() {
+    let (remote, _events) = remote();
+    link(&remote);
+    let leaves = async {
+        sleep(SECOND).await;
+        remote.away("it was cut", AWAY_DEADLINE);
+        remote.away("it is paired no more", Duration::ZERO);
+    };
+    let ((answer, took), ()) = tokio::join!(carried(&remote, "one"), leaves);
+    assert_eq!((answer, took), (Err(MeshError::Away("it is paired no more".into())), SECOND));
+    assert_eq!(carried(&remote, "two").await.1, Duration::ZERO, "nor does a later request");
 }

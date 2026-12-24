@@ -103,7 +103,7 @@ async fn carry(
 pub(super) struct Net {
     pub(super) near: DuplexStream,
     pub(super) far: DuplexStream,
-    pub(super) run: std::pin::Pin<Box<dyn Future<Output = ()>>>,
+    pub(super) run: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
     /// What the dialer sent.
     seen: Arc<Mutex<Vec<u8>>>,
 }
@@ -127,18 +127,18 @@ pub(super) fn net(draw: &mut Draw, fault: Fault, within: u64) -> Net {
     Net { near, far, run, seen }
 }
 
-fn roster(seed: u8) -> Roster {
+pub(super) fn roster(seed: u8) -> Roster {
     Roster::new([seed; 16], [seed; 32]).unwrap()
 }
 
-pub(super) fn paired() -> (Roster, Roster) {
+fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
     one.pair(two.keys().public(), "two", None).unwrap();
     two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 
-pub(super) fn about() -> About {
+fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
         release: "0.1.0".to_owned(),

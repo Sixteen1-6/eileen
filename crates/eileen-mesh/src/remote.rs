@@ -1,6 +1,6 @@
 //! One of the person's other computers, for the one that gives it orders (decision D96, BUILD.md
-//! section 6.13, stage S2). A [`Remote`] outlives every connection to it: [`crate::serve::talk`]
-//! runs one connection at a time, and what the last one lost is made good on the next.
+//! section 6.13, stage S2). A [`Remote`] outlives every connection to it: [`crate::serve`] runs one
+//! connection at a time, and what the last one lost is made good on the next.
 //!
 //! - **A request ends once.** It waits while the computer is away, and is made again when a
 //!   connection is lost before the answer or the answer is late, in its order and unchanged; each
@@ -54,10 +54,11 @@ pub const CARRY_DEADLINE: Duration = Duration::from_secs(120);
 /// The most requests that wait for one computer, those on their way among them.
 pub const MAX_CARRIED: usize = 256;
 
-/// Since when the computer is away, and why.
+/// The computer is away.
 #[derive(Debug, Clone)]
 struct Away {
-    since: Instant,
+    /// How long requests wait for it.
+    until: Instant,
     why: String,
 }
 
@@ -86,7 +87,8 @@ impl Remote {
     /// is told to `events`.
     #[must_use]
     pub fn new(machine: MachineId, events: broadcast::Sender<MeshEvent>) -> Self {
-        let away = Away { since: Instant::now(), why: "it was not seen yet".to_owned() };
+        let until = Instant::now() + AWAY_DEADLINE;
+        let away = Away { until, why: "it was not seen yet".to_owned() };
         Self(Arc::new(Shared {
             machine,
             events,
@@ -107,7 +109,7 @@ impl Remote {
         loop {
             // Past already when it has been away for that long.
             let until = match &*away.borrow_and_update() {
-                Some(Away { since, .. }) => latest.min(*since + AWAY_DEADLINE),
+                Some(Away { until, .. }) => latest.min(*until),
                 None => latest,
             };
             tokio::select! {
@@ -137,9 +139,11 @@ impl Remote {
         self.0.away.send_replace(None);
     }
 
-    /// The connection was lost.
-    pub(crate) fn away(&self, why: &str) {
-        self.0.away.send_replace(Some(Away { since: Instant::now(), why: why.to_owned() }));
+    /// The connection is lost, and requests wait up to `wait` for another: [`AWAY_DEADLINE`], or
+    /// nothing if there will be none.
+    pub(crate) fn away(&self, why: &str, wait: Duration) {
+        let until = Instant::now() + wait;
+        self.0.away.send_replace(Some(Away { until, why: why.to_owned() }));
     }
 
     /// Makes what is wanted, as far as `conn` has room.

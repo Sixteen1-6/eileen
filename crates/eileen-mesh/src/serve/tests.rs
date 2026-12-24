@@ -1,294 +1,177 @@
-use std::collections::BTreeMap;
-use std::future::ready;
+//! Whole nodes over a network in memory, while time is paused.
+
+mod world;
+
+use std::io;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentPage, AgentState, ReadAgent};
-use tokio::io::{DuplexStream, duplex};
-use tokio::time::{Instant, sleep};
+use eileen_contracts::ids::WallTime;
+use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentNews, name};
+use eileen_rt::task::spawn;
+use tokio::io::{AsyncReadExt as _, DuplexStream};
+use tokio::sync::broadcast::{Receiver, error::TryRecvError};
+use tokio::time::{Instant, sleep, timeout};
 
+use self::world::{
+    Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at, roster,
+};
+use super::keep::DOUBT_AFTER;
 use super::*;
-use crate::agents::SERVES;
-use crate::backend::{Happened, MeshError, MeshEvent};
-use crate::conn::{Accepted, accept, dial};
-use crate::host::MAX_NEWS;
-use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
+use crate::backend::{Carry as _, Happened, Machine, MeshError, MeshEvent, Reach};
+use crate::conn::{ALIVE_EVERY, CLOSE_DEADLINE, Conn, OPEN_DEADLINE, dial};
+use crate::host::HOST_CLOSE_DEADLINE;
+use crate::host::tests::{ended, one, page, settle, start, tell};
 use crate::link::Fresh;
-use crate::node::{About, MachineId};
+use crate::node::{Body, MachineId};
 use crate::remote::AWAY_DEADLINE;
-use crate::roster::Roster;
+use crate::roster::{Roster, RosterError};
 
-fn about() -> About {
-    About {
-        machine: MachineId::from_random([0; 16]),
-        release: "0.1.0".to_owned(),
-        can: BTreeMap::new(),
-        serves: SERVES,
-        expects: None,
+const SECOND: Duration = Duration::from_secs(1);
+
+/// What was told since the last time.
+fn told(events: &mut Receiver<MeshEvent>) -> Vec<Happened> {
+    let mut told = Vec::new();
+    loop {
+        match events.try_recv() {
+            Ok(MeshEvent { what, .. }) => told.push(what),
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return told,
+            Err(TryRecvError::Lagged(_)) => panic!("too much was told"),
+        }
     }
 }
 
-/// The asking computer's end of a connection, and the host's.
-async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
-    let roster = |seed: u8| Roster::new([seed; 16], [seed; 32]).unwrap();
-    let (mut asks, mut runs) = (roster(1), roster(2));
-    asks.pair(runs.keys().public(), "runs", None).unwrap();
-    runs.pair(asks.keys().public(), "asks", Some("asks:4848")).unwrap();
-    let (near, far) = duplex(room);
-    let (near, far) = tokio::join!(
-        dial(near, &asks, runs.keys().public(), about(), Fresh::new([3; 33])),
-        accept(far, &runs, about(), || None, Fresh::new([4; 33])),
-    );
-    let Accepted::Linked(far) = far.unwrap() else { panic!("it asked to link") };
-    (near.unwrap(), *far)
+/// Whether the connection was lost or came back.
+fn flickered(events: &mut Receiver<MeshEvent>) -> bool {
+    told(events).iter().any(|what| matches!(what, Happened::Up | Happened::Away))
+}
+
+/// The agents of the other computer, as a request that is answered over the connection.
+async fn list(asks: &Computer, machine: &MachineId) -> Result<Body, MeshError> {
+    asks.node.carry(machine, name::LIST, Body::new()).await
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_home_starts_an_agent_and_hears_what_it_does_until_it_leaves() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        let asked = home.ask(name::START, &start(1, "work")).unwrap();
-        let mut heard = Vec::new();
-        let mut answered = false;
-        while heard.len() < 2 || !answered {
-            match home.next().await.unwrap() {
-                Heard::Answer { id, answer } => {
-                    assert_eq!(id, asked);
-                    answer.unwrap();
-                    answered = true;
-                }
-                Heard::Event { name, with } => {
-                    assert_eq!(name, name::ENTRY);
-                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
-                    assert_eq!(news.agent, id(1));
-                    heard.push(news.entry);
-                }
-                Heard::Greeted(_) | Heard::Ask { .. } | Heard::Expired(_) => panic!("not said"),
-            }
-        }
-        home.close().await;
-        heard
-    };
-    let (end, heard) = tokio::join!(talk(&mut here, Some(&host), None), asks);
-    assert_eq!(end, End::Closed);
-    let page = page(&host, 1);
-    assert_eq!(heard, page.entries, "the same entries, in order");
-    assert_eq!(page.agent.state, AgentState::Working, "it works on after the home left");
-}
+async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let began = Instant::now();
+    let node = Computer::start(parts(node, &wires, 2), None);
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let mut events = home.node.events();
+    assert_eq!(home.other().await.reach, Reach::Away { since: None, why: None });
+    home.is_up().await;
+    node.is_up().await;
+    assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
 
-#[tokio::test(start_paused = true)]
-async fn a_computer_that_is_no_home_gets_no_orders_done_and_hears_nothing() {
-    let host = host();
-    host.ask(name::START, start(1, "work")).unwrap();
-    let (mut other, mut here) = linked(1 << 16).await;
-    let asks = async {
-        for (asked, with) in
-            [(name::LIST, Body::new()), (name::START, start(2, "work")), (name::STOP, one(1))]
-        {
-            let id = other.ask(asked, &with).unwrap();
-            let Heard::Answer { id: answered, answer } = other.next().await.unwrap() else {
-                panic!("an entry reached it")
-            };
-            assert_eq!((answered, answer.unwrap_err().code.as_str()), (id, NOT_ALLOWED));
-        }
-        host.ask(name::TELL, tell(1, 1, "secret")).unwrap();
-        tokio::select! {
-            heard = other.next() => panic!("{heard:?}"),
-            () = sleep(Duration::from_secs(5)) => {}
-        }
-        other.close().await;
-    };
-    assert_eq!(tokio::join!(talk(&mut here, None, None), asks).0, End::Closed);
-    assert_eq!(page(&host, 1).agent.state, AgentState::Working);
-}
+    let up = Reach::Up { since: WallTime(5), release: "0.1.0".to_owned() };
+    let machine = Machine { id: Some(id(2)), label: "worker".to_owned(), reach: up.clone() };
+    assert_eq!(home.node.machines().await, Ok(vec![machine]));
+    let machine = Machine { id: Some(id(1)), label: "desk".to_owned(), reach: up };
+    assert_eq!(node.node.machines().await, Ok(vec![machine]));
 
-#[tokio::test(start_paused = true)]
-async fn a_home_that_falls_behind_is_cut_off_and_reads_the_rest() {
-    let host = host();
-    let (mut home, mut here) = linked(256).await;
-    let talk = async {
-        let end = talk(&mut here, Some(&host), None).await;
-        drop(here);
-        end
+    home.node.carry(&id(2), name::START, start(1, "work")).await.unwrap();
+    settle().await;
+    let [up, first, second] = &*told(&mut events) else { panic!("something else was told") };
+    let news = |what: &Happened| match what {
+        Happened::News(AgentNews { entry, .. }) => entry.clone(),
+        other => panic!("{other:?}"),
     };
-    let asks = async {
-        settle().await;
-        host.ask(name::START, start(1, "flood")).unwrap();
-        loop {
-            if let Err(end) = home.next().await {
-                break end;
-            }
-        }
-    };
-    assert_eq!(tokio::join!(talk, asks), (End::Cut, End::Cut));
-    assert_eq!(page(&host, 1).agent.last, 2 + 2 * MAX_NEWS.get() as u64, "nothing was lost here");
-}
+    assert_eq!(*up, Happened::Up);
+    assert_eq!([news(first), news(second)], *page(&node.host, 1).entries);
 
-#[tokio::test(start_paused = true)]
-async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        settle().await;
-        host.ask(name::START, start(1, "burst")).unwrap();
-        let mut entries = 0;
-        while entries < BURST + 2 {
-            entries += usize::from(matches!(home.next().await.unwrap(), Heard::Event { .. }));
-        }
-        home.close().await;
-    };
-    assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
-}
+    // The other way round nothing is asked.
+    let Err(MeshError::Refused(refusal)) = list(&node, &id(1)).await else { panic!("it was") };
+    assert_eq!(refusal.code, NOT_ALLOWED);
+    assert_eq!(list(&home, &id(3)).await, Err(MeshError::NoMachine));
 
-#[tokio::test(start_paused = true)]
-async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let serves = async {
-        let end = talk(&mut here, Some(&host), None).await;
-        here.close().await;
-        end
-    };
-    let closes = async {
-        settle().await;
-        for (number, task) in [(1, "work"), (2, "hang")] {
-            host.ask(name::START, start(number, task)).unwrap();
-        }
-        settle().await;
-        host.close().await;
-    };
-    let hears = async {
-        let mut ends = Vec::new();
-        loop {
-            match home.next().await {
-                Ok(Heard::Event { with, .. }) => {
-                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
-                    if matches!(news.entry.event, AgentEvent::Ended { .. }) {
-                        ends.push((news.agent, news.entry.event));
-                    }
-                }
-                Ok(heard) => panic!("{heard:?}"),
-                Err(end) => break (end, ends),
-            }
-        }
-    };
-    let (end, (), (heard_end, ends)) = tokio::join!(serves, closes, hears);
-    assert_eq!((end, heard_end), (End::HostClosed, End::Closed));
-    let both = [1, 2].map(|number| (id(number), ended(AgentEnd::NodeClosed)));
-    assert_eq!(ends, both);
-    // One that comes later is let go at once.
-    let (_home, mut here) = linked(1 << 16).await;
-    assert_eq!(talk(&mut here, Some(&host), None).await, End::HostClosed);
-}
-
-#[tokio::test(start_paused = true)]
-async fn whatever_an_agent_does_reaches_its_home() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        for (number, task) in [(1, "huge"), (2, "deep")] {
-            home.ask(name::START, &start(number, task)).unwrap();
-            // Told as it happens, and read again later.
-            let mut told = None;
-            while told.is_none() {
-                if let Heard::Event { with, .. } = home.next().await.unwrap() {
-                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
-                    told = (news.entry.seq == 3).then_some(news.entry);
-                }
-            }
-            let read = body(&ReadAgent { agent: id(number), after: 2, limit: 1 });
-            let read = home.ask(name::READ, &read).unwrap();
-            let page = loop {
-                if let Heard::Answer { id, answer } = home.next().await.unwrap()
-                    && id == read
-                {
-                    break answer.unwrap();
-                }
-            };
-            let page: AgentPage = serde_json::from_value(Value::Object(page)).unwrap();
-            assert_eq!(page.entries.first(), told.as_ref(), "{task}");
-        }
-        home.close().await;
-    };
-    assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
-}
-
-#[tokio::test(start_paused = true)]
-async fn what_the_home_asks_is_settled_before_it_is_told_more() {
-    let host = host();
-    host.ask(name::START, start(1, "work")).unwrap();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let asks = async {
-        settle().await;
-        let asked = home.ask(name::STOP, &one(1)).unwrap();
-        tokio::select! {
-            biased;
-            heard = home.next() => panic!("{heard:?}"),
-            // It has left by now.
-            () = ready(()) => {}
-        }
-        for input in 0..50 {
-            host.ask(name::TELL, tell(1, input, "x")).unwrap();
-        }
-        let first = home.next().await.unwrap();
-        assert!(matches!(first, Heard::Answer { id, .. } if id == asked), "{first:?}");
-        home.close().await;
-    };
-    assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_order_leaves_at_once_and_what_comes_of_it_is_told() {
-    let host = host();
-    let (mut home, mut here) = linked(1 << 16).await;
-    let (events, mut hears) = broadcast::channel(16);
-    let machine = MachineId::from_random([2; 16]);
-    let remote = Remote::new(machine.clone(), events);
-    let orders = async {
-        settle().await;
-        let asked = Instant::now();
-        remote.carry(name::START, start(1, "work")).await.unwrap();
-        assert!(asked.elapsed() < Duration::from_millis(10), "{:?}", asked.elapsed());
-        settle().await;
-        for seq in 1..=2 {
-            let MeshEvent { machine: of, what } = hears.recv().await.unwrap();
-            let Happened::News(AgentNews { agent, entry }) = what else { panic!("{what:?}") };
-            assert_eq!((of, agent, entry.seq), (machine.clone(), id(1), seq));
-        }
-    };
-    tokio::select! {
-        end = talk(&mut here, Some(&host), None) => panic!("{end}"),
-        end = talk(&mut home, None, Some(&remote)) => panic!("{end}"),
-        () = orders => {}
+    // Each knows the other from now on.
+    for (computer, other) in [(&home, 2), (&node, 1)] {
+        assert_eq!(computer.disk.last().paired()[0].machine(), Some(&id(other)));
     }
+}
 
-    // Once the connection is over, the computer is away.
-    here.close().await;
-    assert_eq!(talk(&mut home, None, Some(&remote)).await, End::Closed);
+#[tokio::test(start_paused = true)]
+async fn a_computer_is_there_again_soon_after_the_network() {
+    let wires = Wires::default();
+    let (home, _node) = connected(&wires).await;
+    for outage in [1, 7, 13, 20, 61, 300] {
+        // What was open never returns: the network comes back with another address.
+        wires.all(HOME, Line::Held);
+        wires.dark(HOME, true);
+        sleep(outage * SECOND).await;
+        wires.dark(HOME, false);
+        let back = Instant::now();
+        while list(&home, &id(2)).await.is_err() {
+            sleep(Duration::from_millis(1)).await;
+        }
+        let took = back.elapsed();
+        assert!(took < DOUBT_AFTER.max(10 * SECOND), "after {outage} s it took {took:?}");
+        sleep(100 * SECOND).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_died_is_replaced_and_nobody_notices() {
+    let wires = Wires::default();
+    let (home, node) = connected(&wires).await;
+    let (mut home_hears, mut node_hears) = (home.node.events(), node.node.events());
+    sleep(100 * SECOND).await;
+    assert_eq!(wires.opened(HOME), 1, "one that is only quiet stays");
+
+    wires.all(HOME, Line::Held);
     let asked = Instant::now();
-    let away = Err(MeshError::Away(End::Closed.to_string()));
-    assert_eq!(remote.carry(name::LIST, Body::new()).await, away);
-    assert_eq!(asked.elapsed(), AWAY_DEADLINE);
+    list(&home, &id(2)).await.unwrap();
+    assert!(asked.elapsed() <= DOUBT_AFTER + SECOND, "{:?}", asked.elapsed());
+    assert_eq!(wires.opened(HOME), 2);
+    // The old one ends for good.
+    sleep(100 * SECOND).await;
+    assert!(!flickered(&mut home_hears) && !flickered(&mut node_hears));
+    assert_eq!(wires.opened(HOME), 2);
 }
 
 #[tokio::test(start_paused = true)]
-async fn each_computer_can_be_the_others_home() {
-    let (ours, theirs) = (host(), host());
-    let (mut near, mut far) = linked(1 << 16).await;
-    let remote = || Remote::new(MachineId::from_random([2; 16]), broadcast::channel(16).0);
-    let (them, us) = (remote(), remote());
-    let orders = async {
-        them.carry(name::START, start(1, "there")).await.unwrap();
-        us.carry(name::START, start(2, "here")).await.unwrap();
+async fn a_connection_that_was_only_slow_is_kept() {
+    let wires = Wires::default();
+    let (home, node) = connected(&wires).await;
+    wires.all(HOME, Line::Held);
+    wires.dark(HOME, true);
+    sleep(DOUBT_AFTER + 2 * SECOND).await;
+    wires.all(HOME, Line::Open);
+    sleep(2 * SECOND).await;
+    wires.dark(HOME, false);
+    sleep(100 * SECOND).await;
+    assert_eq!(wires.opened(HOME), 1);
+    list(&home, &id(2)).await.unwrap();
+    assert!(matches!(node.other().await.reach, Reach::Up { .. }));
+}
+
+/// A connection that the computer of `roster` opens, without a node of its own.
+async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
+    let stream = wires.open(HOME, [10, 0, 0, seed].into()).await.unwrap();
+    let about = crate::node::About {
+        machine: roster.machine().clone(),
+        release: "0.1.0".to_owned(),
+        can: std::collections::BTreeMap::new(),
+        serves: crate::agents::SERVES,
+        expects: None,
     };
-    tokio::select! {
-        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
-        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
-        () = orders => {}
-    }
-    let first = |host, number| page(host, number).entries.remove(0).event;
-    for (host, number, words) in [(&theirs, 1, "there"), (&ours, 2, "here")] {
-        let AgentEvent::Told { text, .. } = first(host, number) else { panic!("its task") };
-        assert_eq!(text.get(), words);
-    }
+    dial(stream, roster, key(1), about, Fresh::new([seed; 33])).await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_newest_connection_of_a_computer_ends_the_one_before() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let mut events = home.node.events();
+    let mut first = dialled(&wires, &node, 11).await;
+    home.is_up().await;
+    let mut second = dialled(&wires, &node, 12).await;
+    let ends = async { while first.next().await.is_ok() {} };
+    assert!(timeout(SECOND, ends).await.is_ok(), "the first one was cut");
+    // It is told over the newer one, and only once that there is one.
+    let hears = async { while second.next().await.is_ok() {} };
+    assert!(timeout(SECOND, hears).await.is_err(), "the second one stays");
+    assert_eq!(told(&mut events), [Happened::Up]);
 }
