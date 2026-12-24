@@ -1,0 +1,420 @@
+//! What the reader makes of a line, case by case. That the shells make the same of it is
+//! `crates/eileen-runtime/tests/it/shells.rs`'s to show.
+
+use super::{
+    Access, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS, Target,
+    Unclear, Word, bash,
+};
+
+/// A word as the tests write it: `[text]`, with a `~` before it for one from the home folder.
+fn word(word: &Word) -> String {
+    format!("{}[{}]", if word.home { "~" } else { "" }, word.text)
+}
+
+/// A line as the tests write it.
+fn show(line: &Line) -> String {
+    let mut shown = String::new();
+    for command in &line.commands {
+        shown += match command.joined {
+            Joined::First => "",
+            Joined::And => " && ",
+            Joined::Or => " || ",
+            Joined::Then => " ; ",
+            Joined::Pipe => " | ",
+        };
+        for setting in &command.settings {
+            shown += &format!("({setting})");
+        }
+        shown += &command.words.iter().map(word).collect::<String>();
+        for redirect in &command.redirects {
+            let stream = redirect.stream.map_or("&".to_owned(), |stream| stream.to_string());
+            shown += &match &redirect.to {
+                Target::Read(file) => format!(" {stream}<{}", word(file)),
+                Target::Write(file) => format!(" {stream}>{}", word(file)),
+                Target::Append(file) => format!(" {stream}>>{}", word(file)),
+                Target::Stream(other) => format!(" {stream}>&{other}"),
+            };
+        }
+    }
+    shown
+}
+
+/// Expects each line to be read as the text beside it.
+fn reads(cases: &[(&str, &str)]) {
+    for (line, expected) in cases {
+        let read = bash(line).unwrap_or_else(|why| panic!("{line:?} is unclear: {why:?}"));
+        assert_eq!(show(&read), *expected, "{line:?}");
+    }
+}
+
+/// Expects each line to be unclear for the reason beside it.
+fn unclear(cases: &[(&str, Unclear)]) {
+    for (line, expected) in cases {
+        assert_eq!(bash(line).map(|read| show(&read)), Err(*expected), "{line:?}");
+    }
+}
+
+#[test]
+fn words_are_what_the_program_gets() {
+    reads(&[
+        ("ls", "[ls]"),
+        ("  ls\t-la  src/x.rs ", "[ls][-la][src/x.rs]"),
+        ("ls a_b.c:d,e@f%g+h-i=j K9", "[ls][a_b.c:d,e@f%g+h-i=j][K9]"),
+        ("p 'a b' \"c d\" '' \"\"", "[p][a b][c d][][]"),
+        ("p a'b c'd\"e f\"g", "[p][ab cde fg]"),
+        ("p '$x `y` \\z \"' \"it's #1 (a) {b} *\"", "[p][$x `y` \\z \"][it's #1 (a) {b} *]"),
+        ("p 'caf\u{e9}' \"\u{4f60}\"", "[p][caf\u{e9}][\u{4f60}]"),
+        ("p 'two\nlines'", "[p][two\nlines]"),
+        ("p \"a\\|b\\.\\!\" 'c\\'", "[p][a\\|b\\.\\!][c\\]"),
+        ("p \"\\\"a\\\\ \\$b \\`c\\`\\\"\"", "[p][\"a\\ $b `c`\"]"),
+        ("ls ~ ~/x ~/'a b'", "[ls]~[]~[/x]~[/a b]"),
+        ("ls '~' \"~/x\"", "[ls][~][~/x]"),
+        ("git show HEAD~1 HEAD^ a^2~3 HEAD~~", "[git][show][HEAD~1][HEAD^][a^2~3][HEAD~~]"),
+        ("p --a=b --c= -d=e", "[p][--a=b][--c=][-d=e]"),
+        ("~/bin/x", "~[/bin/x]"),
+    ]);
+}
+
+#[test]
+fn commands_are_joined_as_written() {
+    reads(&[
+        ("a && b || c ; d | e", "[a] && [b] || [c] ; [d] | [e]"),
+        ("a&&b||c;d|e", "[a] && [b] || [c] ; [d] | [e]"),
+        ("a\nb\n\n\t c\n", "[a] ; [b] ; [c]"),
+        ("a;\nb;", "[a] ; [b]"),
+        ("a &&\nb |\n\nc ||\n d", "[a] && [b] | [c] || [d]"),
+    ]);
+    for line in ["", "  \n", ";", "a &&", "a |", "&& a", "a ; ; b", "a\n;b", "a | && b", "a || "] {
+        assert_eq!(bash(line), Err(Unclear::NoCommand), "{line:?}");
+    }
+}
+
+#[test]
+fn a_redirection_names_its_stream_and_its_file() {
+    reads(&[
+        ("a > x", "[a] 1>[x]"),
+        ("a >x 2>y", "[a] 1>[x] 2>[y]"),
+        ("a >> x 1>>y 2>> z", "[a] 1>>[x] 1>>[y] 2>>[z]"),
+        ("a < x 0<y", "[a] 0<[x] 0<[y]"),
+        ("a &> x", "[a] &>[x]"),
+        ("a 2>&1", "[a] 2>&1"),
+        ("a 1>&2 >&2", "[a] 1>&2 1>&2"),
+        ("a > x 2>&1|b", "[a] 1>[x] 2>&1 | [b]"),
+        ("a > 'x y' b", "[a][b] 1>[x y]"),
+        ("a 2 >x", "[a][2] 1>[x]"),
+        ("a > ~/x", "[a] 1>~[/x]"),
+    ]);
+    unclear(&[
+        ("a>x", Unclear::Redirection),
+        ("a b2>x", Unclear::Redirection),
+        ("a 'b'>x", Unclear::Redirection),
+        ("a &>x>y", Unclear::Redirection),
+        ("a b&>x", Unclear::Redirection),
+        ("a <1-2>x", Unclear::Redirection),
+        ("a 3>x", Unclear::Redirection),
+        ("a 12>x", Unclear::Redirection),
+        ("a &>>x", Unclear::Redirection),
+        ("a >|x", Unclear::Redirection),
+        ("a <>x", Unclear::Redirection),
+        ("a <&2", Unclear::Redirection),
+        ("a >&x", Unclear::Redirection),
+        ("a >&3", Unclear::Redirection),
+        ("a 2>&1x", Unclear::Redirection),
+        ("a 2>&1-", Unclear::Redirection),
+        ("a >>&1", Unclear::Redirection),
+        ("a >", Unclear::Redirection),
+        ("a > ; b", Unclear::Redirection),
+        ("a > > x", Unclear::Redirection),
+        ("a > <x", Unclear::Redirection),
+        ("> x", Unclear::Redirection),
+        ("> x a", Unclear::Redirection),
+        ("a && >x", Unclear::Redirection),
+        ("a << x", Unclear::HereDocument),
+        ("a <<< x", Unclear::HereDocument),
+        ("a <(b)", Unclear::ProcessSubstitution),
+        ("a >(b)", Unclear::ProcessSubstitution),
+    ]);
+}
+
+#[test]
+fn whatever_only_a_shell_can_work_out_is_unclear() {
+    unclear(&[
+        ("ls $HOME", Unclear::Dollar),
+        ("ls \"$HOME\"", Unclear::Dollar),
+        ("ls $(pwd)", Unclear::Dollar),
+        ("ls `pwd`", Unclear::Backquote),
+        ("ls \"`pwd`\"", Unclear::Backquote),
+        ("(ls)", Unclear::Parenthesis),
+        ("ls )", Unclear::Parenthesis),
+        ("{ ls", Unclear::Brace),
+        ("ls a{b,c}", Unclear::Brace),
+        ("ls }", Unclear::Brace),
+        ("ls *.rs", Unclear::Pattern),
+        ("ls a?", Unclear::Pattern),
+        ("ls [ab]", Unclear::Pattern),
+        ("ls ]", Unclear::Pattern),
+        ("[ -f x ]", Unclear::Pattern),
+        ("! ls", Unclear::Exclamation),
+        ("ls a!b", Unclear::Exclamation),
+        ("ls # x", Unclear::Hash),
+        ("ls a#b", Unclear::Hash),
+        ("ls a\\ b", Unclear::Backslash),
+        ("ls \\\nx", Unclear::Backslash),
+        ("ls \"a\\\nb\"", Unclear::Backslash),
+        ("ls \"a\\", Unclear::Unfinished),
+        ("ls \"a\\\"", Unclear::Unfinished),
+        ("ls \"\\\\$x\"", Unclear::Dollar),
+        ("ls &", Unclear::Background),
+        ("ls & ls", Unclear::Background),
+        ("ls |& ls", Unclear::PipeBoth),
+        ("ls ;; ls", Unclear::CaseEnd),
+        ("ls 'a", Unclear::Unfinished),
+        ("ls \"a", Unclear::Unfinished),
+        ("ls caf\u{e9}", Unclear::NotAscii),
+        ("ls\u{a0}x", Unclear::NotAscii),
+        ("ls a\rb", Unclear::Control),
+        ("ls 'a\0b'", Unclear::Control),
+        ("ls '\u{1b}[31m'", Unclear::Control),
+        ("ls \"\u{85}\"", Unclear::Control),
+    ]);
+}
+
+#[test]
+fn whatever_the_shells_read_differently_is_unclear() {
+    unclear(&[
+        ("ls ~x", Unclear::Expansion),
+        ("ls ~+", Unclear::Expansion),
+        ("ls ~'x'", Unclear::Expansion),
+        ("ls a=~/x", Unclear::Expansion),
+        ("ls a:~/x", Unclear::Expansion),
+        ("ls -~x", Unclear::Expansion),
+        ("ls ^x", Unclear::Expansion),
+        ("ls a-^x", Unclear::Expansion),
+        ("ls 'a'^x", Unclear::Expansion),
+        ("ls =ls", Unclear::Expansion),
+        ("ls a==b", Unclear::Expansion),
+        ("ls a:=b", Unclear::Expansion),
+        ("ls ''=b", Unclear::Expansion),
+        ("ls 'a''b'", Unclear::QuotedTwice),
+        ("ls ''''", Unclear::QuotedTwice),
+    ]);
+}
+
+#[test]
+fn a_command_begins_with_a_name_that_no_shell_takes_for_more() {
+    for keyword in super::read::KEYWORDS {
+        for line in [(*keyword).to_owned(), format!("ls && {keyword} x"), format!("'{keyword}' x")]
+        {
+            assert_eq!(bash(&line), Err(Unclear::Keyword), "{line:?}");
+        }
+        assert!(bash(&format!("ls {keyword}")).is_ok(), "{keyword} is a word like any other");
+    }
+    for line in ["- ls", "%1", "+x", "@x", ",x", ": x", "'' x", "'-x'", "' ls'"] {
+        assert_eq!(bash(line), Err(Unclear::Name), "{line:?}");
+    }
+    reads(&[
+        ("./x", "[./x]"),
+        ("/bin/ls", "[/bin/ls]"),
+        ("_x", "[_x]"),
+        ("7z x", "[7z][x]"),
+        ("'my tool' x", "[my tool][x]"),
+    ]);
+}
+
+#[test]
+fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
+    reads(&[
+        ("RUST_BACKTRACE=1 cargo test", "(RUST_BACKTRACE=1)[cargo][test]"),
+        ("CI=1 NO_COLOR=1 a", "(CI=1)(NO_COLOR=1)[a]"),
+        ("RUST_LOG=a::b=debug,c a", "(RUST_LOG=a::b=debug,c)[a]"),
+        ("CARGO_TERM_COLOR=never a", "(CARGO_TERM_COLOR=never)[a]"),
+        ("a CI=1", "[a][CI=1]"),
+    ]);
+    for line in [
+        "PATH=x a",
+        "HOME=x a",
+        "GIT_DIR=x git status",
+        "a && EDITOR=x b",
+        "x=1",
+        "x+=1 a",
+        "1=x a",
+        "CI=1",
+        "CI= a",
+        "CI=a/b a",
+        "CI='1' a",
+        "CI=\"1\" a",
+        "'a=b' c",
+        "./a=b",
+        "ci=1 a",
+    ] {
+        assert_eq!(bash(line), Err(Unclear::Assignment), "{line:?}");
+    }
+    unclear(&[
+        ("CI=$x a", Unclear::Dollar),
+        ("CI=~/x a", Unclear::Expansion),
+        ("'CI'=1 a", Unclear::Expansion),
+    ]);
+}
+
+#[test]
+fn a_commit_message_in_a_here_document_is_one_word() {
+    let message = |text: &str| format!("git commit -m \"$(cat <<'EOF'\n{text}\nEOF\n)\"");
+    let words =
+        |text: &str| bash(&message(text)).map(|line| line.commands[0].words[3].text.clone());
+    for (text, word) in [
+        ("Fix it", "Fix it"),
+        ("Fix it\n\nBecause: a & b | c; #7 <x> *", "Fix it\n\nBecause: a & b | c; #7 <x> *"),
+        ("Fix it\n\n", "Fix it"),
+        ("caf\u{e9}\n EOF\nEOFs", "caf\u{e9}\n EOF\nEOFs"),
+    ] {
+        assert_eq!(words(text).as_deref(), Ok(word), "{text:?}");
+    }
+    for twice in ["a\nEOF\nb", "EOF\nb", "a\nEOF"] {
+        assert_eq!(words(twice), Err(Unclear::Dollar), "its end twice: {twice:?}");
+    }
+    for bad in ["(", ")", "'", "\"", "`", "$", "\\"] {
+        assert_eq!(words(&format!("a {bad} b")), Err(Unclear::Dollar), "{bad:?} in the text");
+    }
+    for other in [
+        "a \"$(cat <<EOF\nx\nEOF\n)\"",
+        "a \"$(cat <<-'EOF'\nx\nEOF\n)\"",
+        "a \"$(cat <<'EOF' >y\nx\nEOF\n)\"",
+        "a \"$(cat x <<'EOF'\nx\nEOF\n)\"",
+        "a \"$(cat <<'END'\nx\nEND\n)\"",
+        "a \"$(cat <<'EOF'\nx\nEOF\n); b\"",
+        "a \"$(cat <<'EOF'\nx\nEOF )\"",
+        "a \"x$(cat <<'EOF'\nx\nEOF\n)\"",
+        "a $(cat <<'EOF'\nx\nEOF\n)",
+    ] {
+        assert_eq!(bash(other), Err(Unclear::Dollar), "{other:?}");
+    }
+    reads(&[("a \"$(cat <<'EOF'\nx\nEOF\n)\" -q | b", "[a][x][-q] | [b]")]);
+}
+
+/// The folders of each command of `line`, each as the `cd` words that lead to it.
+fn folders(line: &str) -> Vec<Vec<String>> {
+    let read = bash(line).unwrap_or_else(|why| panic!("{line:?} is unclear: {why:?}"));
+    let chain = |folder: &Vec<Word>| folder.iter().map(word).collect::<String>();
+    read.commands.iter().map(|command| command.folders.iter().map(chain).collect()).collect()
+}
+
+#[test]
+fn a_command_runs_where_every_cd_before_it_may_have_led() {
+    for (line, expected) in [
+        ("a && b", vec![vec![""], vec![""]]),
+        ("cd x && a", vec![vec![""], vec!["[x]"]]),
+        ("cd x && cd y && a", vec![vec![""], vec!["[x]"], vec!["[x][y]"]]),
+        ("cd x && a | b", vec![vec![""], vec!["[x]"], vec!["[x]"]]),
+        ("cd x; a", vec![vec![""], vec!["[x]", ""]]),
+        ("cd x\na && b", vec![vec![""], vec!["[x]", ""], vec!["[x]", ""]]),
+        ("cd x || a", vec![vec![""], vec![""]]),
+        ("cd x || a && b", vec![vec![""], vec![""], vec!["[x]", ""]]),
+        ("cd x && a || b", vec![vec![""], vec!["[x]"], vec!["", "[x]"]]),
+        ("a || cd x && b", vec![vec![""], vec![""], vec!["", "[x]"]]),
+        ("a && cd x; b", vec![vec![""], vec![""], vec!["[x]", ""]]),
+        ("cd x && cd /y && a", vec![vec![""], vec!["[x]"], vec!["[/y]"]]),
+        ("cd x && cd ~/y && a", vec![vec![""], vec!["[x]"], vec!["~[/y]"]]),
+        ("cd /y; cd /z; a", vec![vec![""], vec!["[/y]", ""], vec!["[/z]", "[/y]", ""]]),
+        ("cd ~ >x 2>&1 && a", vec![vec![""], vec!["~[]"]]),
+        ("a cd x && b", vec![vec![""], vec![""]]),
+    ] {
+        assert_eq!(folders(line), expected, "{line:?}");
+    }
+    for line in [
+        "cd",
+        "cd -",
+        "cd -P x",
+        "cd -- x",
+        "cd +1",
+        "cd ''",
+        "cd a b",
+        "cd x | a",
+        "a | cd x",
+        "'cd' x | a",
+    ] {
+        assert_eq!(bash(line), Err(Unclear::Folder), "{line:?}");
+    }
+}
+
+/// The marks of `line`: how each path is used, the path, and `in` its folder when that is not
+/// the one the line starts in.
+fn marks(line: &str) -> Vec<String> {
+    let read = bash(line).unwrap_or_else(|why| panic!("{line:?} is unclear: {why:?}"));
+    let shown = |mark: &super::Mark| {
+        let how = match mark.access {
+            Access::Read => "read",
+            Access::Write => "write",
+            Access::Either => "either",
+        };
+        let folder: String = mark.folder.iter().map(word).collect();
+        let folder = if folder.is_empty() { folder } else { format!(" in {folder}") };
+        format!("{} {how} {}{folder}", mark.command, word(&mark.path))
+    };
+    read.marks().iter().map(shown).collect()
+}
+
+#[test]
+fn every_path_a_line_names_or_may_name_is_marked() {
+    for (line, expected) in [
+        ("x", vec!["0 either [.]"]),
+        ("x a -v --long", vec!["0 either [.]", "0 either [a]"]),
+        ("x ~ '~/y'", vec!["0 either [.]", "0 either ~[]", "0 either [~/y]"]),
+        ("x --out=../y", vec!["0 either [.]", "0 either [../y]"]),
+        ("x of=/y", vec!["0 either [.]", "0 either [of=/y]", "0 either [/y]"]),
+        ("x -f../y -o/z -Wall", vec!["0 either [.]", "0 either [../y]", "0 either [/z]"]),
+        ("x '-f\\y'", vec!["0 either [.]", "0 either [\\y]"]),
+        ("x -d @/y", vec!["0 either [.]", "0 either [@/y]", "0 either [/y]"]),
+        ("x --d=@/y", vec!["0 either [.]", "0 either [@/y]", "0 either [/y]"]),
+        ("x '' --y= -", vec!["0 either [.]"]),
+        ("./x", vec!["0 either [.]", "0 read [./x]"]),
+        ("~/x", vec!["0 either [.]", "0 read ~[/x]"]),
+        (
+            "x > a 2>> b < c &> d 2>&1",
+            vec!["0 either [.]", "0 write [a]", "0 write [b]", "0 read [c]", "0 write [d]"],
+        ),
+        ("x /dev/null > /dev/null 2>/dev/null", vec!["0 either [.]"]),
+        (
+            "cd s && x a",
+            vec!["0 either [.]", "0 either [s]", "1 either [.] in [s]", "1 either [a] in [s]"],
+        ),
+        (
+            "cd s; x a",
+            vec![
+                "0 either [.]",
+                "0 either [s]",
+                "1 either [.] in [s]",
+                "1 either [a] in [s]",
+                "1 either [.]",
+                "1 either [a]",
+            ],
+        ),
+    ] {
+        assert_eq!(marks(line), expected, "{line:?}");
+    }
+    let names: Vec<_> =
+        bash("a b; c d").unwrap().marks().into_iter().map(|mark| mark.name).collect();
+    assert_eq!(names, ["command#0", "command#1", "command#2", "command#3"]);
+}
+
+#[test]
+fn a_line_past_a_limit_is_unclear() {
+    let limits = [
+        (
+            format!("a '{}'", "x".repeat(MAX_BYTES - 4)),
+            format!("a '{}'", "x".repeat(MAX_BYTES - 3)),
+        ),
+        (vec!["a"; MAX_COMMANDS].join(";"), vec!["a"; MAX_COMMANDS + 1].join(";")),
+        (format!("a{}", " -v".repeat(MAX_WORDS - 1)), format!("a{}", " -v".repeat(MAX_WORDS))),
+        (format!("a{}", " b".repeat(MAX_MARKS - 1)), format!("a{}", " b".repeat(MAX_MARKS))),
+        (cds(MAX_FOLDERS - 1), cds(MAX_FOLDERS)),
+    ];
+    for (most, more) in limits {
+        assert!(bash(&most).is_ok(), "{:.40}", most);
+        assert_eq!(bash(&more), Err(Unclear::TooMuch), "{more:.40}");
+    }
+}
+
+/// `count` folders one after the other, each of which may have failed.
+fn cds(count: usize) -> String {
+    (0..count).map(|n| format!("cd /{n}; ")).collect::<String>() + "a"
+}
