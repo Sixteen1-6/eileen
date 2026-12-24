@@ -10,8 +10,9 @@
 //!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
 //!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
 //!   word list with its localized forms ([`send_like`]), per-app grants, the per-call tier
-//!   those rules set ([`tiers`]), whether closing a window could lose work ([`unsaved`]), and the
-//!   host and address of a browser's page ([`address`]).
+//!   those rules set ([`tiers`]), the checks right before each input event ([`guard`]), whether
+//!   closing a window could lose work ([`unsaved`]), and the host and address of a browser's page
+//!   ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
 //!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]), what
 //!   `desktop_wait_for` waits for ([`wait`]), what the user sees before input and the wait in
@@ -84,6 +85,7 @@ pub mod categories;
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod guard;
 pub mod intent;
 pub mod keys;
 pub mod mapping;
