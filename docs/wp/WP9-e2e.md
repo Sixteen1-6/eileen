@@ -56,7 +56,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+### 2026-12-23: does a skill beat no skill? (`wp9/eval-verdicts`)
+
+The first piece of the evaluation framework (BUILD.md section 4.9, decision D87, both in #169):
+`eileen_e2e::eval`, pure functions with no process, clock or model.
+
+- `plan` lists every run before the first: each case, on each repeat, with the skill and without
+  it, side by side, and the arm that goes first alternates over cases and repeats.
+- `judge` pairs the results and says `Helps`, `Hurts`, `NoGain` or `Unproven` with the reason. The
+  cost it judges by is declared before the run: model turns by default, or tokens.
+- `eval::stats`: pass^k and pass@k, Wilson intervals, the exact sign-flip test over cases, the
+  Holm correction, and the smallest difference a run could have shown.
+- Judging one skill takes at least seven different requests, and more when several are judged at
+  once (`cases_needed`). B8's three pairs can show a direction and never a proof.
+
+Read first, at the commits the module doc names: Pi, Harbor, tau2-bench and Inspect. Next: suites
+as files in `evals/`, the runner with a budget, and the report, against stand-in models. Then the
+first real run, which waits for the owner's word because it spends his Claude plan's included limits.
 
 ## Surprises
 

@@ -218,6 +218,17 @@ prefixed_ulid!(
     "route"
 );
 
+prefixed_ulid!(
+    /// One agent on a computer of the user's (Mesh), made by whoever asks for it to start.
+    AgentId,
+    "agent"
+);
+prefixed_ulid!(
+    /// One message to an agent on another computer, made by whoever sends it.
+    AgentInputId,
+    "input"
+);
+
 /// Declares a string newtype validated on construction, with serde and a schema pattern.
 macro_rules! validated_string {
     (
@@ -540,6 +551,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<RecordingId>();
     r.add::<ProposalId>();
     r.add::<RouteProposalId>();
+    r.add::<AgentId>();
+    r.add::<AgentInputId>();
     r.add::<MachineHash>();
     r.add::<InstallId>();
     r.add::<SkillId>();
