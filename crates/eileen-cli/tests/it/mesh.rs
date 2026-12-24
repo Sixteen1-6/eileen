@@ -132,10 +132,11 @@ async fn place(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// The parts of a node, whose door to the person's own sessions has a tool and this process's name.
+/// The parts of a node. Its door to the person's own sessions, which has a tool, is called `door`.
 fn parts(
     data_dir: &Path,
     session: SessionId,
+    door: &str,
     clock: &Arc<dyn Clock>,
     jobs: &Jobs,
     stub: Option<Stub>,
@@ -151,7 +152,7 @@ fn parts(
     };
     let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
     let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    let door = Door { pipe: format!("eileen-mesh-test-{}", id()), tools, calls };
+    let door = Door { pipe: format!("eileen-mesh-{door}-{}", id()), tools, calls };
     make(&root, &RoutingConfig::default(), door, stub)
 }
 
@@ -178,7 +179,7 @@ impl Node {
         routes.make().unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let (session, jobs) = (SessionId::from_parts(1, id().into()), Jobs::new());
-        let (hub, starter) = parts(&data, session, &clock, &jobs, routes.stub).unwrap();
+        let (hub, starter) = parts(&data, session, "test", &clock, &jobs, routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -462,12 +463,12 @@ async fn a_node_has_the_door_it_was_given_and_shares_it_with_no_other() {
     let name = "a_node_has_the_door_it_was_given_and_shares_it_with_no_other";
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, HELLO);
-    let (clock, other): (Arc<dyn Clock>, _) = (Arc::new(SystemClock::new()), node.place.join("b"));
-    let session = SessionId::from_parts(2, id().into());
-    let Err(CliError::Wiring(why)) = parts(&other, session, &clock, &Jobs::new(), None) else {
-        panic!("one door for two nodes");
-    };
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let (data, session) = (node.place.join("other"), SessionId::from_parts(2, id().into()));
+    let another = |door| parts(&data, session, door, &clock, &Jobs::new(), None);
+    let Err(CliError::Wiring(why)) = another("test") else { panic!("one door for two nodes") };
     assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+    assert!(another("other").is_ok(), "two nodes, as a node runs beside `eileen run`");
     node.close().await;
 }
 
