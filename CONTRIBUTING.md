@@ -75,8 +75,7 @@ updates [docs/PLAYBOOK.md](docs/PLAYBOOK.md), or says under "Playbook" why it is
 Every convention is enforced by a check, and every check runs locally with one command:
 `cargo xtask ci` runs what the pull request lane runs, and `cargo xtask lint-repo` runs the fast
 repository checks in seconds. Each failure names its check, the file and line, the fix and the
-command that reproduces it. The thirty checks are listed in [docs/BUILD.md](docs/BUILD.md) section
-4b.3.
+command that reproduces it. The checks are listed in [docs/BUILD.md](docs/BUILD.md) section 4b.3.
 
 <!-- checks:start -->
 WP0 phase B's `cargo xtask codegen` renders the check registry here (number, convention, how it
