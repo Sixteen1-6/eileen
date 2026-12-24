@@ -113,7 +113,7 @@ impl Bench {
         let (harness, harness_given) = held("harness", HARNESS);
         let (servers, servers_given) = held("servers", SERVERS);
         let (sender, calls) = channel::bounded("test.calls", CALLS);
-        let hub = Hub::new(vec![harness, servers], sender).unwrap();
+        let hub = Hub::new(vec![harness, servers], Some(sender)).unwrap();
         let lines = hub.lines();
         let shutdown = Shutdown::new();
         let run = run(hub, &shutdown);
@@ -128,9 +128,14 @@ impl Bench {
 
     /// Sends an input as a component does.
     fn sends(&self, body: Input) -> Result<(), Backpressure> {
-        let ctx = TraceCtx { call: Some(call_id()), ..TraceCtx::default() };
-        self.inputs.send(Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx, body })
+        self.inputs.send(input(Some(call_id()), body))
     }
+}
+
+/// An input as a component sends it. The answer to a call comes under `call`.
+fn input(call: Option<CallId>, body: Input) -> Envelope<Input> {
+    let ctx = TraceCtx { call, ..TraceCtx::default() };
+    Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx, body }
 }
 
 fn run(hub: Hub, shutdown: &Shutdown) -> JoinHandle<Result<(), HubError>> {
@@ -194,6 +199,7 @@ fn call(caller: Caller) -> ToolCallRequest {
         paths: vec![],
         urls: vec![],
         traceparent: None,
+        tool_use_id: None,
     }
 }
 
@@ -285,14 +291,7 @@ async fn what_nobody_can_take_is_refused_at_once() {
     ] {
         assert_eq!(bench.sends(Input::ToolCall(call(caller.clone()))), Err(NOBODY), "{caller:?}");
     }
-    let unnumbered = Input::ToolCall(call(shim(ShimRole::Worker(session(1)))));
-    let unnumbered = Envelope {
-        seq: 0,
-        at: WallTime(0),
-        mono: MonoTime(0),
-        ctx: TraceCtx::default(),
-        body: unnumbered,
-    };
+    let unnumbered = input(None, Input::ToolCall(call(shim(ShimRole::Worker(session(1))))));
     assert_eq!(bench.inputs.send(unnumbered), Err(NOBODY), "a call nobody could answer");
     // Neither of these waits for anything.
     assert_eq!(bench.sends(did(9)), Ok(()), "what a session without an agent still does");
@@ -315,6 +314,18 @@ async fn the_persons_own_calls_go_to_who_made_the_hub() {
     assert_eq!(soon(bench.calls.recv()).await, Some((call_id(), asks)));
     soon(bench.lines.send(ctx(5), reply())).await;
     assert_eq!(next(&mut bench.servers).await, (ctx(5), reply()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_persons_own_calls_are_refused_at_once_where_nobody_takes_them() {
+    let (component, given) = held("all", &SENT);
+    let shutdown = Shutdown::new();
+    let run = run(Hub::new(vec![component], None).unwrap(), &shutdown);
+    let (inputs, _effects) = soon(given).await.unwrap();
+    let asks = Input::ToolCall(call(shim(ShimRole::Session)));
+    assert_eq!(inputs.send(input(Some(call_id()), asks)), Err(NOBODY));
+    shutdown.trigger();
+    assert_eq!(soon(run).await.unwrap(), Ok(()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -360,8 +371,7 @@ async fn broken(ends: impl FnOnce() -> Result<(), ComponentError> + Send + 'stat
         told.await.unwrap();
         ends()
     });
-    let (calls, _) = channel::bounded("test.calls", CALLS);
-    let hub = Hub::new(vec![quiet("servers", SERVERS), broken], calls).unwrap();
+    let hub = Hub::new(vec![quiet("servers", SERVERS), broken], None).unwrap();
     let (lines, shutdown) = (hub.lines(), Shutdown::new());
     let mut line = soon(lines.open(session(1), ctx(1))).await.unwrap();
     let mut run = run(hub, &shutdown);
@@ -396,8 +406,7 @@ fn a_component_that_does_not_end_is_aborted_and_no_agent_waits_for_it() {
             ctx.shutdown.wait().await;
             Err(an_error("servers"))
         });
-        let (calls, _) = channel::bounded("test.calls", CALLS);
-        let hub = Hub::new(vec![stuck, servers, quiet("other", &[])], calls).unwrap();
+        let hub = Hub::new(vec![stuck, servers, quiet("other", &[])], None).unwrap();
         let mut line = soon(hub.lines().open(session(1), ctx(1))).await.unwrap();
         let shutdown = Shutdown::new();
         let start = Instant::now();
@@ -427,8 +436,7 @@ fn a_run_that_is_dropped_ends_as_one_that_is_told_to() {
             tidied.send(()).unwrap();
             Ok(())
         });
-        let (calls, _) = channel::bounded("test.calls", CALLS);
-        let hub = Hub::new(vec![stuck, servers], calls).unwrap();
+        let hub = Hub::new(vec![stuck, servers], None).unwrap();
         let mut line = soon(hub.lines().open(session(1), ctx(1))).await.unwrap();
         let shutdown = Shutdown::new();
         let run = hub.run(folder(), run_id(), shutdown.clone());
@@ -449,8 +457,7 @@ fn a_run_that_is_dropped_ends_as_one_that_is_told_to() {
 #[test]
 fn every_effect_of_an_agent_has_one_component_that_takes_it() {
     let hub = |accepts: &[&'static [EffectFamily]]| {
-        let (calls, _) = channel::bounded("test.calls", CALLS);
-        Hub::new(accepts.iter().map(|accepts| quiet("a", accepts)).collect(), calls).map(drop)
+        Hub::new(accepts.iter().map(|accepts| quiet("a", accepts)).collect(), None).map(drop)
     };
     let (worker, hook, reply) = (EffectFamily::Worker, EffectFamily::Hook, EffectFamily::ToolReply);
     assert_eq!(hub(&[HARNESS, SERVERS]), Ok(()));

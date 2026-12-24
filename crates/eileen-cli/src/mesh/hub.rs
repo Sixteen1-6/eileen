@@ -9,7 +9,8 @@
 //!   since the line opened, so it never waits for room, and it never comes before the start.
 //! - **Nobody is left waiting.** A hook or a call that no agent can take now is refused at once,
 //!   and its component answers it.
-//! - **The calls of the person's own sessions** are no agent's. They go to whoever made the hub.
+//! - **The calls of the person's own sessions** are no agent's. They go to whoever made the hub, if
+//!   they take them, and are refused at once if not.
 //! - **The components run together.** One that ends by itself ends the run with its name, and that
 //!   closes every line. A run that is dropped ends as one that is told to, so that each component
 //!   still has its time to end what it started.
@@ -90,14 +91,15 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Joins `components`. `calls` takes the calls of the person's own sessions.
+    /// Joins `components`. `calls` takes the calls of the person's own sessions. Without it those
+    /// are refused.
     ///
     /// # Errors
     ///
     /// [`HubError::Twice`] and [`HubError::Unserved`].
     pub fn new(
         components: Vec<Box<dyn Component>>,
-        calls: Sender<OwnersCall>,
+        calls: Option<Sender<OwnersCall>>,
     ) -> Result<Self, HubError> {
         let mut queues = BTreeMap::new();
         let mut joined = Vec::with_capacity(components.len());
@@ -192,7 +194,7 @@ pub struct Lines(Arc<Shared>);
 struct Shared {
     /// The queue of the component that takes each kind of effect.
     queues: BTreeMap<EffectFamily, mpsc::Sender<Envelope<Effect>>>,
-    calls: Sender<OwnersCall>,
+    calls: Option<Sender<OwnersCall>>,
     /// The open lines. `None` once the hub has closed.
     open: Mutex<Option<BTreeMap<WorkerSessionId, Sender<Heard>>>>,
 }
@@ -343,7 +345,7 @@ impl Inputs {
                 self.0.give(session, Heard::Call(id, request)).unwrap_or(Err(NOBODY))
             }
             Caller::Shim { role: ShimRole::Session, .. } => {
-                let calls = &self.0.0.calls;
+                let calls = self.0.0.calls.as_ref().ok_or(NOBODY)?;
                 let full = |_| Backpressure { capacity: calls.capacity() };
                 calls.try_send((id, request)).map_err(full)
             }
