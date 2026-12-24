@@ -1583,8 +1583,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
     `eileen-contracts`, the file's own in `tools::tests` and `it::wire`. Each line that keeps a
     promise above was taken out once, and a test failed each time.
-  - **Not verified.** The Windows and Linux lines were read, not compiled, on the Mac this was
-    built on. The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+  - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+    That only the user can open the file is looked at here on macOS alone, and on Windows by the
+    tests of `ipc::write_user_only`.
   - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
     the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
     and `session` tools in `eileen run`.
