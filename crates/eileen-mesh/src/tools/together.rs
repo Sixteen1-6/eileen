@@ -24,3 +24,23 @@ pub(super) async fn all<T: Send>(asked: Vec<Asked<'_, T>>) -> Vec<T> {
     .await;
     asked.into_iter().filter_map(|(_, answer)| answer).collect()
 }
+
+/// Ends with the first of `asked` that comes to something `enough`, or once all have come to
+/// something. Says whether one was enough.
+pub(super) async fn first<T: Send>(
+    mut asked: Vec<Asked<'_, T>>,
+    enough: impl Fn(&T) -> bool + Send,
+) -> bool {
+    poll_fn(|cx| {
+        let mut found = false;
+        asked.retain_mut(|one| match one.as_mut().poll(cx) {
+            Poll::Ready(value) => {
+                found |= enough(&value);
+                false
+            }
+            Poll::Pending => true,
+        });
+        if found || asked.is_empty() { Poll::Ready(found) } else { Poll::Pending }
+    })
+    .await
+}

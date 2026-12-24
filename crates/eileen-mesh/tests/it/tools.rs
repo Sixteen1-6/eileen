@@ -2,6 +2,7 @@
 //! computer can go away, keep silent, answer late or lose its answers.
 
 mod trouble;
+mod wait;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -48,8 +49,9 @@ impl SessionStarter for Player {
                 let Some(summary) = turn(&words, &mut session).await else {
                     return AgentEnd::Exited;
                 };
+                let failed = words.starts_with("fail");
                 let summary = Untrusted::new(summary);
-                session.report(AgentEvent::TurnEnded { failed: false, summary });
+                session.report(AgentEvent::TurnEnded { failed, summary });
                 words = loop {
                     match session.next().await {
                         Some(Told::Message(_, words)) => break words,
@@ -66,8 +68,14 @@ impl SessionStarter for Player {
 async fn turn(words: &str, session: &mut Session) -> Option<String> {
     let (what, rest) = words.split_once(' ').unwrap_or((words, ""));
     match what {
-        // Works until it is interrupted.
-        "work" => session.next().await.map(|_| "interrupted".to_owned()),
+        // Works for so many seconds, or until it is interrupted.
+        "work" => {
+            let turn = Duration::from_secs(rest.parse().unwrap_or(1_000_000));
+            match timeout(turn, session.next()).await {
+                Ok(told) => told.map(|_| "interrupted".to_owned()),
+                Err(_) => Some(format!("worked {rest}")),
+            }
+        }
         "ask" => {
             let text = Untrusted::new(rest.to_owned());
             let choices = ["red", "blue"].map(|word| Untrusted::new(word.to_owned())).to_vec();
@@ -78,7 +86,24 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
                 Told::Message(..) => panic!("told while it waits"),
             }
         }
-        _ => Some(format!("did {words}")),
+        "use" => {
+            for (id, tool, input) in [
+                ("a", "Read", json!({"file_path": "notes.md"})),
+                ("b", "Bash", json!({"command": "cargo test", "timeout": 5})),
+                ("c", "Read", json!({"file_path": "notes.md"})),
+            ] {
+                let id = Untrusted::new(id.to_owned());
+                let (tool, input) = (Untrusted::new(tool.to_owned()), Untrusted::new(input));
+                session.report(AgentEvent::ToolUsed { id: id.clone(), tool, input });
+                session.report(AgentEvent::ToolDone { ok: *id.get() != "b", id });
+            }
+            Some("used them".to_owned())
+        }
+        "leave" => None,
+        _ => {
+            session.report(AgentEvent::Said { text: Untrusted::new(words.to_owned()) });
+            Some(format!("did {words}"))
+        }
     }
 }
 
@@ -238,6 +263,12 @@ impl World {
         started["agent"].clone()
     }
 
+    async fn wait(&self, agents: &[&Value], within_s: u64) -> (Value, Duration) {
+        let asked = Instant::now();
+        let args = json!({"agents": agents, "within_s": within_s});
+        (self.call("mesh_wait", args).await.unwrap(), asked.elapsed())
+    }
+
     /// The first computer's agent a second later, which is enough for a turn that does not work on.
     async fn later(&self) -> Value {
         sleep(SECOND).await;
@@ -275,6 +306,17 @@ fn tools(net: &Net, clock: &Arc<ManualClock>) -> MeshTools {
     MeshTools::new(Arc::new(Carried(net.clone())), clock, CoreRng::from_seed(1))
 }
 
+/// The ids in one part of what a wait gives.
+fn ids(waited: &Value, part: &str) -> Vec<Value> {
+    let part = waited[part].as_array().unwrap().iter();
+    part.map(|one| match &one["agent"] {
+        Value::Object(agent) => agent["agent"].clone(),
+        Value::String(_) => one["agent"].clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => one.clone(),
+    })
+    .collect()
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_model_starts_an_agent_gives_it_more_work_and_stops_it() {
     let world = World::new(&["Desk", "Laptop"]);
@@ -310,6 +352,40 @@ async fn a_model_starts_an_agent_gives_it_more_work_and_stops_it() {
     let stopped = world.call("mesh_stop", json!({"agent": agent})).await.unwrap();
     assert_eq!(stopped["state"], "ended");
     assert_eq!(world.count().await, [1, 0], "it is still there to be read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_hears_what_an_agent_did_and_reads_it() {
+    let world = World::new(&["Desk"]);
+    let agent = &world.start("Desk", "use").await;
+    let (waited, _) = world.wait(&[agent], 45).await;
+    let recap = &waited["ready"][0];
+    assert_eq!((&recap["agent"]["agent"], &recap["agent"]["state"]), (agent, &json!("idle")));
+    assert_eq!((&recap["task"], &recap["said"]), (&json!("use"), &json!("used them")));
+    let tools = json!([
+        {"tool": "Read", "on": "notes.md", "times": 2, "failed": 0},
+        {"tool": "Bash", "on": "cargo test", "times": 1, "failed": 1},
+    ]);
+    assert_eq!((&recap["tools"], &recap["older"]), (&tools, &json!(0)));
+
+    world.call("mesh_tell", json!({"agent": agent, "text": "more"})).await.unwrap();
+    let (waited, _) = world.wait(&[agent], 45).await;
+    let second = &waited["ready"][0];
+    assert_eq!((&second["task"], &second["told"]), (&json!(null), &json!("more")));
+    assert_eq!((&second["said"], &second["tools"]), (&json!("did more"), &json!([])));
+
+    let new = json!({"agent": agent, "after": recap["until"]});
+    let recap = world.call("mesh_recap", new).await.unwrap();
+    assert_eq!((&recap["told"], &recap["until"]), (&second["told"], &second["until"]));
+    let whole = world.call("mesh_recap", json!({"agent": agent})).await.unwrap();
+    assert_eq!((&whole["task"], &whole["told"]), (&json!("use"), &json!("more")));
+
+    world.clock.advance(SECOND * 5);
+    let read = world.call("mesh_read", json!({"agent": agent, "limit": 2})).await.unwrap();
+    let entries = read["entries"].as_array().unwrap();
+    assert_eq!((entries.len(), &read["next"], &read["cut"]), (2, &json!(null), &json!(false)));
+    assert_eq!(entries[1]["event"]["summary"], "did more");
+    assert_eq!((&entries[1]["ago_s"], &read["agent"]["for_s"]), (&json!(5), &json!(5)));
 }
 
 #[tokio::test(start_paused = true)]

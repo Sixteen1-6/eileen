@@ -1,5 +1,7 @@
 //! What the tools do about computers and agents that fail them.
 
+use std::slice::from_ref;
+
 use eileen_contracts::ids::AgentId;
 
 use super::*;
@@ -48,6 +50,8 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
     let after = World { tools: tools(&world.net, &world.clock), ..world };
     let two = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(two.starts_with("Two computers say that they have the agent"), "{two}");
+    let two = after.call("mesh_wait", json!({"agents": [agent]})).await.unwrap_err();
+    assert!(two.starts_with("Two computers say that they have the agent"), "{two}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -55,6 +59,8 @@ async fn an_agent_of_a_forgotten_computer_is_lost() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "work").await;
     world.net.set(0, Way::Forgotten);
+    let (waited, took) = world.wait(&[&agent], 45).await;
+    assert_eq!((took, ids(&waited, "lost")), (Duration::ZERO, vec![agent.clone()]));
     let tell = json!({"agent": agent, "text": "a"});
     let words = world.call("mesh_tell", tell.clone()).await.unwrap_err();
     assert!(words.contains("is not paired with this computer any more"), "{words}");
@@ -62,13 +68,19 @@ async fn an_agent_of_a_forgotten_computer_is_lost() {
     let after = World { tools: tools(&world.net, &world.clock), ..world };
     let words = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(words.starts_with("No computer has the agent"), "{words}");
+    let (waited, took) = after.wait(&[&agent], 45).await;
+    assert_eq!((took, ids(&waited, "lost")), (Duration::ZERO, vec![agent]));
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_agent_of_a_restarted_computer_is_lost() {
-    let world = World::new(&["Desk"]);
+async fn an_agent_of_a_restarted_computer_is_lost_and_ends_a_wait() {
+    let world = World::new(&["Desk", "Laptop"]);
+    let there = world.start("Laptop", "work").await;
     let gone = world.start("Desk", "work").await;
     world.net.set(0, Way::Restarted);
+    let (waited, took) = world.wait(&[&there, &gone], 45).await;
+    assert_eq!((took, ids(&waited, "lost")), (Duration::ZERO, vec![gone.clone()]));
+    assert_eq!(ids(&waited, "working"), [there]);
     let words = world.call("mesh_stop", json!({"agent": gone})).await.unwrap_err();
     assert!(words.contains("An agent ends with the Eileen that ran it"), "{words}");
 }
@@ -104,6 +116,9 @@ async fn every_call_ends_in_time_with_words_whatever_a_computer_does() {
             }
             world.net.set(0, way);
             for (tool, args) in [
+                ("mesh_wait", json!({"agents": [agent], "within_s": 30})),
+                ("mesh_recap", json!({"agent": agent})),
+                ("mesh_read", json!({"agent": agent})),
                 ("mesh_answer", json!({"agent": agent, "question": 1, "answers": ["a"]})),
                 ("mesh_tell", json!({"agent": agent, "text": "more"})),
                 ("mesh_interrupt", json!({"agent": agent})),
@@ -111,6 +126,10 @@ async fn every_call_ends_in_time_with_words_whatever_a_computer_does() {
                 ("mesh_stop", json!({"agent": agent})),
             ] {
                 match world.call(tool, args).await {
+                    // It is neither ready nor lost: nobody can say how it is.
+                    Ok(waited) if tool == "mesh_wait" => {
+                        assert_eq!(ids(&waited, "away"), from_ref(&agent), "{way:?}: {waited}");
+                    }
                     Ok(answer) => assert!(matches!(way, Way::Late(9 | 40)), "{way:?}: {answer}"),
                     Err(words) => assert!(words.contains("\"Desk\""), "{tool} {way:?}: {words}"),
                 }
@@ -130,6 +149,8 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
     for (tool, args, says) in [
         ("mesh_start", json!({"machine": "Desk", "name": "a"}), "missing field `task`"),
         ("mesh_start", start, "mesh_list shows what it can start"),
+        ("mesh_wait", json!({"agents": []}), "name 1 to 16 agents"),
+        ("mesh_wait", json!({"agents": vec![nobody(); 3], "within_s": -1}), "invalid value"),
         ("mesh_tell", json!({"agent": "Desk", "text": "a"}), "expected the prefix `agent_`"),
         ("mesh_answer", json!({"agent": agent, "question": 1, "answers": ["a"]}), "mesh_recap"),
     ] {

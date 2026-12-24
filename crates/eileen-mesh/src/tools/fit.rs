@@ -34,25 +34,39 @@ const fn room_of(letter: char) -> usize {
     }
 }
 
-/// `text`, a name or a path, if it takes at most `most`. Otherwise its start and its end, which
-/// between them say what it is, with a mark where the rest was.
+/// `text` if it takes at most `most`. Otherwise its start and its end, which between them say what
+/// a report is about and what it came to, with how much is left out where that was.
+pub(super) fn text(text: &str, most: usize) -> String {
+    cut(text, most, |left_out| format!(" [... {left_out} characters left out ...] "))
+}
+
+/// The same for a name, a path or a command, which only show that something is left out.
 pub(super) fn name(text: &str, most: usize) -> String {
-    const MARK: &str = "…";
+    cut(text, most, |_| "…".to_owned())
+}
+
+fn cut(text: &str, most: usize, mark: impl Fn(usize) -> String) -> String {
     if room(text) <= most {
         return text.to_owned();
     }
-    let Some(rest) = most.checked_sub(room(MARK)) else { return String::new() };
+    let all = text.chars().count();
+    // No mark is longer than the one that says everything is left out.
+    let Some(rest) = most.checked_sub(room(&mark(all))) else {
+        return if most >= room("…") { "…".to_owned() } else { String::new() };
+    };
     let start = within(text.chars(), rest.div_ceil(2));
     let end = within(text.chars().rev(), rest.saturating_sub(start.room));
     let head = text.get(..start.bytes).unwrap_or_default();
     let tail = text.get(text.len().saturating_sub(end.bytes)..).unwrap_or_default();
-    format!("{head}{MARK}{tail}")
+    let left_out = all.saturating_sub(start.letters + end.letters);
+    format!("{head}{}{tail}", mark(left_out))
 }
 
 /// So much of a text.
 #[derive(Default, Clone, Copy)]
 struct Part {
     bytes: usize,
+    letters: usize,
     room: usize,
 }
 
@@ -64,7 +78,7 @@ fn within(letters: impl Iterator<Item = char>, most: usize) -> Part {
         if room > most {
             break;
         }
-        part = Part { bytes: part.bytes + letter.len_utf8(), room };
+        part = Part { bytes: part.bytes + letter.len_utf8(), letters: part.letters + 1, room };
     }
     part
 }

@@ -18,6 +18,9 @@ const MAX_ID_BYTES: usize = 256;
 /// The deepest nesting of a tool's input. A reader takes 128 levels, those of the message around it
 /// among them, and a message past that ends the connection.
 const MAX_NESTING: usize = 32;
+/// How long each text in a tool's input may still be when the whole is too long: the longest that
+/// makes it fit.
+const TEXTS_IN_INPUT: [usize; 3] = [4096, 1024, 128];
 
 #[derive(Debug, Default)]
 pub(super) struct Journal {
@@ -150,13 +153,38 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
     Untrusted::new(head(id.get(), MAX_ID_BYTES).to_owned())
 }
 
-/// A tool's input as it is, or the start of its text when it is too long or nested too deeply.
+/// A tool's input as it is. When it is too long, its long texts are cut, so that the short ones
+/// still say what the tool was used on. When that is not enough, or it is nested too deeply, it is
+/// the start of its JSON text.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
     let text = input.get().to_string();
-    if text.len() <= MAX_TEXT_BYTES && fits_in(input.get(), MAX_NESTING) {
-        input
-    } else {
-        Untrusted::new(Value::String(head(&text, MAX_TEXT_BYTES).to_owned()))
+    if fits_in(input.get(), MAX_NESTING) {
+        if text.len() <= MAX_TEXT_BYTES {
+            return input;
+        }
+        for most in TEXTS_IN_INPUT {
+            let shorter = with_short_texts(input.get(), most);
+            if shorter.to_string().len() <= MAX_TEXT_BYTES {
+                return Untrusted::new(shorter);
+            }
+        }
+    }
+    Untrusted::new(Value::String(head(&text, MAX_TEXT_BYTES).to_owned()))
+}
+
+/// `value` with the start of each text that is longer than `most`, and a mark that it is cut.
+fn with_short_texts(value: &Value, most: usize) -> Value {
+    match value {
+        Value::String(text) if text.len() > most => Value::String(format!("{}…", head(text, most))),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| with_short_texts(item, most)).collect())
+        }
+        Value::Object(fields) => {
+            let short =
+                |(name, field): (&String, &Value)| (name.clone(), with_short_texts(field, most));
+            Value::Object(fields.iter().map(short).collect())
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
 }
 
