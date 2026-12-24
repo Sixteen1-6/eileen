@@ -141,19 +141,24 @@ fn command_line(name: &str, args: &[String]) -> String {
 }
 
 /// Prints the summary of a guarded command and returns its exit code: 0 when every step
-/// passed, 1 when one failed, 75 without a slot.
-fn finish(ran: &Ran, out: &mut dyn Write) -> io::Result<ExitCode> {
-    match ran {
-        Ran::NoSlot => Ok(crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT)),
-        Ran::Steps(steps) => {
-            if steps.len() > 1 {
-                for (label, passed) in steps {
-                    writeln!(out, "xtask: {}: {label}", if *passed { "passed" } else { "FAILED" })?;
-                }
-            }
-            Ok(if ran.passed() { ExitCode::SUCCESS } else { ExitCode::from(crate::EXIT_FINDINGS) })
+/// passed, 1 when one failed, and 75 without a slot, or when none failed but some never ran.
+pub(crate) fn finish(ran: &Ran, out: &mut dyn Write) -> io::Result<ExitCode> {
+    let steps = match ran {
+        Ran::NoSlot => &Vec::new(),
+        Ran::Steps(steps) | Ran::CutShort(steps) => steps,
+    };
+    if steps.len() > 1 {
+        for (label, passed) in steps {
+            writeln!(out, "xtask: {}: {label}", if *passed { "passed" } else { "FAILED" })?;
         }
     }
+    Ok(match ran {
+        _ if steps.iter().any(|(_, passed)| !passed) => ExitCode::from(crate::EXIT_FINDINGS),
+        Ran::Steps(_) => ExitCode::SUCCESS,
+        Ran::NoSlot | Ran::CutShort(_) => {
+            crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT)
+        }
+    })
 }
 
 /// Whether `cargo <tool>` is installed.
@@ -391,6 +396,26 @@ mod tests {
 
     fn args_of(step: &Step) -> Vec<String> {
         step.invocation.args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn the_exit_code_tells_a_failure_from_work_that_has_to_be_tried_again() {
+        let steps = |passed: &[bool]| -> Vec<(String, bool)> {
+            passed.iter().map(|&passed| ("step".to_owned(), passed)).collect()
+        };
+        let again = crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT);
+        let cases = [
+            (Ran::Steps(steps(&[true, true])), ExitCode::SUCCESS),
+            (Ran::Steps(steps(&[true, false])), ExitCode::from(crate::EXIT_FINDINGS)),
+            (Ran::NoSlot, again),
+            (Ran::CutShort(steps(&[true])), again),
+            (Ran::CutShort(steps(&[])), again),
+            (Ran::CutShort(steps(&[false])), ExitCode::from(crate::EXIT_FINDINGS)),
+        ];
+        for (ran, code) in cases {
+            let mut out = Vec::new();
+            assert_eq!(finish(&ran, &mut out).unwrap(), code, "{ran:?}");
+        }
     }
 
     #[test]
