@@ -423,7 +423,7 @@ impl Core {
             return live.did.clone();
         }
         let sure = !matches!(live.addressee, Addressee::Unsure { .. });
-        failed.or(sure.then_some(NO_ANSWER)).map(str::to_owned).into_iter().collect()
+        failed.or_else(|| sure.then_some(NO_ANSWER)).map(str::to_owned).into_iter().collect()
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
