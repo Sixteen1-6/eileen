@@ -10,6 +10,10 @@
 //! watcher that refused the item or did not answer is asked again on
 //! [`TraySettings::retry_after`]'s waits, and at once by each new owner of its name, with one
 //! registration under way at most.
+//!
+//! The holder tells the mute hotkey whether the tray shows the core muted ([`Shown`]): the item
+//! has drawn the mute, and a watcher has the item. A watcher comes and goes between the calls, so
+//! no call's answer says it.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -58,13 +62,24 @@ pub(super) struct Ask {
     shown: oneshot::Sender<watch::Receiver<Status>>,
 }
 
+/// Where a holder tells the mute hotkey whether the tray shows the core muted
+/// ([`Unmuting::shown`](super::mute::Unmuting::shown)). Dropped, as with a holder that ends, it
+/// tells that the tray no longer does.
+pub(super) struct Shown(pub(super) Box<dyn Fn(bool) + Send>);
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        (self.0)(false);
+    }
+}
+
 /// A holder that has not started: the asks it takes, and what it needs to serve the item.
-#[derive(Debug)]
 pub(super) struct Holder {
     pub(super) asks: mpsc::Receiver<Ask>,
     /// The item's application ID: the desktop entry toasts give.
     pub(super) id: String,
     pub(super) settings: TraySettings,
+    pub(super) shown: Shown,
     pub(super) sink: Option<EventSink>,
 }
 
@@ -114,13 +129,13 @@ pub(super) async fn show(
 /// and `first`'s answer among it, to the holder's task. Cut short, it drops the connection, and
 /// with it everything it served.
 async fn start(buses: &Buses, holder: Holder, first: Ask) -> Result<(), DbusError> {
-    let Holder { asks, id, settings, sink } = holder;
+    let Holder { asks, id, settings, shown, sink } = holder;
     let retry_after = settings.retry_after.clone();
     let conn = buses.unshared_session().await?;
     let (choose, choices) = mpsc::channel(CHOICES);
     let item = StatusNotifier::serve(&conn, &id, settings, choose).await?;
     // Before any watcher hears of the item, so that a host's first read shows the state.
-    item.show(&first.state).await;
+    item.show(&first.state, || {}).await;
     let watchers = owner_changes(&conn, Names::Name(WATCHER)).await?;
     let watched = name_owner(&conn, WATCHER).await?.is_some();
     let status = watch::Sender::new(Status::Unregistered);
@@ -130,6 +145,8 @@ async fn start(buses: &Buses, holder: Holder, first: Ask) -> Result<(), DbusErro
         asks,
         choices,
         sink,
+        muted: first.state.muted,
+        shown,
         status,
         registering: None,
         stalls: None,
@@ -156,7 +173,10 @@ struct Held {
     asks: mpsc::Receiver<Ask>,
     choices: mpsc::Receiver<String>,
     sink: Option<EventSink>,
-    /// Where the item stands, which each ask's answer follows.
+    /// Whether the state the item shows is muted.
+    muted: bool,
+    shown: Shown,
+    /// Where the item stands, which each ask's answer follows. Set through [`Self::stands`].
     status: watch::Sender<Status>,
     /// The registration under way, if one is.
     registering: Option<Registration>,
@@ -182,7 +202,7 @@ impl Held {
                 outcome = ready(&mut self.registering) => self.settle(&outcome),
                 () = ready(&mut self.stalls) => {
                     self.stalls = None;
-                    self.status.send_replace(Status::Unregistered);
+                    self.stands(Status::Unregistered);
                 }
                 () = ready(&mut self.retry) => {
                     self.retry = None;
@@ -190,7 +210,7 @@ impl Held {
                 }
                 ask = self.asks.recv() => {
                     let Some(Ask { state, shown }) = ask else { break };
-                    self.item.show(&state).await;
+                    self.show(&state).await;
                     let _ignored = shown.send(self.status.subscribe());
                 }
                 change = self.watchers.next() => {
@@ -202,7 +222,7 @@ impl Held {
                         self.registering = None;
                         self.stalls = None;
                         self.retry = None;
-                        self.status.send_replace(Status::Unregistered);
+                        self.stands(Status::Unregistered);
                     }
                 }
                 Some(choice) = self.choices.recv() => {
@@ -214,12 +234,26 @@ impl Held {
         }
     }
 
+    /// Has the item show `state`, and tells the mute hotkey before any host hears of it.
+    async fn show(&mut self, state: &TrayState) {
+        self.muted = state.muted;
+        let shown = state.muted && *self.status.borrow() == Status::Registered;
+        self.item.show(state, || (self.shown.0)(shown)).await;
+    }
+
+    /// Takes where the item stands from now on, and tells the mute hotkey before the calls that
+    /// wait for it.
+    fn stands(&self, status: Status) {
+        (self.shown.0)(self.muted && status == Status::Registered);
+        self.status.send_replace(status);
+    }
+
     /// Starts a registration, in place of any under way or due, so that one at most is.
     fn register(&mut self) {
         self.registering = Some(Box::pin(self.item.register()));
         self.stalls = Some(Box::pin(tokio::time::sleep(STALLS_AFTER)));
         self.retry = None;
-        self.status.send_replace(Status::Registering);
+        self.stands(Status::Registering);
     }
 
     /// Takes a registration's `outcome`. An error, from a watcher that is there and said no or
@@ -238,7 +272,7 @@ impl Held {
                 Status::Unregistered
             }
         };
-        self.status.send_replace(status);
+        self.stands(status);
     }
 }
 
@@ -259,9 +293,19 @@ async fn ready<F: Future + Unpin>(slot: &mut Option<F>) -> F::Output {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::wait_after;
+    use super::{Shown, wait_after};
+
+    #[test]
+    fn a_holder_that_ends_tells_that_the_tray_shows_no_mute() {
+        let (told, hears) = mpsc::channel();
+        let shown = Shown(Box::new(move |muted| told.send(muted).unwrap()));
+        (shown.0)(true);
+        drop(shown);
+        assert_eq!(hears.iter().collect::<Vec<_>>(), [true, false], "shown, then no longer");
+    }
 
     #[test]
     fn the_waits_come_in_turn_then_the_last_again_and_none_without_any() {

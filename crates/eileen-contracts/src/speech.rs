@@ -469,7 +469,7 @@ pub enum VoiceEvent {
         replayed: bool,
         /// The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),
         /// however late the start is sent. The core judges a call by it (BUILD.md section 2.8,
-        /// decision D105).
+        /// decision D107).
         frame: u64,
     },
     /// A partial transcript; it reaches only the HUD state while it is current.
@@ -507,7 +507,7 @@ pub enum VoiceEvent {
         level_db: i16,
         /// The number of the last Audio frame the turn heard, however late the end is sent. With
         /// the start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,
-        /// decision D105).
+        /// decision D107).
         frame: u64,
     },
     /// After the first-run clip is measured; `None` after "forget my voice".
@@ -566,7 +566,7 @@ pub enum VoiceEvent {
     /// Sent by the audio component, not the speech process: the answer to
     /// `AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone
     /// (`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the
-    /// core after this one (BUILD.md section 2.8, decision D105).
+    /// core after this one (BUILD.md section 2.8, decision D107).
     MicElsewhereAt {
         /// Whether another app now holds the microphone.
         held: bool,

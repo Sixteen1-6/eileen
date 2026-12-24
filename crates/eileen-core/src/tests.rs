@@ -471,7 +471,7 @@ fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
     h.step(Input::User(UserInput::SetMute(true)));
     let snapshot = h.core.snapshot();
     assert!(snapshot.muted, "the snapshot holds the mute");
-    // A new process, whose audio component captures until the core turns capture off.
+    // A new process, whose audio component is told on the core's first step to keep capture off.
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
     let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));

@@ -326,7 +326,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Another app took (`true`) or gave back (`false`) the microphone. The audio component\nanswers with `VoiceEvent::MicElsewhereAt` stamped with the next frame it will capture,\nsent in order with the events it forwards (BUILD.md section 2.8, decision D105).",
+          "description": "Another app took (`true`) or gave back (`false`) the microphone. The audio component\nanswers with `VoiceEvent::MicElsewhereAt` stamped with the next frame it will capture,\nsent in order with the events it forwards (BUILD.md section 2.8, decision D107).",
           "properties": {
             "mic_elsewhere": {
               "type": "boolean"

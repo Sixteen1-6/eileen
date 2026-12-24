@@ -928,7 +928,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "speech_started": {
               "properties": {
                 "frame": {
-                  "description": "The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),\nhowever late the start is sent. The core judges a call by it (BUILD.md section 2.8,\ndecision D105).",
+                  "description": "The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),\nhowever late the start is sent. The core judges a call by it (BUILD.md section 2.8,\ndecision D107).",
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
@@ -1032,7 +1032,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "type": "integer"
                 },
                 "frame": {
-                  "description": "The number of the last Audio frame the turn heard, however late the end is sent. With\nthe start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,\ndecision D105).",
+                  "description": "The number of the last Audio frame the turn heard, however late the end is sent. With\nthe start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,\ndecision D107).",
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
@@ -1343,7 +1343,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Sent by the audio component, not the speech process: the answer to\n`AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone\n(`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the\ncore after this one (BUILD.md section 2.8, decision D105).",
+          "description": "Sent by the audio component, not the speech process: the answer to\n`AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone\n(`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the\ncore after this one (BUILD.md section 2.8, decision D107).",
           "properties": {
             "mic_elsewhere_at": {
               "properties": {
