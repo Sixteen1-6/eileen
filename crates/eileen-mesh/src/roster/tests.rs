@@ -1,8 +1,10 @@
 use super::*;
 
-/// A file as the first release writes it. Never change it: a later format gets a sample of its
-/// own beside this one.
+/// A file as this build writes it. Never change it once a release wrote such files: what is added
+/// gets a sample of its own beside this one.
 const FORMAT_1: &str = include_str!("format-1.json");
+/// Format 1 before it said who gives orders and where a computer is dialled.
+const FORMAT_1_FIRST: &str = include_str!("format-1-first.json");
 
 fn roster() -> Roster {
     Roster::new([1; 16], [1; KEY_BYTES]).unwrap()
@@ -44,6 +46,17 @@ fn format_1_reads_and_is_written_as_it_always_was() {
     assert!(laptop.home() && !desk.home());
     assert_eq!((laptop.reach(), desk.reach()), (&["laptop.local:4848".to_owned()][..], &[][..]));
     assert_eq!(read.find(key(4)), None);
+}
+
+#[test]
+fn an_older_file_reads_as_one_that_gives_nobody_orders_or_a_place() {
+    let (old, new) = [FORMAT_1_FIRST, FORMAT_1].map(|file| Roster::read(file.as_bytes())).into();
+    let (old, new) = (old.unwrap(), new.unwrap());
+    assert_eq!((old.machine(), old.pinned()), (new.machine(), new.pinned()));
+    for (old, new) in old.paired().iter().zip(new.paired()) {
+        assert_eq!((old.label(), old.machine()), (new.label(), new.machine()));
+        assert!(!old.home() && old.reach().is_empty(), "{}", old.label());
+    }
 }
 
 #[test]
@@ -170,4 +183,7 @@ fn a_place_to_dial_is_a_host_and_a_port() {
     for good in ["mac:4848", "10.0.0.2:1", "[fe80::1]:65535"] {
         assert_eq!(roster().pair(key(2), "x", Some(good)), Ok(()), "{good}");
     }
+    let many: Vec<_> = (1..=MAX_REACH + 1).map(|port| format!("mac:{port}")).collect();
+    let read = changed("\"laptop.local:4848\"", &format!("\"{}\"", many.join("\", \""))).unwrap();
+    assert_eq!(read.paired()[1].reach(), &many[..MAX_REACH], "the first few");
 }
