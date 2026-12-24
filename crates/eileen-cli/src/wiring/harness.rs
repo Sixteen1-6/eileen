@@ -45,6 +45,15 @@ use eileen_trace::names;
 use super::endpoints::{Endpoints, Registry};
 use super::routes::stub::{Scripted, Stub};
 
+/// What a harness is made of. A Mesh node changes the configuration before it makes its own
+/// (section 6.13): it runs no brain, and its agents' calls may wait longer.
+pub(crate) struct Parts {
+    /// Its configuration from this machine.
+    pub(crate) config: HarnessConfig,
+    /// How each session it starts reaches this process.
+    pub(crate) endpoints: Arc<dyn SessionEndpoints>,
+}
+
 /// The harness over `registry`, for the run `root` describes, with the core's `routing`,
 /// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
 /// one.
@@ -56,15 +65,28 @@ pub fn component(
     doing: &Doing,
     stub: Option<Stub>,
 ) -> Box<dyn Component> {
+    let Parts { config, endpoints } = parts(root, registry, routing, doing, stub);
+    eileen_harness::component(&config, endpoints, Arc::clone(root.redactor))
+}
+
+/// The parts of [`component`]'s harness.
+#[must_use]
+pub(crate) fn parts(
+    root: &Root<'_>,
+    registry: Registry,
+    routing: &RoutingConfig,
+    doing: &Doing,
+    stub: Option<Stub>,
+) -> Parts {
     let (data_dir, wide) = run_wide(root, &*registry.probe);
     let folder = PathBuf::from(&data_dir);
-    let cfg = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
+    let config = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
     let endpoints = Endpoints::new(registry, data_dir, wide);
     let endpoints: Arc<dyn SessionEndpoints> = match stub {
         Some(stub) => Arc::new(Scripted { endpoints, stub }),
         None => Arc::new(endpoints),
     };
-    eileen_harness::component(&cfg, endpoints, Arc::clone(root.redactor))
+    Parts { config, endpoints }
 }
 
 /// The harness's configuration over Eileen's data folder `data_dir`, as the run-wide scope
