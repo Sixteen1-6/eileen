@@ -960,6 +960,7 @@ dependencies = [
 name = "eileen-apps"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "clap",
  "eileen-contracts",
  "ort",

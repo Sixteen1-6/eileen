@@ -24,6 +24,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+blake3.workspace = true
 clap.workspace = true
 eileen-contracts.workspace = true
 serde.workspace = true

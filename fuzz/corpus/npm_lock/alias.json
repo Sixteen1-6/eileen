@@ -1,0 +1,26 @@
+{
+  "name": "api",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@apigit/cli": "0.9.4"
+      }
+    },
+    "node_modules/@apigit/cli": {
+      "version": "0.9.4",
+      "resolved": "https://registry.npmjs.org/@apigit/cli/-/cli-0.9.4.tgz",
+      "integrity": "sha512-Z/k7+2fV5Pu4xnBCphrbN1wrGBVoVxjHaFap5qbTYD/KxBLMaQmvrrwEkfqBzCexuveVqSxPfhqH23DNa/dF/g==",
+      "bin": {
+        "apigit": "dist/bin.js"
+      }
+    },
+    "node_modules/mock-lib-ajv": {
+      "name": "ajv",
+      "version": "8.17.1",
+      "resolved": "https://registry.npmjs.org/ajv/-/ajv-8.17.1.tgz",
+      "integrity": "sha512-B/gBuNg5SiMTrPkC+A2+cW0RszwxYmn6VYxB/inlBStS5nx6xHIt/ehKRhIMhqusl7a8LjQoZnjCs5vhwxOQ1g=="
+    }
+  }
+}
