@@ -20,8 +20,8 @@ use eileen_contracts::record::BlobRef;
 
 use super::strip::{CONTROL, CONTROL_WIDTH, button};
 use super::{
-    Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, lines_for, lines_needed, offset, right,
-    signed, span, text,
+    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, lines_for, lines_needed, offset,
+    right, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
@@ -405,22 +405,5 @@ const fn colour(tone: Tone, ctx: Ctx<'_>) -> Rgba {
         Tone::Plain => ctx.theme.text,
         Tone::Dim => ctx.theme.dim,
         Tone::Warn => ctx.theme.warn,
-    }
-}
-
-/// Rectangles stacked down a panel, placed from a running total in device-independent pixels.
-struct Column<'a> {
-    top: i32,
-    dips: u32,
-    ctx: Ctx<'a>,
-}
-
-impl Column<'_> {
-    /// The next `h` device-independent pixels down the panel; the caller sets `x` and `w`.
-    fn next(&mut self, h: u32) -> Rect {
-        let start = self.ctx.px(self.dips);
-        self.dips = self.dips.saturating_add(h);
-        let end = self.ctx.px(self.dips);
-        Rect { x: 0, y: offset(self.top, start), w: 0, h: end - start }
     }
 }
