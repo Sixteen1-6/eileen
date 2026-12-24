@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
-//! ([`link`]), the envelope their nodes speak in ([`node`]), the node that runs agents
-//! ([`agents`], [`host`]), and the client of an `OpenHarness` daemon, one backend Mesh may drive
-//! ([`ws`], [`wire`], [`ops`], [`session`]). The MCP tools and `eileen mesh` are to come.
+//! ([`link`]), the envelope their nodes speak in ([`node`]), the node that runs agents ([`agents`],
+//! [`host`]), what everything above talks to ([`backend`]), and the client of an `OpenHarness`
+//! daemon ([`ws`], [`wire`], [`ops`], [`session`]). The tools and `eileen mesh` are to come.
 //!
 //! # Owns
 //!
@@ -31,8 +31,8 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - No randomness is read, and only [`conn`] and [`host`] wait on a clock: request ids come from a
-//!   counter; creation and input ids, the upgrade's nonce and the mask keys are the caller's.
+//! - No randomness is read, and only [`conn`], [`host`] and [`backend`] wait on a clock. The ids of
+//!   requests come from a counter; other ids, the upgrade's nonce and mask keys are the caller's.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
 //!   built (`ops::tests`, the fuzz target).
@@ -58,8 +58,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
-//! - Layers: unit tests shaped as upstream builds its frames, every byte prefix of each seed of
-//!   both targets, and `it::fuzz_corpus` on every OS. `link::tests` runs both ends of a link.
+//! - Layers: unit tests; every byte prefix of each fuzz seed (`it::fuzz_corpus`). `link::tests`
+//!   runs both ends of a link; every [`backend::MeshBackend`] passes `tests/conformance`.
 //!
 //! # Traps
 //!
@@ -82,6 +82,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agents;
+pub mod backend;
 pub mod conn;
 pub mod elapsed;
 pub mod fuzz_entry;

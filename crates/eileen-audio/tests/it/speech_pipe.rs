@@ -34,6 +34,8 @@ use tokio::time::{Instant, sleep};
 
 use crate::support::{Running, WAIT, logged, messages, ms, nz};
 
+mod calls;
+
 /// An audio frame's bytes on the wire: a 32-byte header and 512 samples.
 const AUDIO_FRAME_WIRE_BYTES: usize = 32 + 512 * 2;
 
@@ -368,7 +370,7 @@ impl StandIn {
                     turn: open.turn,
                     source: 0,
                     replayed: open.replayed,
-                    frame: 0,
+                    frame: heard.seq,
                 };
                 self.event(started).await;
             }
@@ -389,7 +391,7 @@ impl StandIn {
                     reason: TurnEndReason::SmartTurn,
                     source: 0,
                     level_db: -20,
-                    frame: 0,
+                    frame: heard.seq,
                 })
                 .await;
             }

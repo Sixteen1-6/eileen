@@ -20,11 +20,12 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). A starter over `eileen-harness`, permission requests, `eileen mesh serve`, `MeshBackend` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
-| OpenHarness backend | its protocol client is built (#308, #340, #364, #419); the backend trait is not |
+| OpenHarness backend | its protocol client is built (#308, #340, #364, #419), and so is the trait it is to serve (`eileen_mesh::backend`); the two are not joined |
 
 Acceptance and the gate's measurements go here as they are taken. None has been taken yet. The gate falls
 on 2027-01-10, four weeks after D96. Until a row changes, the parity matrix stays in
@@ -116,6 +117,23 @@ requests' types go there, by amendment. The envelope stays here, since only this
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home hears how, and only then do the connections say
   goodbye.
+
+## The backend trait, as built
+
+`eileen_mesh::backend` is what the tools, the core's jobs and the HUD see: computers and agents, never how
+they are reached. Section 6.13 lists what it offers. What building it settled:
+
+- **There is no recap in it.** Every backend would make the same one. It is made above them, of what
+  `read` gives, so a new backend has less to build and no two recaps differ.
+- **`wait` and `question` come with it.** Both are made of `read` and the events, so a backend only
+  carries requests. A backend may still bring its own.
+- **An event is a hint.** Whoever waits looks at the agent itself, at once when something is told of it
+  and every 10 s in any case, so a lost event costs seconds and nothing else.
+- **What was seen before is not told of a computer that fell silent.** A wait that ends then says so.
+- **An agent that is being ended counts as working** until it is gone, since it takes neither words nor
+  answers any more.
+
+`crates/eileen-mesh/tests/conformance/backend.rs` holds every backend to this.
 
 ## Not covered
 

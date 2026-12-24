@@ -263,6 +263,15 @@ impl SpeechRing {
         }
     }
 
+    /// The `seq` the next frame captured will take: every frame numbered before it has been
+    /// captured, and none at or after it. Read on the reader's side, after any frame it pulled,
+    /// so it is never below a frame the reader holds.
+    pub(crate) fn next_seq(&self) -> u64 {
+        // Relaxed: one writer at a time, and the reader saw each frame it pulled through rtrb's
+        // acquire, so this load is never older than those frames' numbers.
+        self.shared.next_seq.load(Ordering::Relaxed)
+    }
+
     /// A new connection is up: the next frame written is the oldest one not confirmed.
     pub(crate) fn connected(&mut self) {
         self.pull();
