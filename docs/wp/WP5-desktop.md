@@ -173,6 +173,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Speech that begins during the wait holds the action until the core has said whether it was meant
   for Eileen. After a cancel it gives the elements that "no, the other one" can mean. Sending the
   event, the core's messages and the action itself need the backend.
+- `eileen_desktop::guard` says right before each input event whether it may still be sent: the
+  window is the one the call names and stands where it stood, takes input at all, has nothing of
+  another window over the point, is in front when the event goes by the input queue, and what the
+  event would reach needs no more than was allowed. A property test compares it with those rules.
+  Reading the desktop needs the backend.
 
 ## Surprises
 
@@ -548,6 +553,38 @@ Every pull request also meets the rules section 6.1 sets for every package.
     first, ask for the intent after that. Send the event again while the action is held, so that
     the outline stays. Keep the outline off the screenshots a model reads, as Windows-MCP
     (`WDA_EXCLUDEFROMCAPTURE`) and browser-use do.
+- The checks right before input (`wp5/guard`), after reading how three projects check a click:
+  - **Read.** NVIDIA's NOCA
+    ([its checks before a click](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/services/visual_preflight.py#L34-L46),
+    [the window at a point](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/windows/native.py#L978-L1005),
+    Apache-2.0), Playwright
+    ([what a click would hit](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1044-L1110),
+    [and again when it arrives](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1160-L1215),
+    Apache-2.0) and Wine
+    ([on the owner of a menu](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/win32u/menu.c#L3383-L3387),
+    LGPL, for the facts of Windows only). No code was copied.
+  - **Taken.** From NOCA, that a window has to stand where it stood when the click was chosen. From
+    Playwright, checking again at the event itself and naming what is in the way.
+  - **Better here.** NOCA wants the very window under the point, so an open menu, a drop-down list
+    or a dialog of the app counts as in the way. Here a window that belongs to the named one is
+    its own, through all its owners: a list in a dialog belongs to the dialog too. Neither project
+    looks at who owns the window, so a click could press a yes in the program that asks for it.
+  - **A click on a window that nobody looked at** is a guess, and is refused. The server keeps, for
+    each caller, the frame that a window had in the last screenshot or outline it read.
+  - **A dialog that a click opened** is in front, not the window that the call names. The mouse may
+    go on in it, because the point says where the input lands. Keys may not: text meant for a
+    document would press the buttons of the question that popped up.
+  - **More than was allowed.** The tier is judged again with what has the focus, or is under the
+    point, right before the event. A call that was let through as safe typing is not sent into a
+    password field, or into a chat, where Enter sends.
+  - **The core's own stop** of an outside agent (section 2.19) is the one event that reaches the
+    Claude app or a private window. It goes through UI Automation and never reaches Eileen.
+  - **What stays open.** Between the check and the event the desktop can still change, for a
+    millisecond or so.
+  - For the backend: test that `WindowFromPoint` passes through the outline of the visible intent,
+    which lies right over the point. `SendInput` says nothing when Windows drops the input for an
+    app that runs as administrator, so read back what it did. A window that hangs is replaced by one
+    of another process, which is refused as closed or in the way.
 
 ## Outcome
 
