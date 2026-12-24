@@ -19,7 +19,9 @@ use eileen_contracts::tools::{
     ToolSpec, Welcome,
 };
 use eileen_mcp::dispatch::{encode, parse};
-use eileen_supervisor::ipc::{Jobs, Peer, PipeConn, PipeServer, adopt_orphans, write_user_only};
+use eileen_supervisor::ipc::{
+    Jobs, Peer, PipeConn, PipeServer, adopt_orphans, end_run, write_user_only,
+};
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
@@ -235,6 +237,12 @@ impl Run {
         let ShimLine::Hello(hello) = next(&mut conn).await else { panic!("not a hello") };
         assert_eq!((hello.token.expose(), hello.role), (&*self.token, ShimRole::Session));
         (conn, facts.in_any_job)
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        end_run();
     }
 }
 

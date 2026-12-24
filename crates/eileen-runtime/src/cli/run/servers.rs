@@ -23,9 +23,9 @@
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
 //!   its caller must be outside every job of the run. The sessions the user starts find it by the
 //!   file at [`ServerParts::session_file`] (`session_file`), and reach nothing in a run that
-//!   writes none. What the run starts is in its `Jobs`, so it is refused; what another run
-//!   started is in none of them, so a path is refused where the OS does not refuse that process
-//!   too (`refuses_other_runs`).
+//!   writes none. What the run starts is in its `Jobs`, so it is refused. What another run
+//!   started is in none of them, so a path is refused where the OS does not keep that process
+//!   from passing for the user's own (`ipc::refuses_what_other_runs_started`).
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -40,7 +40,7 @@ use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{SessionId, WorkerSessionId};
 use eileen_contracts::jobs::CallOrigin;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
-use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
+use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer, refuses_what_other_runs_started};
 use eileen_trace::names;
 
 use self::session_file::Announced;
@@ -139,7 +139,7 @@ struct Made {
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
     let ServerParts { probe, origins, owner_pipe, session_file } = parts;
-    let session_file = session_file::allowed(session_file, refuses_other_runs())?;
+    let session_file = session_file::allowed(session_file, refuses_what_other_runs_started())?;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -181,13 +181,6 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
     };
     let pipes = Pipes { sessions: Box::new(sessions_door), owner: owner_door };
     Ok(Made { sessions, loopback, dispatcher: Some(Dispatcher::new(pipes, setup)) })
-}
-
-/// Whether this OS refuses what another run of Eileen started when it calls as if from outside
-/// this run's jobs. On Windows an earlier run's jobs ended with it, and on macOS the supervisor
-/// knows what outlived one; on Linux nothing does yet.
-const fn refuses_other_runs() -> bool {
-    cfg!(any(windows, target_os = "macos"))
 }
 
 /// The pipe `name`, whose callers are checked against the run's jobs; `None` where the OS has

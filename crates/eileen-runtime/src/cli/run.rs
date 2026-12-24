@@ -4,8 +4,9 @@
 //! the components `eileen-cli` wires, until a stop signal or a component's failure ends it.
 //!
 //! - **Phases.** Every step that can fail before the core runs (the data folder, tracing, the
-//!   runtime, the OS's random generator, on Linux adopting what the run's jobs orphan, the
-//!   wiring with its servers' port and pipes) is
+//!   runtime, the OS's random generator, what lets a caller check know all that the run starts
+//!   ([`adopt_orphans`]: on Linux it adopts what its jobs orphan, on macOS it leaves the run's mark
+//!   for other runs), the wiring with its servers' port and pipes) is
 //!   checked first and reported as a [`CliError`], so a run that cannot start says why and
 //!   starts no component. A run with a stub is refused in a folder a run without `--data-dir`
 //!   would use before anything is written there.
@@ -63,7 +64,7 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
-use eileen_supervisor::ipc::{Jobs, adopt_orphans};
+use eileen_supervisor::ipc::{Jobs, adopt_orphans, end_run};
 
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
@@ -126,6 +127,17 @@ pub fn run(
     args: &RunArgs,
     wire: impl FnOnce(&RunArgs, &Root<'_>) -> Result<Wired, CliError>,
 ) -> Result<(), CliError> {
+    let ran = until_ended(args, wire);
+    // Last, once the runtime has stopped: a child that lives now was left behind.
+    end_run();
+    ran
+}
+
+/// [`run`] until everything of it but the process has ended.
+fn until_ended(
+    args: &RunArgs,
+    wire: impl FnOnce(&RunArgs, &Root<'_>) -> Result<Wired, CliError>,
+) -> Result<(), CliError> {
     not_built_flag(args)?;
     let data_dir = match &args.data_dir {
         Some(dir) => dir.clone(),
@@ -147,10 +159,11 @@ pub fn run(
     let rng = CoreRng::from_seed(u64::try_from(random_bits()? >> 64).unwrap_or_default());
     let jobs = Jobs::new();
     // Before the wiring, which can start the first child, and inside the runtime, whose task then
-    // reaps the orphans. On Linux no caller from outside the run's jobs is let in without it.
+    // reaps the orphans on Linux. There and on macOS no caller from outside the run's jobs is let in
+    // without it.
     runtime
         .block_on(async { adopt_orphans() })
-        .map_err(|error| CliError::Wiring(format!("adopting orphans: {error}")))?;
+        .map_err(|error| CliError::Wiring(format!("keeping track of what it starts: {error}")))?;
     let root = Root {
         data_dir: &data_dir,
         session,

@@ -18,7 +18,7 @@ use eileen_contracts::ports::ComponentCtx;
 use eileen_contracts::tools::{DISPATCH_VERSION, DispatcherLine, SessionFile, ShimHello, ShimLine};
 use eileen_mcp::dispatch::{encode, parse};
 use eileen_rt::channel;
-use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn};
+use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, adopt_orphans, end_run};
 use eileen_supervisor::{ChildSpec, spawn};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
@@ -110,6 +110,8 @@ async fn each_server_takes_a_caller_only_from_its_own_place() {
 #[tokio::test]
 async fn as_the_run() {
     let Some(folder) = var_os(FOLDER).map(PathBuf::from) else { return };
+    // As `eileen run` does before its first child, and at its end.
+    adopt_orphans().unwrap();
     let file = folder.join("session.json");
     let owner_pipe = format!("eileen-callers-owner-{}", id());
     let parts = ServerParts { session_file: Some(file.clone()), ..parts(&owner_pipe) };
@@ -166,6 +168,7 @@ async fn as_the_run() {
         timeout(HANG, task).await.expect("a hang").unwrap().unwrap();
     }
     assert!(!file.exists(), "the run is over");
+    end_run();
 }
 
 /// A caller: says what the server its environment names answered it.

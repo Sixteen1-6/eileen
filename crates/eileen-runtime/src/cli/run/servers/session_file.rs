@@ -15,7 +15,7 @@
 //!   `eileen-shim` outside every job of the run, so a worker that has read it is refused. The
 //!   log never shows the token, though a worker may say what it read.
 //! - **What another run started** is in no job of this one's, so [`allowed`] refuses to write a
-//!   file where the OS does not tell such a process apart from the user's own.
+//!   file where the OS does not keep it from passing for the user's own.
 //!
 //! Prior art read on 2026-12-24: Bazel's server (`CommandServer.java`, `ShutdownHooks.java` and
 //! `PidFileWatcher.java`, 20e2e12) also writes its files once it listens. It deletes them at its
@@ -38,17 +38,18 @@ use eileen_trace::redact::LiteralGuard;
 use crate::cli::CliError;
 use crate::pipes::{Incoming, Listener};
 
-/// The session file a run may write: the one at `path`, as long as the OS `refuses_other_runs`,
-/// that is refuses what another run of Eileen started as a caller from outside this one's jobs.
+/// The session file a run may write: the one at `path`, as long as this OS
+/// `refuses_what_other_runs_started`, which is the answer of the function of that name in
+/// `eileen_supervisor::ipc`.
 ///
 /// # Errors
 ///
 /// [`CliError::Wiring`] when it does not.
 pub(super) fn allowed(
     path: Option<PathBuf>,
-    refuses_other_runs: bool,
+    refuses_what_other_runs_started: bool,
 ) -> Result<Option<PathBuf>, CliError> {
-    if path.is_some() && !refuses_other_runs {
+    if path.is_some() && !refuses_what_other_runs_started {
         return Err(CliError::Wiring(
             "the session file: on this OS a process that another run of Eileen started would \
              pass for the user's own, so none may be written"
