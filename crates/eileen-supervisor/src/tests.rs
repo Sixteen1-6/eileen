@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eileen_trace::test_support::Captured;
 use eileen_trace::{names, test_support};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
 use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
@@ -162,6 +162,16 @@ fn helper_entry() {
         "guard-parent" => {
             let guard = crate::spawn_detached(&helper("block", &dir)).unwrap();
             write_pids(&dir, &guard.pid.to_string());
+        }
+        // One whose place a program takes, and that program, which says what was typed to it.
+        "in-place" => {
+            let ended = crate::run_in_place(&helper("in-place-program", &dir)).unwrap();
+            panic!("only Windows comes back, and says how it ended: {ended}");
+        }
+        "in-place-program" => {
+            let mut typed = String::new();
+            std::io::stdin().read_line(&mut typed).unwrap();
+            say_ready(&format!("{} {typed}", std::process::id()));
         }
         #[cfg(target_os = "linux")]
         name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
@@ -440,6 +450,29 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
         forwarded(child.forward_stderr().unwrap()).await;
     });
     drop(block);
+}
+
+#[test]
+fn a_program_run_in_place_is_the_process_to_whoever_started_that() {
+    let dir = TempDir::new("in-place");
+    current_thread().block_on(async {
+        let mut child = spawn(&helper("in-place", &dir.0)).unwrap();
+        let pid = child.id().unwrap();
+        child.take_stdin().unwrap().write_all(b"typed\n").await.unwrap();
+        let (ready, _stdout) = read_ready(&mut child).await;
+        let (program, typed) = ready.split_once(' ').unwrap();
+        assert_eq!(typed, "typed", "it has the input and the output");
+        assert_eq!(program == pid.to_string(), cfg!(unix), "and on Unix the id");
+        let status = timeout(EXITS_WITHIN, child.wait()).await.expect("it exited").unwrap();
+        assert_eq!(status.success(), cfg!(unix), "and the end: {status:?}");
+    });
+}
+
+#[test]
+fn a_program_that_cannot_run_in_place_says_so() {
+    let dir = TempDir::new("in-place-none");
+    let ran = crate::run_in_place(&ChildSpec::new("test.none", dir.0.join("none")));
+    assert!(matches!(ran, Err(crate::SupervisorError::Spawn { .. })), "{ran:?}");
 }
 
 #[test]

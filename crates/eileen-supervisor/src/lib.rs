@@ -7,7 +7,8 @@
 //!
 //! - The one `Command::new` for every child of the running product, and how it is wrapped (on
 //!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
-//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles.
+//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles; and
+//!   [`run_in_place`], for a command that is only another program's name.
 //! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`ipc`] (pipes).
 //!
 //! # Does not own
@@ -71,8 +72,7 @@
 //! # Logs and tracing
 //!
 //! - Emits `child.spawned`, `child.stderr` (the line in `pii.line`), `child.exited` and
-//!   `deadline.passed`; the restart span `supervisor.restart` belongs to the runtime that drives
-//!   [`watch::Restarts`].
+//!   `deadline.passed`; `supervisor.restart` is of the runtime, which drives [`watch::Restarts`].
 //!
 //! # Do not change without a decision record
 //!
@@ -98,6 +98,7 @@ mod ffi;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod in_place;
 pub mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -108,6 +109,7 @@ pub mod watch;
 
 pub use child::{Child, ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};
 pub use detached::{Detached, spawn_detached};
+pub use in_place::run_in_place;
 
 /// Why a child could not be started.
 #[derive(Debug, thiserror::Error)]
