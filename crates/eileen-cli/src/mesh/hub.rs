@@ -9,9 +9,11 @@
 //!   since the line opened, so it never waits for room, and it never comes before the start.
 //! - **Nobody is left waiting.** A hook or a call that no agent can take now is refused at once,
 //!   and its component answers it.
-//! - **The calls of the person's own sessions** are no agent's. They go to whoever made the hub.
+//! - **The calls of the person's own sessions** are no agent's. They go to whoever made the hub, if
+//!   they take them, and are refused at once if not.
 //! - **The components run together.** One that ends by itself ends the run with its name, and that
-//!   closes every line.
+//!   closes every line. A run that is dropped ends as one that is told to, so that each component
+//!   still has its time to end what it started.
 //!
 //! # Prior art
 //!
@@ -26,7 +28,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
@@ -89,14 +91,15 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Joins `components`. `calls` takes the calls of the person's own sessions.
+    /// Joins `components`. `calls` takes the calls of the person's own sessions. Without it those
+    /// are refused.
     ///
     /// # Errors
     ///
     /// [`HubError::Twice`] and [`HubError::Unserved`].
     pub fn new(
         components: Vec<Box<dyn Component>>,
-        calls: Sender<OwnersCall>,
+        calls: Option<Sender<OwnersCall>>,
     ) -> Result<Self, HubError> {
         let mut queues = BTreeMap::new();
         let mut joined = Vec::with_capacity(components.len());
@@ -123,8 +126,9 @@ impl Hub {
         self.lines.0.clone()
     }
 
-    /// Runs the components until `shutdown`, which it triggers itself when one of them ends. When
-    /// this is over, or dropped, every line is closed and every component told to end.
+    /// Runs the components until `shutdown`, which it triggers itself when one of them ends and when
+    /// this is dropped. Then it closes every line, tells every component to end, and aborts one that
+    /// takes too long. For a run that is dropped, a task of its own does that.
     ///
     /// # Errors
     ///
@@ -135,6 +139,18 @@ impl Hub {
         session: SessionId,
         shutdown: Shutdown,
     ) -> Result<(), HubError> {
+        let _when_dropped = Trigger(shutdown.clone());
+        let run = self.run_and_stop(data_dir.to_path_buf(), session, shutdown);
+        // The task ends without a result only when this file has a fault, which the log then has.
+        eileen_rt::task::spawn("mesh.hub", run).await.unwrap_or(Err(HubError::Ended("hub")))
+    }
+
+    async fn run_and_stop(
+        self,
+        data_dir: PathBuf,
+        session: SessionId,
+        shutdown: Shutdown,
+    ) -> Result<(), HubError> {
         let Self { components, lines } = self;
         let mut running = Running(Vec::with_capacity(components.len()));
         for (component, effects) in components {
@@ -142,7 +158,7 @@ impl Hub {
             let ctx = ComponentCtx {
                 inputs: Box::new(Inputs(lines.0.clone())),
                 effects: Box::new(effects),
-                data_dir: data_dir.to_path_buf(),
+                data_dir: data_dir.clone(),
                 session,
                 shutdown: Box::new(shutdown.clone()),
             };
@@ -178,7 +194,7 @@ pub struct Lines(Arc<Shared>);
 struct Shared {
     /// The queue of the component that takes each kind of effect.
     queues: BTreeMap<EffectFamily, mpsc::Sender<Envelope<Effect>>>,
-    calls: Sender<OwnersCall>,
+    calls: Option<Sender<OwnersCall>>,
     /// The open lines. `None` once the hub has closed.
     open: Mutex<Option<BTreeMap<WorkerSessionId, Sender<Heard>>>>,
 }
@@ -272,6 +288,15 @@ const fn envelope(ctx: TraceCtx, body: Effect) -> Envelope<Effect> {
     Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx, body }
 }
 
+/// Triggers a shutdown when it is dropped.
+struct Trigger(Shutdown);
+
+impl Drop for Trigger {
+    fn drop(&mut self) {
+        self.0.trigger();
+    }
+}
+
 /// Closes every line when it is dropped.
 struct Closing(Lines);
 
@@ -320,7 +345,7 @@ impl Inputs {
                 self.0.give(session, Heard::Call(id, request)).unwrap_or(Err(NOBODY))
             }
             Caller::Shim { role: ShimRole::Session, .. } => {
-                let calls = &self.0.0.calls;
+                let calls = self.0.0.calls.as_ref().ok_or(NOBODY)?;
                 let full = |_| Backpressure { capacity: calls.capacity() };
                 calls.try_send((id, request)).map_err(full)
             }
@@ -344,7 +369,7 @@ impl EffectSource for Effects {
 /// How a component ended.
 type End = Result<Result<(), ComponentError>, JoinError>;
 
-/// The components that run. Dropping it aborts them.
+/// The components that run.
 struct Running(Vec<(&'static str, JoinHandle<Result<(), ComponentError>>)>);
 
 impl Running {
@@ -386,14 +411,6 @@ impl Running {
         });
         // One that blocks its thread cannot be ended from here. The program ends soon.
         _ = gone.await;
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        for (_, task) in &self.0 {
-            task.abort();
-        }
     }
 }
 

@@ -1,8 +1,9 @@
 //! `cargo xtask pr-meta`: the pull request title, description and changed files, checked as
-//! BUILD.md section 4b.3 describes for checks 7, 8, 30 and the fix half of check 19.
+//! BUILD.md section 4b.3 describes for checks 7, 8, 30, 31 and the fix half of check 19.
 
 mod body;
 mod classes;
+mod controls;
 mod resolve;
 mod scan;
 mod title;
@@ -47,6 +48,8 @@ pub(crate) enum Check {
     Regression,
     /// Check 30 requires a playbook update or a reason when the decision log changes.
     Playbook,
+    /// Check 31: what the page on controls after a handoff says is built and not built is so.
+    Controls,
 }
 
 impl Check {
@@ -56,6 +59,7 @@ impl Check {
             Self::Description => 8,
             Self::Regression => 19,
             Self::Playbook => 30,
+            Self::Controls => 31,
         }
     }
 }
@@ -69,6 +73,8 @@ pub(crate) enum Place {
     Body(Option<usize>),
     /// The changed files.
     Files,
+    /// A line of a page of the repository.
+    Page(&'static str, usize),
 }
 
 /// One problem: the check, where it is, what is wrong and how to fix it.
@@ -190,6 +196,7 @@ pub(crate) fn check(input: &Input<'_>, repo: &dyn Repo) -> Result<Outcome, RepoE
     let is_fix = matches!(pr_type, Some(Ok(PrType::Fix)));
     check_layout(&description, is_fix, &mut outcome);
     check_playbook(repo, &description, &changes, &mut outcome)?;
+    controls::check(repo, &changes, &mut outcome)?;
     let evidence = description.section("Evidence").map(Evidence::read).unwrap_or_default();
     if let Some(section) = description.section("Evidence") {
         check_evidence_filled(&evidence, section.line, &mut outcome);
@@ -704,13 +711,19 @@ fn render(
             Place::Body(Some(line)) => format!("{body_file}:{line}"),
             Place::Body(None) => body_file.to_owned(),
             Place::Files => "the changed files".to_owned(),
+            Place::Page(path, line) => format!("{path}:{line}"),
         };
         let number = finding.check.number();
         writeln!(out, "check {number} failed at {place}: {}", finding.problem)?;
         writeln!(out, "  fix: {}", finding.fix)?;
         if annotate {
             let message = format!("{} Fix: {}", finding.problem, finding.fix);
-            writeln!(out, "::error title=pr-meta check {number}::{}", escape_annotation(&message))?;
+            let at = match finding.place {
+                Place::Page(path, line) => format!("file={path},line={line},"),
+                Place::Title | Place::Body(_) | Place::Files => String::new(),
+            };
+            let message = escape_annotation(&message);
+            writeln!(out, "::error {at}title=pr-meta check {number}::{message}")?;
         }
     }
     for advice in &outcome.advice {

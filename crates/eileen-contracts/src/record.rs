@@ -597,6 +597,7 @@ mod tests {
             paths: Vec::new(),
             urls: Vec::new(),
             traceparent: None,
+            tool_use_id: None,
         };
         let foreground = DesktopDelta { seq: 3, changes: vec![DesktopChange::Foreground(None)] };
         vec![
@@ -719,6 +720,7 @@ mod tests {
             paths: Vec::new(),
             urls: Vec::new(),
             traceparent: None,
+            tool_use_id: None,
         };
         for (line, pointer, expected) in [
             (

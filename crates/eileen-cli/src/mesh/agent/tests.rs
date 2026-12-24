@@ -3,12 +3,14 @@ use eileen_contracts::harness::{HookDecision, HookReply, PermissionDecision, Wor
 use eileen_contracts::ids::{AgentInputId, Personal, ToolName, TraceCtx};
 use eileen_contracts::jobs::{CallOrigin, Cost};
 use eileen_core::worker_policy::{Worker, session_spec};
+use eileen_trace::test_support::capture;
 use serde_json::json;
 
 use super::*;
 use crate::mesh::question::LONGEST_WAIT;
 
 mod drawn;
+mod questions;
 
 /// One thing an agent did, as a test reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,12 +137,19 @@ impl Bench {
         self.agent.heard(Heard::Hook(hook), self.now, &mut self.out);
     }
 
-    fn call(&mut self, number: u128, tool: &str, args: Value) {
+    fn call(&mut self, number: u64, tool: &str, args: Value) {
         self.agent.heard(call(number, tool, args), self.now, &mut self.out);
     }
 
-    fn ask(&mut self, number: u128, question: &str) {
-        self.call(number, ASK_USER, json!({ "question": question }));
+    /// The session uses `ask_user`: its hook, which has to pass, and then its call.
+    fn ask(&mut self, number: u64, question: &str) {
+        self.ask_with(number, json!({ "question": question }));
+    }
+
+    fn ask_with(&mut self, number: u64, args: Value) {
+        self.hook(number, ASK_USER_THERE);
+        assert_eq!(self.out.acts.pop(), Some(Act::Hook(number, true)));
+        self.call(number, ASK_USER, args);
     }
 
     fn told(&mut self, told: Told) {
@@ -170,8 +179,13 @@ fn job() -> JobId {
     JobId::from_parts(1, 2)
 }
 
-fn call_id(number: u128) -> CallId {
-    CallId::from_parts(1, number)
+fn call_id(number: u64) -> CallId {
+    CallId::from_parts(1, number.into())
+}
+
+/// The vendor's id for the use that hook or call `number` belongs to.
+fn used(number: u64) -> String {
+    format!("use {number}")
 }
 
 const fn caller() -> Caller {
@@ -218,14 +232,14 @@ fn hook(request: u64, tool: &str, class: PathClass) -> HookRequest {
         request,
         tool_name: tool.to_owned(),
         tool_input: Untrusted::new(Value::Null),
-        tool_use_id: "u".to_owned(),
+        tool_use_id: used(request),
         paths: vec![path],
         git: vec![],
         urls: vec![],
     }
 }
 
-fn call(number: u128, tool: &str, args: Value) -> Heard {
+fn call(number: u64, tool: &str, args: Value) -> Heard {
     let origin = CallOrigin::Worker { job: job(), session: session(), route: Route::CLAUDE };
     let request = ToolCallRequest {
         caller: caller(),
@@ -235,6 +249,7 @@ fn call(number: u128, tool: &str, args: Value) -> Heard {
         paths: vec![],
         urls: vec![],
         traceparent: None,
+        tool_use_id: Some(used(number)),
     };
     Heard::Call(call_id(number), request)
 }
@@ -263,8 +278,12 @@ const fn unanswered(question: u64) -> Act {
     Act::Report(AgentEvent::Settled { question, answered: false })
 }
 
-fn refused(number: u128, why: &str) -> Act {
+fn refused(number: u64, why: &str) -> Act {
     Act::Reply(call_id(number), why.to_owned(), false)
+}
+
+fn answered(number: u64, answer: &str) -> Act {
+    Act::Reply(call_id(number), answer.to_owned(), true)
 }
 
 fn asked(question: &str, number: u64) -> Act {
@@ -398,12 +417,14 @@ fn what_comes_before_the_first_init_waits_for_it() {
     bench.acts();
     bench.hook(1, "Write");
     bench.hook(2, "Bash");
-    bench.ask(3, "Which one?");
+    bench.hook(3, ASK_USER_THERE);
     assert_eq!(bench.acts(), []);
     assert_eq!(bench.agent.due(), Some(HOLD));
     bench.did(init());
-    let expected = [started(), Act::Hook(1, true), Act::Hook(2, false), asked("Which one?", 1)];
+    let expected = [started(), Act::Hook(1, true), Act::Hook(2, false), Act::Hook(3, true)];
     assert_eq!(bench.acts(), expected, "the home hears first that it started");
+    bench.call(3, ASK_USER, json!({"question": "Which one?"}));
+    assert_eq!(bench.acts(), [asked("Which one?", 1)]);
 }
 
 #[test]
@@ -411,15 +432,17 @@ fn what_waits_too_long_or_is_too_much_is_refused() {
     let mut bench = Bench::new();
     bench.did(WorkerEvent::Ready { pid: 1 });
     bench.acts();
-    bench.hook(1, "Write");
+    bench.hook(1, ASK_USER_THERE);
     bench.pass(Duration::from_secs(4));
-    bench.ask(2, "Which one?");
+    bench.hook(2, "Write");
     bench.pass(HOLD.saturating_sub(Duration::new(4, 1)));
     assert_eq!(bench.acts(), []);
     bench.pass(Duration::from_nanos(1));
     assert_eq!(bench.acts(), [Act::Hook(1, false)]);
     bench.did(init());
-    assert_eq!(bench.acts(), [started(), asked("Which one?", 1)]);
+    assert_eq!(bench.acts(), [started(), Act::Hook(2, true)]);
+    bench.call(1, ASK_USER, json!({"question": "Which one?"}));
+    assert_eq!(bench.acts(), [refused(1, NOT_NOW)], "its use was not let through");
 
     let mut bench = Bench::new();
     bench.acts();
@@ -428,8 +451,70 @@ fn what_waits_too_long_or_is_too_much_is_refused() {
     }
     assert_eq!(bench.acts(), []);
     bench.hook(99, "Write");
-    bench.ask(100, "Which one?");
-    assert_eq!(bench.acts(), [Act::Hook(99, false), refused(100, NOT_NOW)]);
+    assert_eq!(bench.acts(), [Act::Hook(99, false)]);
+}
+
+#[test]
+fn a_session_that_shows_no_init_in_time_is_ended() {
+    let mut bench = Bench::new();
+    bench.pass(INIT_WITHIN);
+    bench.did(WorkerEvent::Ready { pid: 1 });
+    bench.acts();
+    assert_eq!(bench.agent.due(), Some(INIT_WITHIN * 2), "counted from when it got its task");
+    bench.pass(INIT_WITHIN.saturating_sub(Duration::from_nanos(1)));
+    assert_eq!(bench.acts(), []);
+    bench.pass(Duration::from_nanos(1));
+    let mut acts = bench.acts();
+    assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
+    assert_eq!(failure(&acts), "Claude did not begin in time, so it was ended.");
+    assert_eq!(bench.agent.due(), Some(bench.now + GONE_WITHIN));
+    bench.did(init());
+    bench.did(WorkerEvent::Exited { code: None });
+    assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::NotStarted)));
+
+    let mut bench = Bench::working();
+    assert_eq!(bench.agent.due(), None);
+    bench.pass(INIT_WITHIN);
+    assert_eq!(bench.acts(), [], "this one came in time");
+    bench.did(done(false, "Fixed."));
+    bench.message("and now?");
+    assert_eq!(bench.agent.due(), None, "only the first one is waited for");
+
+    // A turn can fail before the first init. The next message then has the whole time again.
+    let mut bench = Bench::new();
+    bench.did(WorkerEvent::Ready { pid: 1 });
+    bench.did(done(true, "Overloaded."));
+    assert_eq!(bench.agent.due(), None);
+    bench.pass(INIT_WITHIN);
+    bench.message("try again");
+    assert_eq!(bench.agent.due(), Some(INIT_WITHIN * 2));
+    bench.did(init());
+    bench.did(done(false, "Fixed."));
+    assert_eq!(bench.acts().pop(), Some(turn_ended(false, "Fixed.")));
+}
+
+#[test]
+fn a_permission_is_denied_at_once_and_the_turn_goes_on() {
+    let args = json!({"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "use 1"});
+    let denied = |acts: &[Act], number| {
+        let [Act::Reply(call, text, true)] = acts else { panic!("{acts:?}") };
+        assert_eq!(*call, call_id(number));
+        let reply: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(reply["behavior"], "deny");
+        assert!(reply["message"].as_str().unwrap().starts_with("Nobody can give"), "{reply}");
+    };
+    let mut bench = Bench::working();
+    let ((), logged) = capture(|| bench.call(1, APPROVE, args.clone()));
+    denied(&bench.acts(), 1);
+    let [line] = logged.events.as_slice() else { panic!("{logged:?}") };
+    assert_eq!(line.fields["tool"], "Bash");
+    assert!(!format!("{line:?}").contains("command"), "its input stays out of the log: {line:?}");
+    bench.call(2, APPROVE, Value::Null);
+    denied(&bench.acts(), 2);
+    bench.did(done(false, "I went on without it."));
+    assert_eq!(bench.acts(), [turn_ended(false, "I went on without it.")]);
+    bench.call(3, APPROVE, args);
+    denied(&bench.acts(), 3);
 }
 
 #[test]
@@ -456,161 +541,15 @@ fn a_tool_passes_only_in_a_turn_and_as_a_worker_of_the_core_may_use_it() {
     bench.did(done(false, "Fixed."));
     bench.acts();
     bench.hook(9, "Write");
-    bench.ask(10, "Which one?");
-    assert_eq!(bench.acts(), [Act::Hook(9, false), refused(10, NOT_NOW)], "no turn is under way");
+    bench.hook(10, ASK_USER_THERE);
+    let none = [Act::Hook(9, false), Act::Hook(10, false)];
+    assert_eq!(bench.acts(), none, "no turn is under way");
     bench.message("more");
     bench.told(Told::Interrupt);
     bench.acts();
-    bench.hook(11, "Write");
-    bench.ask(12, "Which one?");
-    let expected = [Act::Hook(11, false), refused(12, NOT_NOW)];
-    assert_eq!(bench.acts(), expected, "nor in a turn that was interrupted");
-}
-
-#[test]
-fn a_question_goes_home_and_its_answer_comes_back_to_its_call() {
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.pass(Duration::from_secs(1));
-    bench.ask(2, "And where?");
-    assert_eq!(bench.acts(), [asked("Which one?", 1), asked("And where?", 2)]);
-    bench.pass(Duration::from_secs(3));
-    bench.told(Told::Answer(2, vec!["here".to_owned()]));
-    assert_eq!(bench.acts(), [Act::Reply(call_id(2), "here".to_owned(), true)]);
-    assert_eq!(bench.out.took, 3000);
-    bench.told(Told::Answer(1, vec!["blue".to_owned()]));
-    assert_eq!(bench.acts(), [Act::Reply(call_id(1), "blue".to_owned(), true)]);
-    assert_eq!(bench.agent.due(), None);
-
-    bench.call(3, "report", json!({}));
-    bench.call(4, ASK_USER, json!({"question": "What is your password?"}));
-    let acts = bench.acts();
-    assert_eq!(acts[0], refused(3, NO_TOOL));
-    assert!(matches!(&acts[1], Act::Reply(_, why, false) if why.contains("Never ask")), "{acts:?}");
-    for number in 0..=MAX_OPEN as u128 {
-        bench.ask(number, "And?");
-    }
-    assert_eq!(bench.acts()[MAX_OPEN..], [refused(MAX_OPEN as u128, TOO_MANY)]);
-    let mut bench = Bench::working();
-    bench.out.nobody = true;
-    bench.ask(1, "Which one?");
-    assert_eq!(bench.acts(), [refused(1, NOT_NOW)], "the host is gone");
-}
-
-#[test]
-fn a_question_that_nobody_answers_in_time_is_closed_for_both() {
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.call(2, ASK_USER, json!({"question": "Now?", "timeout_s": 60}));
-    bench.acts();
-    assert_eq!(bench.agent.due(), Some(Duration::from_mins(1)), "the first that runs out");
-    bench.pass(Duration::from_secs(59));
-    assert_eq!(bench.acts(), []);
-    bench.pass(Duration::from_secs(1));
-    assert_eq!(bench.acts(), [refused(2, UNANSWERED), unanswered(2)]);
-    assert_eq!(bench.agent.due(), Some(LONGEST_WAIT));
-    bench.pass(LONGEST_WAIT);
-    assert_eq!(bench.acts(), [refused(1, UNANSWERED), unanswered(1)]);
-}
-
-#[test]
-fn a_question_closes_with_its_turn_and_with_an_interrupt() {
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.acts();
-    bench.did(done(false, "Never mind."));
-    let closed = [refused(1, WITHDRAWN), unanswered(1)];
-    assert_eq!(bench.acts(), [&closed[..], &[turn_ended(false, "Never mind.")]].concat());
-
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.acts();
-    bench.told(Told::Interrupt);
-    assert_eq!(bench.acts(), [&closed[..], &[interrupt()]].concat());
-}
-
-#[test]
-fn an_answer_that_crosses_with_the_end_of_its_question_comes_with_the_next_message() {
-    let blue = || Told::Answer(1, vec!["blue".to_owned()]);
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.pass(LONGEST_WAIT);
-    bench.acts();
-    bench.told(blue());
-    bench.did(done(false, "Fixed."));
-    assert_eq!(bench.acts(), [turn_ended(false, "Fixed.")], "it starts no turn");
-    bench.message("more");
-    bench.message("and more");
-    let late = "The answer to your earlier question \"Which one?\": blue\n\nmore";
-    assert_eq!(bench.acts(), [prompt(late)]);
-    bench.did(done(false, "Blue, then."));
-    assert_eq!(bench.acts(), [turn_ended(false, "Blue, then."), prompt("and more")], "it once");
-
-    // Only so much is remembered. An answer to an older question does not name it.
-    let mut bench = Bench::working();
-    for number in 1..=REMEMBERED as u128 + 1 {
-        bench.ask(number, "Which one?");
-        bench.pass(LONGEST_WAIT);
-    }
-    for _ in 0..=REMEMBERED {
-        bench.told(blue());
-    }
-    bench.did(done(false, "Never mind."));
-    bench.acts();
-    bench.message("more");
-    let acts = bench.acts();
-    let [Act::Command(WorkerCmd::Prompt { text })] = acts.as_slice() else { panic!("{acts:?}") };
-    let late: Vec<_> = text.split("\n\n").collect();
-    assert_eq!(late.len(), REMEMBERED + 1);
-    assert_eq!(late[0], "The answer to your earlier question: blue");
-}
-
-#[test]
-fn a_call_the_session_gave_up_on_closes_its_question() {
-    let use_of = |id: &str, tool: &str, question: &str| WorkerEvent::ToolUse {
-        tool_use_id: id.to_owned(),
-        name: tool.to_owned(),
-        input: Untrusted::new(json!({ "question": question })),
-    };
-    let result =
-        |id: &str, ok| WorkerEvent::ToolResult { tool_use_id: id.to_owned(), ok, observed: None };
-    let mut bench = Bench::working();
-    bench.did(use_of("u1", ASK_USER_THERE, "Which one?"));
-    bench.did(use_of("u2", ASK_USER_THERE, "And where?"));
-    bench.did(use_of("u3", "Grep", "And where?"));
-    bench.ask(1, "Which one?");
-    bench.ask(2, "And where?");
-    bench.did(result("u3", false));
-    bench.acts();
-    bench.did(result("u1", false));
-    let gone = Act::Report(AgentEvent::ToolDone { id: words("u1"), ok: false });
-    assert_eq!(bench.acts(), [refused(1, WITHDRAWN), unanswered(1), gone]);
-    bench.did(result("u2", true));
-    bench.acts();
-    bench.told(Told::Answer(2, vec!["here".to_owned()]));
-    assert_eq!(bench.acts(), [Act::Reply(call_id(2), "here".to_owned(), true)]);
-
-    // A use of an earlier turn has nothing to do with a question of this one.
-    bench.did(use_of("u4", ASK_USER_THERE, "And when?"));
-    bench.did(done(false, "Never mind."));
-    bench.message("more");
-    bench.ask(3, "And when?");
-    bench.did(result("u4", false));
-    bench.acts();
-    bench.told(Told::Answer(3, vec!["now".to_owned()]));
-    assert_eq!(bench.acts(), [Act::Reply(call_id(3), "now".to_owned(), true)]);
-
-    // Only so many uses are remembered. The question of one more stays open until its turn ends.
-    let mut bench = Bench::working();
-    for number in 0..MAX_HELD {
-        bench.did(use_of(&number.to_string(), ASK_USER_THERE, "And?"));
-    }
-    bench.did(use_of("u5", ASK_USER_THERE, "Which one?"));
-    bench.ask(1, "Which one?");
-    bench.did(result("u5", false));
-    bench.acts();
-    bench.told(Told::Answer(1, vec!["blue".to_owned()]));
-    assert_eq!(bench.acts(), [Act::Reply(call_id(1), "blue".to_owned(), true)]);
+    bench.hook(9, "Write");
+    bench.hook(10, ASK_USER_THERE);
+    assert_eq!(bench.acts(), none, "nor in a turn that was interrupted");
 }
 
 #[test]
@@ -771,7 +710,7 @@ fn an_agent_that_is_ended_is_over_when_its_session_is_gone() {
     bench.did(done(false, "Yes"));
     assert_eq!(bench.acts(), []);
     bench.hook(2, "Write");
-    bench.ask(3, "Really?");
+    bench.call(3, ASK_USER, json!({"question": "Really?"}));
     assert_eq!(bench.acts(), [Act::Hook(2, false), refused(3, NOT_NOW)]);
     assert_eq!(bench.agent.over(), None);
     bench.did(WorkerEvent::Exited { code: None });

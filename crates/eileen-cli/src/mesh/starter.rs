@@ -97,7 +97,7 @@ pub fn make(
     adapt(&mut config);
     let mut components = made.components;
     components.push(eileen_harness::component(&config, endpoints, Arc::clone(root.redactor)));
-    let hub = Hub::new(components, door.calls).map_err(wiring)?;
+    let hub = Hub::new(components, Some(door.calls)).map_err(wiring)?;
     let (clock, random) = (Arc::clone(root.clock), Arc::new(OsRandom));
     let starter = Starter::new(hub.lines(), &config, model(routing), clock, random);
     Ok((hub, starter))

@@ -2,6 +2,8 @@
 //! (`eileen_contracts::tools`), held to that tool's limits. They are a model's words, so they are
 //! only ever shown, and a model whose question is refused is told what to do instead.
 
+mod secret;
+
 use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
@@ -25,19 +27,6 @@ const NO_IMAGE: &str = "The person cannot see an image from here. Ask in words."
 const SECRET: &str = "Never ask a person for a password, PIN, one-time code or card number. Say what \
                       needs it and let them do that step. If you ask for something else, say it \
                       in other words.";
-
-/// Names for what nobody gives an agent, word by word.
-const SECRETS: &[&[&str]] = &[
-    &["password"],
-    &["passcode"],
-    &["passphrase"],
-    &["pin"],
-    &["one", "time", "code"],
-    &["verification", "code"],
-    &["card", "number"],
-];
-/// What stands shortly before such a name in a question that asks for one.
-const ASKS_FOR: &[&str] = &["your", "give", "send", "enter", "paste"];
 
 /// A question that may be asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +56,8 @@ impl Question {
         if image.is_some() {
             return Err(NO_IMAGE);
         }
-        if asks_for_a_secret(&question) {
+        let choices = || options.iter().any(|option| secret::asks_for_one(option, true));
+        if secret::asks_for_one(&question, false) || choices() {
             return Err(SECRET);
         }
         let choices = options.into_iter().map(Untrusted::new).collect();
@@ -77,18 +67,6 @@ impl Question {
             wait: wait.min(LONGEST_WAIT),
         })
     }
-}
-
-/// Whether a question asks for a password or the like, not only about one. It knows the plain
-/// ways to ask in English.
-fn asks_for_a_secret(question: &str) -> bool {
-    let question = question.to_lowercase();
-    let words = question.split(|at: char| !at.is_alphanumeric()).filter(|word| !word.is_empty());
-    let words: Vec<&str> = words.collect();
-    (0..words.len()).map(|at| words.split_at(at)).any(|(before, from)| {
-        SECRETS.iter().any(|secret| from.starts_with(secret))
-            && before.iter().rev().take(3).any(|word| ASKS_FOR.contains(word))
-    })
 }
 
 #[cfg(test)]
@@ -133,26 +111,13 @@ mod tests {
     }
 
     #[test]
-    fn nobody_is_asked_for_a_secret_and_a_question_about_code_passes() {
-        for question in [
-            "What is your password?",
-            "What's your GitHub account password",
-            "Please give me the one-time code.",
-            "ENTER THE PIN shown on your phone",
-            "Paste the verification code here:",
-            "Which is your card number?",
-        ] {
-            let args = json!({ "question": question });
-            assert_eq!(Question::read(&args), Err(SECRET), "{question}");
-        }
-        for question in [
-            "Can you tell me which pin the LED is on?",
-            "What is the minimum password length?",
-            "Should the one-time code expire after 5 or 10 minutes?",
-            "May I pin the version of your parser?",
-            "Your tests need a database. Hash each password with argon2?",
-        ] {
-            assert!(Question::read(&json!({ "question": question })).is_ok(), "{question}");
-        }
+    fn nobody_is_asked_for_a_secret_in_the_question_or_in_a_choice() {
+        let asks = json!({"question": "What is your password?"});
+        assert_eq!(Question::read(&asks), Err(SECRET));
+        let read = |choice: &str| {
+            Question::read(&json!({"question": "How do I go on?", "options": ["Stop", choice]}))
+        };
+        assert_eq!(read("Give me your password"), Err(SECRET));
+        read("Password").unwrap();
     }
 }

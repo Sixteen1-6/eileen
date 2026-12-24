@@ -372,13 +372,12 @@ async fn no_script_is_an_error() {
     assert_eq!(stub.exit_code().await, Some(1), "a failure");
 }
 
-/// The interrupt is answered while a `delay` line runs, not only between lines: the script's
-/// delay is ten minutes, so a reply within `HANG` comes from inside it (or from the drain just
-/// before it starts, if the interrupt arrives in the instant between the init and the delay). The stub is then
-/// dropped, which kills it (the supervisor's `Child`); closing its stdin instead would leave it
-/// sleeping out the delay.
+/// The interrupt is answered while a `delay` line runs, not only between lines, and ends it: the
+/// script's delay is ten minutes, so a reply and an exit within `HANG` come from inside it (or
+/// from the drain just before it starts, if the interrupt arrives in the instant between the init
+/// and the delay).
 #[tokio::test]
-async fn an_interrupt_during_a_delay_is_answered_at_once() {
+async fn an_interrupt_during_a_delay_is_answered_at_once_and_ends_it() {
     let mut stub = Stub::start(&fixture("interrupt-in-delay.ndjson"));
     stub.send(USER_LINE).await;
     let init: serde_json::Value = serde_json::from_str(&stub.next().await.unwrap()).unwrap();
@@ -391,7 +390,8 @@ async fn an_interrupt_during_a_delay_is_answered_at_once() {
         panic!("the reply to the interrupt, during the delay: {reply}");
     };
     assert_eq!((request_id.as_str(), error), ("in_delay_1", None), "a success for that request");
-    drop(stub);
+    stub.close();
+    assert_eq!(stub.exit_code().await, Some(0), "it played on to its end");
 }
 
 /// Starts the stub on `script`, writes one user line and leaves stdin open, as `ClaudeWorker`

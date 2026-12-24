@@ -220,4 +220,6 @@ fn finish(body: Result<Vec<u8>, serde_json::Error>) -> Result<Vec<u8>, LineError
 }
 
 #[cfg(test)]
+pub(crate) mod samples;
+#[cfg(test)]
 mod tests;

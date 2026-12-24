@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use eileen_contracts::config::KindRouting;
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest, ToolResult};
-use eileen_contracts::harness::{HookRequest, JobBinding, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{
+    HookDecision, HookReply, HookRequest, JobBinding, WorkerCmd, WorkerEvent,
+};
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
 use eileen_contracts::jobs::{Cost, Toolset};
 use eileen_contracts::mesh::{AgentPage, AnswerAgent, OneAgent, ReadAgent, TellAgent, name};
@@ -105,6 +107,28 @@ impl Node {
         self.parts.sends(Input::Worker(session, event)).unwrap();
     }
 
+    /// `session` asks its home a question: about the use first, and then with the call.
+    async fn asks(&mut self, session: WorkerSessionId) {
+        let used = "a use".to_owned();
+        let hook = HookRequest::PreToolUse {
+            request: 1,
+            tool_name: "mcp__eileen__ask_user".to_owned(),
+            tool_input: Untrusted::new(Value::Null),
+            tool_use_id: used.clone(),
+            paths: vec![],
+            git: vec![],
+            urls: vec![],
+        };
+        self.parts.sends(Input::Hook(session, hook)).unwrap();
+        let (_, effect) = next(&mut self.parts.servers).await;
+        let passes = HookReply::PreToolUse { request: 1, decision: HookDecision::None };
+        assert_eq!(effect, Effect::Hook(session, passes));
+        let args = Untrusted::new(json!({"question": "Which one?", "options": ["Red", "Blue"]}));
+        let call = call(shim(ShimRole::Worker(session)));
+        let call = ToolCallRequest { args, tool_use_id: Some(used), ..call };
+        self.parts.sends(Input::ToolCall(call)).unwrap();
+    }
+
     /// What the agent did after it was told its task, once that is `count` entries.
     async fn did(&self, count: usize) -> Vec<AgentEvent> {
         self.entries(agent(), count).await
@@ -193,12 +217,6 @@ fn ended(reason: AgentEnd) -> AgentEvent {
     AgentEvent::Ended { reason }
 }
 
-/// The agent's question to its home.
-fn asks(session: WorkerSessionId) -> Input {
-    let args = Untrusted::new(json!({"question": "Which one?", "options": ["Red", "Blue"]}));
-    Input::ToolCall(ToolCallRequest { args, ..call(shim(ShimRole::Worker(session))) })
-}
-
 #[tokio::test(start_paused = true)]
 async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stopped() {
     let mut node = Node::new().await;
@@ -255,7 +273,7 @@ async fn a_busy_session_holds_up_no_word_of_its_home() {
 #[tokio::test(start_paused = true)]
 async fn a_question_goes_to_the_home_and_its_answer_to_the_session() {
     let (mut node, session) = Node::working().await;
-    node.parts.sends(asks(session)).unwrap();
+    node.asks(session).await;
     let asked = node.did(2).await.pop().unwrap();
     let AgentEvent::Asked { parts } = asked else { panic!("{asked:?}") };
     let choices = vec![words("Red"), words("Blue")];
@@ -270,7 +288,7 @@ async fn a_question_goes_to_the_home_and_its_answer_to_the_session() {
 #[tokio::test(start_paused = true)]
 async fn a_question_nobody_answers_is_closed_once_its_time_is_over() {
     let (mut node, session) = Node::working().await;
-    node.parts.sends(asks(session)).unwrap();
+    node.asks(session).await;
     node.did(2).await;
     sleep(LONGEST_WAIT.saturating_sub(Duration::from_secs(1))).await;
     assert_eq!(node.did(2).await.len(), 2, "it still waits");
