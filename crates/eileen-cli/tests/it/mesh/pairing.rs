@@ -78,6 +78,15 @@ impl Person {
         self.keys.send(answer.to_owned()).await.unwrap();
     }
 
+    /// Types the `code` of the computer they join, and calls that one `desk` once its fingerprint
+    /// is there, which this gives.
+    async fn joins(&mut self, code: &str) -> String {
+        self.types(code).await;
+        let shown = self.until("Name:").await;
+        self.types("desk").await;
+        Self::set_in(&shown, "The other computer's fingerprint is").to_owned()
+    }
+
     /// What stands on a line of its own, set in, after `words`.
     fn set_in<'a>(shown: &'a str, words: &str) -> &'a str {
         let after = shown.split_once(words).unwrap_or_else(|| panic!("no {words:?}: {shown}")).1;
@@ -122,29 +131,34 @@ async fn both<A, B>(
     ((pair, a), (join, b))
 }
 
-/// Pairs the computers as their one person does, who calls the one that joins `name`.
+/// Pairs the computers as their one person does, who calls the one that joins `name`, and the
+/// other one `desk`.
 pub(super) async fn pair(home: &Held, other: &Held, name: &str) -> SocketAddr {
+    const OWN: &str = "This computer's fingerprint is";
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
         let shown = person.until("allow it.").await;
         let command = Person::set_in(&shown, "On the other computer, run").to_owned();
+        let own = Person::set_in(&shown, OWN).to_owned();
         code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
         let shown = person.until("Name:").await;
-        let print = Person::set_in(&shown, "Its fingerprint is").to_owned();
+        let others = Person::set_in(&shown, "Its fingerprint is").to_owned();
         person.types(name).await;
-        (command, print, person.until("leave both running.").await)
+        ([own, others], command, person.until("leave both running.").await)
     };
     let at_the_other = async |mut person: Person| {
         let shown = person.until("Code (press only Enter to stop):").await;
         assert!(shown.starts_with("If you go on, the other computer can start agents"), "{shown}");
-        person.types(&typed.await.unwrap()).await;
-        person.until("leave it running.").await;
-        Person::set_in(&shown, "This computer's fingerprint is").to_owned()
+        let own = Person::set_in(&shown, OWN).to_owned();
+        let others = person.joins(&typed.await.unwrap()).await;
+        let last = person.until("leave it running.").await;
+        assert!(last.contains("takes orders from desk now"), "{last}");
+        [others, own]
     };
-    let ((pairs, home), (joins, print)) = both(home, other, at_home, at_the_other).await;
-    let (command, shown_print, last) = home;
+    let ((pairs, home), (joins, prints)) = both(home, other, at_home, at_the_other).await;
+    let (at_home, command, last) = home;
     assert_eq!((pairs, joins), (Ok(()), Ok(())));
-    assert_eq!(shown_print, print, "the person compares the two");
+    assert_eq!(at_home, prints, "the person compares the two on both");
     let at: SocketAddr = command.strip_prefix("eileen mesh join ").unwrap().parse().unwrap();
     assert!(last.contains(&format!("{name} is paired")), "{last}");
     assert!(last.contains(&format!("`eileen mesh serve --listen {at}` here")), "{last}");
@@ -158,10 +172,10 @@ async fn a_person_pairs_two_computers_with_a_code_and_a_name() {
     let at = pair(&desk, &laptop, "laptop").await;
     let ([one], [home]) = (&paired(&desk)[..], &paired(&laptop)[..]) else { panic!("one each") };
     assert_eq!((one.label(), one.home(), one.reach()), ("laptop", false, &[][..]));
-    assert_eq!((home.label(), home.home()), ("127.0.0.1", true), "it takes the desk's orders");
+    assert_eq!((home.label(), home.home()), ("desk", true), "it takes the desk's orders");
     assert_eq!(home.reach(), [at.to_string()], "where it will dial it");
     let list = shown(laptop.folder().roster().unwrap().as_ref());
-    assert!(list.contains("127.0.0.1\n    starts agents on this computer"), "{list}");
+    assert!(list.contains("desk\n    starts agents on this computer"), "{list}");
 
     // A node may have the folder, and then nobody else changes what it holds.
     let folder = desk.folder().clone();
@@ -185,11 +199,36 @@ async fn a_computer_that_gets_no_name_is_turned_away() {
     };
     let at_the_other = async |mut person: Person| {
         person.until("Code (press only Enter to stop):").await;
-        person.types(&typed.await.unwrap()).await;
+        person.joins(&typed.await.unwrap()).await;
     };
-    let ((pairs, shown), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
+    let ((pairs, shown), (joins, _)) = both(&desk, &laptop, at_home, at_the_other).await;
     assert!(shown.contains("It was turned away."), "{shown}");
     assert_eq!((pairs, joins), (Ok(()), Err(MeshError::NotPaired(End::Refused))));
+    assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));
+}
+
+/// Somebody who saw the code can answer in the place of the computer that shows it, and would give
+/// this one its orders.
+#[tokio::test]
+async fn a_computer_joins_none_that_its_person_gives_no_name() {
+    let place = Place::new();
+    let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
+    let (code, typed) = tokio::sync::oneshot::channel();
+    let at_home = async |mut person: Person| {
+        let shown = person.until("allow it.").await;
+        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
+        person.until("Name:").await;
+        person.types("laptop").await;
+    };
+    let at_the_other = async |mut person: Person| {
+        person.until("Code (press only Enter to stop):").await;
+        person.types(&typed.await.unwrap()).await;
+        person.until("Name:").await;
+        person.types("").await;
+        person.until("Nothing changed.").await;
+    };
+    let ((pairs, ()), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
+    assert_eq!((pairs, joins), (Err(MeshError::NotPaired(End::Refused)), Ok(())));
     assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));
 }
 
@@ -211,7 +250,7 @@ async fn a_code_that_was_mistyped_is_asked_for_again() {
         let short = person.until(asks).await;
         person.types("AAAAA-AAAAA-AAAAA-AAAAA").await;
         let wrong = person.until(asks).await;
-        person.types(&typed.await.unwrap().to_lowercase().replace('-', "")).await;
+        person.joins(&typed.await.unwrap().to_lowercase().replace('-', "")).await;
         (short, wrong)
     };
     let ((pairs, ()), (joins, (short, wrong))) = both(&desk, &laptop, at_home, at_the_other).await;
@@ -239,9 +278,9 @@ async fn a_name_stands_for_one_computer() {
     };
     let at_the_other = async |mut person: Person| {
         person.until("Code (press only Enter to stop):").await;
-        person.types(&typed.await.unwrap()).await;
+        person.joins(&typed.await.unwrap()).await
     };
-    let ((pairs, again), (joins, ())) = both(&desk, &tower, at_home, at_the_other).await;
+    let ((pairs, again), (joins, _)) = both(&desk, &tower, at_home, at_the_other).await;
     assert!(again.contains("Another computer has that name already."), "{again}");
     assert_eq!((pairs, joins), (Ok(()), Ok(())));
     let names: Vec<_> = paired(&desk).iter().map(|one| one.label().to_owned()).collect();

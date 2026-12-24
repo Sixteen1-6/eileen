@@ -5,8 +5,9 @@
 //! - **The code is typed, never passed on.** A shell keeps what was typed and other programs read a
 //!   program's arguments, so the command to run on the other computer is shown without the code,
 //!   and that one asks for it.
-//! - **The yes is a name.** The computer that came is let in once the person has seen its
-//!   fingerprint and called it something, which nobody does without reading the question.
+//! - **Each yes is a name.** On both computers the person sees the fingerprint of the other one,
+//!   to compare with what that one shows as its own, and goes on by calling it something, which
+//!   nobody does without reading the question.
 //! - **Whoever joins is told what that allows** before the code is asked for (BUILD.md section
 //!   6.13).
 //! - Nobody else is dialled meanwhile, and no agent runs: that is `eileen mesh serve`'s.
@@ -18,7 +19,7 @@
 //!
 //! - Taken: the whole command for the other computer is shown, ready to type (both).
 //! - Better here: both put the code into that command (croc calls it insecure and offers a variable
-//!   in its place). And both check a computer, when asked to, by a yes or no.
+//!   in its place). And both compare the two computers only when asked to, by a yes or no.
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -28,7 +29,7 @@ use eileen_contracts::mesh::{AgentEnd, RouteOffer, StartAgent};
 use eileen_contracts::ports::ShutdownSignal as _;
 use eileen_mesh::conn::End;
 use eileen_mesh::host::{Host, Running, Session, SessionStarter};
-use eileen_mesh::link::PairingCode;
+use eileen_mesh::link::{PairingCode, PublicKey};
 use eileen_mesh::roster::Paired;
 use eileen_mesh::serve::{Later, Listener, Network, Node, NodeError, Parts, Service, Tcp, Way};
 use eileen_runtime::cli::Process;
@@ -197,9 +198,11 @@ async fn lets_in<W: Write + Send>(
     let (invite, place) = (node.invite(None)?, reached_at(at));
     talk.say(&format!(
         "On the other computer, run\n\n    eileen mesh join {place}\n\nand type this code there \
-         within a minute. It is good for one computer.\n\n    {}\n\nIf this computer asks \
-         whether eileen may take connections from others, allow it.\n",
-        invite.code().text()
+         within a minute. It is good for one computer.\n\n    {}\n\nThis computer's fingerprint \
+         is\n\n    {}\n\nIf this computer asks whether eileen may take connections from others, \
+         allow it.\n",
+        invite.code().text(),
+        node.fingerprint()
     ))?;
     let guest = invite.guest().await.ok_or(MeshError::NobodyCame)?;
     talk.say(&format!(
@@ -208,8 +211,7 @@ async fn lets_in<W: Write + Send>(
          away.",
         guest.key().fingerprint()
     ))?;
-    let others = node.paired().into_iter().map(|(paired, _)| paired);
-    let others: Vec<_> = others.filter(|one| one.key() != Some(guest.key())).collect();
+    let others = others(node, guest.key());
     let mut refused = false;
     let answer = async {
         let name = names(&others, talk).await;
@@ -230,7 +232,14 @@ async fn lets_in<W: Write + Send>(
     ))
 }
 
-/// What the person calls the computer that came, which is none of the `others`.
+/// The computers this one is paired with, but the one with this `key`.
+fn others(node: &Node, key: PublicKey) -> Vec<Paired> {
+    let paired = node.paired().into_iter().map(|(paired, _)| paired);
+    paired.filter(|one| one.key() != Some(key)).collect()
+}
+
+/// What the person calls the computer they were shown, which is none of the `others`. `None` when
+/// they refuse it.
 async fn names<W: Write + Send>(
     others: &[Paired],
     talk: &mut Talk<W>,
@@ -267,8 +276,7 @@ pub async fn asks_for_a_code<W: Write + Send>(
             None => return talk.say("Nothing changed."),
         },
     };
-    let name = place.rsplit_once(':').map_or(&*place, |(host, _)| host);
-    loop {
+    let home = loop {
         let Some(typed) = talk.ask("Code (press only Enter to stop):").await? else {
             return talk.say("Nothing changed.");
         };
@@ -279,17 +287,46 @@ pub async fn asks_for_a_code<W: Write + Send>(
                 continue;
             }
         };
-        talk.say("Now answer the question that the other computer asks.")?;
-        match node.join(&place, &code, None, name).await {
-            Ok(_) => break,
+        let mut refused = false;
+        let joined = node.join(&place, &code, None, |key| {
+            let (refused, talk) = (&mut refused, &mut *talk);
+            async move {
+                let name = goes_on(node, key, talk).await;
+                *refused = !matches!(name, Ok(Some(_)));
+                name.ok().flatten()
+            }
+        });
+        match joined.await {
+            _ if refused => return talk.say("Nothing changed."),
+            Ok(home) => break home,
             Err(NodeError::NotPaired(End::TurnedAway)) => {
                 talk.say("The code did not match. Look at it again.")?;
             }
             Err(error) => return Err(error.into()),
         }
-    }
+    };
     talk.say(&format!(
-        "This computer takes orders from {name} now. Run `eileen mesh serve` here, and leave it \
-         running."
+        "This computer takes orders from {} now. Run `eileen mesh serve` here, and leave it \
+         running.",
+        home.label()
     ))
+}
+
+/// What the person calls the computer that has the code, whose key this is. `None` when it is not
+/// the one they meant.
+async fn goes_on<W: Write + Send>(
+    node: &Node,
+    key: PublicKey,
+    talk: &mut Talk<W>,
+) -> Result<Option<String>, MeshError> {
+    talk.say(&format!(
+        "The code is right. The other computer's fingerprint is\n\n    {}\n\nGo on only if it \
+         shows the same one. Give it a name to take orders from it, or press only Enter to stop.",
+        key.fingerprint()
+    ))?;
+    let name = names(&others(node, key), talk).await?;
+    if name.is_some() {
+        talk.say("Now answer the question on the other computer, if you have not yet.")?;
+    }
+    Ok(name)
 }

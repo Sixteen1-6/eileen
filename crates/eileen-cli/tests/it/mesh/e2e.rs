@@ -2,6 +2,9 @@
 //! one, joined over loopback. The home is `eileen mesh serve` itself. The other one is this test's
 //! executable as `eileen`, since its claude CLI plays a script. The test is the person's Claude,
 //! which starts `eileen mesh mcp`.
+//!
+//! This is an `e2e` module, whose tests nextest runs one by one (`.config/nextest.toml`): on Windows
+//! the home takes the owner's one pipe, as `eileen run` does.
 
 use std::env::{current_exe, var, var_os};
 use std::fs;
@@ -61,7 +64,7 @@ impl Eileen {
         fs::copy(program(built, "eileen-shim"), program(&bin, "eileen-shim")).unwrap();
         fs::copy(current_exe().unwrap(), program(&bin, "eileen")).unwrap();
         let spec = ChildSpec::new("test.laptop", program(&bin, "eileen"))
-            .args(["mesh::serve::as_the_laptop", "--exact", "--nocapture"])
+            .args(["mesh::e2e::as_the_laptop", "--exact", "--nocapture"])
             .envs([(LAPTOP, place)])
             .envs([(HOME_AT, at.to_string())]);
         Self::start(spec, place)
@@ -207,8 +210,8 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     assert!(shown.contains(&format!("This computer is reached at {at} by laptop.")), "{shown}");
     let mut laptop = Eileen::laptop(&place.0, at);
     desk.until("laptop is connected.").await;
-    let shown = laptop.until("127.0.0.1 is connected.").await;
-    assert!(shown.contains("Agents started from 127.0.0.1 run here"), "{shown}");
+    let shown = laptop.until("desk is connected.").await;
+    assert!(shown.contains("Agents started from desk run here"), "{shown}");
 
     let mut claude = Claude::start(&place.0).await;
     let tools = claude.asks("tools/list", json!({})).await["tools"].take();
@@ -228,7 +231,7 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     // The home's Eileen ends and starts again. The agent never stopped, and Claude's server finds
     // the new one by itself.
     desk.stops().await;
-    laptop.until("127.0.0.1 is away.").await;
+    laptop.until("desk is away.").await;
     let mut desk = Eileen::desk(&place.0, at);
     desk.until("laptop is connected.").await;
     claude.calls("mesh_tell", json!({"agent": agent, "text": "What does it say?"})).await;
