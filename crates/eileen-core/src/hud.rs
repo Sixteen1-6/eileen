@@ -2,8 +2,9 @@
 //! microphone, the line Eileen shows during a call, while speech is down or the microphone is
 //! muted, or when the speech process made no clause of what she was saying, a job notice
 //! during a call, a lookup hint, the deep answer panel, and for 30 s the greyed words
-//! not taken as meant for Eileen. Speech clears only the line. The full core fills the
-//! rest of `HudState`. The state goes out only when it changed.
+//! not taken as meant for Eileen. While a question waits for an answer that can not be spoken,
+//! the line says that she is thinking. Speech and a new question clear only the line. The full
+//! core fills the rest of `HudState`. The state goes out only when it changed.
 
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
@@ -322,9 +323,11 @@ impl Core {
         if !in_call {
             self.hud.notice = None;
         }
-        // The visual routing cue lasts until the first clause, even across release.
+        // The visual routing cue lasts until the first clause, even across release. It is all that
+        // says that a question was taken when neither an earcon nor her voice can.
+        let quiet = !self.can_speak() || self.brain_during_call();
         let mut speaking = self.hud.line.clone().or_else(|| {
-            (self.turns.thinking().is_some() && (in_call || self.brain_during_call()))
+            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
                 .then(|| "Thinking...".to_owned())
         });
         let mut jobs = Vec::new();

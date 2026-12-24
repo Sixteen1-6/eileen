@@ -482,6 +482,24 @@ fn a_reply_shown_as_a_line_is_taken_back_by_a_late_marker() {
     assert_eq!(h.hud_line(), None);
 }
 
+/// An answer shown while she was muted can still be read through room talk. Under a question that
+/// is surely for her, it would pass for the answer to that.
+#[test]
+fn only_a_question_surely_for_eileen_takes_an_older_line_away() {
+    let older = "Rivers carry water.";
+    for (question, line) in [("and streams", Some(older)), ("Eileen, and streams", None)] {
+        let mut h = talking();
+        h.step(Input::User(UserInput::SetMute(true)));
+        let turn = brain_turn(&h.step(typed("what is a river"))).unwrap().0;
+        h.step(delta(turn, older));
+        h.step(done(turn));
+        h.step(Input::User(UserInput::SetMute(false)));
+        assert_eq!(h.hud_line(), Some(older));
+        ask_brain(&mut h, question);
+        assert_eq!(h.hud_line(), line, "{question}");
+    }
+}
+
 /// The window counts from the user's last words to Eileen, so words not for her leave it alone.
 #[test]
 fn only_an_answered_unsure_turn_counts_for_the_window_and_the_topic() {

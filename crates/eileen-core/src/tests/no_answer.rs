@@ -1,6 +1,7 @@
 //! A turn for Eileen that the brain ends with nothing said, through `Core::step` (BUILD.md section
 //! 2.3): she says what the brain did for it, or that she has no answer, and never nothing.
 
+use eileen_contracts::connectors::SidecarEvent;
 use eileen_contracts::core_io::{Effect, Input, UserInput};
 use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot};
 use eileen_contracts::ids::TurnId;
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::jobs::{BRAIN, addressed, dispatch, dispatch_from, tool_reply};
 use super::steering::{control, job_args, start};
-use super::{Harness, ask_brain, brain_turn, delta, done, spoken, typed};
+use super::{Harness, ask_brain, brain_turn, delta, done, speech, spoken, typed};
 
 const SORRY: &str = "Sorry, I could not get an answer to that.";
 
@@ -52,8 +53,7 @@ fn with_a_job() -> Harness {
 /// What the brain can do to that job, or for a new one, and what Eileen says about it.
 fn actions() -> Vec<(fn(TurnId, Value) -> Input, Value, &'static str)> {
     let job = |action: Value| json!({ "job": { "name": "river report" }, "action": action });
-    let new: fn(TurnId, Value) -> Input =
-        |turn, args| dispatch_from(BRAIN, addressed(turn), args);
+    let new: fn(TurnId, Value) -> Input = |turn, args| dispatch_from(BRAIN, addressed(turn), args);
     let mut agents = job_args("coding", "flaky tests");
     agents["fanout"] = json!(3);
     vec![
@@ -158,4 +158,33 @@ fn a_turn_that_ends_with_nothing_said_while_she_is_muted_shows_it() {
         assert!(said(&h.step(done(turn))).is_empty(), "nothing is spoken");
         assert_eq!(h.hud_line(), Some(line));
     }
+}
+
+/// No earcon says so while she is muted, and a second question can end in the words of the first.
+#[test]
+fn a_question_while_she_can_not_speak_shows_that_it_was_taken() {
+    let muted = Input::User(UserInput::SetMute(true));
+    let speech_down = speech(SidecarEvent::Exited { code: Some(1) });
+    for quiet in [muted, speech_down] {
+        let mut h = Harness::new();
+        h.step(quiet);
+        for question in ["what is a river", "what is a lake"] {
+            let turn = brain_turn(&h.step(typed(question))).unwrap().0;
+            assert_eq!(h.hud_line(), Some("Thinking..."), "{question}");
+            assert!(said(&h.step(done(turn))).is_empty(), "nothing is spoken");
+            assert_eq!(h.hud_line(), Some(SORRY), "{question}");
+        }
+    }
+}
+
+#[test]
+fn a_question_shows_that_it_was_taken_only_while_she_can_not_speak() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, what is a river?");
+    assert_eq!(h.hud_line(), None, "the earcon said so");
+    h.step(Input::User(UserInput::SetMute(true)));
+    assert_eq!(h.hud_line(), Some("Thinking..."), "the answer will be shown");
+    h.step(Input::User(UserInput::SetMute(false)));
+    assert_eq!(h.hud_line(), None, "the answer will be heard");
+    assert_eq!(said(&h.step(delta(turn, "Water that flows. "))), ["Water that flows."]);
 }

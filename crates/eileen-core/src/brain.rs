@@ -123,6 +123,12 @@ impl Brain {
         })
     }
 
+    /// Whether the turn in flight may still answer the user: the brain did not say that it was for
+    /// somebody else, and its reply was not stopped. True for a turn that waits to be sent.
+    pub(crate) fn may_answer(&self) -> bool {
+        self.live.as_ref().is_none_or(|live| !live.silenced)
+    }
+
     /// The user's words the turn in flight may pass on with an override: those for Eileen.
     pub(crate) fn live_words(&self) -> Option<&str> {
         self.live.as_ref()?.known.as_deref()
@@ -208,9 +214,12 @@ impl Core {
         } else {
             (text.to_owned(), authority, by, depth, self.announced(cx.now))
         };
-        if during_call || self.turns.mic_in_use_elsewhere() {
+        // An older line would pass for this question's answer. One that may be room talk leaves it
+        // there, unless the cue that the question was taken needs its place.
+        if !unsure || !self.can_speak() {
             self.hud.clear();
-        } else if self.turns.audio_allowed() {
+        }
+        if !during_call && self.turns.audio_allowed() {
             cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
         }
         self.turns.think(turn);
