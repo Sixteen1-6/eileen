@@ -207,7 +207,7 @@ impl World {
     ) -> T {
         let before = self.asks.replace(pid);
         // What happens meanwhile happens at once.
-        let next = if before.is_none() { Some(next) } else { None };
+        let next = before.is_none().then_some(next);
         let meanwhile = Meanwhile {
             world: RefCell::new(self),
             next: RefCell::new(next),

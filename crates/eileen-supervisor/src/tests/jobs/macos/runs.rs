@@ -44,20 +44,15 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
         "run-judges" => {
             adopt_orphans_in(dir).unwrap();
             let asked = fs::read_to_string(dir.join("asked")).unwrap();
-            let made = asked.split_whitespace().map(|pid| {
+            let says = asked.split_whitespace().map(|pid| {
                 match facts(dir, pid.parse().unwrap(), &Jobs::new()) {
-                    Ok(facts) => {
-                        if facts.in_any_job {
-                            "in"
-                        } else {
-                            "outside"
-                        }
-                    }
+                    Ok(facts) if facts.in_any_job => "in",
+                    Ok(_outside) => "outside",
                     Err(IpcError::Os { call: "proc_pidinfo", .. }) => "refused",
                     Err(other) => panic!("{pid}: {other}"),
                 }
             });
-            say_ready(&made.collect::<Vec<_>>().join(" "));
+            say_ready(&says.collect::<Vec<_>>().join(" "));
         }
         // A run that ends in order, with a child that still lives and then with none, and says
         // after each whether its mark is still there and whether it could start another child.
@@ -285,7 +280,10 @@ fn runs_that_start_at_the_same_moment_each_leave_a_mark() {
     let dir = TempDir::new("runs-at-once");
     let block = hold_block(&dir.0);
     let runs = std::thread::scope(|scope| {
-        let started: Vec<_> = (0..6).map(|_| scope.spawn(|| run(&dir))).collect();
+        let mut started = Vec::new();
+        for _ in 0..6 {
+            started.push(scope.spawn(|| run(&dir)));
+        }
         started.into_iter().map(|run| run.join().unwrap()).collect::<Vec<_>>()
     });
     let marks = marks(&dir.0);
