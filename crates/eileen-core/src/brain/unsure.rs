@@ -198,7 +198,7 @@ impl Core {
     }
 
     /// Shows all the words of `turn` greyed, those merged into it too.
-    fn grey_words(&mut self, cx: &mut Cx<'_>, turn: TurnId, words: Option<String>) {
+    pub(crate) fn grey_words(&mut self, cx: &mut Cx<'_>, turn: TurnId, words: Option<String>) {
         if let Some(words) = words {
             self.hud.grey(turn, words);
             let until = MonoTime(cx.now.0.saturating_add(GREYED_NS));
