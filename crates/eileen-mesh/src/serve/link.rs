@@ -4,12 +4,13 @@
 mod tests;
 
 use std::future::pending;
+use std::time::Duration;
 
 use eileen_contracts::mesh::{AgentNews, name};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
 use super::{LAST_NEWS_DEADLINE, NOT_ALLOWED};
 use crate::conn::{Conn, End};
@@ -44,9 +45,9 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
         Self { conn, orders, remote }
     }
 
-    /// When the other computer was last heard.
-    pub(super) fn heard_at(&self) -> Instant {
-        self.conn.heard_at()
+    /// How long the other computer has not been heard, also while this one slept.
+    pub(super) fn quiet(&mut self) -> Duration {
+        self.conn.quiet()
     }
 
     /// Runs the connection until it ends, or until the host has closed ([`End::HostClosed`]): then

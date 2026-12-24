@@ -1,15 +1,21 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
-//! (Resolve bridge replies), `registry_reply` (MCP registry replies for `routes_lookup`) and
-//! `media_link` (a link Eileen opens and the titles of its video). Each returns `Err` naming the
-//! invariant an input broke, and its seed corpus replays in `it::fuzz_corpus`. `resolve_reply`
-//! stays a stub until WP6 builds the bridge parser.
+//! (Resolve bridge replies), `registry_reply` (MCP registry replies for `routes_lookup`),
+//! `media_link` (a link Eileen opens and the titles of its video) and `npm_lock` (the lockfile of
+//! an approved server's install). Each returns `Err` naming the invariant an input broke, and its
+//! seed corpus replays in `it::fuzz_corpus`. `resolve_reply` stays a stub until WP6 builds the
+//! bridge parser.
 
 use std::collections::BTreeSet;
+use std::path::{Component, Path};
 use std::sync::OnceLock;
 
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::learn::PublisherKind;
+use serde_json::{Map, Value};
 
+use crate::install::lock::{
+    LockRefusal, MAX_LOCK_BYTES, MAX_LOCK_PACKAGES, NpmInstall, check_lock,
+};
 use crate::media::{
     MAX_TITLE_CHARS, MAX_URL_BYTES, MediaHistory, shows_expected, titles_match, url_at,
     youtube_video_id,
@@ -20,6 +26,25 @@ use crate::routes::{AppVendors, Namespace, RegistryReplyError, Search, VendorsEr
 
 /// The app every registry seed is looked up for: the one whose maker the seeds test.
 const APP: &str = "resolve";
+/// The folder every lockfile is checked for.
+const LOCK_FOLDER: &str = "/mcp/resolve";
+/// The package a lockfile is checked for when its root names none.
+const LOCK_PACKAGE: &str = "@modelcontextprotocol/server-filesystem";
+/// The fields an entry of a written lockfile may have.
+const NPM_FIELDS: [&str; 12] = [
+    "name",
+    "version",
+    "resolved",
+    "integrity",
+    "optional",
+    "engines",
+    "os",
+    "cpu",
+    "libc",
+    "bin",
+    "dependencies",
+    "optionalDependencies",
+];
 
 /// The shipped vendors file, read once per process.
 static VENDORS: OnceLock<Result<AppVendors, VendorsError>> = OnceLock::new();
@@ -165,6 +190,150 @@ pub fn media_link(data: &[u8]) -> Result<(), &'static str> {
         || entry.title.chars().any(char::is_control)
     {
         return Err("a title is empty, too long or holds a control character");
+    }
+    Ok(())
+}
+
+/// One lockfile, checked for the package its root names. A refusal is an ordinary case. An
+/// accepted lockfile must start `node` on a script in the server's folder, and the one Eileen
+/// writes instead must hold what npm listed and nothing else, each package from its own address
+/// on npmjs.org and with its checksum.
+pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
+    let lock = serde_json::from_slice::<Value>(data).unwrap_or_default();
+    let listed = lock.get("packages").and_then(Value::as_object);
+    let asked =
+        listed.and_then(|listed| listed.get("")?.get("dependencies")?.as_object()?.iter().next());
+    let (name, version) = asked.map_or((LOCK_PACKAGE, ""), |(name, version)| {
+        (name.as_str(), version.as_str().unwrap_or_default())
+    });
+    let checked = check_lock(data, name, version, LOCK_FOLDER);
+    if (checked == Err(LockRefusal::TooLarge)) != (data.len() > MAX_LOCK_BYTES) {
+        return Err("the size of a lockfile did not decide whether it is too large");
+    }
+    let Ok(install) = checked else { return Ok(()) };
+    let own_folder = Path::new(LOCK_FOLDER).join("node_modules").join(name);
+    let [script] = install.args.as_slice() else {
+        return Err("the launch command takes more or less than the script");
+    };
+    let script = Path::new(script);
+    if install.command != "node"
+        || script == own_folder
+        || !script.starts_with(own_folder)
+        || script.components().any(|part| part == Component::ParentDir)
+    {
+        return Err("the launch command leaves the server's folder");
+    }
+    written_is_sound(listed.ok_or("a lockfile without packages was accepted")?, &install)
+}
+
+/// What must hold for the lockfile Eileen writes, read again without [`check_lock`]'s own helpers.
+/// It holds the packages npm's own one listed, but for those npm does not download by itself, with
+/// the same version, address and checksum, and no field that npm could read as anything else.
+/// Every address is npmjs.org's for that name, and every package is asked for from around it.
+fn written_is_sound(listed: &Map<String, Value>, install: &NpmInstall) -> Result<(), &'static str> {
+    if install.digest != format!("blake3:{}", blake3::hash(install.lockfile.as_bytes()).to_hex()) {
+        return Err("the digest is not the written lockfile's");
+    }
+    // npm takes a file with rows of these for one with merge conflicts.
+    if install.lockfile.contains("<<") || install.lockfile.contains(">>") {
+        return Err("npm could read the written lockfile as one with merge conflicts");
+    }
+    let read = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let written = read(&install.lockfile);
+    let packages = written
+        .get("packages")
+        .and_then(Value::as_object)
+        .filter(|packages| packages.get("") == Some(&read(&install.manifest)))
+        .ok_or("the two written files do not agree")?;
+    let is = |entry: &Value, field: &str| entry.get(field).and_then(Value::as_bool) == Some(true);
+    let left_out = |entry: &Value| {
+        is(entry, "extraneous") || is(entry, "inBundle") && entry.get("resolved").is_none()
+    };
+    let kept = listed.iter().filter(|(key, entry)| !key.is_empty() && !left_out(entry)).count();
+    if (install.packages, packages.len()) != (kept, kept + 1) || kept > MAX_LOCK_PACKAGES {
+        return Err("a package was added, or left out without a reason");
+    }
+    let mut folders = BTreeSet::new();
+    for (key, entry) in packages.iter().filter(|(key, _)| !key.is_empty()) {
+        if key.contains('~') || key.split('/').any(|part| part.ends_with('.')) {
+            return Err("Windows could take a package's folder for another");
+        }
+        if !folders.insert(key.to_ascii_lowercase()) {
+            return Err("two packages share a folder on Windows and macOS");
+        }
+        let text = |field: &str| entry.get(field).and_then(Value::as_str).unwrap_or_default();
+        let said = listed.get(key).ok_or("a package that npm did not list")?;
+        if ["version", "resolved", "integrity"]
+            .iter()
+            .any(|field| said.get(field) != entry.get(field))
+        {
+            return Err("a package is not the one npm listed there");
+        }
+        only_what_npm_needs(entry)?;
+        let inside = key
+            .strip_prefix("node_modules/")
+            .filter(|_| !key.contains('\\'))
+            .filter(|_| key.split('/').all(|part| !matches!(part, "" | "." | "..")))
+            .ok_or("a package sits outside node_modules")?;
+        let (around, folder) = key.rsplit_once("/node_modules/").unwrap_or(("", inside));
+        let (name, version) = (text("name"), text("version"));
+        let file = text("resolved")
+            .strip_prefix("https://registry.npmjs.org/")
+            .and_then(|rest| rest.strip_prefix(name)?.strip_prefix("/-/")?.strip_suffix(".tgz"));
+        if name.is_empty() || file.is_none_or(|file| file.contains(['/', '?', '#'])) {
+            return Err("a package comes from another address than its own");
+        }
+        if !text("integrity").starts_with("sha512-") || text("integrity").len() != 95 {
+            return Err("a package has no checksum");
+        }
+        let kind = if is(entry, "optional") { "optionalDependencies" } else { "dependencies" };
+        let asked = packages
+            .get(around)
+            .and_then(|around| around.get(kind)?.get(folder)?.as_str())
+            .ok_or("nothing asks for a package, so npm would leave it out")?;
+        let exact =
+            if folder == name { version.to_owned() } else { format!("npm:{name}@{version}") };
+        if asked != exact {
+            return Err("a package is asked for at another version than its own");
+        }
+    }
+    let scripted = listed
+        .iter()
+        .filter(|(key, entry)| !key.is_empty() && !is(entry, "extraneous"))
+        .filter(|(_, entry)| is(entry, "hasInstallScript") && !is(entry, "optional"));
+    if install.skipped.len() != scripted.count() {
+        return Err("a package whose scripts will not run went unnamed");
+    }
+    Ok(())
+}
+
+/// What must hold for the fields of one entry of the written lockfile that a publisher filled in.
+fn only_what_npm_needs(entry: &Value) -> Result<(), &'static str> {
+    let fields = entry.as_object().ok_or("an entry is not an object")?;
+    if fields.keys().any(|field| !NPM_FIELDS.contains(&field.as_str())) {
+        return Err("npm is told more than it needs");
+    }
+    let platform = |said: &Value| {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"!_-".contains(&b);
+        said.as_str().is_some_and(|said| !matches!(said, "" | "!") && said.bytes().all(plain))
+    };
+    let mut platforms = ["os", "cpu", "libc"].iter().filter_map(|field| fields.get(*field));
+    if platforms.any(|list| list.as_array().is_none_or(|list| !list.iter().all(platform))) {
+        return Err("a platform is not a plain word");
+    }
+    let Some(bin) = fields.get("bin") else { return Ok(()) };
+    let inside = |(name, script): (&String, &Value)| {
+        let script = script.as_str().unwrap_or("..");
+        let mut parts = script.split(['/', '\\']);
+        !name.is_empty()
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\'])
+            && !script.starts_with(['/', '\\'])
+            && !script.contains(':')
+            && parts.all(|part| part != "..")
+    };
+    if bin.as_object().is_none_or(|bin| !bin.iter().all(inside)) {
+        return Err("a command leaves its package's folder");
     }
     Ok(())
 }

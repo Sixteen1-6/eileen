@@ -166,6 +166,20 @@ fn any_non_zero_exit_of_auth_status_gets_the_login_suggestion() {
 }
 
 #[test]
+fn a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in() {
+    let scratch = Scratch::new();
+    npm_layout(&scratch, "2.1.304");
+    let mut runner = FakeRunner::new([Ok(exit(0))]);
+
+    let report = doctor(&npm_inputs(&scratch), &mut runner).unwrap();
+
+    assert!(report.healthy(), "an expired sign-in gives the same exit code, so this is no failure");
+    let text = report.to_string();
+    assert!(text.contains("signed in:   yes"), "{text}");
+    assert!(text.contains("run `claude auth login` yourself"), "the way out: {text}");
+}
+
+#[test]
 fn a_version_under_the_floor_is_reported_below_it() {
     let scratch = Scratch::new();
     npm_layout(&scratch, "2.1.200");

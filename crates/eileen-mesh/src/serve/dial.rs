@@ -69,7 +69,7 @@ impl<'a> Dial<'a> {
                 Err(end) => end,
             };
             self.failed(place, end);
-            sleep(redial.after(end, self.node.jitter())).await;
+            sleep(redial.after(end, Duration::ZERO, self.node.jitter())).await;
         }
     }
 

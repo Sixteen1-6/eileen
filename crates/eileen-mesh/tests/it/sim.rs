@@ -343,7 +343,7 @@ async fn a_link_is_back_within_ten_seconds_of_the_network() {
         let back = Instant::now() + Duration::from_millis(draw.below(300_000));
         while Instant::now() < back {
             sleep(OPEN_DEADLINE).await;
-            sleep(redial.after(End::Unreachable, draw.byte())).await;
+            sleep(redial.after(End::Unreachable, Duration::ZERO, draw.byte())).await;
         }
         let Net { near, far, run, .. } = net(&mut draw, Fault::None, 1);
         let (fresh_near, fresh_far) = (draw.fresh(), draw.fresh());

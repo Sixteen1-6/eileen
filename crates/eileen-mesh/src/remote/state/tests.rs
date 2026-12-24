@@ -202,7 +202,7 @@ impl World {
 
     fn link(&mut self) {
         self.up = true;
-        for happened in self.state.up(&run(self.run)) {
+        for happened in self.state.up(&run(self.run), Duration::ZERO) {
             self.happened(happened);
         }
         self.make();
@@ -253,7 +253,7 @@ impl World {
     fn order(&mut self, number: u64) {
         let (asker, answer) = channel();
         let with = json!({ "number": number }).as_object().unwrap().clone();
-        let given = self.state.ask(ORDER, with, asker).unwrap();
+        let given = self.state.ask(ORDER, with, asker, Duration::ZERO).unwrap();
         self.waiting.push((number, given, answer));
         self.make();
     }
@@ -437,7 +437,7 @@ impl Wire {
 
     /// Links, and has the list answered.
     fn link(&mut self, state: &mut State, list: Result<Body, Refusal>) -> Vec<Happened> {
-        assert_eq!(state.up(&run(1)), []);
+        assert_eq!(state.up(&run(1), Duration::ZERO), []);
         let made = self.made(state);
         assert_eq!(made[0].1, name::LIST, "it comes first");
         state.heard(Heard::Answer { id: made[0].0, answer: list })
@@ -446,7 +446,7 @@ impl Wire {
 
 fn order(state: &mut State, name: &str) -> Receiver<Answer> {
     let (asker, answer) = channel();
-    state.ask(name, Body::new(), asker).unwrap();
+    state.ask(name, Body::new(), asker, Duration::ZERO).unwrap();
     answer
 }
 
@@ -458,7 +458,7 @@ const fn runs(last: u64) -> Kept {
 fn what_was_done_before_the_first_list_is_history() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     let _answer = order(&mut state, ORDER);
-    state.up(&run(1));
+    state.up(&run(1), Duration::ZERO);
     let made = wire.made(&mut state);
     assert_eq!(made.len(), 1, "an agent started before it would be taken for an old one");
     let answer = Ok(listed([(id(1), runs(7))]));
@@ -493,7 +493,7 @@ fn a_run_that_forgot_what_it_was_asked_is_not_asked_it_again() {
     let mut waits = order(&mut state, name::TELL);
 
     let gone = Happened::Gone { agent: id(1) };
-    assert_eq!(state.up(&run(2)), [gone], "and the other one ended before");
+    assert_eq!(state.up(&run(2), Duration::ZERO), [gone], "and the other one ended before");
     let again = wire.made(&mut state);
     let names: Vec<_> = again.iter().map(|(_, name, _)| name.as_str()).collect();
     assert_eq!(names, [name::LIST, name::LIST, name::READ, name::TELL]);
@@ -520,7 +520,7 @@ fn what_an_earlier_run_was_asked_to_do_is_never_asked_of_a_later_one() {
     drop(first);
     let mut again = order(&mut state, ORDER);
     for restart in 2..5 {
-        assert_eq!(state.up(&run(restart)), []);
+        assert_eq!(state.up(&run(restart), Duration::ZERO), []);
         assert_eq!(wire.made(&mut state).len(), 1, "only the list");
         assert_eq!(again.try_recv().unwrap(), Err(MeshError::Restarted));
         again = order(&mut state, ORDER);
@@ -538,7 +538,7 @@ fn only_so_many_requests_are_remembered() {
             state.heard(Heard::Answer { id: made.last().unwrap().0, answer: Ok(Body::new()) });
         }
         assert_eq!(state.asked.len(), REMEMBERED);
-        state.up(&run(restart));
+        state.up(&run(restart), Duration::ZERO);
         assert_eq!((state.asked.len(), state.asked_before.len()), (0, REMEMBERED));
     }
 }
@@ -602,7 +602,7 @@ fn a_page_that_is_refused_waits_for_more_to_read() {
 fn what_gets_no_answer_in_time_is_asked_again_over_the_same_connection() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     let mut answer = order(&mut state, ORDER);
-    state.up(&run(1));
+    state.up(&run(1), Duration::ZERO);
     let mut late = |state: &mut State, name: &str| {
         for _ in 0..2 {
             let made = wire.made(state);
@@ -690,7 +690,7 @@ fn so_many_requests_wait_and_no_more() {
     let mut state = State::default();
     let mut answers: Vec<_> = (0..MAX_CARRIED).map(|_| order(&mut state, ORDER)).collect();
     let (asker, _answer) = channel();
-    assert_eq!(state.ask(ORDER, Body::new(), asker), None);
+    assert_eq!(state.ask(ORDER, Body::new(), asker, Duration::ZERO), None);
     answers.pop();
     order(&mut state, ORDER);
 }
