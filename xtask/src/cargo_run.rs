@@ -196,9 +196,7 @@ pub(crate) fn finish(ran: &Ran, out: &mut dyn Write) -> io::Result<ExitCode> {
     Ok(match ran {
         _ if steps.iter().any(|(_, passed)| !passed) => ExitCode::from(crate::EXIT_FINDINGS),
         Ran::Steps(_) => ExitCode::SUCCESS,
-        Ran::NoSlot | Ran::CutShort(_) => {
-            crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT)
-        }
+        Ran::NoSlot | Ran::CutShort(_) => machine::exit_code(eileen_buildguard::EXIT_NO_SLOT),
     })
 }
 
@@ -464,7 +462,7 @@ mod tests {
         let steps = |passed: &[bool]| -> Vec<(String, bool)> {
             passed.iter().map(|&passed| ("step".to_owned(), passed)).collect()
         };
-        let again = crate::machine::exit_code(eileen_buildguard::EXIT_NO_SLOT);
+        let again = machine::exit_code(eileen_buildguard::EXIT_NO_SLOT);
         let cases = [
             (Ran::Steps(steps(&[true, true])), ExitCode::SUCCESS),
             (Ran::Steps(steps(&[true, false])), ExitCode::from(crate::EXIT_FINDINGS)),
