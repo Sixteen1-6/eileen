@@ -55,7 +55,10 @@ fn settle(world: &mut World, ms: u64) {
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
 fn say(world: &mut World, n: u64, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(world, 400);
     step(
         world,
@@ -68,6 +71,7 @@ fn say(world: &mut World, n: u64, text: &str) {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
 }

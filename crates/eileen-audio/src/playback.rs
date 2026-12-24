@@ -453,7 +453,8 @@ impl Player {
             AudioCmd::SetCapture(_)
             | AudioCmd::PlayPhrase { .. }
             | AudioCmd::Earcon(_)
-            | AudioCmd::Record { .. } => return false,
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => return false,
         }
         true
     }

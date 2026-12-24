@@ -940,7 +940,8 @@ const fn turn_of(input: &Input) -> Option<eileen_contracts::ids::TurnId> {
         | VoiceEvent::Embedding { .. }
         | VoiceEvent::CheckResult { .. }
         | VoiceEvent::SpeakerMatch { .. }
-        | VoiceEvent::Health { .. } => None,
+        | VoiceEvent::Health { .. }
+        | VoiceEvent::MicElsewhereAt { .. } => None,
     }
 }
 
@@ -1105,6 +1106,7 @@ mod tests {
                 turn,
                 source: 0,
                 replayed: false,
+                frame: 0,
             }));
             world.step(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
             world.step(Input::Voice(VoiceEvent::EndOfTurn {
@@ -1116,6 +1118,7 @@ mod tests {
                 reason: TurnEndReason::SmartTurn,
                 source: 0,
                 level_db: -30,
+                frame: 0,
             }));
             assert_eq!(world.check(0), None, "ignored by the real core");
             // A broken core routes the command without playing a sound.
