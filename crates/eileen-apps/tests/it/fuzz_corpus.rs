@@ -1,10 +1,11 @@
-//! Replay the `registry_reply` and `media_link` seeds and any minimised crashes on every OS
-//! (BUILD.md section 4.7), and read the recorded replies the way `routes_lookup` will (WP6
-//! acceptance 8).
+//! Replay the `registry_reply`, `media_link` and `npm_lock` seeds and any minimised crashes on
+//! every OS (BUILD.md section 4.7), and read the recorded replies and lockfiles the way
+//! `routes_lookup` and the installer will (WP6 acceptance 8).
 
 use std::path::{Path, PathBuf};
 
 use eileen_apps::fuzz_entry;
+use eileen_apps::install::lock::{LockRefusal, NpmInstall, check_lock};
 use eileen_apps::routes::{AppVendors, Lookup, Namespace, Search};
 use eileen_contracts::learn::PublisherKind;
 
@@ -23,15 +24,15 @@ fn files(folder: &Path) -> Vec<PathBuf> {
     paths
 }
 
-fn seed(name: &str) -> Vec<u8> {
-    std::fs::read(fuzz_dir().join("corpus/registry_reply").join(name)).unwrap()
+fn seed(target: &str, name: &str) -> Vec<u8> {
+    std::fs::read(fuzz_dir().join("corpus").join(target).join(name)).unwrap()
 }
 
 /// What a lookup of Resolve gives when this seed is its one page.
 fn look_up(name: &str) -> Lookup {
     let vendors = AppVendors::builtin().unwrap();
     let mut search = Search::new("resolve", &vendors).unwrap();
-    search.read_page(&seed(name)).unwrap();
+    search.read_page(&seed("registry_reply", name)).unwrap();
     search.finish().unwrap()
 }
 
@@ -59,6 +60,11 @@ fn registry_reply_corpus_replays() {
 #[test]
 fn media_link_corpus_replays() {
     replay("media_link", fuzz_entry::media_link);
+}
+
+#[test]
+fn npm_lock_corpus_replays() {
+    replay("npm_lock", fuzz_entry::npm_lock);
 }
 
 #[test]
@@ -137,4 +143,61 @@ fn malformed_and_remote_only_seeds_read_as_expected() {
     assert!(remote.output.servers[0].packages.is_empty(), "nothing to install");
     let older = look_up("older-schema.json");
     assert_eq!(older.output.servers[0].status.get(), "deprecated");
+}
+
+/// What the installer makes of this seed, a lockfile for `package`.
+fn install(name: &str, package: &str, version: &str) -> Result<NpmInstall, LockRefusal> {
+    check_lock(&seed("npm_lock", name), package, version, "/eileen/mcp/files")
+}
+
+#[test]
+fn recorded_lockfiles_start_with_node_from_their_folder() {
+    let cases = [
+        (
+            install(
+                "server-filesystem.json",
+                "@modelcontextprotocol/server-filesystem",
+                "2025.8.21",
+            ),
+            "@modelcontextprotocol/server-filesystem/dist/index.js",
+        ),
+        (
+            install("bundled.json", "@mindstone/mcp-server-slack", "0.3.16"),
+            "@mindstone/mcp-server-slack/dist/index.js",
+        ),
+        (install("alias.json", "@apigit/cli", "0.9.4"), "@apigit/cli/dist/bin.js"),
+    ];
+    for (install, script) in cases {
+        let install = install.unwrap();
+        assert_eq!(install.command, "node");
+        let script = Path::new("/eileen/mcp/files/node_modules").join(script);
+        assert_eq!(install.args.iter().map(Path::new).collect::<Vec<_>>(), [script]);
+        assert_eq!(install.skipped, Vec::new());
+    }
+    let scripted = install("install-script.json", "esbuild", "0.24.0").unwrap();
+    assert_eq!(scripted.skipped[0].name, "esbuild", "its script will not run");
+}
+
+/// npm takes this file for one with merge conflicts, drops some of its lines, and then reads
+/// another address for `ws`.
+#[test]
+fn a_lockfile_npm_reads_in_another_way_never_reaches_npm() {
+    let install = install("conflict-markers.json", "@example/files-mcp", "1.0.0").unwrap();
+    assert!(!install.lockfile.contains("example.com"), "{}", install.lockfile);
+    assert!(!install.lockfile.contains("<<<<<<<"), "{}", install.lockfile);
+}
+
+#[test]
+fn lockfiles_that_break_the_rules_are_refused_with_a_sentence() {
+    let refusal = |name: &str| install(name, "@example/files-mcp", "1.0.0").unwrap_err();
+    assert_eq!(refusal("git-dependency.json"), LockRefusal::NotFromRegistry(1));
+    assert_eq!(refusal("shrinkwrap-lies.json"), LockRefusal::NotFromRegistry(1));
+    assert_eq!(
+        refusal("linked-folder.json").to_string(),
+        "Part of that server (2 of its packages) does not come from npmjs.org as it should, so \
+         Eileen will not install it."
+    );
+    assert_eq!(refusal("bin-escapes.json"), LockRefusal::NoEntryPoint);
+    assert_eq!(refusal("lockfile-v1.json"), LockRefusal::Unreadable);
+    assert_eq!(refusal("not-json"), LockRefusal::Unreadable);
 }

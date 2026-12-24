@@ -5,8 +5,14 @@
 //! The plan installs only from npm and `PyPI`, at one exact version, with nothing of the package
 //! run during the install: npm with `--ignore-scripts`, and uv with `--only-binary :all:`, since
 //! building a source distribution runs its own code. OCI images and remote-only entries are
-//! refused. Running the command, the digest and the check that an npm package did not need its
-//! scripts come after the plan.
+//! refused.
+//!
+//! An npm install takes two steps. The plan's command only works out the tree and writes it to
+//! `package-lock.json` in the folder. [`lock`] checks that lockfile and writes the one `npm ci`
+//! then installs from, and gives its digest and the launch command. Running the commands comes
+//! later.
+
+pub mod lock;
 
 use eileen_contracts::learn::PackageType;
 use eileen_contracts::tools::worker::RegistryServer;
@@ -15,6 +21,31 @@ use eileen_contracts::tools::worker::RegistryServer;
 pub const NPM_REGISTRY: &str = "https://registry.npmjs.org/";
 /// The `PyPI` index the MCP registry checks `PyPI` packages against.
 pub const PYPI_INDEX: &str = "https://pypi.org/simple";
+/// What both npm commands of an install are told: run no package's scripts, reach no address but
+/// npmjs.org's, take nothing from git, a file or a folder, and ask for nothing but the packages.
+///
+/// npm opens no connection through a proxy of a kind it does not know, so this one closes every
+/// address but the registry's, which needs none. npm 10 is why: it fetches a dependency on GitHub
+/// without git and runs its `prepare` script while it only works out the tree, whatever
+/// `--ignore-scripts` says, and it does not know the four `--allow` switches. `--allow-remote`
+/// stays open, since `none` also stops npm 11.14 at every package and later ones at a package
+/// that bundles others.
+///
+/// npm tries a download three times. It waits 1 s and then 10 s between them here, not its own
+/// 10 s and 60 s, which would hold the user up for minutes when a checksum is wrong.
+const NPM_SWITCHES: [&str; 11] = [
+    "--ignore-scripts",
+    "--https-proxy=closed://only-npmjs.org",
+    "--noproxy=registry.npmjs.org",
+    "--fetch-retry-mintimeout=1000",
+    "--allow-git=none",
+    "--allow-remote=all",
+    "--allow-file=none",
+    "--allow-directory=none",
+    "--no-audit",
+    "--no-fund",
+    "--no-update-notifier",
+];
 /// The status of an entry that may be installed.
 const ACTIVE: &str = "active";
 /// npm's longest package name.
@@ -24,7 +55,8 @@ const MAX_PYPI_NAME: usize = 100;
 /// The longest version accepted.
 const MAX_VERSION: usize = 64;
 
-/// The command that installs one package into the app's folder.
+/// The first command of an install into the app's folder: for npm it resolves the tree only,
+/// for `PyPI` it installs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPlan {
     /// The package registry.
@@ -68,7 +100,8 @@ pub enum InstallRefusal {
 }
 
 /// The plan for installing `server` into `folder`, `%LOCALAPPDATA%\eileen\mcp\<app>\`: its first
-/// npm package, else its first `PyPI` package.
+/// npm package, else its first `PyPI` package. The folder must be empty, since npm adds the
+/// package to a `package.json` it finds there.
 pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan, InstallRefusal> {
     let status = server.status.get();
     if status != ACTIVE {
@@ -100,16 +133,8 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
             if !semver_ok(&version) {
                 return Err(InstallRefusal::BadVersion);
             }
-            let args = ["install", "--ignore-scripts", "--no-audit", "--no-fund"]
-                .into_iter()
-                .map(str::to_owned)
-                .chain([
-                    format!("--registry={NPM_REGISTRY}"),
-                    "--prefix".to_owned(),
-                    folder.to_owned(),
-                ])
-                .chain([format!("{identifier}@{version}")])
-                .collect();
+            let mut args = npm_args(&["install", "--package-lock-only", "--save-exact"], folder);
+            args.push(format!("{identifier}@{version}"));
             InstallPlan { package_type, identifier, version, program: "npm", args }
         }
         PackageType::Pypi | PackageType::AppBundled => {
@@ -143,6 +168,27 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
         }
     };
     Ok(plan)
+}
+
+/// The arguments of an npm command that works in `folder` alone. It gets paths there that do not
+/// exist for the user's npm settings, which can stop npm from writing a lockfile and hold their
+/// npm token, and for git and the shell, the two programs npm could start.
+fn npm_args(command: &[&str], folder: &str) -> Vec<String> {
+    command
+        .iter()
+        .chain(&NPM_SWITCHES)
+        .map(|arg| (*arg).to_owned())
+        .chain([
+            format!("--git={folder}/no-git"),
+            format!("--script-shell={folder}/no-shell"),
+            // npm refuses to read one file as both.
+            format!("--userconfig={folder}/no-user-npmrc"),
+            format!("--globalconfig={folder}/no-global-npmrc"),
+            format!("--registry={NPM_REGISTRY}"),
+            "--prefix".to_owned(),
+            folder.to_owned(),
+        ])
+        .collect()
 }
 
 /// The refusal for an entry with no npm or `PyPI` package.
@@ -270,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn npm_installs_one_exact_version_without_scripts() {
+    fn npm_resolves_one_exact_version_without_scripts() {
         let entry = server(
             "active",
             vec![
@@ -280,13 +326,28 @@ mod tests {
         );
         let plan = plan_install(&entry, FOLDER).unwrap();
         assert_eq!((plan.package_type, plan.program), (PackageType::Npm, "npm"), "npm first");
+        let at = |file: &str| format!("{FOLDER}/{file}");
         assert_eq!(
             plan.args,
             [
                 "install",
+                "--package-lock-only",
+                "--save-exact",
                 "--ignore-scripts",
+                "--https-proxy=closed://only-npmjs.org",
+                "--noproxy=registry.npmjs.org",
+                "--fetch-retry-mintimeout=1000",
+                "--allow-git=none",
+                "--allow-remote=all",
+                "--allow-file=none",
+                "--allow-directory=none",
                 "--no-audit",
                 "--no-fund",
+                "--no-update-notifier",
+                &format!("--git={}", at("no-git")),
+                &format!("--script-shell={}", at("no-shell")),
+                &format!("--userconfig={}", at("no-user-npmrc")),
+                &format!("--globalconfig={}", at("no-global-npmrc")),
                 "--registry=https://registry.npmjs.org/",
                 "--prefix",
                 FOLDER,
