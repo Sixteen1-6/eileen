@@ -5208,6 +5208,8 @@ Open risks (each has an owner package that measures it):
 
 ## 8. Revision log
 
+Each amendment adds its entry as a file of its own in [revisions](revisions/README.md), so that two of them never change the same line. The entries before that are below.
+
 - 2026-10-20, first architect pass.
 - 2026-10-20, revision after five reviews. What changed, by review, and what was declined. The owner's entry of the same evening (a reusable, fully cited engineering playbook with templates) is folded in as section 4b.6, checks 29 and 30, WP0's phase B and decision D50.
 

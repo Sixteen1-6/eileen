@@ -105,8 +105,9 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 7. Merge only when `all-green` and `pr-meta` pass; merges are squashed.
 8. A change to `docs/BUILD.md`, `docs/DECISIONS.md` or `docs/OWNER-DIRECTION.md`, to another
    package's merged files, or to the root manifest's feature lists is a separate `amendment` pull
-   request that touches only that, and the owner reviews it. A change to `docs/DECISIONS.md`
-   also updates `docs/PLAYBOOK.md`, or says under "Playbook" why it is unaffected.
+   request that touches only that, and the owner reviews it. One that changes `docs/BUILD.md` adds
+   its entry to `docs/revisions/`. A change to `docs/DECISIONS.md` also updates
+   `docs/PLAYBOOK.md`, or says under "Playbook" why it is unaffected.
 9. Keep your `docs/wp/` file current, and crate docs and ARCHITECTURE.md true, in each pull request.
 
 ## Testing
