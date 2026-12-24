@@ -183,7 +183,8 @@ impl Roster {
 
     /// Pins the key a pairing gave ([`crate::link::Event::Paired`]). `home` is where to dial it
     /// when this computer joined it and takes its orders, and `None` when it joined this one.
-    /// Pairing again with a computer that is here changes both and keeps its id.
+    /// Pairing again with a computer that is here changes both and keeps its id. Close its line
+    /// too, which goes by what it was before.
     pub fn pair(
         &mut self,
         key: PublicKey,

@@ -1,6 +1,6 @@
 //! A link over a real connection (decision D96, BUILD.md section 6.13, stage S1): the only part
-//! of the crate that reads a socket and a clock. The stream is any `AsyncRead + AsyncWrite`: TCP
-//! today ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
+//! of the crate that reads a socket. The stream is any `AsyncRead + AsyncWrite`: TCP today
+//! ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
 //!
 //! - [`dial`] and [`accept`] bring a line up and greet, and give a [`Conn`], on which nodes talk.
 //! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for this side's person.
@@ -9,7 +9,8 @@
 //! [`crate::node::GREETING_DEADLINE`] to greet. After that a node with nothing to say sends
 //! `{"event": "alive"}` every [`ALIVE_EVERY`], and one that is not heard for [`SILENT_AFTER`] is
 //! gone ([`End::Silent`]): a computer that sleeps or loses its network sends no goodbye, and TCP
-//! alone can take many minutes to notice. What waits to be sent is bounded too ([`MAX_UNSENT`]).
+//! alone can take many minutes to notice. What waits to be sent is bounded too: requests and
+//! events by [`MAX_UNSENT`], and answers by how many the other node may wait for ([`MAX_OPEN`]).
 //!
 //! After the greeting all sending happens inside [`Conn::next`], so call it in a loop. Dropping its future loses
 //! nothing, so it can sit in a `select!`.
@@ -42,7 +43,7 @@ use crate::link::{
     Event, Fingerprint, Fresh, Line, LinkError, MachineKeys, Offer, PairingCode, PublicKey,
     Purpose, SendError,
 };
-use crate::node::{About, AskError, Body, Heard, Peer, Refusal, Talk, TalkError};
+use crate::node::{About, AskError, Body, Heard, MAX_OPEN, Peer, Refusal, Talk, TalkError};
 use crate::roster::{Paired, Roster};
 
 /// How long a node may say nothing before it says that it is there.
@@ -90,6 +91,10 @@ pub enum End {
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
+    /// This computer closes, and the other one was told all there is ([`crate::host::Host::close`]).
+    /// Say goodbye with [`Conn::close`].
+    #[error("this computer closed")]
+    HostClosed,
 }
 
 /// Opens a TCP connection to another computer.
@@ -363,21 +368,27 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// Takes what has come in, or waits once for more to come, to leave or to be due. Call it
     /// with nothing heard left over.
     async fn turn(&mut self) -> Result<(), End> {
+        // A request is open until its answer has left, and no node may have more of them open.
+        if self.pipe.owed() > MAX_OPEN {
+            let why = "requests from a node that reads no answers";
+            return Err(LinkError::Protocol(why).into());
+        }
         while let Some(event) = self.events.pop_front() {
             match event {
                 Event::Message(message) => {
                     let mut out = Vec::new();
                     self.heard.extend(self.talk.receive(&message, &mut out)?);
-                    for message in out {
-                        // Refusals, which are the other node's own doing.
-                        if self.pipe.unsent() >= MAX_UNSENT {
-                            let why = "requests from a node that reads no answers";
-                            return Err(LinkError::Protocol(why).into());
-                        }
-                        self.send(&message)?;
+                    for refusal in out {
+                        self.send(&refusal)?;
+                        self.pipe.answers();
                     }
                 }
-                Event::Closed => return Err(End::Closed),
+                Event::Closed if self.heard.is_empty() => return Err(End::Closed),
+                Event::Closed => {
+                    // What came before the goodbye is heard before it.
+                    self.events.push_front(Event::Closed);
+                    return Ok(());
+                }
                 Event::Found { .. } | Event::Paired(_) | Event::Up(_) => {
                     return Err(LinkError::Protocol("a link that came up twice").into());
                 }
@@ -446,13 +457,14 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     }
 
     /// Settles the other node's request `id`. An id that is not open is passed over. It is sent
-    /// even past [`MAX_UNSENT`], since the other node waits for it and has at most
-    /// [`crate::node::MAX_OPEN`] open.
+    /// even past [`MAX_UNSENT`], since the other node waits for it. One that asks on and does not
+    /// read its answers is cut off once more than [`MAX_OPEN`] wait.
     pub fn answer(&mut self, id: u64, answer: Result<Body, Refusal>) -> Result<(), ConnError> {
-        match self.talk.answer(id, answer) {
-            Some(message) => self.send(&message).map_err(|_| ConnError::Ended),
-            None => Ok(()),
+        if let Some(message) = self.talk.answer(id, answer) {
+            self.send(&message).map_err(|_| ConnError::Ended)?;
+            self.pipe.answers();
         }
+        Ok(())
     }
 
     /// Once the connection ended, the requests that got no answer. The other node may still have

@@ -5,7 +5,7 @@ what Eileen is, how far it is, what comes next and how to take part. [CONTEXT.md
 running record of recent merges and decisions. Where this page disagrees with the code or with a file
 it links to, they win.
 
-**Checked 2026-12-24** against `main` at db46409.
+**Checked 2026-12-24** against `main` at 11a7517.
 
 ## Where Eileen stands
 
@@ -22,8 +22,8 @@ that needs no model, one interruption, one answer from the brain and one Claude 
 
 | Works on `main` | Does not work yet |
 |---|---|
-| The real microphone and speakers on Windows (#889), the microphone on Linux (#935) | The Mac's microphone and speakers (#885, open) |
-| The Windows tray icon and mute hotkey (#743) | Recognizing speech with the real model (#930, draft) |
+| The real microphone and speakers on Windows (#889) and on Apple silicon Macs (#885), the microphone on Linux (#935) | Recognizing speech with the real model (#930, draft) |
+| The Windows tray icon and mute hotkey (#743) | The Mac's menu-bar item and mute hotkey |
 | Eileen's voice, Phonon 31M, with its real model on a Mac (#870) | Talking on open speakers: echo cancellation is not joined to the devices |
 | The Claude brain and worker jobs. A job may only use file tools inside its own folder | Asking for an okay. Approvals are not built, so a risky step is refused |
 | An encrypted link between two copies of Eileen, tried on one computer (#920) | The overlay, desktop control, app control and learning |
@@ -52,30 +52,31 @@ flowchart TD
 
 Slice S1 comes before every feature. What is left, in order:
 
-1. Merge the open parts: one ONNX Runtime on every system (#888), the recognizer (#930), the Mac's
-   sound (#885) and the console's messages (#900).
+1. Merge the open parts: one ONNX Runtime on every system (#888), then the recognizer (#930).
 2. Run the speech process with real models in place of its stand-in.
 3. Hold a first talk on a computer with headphones.
 4. Join echo cancellation to the devices, then interrupting by voice. That completes S1, and its
    timings are recorded.
 5. Hold the same conversation on a Mac.
-6. Build the features: desktop and apps, learning, the overlay, dictation and handoffs.
+6. Build the features: desktop and apps, learning, the overlay, dictation, handoffs and Eileen's
+   tools for outside agents.
 
 | Work package | State |
 |---|---|
-| WP0 Foundation and checks | Overnight, weekly and fuzz runs are being built |
+| WP0 Foundation and checks | The fuzz command is merged (#966); fuzz, overnight and weekly runs on GitHub are being built |
 | WP1 Core and simulation | In progress; admitting jobs by free memory is not merged |
 | WP2 Runtime and slice S1 | In progress; joining the real parts, then the live run |
 | WP3 Claude harness and brain | In progress; mostly runs with real Claude on the owner's PC are left |
 | WP4 Voice | In progress; recognition, echo cancellation, dictation and the choice of voices |
 | WP5 Desktop, WP6 Apps, WP8 Overlay | Parts that need no live run are being added; the rest waits for S1 |
 | WP7 Intent, settings and learning | Waits for S1 |
-| WP9 Test fleet and demo | Only the evaluation of skills has started (#913, #921) |
+| WP9 Test fleet and demo | Only evaluation has started: the plan (D87, D88) and the judging of skills (#913) |
 | WP10 Linux | In progress; S1 live on Ubuntu 26.04 is left |
-| WP12 Mesh | In progress; the node that starts Claude on another computer is next |
-| WP13 macOS | In progress; sound, then S1 live on a Mac |
+| WP12 Mesh | In progress; the node that starts Claude on another computer is being built (#970, draft) |
+| WP13 macOS | In progress; the menu-bar item and the mute hotkey, then S1 live on a Mac |
 | WP14 Investigations | Not started |
 | WP15 Handoffs to screen drivers | The part that needs only the simulator is being built |
+| WP16 Outside agents | The rules are being built for the simulator; the rest waits for S1 |
 
 [BUILD.md](BUILD.md) section 6 specifies each package, and [docs/wp/](wp/) records how far it is.
 
@@ -85,7 +86,8 @@ Several builders work here at once, so look at the open pull requests first. As 
 
 - Voice, the runtime, the Claude harness, Mesh, the Mac's sound and skill evaluation have one group.
 - Linux (WP10) has its own maintainer.
-- Overnight testing, handoffs, and the desktop, app and overlay parts have another group.
+- Overnight testing, handoffs, outside agents, and the desktop, app and overlay parts have another
+  group.
 - WP14 and the dictation step that removes stutters have nobody.
 
 ## Decisions that shape every change
@@ -100,18 +102,26 @@ owner's words.
 - Only the person's own input approves a risky step: a click, a hotkey or the spoken action word
   (D43, D51). Text on a screen or from a model never does.
 - An AI that Eileen cannot stop before each action works on a copy of the files (D104).
+- An outside agent that the person connects, such as Codex, may use Eileen's desktop and app tools,
+  under Eileen's own controls (D105).
+- One "stop" reaches Eileen's own jobs, every handoff and every connected agent at work, each in the
+  way the person would stop it (D97, D105).
+- One question at the start covers private sources and notes, for every AI that Eileen runs (D106).
 - Any AI's name is a valid route, and everything saved says its format (D102).
 - Voice engines plug in by name (D94), and the engines that listen all run through `ort` (D98).
 - Mesh is Eileen's own node and link, and OpenHarness can plug in beside it (D96).
+- An evaluation that calls a model runs on the owner's computers. CI holds no vendor sign-in (D88).
 
 ## When another AI drives the screen
 
 A task can go to any product that controls the computer itself, such as OpenAI's Skydive (D97).
-**None of Eileen's controls over such a product are on `main` yet.** The design is in BUILD.md
-sections 2.18 and 6.16:
+**None of Eileen's controls over such a product are on `main` yet.**
+[HANDOFF-CONTROLS.md](HANDOFF-CONTROLS.md) goes through them one by one, for Eileen's own jobs too,
+with the test behind each one that is built. The design is in BUILD.md sections 2.18 and 6.16:
 
-- Eileen can always stop it: it is asked first, its processes are ended after 2 seconds, and Eileen
-  says so aloud if they are still there 3 seconds later.
+- A stop asks the product first, as the person would, with its own Stop button. If it has not
+  stopped 2 seconds later, Eileen ends its processes, and says so aloud if they are still there 3
+  seconds after that.
 - Every run leaves a receipt, which names what Eileen could not see.
 - Eileen cannot approve or refuse the product's own actions. Its vendor's safeguards are the only
   check, and a receipt reports what happened without preventing it.

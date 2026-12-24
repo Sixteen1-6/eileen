@@ -6,7 +6,7 @@ use eileen_contracts::mesh::{
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
 use super::*;
@@ -41,6 +41,21 @@ impl SessionStarter for Player {
                         session.report(said(&"x".repeat(MAX_TEXT_BYTES)));
                     }
                 }
+                "huge" => {
+                    // Characters that take six bytes each on the way.
+                    let text = Untrusted::new("\u{1}".repeat(MAX_TEXT_BYTES));
+                    let choices = vec![text.clone(); 16];
+                    _ = session.ask(vec![QuestionPart { text, choices }; 16]);
+                }
+                "deep" => {
+                    // As deep as what a vendor's program prints can be read at all.
+                    let input = (0..126).fold(json!("x"), |inner, _| json!([inner]));
+                    session.report(AgentEvent::ToolUsed {
+                        id: "t1".to_owned(),
+                        tool: "Write".to_owned(),
+                        input: Untrusted::new(input),
+                    });
+                }
                 "ask" => {
                     let parts = vec![QuestionPart {
                         text: Untrusted::new("which?".into()),
@@ -63,6 +78,7 @@ impl SessionStarter for Player {
                     Told::Answer(..) => {}
                 }
             }
+            assert_ne!(start.task, "spite", "a session that panics when it must end");
             // Not what is recorded: it was told to end.
             AgentEnd::Exited
         })
@@ -81,7 +97,7 @@ pub(crate) fn id(number: u128) -> AgentId {
     AgentId::from_parts(1, number)
 }
 
-fn body(request: &impl Serialize) -> Body {
+pub(crate) fn body(request: &impl Serialize) -> Body {
     serde_json::to_value(request).unwrap().as_object().unwrap().clone()
 }
 
@@ -119,7 +135,7 @@ pub(crate) async fn settle() {
     sleep(Duration::from_millis(1)).await;
 }
 
-const fn ended(reason: AgentEnd) -> AgentEvent {
+pub(crate) const fn ended(reason: AgentEnd) -> AgentEvent {
     AgentEvent::Ended { reason }
 }
 
@@ -171,10 +187,15 @@ async fn every_agent_ends_once_however_its_session_does() {
         ("panic", AgentEnd::Exited),
         ("refuse", AgentEnd::Exited),
         ("hang", AgentEnd::Stopped),
+        ("spite", AgentEnd::Stopped),
     ];
     for (number, (task, reason)) in (1..).zip(ends) {
         host.ask(name::START, start(number, task)).unwrap();
         settle().await;
+        if task == "spite" {
+            host.ask(name::STOP, one(number)).unwrap();
+            settle().await;
+        }
         if task == "hang" {
             let asked = Instant::now();
             host.ask(name::STOP, one(number)).unwrap();
@@ -187,6 +208,19 @@ async fn every_agent_ends_once_however_its_session_does() {
         assert_eq!((ends.count(), events.last()), (1, Some(&ended(reason))), "{task}");
     }
     assert!(host.book().live.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_is_stopped_begins_nothing_more() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    settle().await;
+    host.ask(name::TELL, tell(1, 1, "one more thing")).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    let events = events(&host, 1);
+    assert_eq!(events.last(), Some(&ended(AgentEnd::Stopped)));
+    assert!(!events.contains(&said("one more thing")), "{events:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -235,4 +269,45 @@ async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
     for number in [1, 2] {
         assert_eq!(events(&host, number).last(), Some(&ended(AgentEnd::NodeClosed)), "{number}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_closes_in_time_whatever_an_agent_does() {
+    let host = host();
+    // In the book, with nothing that would ever say it is gone.
+    let offers = Player.offers();
+    host.book().agents.ask(name::START, start(1, "work"), &offers, WallTime(5)).unwrap();
+    let closing = Instant::now();
+    host.close().await;
+    assert!(closing.elapsed() < STOP_DEADLINE * 2, "{:?}", closing.elapsed());
+    host.book().closed = false;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::NodeClosed)));
+}
+
+/// Knows once what it can start, and panics when it is asked again.
+#[derive(Default)]
+struct Forgetful(std::sync::atomic::AtomicBool);
+
+impl SessionStarter for Forgetful {
+    fn offers(&self) -> Vec<RouteOffer> {
+        assert!(!self.0.swap(true, std::sync::atomic::Ordering::Relaxed), "asked again");
+        Player.offers()
+    }
+
+    fn run(&self, start: StartAgent, session: Session) -> Running {
+        Player.run(start, session)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
+    let clock = Arc::new(ManualClock::new(WallTime(5)));
+    let host = Host::new(Box::new(Forgetful::default()), clock);
+    host.ask(name::START, start(1, "work")).unwrap();
+    settle().await;
+    host.ask(name::TELL, tell(1, 1, "more")).unwrap();
+    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
 }

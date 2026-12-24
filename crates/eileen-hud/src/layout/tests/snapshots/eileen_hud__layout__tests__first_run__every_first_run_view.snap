@@ -1,0 +1,123 @@
+---
+source: crates/eileen-hud/src/layout/tests/first_run.rs
+expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
+---
+# the three choices
+overlay 1584,292 320x0 opacity 90%
+strip 1584,16 320x270 opacity 90%
+  fill 1584,16 320x270 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,62 304x32 r6 #3a3a44ff
+  text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
+  hit 1592,62 304x32 {"first_run":{"choice":"tour","consent_own_voice":false}}
+  fill 1592,100 304x32 r6 #3a3a44ff
+  text 1592,100 304x32 12px bold centre #f2f2f2ff lines 1 "Skip"
+  hit 1592,100 304x32 {"first_run":{"choice":"skip","consent_own_voice":false}}
+  fill 1592,138 304x32 r6 #4ea1ffff
+  text 1592,138 304x32 12px bold centre #101014ff lines 1 "Show me something cool"
+  hit 1592,138 304x32 {"first_run":{"choice":"surprise","consent_own_voice":false}}
+  stroke 1592,192 16x16 r4 w2 #f2f2f2ff
+  text 1614,176 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
+  hit 1592,176 304x48 {"consent_own_voice":{"ticked":true}}
+  text 1592,230 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
+
+# the box ticked by voice
+overlay 1584,292 320x0 opacity 90%
+strip 1584,16 320x270 opacity 90%
+  fill 1584,16 320x270 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,62 304x32 r6 #3a3a44ff
+  text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
+  hit 1592,62 304x32 {"first_run":{"choice":"tour","consent_own_voice":true}}
+  fill 1592,100 304x32 r6 #3a3a44ff
+  text 1592,100 304x32 12px bold centre #f2f2f2ff lines 1 "Skip"
+  hit 1592,100 304x32 {"first_run":{"choice":"skip","consent_own_voice":true}}
+  fill 1592,138 304x32 r6 #4ea1ffff
+  text 1592,138 304x32 12px bold centre #101014ff lines 1 "Show me something cool"
+  hit 1592,138 304x32 {"first_run":{"choice":"surprise","consent_own_voice":true}}
+  fill 1592,192 16x16 r4 #4ea1ffff
+  icon 1594,194 12x12 Tick #101014ff
+  text 1614,176 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
+  hit 1592,176 304x48 {"consent_own_voice":{"ticked":false}}
+  text 1592,230 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\"."
+
+# bottom left
+overlay 16,748 320x0 opacity 90%
+strip 16,754 320x270 opacity 90%
+  fill 16,754 320x270 r10 #18181ce6
+  fill 24,984 32x32 r16 #3a3a44ff
+  icon 30,990 20x20 Mic #f2f2f2ff
+  hit 24,984 32x32 "toggle_mute"
+  text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 24,762 304x32 r6 #3a3a44ff
+  text 24,762 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
+  hit 24,762 304x32 {"first_run":{"choice":"tour","consent_own_voice":false}}
+  fill 24,800 304x32 r6 #3a3a44ff
+  text 24,800 304x32 12px bold centre #f2f2f2ff lines 1 "Skip"
+  hit 24,800 304x32 {"first_run":{"choice":"skip","consent_own_voice":false}}
+  fill 24,838 304x32 r6 #4ea1ffff
+  text 24,838 304x32 12px bold centre #101014ff lines 1 "Show me something cool"
+  hit 24,838 304x32 {"first_run":{"choice":"surprise","consent_own_voice":false}}
+  stroke 24,892 16x16 r4 w2 #f2f2f2ff
+  text 46,876 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
+  hit 24,876 304x48 {"consent_own_voice":{"ticked":true}}
+  text 24,930 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
+
+# the tour alone
+overlay 1584,130 320x0 opacity 90%
+strip 1584,16 320x108 opacity 90%
+  fill 1584,16 320x108 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,62 304x32 r6 #3a3a44ff
+  text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
+  hit 1592,62 304x32 {"first_run":{"choice":"tour","consent_own_voice":false}}
+  text 1592,100 304x16 12px #a0a0a8ff lines 1 "Or say \"take the tour\"."
+
+# getting ready
+overlay 1584,104 320x0 opacity 90%
+strip 1584,16 320x82 opacity 90%
+  fill 1584,16 320x82 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 304x18 14px bold #f2f2f2ff lines 1 "Getting ready"
+  fill 1592,86 304x4 r2 #3a3a44ff
+  fill 1592,86 121x4 r2 #4ea1ffff
+
+# the reveal
+overlay 1584,130 320x0 opacity 90%
+strip 1584,16 320x108 opacity 90%
+  fill 1584,16 320x108 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 304x54 14px #f2f2f2ff lines 3 "That was your voice, by the way. Keep it, pick another voice, or go back to the default?"
+
+# picking another voice
+overlay 1584,248 320x0 opacity 90%
+strip 1584,16 320x226 opacity 90%
+  fill 1584,16 320x226 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "toggle_mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 304x54 14px #f2f2f2ff lines 3 "That was your voice, by the way. Keep it, pick another voice, or go back to the default?"
+  text 1592,122 234x32 14px bold #f2f2f2ff lines 1 "Pick a voice"
+  fill 1832,122 64x32 r6 #3a3a44ff
+  text 1832,122 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,122 64x32 "dismiss_panel"
+  text 1592,160 304x18 14px bold #f2f2f2ff lines 1 "Heart"
+  text 1592,178 304x16 12px #a0a0a8ff lines 1 "Say \"use Heart\""
+  text 1592,200 304x18 14px bold #f2f2f2ff lines 1 "Bella"
+  text 1592,218 304x16 12px #a0a0a8ff lines 1 "Say \"use Bella\""
