@@ -6,17 +6,22 @@
 //!   [`AgentEvent::TurnEnded`], unless the agent ends first. The home counts them to know when the
 //!   agent is idle. The CLI gives no such promise: what it is given during a turn can join that
 //!   turn, with one result for both. So a message goes to the session only once the turn before it
-//!   is over. Its one result ends it, failed or not, and one with no turn under way is nobody's.
-//!   One message too many is not read, and has a failed end at once.
+//!   is over. Its one result ends it, failed or not, and one with no turn under way is nobody's. A
+//!   result does not say whose it is. The harness lets nobody but Eileen begin a turn, so one that
+//!   comes during a message's turn counts as that message's. One message too many is not read, and
+//!   has a failed end at once.
 //! - **An interrupted turn ends.** The CLI passes over an interrupt for a message that it had not
 //!   begun with, so another comes while the turn goes on ([`AGAIN_AFTER`]). After a few of them
 //!   the agent is ended, since a result that came later would be taken for the next message's.
-//! - **Nothing passes unchecked.** What the session asks before its first init waits for it, at
-//!   most [`HOLD`]. After that a tool passes only in a turn, and only by the rule for the core's
-//!   own workers, [`eileen_core::worker_policy`]. The one free tool it is told of is `ask_user`,
-//!   which touches nothing.
-//! - **A question is open only while a call waits for it.** Its time, the turn's end, an interrupt
-//!   and a call the session gave up on close it for the home too. An answer that crosses with that
+//! - **Nothing passes unchecked.** A session that does not show its first init in time is ended
+//!   ([`INIT_WITHIN`]). What it asks before that waits for it, at most [`HOLD`]. After that a tool
+//!   passes only in a turn, and only by the rule for the core's own workers,
+//!   [`eileen_core::worker_policy`]. The one free tool it is told of is `ask_user`, which touches
+//!   nothing. Where the CLI wants a person's permission, it is denied at once.
+//! - **A question is open only while a call waits for it.** It belongs to one use of `ask_user`, by
+//!   the vendor's id for that use, and only the turn that let the use through can open it. So a
+//!   call that an earlier turn left behind opens nothing. The use's result, the question's time,
+//!   the turn's end and an interrupt close it for the home too. An answer that crosses with that
 //!   reaches the model with the next message.
 //! - **Every hook and every call gets one answer**, whatever becomes of the agent.
 //!
@@ -38,6 +43,7 @@ use eileen_contracts::harness::{HookRequest, JobBinding, SessionSpec, WorkerCmd,
 use eileen_contracts::ids::{CallId, JobId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart};
+use eileen_contracts::tools::worker::ApproveReply;
 use eileen_core::worker_policy::{passes, permission_answer, refusal, tool_answer};
 use eileen_mesh::host::Told;
 use eileen_stdx::num::millis_u32;
@@ -49,8 +55,14 @@ use super::question::Question;
 pub const ASK_USER: &str = "ask_user";
 /// What the session calls it.
 const ASK_USER_THERE: &str = "mcp__eileen__ask_user";
+/// The tool with which the CLI itself asks for a permission. No model is told of it, and a CLI that
+/// finds it missing ends.
+pub const APPROVE: &str = "approve";
 
-/// How long a hook or a call waits for the session's first init.
+/// How long a session may take to show its first init once it was given a message. The init comes
+/// before the model's first word.
+pub const INIT_WITHIN: Duration = Duration::from_mins(1);
+/// How long a hook waits for the session's first init.
 pub const HOLD: Duration = Duration::from_secs(10);
 /// How long after an interrupt the next one comes, if the turn goes on.
 pub const AGAIN_AFTER: Duration = Duration::from_secs(10);
@@ -58,7 +70,8 @@ pub const AGAIN_AFTER: Duration = Duration::from_secs(10);
 const MAX_INTERRUPTS: u32 = 6;
 /// How long a session may take to be gone once it was cancelled. The harness kills it well before.
 pub const GONE_WITHIN: Duration = Duration::from_secs(30);
-/// The most hooks and calls that wait for the first init.
+/// The most hooks that wait for the first init, and the most uses of `ask_user` that wait for their
+/// call.
 const MAX_HELD: usize = 64;
 /// The most messages that wait for their turn.
 const MAX_WAITING: usize = 64;
@@ -69,6 +82,8 @@ const MAX_OPEN: usize = 8;
 const REMEMBERED: usize = 16;
 
 const NO_TOOL: &str = "An agent for another computer has no such tool. Do not retry this call.";
+const NO_PERMISSION: &str = "Nobody can give a permission on this computer yet. Go on without it, \
+                             or ask with ask_user what to do instead.";
 const NOT_NOW: &str = "Nobody will answer. Do not retry this call. Go on without the answer if you \
                        can. If not, end your turn with what you need to know.";
 const TOO_MANY: &str = "Too many of your questions are open. Wait for their answers first.";
@@ -126,28 +141,35 @@ impl Call {
     }
 }
 
-/// What the session asks. It is small, whatever the session sent.
+/// A use of a tool, which the session asks about first. It is small, whatever the session sent.
 #[derive(Debug)]
-enum Request {
-    /// May this tool run?
-    Tool { request: u64, passes: bool },
-    /// Ask somebody this.
-    Ask { call: Call, question: Question },
+struct Use {
+    request: u64,
+    /// Whether an agent may use that tool at all.
+    passes: bool,
+    /// The vendor's id for it, when it is one of `ask_user`.
+    asks: Option<String>,
 }
 
 /// An open question.
 #[derive(Debug)]
 struct Open {
     call: Call,
+    /// The vendor's id for the use it belongs to.
+    used: String,
     text: String,
     until: Duration,
 }
 
 /// The turn under way.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct Turn {
+    /// When the session's first init has to have come, while the message waits for that.
+    init_by: Option<Duration>,
     /// How many interrupts it had, and when the next one is due.
     interrupted: Option<(u32, Duration)>,
+    /// The uses of `ask_user` that it let through and whose call has not come, the oldest first.
+    asks: VecDeque<String>,
 }
 
 /// One agent, from the start of its session to its end.
@@ -166,15 +188,13 @@ pub struct Agent {
     /// The messages that wait for theirs.
     waiting: VecDeque<String>,
     /// What waits for the first init, and until when. The oldest is first.
-    held: VecDeque<(Duration, Request)>,
+    held: VecDeque<(Duration, Use)>,
     /// By the number its answer comes under.
     open: BTreeMap<u64, Open>,
     /// The latest questions that closed without an answer.
     closed: BTreeMap<u64, String>,
     /// What came too late for its question, for the next message to bring.
     late: Vec<String>,
-    /// The question of each `ask_user` the session waits for, by the vendor's id for the use.
-    asking: BTreeMap<String, String>,
     /// What the session's exit will come from, once that is known.
     trouble: Option<String>,
     /// Why it ends, and when it counts as gone without an exit.
@@ -214,7 +234,6 @@ impl Agent {
             open: BTreeMap::new(),
             closed: BTreeMap::new(),
             late: Vec::new(),
-            asking: BTreeMap::new(),
             trouble: None,
             ending: None,
             over: None,
@@ -234,23 +253,28 @@ impl Agent {
     pub fn due(&self) -> Option<Duration> {
         let held = self.held.front().map(|(until, _)| *until);
         let open = self.open.values().map(|open| open.until).min();
-        let again = self.turn.and_then(|turn| turn.interrupted).map(|(_, again)| again);
+        let again = self.interrupted().map(|(_, again)| again);
         let ending = self.ending.map(|(_, until)| until);
-        [held, open, again, ending].into_iter().flatten().min()
+        [self.init_by(), held, open, again, ending].into_iter().flatten().min()
     }
 
     /// Does what is due. An answer or an init that comes before this was called still counts.
     pub fn tick(&mut self, now: Duration, out: &mut impl Out) {
         while let Some((_, late)) = self.held.pop_front_if(|(until, _)| *until <= now) {
-            self.settle(late, false, now, out);
+            self.settle(late, false, out);
         }
         while let Some(number) = self.first_open(|open| open.until <= now) {
             self.close(number, UNANSWERED, now, out);
         }
-        if let Some(Turn { interrupted: Some((times, again)) }) = self.turn
+        if let Some((times, again)) = self.interrupted()
             && again <= now
         {
             self.goes_on(times, now, out);
+        }
+        if self.init_by().is_some_and(|by| by <= now) {
+            let name = self.route.display_name();
+            self.fail(format!("{name} did not begin in time, so it was ended."), now, out);
+            self.end(AgentEnd::NotStarted, now, out);
         }
         if let Some((reason, until)) = self.ending
             && until <= now
@@ -263,9 +287,12 @@ impl Agent {
     pub fn heard(&mut self, heard: Heard, now: Duration, out: &mut impl Out) {
         match heard {
             Heard::Did(event) => self.did(event, now, out),
-            Heard::Hook(HookRequest::PreToolUse { request, tool_name, paths, .. }) => {
+            Heard::Hook(HookRequest::PreToolUse {
+                request, tool_name, tool_use_id, paths, ..
+            }) => {
                 let passes = passes(self.kind, &tool_name, &paths, &[ASK_USER]);
-                self.request(Request::Tool { request, passes }, now, out);
+                let asks = (tool_name == ASK_USER_THERE).then_some(tool_use_id);
+                self.hook(Use { request, passes, asks }, now, out);
             }
             Heard::Hook(HookRequest::PermissionRequest { request, .. }) => {
                 out.effect(Effect::Hook(self.session, permission_answer(request)));
@@ -279,15 +306,12 @@ impl Agent {
                 | HookRequest::Stop { .. }
                 | HookRequest::StopFailure { .. },
             ) => {}
-            Heard::Call(id, ToolCallRequest { caller, tool, args, .. }) => {
+            Heard::Call(id, ToolCallRequest { caller, tool, args, tool_use_id, .. }) => {
                 let call = Call { caller, id, since: now };
-                if tool.as_str() != ASK_USER {
-                    call.refuse(NO_TOOL, now, out);
-                    return;
-                }
-                match Question::read(args.get()) {
-                    Ok(question) => self.request(Request::Ask { call, question }, now, out),
-                    Err(why) => call.refuse(why, now, out),
+                match tool.as_str() {
+                    ASK_USER => self.asked(call, tool_use_id.as_deref(), args.get(), now, out),
+                    APPROVE => self.permission(call, args.get(), now, out),
+                    _ => call.refuse(NO_TOOL, now, out),
                 }
             }
         }
@@ -304,7 +328,7 @@ impl Agent {
                 self.end_turn(true, Untrusted::new(why.to_owned()), now, out);
             }
             Told::Message(_, text) if self.turn.is_some() => self.waiting.push_back(text),
-            Told::Message(_, text) => self.give(text, out),
+            Told::Message(_, text) => self.give(text, now, out),
             Told::Answer(number, answers) => self.answered(number, &answers.join("\n"), now, out),
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
@@ -337,28 +361,22 @@ impl Agent {
         match event {
             WorkerEvent::Ready { .. } => {
                 if let Some(task) = self.task.take() {
+                    self.given(now);
                     self.command(WorkerCmd::Bind(task), out);
                 }
             }
-            WorkerEvent::Init { model, .. } => self.checked(model, now, out),
+            WorkerEvent::Init { model, .. } => self.checked(model, out),
             WorkerEvent::Text { delta: text } | WorkerEvent::Narration { line: text } => {
                 out.report(AgentEvent::Said { text });
             }
             WorkerEvent::ToolUse { tool_use_id: id, name: tool, input } => {
-                if tool == ASK_USER_THERE
-                    && let Some(text) = input.get().get("question").and_then(Value::as_str)
-                    && self.asking.len() < MAX_HELD
-                {
-                    self.asking.insert(id.clone(), text.to_owned());
-                }
                 let [id, tool] = [id, tool].map(Untrusted::new);
                 out.report(AgentEvent::ToolUsed { id, tool, input });
             }
             WorkerEvent::ToolResult { tool_use_id: id, ok, observed: _ } => {
-                if let Some(text) = self.asking.remove(&id)
-                    && !ok
-                    && let Some(number) = self.first_open(|open| open.text == text)
-                {
+                // The session waits for it no more, whether its call has come or not.
+                drop(self.take_use(Some(&id)));
+                if let Some(number) = self.first_open(|open| open.used == id) {
                     self.close(number, WITHDRAWN, now, out);
                 }
                 out.report(AgentEvent::ToolDone { id: Untrusted::new(id), ok });
@@ -388,50 +406,90 @@ impl Agent {
     }
 
     /// The first init came: the agent works, and what waited for it is settled.
-    fn checked(&mut self, model: String, now: Duration, out: &mut impl Out) {
+    fn checked(&mut self, model: String, out: &mut impl Out) {
         self.checked = true;
+        if let Some(turn) = &mut self.turn {
+            turn.init_by = None;
+        }
         let [model, folder] = [model, self.folder.clone()].map(|text| Some(Untrusted::new(text)));
         out.report(AgentEvent::Started { model, folder });
-        if self.turn.is_some_and(|turn| turn.interrupted.is_some()) {
+        if self.interrupted().is_some() {
             self.interrupt(out);
         }
-        for (_, request) in mem::take(&mut self.held) {
-            self.settle(request, true, now, out);
+        for (_, held) in mem::take(&mut self.held) {
+            self.settle(held, true, out);
         }
     }
 
-    /// Settles a request now, or once the session was checked.
-    fn request(&mut self, request: Request, now: Duration, out: &mut impl Out) {
+    /// Settles a use now, or once the session was checked.
+    fn hook(&mut self, used: Use, now: Duration, out: &mut impl Out) {
         let waits = !self.checked && self.ending.is_none() && self.held.len() < MAX_HELD;
         if waits {
-            self.held.push_back((now.saturating_add(HOLD), request));
+            self.held.push_back((now.saturating_add(HOLD), used));
         } else {
-            self.settle(request, self.checked, now, out);
+            self.settle(used, self.checked, out);
         }
     }
 
-    /// Does what the session asks when it `may`, and it is in a turn that goes on.
-    fn settle(&mut self, request: Request, may: bool, now: Duration, out: &mut impl Out) {
-        let may = may && self.turn.is_some_and(|turn| turn.interrupted.is_none());
-        match request {
-            Request::Tool { request, passes } => {
-                out.effect(Effect::Hook(self.session, tool_answer(request, passes && may)));
-            }
-            Request::Ask { call, .. } if !may => call.refuse(NOT_NOW, now, out),
-            Request::Ask { call, .. } if self.open.len() >= MAX_OPEN => {
-                call.refuse(TOO_MANY, now, out);
-            }
-            Request::Ask { call, question: Question { part, wait } } => {
-                let text = part.text.get().clone();
-                match out.ask(vec![part]) {
-                    Some(number) => {
-                        let until = now.saturating_add(wait);
-                        self.open.insert(number, Open { call, text, until });
-                    }
-                    None => call.refuse(NOT_NOW, now, out),
-                }
-            }
+    /// Lets a use through when it `may`, and the session is in a turn that goes on.
+    fn settle(&mut self, used: Use, may: bool, out: &mut impl Out) {
+        let Use { request, passes, asks } = used;
+        let turn = self.at_work().filter(|_| passes && may);
+        let passes = turn.is_some();
+        if let (Some(turn), Some(id)) = (turn, asks)
+            && turn.asks.len() < MAX_HELD
+        {
+            turn.asks.push_back(id);
         }
+        out.effect(Effect::Hook(self.session, tool_answer(request, passes)));
+    }
+
+    /// The turn under way, unless it was interrupted.
+    fn at_work(&mut self) -> Option<&mut Turn> {
+        self.turn.as_mut().filter(|turn| turn.interrupted.is_none())
+    }
+
+    /// Takes the use of `ask_user` with this id, if the turn under way let it through and its call
+    /// has not come. The CLI may send no id with a call, which is then for the oldest.
+    fn take_use(&mut self, id: Option<&str>) -> Option<String> {
+        let asks = &mut self.at_work()?.asks;
+        let at = id.map_or(Some(0), |id| asks.iter().position(|used| used == id))?;
+        asks.remove(at)
+    }
+
+    /// Puts the question of a call to the home.
+    fn asked(
+        &mut self,
+        call: Call,
+        id: Option<&str>,
+        args: &Value,
+        now: Duration,
+        out: &mut impl Out,
+    ) {
+        let Some(used) = self.take_use(id) else { return call.refuse(NOT_NOW, now, out) };
+        let Question { part, wait } = match Question::read(args) {
+            Ok(question) => question,
+            Err(why) => return call.refuse(why, now, out),
+        };
+        if self.open.len() >= MAX_OPEN {
+            return call.refuse(TOO_MANY, now, out);
+        }
+        let text = part.text.get().clone();
+        match out.ask(vec![part]) {
+            Some(number) => {
+                let until = now.saturating_add(wait);
+                self.open.insert(number, Open { call, used, text, until });
+            }
+            None => call.refuse(NOT_NOW, now, out),
+        }
+    }
+
+    /// Denies the CLI a permission. As an error it would be a broken tool to the CLI, not a denial.
+    fn permission(&self, call: Call, args: &Value, now: Duration, out: &mut impl Out) {
+        // FIXME(BUILD.md 6.13, S2): ask the person at the agent's home, and wait for their answer.
+        let tool = args.get("tool_name").and_then(Value::as_str);
+        tracing::info!(ws_id = %self.session, tool, "an agent was denied a permission");
+        call.answer(ApproveReply::deny(NO_PERMISSION).text(), false, now, out);
     }
 
     fn answered(&mut self, number: u64, answer: &str, now: Duration, out: &mut impl Out) {
@@ -471,11 +529,19 @@ impl Agent {
     }
 
     /// Begins the turn of a message.
-    fn give(&mut self, message: String, out: &mut impl Out) {
+    fn give(&mut self, message: String, now: Duration, out: &mut impl Out) {
         self.turn = Some(Turn::default());
+        self.given(now);
         self.late.push(message);
         let text = mem::take(&mut self.late).join("\n\n");
         self.command(WorkerCmd::Prompt { text }, out);
+    }
+
+    /// The session gets the message of the turn under way, so its first init is due.
+    fn given(&mut self, now: Duration) {
+        if let Some(turn) = self.turn.as_mut().filter(|_| !self.checked) {
+            turn.init_by = Some(now.saturating_add(INIT_WITHIN));
+        }
     }
 
     fn turn_done(
@@ -486,7 +552,6 @@ impl Agent {
         out: &mut impl Out,
     ) {
         let Some(turn) = self.turn.take() else { return };
-        self.asking.clear();
         if failed && turn.interrupted.is_some() {
             // The CLI's own words for this are about itself, and it did what it was told.
             self.end_turn(false, Untrusted::new("Interrupted.".to_owned()), now, out);
@@ -494,7 +559,7 @@ impl Agent {
             self.end_turn(failed, summary, now, out);
         }
         if let Some(message) = self.waiting.pop_front() {
-            self.give(message, out);
+            self.give(message, now, out);
         }
     }
 
@@ -519,11 +584,20 @@ impl Agent {
         }
     }
 
+    /// When the session's first init has to have come, while a turn waits for that.
+    fn init_by(&self) -> Option<Duration> {
+        self.turn.as_ref().and_then(|turn| turn.init_by)
+    }
+
+    /// How many interrupts the turn under way had, if any, and when the next one is due.
+    fn interrupted(&self) -> Option<(u32, Duration)> {
+        self.turn.as_ref().and_then(|turn| turn.interrupted)
+    }
+
     /// The turn goes on, although it was interrupted so many `times`.
     fn goes_on(&mut self, times: u32, now: Duration, out: &mut impl Out) {
-        if times < MAX_INTERRUPTS {
-            let again = now.saturating_add(AGAIN_AFTER);
-            self.turn = Some(Turn { interrupted: Some((times.saturating_add(1), again)) });
+        if let Some(turn) = self.turn.as_mut().filter(|_| times < MAX_INTERRUPTS) {
+            turn.interrupted = Some((times.saturating_add(1), now.saturating_add(AGAIN_AFTER)));
             self.interrupt(out);
         } else {
             let name = self.route.display_name();
@@ -564,8 +638,8 @@ impl Agent {
     /// Answers everything that still waits here.
     fn let_go(&mut self, now: Duration, out: &mut impl Out) {
         self.close_all(now, out);
-        for (_, request) in mem::take(&mut self.held) {
-            self.settle(request, false, now, out);
+        for (_, held) in mem::take(&mut self.held) {
+            self.settle(held, false, out);
         }
     }
 
