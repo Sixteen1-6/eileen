@@ -2,9 +2,10 @@
 //! opens the default devices, and tests use a WAV file, a capture to a WAV and a mixer that feeds
 //! playback back into the input, so the end-to-end tests run without a sound card:
 //! [`WavSource`](crate::WavSource), [`CaptureSink`](crate::CaptureSink) and
-//! [`RoomMixer`](crate::RoomMixer). The ones over devices, on Windows and Linux, are in `device`.
+//! [`RoomMixer`](crate::RoomMixer). The ones over devices, on Windows, Linux and macOS, are in
+//! `device`.
 //!
-//! A source or sink owns its timing, as cpal's streams do, and calls the component's callback
+//! A source or sink owns its timing, as a device's streams do, and calls the component's callback
 //! once per buffer: a device on its own audio thread, a test source or sink on a tokio task while
 //! it holds the device's lock. The callback is the component's code on the audio thread, so it
 //! allocates, frees, blocks and logs nothing (this crate's invariant).
@@ -89,7 +90,8 @@ pub trait AudioStream: Send {
     }
 }
 
-/// How a stream's device does ([`AudioStream::health`]).
+/// How a stream's device does ([`AudioStream::health`]). A microphone that hears nothing says why
+/// here: `refused`, `stalled` and `blank` are three different troubles, with three different cures.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct StreamHealth {
     /// No buffer has moved for a while: the device is gone, failed or stuck, and the stream has
@@ -98,6 +100,29 @@ pub struct StreamHealth {
     pub stalled: bool,
     /// Devices the stream has run on, one after the other, each from its first buffer.
     pub devices: u32,
+    /// Its device has captured nothing but exact zeros for the last 5 s. The quietest room gives
+    /// some noise, so the audio is withheld: by a mute on the device, a closed lid, or a system
+    /// that keeps the microphone from Eileen without saying so. True as well of a loopback while
+    /// silence plays.
+    pub blank: bool,
+    /// The system keeps the device from Eileen, so it is not open. It is tried again, which never
+    /// asks the user, and opens within 4 s of being allowed.
+    pub refused: Option<Refusal>,
+}
+
+/// Why the system keeps a device from Eileen ([`StreamHealth::refused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum Refusal {
+    /// The user has not been asked. A stream does not ask: that is for when the user turns
+    /// listening on.
+    #[error("the user has not been asked to allow it yet")]
+    NotAsked,
+    /// The user refused it. Only the system's settings change that.
+    #[error("the user does not allow it in the system's privacy settings")]
+    Denied,
+    /// A rule on this computer that the user cannot change, such as an employer's.
+    #[error("a policy on this computer does not allow it")]
+    Restricted,
 }
 
 /// Why a stream did not start.
