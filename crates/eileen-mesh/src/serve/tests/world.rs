@@ -19,8 +19,9 @@ use tokio::io::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 
+use super::SECOND;
 use crate::backend::Reach;
 use crate::conn::End;
 use crate::host::Host;
@@ -198,6 +199,28 @@ async fn one_way(
             return;
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_delays_holds_and_cuts_what_is_sent() {
+    let wires = Wires::default();
+    let (_door, mut listener) = wires.listen(HOME);
+    wires.delay(HOME, SECOND);
+    let mut near = wires.open(HOME, [10, 0, 0, 2].into()).await.unwrap();
+    let (mut far, from) = listener.accept().await.unwrap();
+    assert_eq!(from.to_string(), "10.0.0.2");
+    let (began, mut read) = (Instant::now(), [0; 3]);
+    near.write_all(b"one").await.unwrap();
+    far.read_exact(&mut read).await.unwrap();
+    assert_eq!((&read, began.elapsed()), (b"one", SECOND));
+    wires.all(HOME, Line::Held);
+    near.write_all(b"two").await.unwrap();
+    assert!(timeout(100 * SECOND, far.read_exact(&mut read)).await.is_err(), "it is held");
+    wires.all(HOME, Line::Open);
+    far.read_exact(&mut read).await.unwrap();
+    assert_eq!(&read, b"two");
+    wires.all(HOME, Line::Cut);
+    assert_eq!(far.read(&mut read).await.unwrap(), 0, "it is cut");
 }
 
 pub(super) fn roster(seed: u8) -> Roster {
