@@ -3,7 +3,8 @@
 //! dials, listens and keeps the connections while it runs.
 //!
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
-//!   dials, since it knows where its home is.
+//!   dials, since it knows where its home is. A fault in this program ends that task, which begins
+//!   again a few seconds later.
 //! - **The newest connection counts**, once it has greeted. A computer that returns with another
 //!   address is taken at once, however long the old connection seems to live.
 //! - **A quiet connection is doubted.** The home is dialled again beside it, and the old connection

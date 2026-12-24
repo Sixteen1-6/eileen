@@ -1,6 +1,7 @@
 //! Whole nodes over a network in memory, while time is paused.
 
 mod leaving;
+mod log;
 mod strangers;
 mod world;
 

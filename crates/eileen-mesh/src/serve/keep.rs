@@ -8,7 +8,7 @@ use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
 use eileen_rt::task::spawn;
 use tokio::sync::broadcast;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::Node;
 use super::dial::dial;
@@ -27,6 +27,9 @@ use crate::roster::Paired;
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How long a computer is left alone after a fault in this program.
 const PAUSE: Duration = Duration::from_secs(5);
+/// The least time between two lines of the log on whether a computer is there. One that comes and
+/// goes without end must not push everything else out of it.
+const LOG_EVERY: Duration = Duration::from_secs(10);
 
 /// This node's side of a paired computer, for as long as that one is paired as it is.
 pub(super) struct Contact {
@@ -94,7 +97,8 @@ impl Contact {
 
     /// A dial came to nothing.
     pub(super) fn failed(&self, end: End) {
-        tracing::debug!(why = %end, "a paired computer was dialled and is not there");
+        let machine = self.name();
+        tracing::debug!(machine, why = %end, "a paired computer was dialled and is not there");
         if let Reach::Away { why, .. } = &mut *self.reach() {
             *why = Some(end.to_string());
         }
@@ -109,6 +113,7 @@ impl Contact {
         };
         *reach = Reach::Up { since: before.unwrap_or(now), release: Untrusted::new(release) };
         if before.is_none() {
+            tracing::debug!(machine = self.name(), "a paired computer came");
             self.tell(Happened::Up);
         }
         drop(reach);
@@ -122,6 +127,7 @@ impl Contact {
         let mut reach = self.reach();
         if matches!(*reach, Reach::Up { .. }) {
             *reach = Reach::Away { since: Some(now), why: Some(why.to_owned()) };
+            tracing::debug!(machine = self.name(), why, "a paired computer went");
             self.tell(Happened::Away);
         }
         drop(reach);
@@ -136,9 +142,23 @@ impl Contact {
     /// computer is there which was forgotten just before.
     fn tell(&self, what: Happened) {
         let Some(Met { machine, .. }) = self.met.get() else { return };
-        tracing::info!(%machine, ?what, "a paired computer");
         // Nobody may listen.
         let _unheard = self.events.send(MeshEvent { machine: machine.clone(), what });
+    }
+
+    /// Writes into the log whether it is there now.
+    fn log(&self) {
+        let machine = self.name();
+        match &*self.reach() {
+            Reach::Up { .. } => tracing::info!(machine, "a paired computer is there"),
+            Reach::Away { why, .. } => tracing::info!(machine, why, "a paired computer is gone"),
+        }
+    }
+
+    /// What the log calls it: its id, or the fingerprint of its key until it has greeted.
+    fn name(&self) -> String {
+        let id = self.met.get().map(|met| met.machine.to_string());
+        id.unwrap_or_else(|| self.key.fingerprint().to_string())
     }
 }
 
@@ -162,6 +182,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn
             return;
         }
         contact.away("something went wrong on this computer", AWAY_DEADLINE, node.now());
+        contact.log();
         // What the computer opens meanwhile is cut, and it dials again.
         let left = async { while newer.lock().await.recv().await.is_some() {} };
         drop(timeout(PAUSE, left).await);
@@ -181,7 +202,9 @@ async fn keep_until(
     let mut dialled = None;
     let mut redial = Redial::default();
     let mut up_at = Instant::now();
+    let (mut logged, mut logs_at) = (false, Instant::now());
     loop {
+        let there = link.is_some();
         let quiet = link.as_mut().map_or(DOUBT_AFTER, Link::quiet);
         let left = DOUBT_AFTER.saturating_sub(quiet);
         if left.is_zero() {
@@ -202,10 +225,16 @@ async fn keep_until(
                 Some(link) => link.run().await,
                 None => pending().await,
             } } => Next::Ended(end),
-            () = sleep(look), if link.is_some() => continue,
+            () = sleep_until(logs_at), if there != logged => {
+                contact.log();
+                (logged, logs_at) = (there, Instant::now() + LOG_EVERY);
+                continue;
+            }
+            () = sleep(look), if there => continue,
         };
         match next {
             Next::Up(conn) => {
+                // If it brought this one it is done, and must not be polled again.
                 dialled = None;
                 up_at = Instant::now();
                 let release = conn.peer().map(|peer| one_line(&peer.release)).unwrap_or_default();
@@ -219,6 +248,9 @@ async fn keep_until(
             // This computer closes, and its home was told everything.
             Next::Ended(End::HostClosed) | Next::Leave => {
                 contact.leave(node.now());
+                if logged {
+                    contact.log();
+                }
                 if let Some(link) = link.take() {
                     link.close().await;
                 }

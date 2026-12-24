@@ -44,6 +44,8 @@ tracing.workspace = true
 rustix = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+# What a test wrote to the log.
+eileen-trace = { workspace = true, features = ["testing"] }
 # Paused time, so that a silent computer is waited for at once.
 tokio = { workspace = true, features = ["test-util"] }
 

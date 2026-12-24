@@ -21,7 +21,7 @@ use crate::roster::Roster;
 use crate::serve::{MAX_STRANGERS, Parts, Tcp};
 
 /// A connection that the computer of `roster` opens, without a node of its own.
-async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
+pub(super) async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
     let stream = wires.open(HOME, [10, 0, 0, seed].into()).await.unwrap();
     let about = About {
         machine: roster.machine().clone(),
