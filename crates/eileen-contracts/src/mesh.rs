@@ -157,6 +157,11 @@ pub struct Agent {
     pub folder: Untrusted<String>,
     /// What it is doing.
     pub state: AgentState,
+    /// Since when, by the node's own clock.
+    pub since: Option<WallTime>,
+    /// The number of the entry that asks its open question, the oldest one's if it has several;
+    /// `None` when it asks nothing.
+    pub question: Option<u64>,
     /// The number of its newest entry; 0 for none.
     pub last: u64,
 }
@@ -340,6 +345,16 @@ mod tests {
         });
         let start: StartAgent = from_value(start).unwrap();
         assert_eq!((start.route.to_string().as_str(), start.model), ("some-new-ai", None));
+    }
+
+    #[test]
+    fn an_agent_of_a_node_that_tells_less_is_still_read() {
+        let agent = json!({
+            "id": AgentId::from_parts(1, 2), "route": "claude", "label": "x", "folder": "",
+            "state": "waiting", "last": 9,
+        });
+        let agent: Agent = from_value(agent).unwrap();
+        assert_eq!((agent.since, agent.question, agent.last), (None, None, 9));
     }
 
     #[test]

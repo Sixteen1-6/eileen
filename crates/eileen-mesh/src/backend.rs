@@ -8,18 +8,25 @@
 //!   or a cut the same request again starts or tells nothing twice.
 //! - **Nothing here answers a permission request.** Those go to the owner's core.
 //! - All of an agent's words are another computer's, so they are untrusted.
+//! - **An event is a hint, never the truth.** One can be missed, so whoever waits looks at the
+//!   agent itself, and looks again now and then whatever it heard.
 //!
 //! [`Carry`] is the part that differs between Eileen's own ways to a node: over the link in the
 //! process that holds it, or through that process from another one on this computer.
 
+#[cfg(test)]
+mod tests;
+mod wait;
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentNews, AgentPage, AnswerAgent, OneAgent, ReadAgent, StartAgent,
-    TellAgent, name,
+    Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, OneAgent, QuestionPart,
+    ReadAgent, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,7 +34,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
-use crate::node::{Body, MachineId, Refusal};
+use crate::node::{BUSY, Body, MachineId, Refusal};
 
 /// An answer on its way. Dropping it gives up the wait, not what was asked.
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, MeshError>> + Send + 'a>>;
@@ -111,6 +118,39 @@ pub enum MeshError {
     Unreadable,
 }
 
+impl MeshError {
+    /// Whether the same request may succeed a little later.
+    #[must_use]
+    pub fn may_pass(&self) -> bool {
+        match self {
+            Self::Away(_) | Self::NoAnswer => true,
+            Self::Refused(refusal) => refusal.code == BUSY,
+            Self::NoMachine | Self::Unreadable => false,
+        }
+    }
+}
+
+/// An agent's open question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// Its number, which an [`AnswerAgent`] names.
+    pub number: u64,
+    /// When it was asked, by the agent's computer's clock.
+    pub asked: WallTime,
+    /// Its parts, answered together.
+    pub parts: Vec<QuestionPart>,
+}
+
+/// Whether an agent in this state does nothing more until somebody acts: its turn is over, it asks
+/// something, or it is gone.
+#[must_use]
+pub const fn needs_somebody(state: AgentState) -> bool {
+    match state {
+        AgentState::Waiting | AgentState::Idle | AgentState::Ended => true,
+        AgentState::Starting | AgentState::Working | AgentState::Other => false,
+    }
+}
+
 /// The person's other computers, and the agents on them. Each request ends by itself, with an
 /// answer or an error: nobody waits for a computer that is off.
 pub trait MeshBackend: Send + Sync {
@@ -132,6 +172,29 @@ pub trait MeshBackend: Send + Sync {
     fn stop<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent>;
     /// What happens from now on. A receiver that falls behind misses the oldest, and is told so.
     fn events(&self) -> broadcast::Receiver<MeshEvent>;
+
+    /// Waits until an agent [needs somebody](needs_somebody), and gives it as it is then. Once
+    /// `within` has passed, or a day, it gives what it saw last, so look at the state.
+    ///
+    /// A computer that is away may return, so that ends the wait only with the time, and then as
+    /// the error. A message just told is waited for: the agent counts as working from its answer.
+    fn wait<'a>(
+        &'a self,
+        machine: &'a MachineId,
+        agent: AgentId,
+        within: Duration,
+    ) -> Pending<'a, Agent> {
+        Box::pin(wait::wait(self, machine, agent, within))
+    }
+
+    /// An agent's open question, the oldest if it has several.
+    fn question<'a>(
+        &'a self,
+        machine: &'a MachineId,
+        agent: AgentId,
+    ) -> Pending<'a, Option<Question>> {
+        Box::pin(wait::question(self, machine, agent))
+    }
 }
 
 /// Takes a node's requests to it, and brings its answers back.

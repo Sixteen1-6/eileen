@@ -26,9 +26,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "minimum": 0,
           "type": "integer"
         },
+        "question": {
+          "description": "The number of the entry that asks its open question, the oldest one's if it has several;\n`None` when it asks nothing.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "route": {
           "$ref": "#/$defs/Route",
           "description": "Its route."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WallTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when, by the node's own clock."
         },
         "state": {
           "$ref": "#/$defs/AgentState",

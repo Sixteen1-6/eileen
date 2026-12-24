@@ -116,6 +116,7 @@ pub struct Settled {
 struct Record {
     start: StartAgent,
     state: AgentState,
+    since: WallTime,
     journal: Journal,
     /// The open questions, by entry number, with how many parts each has.
     open: BTreeMap<u64, usize>,
@@ -163,7 +164,9 @@ impl Agents {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
                 let works = matches!(record.state, AgentState::Working | AgentState::Waiting);
-                record.settle(works.then_some(Order::Interrupt(agent)), Vec::new())
+                // Nobody waits for an answer in a turn that is to end.
+                let news = record.withdraw(now);
+                record.settle(works.then_some(Order::Interrupt(agent)), news)
             }
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
@@ -202,7 +205,7 @@ impl Agents {
             return Err(Refusal::new(BUSY, "too many agents run on this computer"));
         }
         self.make_room();
-        let mut record = Record::new(start.clone());
+        let mut record = Record::new(start.clone(), now);
         let told = AgentEvent::Told { input: None, text: Untrusted::new(start.task.clone()) };
         let news = record.add(told, now);
         self.order.push_back(agent);
@@ -298,10 +301,11 @@ impl Agents {
 }
 
 impl Record {
-    fn new(start: StartAgent) -> Self {
+    fn new(start: StartAgent, now: WallTime) -> Self {
         Self {
             start,
             state: AgentState::Starting,
+            since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
             answered: None,
@@ -318,6 +322,8 @@ impl Record {
             label: Untrusted::new(self.start.label.clone()),
             folder: Untrusted::new(self.start.folder.clone()),
             state: self.state,
+            since: Some(self.since),
+            question: self.open.keys().next().copied(),
             last: self.journal.last(),
         }
     }
@@ -326,16 +332,22 @@ impl Record {
         Ok(Settled { order, news, ..settled(&self.agent())? })
     }
 
+    /// Settles every open question without an answer.
+    fn withdraw(&mut self, now: WallTime) -> Vec<AgentEntry> {
+        let mut news = Vec::new();
+        // Each one settled is no longer open.
+        while let Some(question) = self.open.keys().next().copied() {
+            news.extend(self.add(AgentEvent::Settled { question, answered: false }, now));
+        }
+        news
+    }
+
     /// Adds an event, and moves the agent's state with it.
     fn add(&mut self, event: AgentEvent, now: WallTime) -> Vec<AgentEntry> {
-        let mut news = Vec::new();
         // Whoever reads the entries must not find a question open that nobody can answer.
-        if matches!(event, AgentEvent::TurnEnded { .. } | AgentEvent::Ended { .. }) {
-            for question in std::mem::take(&mut self.open).into_keys() {
-                let withdrawn = AgentEvent::Settled { question, answered: false };
-                news.extend(self.journal.add(withdrawn, now));
-            }
-        }
+        let over = matches!(event, AgentEvent::TurnEnded { .. } | AgentEvent::Ended { .. });
+        let mut news = if over { self.withdraw(now) } else { Vec::new() };
+        let before = self.state;
         match &event {
             AgentEvent::Settled { question, .. } if self.open.remove(question).is_none() => {
                 return news;
@@ -363,6 +375,9 @@ impl Record {
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }
             | AgentEvent::Other => {}
+        }
+        if self.state != before {
+            self.since = now;
         }
         news.extend(self.journal.add(event, now));
         // Counted as the reader sees them, since that is what it answers.

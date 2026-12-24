@@ -164,7 +164,7 @@ impl Host {
     /// A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
     /// see the last entries missing. It dials again and reads on from the last it has.
     pub async fn talk<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
-        let mut news = self.0.news.subscribe();
+        let mut news = self.news();
         loop {
             let room = conn.has_room();
             let listen = async {
@@ -205,6 +205,13 @@ impl Host {
                 Err(end) => return end,
             }
         }
+    }
+
+    /// What the agents do from now on. A receiver that falls behind misses the oldest, and is told
+    /// so.
+    #[must_use]
+    pub fn news(&self) -> broadcast::Receiver<AgentNews> {
+        self.0.news.subscribe()
     }
 
     /// Settles one request, and does what it orders.
