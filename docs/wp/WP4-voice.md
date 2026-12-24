@@ -364,6 +364,10 @@ The audio series after the amendment:
    which cpal does not offer; a break flag for the gap a change of device leaves in capture; a HUD
    notice for a microphone that is gone, which no contract carries; and resting the render stream
    (decisions below).
+   Since 2026-12-21 WP13 runs the same layer on macOS over Core Audio (`device/coreaudio.rs`,
+   [WP13](WP13-macos.md)), which has no loopback yet. For it `StreamHealth` gained `refused` and
+   `blank`, which serve every OS, and capture a 24 kHz conversion, `up` 2 and `down` 3, offered
+   on macOS alone, as BUILD.md section 2.8 lists it since #873.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -761,6 +765,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
   - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
     voice's thread; the pool's width holds for the life of the process.
+  - **The default voice** (`wp4/voice-hadley`, 2026-12-23) is Hadley, `voices/bXwrkHhURL1VFJdG`
+    in `gradium/phonon-voices` at revision 6eb68203 (Apache-2.0), which the owner took from
+    samples of all 42 English voices and may still change. The model's own `default-voice` is that
+    catalogue's Reuben, byte for byte. A models folder needs `hadley.safetensors` beside the rest.
 
 - `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
   runs on, with no voice behind them yet, so `eileen-speech` does what it did before.

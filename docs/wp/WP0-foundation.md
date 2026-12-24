@@ -40,6 +40,7 @@ records when they exist.
 | 17 | `claude/project-thread-o80c2e` | Check 21's `lint-repo` half for acceptance 8, from 2026-12-13: outside tests, every span macro and every event macro that gives `name:` passes a `names::` constant that `eileen_trace::names` declares with the macro's kind, and `#[instrument]` is refused. Fixtures in `lint_repo::spans::tests`. `main` passes it |
 | 18 | `claude/project-thread-o80c2e` | Check 13's cooling-off half for acceptance 8, from 2026-12-13: on a pull request that changes `Cargo.lock`, `hygiene` runs `cargo xtask deps-age`, which holds back a crates.io version the lock gains while it is under 14 days old or yanked, unless an advisory against the version it replaces lists it as the fix or decision D93 admits it. Fixtures in `xtask::deps_age::tests`; the config assertion is `workflows::tests::deps_age`. Over #219's lock change it passes `pin-project-lite` 0.2.19 under D93 |
 | 19 | `wp0/guard-roomy` | More builds at once on a computer with room, from 2026-12-21: two to four build slots by memory and processors, no wait for the memory peak when free memory covers every running build whole, a waiting line, and older two-slot guards safe beside it. A 16 GB PC with at least 12 logical processors keeps every rule it had. Tests in `eileen-buildguard::it::roomy` and `capacity::tests`; the decision entry and the measurements below give the reasons. Its amendment of BUILD.md section 6.1 and D54 is separate |
+| 20 | `claude/project-thread-wpn092` | Fuzzing through xtask, from 2026-12-24: `cargo xtask fuzz` runs cargo-fuzz 0.13.2 under the fuzz workspace's nightly through the build guard, as many targets side by side as it has compile jobs, and ends with a report of how much each target ran and, for a failure, the commands that replay it. Tests in `xtask::fuzz::tests`, `fuzz::report::tests`, `guard::side_by_side::tests`, `cargo_run::tests` and `eileen-buildguard::it::admission`. The decision entry below has what was read and measured. Still to come: fuzzing on GitHub, on demand and on a schedule, and `fuzz-replay` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -299,8 +300,7 @@ parameter starts with `_` reads nothing yet, the stubs WP0 declared for other pa
 in; clippy's `used_underscore_binding` stops a real entry keeping that name. Any other entry
 needs seeds in `fuzz/corpus/<target>/` and a call of `fuzz_entry::<target>` in its crate's
 `tests/it/fuzz_corpus.rs`, declared in `tests/it/main.rs`. Every corpus stays under 16 KiB a
-seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB); a local
-`cargo fuzz run` writes its new inputs there, so remove them before pushing. A corpus or
+seed and 128 KiB in all (the largest, `stream_json_line`'s, is about 28 KB). A corpus or
 regressions folder with no target is reported. The simulator's regressions are read in the
 form `eileen-sim` writes, stricter than what it decodes, since xtask does not link the
 contracts; `eileen-sim`'s own test decodes and replays them.
@@ -345,6 +345,35 @@ part is how the check reads D93's "no release past the cooling-off period is uny
 them. A crate new to the lock has no version it replaces, so neither exception applies to it.
 CI runs the check in `hygiene`, after cargo-deny, only on pull requests whose `Cargo.lock`
 differs from the base, so only those depend on crates.io and OSV answering.
+
+`cargo xtask fuzz <target>... [--minutes <n>]` (`xtask/src/fuzz.rs`) copies the root
+`Cargo.lock` into `fuzz/` (`fuzz/AGENTS.md`), then runs `cargo fuzz run` in `fuzz/` for each
+target, with `RUSTUP_TOOLCHAIN` set to the nightly `fuzz/rust-toolchain.toml` pins (rustup hands
+the root toolchain down to xtask's children through that variable, which outranks the file) and
+`--target` set to this machine's triple (cargo-fuzz's prebuilt Linux release is a musl binary
+and otherwise builds for musl, whose standard library the nightly lacks). libFuzzer writes what it
+finds into `fuzz/target/fuzz-corpus/<target>/` and reads the committed seeds and regressions
+alongside, so a run never edits the committed corpus; a failing input lands in
+`fuzz/artifacts/<target>/`. A run is exclusive work, as a soak is, and `guard::run_side_by_side`
+uses the machine it holds: as many targets at once as the guard gave compile jobs, each with a log
+of its own in `fuzz/target/fuzz-logs/`. Memory is checked before each one starts. While others run,
+too little of it only puts the next start off, so nothing that runs is stopped for it (BUILD.md
+section 6.1). Each target has its minutes and 45 more, for the build it may wait for. One that
+still runs then hangs: it is stopped and counts as failed, and the others go on.
+
+The run ends with a report (`xtask/src/fuzz/report.rs`, also in `fuzz/target/fuzz-report.md`): the
+inputs each target ran and the edges they reached, so that "clean" has a size, and for a failure
+the panic or libFuzzer's error and the commands that replay it. The commands hold the failing input
+itself unless it is over 4,096 bytes, and libFuzzer makes none longer unless a seed is, so they
+work in another checkout and once the run's files are gone. A panic is replayed by the entry
+crate's replay test, which needs no cargo-fuzz (a Linux target's is compiled only on Linux); a
+hang, a leak, a blow-up of memory or a sanitizer's finding by a one-minute run, since those show
+only there. A target that memory left no room for is listed as not started, never as clean.
+
+`--build` builds every target, in release mode as cargo-fuzz does, so it takes every slot too. It
+runs on Linux only, since some targets call WP10's Linux code. `--list` prints the
+targets to fuzz: those whose entry reads its input. A stub's does not (check 17), so a clean run of
+one would claim a parser that nobody has written, and a run refuses it by name.
 
 `wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
 The lane skips its checks until the subtree arrives. The import needs the retained package
@@ -1011,6 +1040,20 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   estimates, from Buck2 the single request that later ones may not overtake. Better here: every
   running build is counted whole, with no window in which a new one is trusted, and the place in
   line ends by itself, so a stopped command cannot hold the rest up.
+- Fuzzing, 2026-12-24: one machine fuzzes several targets at once, a process and a processor each.
+  The fuzz workspace depends on 25 of the repository's crates, so a run of one target builds nearly
+  as much as a run of all of them: a cold build of all 48 took about 11 minutes on 4 processors,
+  longer than the 10 minutes a target then runs. Beside three others, in a container with 4
+  processors, a target ran about as fast as alone (`hud_line` 102,680 inputs in 12 s beside them and
+  131,543 alone, `stream_json_line` 49,137 and 30,869), with about 470 MB each. Judged and not
+  chosen: libFuzzer's fork mode (cargo-fuzz's `--jobs`), which spreads one target over several
+  processors. LLVM's documentation calls it experimental, and it ignores hangs and blow-ups of
+  memory unless told not to, which are what the limits are for. Read for this: cargo-fuzz 0.13.2
+  (`src/project.rs`, `src/options/run.rs`), LLVM's libFuzzer documentation, TigerBeetle's continuous
+  fuzzing (`src/scripts/cfo.zig`) and ruff's daily fuzzing. From TigerBeetle comes one process that
+  keeps every processor busy with a different fuzzer, and a failure that names the command that
+  replays it. Better here: a panic replays without cargo-fuzz and without the run's files, a clean
+  target says how much it ran, and a stub cannot pass as clean.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the

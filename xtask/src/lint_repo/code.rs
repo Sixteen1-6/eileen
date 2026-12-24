@@ -4,7 +4,16 @@
 //! - Check 10: the `unsafe` keyword only in a module named `ffi` (`ffi.rs`, or a file under
 //!   `ffi/`), and the workspace lints that hold the rest (`unsafe_code`,
 //!   `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` denied); clippy enforces
-//!   the safety comments and one operation per block.
+//!   the safety comments and one operation per block. A `#[link]` (however spaced, inner or
+//!   outer, under any depth of `cfg_attr`) only in a `-mac` crate's `ffi` module, the crate
+//!   directly under `crates/`, and only for one of `MAC_LINKS` (its `name` and `kind` in any order
+//!   and spacing, no other key): Apple's `CoreAudio`, `AudioToolbox` or `AVFoundation` framework,
+//!   or the Objective-C runtime (BUILD.md sections 3.1 and 4.1). No build script may print
+//!   `rustc-link-lib`, `rustc-link-arg` or `rustc-flags`, and no `.cargo/config` may pass `-l` or a
+//!   `link-arg` in `rustflags` or set a build script's link output. Any other native library needs
+//!   a crate and a row in section 4.1's table (check 15, not built yet). Not seen: a `link` that a
+//!   macro pastes into an attribute (`#[$($t)*]` called with `link(...)`), and flags that come from
+//!   the `RUSTFLAGS` environment of a workflow.
 //! - Check 14: no source names a vendor credential path or the persistent MCP registration
 //!   command; `Command::new` and `#[expect(clippy::disallowed_methods)]` only at the sites
 //!   `xtask/tidy/disallowed-methods.toml` lists (section 4b.2's exemptions).
@@ -27,6 +36,15 @@ pub(crate) fn check(
     findings: &mut Vec<Finding>,
 ) -> Result<(), TreeError> {
     check_unsafe_lints(tree, findings)?;
+    for path in build_scripts(tree)? {
+        let Some(text) = tree.read(&path)? else { continue };
+        check_build_script(&path, &text, findings);
+    }
+    for path in tree.files().iter().filter(|path| is_cargo_config(path)) {
+        let Some(text) = tree.read(path)? else { continue };
+        let config = text.parse::<toml::Table>().map_err(|e| TreeError(format!("{path}: {e}")))?;
+        check_cargo_config(path, &config, findings);
+    }
     for path in tree.files() {
         let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
         let scan_credentials = tidy.source_extensions.iter().any(|e| e == extension)
@@ -41,6 +59,7 @@ pub(crate) fn check(
         if extension == "rs" {
             let code = lex(&text).code;
             check_unsafe(path, &code, findings);
+            check_links(path, &text, &code, findings);
             check_spawns(path, &code, tidy, findings);
             check_tests(path, &code, findings);
             let lines = text.lines().count();
@@ -104,6 +123,191 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
              `#[expect(unsafe_code, reason = \"...\")] mod ffi;`, behind a safe function",
         ));
     }
+}
+
+/// The native libraries a `-mac` crate's `ffi` module may link: a `name` and its `kind`.
+const MAC_LINKS: [(&str, Option<&str>); 4] = [
+    ("\"CoreAudio\"", Some("\"framework\"")),
+    ("\"AudioToolbox\"", Some("\"framework\"")),
+    ("\"AVFoundation\"", Some("\"framework\"")),
+    ("\"objc\"", None),
+];
+
+/// Whether `path` is an `ffi` module in the sources of a crate named `-mac`, directly under
+/// `crates/`.
+fn is_mac_ffi(path: &str) -> bool {
+    let crate_module = path.strip_prefix("crates/").and_then(|rest| rest.split_once("/src/"));
+    crate_module.is_some_and(|(name, module)| {
+        !name.contains('/') && name.ends_with("-mac") && is_ffi(module)
+    })
+}
+
+/// Whether the word at `at` sits where an attribute does: right after `#[` or `#![` however
+/// spaced, or as an argument after a comma of a `cfg_attr` that itself sits there, at any depth.
+fn in_attribute(code: &str, at: usize) -> bool {
+    let before = code.get(..at).unwrap_or_default().trim_end();
+    if let Some(head) = before.strip_suffix('[').map(str::trim_end) {
+        return head.strip_suffix('!').map_or(head, str::trim_end).ends_with('#');
+    }
+    if !before.ends_with(',') {
+        return false;
+    }
+    let mut depth = 0_usize;
+    for (open, c) in before.char_indices().rev() {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' if depth == 0 => {
+                let head = code.get(..open).unwrap_or_default().trim_end();
+                let word = head.len().saturating_sub("cfg_attr".len());
+                return head.ends_with("cfg_attr") && in_attribute(code, word);
+            }
+            '(' | '[' | '{' if depth == 0 => return false,
+            '(' | '[' | '{' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a link's arguments, each `key = value`, are one of `MAC_LINKS` in any order and
+/// spacing, with no other key.
+fn is_mac_link(args: &[&str]) -> bool {
+    let (mut name, mut kind) = (None, None);
+    for arg in args {
+        let slot = match arg.split_once('=').map(|(key, value)| (key.trim(), value.trim())) {
+            Some(("name", value)) => (&mut name, value),
+            Some(("kind", value)) => (&mut kind, value),
+            Some(_) | None => return false,
+        };
+        if slot.0.replace(slot.1).is_some() {
+            return false;
+        }
+    }
+    name.is_some_and(|name| MAC_LINKS.contains(&(name, kind)))
+}
+
+fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) {
+    for at in find_word(code, "link") {
+        let after = code.get(at + 4..).unwrap_or_default();
+        let open = at + 4 + after.len() - after.trim_start().len();
+        if code.get(open..open + 1) != Some("(") || !in_attribute(code, at) {
+            continue;
+        }
+        let line = Some(line_of(code, at));
+        if !is_mac_ffi(path) {
+            findings.push(Finding::new(
+                Check::Unsafe,
+                path,
+                line,
+                "a `#[link]` outside a `-mac` crate's `ffi` module",
+                "call the library through a crate with a row in BUILD.md section 4.1's native \
+                 table; only a `-mac` crate's private `ffi` module links Apple's frameworks",
+            ));
+            continue;
+        }
+        // The lexer blanks each character of a literal to one space, so the code and the text
+        // agree by characters, not by bytes.
+        let close = matching_paren(code, open);
+        let skip = code.get(..open + 1).map_or(0, |before| before.chars().count());
+        let take = code.get(open + 1..close).map_or(0, |inner| inner.chars().count());
+        let inner: String = text.chars().skip(skip).take(take).collect();
+        let args = inner.trim_end_matches(']').trim_end_matches(')');
+        let args: Vec<&str> =
+            args.split(',').map(str::trim).filter(|arg| !arg.is_empty()).collect();
+        if !is_mac_link(&args) {
+            findings.push(Finding::new(
+                Check::Unsafe,
+                path,
+                line,
+                format!(
+                    "links `{}`, not one of the libraries a `-mac` crate may link",
+                    args.join(", ")
+                ),
+                "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
+                 or `name = \"objc\"`; any other native library needs a crate and a row in \
+                 BUILD.md section 4.1's native table",
+            ));
+        }
+    }
+}
+
+/// What a build script prints to make cargo link: `rustc-link-arg` covers its `-bins`, `-tests`
+/// and other forms, `rustc-flags` its `-l`.
+const BUILD_LINKS: [&str; 3] = ["rustc-link-lib", "rustc-link-arg", "rustc-flags"];
+
+/// Every build script: a `build.rs`, or the file a manifest's `package.build` names.
+fn build_scripts(tree: &dyn Tree) -> Result<Vec<String>, TreeError> {
+    let mut scripts = Vec::new();
+    for path in tree.files() {
+        if path == "build.rs" || path.ends_with("/build.rs") {
+            scripts.push(path.clone());
+        }
+        let Some(dir) =
+            path.strip_suffix("Cargo.toml").filter(|d| d.is_empty() || d.ends_with('/'))
+        else {
+            continue;
+        };
+        let Some(text) = tree.read(path)? else { continue };
+        let manifest =
+            text.parse::<toml::Table>().map_err(|e| TreeError(format!("{path}: {e}")))?;
+        let build = manifest.get("package").and_then(|p| p.get("build")).and_then(|b| b.as_str());
+        scripts.extend(build.map(|build| format!("{dir}{}", build.trim_start_matches("./"))));
+    }
+    Ok(scripts)
+}
+
+/// A build script that tells cargo to link, read in its raw text since the words sit in strings.
+fn check_build_script(path: &str, text: &str, findings: &mut Vec<Finding>) {
+    for (index, line) in text.lines().enumerate() {
+        for word in BUILD_LINKS.iter().filter(|word| line.contains(*word)) {
+            findings.push(Finding::new(
+                Check::Unsafe,
+                path,
+                Some(index + 1),
+                format!("a build script links `{word}` outside a `-mac` crate's `ffi` module"),
+                "link Apple's frameworks only by `#[link]` in a `-mac` crate's private `ffi` \
+                 module (BUILD.md sections 3.1 and 4.1)",
+            ));
+        }
+    }
+}
+
+/// A cargo configuration file whose `rustflags` pass `-l` or a `link-arg`, or that sets a build
+/// script's link output (`[target.<triple>.<links>]`), at any depth of its tables.
+fn check_cargo_config(path: &str, table: &toml::Table, findings: &mut Vec<Finding>) {
+    let report = |findings: &mut Vec<Finding>, problem: String| {
+        findings.push(Finding::new(
+            Check::Unsafe,
+            path,
+            None,
+            problem,
+            "link Apple's frameworks only by `#[link]` in a `-mac` crate's private `ffi` module \
+             (BUILD.md sections 3.1 and 4.1)",
+        ));
+    };
+    for (key, value) in table {
+        if BUILD_LINKS.iter().any(|word| key.starts_with(word)) {
+            report(findings, format!("`{key}` links outside a `-mac` crate's `ffi` module"));
+        } else if key == "rustflags" {
+            let words = value.as_str().into_iter().flat_map(str::split_whitespace);
+            let list = value.as_array().into_iter().flatten().filter_map(toml::Value::as_str);
+            for flag in words.chain(list).filter(|f| f.starts_with("-l") || f.contains("link-arg"))
+            {
+                report(
+                    findings,
+                    format!("`rustflags` links `{flag}` outside a `-mac` crate's `ffi` module"),
+                );
+            }
+        } else if let Some(table) = value.as_table() {
+            check_cargo_config(path, table, findings);
+        }
+    }
+}
+
+/// Whether `path` is a cargo configuration file: `config` or `config.toml` in a `.cargo` folder.
+fn is_cargo_config(path: &str) -> bool {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    (dir == ".cargo" || dir.ends_with("/.cargo")) && matches!(name, "config" | "config.toml")
 }
 
 fn check_credentials(path: &str, text: &str, tidy: &Tidy, findings: &mut Vec<Finding>) {

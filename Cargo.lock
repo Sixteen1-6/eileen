@@ -1098,6 +1098,7 @@ dependencies = [
  "cpal",
  "eileen-audio",
  "eileen-audio-linux",
+ "eileen-audio-mac",
  "eileen-audio-win",
  "eileen-contracts",
  "eileen-platform",
@@ -1130,6 +1131,13 @@ dependencies = [
  "tokio",
  "tracing",
  "zbus",
+]
+
+[[package]]
+name = "eileen-audio-mac"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1297,6 +1305,7 @@ name = "eileen-e2e"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "eileen-stdx",
  "thiserror 2.0.21",
 ]
 
