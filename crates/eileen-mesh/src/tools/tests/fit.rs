@@ -29,6 +29,9 @@ fn a_text_that_is_too_long_keeps_its_start_and_its_end() {
     assert_eq!(start.len() + left_out.parse::<usize>().unwrap() + end.len(), long.len());
     assert!(start.len().abs_diff(end.len()) <= 1, "{cut}");
     assert_eq!(name("/home/me/projects/notes", 12), "/home…notes");
+    // With no room for how much is left out, there may still be some for the sign of it.
+    assert_eq!((text(&long, 30).as_str(), text(&long, 2).as_str()), ("…", "…"));
+    assert_eq!(text(&long, 1), "");
 }
 
 #[test]

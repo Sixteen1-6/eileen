@@ -456,8 +456,8 @@ fn kept_input(input: Value) -> Value {
 
 #[test]
 fn a_tools_long_input_still_says_what_the_tool_was_used_on() {
-    let short = json!({"content": "x", "file_path": "/home/me/a.md"});
-    assert_eq!(kept_input(short.clone()), short);
+    let short = json!({"content": "x".repeat(9_000), "file_path": "/home/me/a.md"});
+    assert_eq!(kept_input(short.clone()), short, "all of it, while the whole is short enough");
 
     let kept = kept_input(json!({"content": "é".repeat(MAX_TEXT_BYTES), "file_path": "/a.md"}));
     assert_eq!(kept["file_path"], "/a.md");

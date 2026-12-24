@@ -140,6 +140,33 @@ async fn long_reports_share_what_the_short_ones_of_sixteen_agents_leave() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sixteen_agents_with_long_names_all_have_their_place() {
+    let world = World::new(&["Desk"]);
+    let [name, folder] = ["n".repeat(1_000), format!("/{}", "f".repeat(1_000))];
+    let args = json!({"machine": "Desk", "name": name, "folder": folder, "task": "work"});
+    let mut agents = Vec::new();
+    for _ in 0..16 {
+        let started = world.call("mesh_start", args.clone()).await.unwrap();
+        agents.push(started["agent"].clone());
+    }
+    let (waited, _) = world.wait(&agents.iter().collect::<Vec<_>>(), 1).await;
+    assert_eq!(ids(&waited, "working"), agents);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_longest_wait_is_over_in_time_when_a_computer_falls_silent() {
+    let world = World::new(&["Desk"]);
+    let agent = world.start("Desk", "work").await;
+    let falls_silent = async {
+        sleep(SECOND * 1_499).await;
+        world.net.set(0, Way::Silent);
+    };
+    let agents = [&agent];
+    let ((waited, took), ()) = tokio::join!(world.wait(&agents, 1_500), falls_silent);
+    assert_eq!((took, ids(&waited, "away")), (SECOND * 1_505, vec![agent.clone()]));
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agent_that_asks_is_ready_with_its_question() {
     let world = World::new(&["Desk"]);
     let agent = world.start("Desk", "ask Which colour?").await;
