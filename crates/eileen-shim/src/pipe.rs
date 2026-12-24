@@ -93,7 +93,7 @@ fn is_core(server: &ServerFacts, core: u32) -> bool {
 #[derive(Debug, thiserror::Error)]
 enum NoPipe {
     #[error("{0}")]
-    File(#[from] NoFile),
+    File(NoFile),
     #[error("the session file could not be read: {0}")]
     Unread(Late),
     #[error("{0}")]
@@ -116,12 +116,14 @@ enum NoPipe {
 
 impl NoPipe {
     /// Whether it says, to a shim that finds its core through a file, that no Eileen is running:
-    /// one that is has written a file this shim can read, and serves the pipe in it. On macOS a
-    /// pipe with too many callers waiting looks like one nobody serves, until a later try.
+    /// one that is has written a file this shim can read, and serves the pipe in it. An OS that
+    /// gives no answer in time says nothing of the kind. On macOS a pipe with too many callers
+    /// waiting looks like one nobody serves, until a later try.
     const fn is_absence(&self) -> bool {
         match self {
-            Self::File(_) | Self::Unread(_) | Self::Connect(IpcError::NoServer { .. }) => true,
-            Self::Connect(_)
+            Self::File(_) | Self::Connect(IpcError::NoServer { .. }) => true,
+            Self::Unread(_)
+            | Self::Connect(_)
             | Self::Unchecked(_)
             | Self::NotTheCore
             | Self::NoWelcome
@@ -158,7 +160,7 @@ pub(crate) enum Known {
     /// It was told at its start, by the session Eileen started it for.
     Given(Core),
     /// The session file at `path` says so, and is read again at each try. Each token it gives is
-    /// kept out of the log by `redactor` while it is in use.
+    /// kept out of the log by `redactor` until the end of its use has been told.
     File { path: PathBuf, redactor: Arc<Redactor> },
 }
 
@@ -193,12 +195,16 @@ pub(crate) struct Pipe {
     wait: Duration,
     /// The last failure that was logged, so one that lasts is told once.
     told: Option<String>,
-    /// One look at a server at a time, kept by the look itself: one the OS never ends holds one
-    /// blocking thread, however often the pipe is tried.
+    /// Keeps the token in use out of the log, where a failure can quote the session file.
+    hidden: Option<LiteralGuard>,
+    /// One look at the file or a server at a time, kept by the look itself: one the OS never ends
+    /// holds one blocking thread, however often the pipe is tried.
     looking: Arc<Semaphore>,
 }
 
-type Opening = Pin<Box<dyn Future<Output = Result<(Link, Welcome), NoPipe>> + Send>>;
+/// How a try to open the pipe went, and what keeps the token it used out of the log.
+type Tried = (Result<(Link, Welcome), NoPipe>, Option<LiteralGuard>);
+type Opening = Pin<Box<dyn Future<Output = Tried> + Send>>;
 
 enum State {
     Opening(Opening),
@@ -212,23 +218,29 @@ impl Pipe {
         let (ends, looking) = (Arc::new(ends), Arc::new(Semaphore::new(1)));
         let opening = open(Arc::clone(&ends), Arc::clone(&looking), Duration::ZERO);
         let wait = ends.limits.again_after;
-        Self { ends, state: State::Opening(Box::pin(opening)), wait, told: None, looking }
+        let state = State::Opening(Box::pin(opening));
+        Self { ends, state, wait, told: None, hidden: None, looking }
     }
 
     /// Waits for the next thing to happen on the pipe, and moves its bytes meanwhile. Dropping
     /// the future loses nothing: the next call goes on from there.
     pub(crate) async fn next(&mut self) -> Event {
         let why = match &mut self.state {
-            State::Opening(opening) => match opening.as_mut().await {
-                Ok((link, welcome)) => {
-                    self.state = State::Open(link);
-                    self.wait = self.ends.limits.again_after;
-                    self.told = None;
-                    tracing::info!(tools = welcome.tools.len(), "the dispatcher welcomed the shim");
-                    return Event::Welcomed(welcome);
+            State::Opening(opening) => {
+                let (opened, hidden) = opening.as_mut().await;
+                self.hidden = hidden;
+                match opened {
+                    Ok((link, welcome)) => {
+                        self.state = State::Open(link);
+                        self.wait = self.ends.limits.again_after;
+                        self.told = None;
+                        let tools = welcome.tools.len();
+                        tracing::info!(tools, "the dispatcher welcomed the shim");
+                        return Event::Welcomed(welcome);
+                    }
+                    Err(why) => why,
                 }
-                Err(why) => why,
-            },
+            }
             State::Open(link) => match link.next().await {
                 Ok(DispatcherLine::Result(result)) => return Event::Answered(result),
                 Ok(DispatcherLine::Welcome(_)) => NoPipe::OutOfTurn,
@@ -236,6 +248,7 @@ impl Pipe {
             },
         };
         self.tell(&why);
+        self.hidden = None;
         let opening = open(Arc::clone(&self.ends), Arc::clone(&self.looking), self.wait);
         self.state = State::Opening(Box::pin(opening));
         self.wait = self.wait.saturating_mul(2).min(self.ends.limits.again_at_most);
@@ -294,26 +307,34 @@ impl Pipe {
 /// How many bytes may wait for the dispatcher before the shim stops taking more calls.
 const QUEUED: usize = 1024 * 1024;
 
-/// Waits, finds the core, connects, checks the server, and only then says hello and waits for
-/// the welcome.
-async fn open(
-    ends: Arc<Ends>,
-    looking: Arc<Semaphore>,
-    after: Duration,
-) -> Result<(Link, Welcome), NoPipe> {
-    let limits = ends.limits;
+/// Waits, finds the core and opens its pipe.
+async fn open(ends: Arc<Ends>, looking: Arc<Semaphore>, after: Duration) -> Tried {
     sleep(after).await;
-    let (Core { pipe, hello, pid }, hidden) = match &ends.core {
-        Known::Given(core) => (core.clone(), None),
-        Known::File { path, redactor } => {
-            let path = path.clone();
-            let file = move || session_file::read(&path);
-            let read = look("shim.session_file", Arc::clone(&looking), limits.check_within, file);
-            let core = read.await.map_err(NoPipe::Unread)??;
-            let hidden = redactor.add_literal(core.hello.token.expose()).ok();
-            (core, hidden)
-        }
+    let (path, redactor) = match &ends.core {
+        Known::Given(core) => return (open_to(core.clone(), &ends, looking).await, None),
+        Known::File { path, redactor } => (path.clone(), redactor),
     };
+    let file = move || session_file::read(&path);
+    let within = ends.limits.check_within;
+    match look("shim.session_file", Arc::clone(&looking), within, file).await {
+        Ok(Ok(core)) => {
+            let hidden = redactor.add_literal(core.hello.token.expose()).ok();
+            (open_to(core, &ends, looking).await, hidden)
+        }
+        Ok(Err(why)) => (Err(NoPipe::File(why)), None),
+        Err(late) => (Err(NoPipe::Unread(late)), None),
+    }
+}
+
+/// Connects to `core`'s pipe, checks the server, and only then says hello and waits for the
+/// welcome.
+async fn open_to(
+    core: Core,
+    ends: &Ends,
+    looking: Arc<Semaphore>,
+) -> Result<(Link, Welcome), NoPipe> {
+    let Core { pipe, hello, pid } = core;
+    let limits = ends.limits;
     let Found { stream, server } = ends.connect.connect(&pipe).map_err(NoPipe::Connect)?;
     let server = look("shim.server", looking, limits.check_within, server)
         .await
@@ -322,7 +343,7 @@ async fn open(
     if !is_core(&server, pid) {
         return Err(NoPipe::NotTheCore);
     }
-    let mut link = Link::new(stream, hidden, limits.write_within);
+    let mut link = Link::new(stream, limits.write_within);
     link.out = encode(&ShimLine::Hello(hello))?;
     match timeout(limits.welcome_within, link.next()).await {
         Ok(Ok(DispatcherLine::Welcome(welcome))) => Ok((link, welcome)),
@@ -356,8 +377,6 @@ async fn look<T: Send + 'static>(
 struct Link {
     read: ReadHalf<Box<dyn Stream>>,
     write: WriteHalf<Box<dyn Stream>>,
-    /// Keeps a token read from the session file out of the log while it is in use.
-    _hidden: Option<LiteralGuard>,
     lines: Lines,
     chunk: Vec<u8>,
     /// What waits to be written, from `written` on.
@@ -370,14 +389,13 @@ struct Link {
 }
 
 impl Link {
-    fn new(stream: Box<dyn Stream>, hidden: Option<LiteralGuard>, write_within: Duration) -> Self {
+    fn new(stream: Box<dyn Stream>, write_within: Duration) -> Self {
         let (read, write) = tokio::io::split(stream);
         let mut lines = Lines::default();
         lines.admit();
         Self {
             read,
             write,
-            _hidden: hidden,
             lines,
             chunk: vec![0; 16 * 1024],
             out: Vec::new(),

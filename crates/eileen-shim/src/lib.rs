@@ -33,8 +33,12 @@
 //!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`,
 //!   `pipe::tests::a_dispatcher_that_takes_nothing_for_30_s_is_left`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
-//!   acceptance 4, `it::core::the_same_shim_in_a_job_of_eileen_s_is_refused`); the dispatcher
-//!   decides, not the shim.
+//!   acceptance 4). The dispatcher decides that by what the OS says of the shim's place
+//!   (`it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it`), so the
+//!   tests are its own, in `eileen-runtime`:
+//!   `dispatch::tests::every_role_is_admitted_only_from_its_own_place` on every OS, and with real
+//!   processes at the real pipes `cli::run::servers::tests::callers` on macOS and
+//!   `eileen-shell-linux`'s `it::run_callers` on Linux. No test does that on Windows.
 //!
 //! # Boundaries
 //!
@@ -65,8 +69,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - To stderr, which the CLI keeps in its own log, with the token redacted: each welcome, and
-//!   each new reason for having no pipe, once while it lasts.
+//! - To stderr, which the CLI keeps in its own log: each welcome, and each new reason for having
+//!   no pipe, once while it lasts. The token is redacted, a session file's too
+//!   (`it::core::the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token`).
 //!
 //! # Do not change without a decision record
 //!

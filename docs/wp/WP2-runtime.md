@@ -1551,6 +1551,63 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `StoreEvent::Loaded` yet (WP1); only `jobs` rows are read back today, so the other five
   tables' formats are read by the tests alone; the other files of section 2.15 get their number
   when they are first written.
+- `wp2/press-answer` (feature, after `wp2/shell-win-component` and the contracts amendment
+  `amend/press-answer`, #965): the core's mute answer names the press, and the Windows shell
+  trusts it, the lasting fix that entry asks for. `eileen-core` numbers every change of its mute
+  (`mute::MuteEpoch`, unique within one life of the core and kept in the snapshot's counters as
+  `mute_epoch`; a number stuck at its top never unmutes) and takes `UserInput::MutePress { press,
+  seen }` as a compare and set (`mute::press_leaves`): a press unmutes only the mute whose number
+  it names, and every other press mutes. Every HUD state carries `MuteMark { epoch, answers }`,
+  `answers` being the last press taken whether or not it changed the mute, so a press that moved
+  nothing still gets a snapshot. `eileen_platform::shell_component` turns a device's press (the
+  host's `ToggleMute`) into a `MutePress` numbered above the last `answers` it read, carrying the
+  mute and number the tray has shown for `REACTION`, or nothing. Gone from the shell: its own mute
+  numbering (a drawing now carries the core's mute and number), the rule that no press toggles
+  after a taken toggle until a snapshot changes the mute or the 30 s keep passes, and "a snapshot
+  that leaves the mute as it was answers nothing". A second quick press carries the same old
+  number, so the core mutes it. Kept: `REACTION`, a refused drawing forgets what was shown, a
+  waiting press offered again every `OFFER_AGAIN` (now as it was made: the core judges it), and
+  presses that wait together become one `SetMute(true)`. A snapshot whose number or answer goes
+  back is a core that started again, which may give an old number to another mute, so the user
+  knows its mute only once the tray has shown it for `REACTION` again (a tray that already shows
+  that very mute is not drawn again, so the restart costs one `REACTION`), and a press waiting
+  from the last life becomes `SetMute(true)`. Either half of that check catches a restart the
+  other misses: the number alone when no press was ever answered, the answer alone when the new
+  life's mute has the same number. The orders test keeps its every-order walk
+  to depth 6, with a model of the core's compare, and no longer assumes the core reads its queue
+  within a keep. `eileen-sim`'s invariant 9 counts the mute's changes from the core's
+  announcements (and takes the number from a snapshot a core resumes), and a `MutePress` that did
+  not see the mute the core holds may not turn capture on, and owes it off like any mute; the
+  exhaustive search, which makes no press, hashes its states without the number, so its reach is
+  unchanged. Not built here: the simulator's random inputs make no `MutePress` yet (adding one
+  changes every seed's inputs, so it waits for a run that regenerates the regression files), and
+  `ToggleMute` stays for the Linux shell (WP10), which moves in its own pull request. Not verified
+  on this Mac: the Windows hosts (`eileen-shell-win`) compile and run only on CI's Windows job;
+  their code is unchanged, since a host still reports a device's press as `ToggleMute` and the
+  component makes it a `MutePress`. Prior art: the Language Server Protocol's request ids
+  (`microsoft/vscode-languageserver-node`, `jsonrpc/src/common/connection.ts`, 8c3cad4a14,
+  `handleResponse`), Redux Toolkit's `requestId` and `condition`
+  (`packages/toolkit/src/createAsyncThunk.ts`, e688790c50), and Home Assistant's `Context`
+  (`homeassistant/core.py`, 825424ff94), which keeps the old context when a set changes nothing,
+  the blind spot `answers` closes. Done better: the safety rests on the core's compare in the step
+  that reads the press, not on the answer arriving or on when the core reads its queue. Tests:
+  `eileen-core` `mute::tests::{a_press_unmutes_only_the_mute_it_saw,
+  a_press_that_saw_no_mute_mutes, a_number_at_its_top_is_stuck_and_never_unmutes}`,
+  `tests::every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot` and
+  `tests::mute::{a_press_unmutes_only_the_mute_whose_number_it_names,
+  a_press_that_saw_nothing_or_the_microphone_on_mutes,
+  a_press_that_changes_nothing_is_still_answered_by_a_snapshot}`; `eileen-platform`
+  `shell_component::tests::orders::{no_order_of_mutes_drawings_pauses_and_presses_lets_a_press_meant_to_mute_unmute,
+  a_press_answered_with_the_mute_as_it_was_leaves_the_next_press_free}` and
+  `shell_component::tests::presses::{a_press_is_numbered_above_every_press_the_core_answered,
+  a_core_that_starts_again_forgets_what_the_tray_showed,
+  a_core_that_starts_again_with_the_same_mute_costs_a_reaction_and_no_drawing,
+  a_press_that_waits_while_the_core_starts_again_names_no_mute_of_the_old_life}`; `eileen-sim`
+  `invariants::tests::audio::{invariant_9_holds_when_a_press_unmutes_the_very_mute_it_saw,
+  invariant_9_fails_when_a_press_that_saw_another_mute_turns_capture_on,
+  invariant_9_fails_when_a_stale_press_leaves_capture_on}` and
+  `world::mute_press::{a_press_unmutes_only_the_mute_it_saw_and_the_watch_agrees,
+  the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes}`.
 
 - `amend/session-shim` (amendment, toward acceptance 4): the `session` role of `eileen-shim`, and
   the file by which a session the user started finds the Eileen that is running (BUILD.md section
@@ -1560,8 +1617,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
   that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
   alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
-  it is still its own. `eileen run` gives none, since it serves no tool of the `session` toolset;
-  a Mesh node (WP12) is to be the first that does.
+  it is still its own. A path is refused where what another run of Eileen started would pass for
+  the user's own: on Linux, and on Windows for a run whose owner's pipe has not the one name
+  `OWNER_PIPE`, since only that name keeps a second run from starting beside it there. Shim and
+  run read the file through `eileen_supervisor::ipc::read_at_most`, which nothing that takes the
+  file's place can hold. `eileen run` gives no path, since it serves no tool of the `session`
+  toolset; a Mesh node (WP12) is to be the first that does.
   - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
     `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
     (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
@@ -1576,14 +1637,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
     list each case.
   - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
     `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
-    the_same_shim_in_a_job_of_eileen_s_is_refused,
     a_session_file_that_names_another_process_gets_it_no_token,
-    the_shim_tells_a_server_that_is_not_the_core_nothing}`; here `cli::run::servers::tests::session_file` and
-    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`, whose
-    owner's caller now gets the pipe and the token from the file; in `eileen-mcp`,
+    the_shim_tells_a_server_that_is_not_the_core_nothing,
+    the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token}`; here
+    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read`; in
+    `eileen-mcp`,
     `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
-    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`. Each line that keeps a
-    promise above was taken out once, and a test failed each time.
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`.
+  - **That a worker's shim is refused** is the dispatcher's rule, so `eileen-shim`'s
+    `it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it` shows only
+    what the OS says of such a shim. The refusal is shown on every OS from those facts, by
+    `dispatch::tests::every_role_is_admitted_only_from_its_own_place`, and with real processes at
+    the real pipes on macOS by
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`,
+    whose owner's caller now has the pipe and the token from the file, and on Linux by
+    `it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents` of
+    `eileen-shell-linux`. No test does that on Windows.
+  - **Undone to check.** UNDONE
   - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.
@@ -1621,6 +1691,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
   - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
     the two lines yet.
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
 
 ## Surprises
 

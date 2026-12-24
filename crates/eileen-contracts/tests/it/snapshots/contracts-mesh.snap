@@ -496,6 +496,24 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "InterruptAgent": {
+      "description": "Ends what an agent is doing now.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "input": {
+          "$ref": "#/$defs/AgentInputId",
+          "description": "This interrupt's id, made by the asker as for a message. Without one, an interrupt asked\nagain would end the work that the agent was given after it."
+        }
+      },
+      "required": [
+        "agent",
+        "input"
+      ],
+      "type": "object"
+    },
     "OneAgent": {
       "description": "Names one agent.",
       "properties": {

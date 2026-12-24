@@ -17,8 +17,8 @@ use eileen_contracts::jobs::{JobStatus, Tier};
 use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
 use super::{
-    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, WIDTH, bold, centred,
-    lines_for, offset, panel, portion, right, signed, span, tail, text,
+    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
+    centred, lines_for, offset, panel, portion, right, signed, span, tail, text,
 };
 use crate::draw::{Align, Icon, Item, Rect, Rgba, Text, Weight};
 
@@ -221,30 +221,35 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
 }
 
 /// The mic button, with a ring while the conversation window is open, and the mic's state beside
-/// it. A click on it mutes, and on a mic shown as muted it ends that mute and no other.
+/// it, or that the display is out of date when the HUD could not read what the core said last. A
+/// click on it mutes, and on a mic shown as muted it ends that mute and no other.
 fn mic(items: &mut Vec<Item>, state: &HudState, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
-    let mic = &state.mic;
     let size = ctx.px(BUTTON);
     let button = Rect { x: row.x, y: row.y, w: size, h: size };
-    let (icon, colour, label) = match mic {
-        MicState::LoadingSpeech => (Icon::Hourglass, theme.dim, "Loading speech".to_owned()),
-        MicState::Listening => (Icon::Mic, theme.text, "Listening".to_owned()),
-        MicState::Hearing { .. } => (Icon::Mic, theme.live, "Hearing".to_owned()),
-        MicState::Muted => (Icon::MicOff, theme.alert, "Muted".to_owned()),
-        MicState::Dictating { target } => {
+    let known = (ctx.standing == Standing::Latest).then_some(&state.mic);
+    let (icon, colour, label) = match known {
+        None => (Icon::Hourglass, theme.warn, "Display out of date".to_owned()),
+        Some(MicState::LoadingSpeech) => (Icon::Hourglass, theme.dim, "Loading speech".to_owned()),
+        Some(MicState::Listening) => (Icon::Mic, theme.text, "Listening".to_owned()),
+        Some(MicState::Hearing { .. }) => (Icon::Mic, theme.live, "Hearing".to_owned()),
+        Some(MicState::Muted) => (Icon::MicOff, theme.alert, "Muted".to_owned()),
+        Some(MicState::Dictating { target }) => {
             (Icon::Keyboard, theme.accent, format!("Dictating into {target}"))
         }
-        MicState::SpeechRestarting => (Icon::Hourglass, theme.dim, "Speech restarting".to_owned()),
+        Some(MicState::SpeechRestarting) => {
+            (Icon::Hourglass, theme.dim, "Speech restarting".to_owned())
+        }
     };
     items.push(Item::Fill { rect: button, radius: size / 2, colour: theme.track });
-    let edge = if state.conversation.is_some() { Some(theme.accent) } else { theme.border };
+    let ring = state.conversation.is_some() && known.is_some();
+    let edge = if ring { Some(theme.accent) } else { theme.border };
     if let Some(colour) = edge {
         let width = ctx.line_width();
         items.push(Item::Stroke { rect: button, radius: size / 2, width, colour });
     }
     items.push(Item::Icon { rect: centred(button, ctx.px(ICON).min(size)), icon, colour });
-    let input = if *mic == MicState::Muted {
+    let input = if known == Some(&MicState::Muted) {
         HudInput::Unmute { epoch: state.mute.epoch }
     } else {
         HudInput::Mute
@@ -254,7 +259,7 @@ fn mic(items: &mut Vec<Item>, state: &HudState, row: Rect, ctx: Ctx<'_>) {
     let x = offset(button.x, size + ctx.px(GAP));
     let w = span(x, right(&row));
     let mut label_box = Rect { x, y: button.y, w, h: size };
-    if let MicState::Hearing { level_pct } = mic {
+    if let Some(MicState::Hearing { level_pct }) = known {
         let meter = ctx.px(METER).max(1);
         label_box.h = size.saturating_sub(meter + ctx.px(GAP));
         let track = Rect { x, y: offset(button.y, size.saturating_sub(meter)), w, h: meter };

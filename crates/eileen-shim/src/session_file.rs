@@ -21,7 +21,8 @@
 //!   start for it outside its job passes, as section 7 of BUILD.md says.
 //! - **Any other program of the user** can run this shim as the user's session does. The file
 //!   keeps out other users and Eileen's workers, no more.
-//! - **A file without an end, or something else in its place**, holds one thread and no request.
+//! - **A file without an end, or a named pipe, a device or a folder in its place**, holds nobody
+//!   (`ipc::read_at_most`). A disk that has stopped answering holds one thread and no request.
 //!
 //! # Prior art
 //!
@@ -29,14 +30,14 @@
 //! (`safesocket/safesocket_darwin.go`, 71dd0c8) also read an address and a secret from a file at
 //! each connect. Both send the secret to whoever listens there; here the OS is asked first.
 
-use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::io;
 use std::path::Path;
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::tools::{
     DISPATCH_VERSION, SESSION_FILE_MAX_BYTES, SessionFile, SessionFileError, ShimHello,
 };
+use eileen_supervisor::ipc::{NotRead, read_at_most};
 
 use crate::pipe::Core;
 
@@ -57,22 +58,20 @@ pub(crate) enum NoFile {
     Refused(#[from] SessionFileError),
 }
 
-impl From<io::Error> for NoFile {
-    fn from(error: io::Error) -> Self {
-        let kind = error.kind();
-        if kind == io::ErrorKind::NotFound { Self::Missing } else { Self::Unreadable(kind) }
+impl From<NotRead> for NoFile {
+    fn from(why: NotRead) -> Self {
+        match why {
+            NotRead::Missing => Self::Missing,
+            NotRead::NotAFile => Self::NotAFile,
+            NotRead::TooLong => Self::Refused(SessionFileError::TooLong),
+            NotRead::Os(kind) => Self::Unreadable(kind),
+        }
     }
 }
 
 /// The core that the file at `path` says is running, and what the `session` role says to it.
 pub(crate) fn read(path: &Path) -> Result<Core, NoFile> {
-    // Opening a named pipe or a device can wait for ever, so nothing but a file is opened.
-    if !fs::metadata(path)?.is_file() {
-        return Err(NoFile::NotAFile);
-    }
-    // One byte past the bound shows that a file is too long, however long it is.
-    let mut bytes = Vec::new();
-    File::open(path)?.take(SESSION_FILE_MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    let bytes = read_at_most(path, SESSION_FILE_MAX_BYTES)?;
     let SessionFile { format: _, pipe, pid, token } = SessionFile::read(&bytes)?;
     let hello = ShimHello { v: DISPATCH_VERSION, token, role: ShimRole::Session };
     Ok(Core { pipe, hello, pid })

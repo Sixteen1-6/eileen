@@ -1,8 +1,8 @@
 use proptest::prelude::*;
 
 use super::{
-    MAX_NAME_CHARS, MAX_OFFERED, MAX_QUESTION_CHARS, NO_PROJECT, NO_TIMELINE, NOT_OPENED,
-    NOT_SWITCHED, NextStep, Offer, ProjectView, TimelineSearch,
+    Code, Failure, MAX_NAME_CHARS, MAX_OFFERED, MAX_QUESTION_CHARS, NO_PROJECT, NO_TIMELINE,
+    NOT_OPENED, NOT_SWITCHED, Names, NextStep, Offer, ProjectView, TimelineSearch,
 };
 
 fn names(list: &[&str]) -> Vec<String> {
@@ -37,6 +37,27 @@ fn asked(view: &ProjectView) -> (String, Vec<String>) {
         panic!("no question: {step:?}");
     };
     (question, offers.into_iter().map(|offer| offer.name).collect())
+}
+
+#[test]
+fn a_view_is_made_only_from_answers() {
+    let projects = || Names { names: names(&["Holiday"]), current: Some("Party".to_owned()) };
+    let cuts = Names { names: names(&["Cut 1", "Cut 2"]), current: Some("Cut 2".to_owned()) };
+    let view = ProjectView {
+        project: Some("Party".to_owned()),
+        recent: names(&["Holiday"]),
+        timelines: names(&["Cut 1", "Cut 2"]),
+        current_timeline: Some("Cut 2".to_owned()),
+    };
+    assert_eq!(ProjectView::read(projects(), Ok(cuts)), Ok(view));
+
+    let refused = |code| Failure::Refused { code, message: String::new() };
+    // It was closed between the two.
+    let closed = ProjectView::read(projects(), Err(refused(Code::NoProject)));
+    assert_eq!(closed, Ok(manager(&["Holiday"])));
+    for failure in [refused(Code::NoAnswer), refused(Code::NoResolve), Failure::TimedOut] {
+        assert_eq!(ProjectView::read(projects(), Err(failure.clone())), Err(failure));
+    }
 }
 
 #[test]

@@ -15,6 +15,7 @@
 
 use eileen_contracts::ids::MonoTime;
 
+pub mod bridge;
 pub mod project;
 pub mod settings;
 
