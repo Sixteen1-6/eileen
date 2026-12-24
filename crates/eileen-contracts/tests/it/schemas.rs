@@ -2,14 +2,15 @@
 //! stay `$ref`s, so a field added in one module changes only that module's file) and, for a
 //! toolset, the full input schema of each tool whose argument struct it holds. The desktop
 //! toolset also pins the output schema of every op, including the two tools shared with the
-//! brain, and the brain's the output schemas it has. Keys are sorted, so a feature-unified `preserve_order` cannot change a snapshot.
+//! brain, and the brain's and the mesh toolset the output schemas they have. Keys are sorted, so a
+//! feature-unified `preserve_order` cannot change a snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eileen_contracts::jobs::Toolset;
 use eileen_contracts::schema::{catalogue, module_names};
-use eileen_contracts::tools::{brain, desktop, input_schemas, toolset_members};
+use eileen_contracts::tools::{brain, desktop, input_schemas, mesh, toolset_members};
 use serde_json::{Value, json};
 
 /// The snapshot file name of a module.
@@ -36,6 +37,9 @@ fn module_document(module: &str) -> Value {
     if module == "tools/brain" {
         document["tool_outputs"] = json!(brain::output_schemas());
     }
+    if module == "tools/mesh" {
+        document["tool_outputs"] = json!(mesh::output_schemas());
+    }
     if module == "tools" {
         let toolsets: BTreeMap<_, _> = [
             Toolset::Brain,
@@ -45,6 +49,7 @@ fn module_document(module: &str) -> Value {
             Toolset::Apps,
             Toolset::Learn,
             Toolset::Session,
+            Toolset::Mesh,
             Toolset::Dev,
         ]
         .into_iter()
@@ -82,6 +87,7 @@ const SNAPSHOT_MODULES: &[&str] = &[
     "tools/apps",
     "tools/learn",
     "tools/session",
+    "tools/mesh",
     "tools/dev",
     "intent",
     "config",
@@ -168,6 +174,11 @@ fn tools_learn_matches_its_snapshot() {
 #[test]
 fn tools_session_matches_its_snapshot() {
     assert_module_snapshot("tools/session");
+}
+
+#[test]
+fn tools_mesh_matches_its_snapshot() {
+    assert_module_snapshot("tools/mesh");
 }
 
 #[test]
@@ -260,6 +271,7 @@ fn every_tool_of_every_toolset_has_an_input_schema() {
         Toolset::Apps,
         Toolset::Learn,
         Toolset::Session,
+        Toolset::Mesh,
         Toolset::Dev,
     ] {
         for tool in toolset_members(toolset) {
@@ -276,6 +288,7 @@ fn every_tool_of_every_toolset_has_an_input_schema() {
         Toolset::Apps,
         Toolset::Learn,
         Toolset::Session,
+        Toolset::Mesh,
         Toolset::Dev,
     ]
     .into_iter()

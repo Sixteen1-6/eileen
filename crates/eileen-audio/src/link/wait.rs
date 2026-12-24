@@ -10,7 +10,8 @@
 //! connection's last read waits, the component keeps taking effects ([`racing`]): a mute stops
 //! capture at once, a playback command goes to the player at once while playback runs, so a duck
 //! or a stop lands by the next output callback (invariant 2), and any other effect is parked, in
-//! order, for the loop to serve once the wait is over.
+//! order, for the loop to serve once the wait is over. A call's edge is stamped with the next
+//! capture frame when it comes, never after the wait (decision D107).
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -97,12 +98,31 @@ pub(super) struct Incoming {
     /// Effects that came while a write or a read waited, oldest first; at most
     /// [`PARKED_EFFECTS`].
     pub(super) parked: VecDeque<Envelope<Effect>>,
+    /// The latest call edge the core's queue has not taken yet. A newer edge replaces it: a
+    /// release whose take was lost counts back to the last call, and a take whose release was
+    /// lost joins the two calls, both on the private side.
+    pub(super) stamp: Option<Stamp>,
+}
+
+/// A call edge the core's queue has not taken yet.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Stamp {
+    /// The call holds the microphone from this frame on.
+    pub(super) held: bool,
+    /// The `seq` of the next frame captured when the edge came.
+    pub(super) frame: u64,
+    /// The queue refused it once already, so it was counted as a refused input.
+    pub(super) refused: bool,
 }
 
 impl Incoming {
     /// The effects from `effects`, the first wait begun.
     pub(super) fn new(effects: Box<dyn EffectSource>) -> Self {
-        Self { next: Some(next_effect(effects)), parked: VecDeque::with_capacity(PARKED_EFFECTS) }
+        Self {
+            next: Some(next_effect(effects)),
+            parked: VecDeque::with_capacity(PARKED_EFFECTS),
+            stamp: None,
+        }
     }
 
     /// Takes the first effect if it is waiting already, and waits for none.
@@ -116,6 +136,7 @@ impl Incoming {
 
     /// Takes what the wait for an effect gave and starts the next wait. A mute is served at
     /// once, through `capture`, and drops any `SetCapture` still parked, which it comes after; a
+    /// call's edge is stamped at once, for the link to send before its next input; a
     /// playback command is served at once while playback runs; any other effect is parked for
     /// the loop. Playback commands are never parked while playback runs, so they keep their order
     /// among themselves.
@@ -131,6 +152,11 @@ impl Incoming {
             return;
         };
         self.next = Some(next_effect(source));
+        if let Effect::Audio(AudioCmd::MicElsewhere(held)) = envelope.body {
+            // Read now, not once a wait is over: no frame captured later is in it.
+            self.stamp = Some(Stamp { held, frame: capture.ring.next_seq(), refused: false });
+            return;
+        }
         if matches!(envelope.body, Effect::Audio(AudioCmd::SetCapture(false))) {
             self.parked
                 .retain(|parked| !matches!(parked.body, Effect::Audio(AudioCmd::SetCapture(_))));
