@@ -89,7 +89,9 @@ mod lint_repo;
 mod machine;
 mod pr_meta;
 mod repo;
+mod report;
 mod sha256;
+mod sim;
 mod tidy;
 mod workflows;
 
@@ -149,6 +151,7 @@ where
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
         Ok(cli::Command::Sim(options)) => cargo_run::sim(&options, out),
+        Ok(cli::Command::Seeds(options)) => sim::main(&repo_root(), &options, out),
         Ok(cli::Command::Eval(options)) => cargo_run::eval(&options, out),
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
