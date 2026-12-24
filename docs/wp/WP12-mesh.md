@@ -66,6 +66,7 @@ Read in their code on 2026-12-23.
 | rust-lightning (`ln/peer_channel_encryptor.rs`, e1f7f04) | the whole file | a new key every so many records in each direction | none needed |
 | Paseo (`packages/relay`, bc15df2) | `crypto.ts`, `encrypted-channel.ts` | refusing an all-zero key agreement | keys with forward secrecy on both sides, counters instead of random nonces, and the listener proves itself before the dialer sends anything |
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
+| Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 
 ## What nodes say to each other
 
@@ -88,6 +89,21 @@ Two computers are never updated at the same moment, so the layer above the link 
 
 Section 6.13's acceptance 4 wants the node protocol's types in `eileen-contracts`, pinned by snapshots. The
 requests' types go there, by amendment. The envelope stays here, since only this crate reads it.
+
+## The host, as built
+
+`eileen_mesh::host` drives the sessions behind the book of agents. What the plan left open:
+
+- **Any AI plugs in as one future.** `SessionStarter::run` is given the task and a line to its host, and
+  ends with why the agent is gone. There is no list of methods that each vendor must have, and dropping
+  the future ends the agent, so a session that panics or hangs is still recorded as ended, once.
+- **Only a home gives orders.** Which computer that is, is this computer's own note, made when it joined
+  that one. Any other computer is refused, whatever it asks.
+- **Nothing one computer does can fill another's memory.** A request counts as open until its answer has
+  left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
+  too, and reads on from its last entry over the next connection.
+- **Closing is told.** The agents end first, each home hears how, and only then do the connections say
+  goodbye.
 
 ## Not covered
 

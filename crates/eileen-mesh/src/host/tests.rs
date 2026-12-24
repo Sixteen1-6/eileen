@@ -8,6 +8,7 @@ use eileen_contracts::mesh::{
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
+use serde_json::json;
 use tokio::io::{DuplexStream, duplex};
 use tokio::time::{Instant, sleep};
 
@@ -47,6 +48,21 @@ impl SessionStarter for Player {
                         session.report(said(&"x".repeat(MAX_TEXT_BYTES)));
                     }
                 }
+                "huge" => {
+                    // Characters that take six bytes each on the way.
+                    let text = Untrusted::new("\u{1}".repeat(MAX_TEXT_BYTES));
+                    let choices = vec![text.clone(); 16];
+                    _ = session.ask(vec![QuestionPart { text, choices }; 16]);
+                }
+                "deep" => {
+                    // As deep as what a vendor's program prints can be read at all.
+                    let input = (0..126).fold(json!("x"), |inner, _| json!([inner]));
+                    session.report(AgentEvent::ToolUsed {
+                        id: "t1".to_owned(),
+                        tool: "Write".to_owned(),
+                        input: Untrusted::new(input),
+                    });
+                }
                 "ask" => {
                     let parts = vec![QuestionPart {
                         text: Untrusted::new("which?".into()),
@@ -69,6 +85,7 @@ impl SessionStarter for Player {
                     Told::Answer(..) => {}
                 }
             }
+            assert_ne!(start.task, "spite", "a session that panics when it must end");
             // Not what is recorded: it was told to end.
             AgentEnd::Exited
         })
@@ -177,10 +194,15 @@ async fn every_agent_ends_once_however_its_session_does() {
         ("panic", AgentEnd::Exited),
         ("refuse", AgentEnd::Exited),
         ("hang", AgentEnd::Stopped),
+        ("spite", AgentEnd::Stopped),
     ];
     for (number, (task, reason)) in (1..).zip(ends) {
         host.ask(name::START, start(number, task)).unwrap();
         settle().await;
+        if task == "spite" {
+            host.ask(name::STOP, one(number)).unwrap();
+            settle().await;
+        }
         if task == "hang" {
             let asked = Instant::now();
             host.ask(name::STOP, one(number)).unwrap();
@@ -193,6 +215,19 @@ async fn every_agent_ends_once_however_its_session_does() {
         assert_eq!((ends.count(), events.last()), (1, Some(&ended(reason))), "{task}");
     }
     assert!(host.book().live.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_is_stopped_begins_nothing_more() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    settle().await;
+    host.ask(name::TELL, tell(1, 1, "one more thing")).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    let events = events(&host, 1);
+    assert_eq!(events.last(), Some(&ended(AgentEnd::Stopped)));
+    assert!(!events.contains(&said("one more thing")), "{events:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -241,6 +276,47 @@ async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
     for number in [1, 2] {
         assert_eq!(events(&host, number).last(), Some(&ended(AgentEnd::NodeClosed)), "{number}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_closes_in_time_whatever_an_agent_does() {
+    let host = host();
+    // In the book, with nothing that would ever say it is gone.
+    let offers = Player.offers();
+    host.book().agents.ask(name::START, start(1, "work"), &offers, WallTime(5)).unwrap();
+    let closing = Instant::now();
+    host.close().await;
+    assert!(closing.elapsed() < STOP_DEADLINE * 2, "{:?}", closing.elapsed());
+    host.book().closed = false;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::NodeClosed)));
+}
+
+/// Knows once what it can start, and panics when it is asked again.
+#[derive(Default)]
+struct Forgetful(std::sync::atomic::AtomicBool);
+
+impl SessionStarter for Forgetful {
+    fn offers(&self) -> Vec<RouteOffer> {
+        assert!(!self.0.swap(true, std::sync::atomic::Ordering::Relaxed), "asked again");
+        Player.offers()
+    }
+
+    fn run(&self, start: StartAgent, session: Session) -> Running {
+        Player.run(start, session)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
+    let clock = Arc::new(ManualClock::new(WallTime(5)));
+    let host = Host::new(Box::new(Forgetful::default()), clock);
+    host.ask(name::START, start(1, "work")).unwrap();
+    settle().await;
+    host.ask(name::TELL, tell(1, 1, "more")).unwrap();
+    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
 }
 
 fn about() -> About {
@@ -360,6 +436,81 @@ async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
         let mut entries = 0;
         while entries < BURST + 2 {
             entries += usize::from(matches!(home.next().await.unwrap(), Heard::Event { .. }));
+        }
+        home.close().await;
+    };
+    assert_eq!(tokio::join!(host.talk(&mut here, true), asks).0, End::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let serves = async {
+        let end = host.talk(&mut here, true).await;
+        here.close().await;
+        end
+    };
+    let closes = async {
+        settle().await;
+        for (number, task) in [(1, "work"), (2, "hang")] {
+            host.ask(name::START, start(number, task)).unwrap();
+        }
+        settle().await;
+        host.close().await;
+    };
+    let hears = async {
+        let mut ends = Vec::new();
+        loop {
+            match home.next().await {
+                Ok(Heard::Event { with, .. }) => {
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    if matches!(news.entry.event, AgentEvent::Ended { .. }) {
+                        ends.push((news.agent, news.entry.event));
+                    }
+                }
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, ends),
+            }
+        }
+    };
+    let (end, (), (heard_end, ends)) = tokio::join!(serves, closes, hears);
+    assert_eq!((end, heard_end), (End::HostClosed, End::Closed));
+    let both = [1, 2].map(|number| (id(number), ended(AgentEnd::NodeClosed)));
+    assert_eq!(ends, both);
+    // One that comes later is let go at once, and so is one that gives no orders.
+    for home in [true, false] {
+        let (_other, mut here) = linked(1 << 16).await;
+        assert_eq!(host.talk(&mut here, home).await, End::HostClosed, "{home}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whatever_an_agent_does_reaches_its_home() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let asks = async {
+        for (number, task) in [(1, "huge"), (2, "deep")] {
+            home.ask(name::START, &start(number, task)).unwrap();
+            // Told as it happens, and read again later.
+            let mut told = None;
+            while told.is_none() {
+                if let Heard::Event { with, .. } = home.next().await.unwrap() {
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    told = (news.entry.seq == 3).then_some(news.entry);
+                }
+            }
+            let read = body(&ReadAgent { agent: id(number), after: 2, limit: 1 });
+            let read = home.ask(name::READ, &read).unwrap();
+            let page = loop {
+                if let Heard::Answer { id, answer } = home.next().await.unwrap()
+                    && id == read
+                {
+                    break answer.unwrap();
+                }
+            };
+            let page: AgentPage = serde_json::from_value(Value::Object(page)).unwrap();
+            assert_eq!(page.entries.first(), told.as_ref(), "{task}");
         }
         home.close().await;
     };
