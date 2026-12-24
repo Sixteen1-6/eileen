@@ -1,10 +1,11 @@
 //! Lists of computers and their agents within the room there is, and where an agent was found.
 
-use eileen_contracts::tools::mesh::MeshState;
+use eileen_contracts::tools::mesh::{MeshMachine, MeshState};
 
 use super::*;
 use crate::tools::find::{Known, Machines};
-use crate::tools::list::list;
+use crate::tools::fit::{room, written};
+use crate::tools::list::{Listed, list};
 use crate::tools::spec;
 
 const NOW: WallTime = WallTime(1_000_000_000);
@@ -45,7 +46,7 @@ fn offering(routes: usize, computers: Vec<(Machine, Vec<Agent>)>) -> MeshListOut
     let lists = machines.0.iter().zip(lists).collect();
     let most = usize::from(spec::LIST) * 2;
     let list = list(&machines, lists, NOW, most);
-    assert!(crate::tools::fit::written(&list) <= most);
+    assert!(written(&list) <= most);
     list
 }
 
@@ -100,6 +101,61 @@ fn a_computer_that_offers_a_thousand_routes_still_shows_its_agents() {
         offering(1_000, vec![(machine(1, "Desk"), vec![agent(1, AgentState::Idle, None, 1)])]);
     let [desk] = &list.machines[..] else { panic!("one computer") };
     assert_eq!((desk.routes.len(), desk.agents.len(), desk.left_out), (16, 1, 0));
+}
+
+/// The entry of one computer that answered so.
+fn one(answer: Listed, most: usize) -> MeshMachine {
+    let machines = Machines(vec![machine(1, "Desk")]);
+    let list = list(&machines, vec![(&machines.0[0], answer)], NOW, most);
+    assert!(written(&list) <= most, "{most}: {list:?}");
+    let [desk] = list.machines.try_into().unwrap();
+    desk
+}
+
+#[test]
+fn the_number_of_agents_left_out_has_its_room_too() {
+    let agents: Vec<_> =
+        (0..1_000).map(|number| agent(number, AgentState::Idle, None, 1)).collect();
+    // With so many sizes the last agent that is shown sometimes leaves no room at all.
+    for most in 3_000..3_300 {
+        let list = AgentList { routes: Vec::new(), agents: agents.clone() };
+        assert!(one(Some(Ok(list)), most).left_out > 900);
+    }
+}
+
+#[test]
+fn a_list_shows_so_much_of_each_text_and_no_more() {
+    let long = |letter: &str| Untrusted::new(letter.repeat(9_000));
+    let version = Some(long("v"));
+    let named = Agent {
+        label: long("n"),
+        folder: long("f"),
+        since: Some(WallTime(NOW.0 + 5_000_000)),
+        ..agent(1, AgentState::Idle, None, 0)
+    };
+    let list = AgentList {
+        routes: vec![RouteOffer { route: Route::CLAUDE, version }],
+        agents: vec![named, agent(2, AgentState::Ended, None, 7)],
+    };
+    let MeshMachine { routes, agents, .. } = one(Some(Ok(list)), 5_000);
+    assert_eq!(routes[0].version.as_ref().map(|version| room(version.get())), Some(40));
+    let [named, plain] = &agents[..] else { panic!("two agents") };
+    let folder = named.folder.as_ref().map(|folder| room(folder.get()));
+    assert_eq!((room(named.name.get()), folder), (200, Some(300)));
+    assert_eq!(named.for_s, Some(0), "the clock of its computer is ahead");
+    assert_eq!((&plain.folder, plain.for_s), (&None, Some(7)), "it has not said where it works");
+}
+
+#[test]
+fn a_computer_that_went_away_while_it_was_asked_is_away() {
+    let said = |error| {
+        let MeshMachine { up, for_s, why, .. } = one(Some(Err(error)), 5_000);
+        (up, for_s, why.unwrap().into_inner())
+    };
+    let away = MeshError::Away("it was cut".to_owned());
+    assert_eq!(said(away), (false, None, "it was cut".to_owned()));
+    let silent = "that computer gave no answer in time".to_owned();
+    assert_eq!(said(MeshError::NoAnswer), (true, Some(1_000), silent));
 }
 
 #[test]

@@ -90,6 +90,8 @@ async fn a_list_waits_ten_seconds_for_a_silent_computer_and_shows_the_others() {
     assert_eq!(shown(0), (json!(true), silent, none.clone()));
     assert_eq!(shown(1), (json!(true), none.clone(), agents[1].clone()));
     assert_eq!(shown(2), (json!(false), json!("asleep"), none));
+    let asked = world.net.computers.iter().map(|one| one.asked.load(Ordering::Relaxed));
+    assert_eq!(asked.collect::<Vec<_>>(), [3, 3, 0], "one that is away is not asked");
 }
 
 #[tokio::test(start_paused = true)]

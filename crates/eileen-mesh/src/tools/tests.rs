@@ -3,6 +3,7 @@
 mod again;
 mod fit;
 mod list;
+mod trouble;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -3,6 +3,7 @@
 
 mod trouble;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -107,6 +108,8 @@ struct Computer {
     host: Host,
     restarted: Host,
     way: Mutex<Way>,
+    /// How many requests were made of it.
+    asked: AtomicUsize,
 }
 
 /// The person's other computers.
@@ -133,7 +136,8 @@ impl Net {
             // One that was paired and never linked since.
             let id = (!label.starts_with("new")).then_some(machine);
             let way = Mutex::new(Way::There);
-            Computer { id, label: (*label).to_owned(), host, restarted, way }
+            let (label, asked) = ((*label).to_owned(), AtomicUsize::new(0));
+            Computer { id, label, host, restarted, way, asked }
         };
         let computers = labels.iter().enumerate().map(computer).collect();
         Self { computers, events }
@@ -170,6 +174,7 @@ impl Carry for Net {
         Box::pin(async move {
             let one = self.computers.iter().find(|one| one.id.as_ref() == Some(machine));
             let one = one.ok_or(MeshError::NoMachine)?;
+            one.asked.fetch_add(1, Ordering::Relaxed);
             let way = *one.way.lock().unwrap();
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
@@ -368,7 +373,8 @@ async fn a_call_that_was_given_up_is_taken_up_by_the_next_one() {
 #[tokio::test(start_paused = true)]
 async fn a_computer_is_named_by_its_name_or_its_id() {
     let world = World::new(&["Desk", "Laptop", "laptop ", "new Tablet"]);
-    for asked in ["Desk", " dESK ", &MachineId::from_random([0; 16]).to_string()] {
+    let id = MachineId::from_random([0; 16]);
+    for asked in ["Desk", " dESK ", id.as_str(), &format!(" {id}\n")] {
         let args = json!({"machine": asked, "name": "player", "task": "one"});
         assert_eq!(world.call("mesh_start", args).await.unwrap()["machine"], "Desk", "{asked}");
     }
