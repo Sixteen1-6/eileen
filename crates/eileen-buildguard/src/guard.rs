@@ -272,23 +272,12 @@ impl Ticket {
     /// re-check limit or headroom is under the floor (it never kills a running compile),
     /// re-checking every 10 s; after `recheck_wait_max` releases the slots and refuses.
     pub fn recheck(&mut self, env: &mut Env<'_>) -> Result<(), Refusal> {
-        if self.slots == Slots::Nested {
-            return Ok(());
-        }
         let started = env.clock.mono_ms();
         let mut last_report: Option<u64> = None;
         loop {
-            self.move_down(env.store.root());
-            if take_sample(env, true, &mut self.local).is_err() {
-                return Ok(());
-            }
-            let now = env.clock.now_ms();
-            let Some(reason) =
-                window(env, &self.local, now).and_then(|v| recheck(&v, &self.thresholds))
-            else {
+            let Some(reason) = self.tight(env) else {
                 return Ok(());
             };
-            let reason = Reason::Recheck(Box::new(reason));
             let waited = env.clock.mono_ms().saturating_sub(started);
             if waited >= millis(self.recheck_wait_max) {
                 self.held.clear();
@@ -301,6 +290,21 @@ impl Ticket {
             report(env, &reason, &[], &mut last_report);
             env.clock.sleep(RECHECK_EVERY);
         }
+    }
+
+    /// One look of [`Self::recheck`]: why memory is too tight for another cargo invocation now, if
+    /// it is. It does not wait for that to change, and never releases the slots. A command that
+    /// runs several side by side starts the next one only when this gives no reason.
+    pub fn tight(&mut self, env: &mut Env<'_>) -> Option<Reason> {
+        if self.slots == Slots::Nested {
+            return None;
+        }
+        self.move_down(env.store.root());
+        take_sample(env, true, &mut self.local).ok()?;
+        let now = env.clock.now_ms();
+        window(env, &self.local, now)
+            .and_then(|v| recheck(&v, &self.thresholds))
+            .map(|reason| Reason::Recheck(Box::new(reason)))
     }
 }
 
