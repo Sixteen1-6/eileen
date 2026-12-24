@@ -9,7 +9,8 @@ use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, SessionToken, WorkerEvent, WorkerRefusal,
+    BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest, SessionToken,
+    WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
@@ -59,6 +60,34 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
+}
+
+#[test]
+fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
+    let exited = |reason| BrainEvent::Exited {
+        which: BrainSlot::Primary,
+        instance: 7,
+        code: Some(1),
+        reason,
+    };
+    for (reason, name) in [
+        (BrainExit::Ordered, "ordered"),
+        (BrainExit::CliNotFound, "cli_not_found"),
+        (BrainExit::CliTooOld, "cli_too_old"),
+        (BrainExit::SignedOut, "signed_out"),
+        (BrainExit::TimedOut, "timed_out"),
+        (BrainExit::BadSetting, "bad_setting"),
+        (BrainExit::Other, "other"),
+    ] {
+        round_trip(
+            &exited(reason),
+            &json!({ "exited": {
+                "which": "primary", "instance": 7, "code": 1, "reason": name
+            } }),
+        );
+    }
+    let before = json!({ "exited": { "which": "primary", "instance": 7, "code": 1 } });
+    assert_eq!(serde_json::from_value::<BrainEvent>(before).unwrap(), exited(BrainExit::Other));
 }
 
 #[test]

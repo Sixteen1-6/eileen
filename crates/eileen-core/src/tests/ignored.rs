@@ -4,7 +4,7 @@
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent, UserInput};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
 use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::{Cost, TurnSource};
@@ -49,7 +49,12 @@ fn ignored(effects: &[Effect]) -> bool {
 }
 
 fn exited() -> Input {
-    Input::Brain(BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(1) })
+    Input::Brain(BrainEvent::Exited {
+        which: BrainSlot::Primary,
+        instance: 1,
+        code: Some(1),
+        reason: BrainExit::Other,
+    })
 }
 
 fn failed(turn: TurnId) -> Input {
