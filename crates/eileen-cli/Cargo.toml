@@ -28,8 +28,14 @@ eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
+# Declares the tool an agent here asks its home with.
+eileen-mcp.workspace = true
+# What tells an agent here what its home says, and the numbers its questions go under.
+eileen-mesh.workspace = true
 eileen-record.workspace = true
 eileen-replay.workspace = true
+# The tasks and the queues of a Mesh node.
+eileen-rt.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
 eileen-skills.workspace = true
@@ -55,8 +61,9 @@ eileen-shell-mac.workspace = true
 
 [dev-dependencies]
 eileen-platform = { workspace = true, features = ["fake"] }
-eileen-rt.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }
+# Draws what an agent's session and its home do, in any order.
+proptest.workspace = true
 # The speech transport's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
 

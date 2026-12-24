@@ -130,6 +130,9 @@ pub struct ToolCallRequest {
     pub urls: Vec<UrlFact>,
     /// The caller's W3C `traceparent`, when it sent one.
     pub traceparent: Option<String>,
+    /// The CLI's own id for the tool use, when it sent one. Nobody checked it: it tells the calls
+    /// of one session apart and proves nothing.
+    pub tool_use_id: Option<String>,
 }
 
 /// Where a tool call's reply goes.
