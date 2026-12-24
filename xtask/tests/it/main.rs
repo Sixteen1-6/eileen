@@ -2,3 +2,5 @@
 
 #[cfg(test)]
 mod public_docs;
+#[cfg(test)]
+mod wp_notes_merge;
