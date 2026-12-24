@@ -58,6 +58,7 @@ fn only_entries_about_the_app_are_kept() {
             entry("com.example/editor", "", "Edits video in DaVinci Resolve."),
             entry("com.example/grader", "DAVINCI-RESOLVE grader", ""),
             entry("com.example/entity_resolve", "", "Matches company records."),
+            entry("no publisher", "", "Edits video in DaVinci Resolve."),
         ],
     );
     assert_eq!(
@@ -65,7 +66,7 @@ fn only_entries_about_the_app_are_kept() {
         ["com.example/editor", "com.example/grader", "com.example/entity_resolve"],
         "a name in the text, else the key as a word of the server's own name"
     );
-    assert_eq!((lookup.dropped, lookup.whole), (4, true));
+    assert_eq!((lookup.dropped, lookup.whole), (5, true));
 }
 
 #[test]
@@ -75,10 +76,14 @@ fn an_app_whose_name_is_a_word_is_told_by_its_whole_name() {
         &[
             entry("com.example/keywords", "Keywords", "Every word counts."),
             entry("com.example/word-count", "", "Counts what you wrote."),
-            entry("com.example/docx", "", "Writes Microsoft Word documents."),
+            entry("com.example/keyword-docs", "", "Writes Microsoft Word documents."),
+            entry("com.example/passwords", "", "Locks a Word (.docx) file."),
         ],
     );
-    assert_eq!(names(&lookup), ["com.example/docx", "com.example/word-count"]);
+    assert_eq!(
+        names(&lookup),
+        ["com.example/keyword-docs", "com.example/passwords", "com.example/word-count"]
+    );
 }
 
 #[test]
@@ -209,6 +214,8 @@ fn a_key_the_registry_cannot_be_asked_for_starts_no_lookup() {
     for key in ["vim", "7-zip", "visual-studio-code", &"x".repeat(64)] {
         assert!(Search::new(key, &vendors).is_some(), "{key:?}");
     }
+    let nothing = look_up("---", &[entry("com.example/a---b", "", "Anything.")]);
+    assert!(nothing.output.servers.is_empty(), "a key without a word in it is in nothing");
 }
 
 proptest! {
