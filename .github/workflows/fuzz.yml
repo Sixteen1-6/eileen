@@ -144,23 +144,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.commit }}
-      - name: Install the toolchains rust-toolchain.toml and fuzz/rust-toolchain.toml pin
-        timeout-minutes: 5
-        run: |
-          rustup toolchain install --no-self-update
-          cd fuzz && rustup toolchain install --no-self-update && rustup show active-toolchain
-      - name: Install cargo-fuzz, prebuilt and checked against its SHA-256
-        timeout-minutes: 5
-        env:
-          VERSION: 0.13.2
-          SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
-        run: |
-          archive="$RUNNER_TEMP/cargo-fuzz.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
-            "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$VERSION/cargo-fuzz-$VERSION-x86_64-unknown-linux-musl.tar.gz"
-          echo "$SHA256  $archive" | sha256sum --check --strict
-          tar --extract --gzip --file "$archive" --directory "$HOME/.cargo/bin" cargo-fuzz
-          cargo fuzz --version
+      - name: Install the toolchains and cargo-fuzz
+        uses: $/.github/actions/cargo-fuzz
+        timeout-minutes: 10
       - name: Fuzz
         id: fuzz
         env:
