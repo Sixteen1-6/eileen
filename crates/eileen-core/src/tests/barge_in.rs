@@ -88,6 +88,7 @@ fn a_backchannel_resumes_from_the_paused_sample() {
         ],
         "resumed and unducked, and nothing on the bus"
     );
+    assert_eq!(h.greyed(), None, "it was for Eileen, so it is not shown as words that were not");
 }
 
 #[test]
@@ -210,7 +211,12 @@ fn a_missing_stop_report_releases_the_request_at_the_deadline() {
 fn requests_during_a_stop_merge_once_with_the_weaker_authority() {
     let (mut h, speak) = answering();
     let follow_up = TurnId::from_parts(2, 79);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: follow_up, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: follow_up,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     let effects = h.step(cli("and lakes"));
     assert!(effects.contains(&Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary })));
     assert!(brain_turn(&effects).is_none(), "the old turn ends before the new one is sent");

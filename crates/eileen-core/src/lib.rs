@@ -22,9 +22,9 @@
 //!   accept, the approval deadline, which job a request names (names, ordinals, kind and route
 //!   words, pronouns), the focus job, a restart, and a coding job's checkout (in place behind
 //!   a snapshot ref, or in a worktree), which the core does not send yet.
-//! - The `UserError`s the core builds, with their sentences (`user_error`): so far
-//!   `JobKindUnavailable`, the refusal of an `ml_project` dispatch before routing and admission,
-//!   put on the bus for the HUD with its sentence as the call's error result.
+//! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
+//!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
+//!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - The `shell_command` fuzz target's entry (`fuzz_entry`).
@@ -45,6 +45,7 @@
 //!   `crates/eileen-core/clippy.toml` bans `HashMap`).
 //! - One utterance holds the floor at a time; the announcement queue is bounded (invariant 10).
 //! - No unaddressed speech becomes a bus event, and `Heard` follows `TurnRouted` (invariant 6).
+//!   Outside calls its words show greyed on the HUD, for 30 s and in no other place.
 //!   A follow-up passes the gate on a score, so the brain is asked with `[addressee: unsure]`:
 //!   its `Heard` waits until the brain answers or acts. Only there does `---ignore---`, never
 //!   spoken on any turn, say that the words were not for Eileen: nothing is shown, no job starts,
@@ -493,7 +494,10 @@ impl Core {
         match body {
             Input::Voice(event) => self.voice(&mut cx, event),
             Input::Playback(event) => self.playback(&mut cx, event),
-            Input::Brain(event) => self.brain_event(&mut cx, event),
+            Input::Brain(event) => {
+                self.tell_ready(&mut cx, &event);
+                self.brain_event(&mut cx, event);
+            }
             Input::Worker(session, event) => self.worker_event(&mut cx, session, event),
             Input::Hook(session, request) => self.hook(&mut cx, session, request),
             Input::ToolCall(request) => self.tool_call(&mut cx, ctx, request),
@@ -607,7 +611,8 @@ impl Core {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. } => {}
+            | VoiceEvent::Health { .. }
+            | VoiceEvent::MicElsewhereAt { .. } => {}
         }
     }
 
@@ -637,6 +642,9 @@ impl Core {
                 let muted = !self.turns.muted();
                 self.set_mute(cx, muted, false);
             }
+            // Until the core compares what the press saw with its own mute, every press mutes,
+            // which never opens the microphone.
+            UserInput::MutePress { .. } => self.set_mute(cx, true, false),
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),

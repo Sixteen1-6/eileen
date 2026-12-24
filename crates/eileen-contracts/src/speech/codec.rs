@@ -488,7 +488,12 @@ mod tests {
                 ..Frame::new(FrameBody::Event(SpeechEventFrame {
                     ctx: TraceCtx { turn: Some(turn()), job: None, call: None },
                     span: 9,
-                    event: VoiceEvent::SpeechStarted { turn: turn(), source: 0, replayed: true },
+                    event: VoiceEvent::SpeechStarted {
+                        turn: turn(),
+                        source: 0,
+                        replayed: true,
+                        frame: 40,
+                    },
                 }))
             },
             Frame {
@@ -905,7 +910,7 @@ mod tests {
         let event = (any::<u64>(), any::<u64>(), any::<u16>(), any::<(bool, bool)>(), any::<u32>())
             .prop_map(|(seq, span, source, (started, replayed), chars)| {
                 let event = if started {
-                    VoiceEvent::SpeechStarted { turn: turn(), source, replayed }
+                    VoiceEvent::SpeechStarted { turn: turn(), source, replayed, frame: seq }
                 } else {
                     VoiceEvent::ClauseReady {
                         speak: speak(),

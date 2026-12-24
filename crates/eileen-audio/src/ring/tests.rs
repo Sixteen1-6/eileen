@@ -64,6 +64,7 @@ fn end_of_turn(turn: TurnId) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     }
 }
 
@@ -128,7 +129,10 @@ fn a_pong_with_a_turn_open_confirms_nothing() {
 fn the_frame_carrying_an_end_of_turn_confirms_through_its_seq() {
     let (mut ring, _writer) = written_ring(5);
     let turn = TurnId::from_parts(1, 2);
-    ring.on_speech_frame(&event(2, VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    ring.on_speech_frame(&event(
+        2,
+        VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 },
+    ));
     ring.on_speech_frame(&event(3, VoiceEvent::SpeechEnded { turn }));
     ring.on_speech_frame(&event(4, end_of_turn(turn)));
     ring.on_speech_frame(&Frame { seq: 5, ..Frame::new(FrameBody::Ping) });

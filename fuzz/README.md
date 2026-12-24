@@ -31,14 +31,27 @@ WP4's `download_head` (`eileen-speech`) is real from the start too.
 
 ## Running
 
-cargo-fuzz runs only on Unix-like systems and needs the nightly toolchain pinned in
-`rust-toolchain.toml` here, so fuzzing runs on Linux (the CI runners, or WSL on a Windows PC).
-From this folder:
+cargo-fuzz runs only on Linux and macOS (on a Windows PC, in WSL), under the nightly toolchain
+pinned in `rust-toolchain.toml` here, which rustup installs the first time. BUILD.md section 4.1
+pins its version, which `cargo binstall cargo-fuzz@<version>` installs prebuilt. The targets of
+Linux code build only on Linux. Fuzz through `cargo xtask`, from the repository root:
 
 ```sh
-cargo fuzz run uia_text -- -max_total_time=60
+cargo xtask fuzz uia_text hud_line --minutes 5
+cargo xtask fuzz --list
+cargo xtask fuzz --build
 ```
 
-`cargo xtask fuzz` and `cargo xtask fuzz-replay` (section 4b.5) wrap this once they exist. The
-nightly lane fuzzes every target, and `long.yml` runs one for longer on demand (the `fuzz-10m`
-label).
+The first fuzzes the targets it names, `--list` prints the targets there are to fuzz, and
+`--build` builds every target. A stub is not in the list and a run refuses it: its entry reads
+nothing, so a clean run would prove nothing.
+
+A run is exclusive work, so it takes every build slot, and it fuzzes as many targets at once as
+it has compile jobs, each on a processor of its own. It copies the root `Cargo.lock` here and
+starts from the committed seeds and regressions. What it writes stays out of git: the inputs it
+finds in `target/fuzz-corpus/<target>/`, each target's output in `target/fuzz-logs/<target>.log`
+and a failing input in `artifacts/<target>/`. It ends with a report, also in
+`target/fuzz-report.md`: how many inputs each target ran and how much of the code they reached
+and, for a failure, what it said and the commands that replay it, which hold the failing input.
+
+Fuzzing on GitHub and `cargo xtask fuzz-replay` are still to come.

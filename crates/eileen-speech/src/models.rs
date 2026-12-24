@@ -164,8 +164,8 @@ fn open_to_read(path: &Path) -> io::Result<File> {
     {
         /// `FILE_SHARE_READ` alone: others may read the file, and not write or delete it.
         const SHARE_READ: u32 = 1;
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, SHARE_READ);
-    }
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, SHARE_READ)
+    };
     options.open(path)
 }
 

@@ -3,6 +3,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 ---
 {
   "definitions": {
+    "AgentId": {
+      "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+      "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "AgentInputId": {
+      "description": "A ULID with the prefix `input_`, upper-case Crockford base32",
+      "pattern": "^input_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
     "ApprovalId": {
       "description": "A ULID with the prefix `appr_`, upper-case Crockford base32",
       "pattern": "^appr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -45,6 +55,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "MonoTime": {
       "description": "Monotonic nanoseconds since the core started",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "PressId": {
+      "description": "One press of the mute hotkey or click of the tray's mute item, numbered by the shell in the\norder it heard them, each above the last `MuteMark::answers` the shell has read, so a shell\nthat starts again while the core runs never reuses a number the core has answered.",
       "format": "uint64",
       "minimum": 0,
       "type": "integer"

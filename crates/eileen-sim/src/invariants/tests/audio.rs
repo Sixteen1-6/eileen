@@ -118,6 +118,7 @@ fn invariant_2_measures_the_onset_from_speech_started_when_the_windows_lag() {
             turn: TurnId::from_parts(2, 2),
             source: 0,
             replayed: false,
+            frame: 0,
         }),
     );
     let lagging = |silent_at: u64| {

@@ -309,6 +309,7 @@ fn the_longest_turn_fits_its_event() {
         reason: TurnEndReason::MaxLength,
         source: u16::MAX,
         level_db: i16::MIN,
+        frame: 0,
     };
     let frame = SpeechEventFrame { ctx: TraceCtx::default(), span: u64::MAX, event };
     Replies::stamped(0, &mut Vec::new()).event(frame).unwrap();

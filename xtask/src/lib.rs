@@ -9,7 +9,8 @@
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
 //!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
-//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
+//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6;
+//!   and `fuzz`, which runs cargo-fuzz and says how to replay what it finds.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
@@ -20,9 +21,7 @@
 //!
 //! # Invariants
 //!
-//! - Every command that runs cargo takes a slot first and exits 75 without one (tests
-//!   `guard::tests::a_refused_command_exits_75_and_logs_the_refusal` and
-//!   `guard::tests::an_admitted_command_runs_its_steps_and_logs_the_admission`).
+//! - Every command that runs cargo takes a slot first and exits 75 without one (`guard::tests`).
 //! - `pr-meta` reads only commits, never the working tree, and only `tests:` and `scenarios:`
 //!   lines as ids (test `hyphenated_prose_is_not_an_id`); its path classes equal the `plan`
 //!   job's filters (test `ci_filters_match_the_classifier`).
@@ -30,19 +29,17 @@
 //!   `cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
-//! - Every `ci.yml` job that runs Rust tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
-//!   its steps and, after its tests, keeps the pending snapshots a failure leaves under `target/`;
-//!   nextest's `ci` profile runs on after a failure; `hygiene` rejects a pending file committed
-//!   to the tree (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
-//! - Mesh runs its package, license and host checks once imported. At the PR file limit,
-//!   CI runs both Mesh and Rust (tests in `workflows::tests::mesh` and
-//!   `pr_meta::classes::tests::ci_routes_mesh_and_rust_on_both_events`).
-//! - `logic-linux` and `windows-clippy` run clippy over every target and then over libraries and
-//!   binaries alone, which lints the configuration that ships, without the features only
-//!   dev-dependencies turn on (test
-//!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Every `ci.yml` job that runs Rust tests runs on after a failure and keeps the pending
+//!   snapshots it leaves in its artifact, never in the tree; `hygiene` rejects a committed one
+//!   (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
+//! - Mesh runs its package, license and host checks once imported. At the PR file limit, CI runs
+//!   both Mesh and Rust (tests in `workflows::tests::mesh` and `pr_meta::classes::tests`).
+//! - `logic-linux` and `windows-clippy` lint every target, then libraries and binaries as they ship
+//!   (`workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
 //! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
 //!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
+//! - A fuzz run refuses a stub, whose clean run would prove nothing (test
+//!   `fuzz::tests::a_run_names_only_known_targets_that_read_their_input`).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -54,8 +51,7 @@
 //!
 //! # Testing
 //!
-//! - Fast command: `cargo xtask test -p xtask` (the guard admits the build of the tests; xtask
-//!   itself compiles before the guard can run).
+//! - Fast command: `cargo xtask test -p xtask` (xtask itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
@@ -87,6 +83,7 @@
 mod cargo_run;
 mod cli;
 mod deps_age;
+mod fuzz;
 mod guard;
 mod lint_repo;
 mod machine;
@@ -161,11 +158,13 @@ where
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
         Ok(cli::Command::Sim(options)) => cargo_run::sim(&options, out),
+        Ok(cli::Command::Eval(options)) => cargo_run::eval(&options, out),
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)

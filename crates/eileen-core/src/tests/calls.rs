@@ -155,6 +155,7 @@ fn only_a_leading_name_passes_during_a_call_and_no_transcript_is_published() {
     h.step(microphone(true));
     for text in ["how long", "mute", "what time is it", "what time is it, Eileen?"] {
         assert!(h.say(text).is_empty(), "ignored even inside the window: {text}");
+        assert_eq!(h.greyed(), None, "nor shown greyed: what is said in a call is private");
     }
     let effects = h.say("Aileen, what time is it?");
     assert_silent(&effects);
@@ -169,14 +170,14 @@ fn a_call_ending_before_the_final_transcript_does_not_authorize_an_unnamed_comma
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "mute")));
     assert!(effects.is_empty(), "call speech still needs the name: {effects:?}");
     assert!(!h.core.turns().muted(), "the microphone stays on");
 
     let turn = TurnId::from_parts(2, 2);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(true));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, what time is it?")));
@@ -189,7 +190,7 @@ fn muting_retires_the_open_call_turn_even_after_unmute() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(Input::User(UserInput::SetMute(true)));
     assert!(h.core.handled.contains(turn), "retired before any late event");
     h.step(microphone(false));
@@ -205,7 +206,8 @@ fn a_start_received_while_muted_cannot_reopen_after_release() {
     let turn = TurnId::from_parts(1, 1);
     h.step(Input::User(UserInput::SetMute(true)));
     h.step(microphone(true));
-    let start = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    let start =
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 });
     h.step(start.clone());
     h.step(microphone(false));
     h.step(Input::User(UserInput::SetMute(false)));
@@ -239,7 +241,7 @@ fn an_unmatched_final_cannot_close_a_private_turn_or_change_capture() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let stray = h.step(Input::Voice(end_of_turn(TurnId::from_parts(2, 2), "mute")));
     assert!(stray.is_empty(), "unmatched final: {stray:?}");
@@ -254,7 +256,12 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     let mut h = Harness::new();
     h.step(microphone(true));
     let old = TurnId::from_parts(1, 1);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: old, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: old,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     let down = h.step(speech(SidecarEvent::Exited { code: Some(1) }));
     let (restart, _) = timer_set(&down).expect("restart scheduled");
     h.step(microphone(false));
@@ -263,14 +270,14 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     h.step(speech(ready()));
 
     let turn = TurnId::from_parts(2, 2);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true, frame: 0 }));
     h.step(Input::Voice(VoiceEvent::Partial {
         turn,
         text: Personal::new("Eileen, use".to_owned()),
         stable: false,
     }));
     assert!(h.core.partial.is_none(), "replayed words stay private");
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, use the fast model")));
     assert_eq!(brain_turn(&effects).unwrap().0, turn, "the named turn still works");
     assert!(!events(&effects).iter().any(|e| matches!(e, BusEvent::Heard { .. })));
@@ -286,12 +293,22 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     assert_eq!(h.hud_line(), Some("Checking now."));
 
     let next = TurnId::from_parts(3, 3);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: next, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: next,
+        source: 0,
+        replayed: true,
+        frame: 0,
+    }));
     let replay = h.step(Input::Voice(end_of_turn(next, "mute")));
     assert!(replay.is_empty(), "the next replay still needs a leading name: {replay:?}");
     assert_eq!(spoken(&h.say("what time is it")).len(), 1, "live speech resumes");
     let later = TurnId::from_parts(4, 4);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: later, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: later,
+        source: 0,
+        replayed: true,
+        frame: 0,
+    }));
     let fresh = h.step(Input::Voice(end_of_turn(later, "Eileen, what time is it?")));
     assert_eq!(spoken(&fresh).len(), 1, "later replays no longer include the call");
 }
@@ -301,7 +318,7 @@ fn a_delayed_call_mute_stops_capture_without_an_earcon() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, mute")));
     assert!(effects.contains(&Effect::Audio(AudioCmd::SetCapture(false))));
@@ -342,7 +359,7 @@ fn a_call_request_routed_after_release_has_a_visual_cue() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     assert_silent(&h.step(Input::Voice(end_of_turn(turn, "Eileen, tell me about rivers"))));
     assert_eq!(h.hud_line(), Some("Thinking..."));

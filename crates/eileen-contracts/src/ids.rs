@@ -218,6 +218,17 @@ prefixed_ulid!(
     "route"
 );
 
+prefixed_ulid!(
+    /// One agent on a computer of the user's (Mesh), made by whoever asks for it to start.
+    AgentId,
+    "agent"
+);
+prefixed_ulid!(
+    /// One message to an agent on another computer, made by whoever sends it.
+    AgentInputId,
+    "input"
+);
+
 /// Declares a string newtype validated on construction, with serde and a schema pattern.
 macro_rules! validated_string {
     (
@@ -479,6 +490,14 @@ impl JsonSchema for InstallId {
     }
 }
 
+/// One press of the mute hotkey or click of the tray's mute item, numbered by the shell in the
+/// order it heard them, each above the last `MuteMark::answers` the shell has read, so a shell
+/// that starts again while the core runs never reuses a number the core has answered.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+pub struct PressId(pub u64);
+
 /// Correlation carried by every bus event, IPC frame and tool call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct TraceCtx {
@@ -532,12 +551,15 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<RecordingId>();
     r.add::<ProposalId>();
     r.add::<RouteProposalId>();
+    r.add::<AgentId>();
+    r.add::<AgentInputId>();
     r.add::<MachineHash>();
     r.add::<InstallId>();
     r.add::<SkillId>();
     r.add::<ScenarioId>();
     r.add::<ToolName>();
     r.add::<ConnectorId>();
+    r.add::<PressId>();
     r.add::<MonoTime>();
     r.add::<WallTime>();
     r.add::<Date>();

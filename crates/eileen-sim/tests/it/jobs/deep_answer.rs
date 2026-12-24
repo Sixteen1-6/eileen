@@ -149,7 +149,10 @@ fn a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own() {
 fn talking_keeps_the_answer_on_the_hud() {
     let (mut world, session) = waiting(world());
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     let from = world.effects().len();
     step(&mut world, answer(session));
     let shown = panel_since(&world, from).map(str::to_owned);
@@ -166,7 +169,8 @@ fn a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet() {
     // brief is said. `regressions/deep-answer-muted-turn.toml` is the shortest trace of it.
     let (mut world, session) = waiting(world());
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    let started = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    let started =
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 });
     step(&mut world, Input::User(UserInput::SetMute(true)));
     step(&mut world, started.clone());
     step(&mut world, Input::User(UserInput::SetMute(false)));
@@ -335,7 +339,10 @@ fn the_deep_answer_replaces_an_unstarted_reply() {
 fn a_pending_reply_does_not_hide_the_user_speaking() {
     let (mut world, session) = before_fast_reply();
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     step(&mut world, answer(session));
     settle(&mut world, 2_000);
     finish_saying(&mut world, turn, "Want coffee?");

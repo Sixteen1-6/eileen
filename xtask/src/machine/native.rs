@@ -259,7 +259,11 @@ impl Library {
             .stdout(fs::File::create_new(&path).map_err(at("making", &path))?);
         // A link has no bytes of its own, so one in the library's place comes out empty.
         let size = |path: &Path| fs::metadata(path).map_err(at("reading", path)).map(|f| f.len());
-        if !run_tool(&mut tar) || size(&path)? != self.size {
+        let ran = run_tool(&mut tar);
+        // The command owns the open output file: Windows refuses to move or remove a folder
+        // with a file open in it, so it is closed first.
+        drop(tar);
+        if !ran || size(&path)? != self.size {
             fs::remove_dir_all(&unpacking).map_err(at("removing", &unpacking))?;
             return Ok(false);
         }

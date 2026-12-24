@@ -97,6 +97,12 @@ impl Harness {
         self.hud.as_ref().and_then(|state| state.speaking.as_deref())
     }
 
+    /// The turn and words the HUD shows greyed.
+    fn greyed(&self) -> Option<(TurnId, &str)> {
+        let line = self.hud.as_ref()?.heard.as_ref()?;
+        (line.addressed == Some(false)).then(|| (line.turn, line.text.get().as_str()))
+    }
+
     /// The microphone as the HUD shows it.
     fn mic(&self) -> Option<&MicState> {
         self.hud.as_ref().map(|state| &state.mic)
@@ -126,7 +132,12 @@ impl Harness {
     fn say(&mut self, text: &str) -> Vec<Effect> {
         self.turns += 1;
         let turn = TurnId::from_parts(self.turns, u128::from(self.turns) + 77);
-        self.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+        self.step(Input::Voice(VoiceEvent::SpeechStarted {
+            turn,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }));
         self.wait(400);
         self.step(Input::Voice(end_of_turn(turn, text)))
     }
@@ -164,6 +175,7 @@ fn end_of_turn(turn: TurnId, text: &str) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     }
 }
 
@@ -298,7 +310,14 @@ fn what_time_is_answered_by_the_core_with_no_brain_turn() {
 fn room_talk_outside_the_window_is_greyed_and_never_a_bus_event() {
     let mut h = Harness::new();
     let effects = h.say("want coffee?");
-    assert!(effects.is_empty(), "nothing at all: {effects:?}");
+    let turn = TurnId::from_parts(h.turns, u128::from(h.turns) + 77);
+    let Some((timer, at)) = timer_set(&effects) else { panic!("greyed for a while: {effects:?}") };
+    assert_eq!(effects.len(), 1, "and nothing else: {effects:?}");
+    assert_eq!(at.0, (h.now_ms + 30_000) * 1_000_000, "for 30 s");
+    assert_eq!(h.greyed(), Some((turn, "want coffee?")), "whole, on the HUD only");
+    h.wait(30_000);
+    assert_eq!(h.step(Input::Timer(timer)), Vec::<Effect>::new());
+    assert_eq!(h.greyed(), None, "gone again");
 }
 
 #[test]
@@ -329,7 +348,8 @@ fn a_follow_up_inside_the_window_is_addressed_and_room_talk_is_not() {
         "the window opens when Eileen stops: {effects:?}"
     );
     h.wait(1_000);
-    assert!(h.say("want coffee?").is_empty(), "inside the window, room talk stays greyed");
+    assert!(events(&h.say("want coffee?")).is_empty(), "inside the window, room talk stays greyed");
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("want coffee?"));
     let effects = h.say("and how long will it take?");
     assert!(brain_turn(&effects).is_some(), "a follow-up that resolves passes to the brain");
 }
@@ -350,7 +370,8 @@ fn the_window_closes_on_its_timer() {
             .any(|e| matches!(e, BusEvent::ConversationWindow { open: false, .. })),
         "closed: {effects:?}"
     );
-    assert!(h.say("and the other one").is_empty(), "outside the window again");
+    assert!(events(&h.say("and the other one")).is_empty(), "outside the window again");
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("and the other one"));
 }
 
 #[test]
@@ -548,7 +569,7 @@ fn eileen_say_cannot_unmute() {
 fn a_repeated_end_of_turn_is_routed_once() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(40, 40);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.wait(400);
     let first = h.step(Input::Voice(end_of_turn(turn, "what time is it")));
     let again = h.step(Input::Voice(end_of_turn(turn, "what time is it")));

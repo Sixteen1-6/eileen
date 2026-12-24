@@ -25,7 +25,7 @@ fn heard(text: &str) -> Heard {
 }
 
 fn started(n: u128) -> VoiceEvent {
-    VoiceEvent::SpeechStarted { turn: id(n), source: 0, replayed: false }
+    VoiceEvent::SpeechStarted { turn: id(n), source: 0, replayed: false, frame: 0 }
 }
 
 fn partial(n: u128, text: &str) -> VoiceEvent {
@@ -253,7 +253,7 @@ fn a_lost_turn_takes_back_only_its_own_events() {
 fn a_start_that_leaves_eight_frames_after_its_own_or_more_says_it_was_replayed() {
     let replayed = |caused: u64, newest: u64, replayed: bool| {
         let mut outbox = Outbox::new();
-        let start = VoiceEvent::SpeechStarted { turn: id(1), source: 0, replayed };
+        let start = VoiceEvent::SpeechStarted { turn: id(1), source: 0, replayed, frame: 0 };
         outbox.say(0, caused, start);
         // A partial of the same frame is never changed.
         outbox.say(0, caused, partial(1, "go"));
