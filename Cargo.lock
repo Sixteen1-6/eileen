@@ -1392,6 +1392,8 @@ name = "eileen-mesh"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "eileen-contracts",
+ "serde",
  "serde_json",
  "sha1",
  "snow",
