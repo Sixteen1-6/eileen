@@ -88,6 +88,7 @@ fn a_backchannel_resumes_from_the_paused_sample() {
         ],
         "resumed and unducked, and nothing on the bus"
     );
+    assert_eq!(h.greyed(), None, "it was for Eileen, so it is not shown as words that were not");
 }
 
 #[test]
