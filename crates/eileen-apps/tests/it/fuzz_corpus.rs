@@ -1,5 +1,6 @@
-//! Replay the `registry_reply` seeds and any minimised crashes on every OS (BUILD.md section
-//! 4.7), and read the recorded replies the way `routes_lookup` will (WP6 acceptance 8).
+//! Replay the `registry_reply` and `media_link` seeds and any minimised crashes on every OS
+//! (BUILD.md section 4.7), and read the recorded replies the way `routes_lookup` will (WP6
+//! acceptance 8).
 
 use std::path::{Path, PathBuf};
 
@@ -26,20 +27,30 @@ fn seed(name: &str) -> Vec<u8> {
     std::fs::read(fuzz_dir().join("corpus/registry_reply").join(name)).unwrap()
 }
 
-#[test]
-fn registry_reply_corpus_replays() {
-    let corpus = files(&fuzz_dir().join("corpus/registry_reply"));
-    assert!(!corpus.is_empty(), "fuzz/corpus/registry_reply/ has no seeds");
+/// Runs `entry` on every seed and every minimised crash of `target`.
+fn replay(target: &str, entry: fn(&[u8]) -> Result<(), &'static str>) {
+    let corpus = files(&fuzz_dir().join("corpus").join(target));
+    assert!(!corpus.is_empty(), "fuzz/corpus/{target}/ has no seeds");
     for seed in &corpus {
         let size = std::fs::metadata(seed).unwrap().len();
         assert!(size <= MAX_SEED_BYTES, "{} is {size} bytes, over the cap", seed.display());
     }
-    let regressions = files(&fuzz_dir().join("regressions/registry_reply"));
+    let regressions = files(&fuzz_dir().join("regressions").join(target));
     for input in corpus.iter().chain(&regressions) {
-        if let Err(broken) = fuzz_entry::registry_reply(&std::fs::read(input).unwrap()) {
+        if let Err(broken) = entry(&std::fs::read(input).unwrap()) {
             panic!("{}: {broken}", input.display());
         }
     }
+}
+
+#[test]
+fn registry_reply_corpus_replays() {
+    replay("registry_reply", fuzz_entry::registry_reply);
+}
+
+#[test]
+fn media_link_corpus_replays() {
+    replay("media_link", fuzz_entry::media_link);
 }
 
 #[test]
