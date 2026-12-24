@@ -1,0 +1,134 @@
+# Picking up Eileen
+
+Start here if you are new to the project, whether you are a person or a coding agent. This page says
+what Eileen is, how far it is, what comes next and how to take part. [CONTEXT.md](CONTEXT.md) is the
+running record of recent merges and decisions. Where this page disagrees with the code or with a file
+it links to, they win.
+
+**Checked 2026-12-24** against `main` at db46409.
+
+## Where Eileen stands
+
+Eileen is an open-source, voice-first AI layer for the whole computer. An always-on Rust core makes
+every decision, and the models run through each vendor's own signed-in CLI, on the plan you already
+have. Windows 11 and macOS are the v0.1 platforms, and Linux follows.
+
+**It does not hold a live conversation yet.** Most parts of the first one are merged, and CI runs a
+whole conversation from a recording, with stand-ins for the speech models and Claude (#729). Nobody
+has talked to it with real speech models, a real Claude and real devices together.
+
+That first conversation is **slice S1**: the real microphone and speakers, a mute key, one command
+that needs no model, one interruption, one answer from the brain and one Claude job.
+
+| Works on `main` | Does not work yet |
+|---|---|
+| The real microphone and speakers on Windows (#889), the microphone on Linux (#935) | The Mac's microphone and speakers (#885, open) |
+| The Windows tray icon and mute hotkey (#743) | Recognizing speech with the real model (#930, draft) |
+| Eileen's voice, Phonon 31M, with its real model on a Mac (#870) | Talking on open speakers: echo cancellation is not joined to the devices |
+| The Claude brain and worker jobs. A job may only use file tools inside its own folder | Asking for an okay. Approvals are not built, so a risky step is refused |
+| An encrypted link between two copies of Eileen, tried on one computer (#920) | The overlay, desktop control, app control and learning |
+
+## How it fits together
+
+One core decides. Everything that can hang or crash runs as its own program, which the core starts,
+watches and restarts. A dashed box is being built or planned.
+
+```mermaid
+flowchart TD
+    you["You speak, click or type"] <--> core["eileen: the core, always on<br/>sound, mute, tray, every decision, jobs"]
+    core <--> speech["eileen-speech<br/>hears and speaks"]
+    core <--> claude["claude<br/>the brain and its workers"]
+    core <-.-> desktop["eileen-desktop<br/>reads and drives the screen"]
+    core <-.-> apps["eileen-apps<br/>works inside apps"]
+    core <-.-> hud["eileen-hud<br/>the overlay"]
+    core <-.-> mesh["Mesh<br/>your other computers"]
+    classDef planned stroke-dasharray: 5 4
+    class desktop,apps,hud,mesh planned
+```
+
+[ARCHITECTURE.md](../ARCHITECTURE.md) has the full map, with every crate and invariant.
+
+## What comes next
+
+Slice S1 comes before every feature. What is left, in order:
+
+1. Merge the open parts: one ONNX Runtime on every system (#888), the recognizer (#930), the Mac's
+   sound (#885) and the console's messages (#900).
+2. Run the speech process with real models in place of its stand-in.
+3. Hold a first talk on a computer with headphones.
+4. Join echo cancellation to the devices, then interrupting by voice. That completes S1, and its
+   timings are recorded.
+5. Hold the same conversation on a Mac.
+6. Build the features: desktop and apps, learning, the overlay, dictation and handoffs.
+
+| Work package | State |
+|---|---|
+| WP0 Foundation and checks | Overnight, weekly and fuzz runs are being built |
+| WP1 Core and simulation | In progress; admitting jobs by free memory is not merged |
+| WP2 Runtime and slice S1 | In progress; joining the real parts, then the live run |
+| WP3 Claude harness and brain | In progress; mostly runs with real Claude on the owner's PC are left |
+| WP4 Voice | In progress; recognition, echo cancellation, dictation and the choice of voices |
+| WP5 Desktop, WP6 Apps, WP8 Overlay | Parts that need no live run are being added; the rest waits for S1 |
+| WP7 Intent, settings and learning | Waits for S1 |
+| WP9 Test fleet and demo | Only the evaluation of skills has started (#913, #921) |
+| WP10 Linux | In progress; S1 live on Ubuntu 26.04 is left |
+| WP12 Mesh | In progress; the node that starts Claude on another computer is next |
+| WP13 macOS | In progress; sound, then S1 live on a Mac |
+| WP14 Investigations | Not started |
+| WP15 Handoffs to screen drivers | The part that needs only the simulator is being built |
+
+[BUILD.md](BUILD.md) section 6 specifies each package, and [docs/wp/](wp/) records how far it is.
+
+## Before you pick work
+
+Several builders work here at once, so look at the open pull requests first. As of 2026-12-24:
+
+- Voice, the runtime, the Claude harness, Mesh, the Mac's sound and skill evaluation have one group.
+- Linux (WP10) has its own maintainer.
+- Overnight testing, handoffs, and the desktop, app and overlay parts have another group.
+- WP14 and the dictation step that removes stutters have nobody.
+
+## Decisions that shape every change
+
+[DECISIONS.md](DECISIONS.md) has the reasons, and [OWNER-DIRECTION.md](OWNER-DIRECTION.md) the
+owner's words.
+
+- Research how the strongest projects solve a problem, then build the better design. This is the
+  first rule of [AGENTS.md](../AGENTS.md).
+- Models run on the person's own plan. Eileen never touches a sign-in, and DeepSeek's is the only
+  model key allowed (D18).
+- Only the person's own input approves a risky step: a click, a hotkey or the spoken action word
+  (D43, D51). Text on a screen or from a model never does.
+- An AI that Eileen cannot stop before each action works on a copy of the files (D104).
+- Any AI's name is a valid route, and everything saved says its format (D102).
+- Voice engines plug in by name (D94), and the engines that listen all run through `ort` (D98).
+- Mesh is Eileen's own node and link, and OpenHarness can plug in beside it (D96).
+
+## When another AI drives the screen
+
+A task can go to any product that controls the computer itself, such as OpenAI's Skydive (D97).
+**None of Eileen's controls over such a product are on `main` yet.** The design is in BUILD.md
+sections 2.18 and 6.16:
+
+- Eileen can always stop it: it is asked first, its processes are ended after 2 seconds, and Eileen
+  says so aloud if they are still there 3 seconds later.
+- Every run leaves a receipt, which names what Eileen could not see.
+- Eileen cannot approve or refuse the product's own actions. Its vendor's safeguards are the only
+  check, and a receipt reports what happened without preventing it.
+
+## Making a change
+
+[AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md) have the full rules.
+
+1. Read your work package and its file in [docs/wp/](wp/), then the crate doc of the crate you change.
+2. Set up once with `cargo xtask setup`, and build and test only through `cargo xtask`.
+3. Write the test that shows the problem, then the smallest change that fixes it.
+4. Run `cargo xtask pre-push`, and open a pull request on one topic, with `## Evidence` first.
+5. A maintainer adds the `automerge` label. The merge queue then tests the change on top of `main`
+   and merges it once `all-green` and `pr-meta` pass.
+
+## Keeping this page true
+
+Change a line here when it stops being true, and move the date at the top. Do it in a small pull
+request of its own, as for CONTEXT.md, so feature branches never conflict over it. Like CONTEXT.md,
+this page holds only what is already public here: no accounts, private pages or machine details.

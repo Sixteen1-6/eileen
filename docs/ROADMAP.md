@@ -50,6 +50,7 @@ The build order is not the milestone order. The thin slice comes first and is li
 | macOS | non-goal for v0.1 and v0.2 | A v0.1 platform beside Windows 11, built as `-mac` crates behind the same platform traits (WP13) | Owner direction 2026-12-12; the owner's main computer is now a Mac (D90) |
 | Agents on other computers | not planned | Mesh, first from 2026-12-12: from 2026-12-13 (D96) Eileen's own Rust node and Noise link, with OpenHarness as a pluggable backend, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
 | Screen-driving models | Eileen's own desktop server only | A task can also go to any installed model that drives the screen, Skydive first, with a stop that always works and a receipt (WP15) | Owner direction 2026-12-20 (D97) |
+| Outside agents using Eileen's tools | Closed: the owner's own Claude sessions got only status and handoff tools | Any agent the user connects can use the desktop and app tools, the ones that need no screenshot first, under the same tiers, stop and journal as Eileen's workers (WP16) | Owner direction 2026-12-24 (D105) |
 
 ### M0: Foundation
 
@@ -134,6 +135,14 @@ The build order is not the milestone order. The thin slice comes first and is li
 **Scope.** WP15 (BUILD.md sections 2.18 and 6.16): driver manifests, the stop with its process check, receipts, the stop from the phone, and skills drafted from handoffs. It follows slice S1; only its pure state machine may land earlier.
 
 **Acceptance.** BUILD.md section 6.16's list: a stop that ends a live Skydive task or says plainly that it could not, a second driver added with a manifest alone, and a receipt for every run.
+
+### M8: Any agent can use Eileen's tools
+
+**Goal.** Codex, Claude Code or any other agent that speaks MCP opens apps, arranges windows and controls media through Eileen, after one yes from the user.
+
+**Scope.** WP16 (BUILD.md sections 2.19 and 6.17): connecting an agent, the level Actions, then See and control, a stop that also tells the agent itself, and a documented set of tools. It follows slice S1; only its pure rules may land earlier.
+
+**Acceptance.** BUILD.md section 6.17's list: three different agents connected with the entry Eileen shows and no code for any of them, a stop that holds, and no risky step without the user's yes.
 
 ## v0.2
 

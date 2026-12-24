@@ -26,13 +26,14 @@
 //! - **Panics.** A panic in the core's step is caught, so the runtime still stops within its
 //!   deadline and the trace guard still writes the last lines; the run then fails.
 //! - **Flags.** `--muted` resumes the core from a snapshot that holds only the mute: its first
-//!   step turns capture off before it starts the speech process, so nothing the microphone gave
-//!   until then is ever heard, and the composition root keeps a real one closed until the unmute.
-//!   `--console` runs the view of [`view`]. The composition root reads the flags that put a test's
-//!   part in place of a real one (`--audio-source`, `--audio-sink`, `--stub-speech` and
-//!   `--stub-harness`): a run with any of them never opens the real microphone, and one with
-//!   `--audio-sink` not the real speakers either. `--replay-models` and `--test-harness` say they
-//!   are not built yet rather than being ignored.
+//!   step, which the driver gives it before any component starts, turns capture off before it
+//!   starts the speech process, so nothing the microphone gave until then is ever heard, and the
+//!   composition root keeps a real one closed until the unmute. `--console` runs the view of
+//!   [`view`]. The composition root reads the flags that put a test's part in place of a real one
+//!   (`--audio-source`, `--audio-sink`, `--stub-speech` and `--stub-harness`): a run with any of
+//!   them never opens the real microphone, and one with `--audio-sink` not the real speakers
+//!   either. `--replay-models` and `--test-harness` say they are not built yet rather than being
+//!   ignored.
 //!
 //! Prior art read: Vector's `src/app.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken), which
 //! prepares the process (options, tracing, configuration), starts its topology, waits on the

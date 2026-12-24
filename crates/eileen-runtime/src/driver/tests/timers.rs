@@ -10,7 +10,7 @@ use tokio::time::{Instant, advance, sleep, sleep_until, timeout};
 
 use super::{
     Limits, PATIENCE, Probes, Shutdown, envelope, next_seen, nz, physical, recorded, scripted,
-    secs, steps_of, toggle,
+    secs, started, steps_of, toggle,
 };
 
 #[tokio::test(start_paused = true)]
@@ -53,9 +53,10 @@ async fn a_timer_fires_at_its_mono_time_and_a_cancelled_one_never_does() {
     assert_eq!(
         seen,
         [
-            (1, secs(0), secs(0), toggle()),
-            (2, secs(2), secs(2), Input::Timer(TimerId(1))),
-            (3, secs(4), secs(4), toggle()),
+            (1, secs(0), secs(0), started()),
+            (2, secs(0), secs(0), toggle()),
+            (3, secs(2), secs(2), Input::Timer(TimerId(1))),
+            (4, secs(4), secs(4), toggle()),
         ],
         "timer 1 comes back at 2 s, stepped at its own time; timers 2 and 3 never fire"
     );
@@ -92,7 +93,12 @@ async fn a_timer_set_again_moves_to_its_new_time() {
         .collect();
     assert_eq!(
         seen,
-        [(1, secs(0), toggle()), (2, secs(1), toggle()), (3, secs(5), Input::Timer(TimerId(1))),],
+        [
+            (1, secs(0), started()),
+            (2, secs(0), toggle()),
+            (3, secs(1), toggle()),
+            (4, secs(5), Input::Timer(TimerId(1))),
+        ],
         "set again before it fired, the timer comes back once, at its new time"
     );
 }
@@ -115,15 +121,16 @@ async fn a_timer_due_before_an_input_is_stepped_first() {
             Effect::Audio(AudioCmd::Unduck),
         ]
     });
-    let lane = driver.record_inputs(nz(3));
+    let lane = driver.record_inputs(nz(4));
     let mut tap = driver.tap_inputs();
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![feeder], shutdown.clone()));
     let sink = sink.await.unwrap();
+    assert_eq!(tap.try_recv().unwrap().input, started(), "the run's first step");
     sink.send(envelope(toggle())).unwrap();
-    next_seen(&mut seen).await.expect("the first step's audio");
-    assert_eq!(tap.try_recv().unwrap().seq, 1, "the observer has caught up");
-    assert_eq!(recorded(&lane), steps_of(&steps), "the first step is already recorded");
+    next_seen(&mut seen).await.expect("the audio of the step that set the timer");
+    assert_eq!(tap.try_recv().unwrap().seq, 2, "the observer has caught up");
+    assert_eq!(recorded(&lane), steps_of(&steps), "both steps are already recorded");
 
     // An input arrives at 1.0007 s, past the timer's time but before tokio wakes it.
     advance(Duration::from_micros(1_000_700)).await;
@@ -141,9 +148,10 @@ async fn a_timer_due_before_an_input_is_stepped_first() {
     assert_eq!(
         stepped,
         [
-            (1, secs(0), secs(0), toggle()),
-            (2, arrival, arrival, Input::Timer(TimerId(1))),
-            (3, arrival, arrival, physical()),
+            (1, secs(0), secs(0), started()),
+            (2, secs(0), secs(0), toggle()),
+            (3, arrival, arrival, Input::Timer(TimerId(1))),
+            (4, arrival, arrival, physical()),
         ],
         "the timer due first is stepped first, both at the input's time, and fires only once"
     );

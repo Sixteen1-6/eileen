@@ -23,6 +23,12 @@ sha1.workspace = true
 # The Noise handshakes and ciphers of the link; only `link` names it.
 snow.workspace = true
 thiserror.workspace = true
+# The one part with IO, `conn`: TCP, the reads and writes of a link, and their deadlines.
+tokio.workspace = true
+
+[dev-dependencies]
+# Paused time, so that a silent computer is waited for at once.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

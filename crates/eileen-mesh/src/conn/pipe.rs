@@ -1,0 +1,198 @@
+//! The bytes of one connection each way, and its clock.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+
+use super::{CLOSE_DEADLINE, End};
+use crate::link::{Event, HANDSHAKE_DEADLINE, Hello, Line, LinkError, MAGIC, MAX_BODY_BYTES};
+use crate::node::GREETING_DEADLINE;
+
+/// What is read at once.
+const READ_BYTES: usize = 16 * 1024;
+
+pub(super) struct Pipe<S> {
+    read: ReadHalf<S>,
+    write: WriteHalf<S>,
+    buffer: Vec<u8>,
+    /// Bytes that were read but belong to the line, which was not there yet.
+    early: Vec<u8>,
+    out: Vec<u8>,
+    /// Nothing more can be sent. What the other end sent before it left is still read.
+    deaf: bool,
+    /// Whether the line was given anything.
+    answered: bool,
+    start: Instant,
+    heard_at: Duration,
+    queued_at: Duration,
+}
+
+impl<S> fmt::Debug for Pipe<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pipe").field("unsent", &self.out.len()).finish_non_exhaustive()
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite> Pipe<S> {
+    pub(super) fn new(stream: S) -> Self {
+        let (read, write) = tokio::io::split(stream);
+        Self {
+            read,
+            write,
+            buffer: vec![0; READ_BYTES],
+            early: Vec::new(),
+            out: Vec::new(),
+            deaf: false,
+            answered: false,
+            start: Instant::now(),
+            heard_at: Duration::ZERO,
+            queued_at: Duration::ZERO,
+        }
+    }
+
+    /// The time since the connection opened, which is all a line and a talk need.
+    pub(super) fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    pub(super) const fn heard_at(&self) -> Duration {
+        self.heard_at
+    }
+
+    pub(super) const fn queued_at(&self) -> Duration {
+        self.queued_at
+    }
+
+    pub(super) const fn unsent(&self) -> usize {
+        self.out.len()
+    }
+
+    /// Where to append what is to be sent.
+    pub(super) fn out(&mut self) -> &mut Vec<u8> {
+        self.queued_at = self.now();
+        &mut self.out
+    }
+
+    pub(super) fn queue(&mut self, bytes: &[u8]) {
+        self.out().extend_from_slice(bytes);
+    }
+
+    /// Reads the dialer's hello, before there is a line.
+    pub(super) async fn hello(&mut self) -> Result<Hello, End> {
+        let until = self.start + HANDSHAKE_DEADLINE;
+        let mut received = Vec::new();
+        loop {
+            if let Some((hello, length)) = Hello::read(&received)? {
+                self.early = received.split_off(length);
+                return Ok(hello);
+            }
+            // A whole hello of any length was read above, so there is always more to come.
+            debug_assert!(received.len() <= MAGIC.len() + 1 + MAX_BODY_BYTES, "a hello is short");
+            let read = timeout_at(until, self.read.read(&mut self.buffer)).await;
+            match read.map_err(|_| LinkError::Late)? {
+                Ok(length) if length > 0 => {
+                    received.extend_from_slice(self.buffer.get(..length).unwrap_or_default());
+                }
+                Ok(_) | Err(_) => return Err(End::Cut),
+            }
+        }
+    }
+
+    /// Waits until bytes arrive, bytes leave or `until` passes, whichever is first, and gives
+    /// `events` what `line` made of them. Dropping the future loses nothing.
+    pub(super) async fn step(
+        &mut self,
+        line: &mut Line,
+        until: Option<Duration>,
+        events: &mut VecDeque<Event>,
+    ) -> Result<(), End> {
+        let now = self.now();
+        line.tick(now)?;
+        if !self.early.is_empty() {
+            let early = std::mem::take(&mut self.early);
+            return self.received(line, &early, events);
+        }
+        let wake = [until, line.deadline()].into_iter().flatten().min();
+        let wake = self.start + wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now));
+        tokio::select! {
+            read = self.read.read(&mut self.buffer) => {
+                let length = read.map_err(|_| End::Cut)?;
+                if length == 0 {
+                    return Err(End::Cut);
+                }
+                let bytes = self.buffer.get(..length).unwrap_or_default().to_vec();
+                self.received(line, &bytes, events)
+            }
+            written = self.write.write(&self.out), if !self.out.is_empty() && !self.deaf => {
+                match written {
+                    Ok(length) if length > 0 => {
+                        self.out.drain(..length.min(self.out.len()));
+                        Ok(())
+                    }
+                    Ok(_) | Err(_) => {
+                        self.deaf = true;
+                        Ok(())
+                    }
+                }
+            }
+            () = sleep_until(wake) => Ok(line.tick(self.now())?),
+        }
+    }
+
+    /// [`Pipe::step`] before the line is up, when the other end hangs up on whom it refuses.
+    pub(super) async fn first(
+        &mut self,
+        line: &mut Line,
+        events: &mut VecDeque<Event>,
+    ) -> Result<(), End> {
+        let answered = self.answered;
+        let stepped = self.step(line, None, events).await;
+        if answered && stepped == Err(End::Cut) { Err(End::TurnedAway) } else { stepped }
+    }
+
+    fn received(
+        &mut self,
+        line: &mut Line,
+        bytes: &[u8],
+        events: &mut VecDeque<Event>,
+    ) -> Result<(), End> {
+        let now = self.now();
+        self.heard_at = now;
+        self.answered = true;
+        let before = self.out.len();
+        events.extend(line.receive(bytes, now, &mut self.out)?);
+        if self.out.len() > before {
+            self.queued_at = now;
+        }
+        Ok(())
+    }
+
+    /// Sends what waits, for at most [`GREETING_DEADLINE`].
+    pub(super) async fn flush(&mut self) -> Result<(), End> {
+        let sent = timeout(GREETING_DEADLINE, self.write.write_all(&self.out)).await;
+        sent.map_err(|_| End::Silent)?.map_err(|_| End::Cut)?;
+        self.out.clear();
+        Ok(())
+    }
+
+    /// Sends what waits and closes this end's half, for at most [`CLOSE_DEADLINE`].
+    pub(super) async fn finish(&mut self) {
+        let out = std::mem::take(&mut self.out);
+        let last = async {
+            self.write.write_all(&out).await?;
+            self.write.shutdown().await
+        };
+        // Failing or late, the other end is gone, which is what this end wants too.
+        drop(timeout(CLOSE_DEADLINE, last).await);
+    }
+
+    /// Sends bytes past everything else, as a node that keeps no rules would.
+    #[cfg(test)]
+    pub(super) async fn write_raw(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.write.write_all(bytes).await
+    }
+}
