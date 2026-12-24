@@ -116,8 +116,7 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. }
-            | VoiceEvent::MicElsewhereAt { .. } => None,
+            | VoiceEvent::Health { .. } => None,
         },
         Input::Memory(_) => Some(SetupKind::Memory),
         Input::Playback(_)
