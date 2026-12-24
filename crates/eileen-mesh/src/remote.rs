@@ -151,7 +151,10 @@ impl Remote {
         if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }
     }
 
-    /// A connection to `run` of the computer is there.
+    /// A connection to `run` of the computer is there. Whoever runs it uses no other to this
+    /// computer meanwhile, since an answer over one would be taken for an answer over the other.
+    /// Once it is gone, however it went, [`Remote::away`] must say so: until then requests wait
+    /// for it.
     pub(crate) fn up(&self, run: &RunId) {
         let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
         let happened = self.state().up(run, since);
