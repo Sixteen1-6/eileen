@@ -3,12 +3,16 @@
 //! every step.
 //!
 //! A `Bench` holds the machine and one driver a desktop, each with the looks at it and a
-//! [`HandoffWatch`]. The module `driver` says what is assumed of a driver and of the looks.
-//! [`explore`] takes one handoff through every order of [`Step`]s, with time passing a quarter of a
-//! second at a time, until it meets no new state. What comes next depends on ages and not on the
-//! clock, and all waits are multiples of that quarter, so this is every state on its grid. From
-//! each it also lets the driver begin nothing more and every look be right, and the handoff has to
-//! end unless the driver is at work: one that never did would keep the desktop for good.
+//! [`HandoffWatch`]. The module `driver` says what is assumed of a driver and of the looks. Two
+//! ways lead through it:
+//!
+//! - [`explore`] takes one handoff through every order of [`Step`]s, with time passing a quarter of
+//!   a second at a time, until it meets no new state. What comes next depends on ages and not on
+//!   the clock, and all waits are multiples of that quarter, so this is every state on its grid.
+//!   From each it also lets the driver begin nothing more and every look be right, and the handoff
+//!   has to end unless the driver is at work: one that never did would keep the desktop for good.
+//! - [`run_seed`] hands task after task to drivers with habits drawn from a seed, on several
+//!   desktops at once and to the millisecond, which the search's grid leaves out.
 //!
 //! The core does not hand anything off yet, so the world of `crate::world` has no driver in it.
 //! Once `Core::step` does, a driver becomes one of the world's parts, with this one's rules and
@@ -25,10 +29,12 @@ use crate::invariants::{HandoffWatch, Violation};
 mod driver;
 mod key;
 mod search;
+mod seeded;
 
 use driver::{Driver, LOOK_MS, SETTLE_MS};
 use key::Key;
 pub use search::{Counterexample, Explored, explore};
+pub use seeded::{Broken, Seeded, TURNS, run_seed};
 
 const NS_PER_MS: u64 = 1_000_000;
 /// The clock of every bench, ms. It stands still, and what has happened moves away from it
@@ -37,6 +43,8 @@ const NS_PER_MS: u64 = 1_000_000;
 /// than [`LOOK_MS`], and with [`SETTLE_MS`] before one. Zero is further back than both, and how
 /// much further makes no difference.
 const NOW_MS: u64 = SETTLE_MS + LOOK_MS + 1;
+/// How long looks have to agree for [`Fault::BelievesEarly`], ms.
+const EARLY_MS: u64 = 300;
 
 /// What a look says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,7 +66,9 @@ pub enum Event {
     Starts,
     /// It opens, with nothing to do.
     Opens,
-    /// It finishes something of the user's own.
+    /// The user gives it something of their own. They do not while it has a handoff.
+    OwnBegins,
+    /// It finishes that.
     OwnEnds,
     /// The task reaches it.
     TaskArrives,
@@ -89,6 +99,8 @@ pub enum Step {
     Tick,
     /// The user says stop.
     Stop,
+    /// The user tells the driver on this desktop to stop, by its name.
+    StopOne(usize),
     /// Something happens on this desktop.
     On(usize, Event),
 }
@@ -122,6 +134,12 @@ pub enum Fault {
     Off,
     /// It never hears the user's stop.
     DeafToStop,
+    /// A stop reaches only the first of its handoffs.
+    StopsOne,
+    /// A stop for one handoff reaches them all.
+    StopsAll,
+    /// It takes every handoff for one on a desktop of its own.
+    SharesDesktops,
     /// It has no timer: a deadline is met only when a look or a stop comes.
     NoDeadlines,
     /// It asks and ends the processes in one step.
@@ -136,6 +154,8 @@ pub enum Fault {
     GivesTwice,
     /// It believes one look.
     BelievesOneLook,
+    /// It believes looks that agree for 0.3 s.
+    BelievesEarly,
     /// It takes a look that cannot tell for one that found the driver idle.
     BelievesUnknown,
     /// It takes a look for as new as its arrival.
@@ -148,8 +168,11 @@ pub enum Fault {
 
 impl Fault {
     /// Every broken core.
-    pub const BROKEN: [Self; 12] = [
+    pub const BROKEN: [Self; 16] = [
         Self::DeafToStop,
+        Self::StopsOne,
+        Self::StopsAll,
+        Self::SharesDesktops,
         Self::NoDeadlines,
         Self::EndsAtOnce,
         Self::EndsUnasked,
@@ -157,6 +180,7 @@ impl Fault {
         Self::GivesAfterStop,
         Self::GivesTwice,
         Self::BelievesOneLook,
+        Self::BelievesEarly,
         Self::BelievesUnknown,
         Self::BelievesOldLooks,
         Self::BelievesItBegan,
@@ -189,7 +213,9 @@ impl Bench {
     fn new(drivers: Vec<Driver>, waits: Waits, fault: Fault) -> Self {
         let site = |driver| Site { job: job(0), driver, watch: HandoffWatch::NONE };
         let sites = drivers.into_iter().map(site).collect();
-        let hands = Handoffs::with_waits(waits);
+        let settle =
+            if fault == Fault::BelievesEarly { EARLY_MS * NS_PER_MS } else { waits.settle };
+        let hands = Handoffs::with_waits(Waits { settle, ..waits });
         Self { hands, sites, begin: waits.begin / NS_PER_MS, next_job: 1, fault }
     }
 
@@ -215,8 +241,10 @@ impl Bench {
         match step {
             Step::Pass(ms) => ms <= self.patience(),
             Step::Tick => self.due(),
-            Step::Stop | Step::On(_, Event::Starts) => true,
-            Step::On(at, event) => self.sites.get(at).is_some_and(|site| site.driver.allows(event)),
+            Step::Stop | Step::StopOne(_) | Step::On(_, Event::Starts) => true,
+            Step::On(at, event) => self.sites.get(at).is_some_and(|site| {
+                (event != Event::OwnBegins || site.watch.over()) && site.driver.allows(event)
+            }),
         }
     }
 
@@ -236,9 +264,15 @@ impl Bench {
             }
             Step::Tick => self.hands.tick(now(), &mut out),
             Step::Stop => {
+                let first = self.sites.iter().find(|site| !site.watch.over()).map(|site| site.job);
                 self.sites.iter_mut().for_each(|site| site.watch.stop());
-                if self.fault != Fault::DeafToStop {
-                    self.hands.stop(None, now(), &mut out);
+                self.stop(first.filter(|_| self.fault == Fault::StopsOne), &mut out);
+            }
+            Step::StopOne(at) => {
+                if let Some(site) = self.sites.get_mut(at) {
+                    site.watch.stop();
+                    let job = (self.fault != Fault::StopsAll).then_some(site.job);
+                    self.stop(job, &mut out);
                 }
             }
             Step::On(at, Event::Starts) => {
@@ -261,12 +295,19 @@ impl Bench {
         Ok(facts)
     }
 
+    fn stop(&mut self, job: Option<JobId>, out: &mut Vec<Out>) {
+        if self.fault != Fault::DeafToStop {
+            self.hands.stop(job, now(), out);
+        }
+    }
+
     /// Starts a handoff on a desktop, and returns whether its driver is at work on something of
     /// the user's own. The machine refuses while another handoff has the desktop.
     fn start(&mut self, at: usize, out: &mut Vec<Out>) -> Result<bool, Violation> {
         let Some(site) = self.sites.get_mut(at) else { return Ok(false) };
         let next = job(self.next_job);
-        let desktop = Desktop(u32::try_from(at).unwrap_or(u32::MAX));
+        let number = if self.fault == Fault::SharesDesktops { self.next_job } else { at as u64 };
+        let desktop = Desktop(u32::try_from(number).unwrap_or(u32::MAX));
         if self.hands.start(next, desktop, now(), out).is_err() {
             return Ok(false);
         }
@@ -325,8 +366,12 @@ impl Bench {
             }
             Fault::Off
             | Fault::DeafToStop
+            | Fault::StopsOne
+            | Fault::StopsAll
+            | Fault::SharesDesktops
             | Fault::NoDeadlines
             | Fault::BelievesOneLook
+            | Fault::BelievesEarly
             | Fault::BelievesUnknown
             | Fault::BelievesOldLooks
             | Fault::NeverBelieves => {}

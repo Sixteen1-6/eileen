@@ -44,8 +44,9 @@ cargo xtask fuzz --build
 ```
 
 The first fuzzes the targets it names, `--list` prints the targets there are to fuzz, `--touched`
-those of them that the branch's commits touch, and `--build` builds every target. A stub is not
-in the list and a run refuses it: its entry reads nothing, so a clean run would prove nothing.
+those of them that the branch's commits touch, and `--build` builds every target, stubs too, to
+show that they build. A stub is not in the list and a run refuses it: its entry reads nothing, so
+a clean run would prove nothing.
 
 A run is exclusive work, so it takes every build slot, and it fuzzes as many targets at once as
 it has compile jobs, each on a processor of its own. It copies the root `Cargo.lock` here and
@@ -55,7 +56,8 @@ and a failing input in `artifacts/<target>/`. It ends with a report, also in
 `target/fuzz-report.md`: how many inputs each target ran and how much of the code they reached
 and, for a failure, what it said and the commands that replay it, which hold the failing input.
 
-On GitHub, the `long` workflow fuzzes the targets you name for as long as you say (Actions tab,
+On GitHub, every pull request that changes code builds all the targets before it can merge
+(`fuzz-build`). The `long` workflow fuzzes the targets you name for as long as you say (Actions tab,
 "Run workflow"), and the `fuzz-10m` label on a pull request fuzzes the targets it touches for 10
 minutes each. The run's page shows the same report. The nightly lane, which will fuzz every target,
 and `cargo xtask fuzz-replay` are still to come.
