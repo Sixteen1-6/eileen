@@ -60,8 +60,9 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
 | `eileen-mesh` | lib | neutral | The encrypted link between a person's computers and the client of an OpenHarness daemon (both built without IO); the node, its messages and the Mesh tools to come |
-| `eileen-audio` | lib | neutral logic, Windows and Linux devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
+| `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
+| `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, and the user's permission for the microphone |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |

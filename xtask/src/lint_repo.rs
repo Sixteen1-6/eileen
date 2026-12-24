@@ -6,8 +6,9 @@
 //!   ([`guidance`]);
 //! - check 4, every `cargo xtask <command>` a guidance file names exists ([`guidance`]);
 //! - check 6, the house style's character rules and the hashed denylist ([`style`]);
-//! - check 10, unsafe code only in `ffi` modules, and the workspace lints that hold the rest
-//!   ([`code`]);
+//! - check 10, unsafe code only in `ffi` modules, the workspace lints that hold the rest, and a
+//!   native `#[link]` only for Apple's frameworks in a `-mac` crate's `ffi` module, with no link
+//!   from a build script or cargo's configuration ([`code`]);
 //! - check 12, the decision log's records in the grammar of the existing ones ([`decisions`]);
 //! - check 14, the credential boundary, process spawns and the sanctioned
 //!   `#[expect(clippy::disallowed_methods)]` sites ([`code`]);
@@ -41,6 +42,7 @@ mod spans;
 mod style;
 mod tidy;
 
+pub(crate) use fuzz::Entry as FuzzEntry;
 pub(crate) use style::{MAX_PHRASE, entry_hash, word_count};
 
 use std::collections::BTreeMap;
@@ -67,7 +69,7 @@ pub(crate) enum Check {
     Commands,
     /// Check 6: the house style.
     Style,
-    /// Check 10: unsafe code only in `ffi` modules.
+    /// Check 10: unsafe code and native links only in `ffi` modules.
     Unsafe,
     /// Check 12: decision records follow the grammar of the log.
     Decisions,
@@ -247,6 +249,11 @@ enum LintError<'a> {
 #[cfg(test)]
 pub(crate) fn run(tree: &impl Tree) -> Result<Vec<Finding>, TreeError> {
     Ok(inspect(tree, Some(tree))?.findings)
+}
+
+/// Each fuzz target of the working tree at `root` with its entry, as check 17 reads them.
+pub(crate) fn fuzz_entries(root: &Path) -> Result<BTreeMap<String, Option<FuzzEntry>>, TreeError> {
+    fuzz::entries(&FsTree::open(root, Scope::All)?)
 }
 
 /// The numbered checks keep their own view of the tree, excluding every target directory.
