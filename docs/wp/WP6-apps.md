@@ -100,6 +100,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   is announced once with `RenderStarted`; one started through `render_start` is tracked without
   it. Progress is announced only when it rises, and `RenderDone` once, `ok` only for a complete
   render. Wiring it to the bridge and the scenarios are still open.
+- 2026-12-24: the media history (acceptance 4, in part). `eileen_apps::media` keeps every URL
+  Eileen opens and every session title, newest first and at most 200. A URL gets its title from
+  the session that starts to show the expected one after it was opened, and is not offered
+  before; every link to one YouTube video is one entry. Titles match when they differ only in how
+  they are written and in what a YouTube page adds to them, which is what `reuse_playing` uses;
+  `wait_for_media_title` also takes a title that goes on from one a results page cut short.
+  `Timeline::position_at` gives a session's position now from its last report, and `url_at` opens
+  a known YouTube link at another start. SMTC itself, keeping the history between runs and the
+  owner's-PC checks are still open.
 
 ## Surprises
 
@@ -130,6 +139,50 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - A domain namespace under a listed one (`com.adobe.photoshop` under `com.adobe`) counts as the
   maker's, because the registry verifies a domain namespace through that domain. A GitHub
   namespace never counts, and `io.github.` names with more than one label after it are dropped.
+- The media history and a session's position (`wp6/media-history`), after reading how a browser
+  publishes a position, how two players' clients read one, and how two projects compare titles
+  and read links:
+  - **Read.** Chromium's
+    [media position](https://chromium.googlesource.com/chromium/src/+/9e48a72755def0eba2068bfd5e674adda22d1856/services/media_session/public/cpp/media_position.cc)
+    and [when it reports one again](https://chromium.googlesource.com/chromium/src/+/a695bcd0fe72c1649927743bde05b1ffa8e0bb7b/media/blink/webmediaplayer_impl.cc)
+    (`MediaPositionNeedsUpdate`, BSD-3-Clause), the crates
+    [mpris 2.1.0](https://docs.rs/crate/mpris/2.1.0/source/src/progress.rs) (Apache-2.0) and
+    [media-remote 0.5.2](https://docs.rs/crate/media-remote/0.5.2/source/src/high_level/now_playing_perl.rs)
+    (MIT), web-scrobbler's
+    [metadata-filter 3.3.0](https://www.npmjs.com/package/@web-scrobbler/metadata-filter/v/3.3.0)
+    (MIT) and [yt-dlp 2026.12.12](https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/yt_dlp/extractor/youtube/_video.py)
+    (`_VALID_URL`, Unlicense). Ideas only; no code was copied.
+  - **Taken.** From Chromium, the formula: the reported position plus the rate times the time
+    since, kept within the length. Chromium reports again when the rate or the length changes, or
+    when a reader using that formula would be more than 100 ms off, so a reader has to use the
+    same one, a rate of 0 included. From metadata-filter, curly quotes compare as plain ones and
+    zero-width characters are left out. From yt-dlp, the links that name a video, and the two
+    words as long as a video id that stand where one would (`videoseries`, `live_stream`).
+  - **Better here.** media-remote adds the time since the report without the rate and past the
+    end, and mpris goes past the end too. metadata-filter also strips brackets, "live" and
+    whatever follows a bar, which makes two videos one; here only the writing and what a YouTube
+    page adds may differ: its suffix, and the count of unread notifications in front, which only
+    one side may drop, since "(1) Intro" and "(2) Intro" may be two parts of a series.
+  - **A URL and its title.** A session names a title and an app, never a URL, so the two are
+    paired by what starts to show after the URL was opened. A wrong pair opens the wrong thing
+    another day, and a missed one costs a worker's search, so a doubt makes no pair. The title
+    given with `apps_open_url` was written by a model, perhaps from a page, so it names nothing by
+    itself: a session has to start to show it within 10 minutes, and one that showed it already
+    proves nothing. A title that a results page cut short counts when what is left of it, 15
+    characters or more, begins the title shown. A URL opened without a title is never paired. The
+    same title in two apps is two entries, since a song and a video often share one.
+  - **A YouTube start is not kept.** The link in the history has none, so a video opened at 1:10
+    once does not start there again unasked. A start of 0 is written into the link that opens,
+    because YouTube otherwise may resume where the viewer stopped.
+  - **What a full history drops.** First a URL no session showed in time, then the oldest entry
+    without a URL: a day of songs would otherwise push out every link that "play that" can open.
+  - **Limits.** Two uploads with one title cannot be told apart by it, nor can a page's count
+    from a number the video's own title starts with. An accented letter written as two characters
+    does not match the same letter written as one. The 10 minutes and the 15 characters are first
+    choices, not measured, and YouTube's starts and the date SMTC gives a session that never
+    reported a position are not checked on the owner's PC yet.
+  - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
+    4.7's table does not list yet.
 
 ## Outcome
 
