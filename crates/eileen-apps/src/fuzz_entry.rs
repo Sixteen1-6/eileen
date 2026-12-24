@@ -1,15 +1,15 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
-//! (Resolve bridge replies), `resolve_settings` (Resolve's settings file), `registry_reply` (MCP
-//! registry replies for `routes_lookup`), `media_link` (a link Eileen opens and the titles of its
-//! video) and `npm_lock` (the lockfile of an approved server's install). Each returns `Err`
-//! naming the invariant an input broke, and its seed corpus replays in `it::fuzz_corpus`.
-//! `resolve_reply` stays a stub until WP6 builds the bridge parser.
+//! (what the Resolve bridge writes), `resolve_settings` (Resolve's settings file),
+//! `registry_reply` (MCP registry replies for `routes_lookup`), `media_link` (a link Eileen opens
+//! and the titles of its video) and `npm_lock` (the lockfile of an approved server's install).
+//! Each returns `Err` naming the invariant an input broke, and its seed corpus replays in
+//! `it::fuzz_corpus`.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 use std::sync::OnceLock;
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{MonoTime, WallTime};
 use eileen_contracts::learn::PublisherKind;
 use serde_json::{Map, Value};
 
@@ -19,6 +19,12 @@ use crate::install::lock::{
 use crate::media::{
     MAX_TITLE_CHARS, MAX_URL_BYTES, MediaHistory, shows_expected, titles_match, url_at,
     youtube_video_id,
+};
+use crate::resolve::bridge::methods::{
+    Hello, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
+};
+use crate::resolve::bridge::{
+    Bridge, Failure, MAX_LINE_BYTES, MAX_MESSAGE_CHARS, PROTOCOL, RequestId, Step,
 };
 use crate::resolve::settings::{MAX_SETTINGS_BYTES, Scripting, scripting};
 use crate::routes::registry::{MAX_PACKAGES, MAX_REPLY_BYTES, MAX_TEXT_CHARS, version_ok};
@@ -50,14 +56,91 @@ const NPM_FIELDS: [&str; 12] = [
 /// The shipped vendors file, read once per process.
 static VENDORS: OnceLock<Result<AppVendors, VendorsError>> = OnceLock::new();
 
-/// One reply from the Resolve bridge. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP6's bridge parser, whose checks can fail"
-)]
-pub fn resolve_reply(_data: &[u8]) -> Result<(), &'static str> {
+/// What the Resolve bridge writes, line by line, while it always has a request to answer. A line
+/// ends that request when it names it, with the error or else the result that it holds, or when
+/// it is too long to be read. Any other line leaves the request be. Each method then reads the
+/// result, and takes a change for done only when the result shows it.
+pub fn resolve_reply(data: &[u8]) -> Result<(), &'static str> {
+    let mut bridge = Bridge::default();
+    let nothing = bridge.started(MonoTime(0)).is_none();
+    if !nothing || bridge.on_line(format!("{{\"ready\":{PROTOCOL}}}").as_bytes()) != Ok(None) {
+        return Err("a bridge that is ready is not taken for one");
+    }
+    let (mut id, mut number) = ask(&mut bridge)?;
+    for line in data.split(|byte| *byte == b'\n') {
+        let too_long = line.len() > MAX_LINE_BYTES;
+        let said = serde_json::from_str::<Value>(&String::from_utf8_lossy(line));
+        let said = said.ok().filter(|said| said.is_object() && !too_long).unwrap_or_default();
+        let field = |name: &str| said.get(name).filter(|value| !value.is_null());
+        let names_it =
+            field("ready").is_none() && field("id").and_then(Value::as_u64) == Some(number);
+        let Ok(Some(answer)) = bridge.on_line(line) else {
+            if names_it || too_long {
+                return Err("an answer was passed over");
+            }
+            continue;
+        };
+        if !(names_it || too_long) || answer.id != id || answer.late {
+            return Err("a line ended a request that it does not answer");
+        }
+        let as_said = match &answer.outcome {
+            Ok(result) => field("error").is_none() && field("result") == Some(result),
+            Err(Failure::Refused { message, .. }) => field("error").is_some() && short(message),
+            Err(Failure::Unreadable(_)) => field("error").or_else(|| field("result")).is_none(),
+            Err(_) => false,
+        };
+        if !as_said {
+            return Err("an answer is not what its line holds");
+        }
+        if let Ok(result) = answer.outcome {
+            each_method_reads(&result)?;
+        }
+        (id, number) = ask(&mut bridge)?;
+    }
     Ok(())
+}
+
+/// Puts a request on its way, and gives the number that its answer has to name.
+fn ask(bridge: &mut Bridge) -> Result<(RequestId, u64), &'static str> {
+    let id = bridge.send(&Timelines, MonoTime(1)).map_err(|_| "a request was not taken")?;
+    let Step::Write(line) = bridge.step(MonoTime(0)) else {
+        return Err("a free bridge was not given its request");
+    };
+    let number = line.split('\t').next().and_then(|number| number.parse().ok());
+    Ok((id, number.ok_or("a request has no number")?))
+}
+
+/// Whether what is kept of a message is within its cap.
+fn short(message: &str) -> bool {
+    message.chars().count() <= MAX_MESSAGE_CHARS
+}
+
+/// Every method reads this result, as if it were its own.
+fn each_method_reads(result: &Value) -> Result<(), &'static str> {
+    let name = || "Holiday".to_owned();
+    // A list can stand for a map with its values in order, which no bridge of Eileen's writes.
+    let shown = result.is_array() || result.get("current").is_some_and(|now| now == "Holiday");
+    let changes = [
+        reads(&LoadProject { name: name() }, result)?,
+        reads(&SetTimeline { name: name() }, result)?,
+    ];
+    if changes.contains(&true) && !shown {
+        return Err("a change was taken for done that the result does not show");
+    }
+    reads(&Hello, result)?;
+    reads(&ProjectsRecent, result)?;
+    reads(&Timelines, result)?;
+    Ok(())
+}
+
+/// Whether a request takes this result for its own.
+fn reads<M: Method>(request: &M, result: &Value) -> Result<bool, &'static str> {
+    match request.read(Ok(result.clone())) {
+        Ok(_) => Ok(true),
+        Err(Failure::Unconfirmed) => Ok(false),
+        Err(Failure::Unreadable(why)) if short(&why) => Ok(false),
+        Err(_) => Err("a result was refused for another reason than what it holds"),
+    }
 }
 
 /// The settings file Resolve writes. A line added to it must count as it would in any file: one

@@ -134,9 +134,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and where it was never switched on one silent `hello` ends the call. `resolve::project` then
   asks which project and which timeline, each once. Wiring it to the process check and the bridge,
   and measuring it on the owner's PC, are still open.
+- 2026-12-24: the bridge's line protocol (acceptance 1 and 6, in part). `resolve::bridge` keeps the
+  requests and gives them to the script one at a time, and says when one has ended, whether Resolve
+  may have done it, and when the script is stuck. `resolve::bridge::methods` holds the first five
+  methods: `hello` and those that find the project and the timeline. A property test starts, stops
+  and jams the bridge at random, `resolve_reply` now fuzzes how its lines and results are read, and
+  `it::resolve` plays whole requests through the gate, the lines and the question which project,
+  with a made-up Resolve at the other end. The methods that read and edit a timeline, the script,
+  starting it through the supervisor and the tool handlers are still open.
 - 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
-  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281 and `resolve_settings` over
-  20,192,403, no failure.
+  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281, `resolve_settings` over
+  20,192,403 and `resolve_reply` over 3,229,790, no failure.
 
 ## Surprises
 
@@ -435,6 +443,55 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Studio](https://digitalproduction.com/2026/09/08/resolve-21-1-adds-mcp-and-finally-gets-presets/),
     and the two servers read here reach the free one through a script that the user starts from
     Resolve's own menu.
+- The Resolve bridge's line protocol (`wp6/resolve-bridge-protocol`), after reading how five programs
+  talk to a script beside Resolve, and how the Language Server Protocol's types tie a result to its
+  request:
+  - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
+    (`resolve_bridge.py`, `resolve_lua_bridge.lua`, `verified_write.py`, `project_switch.py` and
+    `api_truth.py`), [davinci-resolve-ai-bridge-mcp
+    1.15.1](https://www.npmjs.com/package/davinci-resolve-ai-bridge-mcp/v/1.15.1) (`rpc.lua`),
+    [resolve-mcp 0.1.0](https://www.npmjs.com/package/resolve-mcp/v/0.1.0) (all MIT),
+    [@prestyj/editor 0.8.69](https://www.npmjs.com/package/@prestyj/editor/v/0.8.69) (AGPL-3.0),
+    [@motionharness/bridge-davinci
+    0.4.1](https://www.npmjs.com/package/@motionharness/bridge-davinci/v/0.4.1) (GPL-3.0) and
+    [lsp-types 0.97.0](https://docs.rs/crate/lsp-types/0.97.0/source/src/request.rs) (MIT). Ideas
+    only; no code was copied.
+  - **Taken.** From davinci-resolve-mcp: a request runs at most once, and not at all when its time
+    was up before its turn, and a change counts once Resolve shows it. From @prestyj/editor, a first
+    line that says the script is up. From lsp-types, a type for each request that names the type of
+    its result.
+  - **Better here: Eileen knows whether an ended request may have run.** resolve-mcp and
+    @prestyj/editor write every request at once and count its time from then. One that ends behind
+    a slow one still waits in the script's input and runs later, after its caller was told that it
+    failed, and both throw that late answer away. Here one request is on its way at a time and the
+    others wait in Eileen, which costs nothing, since the script does them one by one anyway. A
+    request that ends while it waits was never sent, so nothing happened. One that ends on its way
+    may still be carried out: it is not sent again, and its late answer is passed on for the
+    journal, which has to undo it.
+  - **The first line**, `{"ready":1}`, comes before the script asks for Resolve, and gives the
+    version of the protocol. So the 5 s of a `hello` do not include a start, which took up to 9 s.
+  - **A bridge is stuck** when it gives no first line in 20 s, or no answer for 30 s after a
+    request's time was up. It is stopped then. What waits goes to the next one, and what was on its
+    way is not sent again.
+  - **The script passes on what Resolve says** and works nothing out, so that what can go wrong is
+    here, where it is tested. Resolve's own no is the exception: when a change gets False or nil from
+    Resolve, the script answers with the error `refused`, and never with a result. A list may come
+    as `{}`, which is how Lua writes an empty one.
+  - **Other than section 2.7 says**, which an amendment is to change: the first line, errors with a
+    code, and one request at a time.
+  - **For the script**, from what davinci-resolve-mcp's users measured:
+    - It flushes each line, writes a request's id back as a number, and NaN and infinity as null.
+    - A change of timeline during a render can hang the render, and closing the project hangs all
+      later ones, so `set_timeline` and `load_project` answer `rendering`.
+    - `load_project` saves the open project first and answers `unsaved` when Resolve does not. The
+      project behind the Project Manager was never saved, and `SaveProject` cannot save it, or does
+      not even return. So one without a timeline, clip or bin is left as it is.
+    - A list can lag behind a change. When one does not show, the script looks again after 0.1 s and
+      0.4 s.
+    - One empty answer of `GetCurrentProject` can be a failed read. So the script asks twice, and
+      then for the database: without one it answers `no_answer`, and not `no_project`.
+  - **Limits.** The times are first choices, but for the start and `hello`. Nothing here has met a
+    real `fuscript` yet.
 
 ## Outcome
 

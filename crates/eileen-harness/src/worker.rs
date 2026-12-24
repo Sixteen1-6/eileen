@@ -187,6 +187,7 @@ fn needs_init(line: &Line) -> bool {
         | Line::Malformed { .. } => true,
         Line::Result(result) => !result.is_error,
         Line::Init(_)
+        | Line::CallFailed(_)
         | Line::RateLimit(_)
         | Line::HookStarted(_)
         | Line::HookResponse(..)

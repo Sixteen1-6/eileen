@@ -9,34 +9,34 @@
 //!   thread that heard it; one the core's full queue refuses waits for the component's thread,
 //!   and so for a call of the host's that is under way.
 //! - **Mute and unmute.** The host has already decided whether a device made a press or a click:
-//!   `ToggleMute` when one did, `SetMute(true)` when nothing vouches for it. A toggle goes on only
-//!   at a mute the core told of, that the tray has shown for [`REACTION`]; any other press goes on
-//!   as `SetMute(true)`. A press made to mute can come after another mute, a spoken one say, and a
-//!   toggle would then open the microphone. Each change of the core's mute is numbered, a drawing
-//!   carries the number of the mute it was made for, and the second starts only when the host
-//!   answers that it drew that very mute: a drawing refused, late past the host's deadline, or
-//!   made for a mute the core has since undone starts none, so a press the host hears late
-//!   because it was drawing is still in time. A press tells nothing of what the user saw, not
-//!   even their own: they may press twice at a tray that never showed the first. Once the core
-//!   takes a toggle, no press toggles until a snapshot changes the mute, or a keep passes with
-//!   none, and a drawing after that has shown the mute for [`REACTION`]: a mute from elsewhere
-//!   can come between, held and merged with the answer by the driver, and a second toggle would
-//!   undo it unseen. A snapshot that leaves the mute as it was answers nothing, since a toggle
-//!   always changes the core's mute: it may have been made before the core read the press, or
-//!   merged the answer with another mute. The keep, which draws the tray in any case, rests on the
-//!   core reading its queue well within [`KEEP_EVERY`]. A drawing refused,
-//!   or a host found [`GONE`], forgets what the tray showed, even a mute the user knew. The test
-//!   of every order of mutes, drawings, pauses, presses, mutes from elsewhere, snapshots made
-//!   before the core read a press, and a queue that fills and empties holds the rule, against the
-//!   core's own mute too. The price: a user who
-//!   says "mute" and within the second presses to unmute stays muted, and so does every press
-//!   while the tray cannot show the mute; the hotkey then only mutes, until a drawing works, and
-//!   the log says so ([`Way::MutesOnly`]). One press more is the smaller mistake; the other is a
-//!   microphone that is on while they believe it is off.
+//!   `ToggleMute` when one did, `SetMute(true)` when nothing vouches for it. A device's press goes
+//!   on as `UserInput::MutePress`, numbered in the order heard and above the last press the core
+//!   has answered, carrying what the user saw: the core's mute and its number (`MuteMark::epoch`)
+//!   when the tray has shown that mute for [`REACTION`], or nothing. The core unmutes only the
+//!   mute whose number the press names and mutes on every other press, so the compare and the
+//!   change are one step of the core's and nothing can come between: a mute from elsewhere, a
+//!   second quick press (it carries the same old number), a snapshot made before the core read
+//!   the press, or a driver that merges two snapshots into one. A drawing carries the mute and
+//!   number it was made for, and the second starts only when the host answers that it drew that
+//!   very mute: a drawing refused, late past the host's deadline, or made for a mute the core has
+//!   since left starts none, so a press the host hears late because it was drawing is still in
+//!   time. Every snapshot names the last press the core took (`MuteMark::answers`), changed or
+//!   not, which is how presses stay numbered above every answered one. A core that starts again
+//!   (its number or its answer goes back) may give an old number again, so the user knows its
+//!   mute only once the tray has shown it for [`REACTION`] again (the tray is not drawn again
+//!   when it already shows that mute), and a press that waits from the last life becomes a
+//!   mute. A drawing refused, or a host found [`GONE`], forgets
+//!   what the tray showed, even a mute the user knew. The test of every order of mutes, drawings,
+//!   pauses, presses, mutes from elsewhere, snapshots made before the core read a press, and a
+//!   queue that fills and empties holds the rule, against a model of the core's compare. The
+//!   price: a user who says "mute" and within the second presses to unmute stays muted, and so
+//!   does every press while the tray cannot show the mute; the hotkey then only mutes, until a
+//!   drawing works, and the log says so ([`Way::MutesOnly`]). One press more is the smaller
+//!   mistake; the other is a microphone that is on while they believe it is off.
 //! - **Presses that wait.** A core whose input queue is full gets the press again every
-//!   [`OFFER_AGAIN`], judged again each time: a mute that changed while it waited makes it
-//!   `SetMute(true)`. Presses that wait together become one mute: the user pressed twice without
-//!   seeing an answer, and stopping the microphone is the reading that is always safe.
+//!   [`OFFER_AGAIN`] as it was made: the core judges what it saw when it reads it. Presses that
+//!   wait together become one `SetMute(true)`: the user pressed twice without seeing an answer,
+//!   and stopping the microphone is the reading that is always safe.
 //! - **The tray's truth.** The tray shows the mute of the core's last `Hud` snapshot and nothing
 //!   of its own: a click moves nothing until the core answers, and a core that starts again is
 //!   followed from its first snapshot. Until one arrives the tooltip says Eileen is starting. The
@@ -84,8 +84,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
-use eileen_contracts::hud::MicState;
-use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
+use eileen_contracts::hud::{HudState, MicState, MuteSeen};
+use eileen_contracts::ids::{Envelope, MonoTime, PressId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 
 use crate::{PlatformError, ShellHost, TrayItem, TrayState};
@@ -294,10 +294,12 @@ struct Desk {
 struct State {
     /// A press the core's queue has not taken yet.
     waiting: Option<UserInput>,
-    /// The mute of the core's last snapshot; `None` before the first.
-    muted: Option<bool>,
-    /// Raised at each change of `muted`, so that a drawing tells which mute it showed.
-    mute_seq: u64,
+    /// The mute of the core's last snapshot and its number; `None` before the first.
+    mark: Option<MuteSeen>,
+    /// The last press the core's last snapshot says it took.
+    answers: Option<PressId>,
+    /// The next press's number: above every one the core has answered.
+    next_press: u64,
     /// What the user can know of the mute.
     notice: Notice,
     toasts: VecDeque<Toast>,
@@ -322,10 +324,6 @@ enum Notice {
     Shown,
     /// They know: the tray showed this mute for [`REACTION`].
     Known,
-    /// A toggle went to the core, and no snapshot has changed the mute since, nor has a keep
-    /// passed. The mute they saw is about to change, and another may come between unheard, so no
-    /// drawing shows anything until then.
-    Asked,
 }
 
 /// Where the component's thread is.
@@ -341,8 +339,7 @@ enum Phase {
 
 /// What the thread has to do now.
 struct Work {
-    muted: Option<bool>,
-    mute_seq: u64,
+    mark: Option<MuteSeen>,
     toasts: VecDeque<Toast>,
     /// Whether to ask for what is missing, and for the tray, though nothing changed.
     keep: bool,
@@ -357,22 +354,43 @@ impl State {
             self.news_since = None;
         }
         (news || !kept).then(|| Work {
-            muted: self.muted,
-            mute_seq: self.mute_seq,
+            mark: self.mark,
             toasts: std::mem::take(&mut self.toasts),
             keep: !kept,
         })
     }
 
-    /// Whether a press may go on as a toggle now: at a mute the core told of, that the tray has
-    /// shown for [`REACTION`].
-    const fn may_toggle(&self) -> bool {
-        matches!((self.muted, self.notice), (Some(true), Notice::Known))
+    /// A device's press now: numbered, and carrying the mute the tray has shown for
+    /// [`REACTION`], if any.
+    fn press(&mut self) -> UserInput {
+        let press = PressId(self.next_press);
+        self.next_press = self.next_press.saturating_add(1);
+        let seen = self.mark.filter(|mark| mark.muted && self.notice == Notice::Known);
+        UserInput::MutePress { press, seen }
     }
 
     /// Whether the tray shows a mute the user may not know of yet.
     const fn unseen(&self) -> bool {
-        matches!((self.muted, self.notice), (Some(true), Notice::Shown))
+        matches!((self.mark, self.notice), (Some(MuteSeen { muted: true, .. }), Notice::Shown))
+    }
+
+    /// The core's snapshot `hud`: a new mute, or a core that started again, is news, and the
+    /// user knows it only once the tray has shown it for [`REACTION`]. A press waiting from the
+    /// core's last life names none of its mutes: it becomes a mute.
+    fn told(&mut self, hud: &HudState) {
+        let mark = MuteSeen { muted: hud.mic == MicState::Muted, epoch: hud.mute.epoch };
+        let again =
+            self.mark.is_some_and(|old| mark.epoch < old.epoch) || hud.mute.answers < self.answers;
+        if again && self.waiting.is_some() {
+            self.waiting = Some(UserInput::SetMute(true));
+        }
+        if let Some(PressId(answered)) = hud.mute.answers {
+            self.next_press = self.next_press.max(answered.saturating_add(1));
+        }
+        self.answers = hud.mute.answers;
+        if again || self.mark != Some(mark) {
+            (self.mark, self.notice, self.news) = (Some(mark), Notice::Unshown, true);
+        }
     }
 
     /// An effect the core made at `made` puts the keep off by no more than [`KEEP_EVERY`] from
@@ -409,29 +427,29 @@ impl Desk {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the user asked, from the thread that heard it. Only a press at a mute the core has
-    /// told of, and the tray has shown for [`REACTION`], may go on as a toggle. A press tells
-    /// nothing of what the user saw.
-    fn ask(&self, asked: UserInput) {
+    /// What the user asked, from the thread that heard it: a device's press goes on as a
+    /// `MutePress` with what the tray showed, anything else as a mute. A press that comes while
+    /// another waits makes both one mute.
+    fn ask(&self, asked: &UserInput) {
         let mut state = self.lock();
-        let may_toggle = state.waiting.is_none() && state.may_toggle();
-        self.offer(&mut state, if may_toggle { asked } else { UserInput::SetMute(true) });
+        let input = if *asked == UserInput::ToggleMute && state.waiting.is_none() {
+            state.press()
+        } else {
+            UserInput::SetMute(true)
+        };
+        self.offer(&mut state, input);
         drop(state);
         self.changed.notify_one();
     }
 
     /// Offers the core `input`, which waits when the queue is full. Under the lock, so that two
-    /// presses keep their order. Once the core takes a toggle, every press only mutes until the
-    /// core's answer has been shown for [`REACTION`].
+    /// presses keep their order.
     fn offer(&self, state: &mut State, input: UserInput) {
         let body = Input::User(input.clone());
         // The driver stamps it.
         let envelope =
             Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body };
         let taken = self.inputs.send(envelope).is_ok();
-        if taken && input == UserInput::ToggleMute {
-            state.notice = Notice::Asked;
-        }
         state.waiting = (!taken).then_some(input);
     }
 
@@ -440,13 +458,7 @@ impl Desk {
         let mut state = self.lock();
         state.made(effect.mono);
         if let Effect::Hud(hud) = effect.body {
-            let muted = hud.mic == MicState::Muted;
-            // Only a change answers a toggle, which always changes the core's mute: a snapshot
-            // that leaves it as it was may have been made before the core read the press.
-            if state.muted != Some(muted) {
-                state.mute_seq += 1;
-                (state.muted, state.notice, state.news) = (Some(muted), Notice::Unshown, true);
-            }
+            state.told(&hud);
         } else if let Effect::Notify(toast) = effect.body
             && state.toasts.len() < TOASTS_MAX
         {
@@ -457,15 +469,14 @@ impl Desk {
         self.changed.notify_one();
     }
 
-    /// The tray shows the mute numbered `drawn` now, as the host answered, or nothing it can
-    /// vouch for: a drawing was refused, and the icon may be gone. From here the user may see
-    /// that mute, but no other: not one the core undid while the tray drew it, nor a later one,
-    /// which waits for its own drawing, nor one a toggle is changing.
-    fn drew(&self, drawn: Option<u64>) {
+    /// The tray shows the mute `drawn` now, by its number, as the host answered, or nothing it
+    /// can vouch for: a drawing was refused, and the icon may be gone. From here the user may
+    /// see that mute, but no other: not one the core left while the tray drew it, nor a later
+    /// one, which waits for its own drawing.
+    fn drew(&self, drawn: Option<MuteSeen>) {
         let mut state = self.lock();
-        let shown = drawn == Some(state.mute_seq) && state.muted == Some(true);
+        let shown = drawn.is_some_and(|drawn| drawn.muted) && drawn == state.mark;
         state.notice = match state.notice {
-            Notice::Asked => Notice::Asked,
             Notice::Unshown | Notice::Shown | Notice::Known if !shown => Notice::Unshown,
             Notice::Unshown => Notice::Shown,
             notice @ (Notice::Shown | Notice::Known) => notice,
@@ -512,21 +523,13 @@ impl Desk {
         }
     }
 
-    /// A pause ended with nothing new in it. A press that waited is judged again: the mute it
-    /// was made for may have changed since, and a toggle would then open the microphone.
+    /// A pause ended with nothing new in it. A press that waited is offered again as it was
+    /// made: the core compares what it saw with its own mute when it reads it.
     fn lapse(&self, state: &mut State) {
         match state.waiting.take() {
-            Some(input) if state.may_toggle() => self.offer(state, input),
-            Some(_) => self.offer(state, UserInput::SetMute(true)),
+            Some(input) => self.offer(state, input),
             None if state.unseen() => state.notice = Notice::Known,
-            None => {
-                // A keep with no change since a toggle: the core read it long since, and another
-                // mute merged with its answer. The keep draws it, and that drawing counts.
-                if state.notice == Notice::Asked {
-                    state.notice = Notice::Unshown;
-                }
-                state.kept = false;
-            }
+            None => state.kept = false,
         }
     }
 
@@ -580,7 +583,7 @@ struct Keeper<H> {
     /// The host was opened at the last keep or since, so one that ends waits for the next keep.
     fresh: bool,
     /// What the tray shows, and for which mute, once the host took it.
-    drawn: Option<(u64, TrayState)>,
+    drawn: Option<(Option<MuteSeen>, TrayState)>,
     /// What was last told.
     told: Option<Mutes>,
     toasts: Way,
@@ -616,7 +619,7 @@ impl<H: ShellHost> Keeper<H> {
         {
             self.hotkey = host.register_hotkey(chord, self.parts.mute.hotkey).into();
         }
-        let wanted = (work.mute_seq, self.tray(work.muted));
+        let wanted = (work.mark, self.tray(work.mark.map(|mark| mark.muted)));
         let mut gone = false;
         if (work.keep || self.drawn.as_ref() != Some(&wanted)) && self.desk.running() {
             let shown = Way::from(host.set_tray(wanted.1.clone()));
@@ -636,7 +639,7 @@ impl<H: ShellHost> Keeper<H> {
                 self.told = Some(ways);
             }
         }
-        self.desk.drew(self.drawn.as_ref().map(|(mute_seq, _)| *mute_seq));
+        self.desk.drew(self.drawn.as_ref().and_then(|(mark, _)| *mark));
         if gone {
             self.host = None;
             if !self.fresh {
@@ -657,7 +660,7 @@ impl<H: ShellHost> Keeper<H> {
 
     fn open(&mut self) {
         let desk = Arc::clone(&self.desk);
-        match (self.parts.open)(Box::new(move |asked| desk.ask(asked))) {
+        match (self.parts.open)(Box::new(move |asked| desk.ask(&asked))) {
             Ok(host) => (self.host, self.unopened) = (Some(host), None),
             Err(why) if self.unopened.as_ref() == Some(&why) => {}
             Err(why) => {
