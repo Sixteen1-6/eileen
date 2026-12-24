@@ -567,7 +567,7 @@ pub(crate) fn refused(reason: DriverError) -> ClaudeSession {
 fn worker_with(session: Session, redactor: Arc<Redactor>) -> ClaudeWorker {
     let mut worker = ClaudeWorker::new(HarnessConfig::default(), redactor);
     worker.cli.session = Some(session);
-    worker.bound = true;
+    worker.bound = Some(Instant::now());
     worker
 }
 

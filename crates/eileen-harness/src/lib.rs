@@ -63,13 +63,13 @@
 //!   class with exactly the session's environment, and its hook and shim tokens are registered
 //!   with the process's redactor until its last stderr line is logged; only its scratch
 //!   working folder is created, and a repository named as its working folder must exist; every
-//!   write to it and every wait for its readiness or its exit has a deadline, and a wait for
-//!   its exit keeps its deadline across dropped calls; a write that fails or passes its
+//!   write to it and every wait for its readiness, its job's first init or its exit has a
+//!   deadline, which a dropped call does not start again; a write that fails or passes its
 //!   deadline ends the session, since part of a line may have reached the CLI; cancel kills its
 //!   Job Object and waits for the job to empty, also when a dropped call left it waiting for its
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
-//!   (`eileen-stub-harness::it::worker`, `worker::claude::tests`).
+//!   (`eileen-stub-harness::it::worker` and `it::first_turn`, `worker::claude::tests`).
 //! - `--model` carries only a full id: `session_files` refuses any other model text; the
 //!   component resolves a session's model name in that session's task, before its spawn, one
 //!   resolution at a time and only for that session's alias, while a name already resolved
@@ -216,7 +216,8 @@
 //!   requests, which it answers before any user line, and the D77 memory check runs at the
 //!   first turn's init (the amendment of 2026-11-01, #161). The core binds on
 //!   `WorkerEvent::Ready` and holds hooks until `WorkerEvent::Init`. A worker's failed policy
-//!   check gives `WorkerEvent::Refused` before `Exited`, with no line from the refused turn.
+//!   check gives `WorkerEvent::Refused` before `Exited`, with no line from the refused turn, and
+//!   so does a job with no init by its deadline, since a CLI can take a line and write nothing.
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.
@@ -252,7 +253,7 @@
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
 //!   (`eileen` not connected, a memory folder, a version too old, no sign-in, an account on hold,
 //!   say), with Eileen's session id and the driver's reason. `worker.fault` (warn) covers every other
-//!   start failure, failed writes, a silent brain turn, a call to the model that the CLI gave up
+//!   start failure, failed writes, a turn gone silent, a call to the model that the CLI gave up
 //!   on (with its cause, by a name the vendor lists), a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
 //!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
@@ -314,8 +315,9 @@ pub use worker::{
 /// way, and every session also turns workflows off by the environment.
 pub const SUBAGENT_TOOLS: [&str; 3] = ["Task", "Agent", "Workflow"];
 
-/// How long a Claude session may take from its spawn to being ready for its job by default. A
-/// worker's cold start under load took 30 to 111 s (section 0).
+/// How long a Claude session may take by default from its spawn to being ready for its job, and
+/// then a worker from its job's line to that job's first init. A worker's cold start under load took
+/// 30 to 111 s (section 0).
 pub const INIT_DEADLINE: Duration = Duration::from_secs(120);
 
 /// What the harness reads at start. WP3 adds the rest of its fields (the pool sizes) as it
@@ -348,8 +350,8 @@ pub struct HarnessConfig {
     /// a worker has. The composition root answers the dispatcher from a clone of it, which asks
     /// for the origin of each session's tool calls (section 2.12).
     pub doing: Doing,
-    /// How long a session may take from its spawn to being ready for its job
-    /// ([`INIT_DEADLINE`]).
+    /// How long a session may take from its spawn to being ready for its job, and then a worker to
+    /// begin it ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
     /// The brain the component keeps; `None` serves no brain effect, as for the stub drivers.
     pub brain: Option<BrainSetup>,
