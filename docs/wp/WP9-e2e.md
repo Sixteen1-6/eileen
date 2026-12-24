@@ -71,7 +71,7 @@ The first piece of the evaluation framework (BUILD.md section 4.9, decision D87,
   once (`cases_needed`). B8's three pairs can show a direction and never a proof.
 
 Read first, at the commits the module doc names: Pi, Harbor, tau2-bench and Inspect. The first
-real run waits for the owner's word, because it spends his Claude plan and then his usage credits.
+real run waits for the owner's word, because it spends his Claude plan's included limits.
 
 ### 2026-12-23: a whole run, rehearsed (`wp9/eval-runner`)
 
