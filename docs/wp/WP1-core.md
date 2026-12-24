@@ -509,7 +509,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   when its snapshot holds a mute. That turn-off waits for the resumed core's first step, and
   `eileen-runtime`'s driver steps the core only when an input arrives, so until one does the
   microphone stays captured: the runtime should step a resumed core at once, or the audio
-  component start with capture off (WP2 and WP4). Every replay runs the device's callbacks
+  component start with capture off (WP2 and WP4). Closed by `wp2/first-step`: the driver steps
+  every core once before any component starts, and the audio component takes a waiting mute
+  before it opens the microphone. Every replay runs the device's callbacks
   between its inputs, as the run did, so it judges 2, 3 and 9 as the run judged them. Tests:
   `eileen-sim::it::barge_in::every_step::*` (windows slower than the speech process sends
   them, reported at the next step and again by a replay, a stop report ahead of the device and
