@@ -29,7 +29,7 @@ const REMEMBERED: usize = 1024;
 pub(super) const SLEPT: &str = "this computer was asleep meanwhile";
 
 /// How a request ends.
-pub(super) type Answer = Result<Body, MeshError>;
+pub(crate) type Answer = Result<Body, MeshError>;
 
 /// A request somebody waits for.
 #[derive(Debug)]
@@ -76,7 +76,7 @@ enum Listing {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct State {
+pub(crate) struct State {
     follow: Follow,
     /// In the order they were asked.
     orders: BTreeMap<u64, Order>,
@@ -98,7 +98,7 @@ impl State {
     ///
     /// What was asked before `since` ends instead. Only a sleep of this computer leaves any of it
     /// here, and by now nobody may want it done.
-    pub(super) fn up(&mut self, run: &RunId, since: Duration) -> Vec<Happened> {
+    pub(crate) fn up(&mut self, run: &RunId, since: Duration) -> Vec<Happened> {
         for (_, order) in self.orders.extract_if(.., |_, order| order.asked < since) {
             let away = || MeshError::Away(SLEPT.to_owned());
             // Nobody may wait for it any more.
@@ -120,7 +120,7 @@ impl State {
 
     /// Takes a request that is asked `now`, and gives its number. `None` when [`MAX_CARRIED`] wait
     /// already.
-    pub(super) fn ask(
+    pub(crate) fn ask(
         &mut self,
         name: &str,
         with: Body,
@@ -139,7 +139,7 @@ impl State {
     }
 
     /// Forgets request `number`, and says whether it was ever made. `None` when it has ended.
-    pub(super) fn give_up(&mut self, number: u64) -> Option<bool> {
+    pub(crate) fn give_up(&mut self, number: u64) -> Option<bool> {
         self.orders.remove(&number).map(|order| order.made > 0)
     }
 
@@ -154,7 +154,7 @@ impl State {
     ///
     /// What an earlier run may have done is not asked of this one, neither when it was on its way
     /// nor when somebody asks the same again.
-    pub(super) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
+    pub(crate) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
         if self.list == Listing::Wanted {
             let Ok(id) = ask(name::LIST, &Body::new()) else { return };
             self.open.insert(id, Asked::List);
@@ -204,7 +204,7 @@ impl State {
     }
 
     /// Takes what the connection brought, and gives what is to be told of it.
-    pub(super) fn heard(&mut self, heard: Heard) -> Vec<Happened> {
+    pub(crate) fn heard(&mut self, heard: Heard) -> Vec<Happened> {
         let (id, answer) = match heard {
             Heard::Answer { id, answer } => (id, Some(answer)),
             Heard::Expired(id) => (id, None),

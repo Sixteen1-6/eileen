@@ -46,7 +46,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-use self::state::State;
+pub(crate) use self::follow::{MAX_LEFT, MAX_READS};
+pub(crate) use self::state::{Answer, State};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;

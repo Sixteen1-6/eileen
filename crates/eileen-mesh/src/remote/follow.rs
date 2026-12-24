@@ -17,10 +17,10 @@ pub(super) const MAX_FOLLOWED: usize = 1024;
 /// The most pages on their way at once. One takes up to 128 KiB, and answers to orders go out behind
 /// them. Eight at 40 KiB a second took so long that the connection was given up before they arrived;
 /// two arrive at 20 KiB a second too, and orders get their answers meanwhile.
-pub(super) const MAX_READS: usize = 2;
+pub(crate) const MAX_READS: usize = 2;
 
 /// How many of the latest agents that are followed no more are remembered.
-pub(super) const MAX_LEFT: usize = 1024;
+pub(crate) const MAX_LEFT: usize = 1024;
 
 /// One agent.
 #[derive(Debug, Default)]
