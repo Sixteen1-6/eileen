@@ -614,6 +614,7 @@ fn what_gets_no_answer_in_time_is_asked_again_over_the_same_connection() {
     let list = late(&mut state, name::LIST);
     assert_eq!(state.heard(Heard::Answer { id: list, answer: Ok(listed([])) }), []);
     let asked = late(&mut state, ORDER);
+    assert_eq!(state.asked.len(), 1, "remembered once, however often it is made");
     assert_eq!(state.heard(Heard::Answer { id: asked, answer: Ok(Body::new()) }), []);
     assert_eq!(answer.try_recv().unwrap(), Ok(Body::new()));
     assert_eq!(state.heard(runs(2).news(id(1))), []);

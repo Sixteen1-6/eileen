@@ -191,7 +191,8 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
 #[tokio::test(start_paused = true)]
 async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes() {
     let host = host();
-    let (mut home, mut here) = linked_over(slow(2 * 1024 * 1024)).await;
+    // What waits to be sent takes longer than a goodbye may.
+    let (mut home, mut here) = linked_over(slow(768 * 1024)).await;
     let serves = async {
         let end = talk(&mut here, Some(&host), None).await;
         here.close().await;
