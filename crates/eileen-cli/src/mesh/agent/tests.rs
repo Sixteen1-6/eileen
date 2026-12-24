@@ -364,10 +364,10 @@ fn what_waits_too_long_or_is_too_much_is_refused() {
     bench.ask(2, "Which one?");
     bench.pass(HOLD.saturating_sub(Duration::new(4, 1)));
     assert_eq!(bench.acts(), []);
-    // The init that comes with the deadline comes too late for it.
-    bench.now += Duration::from_nanos(1);
+    bench.pass(Duration::from_nanos(1));
+    assert_eq!(bench.acts(), [Act::Hook(1, false)]);
     bench.did(init());
-    assert_eq!(bench.acts(), [Act::Hook(1, false), started(), asked("Which one?", 1)]);
+    assert_eq!(bench.acts(), [started(), asked("Which one?", 1)]);
 
     let mut bench = Bench::new();
     bench.acts();

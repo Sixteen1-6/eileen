@@ -216,7 +216,7 @@ impl Agent {
         [held, open, ending].into_iter().flatten().min()
     }
 
-    /// Lets time pass.
+    /// Does what is due. An answer or an init that comes before this was called still counts.
     pub fn tick(&mut self, now: Duration, out: &mut impl Out) {
         while let Some((_, late)) = self.held.pop_front_if(|(until, _)| *until <= now) {
             self.settle(late, false, now, out);
@@ -233,7 +233,6 @@ impl Agent {
 
     /// Takes what the session sends.
     pub fn heard(&mut self, heard: Heard, now: Duration, out: &mut impl Out) {
-        self.tick(now, out);
         match heard {
             Heard::Did(event) => self.did(event, now, out),
             Heard::Hook(HookRequest::PreToolUse { request, tool_name, paths, .. }) => {
@@ -268,7 +267,6 @@ impl Agent {
 
     /// Takes what the home says.
     pub fn told(&mut self, told: Told, now: Duration, out: &mut impl Out) {
-        self.tick(now, out);
         if self.ending.is_some() {
             return;
         }
