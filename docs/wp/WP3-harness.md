@@ -932,8 +932,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::component_brain::a_question_waits_for_the_one_before_it_when_the_cli_takes_no_interrupt`,
     `it::brain::an_interrupted_turn_runs_until_its_own_result`,
     `it::brain::a_turn_takes_no_interrupt_before_its_own_init`,
-    `it::play::an_interrupt_during_a_delay_is_answered_at_once_and_ends_it` and
-    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays`.
+    `it::play::an_interrupt_during_a_delay_is_answered_at_once_and_ends_it`,
+    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays` and
+    `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`.
 
 ## Surprises
 
