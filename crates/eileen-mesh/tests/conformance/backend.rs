@@ -94,6 +94,10 @@ fn said(words: &str) -> AgentEvent {
     AgentEvent::Said { text: Untrusted::new(words.to_owned()) }
 }
 
+fn agent(number: u128) -> AgentId {
+    AgentId::from_parts(7, number)
+}
+
 /// A backend and the computer it is tried on. Each case takes agent ids of its own, so all of them
 /// can run on one computer.
 pub(super) struct Bench<'a> {
@@ -150,9 +154,9 @@ impl Bench<'_> {
             self.backend.tell(&self.machine, self.words(2, input, words)).await.unwrap();
         }
         assert_eq!(self.settled(2).await, AgentState::Idle);
-        let turns = |entry: AgentEntry| match entry.event {
-            AgentEvent::TurnEnded { failed: false, summary } => Some(summary.get().clone()),
-            _ => None,
+        let turns = |entry: AgentEntry| {
+            let AgentEvent::TurnEnded { failed: false, summary } = entry.event else { return None };
+            Some(summary.get().clone())
         };
         let turns: Vec<_> = self.all(2).await.into_iter().filter_map(turns).collect();
         assert_eq!(turns, ["said one", "said two", "said three"]);
@@ -218,7 +222,7 @@ impl Bench<'_> {
             assert_eq!(last, AgentEvent::Ended { reason });
             let tell = self.words(number, 1, "still there?");
             assert_eq!(refused(self.backend.tell(&self.machine, tell).await), ENDED);
-            self.backend.stop(&self.machine, self.agent(number)).await.unwrap();
+            self.backend.stop(&self.machine, agent(number)).await.unwrap();
         }
     }
 
@@ -232,7 +236,7 @@ impl Bench<'_> {
     }
 
     async fn what_is_not_there_is_refused(&self) {
-        let nobody = self.agent(999);
+        let nobody = agent(999);
         let read = ReadAgent { agent: nobody, after: 0, limit: 1 };
         assert_eq!(refused(self.backend.read(&self.machine, read).await), NO_AGENT);
         assert_eq!(refused(self.backend.stop(&self.machine, nobody).await), NO_AGENT);
@@ -255,7 +259,7 @@ impl Bench<'_> {
         let mut wanted = BTreeMap::new();
         for number in numbers {
             assert_eq!(self.settled(number).await, AgentState::Idle);
-            wanted.insert(self.agent(number), self.all(number).await);
+            wanted.insert(agent(number), self.all(number).await);
         }
         let told = timeout(PATIENCE, self.told(events, &wanted)).await.unwrap();
         assert_eq!(told, wanted, "what is told is what is read");
@@ -283,13 +287,9 @@ impl Bench<'_> {
         told
     }
 
-    fn agent(&self, number: u128) -> AgentId {
-        AgentId::from_parts(7, number)
-    }
-
     fn task(&self, number: u128, task: &str) -> StartAgent {
         StartAgent {
-            agent: self.agent(number),
+            agent: agent(number),
             route: Route::CLAUDE,
             label: "player".to_owned(),
             folder: String::new(),
@@ -300,7 +300,7 @@ impl Bench<'_> {
 
     fn words(&self, number: u128, input: u128, text: &str) -> TellAgent {
         let input = AgentInputId::from_parts(7, number * 1000 + input);
-        TellAgent { agent: self.agent(number), input, text: text.to_owned() }
+        TellAgent { agent: agent(number), input, text: text.to_owned() }
     }
 
     async fn start(&self, number: u128, task: &str) -> AgentId {
@@ -310,7 +310,7 @@ impl Bench<'_> {
     /// Waits for the agent, and gives the state that ended the wait.
     async fn settled(&self, number: u128) -> AgentState {
         let asked = Instant::now();
-        let agent = self.backend.wait(&self.machine, self.agent(number), PATIENCE).await.unwrap();
+        let agent = self.backend.wait(&self.machine, agent(number), PATIENCE).await.unwrap();
         assert!(asked.elapsed() < PATIENCE, "{:?} did not end the wait", agent.state);
         agent.state
     }
@@ -318,7 +318,7 @@ impl Bench<'_> {
     /// Looks until the agent is in a state.
     async fn reaches(&self, number: u128, wanted: impl Fn(AgentState) -> bool) {
         let looks = async {
-            let read = ReadAgent { agent: self.agent(number), after: 0, limit: 1 };
+            let read = ReadAgent { agent: agent(number), after: 0, limit: 1 };
             while !wanted(self.backend.read(&self.machine, read).await.unwrap().agent.state) {
                 sleep(Duration::from_millis(5)).await;
             }
@@ -331,7 +331,7 @@ impl Bench<'_> {
         let mut all: Vec<AgentEntry> = Vec::new();
         loop {
             let after = all.last().map_or(0, |entry| entry.seq);
-            let read = ReadAgent { agent: self.agent(number), after, limit: 3 };
+            let read = ReadAgent { agent: agent(number), after, limit: 3 };
             let page = self.backend.read(&self.machine, read).await.unwrap();
             if page.entries.is_empty() {
                 let numbers: Vec<_> = all.iter().map(|entry| entry.seq).collect();
