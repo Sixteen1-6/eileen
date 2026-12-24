@@ -113,11 +113,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
   lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
   knows, a scenario share's preview with its redaction count, a job's changes, a settings
   proposal, an error with its fix, the about panel with each credit's licence and attribution,
-  and a question from the user's own Claude session. Their only control is Close; each says how
-  to answer by voice where it asks something. Acceptance 10 stays open: the about panel is cut
-  like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
-  needs a way to page through it, and the test against `NOTICE` comes with the credits'
-  generator.
+  and a question from the user's own Claude session. Their only control is Close, apart from an
+  error's Fix button (below); each says how to answer by voice where it asks something.
+  Acceptance 10 stays open: the about panel is cut like any panel on a short work area, so
+  listing every credit of `NOTICE` and `models.toml` needs a way to page through it, and the
+  test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
   picker. Options and images answer with `Answer` and their place; a question's options and a
@@ -166,6 +166,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
   entry now also draws each state it accepts on three monitors and clicks every control. It checks
   that everything stays inside its window and the work area, that no point has two things to click,
   and that a settled control sends its own input.
+- An error's Fix button (toward acceptance 9): `HudPanel::Error` has the error's `id`, and the
+  panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
+  when the label shows nothing) that sends `HudInput::Fix` with that id. The phrase comes first, so
+  a short work area that cuts the button still says how to run the fix.
 
 ## Surprises
 
@@ -186,11 +190,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
   The HUD's mic button would then mute on Linux too, where no click counts as physical.
 
-- `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
-  (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
-  panel says `Say "fix it" to <label>`. The same holds for a settings proposal: `HudInput` has no
-  way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
-  session's question has no option to click, so it says "Answer by voice."
+- `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
+  says "Say yes to apply it.", and a Claude session's question has no option to click, so it
+  says "Answer by voice."
 
 - `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
   `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
@@ -359,6 +361,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
     of five mutes and clicks on the mic (32,768) against the same rules written over the whole
     history (`session::tests::every_order`).
+- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
+  amendment that pins the `hud` module.
+  - **Read.** Handy's
+    [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
+    and
+    [notices.ts](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/lib/notices.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** What the user answers names the error they saw, so a newer one that took its
+    place is left alone.
+  - **Better here.** Handy names a notice by its kind, so a second failure of the same kind is
+    dismissed unseen; an id tells the two apart, for Close as well (`eileen_hud::session`). Handy's
+    notices explain what to do. Here one click, or "fix it", does it.
 - A state line the HUD cannot read leaves the last state on the strip, and the mic's row says
   "Display out of date" until a line it can read comes.
   - **Read.** i3bar's
