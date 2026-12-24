@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use eileen_rt::task::spawn;
 use tokio::io::{AsyncReadExt as _, DuplexStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Instant, sleep, timeout};
 
-use super::world::{Computer, HOME, Wires, connected, id, key, paired, parts};
+use super::world::{Computer, HOME, Wires, connected, id, key, paired, parts, reached_at};
 use super::{SECOND, told};
 use crate::backend::{Carry as _, Happened, Machine, Reach};
 use crate::conn::{Conn, End, dial};
@@ -17,7 +18,7 @@ use crate::host::tests::settle;
 use crate::link::{Fresh, HANDSHAKE_DEADLINE};
 use crate::node::{About, RunId};
 use crate::roster::Roster;
-use crate::serve::MAX_STRANGERS;
+use crate::serve::{MAX_STRANGERS, Parts, Tcp};
 
 /// A connection that the computer of `roster` opens, without a node of its own.
 async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
@@ -100,20 +101,45 @@ async fn a_stranger_that_says_nothing_is_let_go() {
 
 #[tokio::test(start_paused = true)]
 async fn an_accept_that_fails_pauses_unless_only_one_connection_was_lost() {
-    for (kind, pause) in
-        [(io::ErrorKind::ConnectionAborted, Duration::ZERO), (io::ErrorKind::Other, SECOND)]
-    {
+    use io::ErrorKind::{ConnectionAborted, InvalidInput, Other};
+    for (error, pause) in [
+        (ConnectionAborted.into(), Duration::ZERO),
+        (InvalidInput.into(), Duration::ZERO),
+        // A listener that is broken. That is of the same kind, and has the system's code.
+        (io::Error::from_raw_os_error(22), SECOND),
+        (Other.into(), SECOND),
+    ] {
         let wires = Wires::default();
         let (home, node) = paired();
         let (door, listener) = wires.listen(HOME);
         let home = Computer::start(parts(home, &wires, 1), Some(listener));
-        door.send(Err(kind.into())).await.unwrap();
+        let named = format!("{error:?}");
+        door.send(Err(error)).await.unwrap();
         let began = Instant::now();
         let _here = dialled(&wires, &node, 11).await;
         home.is_up().await;
         let took = began.elapsed();
-        assert!((pause..pause + SECOND / 10).contains(&took), "{kind}: {took:?}");
+        assert!((pause..pause + SECOND / 10).contains(&took), "{named}: {took:?}");
     }
+}
+
+#[tokio::test]
+async fn connections_that_are_reset_before_they_are_taken_hold_up_nobody() {
+    // Over IPv6, where macOS gives no address for one of them. Not every computer has it.
+    let Ok(listener) = TcpListener::bind("[::1]:0").await else { return };
+    let place = listener.local_addr().unwrap().to_string();
+    for _ in 0..20 {
+        TcpStream::connect(&place).await.unwrap().set_zero_linger().unwrap();
+    }
+    let wires = Wires::default();
+    let over_tcp = |(parts, disk)| (Parts { network: Box::new(Tcp::default()), ..parts }, disk);
+    let (home, node) = paired();
+    let home = Computer::start(over_tcp(parts(home, &wires, 1)), Some(Box::new(listener)));
+    let mut events = home.node.events();
+    let node = parts(reached_at(&node, &[&place]), &wires, 2);
+    let _node = Computer::start(over_tcp(node), None);
+    let heard = timeout(10 * SECOND, events.recv()).await.expect("it is there soon");
+    assert_eq!(heard.unwrap().what, Happened::Up);
 }
 
 #[tokio::test(start_paused = true)]

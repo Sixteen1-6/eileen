@@ -70,8 +70,11 @@ fn crowded<'a>(places: &(impl Iterator<Item = &'a IpAddr> + Clone)) -> usize {
 }
 
 fn is_one_connections(error: &io::Error) -> bool {
-    use io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset};
-    [ConnectionAborted, ConnectionRefused, ConnectionReset].contains(&error.kind())
+    use io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset, InvalidInput};
+    // macOS gives no address for a connection over IPv6 that was reset already, which mio takes
+    // for wrong input. A listener that is broken gives that kind too, with the system's code.
+    let no_address = error.kind() == InvalidInput && error.raw_os_error().is_none();
+    no_address || [ConnectionAborted, ConnectionRefused, ConnectionReset].contains(&error.kind())
 }
 
 async fn answer(node: &Node, stream: Wire) {
