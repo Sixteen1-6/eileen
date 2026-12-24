@@ -127,8 +127,10 @@ async fn a_session_the_user_started_finds_eileen_each_time_it_starts() {
     cli.ends().await;
 }
 
+/// The dispatcher refuses such a shim by this word of the OS alone, since it finds the right
+/// Eileen and says the right token. That it does is shown in `eileen-runtime`.
 #[tokio::test]
-async fn the_same_shim_in_a_job_of_eileen_s_is_refused() {
+async fn the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it() {
     Install::new("worker", "eileen").runs("eileen", "core::as_a_run_whose_worker_calls").await;
 }
 
@@ -304,7 +306,7 @@ async fn as_a_run() {
 }
 
 /// The core's side of a worker that starts the user's shim: it finds the right Eileen and says
-/// the right token, and is refused for the job it runs in, each time it comes.
+/// the right token, and the OS says each time that it stands in a job.
 #[tokio::test]
 async fn as_a_run_whose_worker_calls() {
     let Some(folder) = var_os(FOLDER) else { return };

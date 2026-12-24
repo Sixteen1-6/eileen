@@ -33,8 +33,12 @@
 //!   (`pipe::tests::a_dispatcher_that_stops_reading_leaves_no_room_until_it_reads`,
 //!   `pipe::tests::a_dispatcher_that_takes_nothing_for_30_s_is_left`).
 //! - A shim started inside a worker's Job Object with the session token is refused (WP2
-//!   acceptance 4, `it::core::the_same_shim_in_a_job_of_eileen_s_is_refused`); the dispatcher
-//!   decides, not the shim.
+//!   acceptance 4). The dispatcher decides that by what the OS says of the shim's place
+//!   (`it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it`), so the
+//!   tests are its own, in `eileen-runtime`:
+//!   `dispatch::tests::every_role_is_admitted_only_from_its_own_place` on every OS, and with real
+//!   processes at the real pipes `cli::run::servers::tests::callers` on macOS and
+//!   `eileen-shell-linux`'s `it::run_callers` on Linux. No test does that on Windows.
 //!
 //! # Boundaries
 //!

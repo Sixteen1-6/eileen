@@ -1560,8 +1560,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
   that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
   alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
-  it is still its own. `eileen run` gives none, since it serves no tool of the `session` toolset;
-  a Mesh node (WP12) is to be the first that does.
+  it is still its own. A path is refused where what another run of Eileen started would pass for
+  the user's own: on Linux, and on Windows for a run whose owner's pipe has not the one name
+  `OWNER_PIPE`, since only that name keeps a second run from starting beside it there. Shim and
+  run read the file through `eileen_supervisor::ipc::read_at_most`, which nothing that takes the
+  file's place can hold. `eileen run` gives no path, since it serves no tool of the `session`
+  toolset; a Mesh node (WP12) is to be the first that does.
   - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
     `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
     (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
@@ -1576,20 +1580,31 @@ Every pull request also meets the rules section 6.1 sets for every package.
     list each case.
   - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
     `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
-    the_same_shim_in_a_job_of_eileen_s_is_refused,
     a_session_file_that_names_another_process_gets_it_no_token,
-    the_shim_tells_a_server_that_is_not_the_core_nothing}`; here `cli::run::servers::tests::session_file` and
-    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`, whose
-    owner's caller now gets the pipe and the token from the file; in `eileen-mcp`,
+    the_shim_tells_a_server_that_is_not_the_core_nothing,
+    the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token}`; here
+    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read`; in
+    `eileen-mcp`,
     `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
-    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`. Each line that keeps a
-    promise above was taken out once, and a test failed each time.
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`.
+  - **That a worker's shim is refused** is the dispatcher's rule, so `eileen-shim`'s
+    `it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it` shows only
+    what the OS says of such a shim. The refusal is shown on every OS from those facts, by
+    `dispatch::tests::every_role_is_admitted_only_from_its_own_place`, and with real processes at
+    the real pipes on macOS by
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`,
+    whose owner's caller now has the pipe and the token from the file, and on Linux by
+    `it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents` of
+    `eileen-shell-linux`. No test does that on Windows.
+  - **Undone to check.** UNDONE
   - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.
   - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
-    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
-    and `session` tools in `eileen run`.
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
 
 ## Surprises
 
