@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentPage, AgentState, AnswerAgent, OneAgent, QuestionPart, ReadAgent, TellAgent,
+    AgentPage, AgentState, AnswerAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart, ReadAgent,
+    TellAgent,
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
@@ -12,10 +13,13 @@ use tokio::time::{Instant, sleep};
 
 use super::*;
 use crate::agents::SERVES;
-use crate::conn::{Accepted, accept, dial};
+use crate::conn::{Accepted, MAX_UNSENT, accept, dial};
 use crate::link::Fresh;
 use crate::node::{About, MachineId};
 use crate::roster::Roster;
+
+/// Entries that are more than may wait unsent, and fewer than may wait for a connection.
+const BURST: usize = MAX_UNSENT / MAX_TEXT_BYTES + 100;
 
 /// Plays a session by its task's first word.
 struct Player;
@@ -36,6 +40,11 @@ impl SessionStarter for Player {
                 "flood" => {
                     for _ in 0..MAX_NEWS.get() * 2 {
                         session.report(said("x"));
+                    }
+                }
+                "burst" => {
+                    for _ in 0..BURST {
+                        session.report(said(&"x".repeat(MAX_TEXT_BYTES)));
                     }
                 }
                 "ask" => {
@@ -136,9 +145,14 @@ async fn an_agent_starts_is_told_and_stops() {
     host.ask(name::INTERRUPT, one(1)).unwrap();
     settle().await;
     assert!(matches!(events(&host, 1).last(), Some(AgentEvent::TurnEnded { .. })));
-    host.ask(name::STOP, one(1)).unwrap();
-    settle().await;
-    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
+    // It ends at once, and each time for the reason it was given, not its own.
+    for number in 1..=20 {
+        host.ask(name::START, start(number, "work")).unwrap();
+        settle().await;
+        host.ask(name::STOP, one(number)).unwrap();
+        settle().await;
+        assert_eq!(events(&host, number).last(), Some(&ended(AgentEnd::Stopped)), "{number}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -195,12 +209,12 @@ async fn a_session_that_takes_no_orders_is_ended() {
 #[tokio::test(start_paused = true)]
 async fn a_session_cannot_record_what_is_the_hosts_to_say() {
     let host = host();
-    host.ask(name::START, start(1, "work")).unwrap();
+    host.ask(name::START, start(1, "ask")).unwrap();
     settle().await;
     let before = page(&host, 1).agent.last;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
     let session = Session { host: host.clone(), agent: id(1), told };
-    let settled = AgentEvent::Settled { question: 1, answered: true };
+    let settled = AgentEvent::Settled { question: before, answered: true };
     let told = AgentEvent::Told { input: None, text: Untrusted::new("x".to_owned()) };
     for event in [ended(AgentEnd::Stopped), settled, told] {
         session.report(event);
@@ -334,4 +348,20 @@ async fn a_home_that_falls_behind_is_cut_off_and_reads_the_rest() {
     };
     assert_eq!(tokio::join!(talk, asks), (End::Cut, End::Cut));
     assert_eq!(page(&host, 1).agent.last, 2 + 2 * MAX_NEWS.get() as u64, "nothing was lost here");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let asks = async {
+        settle().await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        let mut entries = 0;
+        while entries < BURST + 2 {
+            entries += usize::from(matches!(home.next().await.unwrap(), Heard::Event { .. }));
+        }
+        home.close().await;
+    };
+    assert_eq!(tokio::join!(host.talk(&mut here, true), asks).0, End::Closed);
 }
