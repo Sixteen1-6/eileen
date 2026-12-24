@@ -190,6 +190,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   field, a private window or copied data that asks to be left alone, and covers secrets before the
   cut. A property test checks that the clipboard is opened only when it is allowed and needed.
   Reading both needs the backend.
+- `eileen_desktop::hangs` says when an app that did not answer UI Automation is asked again, and
+  when the process needs a restart. An app that hangs is left alone for 5 s, then twice as long
+  after each further hang, up to five minutes, unless a call that was given up on comes back with an
+  answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
+  come within three minutes of the start. Abandoning the worker, saying that its call came back, and
+  the heartbeat need the backend and the server.
 
 ## Surprises
 
@@ -676,6 +682,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
     with the three formats of Windows, and put the user's own data back with the marks it had. The
     server asks `Grounding::selection` for the marked text only, and reads the clipboard itself, so
     that the rules here hold on every system.
+- Apps that hang (`wp5/hangs`), after reading what four projects do when something never answers:
+  - **Read.** cua
+    ([one walk for each process](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/recording.rs#L161-L170),
+    [its busy answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/recording.rs#L252-L332),
+    MIT), Windows-MCP
+    ([the limits it gives UI Automation](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/uia/core.py#L103-L132),
+    MIT), NVDA
+    ([when it gives up early](https://github.com/nvaccess/nvda/blob/546abb2e154f94c2fdba4d543a3896417cfe0646/source/watchdog.py#L206-L232),
+    GPL) and Envoy
+    ([how long it leaves a host alone](https://github.com/envoyproxy/envoy/blob/f6c9fad8b60b6609043c2e2dc367e36cf53b5fe3/source/common/upstream/outlier_detection_impl.cc#L542-L584),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From cua, that a call which never came back holds back the next one to the same
+    process and no other, and that its late return is the sign that the process is there again.
+    From Envoy, that each failure in a row makes the pause longer, and that many hosts failing at
+    once means something else than one of them failing.
+  - **Better here.** The plan restarts the process after three abandoned threads in ten minutes.
+    One frozen app and a model that asks it again would do that within 15 s, and again after every
+    restart, until the supervisor gives up on desktop control after the fifth. A restart does not
+    make an app answer. So a slow app, whose calls do come back, never causes one, and one that is
+    frozen would have to lose 32 calls first. Three apps at once point at our own process, or at
+    something that a restart does not mend, such as a network drive that is gone. So a restart that
+    did not help is not repeated for three minutes, and this rule cannot use up the five. The ten
+    minutes no longer count, because a thread that is lost stays lost. The amendment changes the
+    rule. cua leaves a process alone until the walk returns; here a call that never returns does not
+    lock the app out, because it may be ours that is stuck.
+  - **Whose window it is.** On Windows a window answers in the thread that made it. Explorer has one
+    for each folder window, so a folder on a dead network drive does not hold back the others. For a
+    restart the process counts.
+  - For the backend: run the calls one at a time and ask `admit` when a call's turn comes. When a
+    worker is abandoned, the calls behind it go to the next one, and their time starts when they do.
+    Give UI Automation itself a limit below the deadline (`IUIAutomation2`, 2 s to connect and 4 s
+    for an answer), so that most hangs cost no worker. Ask `IsHungAppWindow` before each call. NVDA
+    looks after half a second whether the window in front is still the same and has a focus, and
+    gives up then. That is worth trying, because 5 s are long for someone who speaks.
 
 ## Outcome
 
