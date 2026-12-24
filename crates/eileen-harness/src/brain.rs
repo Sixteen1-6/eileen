@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::session::{is_brain, mcp_tool_timeout_ms};
 use crate::stream::{self, Block, BrainAt, Line};
-use crate::worker::claude::{ClaudeSession, Output};
+use crate::worker::claude::{ClaudeSession, Output, start_failed};
 use crate::{Doing, DriverError, HarnessConfig};
 
 /// Silence during a brain turn (section 2.3). An idle session has no turn deadline.
@@ -48,7 +48,8 @@ pub trait BrainBackend: Send {
 }
 
 /// One warm Claude process. The component supplies the slot and a fresh instance number
-/// when it starts the process. A failed start gives just that instance's exit.
+/// when it starts the process. A failed start gives just that instance's exit. Every exit says
+/// why, from the error that ended the process, which is logged each time (section 3.3.8).
 #[derive(Debug)]
 pub struct ClaudeBrain {
     cfg: Box<HarnessConfig>,
@@ -67,6 +68,8 @@ struct Active {
     instance: u32,
     tool_timeout: Duration,
     turn: Option<Turn>,
+    /// Whether it was told to stop, which is then what its exit says, whatever came of it.
+    ordered: bool,
 }
 
 /// The turn whose output we are reading. The CLI queues the next user line, so we only
@@ -169,6 +172,13 @@ impl Active {
         {
             return Err(DriverError::UnexpectedMcpServer);
         }
+        // Before the guards below, since a CLI with no sign-in may write no init for the turn. It
+        // may also stay up, so nothing else would end the brain and say why.
+        if let Line::Result(result) = &line
+            && result.auth_failed
+        {
+            return Err(DriverError::SignedOut);
+        }
         // Before the guard below: a call read between turns belongs to none that is still to come.
         if let Line::Assistant(blocks) = &line {
             let turn = self.turn.as_ref().map(|turn| turn.id);
@@ -179,13 +189,21 @@ impl Active {
             }
         }
         let Some(turn) = &mut self.turn else { return Ok(None) };
-        if turn.awaiting_init
-            && matches!(
+        if turn.awaiting_init {
+            // A CLI with no sign-in says so in a message before its failed `result`. Words alone
+            // do nothing, so they are passed over, and do not put off the turn's deadline.
+            if let Line::Assistant(blocks) = &line
+                && !blocks.is_empty()
+                && blocks.iter().all(|block| matches!(block, Block::Text(_) | Block::Narration(_)))
+            {
+                return Ok(None);
+            }
+            if matches!(
                 line,
                 Line::TextDelta(_) | Line::Assistant(_) | Line::Result(_) | Line::Malformed { .. }
-            )
-        {
-            return Err(DriverError::MissingInit);
+            ) {
+                return Err(DriverError::MissingInit);
+            }
         }
         turn.progress(&line, self.tool_timeout);
         let at = BrainAt { which: self.which, instance: self.instance, turn: Some(turn.id) };
@@ -219,14 +237,14 @@ impl ClaudeBrain {
             || !spec.plugin_dirs.is_empty()
             || spec.model.is_empty()
         {
-            Err(DriverError::NotBrain)
+            Err(start_failed(spec.session, DriverError::NotBrain))
         } else {
             cli.start(&spec, &self.cfg, redactor).await
         };
         if let Err(error) = started {
             let code = if let DriverError::EndedBeforeReady { code } = error { code } else { None };
-            self.pending =
-                Some(BrainEvent::Exited { which, instance, code, reason: BrainExit::Other });
+            let reason = error.brain_exit();
+            self.pending = Some(BrainEvent::Exited { which, instance, code, reason });
             return Err(error);
         }
         let tool_timeout_ms = mcp_tool_timeout_ms(self.cfg.hook_hold_s);
@@ -239,6 +257,7 @@ impl ClaudeBrain {
             instance,
             tool_timeout: Duration::from_millis(u64::from(tool_timeout_ms)),
             turn: None,
+            ordered: false,
         }));
         self.pending =
             Some(BrainEvent::Ready { which, instance, route: Route::CLAUDE, model: spec.model });
@@ -299,15 +318,15 @@ impl BrainBackend for ClaudeBrain {
         loop {
             let until = active.turn.as_ref().map(|turn| turn.until);
             match active.cli.next(&active.redactor, until).await? {
-                Output::Exited { code } => {
+                Output::Exited { code, fault } => {
                     let (which, instance) = (active.which, active.instance);
+                    let reason = if active.ordered {
+                        BrainExit::Ordered
+                    } else {
+                        fault.map_or(BrainExit::Other, DriverError::brain_exit)
+                    };
                     self.active = None;
-                    return Some(BrainEvent::Exited {
-                        which,
-                        instance,
-                        code,
-                        reason: BrainExit::Other,
-                    });
+                    return Some(BrainEvent::Exited { which, instance, code, reason });
                 }
                 // A brain gives only its exit for a failed check (section 3.3.8).
                 Output::Refused(_) => {}
@@ -418,12 +437,24 @@ impl AnyBrain {
         }
     }
 
-    /// Stops the process and waits for its exit. The next event carries the exit code.
+    /// Whether its process still takes turns. One that does not is ending, and its `Exited`, which
+    /// says why, comes next.
+    pub(crate) fn running(&self) -> bool {
+        match self {
+            Self::Claude(brain) => brain.active.as_ref().is_some_and(|on| on.cli.running()),
+            Self::Codex(_) | Self::DeepSeek(_) | Self::Local(_) => false,
+        }
+    }
+
+    /// Stops the process and waits for its exit. The next event carries the exit code, with
+    /// `Ordered` as the reason.
     pub async fn stop(&mut self) {
         if let Self::Claude(brain) = self
             && let Some(active) = &mut brain.active
         {
             brain.pending = None;
+            // Before the kill, so a dropped stop leaves an exit that says so.
+            active.ordered = true;
             active.cli.kill().await;
         }
     }
@@ -539,20 +570,103 @@ pub fn brain_benchmark(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use eileen_contracts::harness::BrainSlot;
+    use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot};
     use eileen_contracts::ids::{TurnId, WorkerSessionId};
     use eileen_contracts::jobs::TurnAuthority;
     use eileen_trace::Redactor;
-    use tokio::time::{Instant, advance};
+    use tokio::time::{Instant, advance, timeout};
 
-    use super::{Active, Turn};
+    use super::{Active, AnyBrain, BrainBackend as _, ClaudeBrain, Turn};
+    use crate::DriverError;
     use crate::doing::Doing;
     use crate::stream::{Line, parse};
     use crate::worker::claude::ClaudeSession;
+    use crate::worker::claude::tests::{HANG, refused, runtime};
+
+    /// A ready brain's process, instance 1, between turns.
+    fn active(doing: Doing, session: WorkerSessionId, cli: ClaudeSession) -> Active {
+        Active {
+            doing,
+            session,
+            cli,
+            redactor: Arc::new(Redactor::new()),
+            which: BrainSlot::Primary,
+            instance: 1,
+            tool_timeout: Duration::from_secs(150),
+            turn: None,
+            ordered: false,
+        }
+    }
+
+    /// The ready brain whose process `cli` drives, for the component's tests.
+    pub(crate) fn brain_on(cli: ClaudeSession) -> AnyBrain {
+        let active = active(Doing::default(), WorkerSessionId::from_parts(1, 1), cli);
+        let active = Some(Box::new(active));
+        AnyBrain::Claude(ClaudeBrain { cfg: Box::default(), active, pending: None })
+    }
+
+    #[test]
+    fn a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one() {
+        runtime().block_on(async {
+            for (stopped, why) in [(false, BrainExit::SignedOut), (true, BrainExit::Ordered)] {
+                let mut brain = brain_on(refused(DriverError::SignedOut));
+                if stopped {
+                    timeout(HANG, brain.stop()).await.unwrap();
+                }
+                let exit = timeout(HANG, brain.next_event()).await.unwrap();
+                assert!(
+                    matches!(exit, Some(BrainEvent::Exited { reason, .. }) if reason == why),
+                    "stopped {stopped}: {exit:?}"
+                );
+            }
+        });
+    }
+
+    /// A CLI with no sign-in may write no init for the turn, and says so in a message before its
+    /// failed `result`, which alone is believed (section 3.3.8).
+    #[tokio::test(start_paused = true)]
+    async fn before_its_init_a_turn_passes_over_a_message_of_words_alone() {
+        let read = |line: String| parse(line.as_bytes(), &Redactor::new());
+        let message = |block: &str| {
+            read(format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","content":[{block}]}},"parent_tool_use_id":null}}"#
+            ))
+        };
+        let words = r#"{"type":"text","text":"Not logged in"}"#;
+        let call =
+            r#"{"type":"tool_use","id":"toolu_1","name":"mcp__eileen__jobs_control","input":{}}"#;
+        let skill =
+            r#"{"type":"tool_use","id":"toolu_2","name":"Skill","input":{"skill":"a-skill"}}"#;
+        let result = |is_error: bool, text: &str| {
+            read(format!(
+                r#"{{"type":"result","subtype":"success","is_error":{is_error},"num_turns":1,"duration_ms":1,"duration_api_ms":0,"result":"{text}"}}"#
+            ))
+        };
+        let session = WorkerSessionId::from_parts(1, 1);
+        let mut active = active(Doing::default(), session, ClaudeSession::new());
+        let turn = Turn::new(TurnId::from_parts(1, 1));
+        let until = turn.until;
+        active.turn = Some(turn);
+        advance(Duration::from_secs(20)).await;
+        assert!(matches!(active.on_line(message(words)), Ok(None)), "the core hears nothing");
+        let waits = active.turn.as_ref().map(|turn| turn.until);
+        assert_eq!(waits, Some(until), "nor does it put off the turn's deadline");
+        for (line, why) in [
+            // Thoughts alone, which the parser drops: the model has begun.
+            (message(""), DriverError::MissingInit),
+            (message(call), DriverError::MissingInit),
+            (message(&format!("{words},{call}")), DriverError::MissingInit),
+            (message(&format!("{words},{skill}")), DriverError::MissingInit),
+            (result(false, "It is noon."), DriverError::MissingInit),
+            (result(true, "Not logged in \u{b7} Please run /login"), DriverError::SignedOut),
+        ] {
+            assert_eq!(active.on_line(line).err(), Some(why));
+        }
+    }
 
     /// The CLI's order for an interrupted turn is not recorded, so its call's block may come
     /// after its `result`.
@@ -562,16 +676,7 @@ mod tests {
         let entry = doing.enter(session);
         entry.turn(TurnId::from_parts(1, 1), TurnAuthority::Ambient);
         entry.ended(TurnId::from_parts(1, 1));
-        let mut active = Active {
-            doing: doing.clone(),
-            session,
-            cli: ClaudeSession::new(),
-            redactor: Arc::new(Redactor::new()),
-            which: BrainSlot::Primary,
-            instance: 1,
-            tool_timeout: Duration::from_secs(150),
-            turn: None,
-        };
+        let mut active = active(doing.clone(), session, ClaudeSession::new());
         let call = parse(
             br#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_late","name":"mcp__eileen__jobs_control","input":{}}]},"parent_tool_use_id":null}"#,
             &Redactor::new(),

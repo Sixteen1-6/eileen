@@ -161,7 +161,9 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-core::handoff::tests::a_stop_reaches_every_handoff_in_its_step`,
   `eileen-core::handoff::tests::a_driver_that_ignores_the_request_has_its_processes_ended_after_2_seconds`,
   `eileen-core::handoff::tests::a_driver_that_refuses_to_exit_is_reported_and_keeps_its_desktop`,
-  `eileen-core::handoff::tests::two_drivers_never_share_a_desktop`). Not there yet:
+  `eileen-core::handoff::tests::two_drivers_never_share_a_desktop`). They also hold in every order of
+  events that a simulated driver can produce, a quarter of a second at a time
+  (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
 - **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.

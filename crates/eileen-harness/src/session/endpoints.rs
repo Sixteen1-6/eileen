@@ -24,14 +24,14 @@
 //! - A worker's recycle ends the old process with `WorkerCmd::Cancel`, drops its driver and
 //!   closes its endpoints, then opens fresh ones under the same `ws_` id and role before the
 //!   new spawn.
-//! - A start that ends before any spawn is logged here as `worker.fault`, under the session's
+//! - A start refused before its driver is logged here as `worker.fault`, under the session's
 //!   `ws_` id. A driver's start error goes back to the caller unlogged, since the driver logs
-//!   its own readiness failures, and the caller turns it into the core's events (section
+//!   every start of its own that fails, and the caller turns it into the core's events (section
 //!   3.3.8's readiness rule).
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
-    HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
+    BrainExit, HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_trace::names;
@@ -136,6 +136,16 @@ impl StartError {
         if let Self::Driver(DriverError::EndedBeforeReady { code }) = self { code } else { None }
     }
 
+    /// How a brain instance it kept from starting ended (section 3.3.8).
+    #[must_use]
+    pub const fn brain_end(self) -> BrainEnd {
+        let reason = match self {
+            Self::SpecKind | Self::Endpoints(_) => BrainExit::Other,
+            Self::Driver(error) => error.brain_exit(),
+        };
+        BrainEnd { code: self.exit_code(), reason }
+    }
+
     /// The core's inputs for it (section 3.3.8): a failed connection gives `Refused` then
     /// `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
@@ -162,6 +172,15 @@ pub enum WorkerEnd {
         /// Its exit code.
         code: Option<i32>,
     },
+}
+
+/// How one brain process ended, as the code driving it saw it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BrainEnd {
+    /// Its exit code, when it had one.
+    pub code: Option<i32>,
+    /// Why it ended.
+    pub reason: BrainExit,
 }
 
 /// Runs the worker session in `spec`, a worker's or the librarian's, from its first start to
@@ -207,16 +226,17 @@ where
 
 /// Runs one brain instance, whose session the harness built in `spec` with a `ws_` id of its
 /// own. It opens the session's endpoints with `grounds`, then `spawn` starts the process with
-/// them filled into a copy of `spec` and drives it until it ends, giving its exit code. The endpoints are
-/// closed after the process ends, and when this future is dropped, after the process is.
+/// them filled into a copy of `spec` and drives it until it ends, giving how it ended. The
+/// endpoints are closed after the process ends, and when this future is dropped, after the
+/// process is.
 ///
-/// Gives the process's exit code, or why it had no process to drive.
+/// Gives what `spawn` gave, or why it had no process to drive.
 pub async fn run_brain<E>(
     endpoints: &E,
     spec: &SessionSpec,
     grounds: &SessionGrounds,
-    spawn: impl AsyncFnOnce(SessionSpec) -> Result<Option<i32>, DriverError>,
-) -> Result<Option<i32>, StartError>
+    spawn: impl AsyncFnOnce(SessionSpec) -> Result<BrainEnd, DriverError>,
+) -> Result<BrainEnd, StartError>
 where
     E: SessionEndpoints + ?Sized,
 {
