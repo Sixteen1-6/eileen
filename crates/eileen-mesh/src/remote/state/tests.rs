@@ -557,8 +557,9 @@ fn behind(wire: &mut Wire) -> (State, u64) {
 fn a_page_that_makes_no_sense_is_told_as_lost_and_not_asked_for_again() {
     let mut wire = Wire::default();
     let nothing = runs(9).page(id(1), 9, 10);
+    let of_another = runs(9).page(id(2), 0, 10);
     let unreadable = json!({ "pages": 0 }).as_object().unwrap().clone();
-    for page in [nothing, unreadable] {
+    for page in [nothing, of_another, unreadable] {
         let (mut state, asked) = behind(&mut wire);
         let told = state.heard(Heard::Answer { id: asked, answer: Ok(page) });
         assert_eq!(told, [Happened::Lost { agent: id(1), until: 9 }]);
