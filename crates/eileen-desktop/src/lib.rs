@@ -10,7 +10,8 @@
 //!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
 //!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
 //!   word list with its localized forms ([`send_like`]), per-app grants, the per-call tier
-//!   those rules set ([`tiers`]), and the host and address of a browser's page ([`address`]).
+//!   those rules set ([`tiers`]), whether closing a window could lose work ([`unsaved`]), and the
+//!   host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), element indexing, set-of-mark
 //!   drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
 //!   mapping and its line ([`mapping`]), when `Show` may bring a window forward with the line
@@ -87,3 +88,4 @@ pub mod send_like;
 pub mod show;
 pub mod state;
 pub mod tiers;
+pub mod unsaved;

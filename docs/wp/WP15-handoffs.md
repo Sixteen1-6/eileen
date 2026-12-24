@@ -40,7 +40,9 @@ The acceptance list of BUILD.md section 6.16, each recorded under Progress with 
   `a_driver_that_stops_when_asked_is_stopped_once_it_was_seen_idle`,
   `a_driver_that_ignores_the_request_has_its_processes_ended_after_2_seconds` and
   `a_driver_that_refuses_to_exit_is_reported_and_keeps_its_desktop`.
-- [ ] The simulator: a driver model, invariant 17 and the search over every state of one handoff.
+- [x] The simulator: a driver model, invariant 17 and the search over every state of one handoff
+  (`every_state_of_a_handoff_keeps_invariant_17`), and twelve broken cores that it finds
+  (`the_search_finds_every_broken_core`).
 - [ ] The simulator: handoffs on three desktops from seeds, in the default run and on each pull
   request.
 

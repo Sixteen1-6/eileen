@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{AgentInputId, Untrusted};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{AgentEntry, AgentEvent};
 use eileen_rt::{channel, task};
@@ -17,6 +17,8 @@ type Look = fn(Duration) -> Option<Result<AgentState, MeshError>>;
 struct Fake {
     since: Instant,
     look: Look,
+    /// How long its answers take.
+    takes: Duration,
     looks: AtomicUsize,
     events: Sender<MeshEvent>,
 }
@@ -32,6 +34,7 @@ impl Carry for Fake {
             let Some(state) = (self.look)(self.since.elapsed()) else {
                 return std::future::pending().await;
             };
+            sleep(self.takes).await;
             let page = AgentPage { agent: agent(state?), first_kept: 1, entries: Vec::new() };
             Ok(serde_json::to_value(page).unwrap().as_object().unwrap().clone())
         })
@@ -65,7 +68,8 @@ fn here() -> MachineId {
 
 fn fake(look: Look) -> Carried<Fake> {
     let (events, _) = channel::broadcast(const { NonZeroUsize::new(4).unwrap() });
-    Carried(Fake { since: Instant::now(), look, looks: AtomicUsize::new(0), events })
+    let (since, takes) = (Instant::now(), Duration::ZERO);
+    Carried(Fake { since, look, takes, looks: AtomicUsize::new(0), events })
 }
 
 fn news(number: u128, event: AgentEvent) -> Happened {
@@ -148,15 +152,62 @@ async fn a_wait_outlasts_a_computer_that_is_away_for_a_while() {
     assert_eq!((state, took), (Err(asleep), Duration::from_secs(60)), "it says why at the end");
 }
 
+/// Works until this second, and then its computer says nothing more.
+fn silent_from(second: u64, elapsed: Duration) -> Option<Result<AgentState, MeshError>> {
+    (elapsed < Duration::from_secs(second)).then_some(Ok(AgentState::Working))
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_wait_never_outlasts_its_time() {
+async fn a_wait_says_that_a_computer_fell_silent_and_not_what_it_said_before() {
     let silent = |_| None;
     let (state, took, looks) = waited(silent, Vec::new()).await;
     assert_eq!((state, took, looks), (Err(MeshError::NoAnswer), Duration::from_secs(60), 1));
-    let falls_silent =
-        |elapsed: Duration| (elapsed < Duration::from_secs(5)).then_some(Ok(AgentState::Working));
-    let (state, took, _) = waited(falls_silent, Vec::new()).await;
+    let (state, took, looks) = waited(|elapsed| silent_from(5, elapsed), Vec::new()).await;
+    assert_eq!((state, took, looks), (Err(MeshError::NoAnswer), Duration::from_secs(60), 2));
+    // One that was asked only just now may well be there still.
+    let told = vec![(56, here(), news(1, turn_ended()))];
+    let (state, took, _) = waited(|elapsed| silent_from(56, elapsed), told).await;
     assert_eq!((state, took), (Ok(AgentState::Working), Duration::from_secs(60)), "as last seen");
+}
+
+const WORKS: Look = |_| Some(Ok(AgentState::Working));
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_ends_with_its_time_and_after_a_day_at_the_latest() {
+    let day = Duration::from_hours(24);
+    let second = Duration::from_secs(1);
+    // Between two looks, and past what a clock can count.
+    for (within, takes) in [(second * 13, second * 13), (day * 2, day), (Duration::MAX, day)] {
+        let (backend, machine) = (fake(WORKS), here());
+        let agent = backend.wait(&machine, id(1), within).await.unwrap();
+        assert_eq!((agent.state, backend.0.since.elapsed()), (AgentState::Working, takes));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_looks_once_however_short_it_is() {
+    let looks = async |takes| {
+        let (mut backend, machine) = (fake(WORKS), here());
+        backend.0.takes = Duration::from_secs(takes);
+        let agent = backend.wait(&machine, id(1), Duration::ZERO).await;
+        (agent.map(|agent| agent.state), backend.0.since.elapsed().as_secs())
+    };
+    assert_eq!(looks(4).await, (Ok(AgentState::Working), 4));
+    assert_eq!(looks(6).await, (Err(MeshError::NoAnswer), 5), "but not for ever");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_happens_during_the_first_look_is_not_missed() {
+    let (mut backend, machine) = (fake(IDLE_AT_THREE), here());
+    backend.0.takes = Duration::from_secs(4);
+    let events = backend.0.events.clone();
+    let ends = async {
+        sleep(Duration::from_secs(3)).await;
+        events.send(MeshEvent { machine: here(), what: news(1, turn_ended()) }).unwrap();
+    };
+    let (agent, ()) = tokio::join!(backend.wait(&machine, id(1), Duration::from_secs(60)), ends);
+    let took = backend.0.since.elapsed();
+    assert_eq!((agent.unwrap().state, took), (AgentState::Idle, Duration::from_secs(8)));
 }
 
 #[test]
@@ -219,20 +270,99 @@ impl Carry for Pages {
     }
 }
 
+/// The backend of a computer that answers with these pages.
+fn pages(pages: Vec<AgentPage>) -> Carried<Pages> {
+    Carried(Pages(std::sync::Mutex::new(pages)))
+}
+
+/// A page of an agent that asks question `open`, with what its entries say.
+fn page(open: Option<u64>, entries: Vec<(u64, AgentEvent)>) -> AgentPage {
+    let state = if open.is_some() { AgentState::Waiting } else { AgentState::Working };
+    let entry = |(seq, event)| AgentEntry { seq, at: WallTime(7), event };
+    AgentPage {
+        agent: Agent { question: open, ..agent(state) },
+        first_kept: 1,
+        entries: entries.into_iter().map(entry).collect(),
+    }
+}
+
+fn asks(why: &str) -> AgentEvent {
+    let text = Untrusted::new(why.to_owned());
+    AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }] }
+}
+
 #[tokio::test]
 async fn a_question_somebody_else_answered_meanwhile_is_open_no_more() {
-    let asks = Agent { question: Some(5), ..agent(AgentState::Waiting) };
-    let parts = vec![QuestionPart { text: Untrusted::new("Why?".to_owned()), choices: Vec::new() }];
-    let entry = AgentEntry { seq: 5, at: WallTime(7), event: AgentEvent::Asked { parts } };
-    let page = |agent: &Agent, entries| AgentPage { agent: agent.clone(), first_kept: 1, entries };
-    let read = |then: &Agent| {
-        let pages = vec![page(&asks, Vec::new()), page(then, vec![entry.clone()])];
-        Carried(Pages(std::sync::Mutex::new(pages)))
+    let looks = |then| vec![page(Some(5), Vec::new()), page(then, vec![(5, asks("Why?"))])];
+    let question = async |pages: Vec<AgentPage>| {
+        let question = self::pages(pages).question(&here(), id(1)).await?;
+        Ok(question.map(|question| (question.number, question.asked, question.parts.len())))
     };
-    let question = read(&asks).question(&here(), id(1)).await.unwrap().unwrap();
-    assert_eq!((question.number, question.asked, question.parts.len()), (5, WallTime(7), 1));
-    for then in [agent(AgentState::Working), Agent { question: Some(8), ..asks.clone() }] {
-        assert_eq!(read(&then).question(&here(), id(1)).await, Ok(None), "{then:?}");
+    assert_eq!(question(looks(Some(5))).await, Ok(Some((5, WallTime(7), 1))));
+    assert_eq!(question(looks(None)).await, Ok(None));
+    let mut then = looks(Some(8));
+    then.push(page(Some(8), vec![(8, asks("And when?"))]));
+    assert_eq!(question(then).await, Ok(Some((8, WallTime(7), 1))), "another one is open");
+
+    // One this release cannot read is not the same as none.
+    for unread in [vec![], vec![(5, AgentEvent::Other)]] {
+        let pages = vec![page(Some(5), Vec::new()), page(Some(5), unread)];
+        assert_eq!(question(pages).await, Err(MeshError::Unreadable));
+    }
+    // One that asks and asks, and always somebody answers first.
+    let backend = pages((1..99).map(|number| page(Some(number), Vec::new())).collect());
+    assert_eq!(backend.question(&here(), id(1)).await, Err(MeshError::NoAnswer));
+    let left = backend.0.0.lock().unwrap().len();
+    assert!(left > 80, "{left} left: not for ever");
+}
+
+/// A computer that answers for agent 1, whichever was asked for.
+struct Answers;
+
+impl Carry for Answers {
+    fn machines(&self) -> Pending<'_, Vec<Machine>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn carry<'a>(&'a self, _: &'a MachineId, _: &'a str, _: Body) -> Pending<'a, Body> {
+        let agent = serde_json::to_value(agent(AgentState::Idle)).unwrap();
+        Box::pin(async move { Ok(agent.as_object().unwrap().clone()) })
+    }
+
+    fn events(&self) -> broadcast::Receiver<MeshEvent> {
+        channel::broadcast(NonZeroUsize::MIN).1
+    }
+}
+
+#[tokio::test]
+async fn an_answer_about_another_agent_is_no_answer() {
+    let (machine, other) = (here(), id(2));
+    let backend = || pages(vec![page(None, Vec::new())]);
+    let read = ReadAgent { agent: other, after: 0, limit: 1 };
+    assert_eq!(backend().read(&machine, read).await, Err(MeshError::Unreadable));
+    assert!(backend().read(&machine, ReadAgent { agent: id(1), ..read }).await.is_ok());
+
+    let backend = Carried(Answers);
+    for agent in [id(1), other] {
+        let start = StartAgent {
+            agent,
+            route: Route::CLAUDE,
+            label: String::new(),
+            folder: String::new(),
+            model: None,
+            task: String::new(),
+        };
+        let input = AgentInputId::from_parts(1, 1);
+        let answers = [
+            backend.start(&machine, start).await,
+            backend.tell(&machine, TellAgent { agent, input, text: String::new() }).await,
+            backend.answer(&machine, AnswerAgent { agent, question: 1, answers: vec![] }).await,
+            backend.interrupt(&machine, agent).await,
+            backend.stop(&machine, agent).await,
+        ];
+        for answer in answers {
+            assert_eq!(answer.is_ok(), agent == id(1), "{answer:?}");
+        }
     }
 }
 

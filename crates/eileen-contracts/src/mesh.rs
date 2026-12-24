@@ -127,7 +127,7 @@ pub struct OneAgent {
 pub struct ReadAgent {
     /// The agent.
     pub agent: AgentId,
-    /// The last number the reader has; 0 for none.
+    /// The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.
     pub after: u64,
     /// The most entries wanted, up to [`MAX_ENTRIES`].
     pub limit: u16,

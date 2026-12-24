@@ -31,8 +31,8 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - No randomness is read, and only [`conn`], [`host`] and [`remote`] wait on a clock: ids are a
-//!   count; creation and input ids, the upgrade's nonce and the mask keys are the caller's.
+//! - No randomness is read, and only [`conn`], [`host`], [`remote`] and [`backend`] wait on a
+//!   clock. Requests are numbered; other ids, the upgrade's nonce and mask keys are the caller's.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
 //!   built (`ops::tests`, the fuzz target).

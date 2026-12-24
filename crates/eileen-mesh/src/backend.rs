@@ -24,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use eileen_contracts::ids::{AgentId, WallTime};
+use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{
     Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, OneAgent, QuestionPart,
     ReadAgent, StartAgent, TellAgent, name,
@@ -58,8 +58,8 @@ pub enum Reach {
     Up {
         /// Since when.
         since: WallTime,
-        /// Its Eileen's release, for people to read.
-        release: String,
+        /// Its Eileen's release, by its own word, for people to read.
+        release: Untrusted<String>,
     },
     /// It is not.
     Away {
@@ -166,6 +166,13 @@ pub const fn needs_somebody(agent: &Agent) -> bool {
 
 /// The person's other computers, and the agents on them. Each request ends by itself, with an
 /// answer or an error: nobody waits for a computer that is off.
+///
+/// - A refusal's code is one of [`crate::agents`] wherever one of them says why, whatever the
+///   backend is made of. By [`NO_AGENT`](crate::agents::NO_AGENT) a caller knows that an agent is
+///   lost.
+/// - An answer about an agent is about the one that was asked for.
+/// - There is no recap here, since every backend would make the same one: it is made above them, of
+///   what [`Self::read`] gives.
 pub trait MeshBackend: Send + Sync {
     /// Every paired computer.
     fn machines(&self) -> Pending<'_, Vec<Machine>>;
@@ -177,20 +184,22 @@ pub trait MeshBackend: Send + Sync {
     fn tell<'a>(&'a self, machine: &'a MachineId, tell: TellAgent) -> Pending<'a, Agent>;
     /// Answers an agent's open question.
     fn answer<'a>(&'a self, machine: &'a MachineId, answer: AnswerAgent) -> Pending<'a, Agent>;
-    /// Reads what an agent did.
+    /// Reads what an agent did. With `after` at [`u64::MAX`] it gives the agent alone.
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage>;
-    /// Ends an agent's turn, not the agent.
+    /// Ends an agent's turn, not the agent, also when its first one is yet to begin.
     fn interrupt<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent>;
-    /// Ends an agent.
+    /// Ends an agent. Until it is gone it counts as working.
     fn stop<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent>;
     /// What happens from now on. A receiver that falls behind misses the oldest, and is told so.
     fn events(&self) -> broadcast::Receiver<MeshEvent>;
 
     /// Waits until an agent [needs somebody](needs_somebody), and gives it as it is then. Once
-    /// `within` has passed, or a day, it gives what it saw last, so look at the state.
+    /// `within` has passed, or a day, it gives what it saw last, so look at the state. It looks
+    /// once in any case, for which it takes up to 5 s, however short `within` is.
     ///
     /// A computer that is away may return, so that ends the wait only with the time, and then as
-    /// the error. A message just told is waited for: the agent counts as working from its answer.
+    /// the error, whatever was seen before. A message just told is waited for: the agent counts as
+    /// working from its answer.
     fn wait<'a>(
         &'a self,
         machine: &'a MachineId,
@@ -265,30 +274,56 @@ impl<C: Carry> MeshBackend for Carried<C> {
     }
 
     fn start<'a>(&'a self, machine: &'a MachineId, start: StartAgent) -> Pending<'a, Agent> {
-        self.ask(machine, name::START, &start)
+        about(start.agent, self.ask(machine, name::START, &start))
     }
 
     fn tell<'a>(&'a self, machine: &'a MachineId, tell: TellAgent) -> Pending<'a, Agent> {
-        self.ask(machine, name::TELL, &tell)
+        about(tell.agent, self.ask(machine, name::TELL, &tell))
     }
 
     fn answer<'a>(&'a self, machine: &'a MachineId, answer: AnswerAgent) -> Pending<'a, Agent> {
-        self.ask(machine, name::ANSWER, &answer)
+        about(answer.agent, self.ask(machine, name::ANSWER, &answer))
     }
 
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage> {
-        self.ask(machine, name::READ, &read)
+        about(read.agent, self.ask(machine, name::READ, &read))
     }
 
     fn interrupt<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
-        self.ask(machine, name::INTERRUPT, &OneAgent { agent })
+        about(agent, self.ask(machine, name::INTERRUPT, &OneAgent { agent }))
     }
 
     fn stop<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
-        self.ask(machine, name::STOP, &OneAgent { agent })
+        about(agent, self.ask(machine, name::STOP, &OneAgent { agent }))
     }
 
     fn events(&self) -> broadcast::Receiver<MeshEvent> {
         self.0.events()
     }
+}
+
+/// An answer about one agent.
+trait About {
+    fn agent(&self) -> AgentId;
+}
+
+impl About for Agent {
+    fn agent(&self) -> AgentId {
+        self.id
+    }
+}
+
+impl About for AgentPage {
+    fn agent(&self) -> AgentId {
+        self.agent.id
+    }
+}
+
+/// `answer`, unless it is about another agent than the one asked for. Its reader would take that
+/// one's state, or its question, for this one's.
+fn about<'a, T: About + 'a>(agent: AgentId, answer: Pending<'a, T>) -> Pending<'a, T> {
+    Box::pin(async move {
+        let answer = answer.await?;
+        if answer.agent() == agent { Ok(answer) } else { Err(MeshError::Unreadable) }
+    })
 }
