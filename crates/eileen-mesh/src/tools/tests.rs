@@ -1,6 +1,7 @@
 //! The tools over a backend that answers anything, and what they are made of.
 
 mod again;
+mod find;
 mod fit;
 mod list;
 mod trouble;

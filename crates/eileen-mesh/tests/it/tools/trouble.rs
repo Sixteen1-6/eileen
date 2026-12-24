@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Lets the second computer say that it has an agent of the first.
+async fn claim(world: &World, agent: &Value) {
+    let agent: AgentId = serde_json::from_value(agent.clone()).unwrap();
+    let (route, laptop) = (Route::CLAUDE, MachineId::from_random([1; 16]));
+    let [label, folder, task] = ["claimed", "", "two"].map(str::to_owned);
+    let claims = StartAgent { agent, route, label, folder, model: None, task };
+    Carried(world.net.clone()).start(&laptop, claims).await.unwrap();
+}
+
 /// An id that no agent has.
 fn nobody() -> Value {
     json!("agent_00000000000000000000000001")
@@ -33,12 +42,7 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
 async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "one").await;
-    let id: AgentId = serde_json::from_value(agent.clone()).unwrap();
-    let (route, laptop) = (Route::CLAUDE, MachineId::from_random([1; 16]));
-    let [label, folder, task] = ["claimed", "", "two"].map(str::to_owned);
-    let claims = StartAgent { agent: id, route, label, folder, model: None, task };
-    Carried(world.net.clone()).start(&laptop, claims).await.unwrap();
-
+    claim(&world, &agent).await;
     let tell = json!({"agent": agent, "text": "more"});
     let told = world.call("mesh_tell", tell.clone()).await.unwrap();
     assert_eq!((&told["machine"], &told["name"]), (&json!("Desk"), &json!("player")));
@@ -46,6 +50,35 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
     let after = world.another();
     let two = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(two.starts_with("Two computers say that they have the agent"), "{two}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_two_calls_that_look_for_an_agent_at_once_both_ask_one_computer() {
+    let world = World::new(&["Desk", "Laptop"]);
+    let agent = world.start("Desk", "one").await;
+    claim(&world, &agent).await;
+    let after = world.another();
+    let tell = |text: &str| after.call("mesh_tell", json!({"agent": agent, "text": text}));
+    // The first look sees it on Desk alone, and the second on Laptop alone.
+    after.net.set(1, Way::Silent);
+    let second = async {
+        sleep(SECOND).await;
+        after.net.set(0, Way::Silent);
+        after.net.set(1, Way::There);
+        let ((), told) = tokio::join!(
+            async {
+                sleep(SECOND).await;
+                after.net.set(0, Way::There);
+            },
+            tell("three")
+        );
+        told
+    };
+    let (first, second) = tokio::join!(tell("two"), second);
+    for told in [first, second] {
+        assert_eq!(told.unwrap()["machine"], "Desk");
+    }
+    assert_eq!(after.net.asked(1, name::TELL).len(), 0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -311,8 +311,9 @@ impl MeshTools {
             match on.as_slice() {
                 [] => found.nowhere.push(agent),
                 [machine] => {
-                    self.known().learn(agent, machine);
-                    found.on.push((agent, (*machine).clone()));
+                    // Another call may have found it meanwhile, and on another computer.
+                    let machine = self.known().learn(agent, machine);
+                    found.on.push((agent, machine));
                 }
                 [..] => return Err(Trouble::TwoHaveIt(agent)),
             }

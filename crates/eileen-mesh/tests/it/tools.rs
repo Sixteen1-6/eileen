@@ -144,6 +144,12 @@ impl Net {
         Self { computers, events }
     }
 
+    /// The requests called `asks` that were made of a computer.
+    fn asked(&self, computer: usize, asks: &str) -> Vec<Body> {
+        let asked = self.computers[computer].asked.lock().unwrap();
+        asked.iter().filter(|(name, _)| name == asks).map(|(_, with)| with.clone()).collect()
+    }
+
     fn set(&self, computer: usize, way: Way) {
         let computer = &self.computers[computer];
         *computer.way.lock().unwrap() = way;
@@ -335,11 +341,10 @@ async fn every_id_is_the_next_of_those_the_tools_are_given() {
     let given = SeqIds::new(STAMP);
     let agent = json!(AgentId::from_ulid(given.ulid()));
     let [tell, interrupt] = [(); 2].map(|()| json!(AgentInputId::from_ulid(given.ulid())));
-    let asked = world.net.computers[0].asked.lock().unwrap();
-    let of = |wanted: &str| &asked.iter().find(|(name, _)| name == wanted).unwrap().1;
-    assert_eq!(of(name::START)["agent"], agent);
-    assert_eq!((&of(name::TELL)["agent"], &of(name::TELL)["input"]), (&agent, &tell));
-    assert_eq!(of(name::INTERRUPT)["input"], interrupt);
+    let asked = |asks| world.net.asked(0, asks).remove(0);
+    assert_eq!(asked(name::START)["agent"], agent);
+    assert_eq!((&asked(name::TELL)["agent"], &asked(name::TELL)["input"]), (&agent, &tell));
+    assert_eq!(asked(name::INTERRUPT)["input"], interrupt);
 }
 
 #[tokio::test(start_paused = true)]
