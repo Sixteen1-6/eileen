@@ -1182,6 +1182,7 @@ dependencies = [
  "eileen-fleet",
  "eileen-harness",
  "eileen-learn",
+ "eileen-mcp",
  "eileen-mesh",
  "eileen-platform",
  "eileen-record",

@@ -10,7 +10,9 @@ use eileen_contracts::tools::brain::AskUser;
 use serde_json::Value;
 
 /// How long an answer is waited for unless the model names a shorter time: people sleep.
-pub(super) const LONGEST_WAIT: Duration = Duration::from_hours(12);
+pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(LONGEST_WAIT_S as u64);
+/// The same in seconds.
+pub(super) const LONGEST_WAIT_S: u16 = 12 * 60 * 60;
 /// The longest question, and the longest choice, in characters.
 const MAX_CHARS: usize = 140;
 /// The most choices.

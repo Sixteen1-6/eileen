@@ -20,7 +20,7 @@
 //! that nobody took. Here a session that nobody holds is always told to end.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
