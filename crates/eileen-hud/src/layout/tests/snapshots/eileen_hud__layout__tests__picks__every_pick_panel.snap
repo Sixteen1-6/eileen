@@ -8,7 +8,7 @@ strip 1584,16 320x401 opacity 90%
   fill 1584,16 320x401 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -32,7 +32,7 @@ strip 1584,16 320x186 opacity 90%
   fill 1584,16 320x186 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -52,7 +52,7 @@ strip 1584,16 320x296 opacity 90%
   fill 1584,16 320x296 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Which one?"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -81,7 +81,7 @@ strip 1584,16 320x294 opacity 90%
   fill 1584,16 320x294 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -104,7 +104,7 @@ strip 1584,16 320x294 opacity 90%
   fill 1584,16 320x294 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -127,7 +127,7 @@ strip 1584,16 320x306 opacity 90%
   fill 1584,16 320x306 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -148,7 +148,7 @@ strip 1584,16 320x290 opacity 90%
   fill 1584,16 320x290 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -169,7 +169,7 @@ strip 1584,16 320x306 opacity 90%
   fill 1584,16 320x306 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -190,7 +190,7 @@ strip 1584,16 320x206 opacity 90%
   fill 1584,16 320x206 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Pick a voice"
   fill 1832,62 64x32 r6 #3a3a44ff
