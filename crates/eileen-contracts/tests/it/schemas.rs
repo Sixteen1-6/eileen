@@ -92,6 +92,7 @@ const SNAPSHOT_MODULES: &[&str] = &[
     "fleet",
     "ports",
     "machine",
+    "mesh",
 ];
 
 #[test]
@@ -217,6 +218,11 @@ fn ports_matches_its_snapshot() {
 #[test]
 fn machine_matches_its_snapshot() {
     assert_module_snapshot("machine");
+}
+
+#[test]
+fn mesh_matches_its_snapshot() {
+    assert_module_snapshot("mesh");
 }
 
 #[test]
