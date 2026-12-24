@@ -10,15 +10,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io;
 
 use proptest::prelude::*;
 use proptest::sample::Index;
 
 use super::Leader;
-use super::lineage::{Kernel, Line, Place, Run, leader_of, place};
+use super::lineage::{Line, Place, Run, leader_of, place};
 use super::runs::{has_ended, left_nothing, spent};
-use super::table::{LAUNCHD, OURS, THEIRS, Table};
+use super::table::{Changes, LAUNCHD, OURS, THEIRS, Table};
 use crate::ffi::Kin;
 
 /// The ids there are, few enough for each to come round often.
@@ -321,46 +320,19 @@ struct Meanwhile<'a> {
     when: Cell<u64>,
 }
 
-impl Meanwhile<'_> {
-    fn passes(&self) {
+impl Changes for Meanwhile<'_> {
+    fn answers<T>(&self, asks: impl FnOnce(&Table) -> T) -> T {
         let when = self.when.get();
         self.when.set(when.rotate_right(1));
-        if when & 1 == 0 {
-            return;
-        }
-        let event = self.next.borrow_mut().as_mut().and_then(|next| next.pop_front());
-        if let Some(event) = event {
+        if when & 1 == 1
+            && let Some(next) = self.next.borrow_mut().as_mut()
+            && let Some(event) = next.pop_front()
+        {
             let mut world = self.world.borrow_mut();
             world.happens(&event, &mut VecDeque::new());
             world.holds();
         }
-    }
-}
-
-impl Kernel for Meanwhile<'_> {
-    fn kin(&self, pid: u32) -> io::Result<Kin> {
-        self.passes();
-        self.world.borrow().table.kin(pid)
-    }
-
-    fn parent(&self, pid: u32) -> io::Result<u32> {
-        self.passes();
-        self.world.borrow().table.parent(pid)
-    }
-
-    fn coalition(&self, pid: u32) -> io::Result<u64> {
-        self.passes();
-        self.world.borrow().table.coalition(pid)
-    }
-
-    fn pids(&self) -> io::Result<Vec<u32>> {
-        self.passes();
-        self.world.borrow().table.pids()
-    }
-
-    fn had_and_ended(&self, coalition: u64) -> io::Result<(u64, u64)> {
-        self.passes();
-        self.world.borrow().table.had_and_ended(coalition)
+        asks(&self.world.borrow().table)
     }
 }
 
