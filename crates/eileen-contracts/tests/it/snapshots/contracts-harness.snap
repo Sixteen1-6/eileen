@@ -3,6 +3,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 ---
 {
   "definitions": {
+    "AccountProblem": {
+      "description": "Why the vendor does not serve the account that a CLI is signed in to, without any vendor text.\nSigning in to the same account again changes nothing, so none of these is a missing sign-in.",
+      "oneOf": [
+        {
+          "const": "unpaid",
+          "description": "Its billing is not in order: the credit it pays with is used up, or a payment failed.",
+          "type": "string"
+        },
+        {
+          "const": "on_hold",
+          "description": "The vendor suspended it.",
+          "type": "string"
+        },
+        {
+          "const": "unverified",
+          "description": "The vendor wants its owner, or its organization, verified first.",
+          "type": "string"
+        },
+        {
+          "const": "subscription_off",
+          "description": "Its organization has turned off subscription access for the CLI.",
+          "type": "string"
+        }
+      ]
+    },
     "ApprovedMcpServer": {
       "description": "A third-party MCP server the user approved for an app.",
       "properties": {
@@ -394,6 +419,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "signed_out",
           "description": "Nobody is signed in to the CLI, or its sign-in does not work.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Somebody is signed in, and the vendor does not serve that account.",
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/AccountProblem"
+            }
+          },
+          "required": [
+            "account"
+          ],
+          "type": "object"
         },
         {
           "const": "timed_out",
@@ -1677,7 +1715,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A policy check failed. The session's exit follows.",
+          "description": "The session cannot go on: a check of the harness failed, the vendor does not serve the\naccount, or it took too long to start. Its exit follows.",
           "properties": {
             "refused": {
               "properties": {
@@ -1700,7 +1738,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "WorkerRefusal": {
-      "description": "Why the harness refused a worker, without any vendor text or paths.",
+      "description": "Why the harness killed a worker's session that cannot go on, without any vendor text or paths.",
       "oneOf": [
         {
           "const": "eileen_not_connected",
@@ -1715,6 +1753,24 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "cli_too_old",
           "description": "The CLI is older than the oldest whose guard hook blocks when it fails, or gave no\nversion that can be read.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The vendor does not serve the account that the CLI is signed in to, as a turn showed.",
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/AccountProblem"
+            }
+          },
+          "required": [
+            "account"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "timed_out",
+          "description": "It was not ready within the init deadline, or did not begin its job within it.",
           "type": "string"
         }
       ]
