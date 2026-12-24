@@ -295,7 +295,7 @@ impl AppCategories {
 }
 
 /// A process name as the file and the matcher compare it: lower case, without `.exe`.
-fn process_key(process: &str) -> String {
+pub(crate) fn process_key(process: &str) -> String {
     let lower = process.trim().to_ascii_lowercase();
     if let Some(stem) = lower.strip_suffix(".exe") {
         return stem.to_owned();
@@ -336,7 +336,7 @@ fn covers(listed: &str, host: &str) -> bool {
 }
 
 /// A title's segments, left to right, split at every separator in one pass.
-fn segments(title: &str) -> Vec<&str> {
+pub(crate) fn segments(title: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut start, mut index) = (0, 0);
     while let Some(tail) = title.get(index..).filter(|tail| !tail.is_empty()) {
@@ -354,7 +354,7 @@ fn segments(title: &str) -> Vec<&str> {
 
 /// A segment without its decorations: a leading unread count such as `(3) ` or a bullet, and
 /// the ` and 3 more pages` Edge appends for a window of several tabs.
-fn drop_decorations(segment: &str) -> &str {
+pub(crate) fn drop_decorations(segment: &str) -> &str {
     let mut segment = segment.trim_start_matches(['\u{2022}', '\u{25cf}', '*', ' ']);
     if let Some(inner) = segment.strip_prefix('(')
         && let Some((count, rest)) = inner.split_once(')')
