@@ -72,7 +72,7 @@ The first piece of the evaluation framework (BUILD.md section 4.9, decision D87,
 
 Read first, at the commits the module doc names: Pi, Harbor, tau2-bench and Inspect. Next: suites
 as files in `evals/`, the runner with a budget, and the report, against stand-in models. Then the
-first real run, which waits for the owner's word because it spends his plan.
+first real run, which waits for the owner's word because it spends his Claude plan and then his usage credits.
 
 ## Surprises
 
