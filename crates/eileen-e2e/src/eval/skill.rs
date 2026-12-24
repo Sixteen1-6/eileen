@@ -1,6 +1,8 @@
 //! Does a skill earn its place? Skills an agent writes for itself can do worse than no skill, so
 //! counting a skill's successes cannot show that it helps. Only the same jobs without it can.
 
+use serde::Deserialize;
+
 use super::compare::Comparison;
 use super::stats::{self, ALPHA, Tail};
 use super::{Cost, RunResult, Trial};
@@ -13,7 +15,8 @@ const LOST_ONE_IN: usize = 10;
 
 /// Which cost a suite judges by. It is declared before the run: choosing the better looking one
 /// afterwards would be choosing the answer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CostKind {
     /// Model turns.
     #[default]
