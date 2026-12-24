@@ -4,10 +4,10 @@
 //! agents. The three that say what an agent did, `mesh_wait`, `mesh_recap` and `mesh_read`, are to
 //! come.
 //!
-//! - **An answer fits its tool's budget**, whatever another computer sent ([`fit`]). What is cut
+//! - **An answer fits its tool's budget**, whatever another computer sent (`fit`). What is cut
 //!   or left out is said, with what to call for the rest.
 //! - **A call that got no answer is made again as it was.** Its caller sees no id it could repeat,
-//!   so the tools keep the request, and nothing starts or is told twice ([`again`]).
+//!   so the tools keep the request, and nothing starts or is told twice (`again`).
 //! - **A computer is named, an agent is not.** The person's word for a computer is enough when it
 //!   means one. An agent is its id alone, and stays on the computer it was first found on.
 //! - Every call ends within the time its spec declares, whatever another computer does.
