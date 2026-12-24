@@ -311,7 +311,7 @@ pub(crate) fn process_key(process: &str) -> String {
 }
 
 /// The package family of an AUMID (its part before `!`), folded.
-fn package_key(aumid: Option<&str>) -> Option<String> {
+pub(crate) fn package_key(aumid: Option<&str>) -> Option<String> {
     aumid.and_then(|aumid| aumid.split('!').next()).map(|family| family.trim().to_ascii_lowercase())
 }
 
