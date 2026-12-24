@@ -1,4 +1,4 @@
-//! Connections that stand still for a while, and those that are cut with answers on their way.
+//! A computer and its home over connections that are slow, stand still for a while or are cut.
 
 use std::pin::pin;
 
@@ -98,4 +98,88 @@ async fn an_interrupt_made_again_after_a_cut_ends_nothing_that_was_given_after_i
         () = stop_and_do_this_instead(&remote) => {}
     }
     assert_eq!(turns(&host), (1, AgentState::Working), "it does what it was told instead");
+}
+
+/// `behind` agents write two megabytes each while the home is away, and `now` others once it is
+/// back, over a connection that carries `rate` bytes a second. Agent 1 gets one order after the
+/// other meanwhile. Gives how long the slowest answer took, once the home has heard everything.
+async fn busy(rate: u32, behind: u128, now: u128) -> Duration {
+    let (events, mut told) = broadcast::channel(1024);
+    let (remote, host) = (Remote::new(MachineId::from_random([2; 16]), events), host());
+    host.ask(name::START, start(1, "work")).unwrap();
+    // Whatever starts after the first list is followed from its first entry.
+    during(linked(1 << 16).await, (&remote, &host), settle()).await;
+    let write = |agents: std::ops::Range<u128>| {
+        for number in agents {
+            host.ask(name::START, start(number, "two megabytes")).unwrap();
+        }
+    };
+    write(2..2 + behind);
+    settle().await;
+
+    let mut slowest = Duration::ZERO;
+    let orders = async {
+        for number in 1.. {
+            let asked = Instant::now();
+            remote.carry(name::TELL, tell(1, number, "and this")).await.unwrap();
+            slowest = slowest.max(asked.elapsed());
+            sleep(SECOND).await;
+        }
+    };
+    let hears = async {
+        settle().await;
+        write(100..100 + now);
+        // Of each its task, its start and 128 texts.
+        let mut left = (behind + now) * 130;
+        while left > 0 {
+            match told.recv().await.unwrap().what {
+                Happened::News(news) => left -= u128::from(news.agent != id(1)),
+                Happened::Up | Happened::Away => {}
+                missing @ (Happened::Lost { .. } | Happened::Gone { .. }) => panic!("{missing:?}"),
+            }
+        }
+    };
+    let both = async {
+        tokio::select! {
+            () = orders => {}
+            () = hears => {}
+        }
+    };
+    during(linked_over(slow(rate)).await, (&remote, &host), both).await;
+    slowest
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_connection_brings_everything_and_answers_each_order_in_time() {
+    // None is made twice: that happens after `ASK_DEADLINE`.
+    for (rate, within) in [(20, 15), (40, 8)] {
+        for (behind, now) in [(3, 0), (0, 3), (2, 2)] {
+            let slowest = busy(rate * 1024, behind, now).await;
+            assert!(
+                slowest < within * SECOND,
+                "{rate} KiB/s, {behind} behind and {now} now: {slowest:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_long_orders_over_a_slow_connection_are_each_made_once() {
+    let (remote, host) = (remote(), host());
+    let began = Instant::now();
+    let orders: Vec<_> = (1..=16)
+        .map(|number| {
+            let (remote, start) = (remote.clone(), start(number, &"x".repeat(1 << 16)));
+            let order = async move { remote.carry(name::START, start).await };
+            eileen_rt::task::spawn("test.order", order)
+        })
+        .collect();
+    let answers = async {
+        for order in orders {
+            order.await.unwrap().unwrap();
+        }
+    };
+    during(linked_over(slow(20 * 1024)).await, (&remote, &host), answers).await;
+    // One after the other takes them 51 s. Another copy of any would take three seconds more.
+    assert!(began.elapsed() < 53 * SECOND, "{:?}", began.elapsed());
 }

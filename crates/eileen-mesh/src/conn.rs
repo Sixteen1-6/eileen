@@ -83,6 +83,11 @@ pub const MAX_UNSENT: usize = 1024 * 1024;
 /// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
 /// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
 const SPARE: usize = MAX_OPEN * 1024;
+/// The most bytes that wait to be sent when a computer says one more thing by itself: an agent's
+/// entry, or an order. An order has [`crate::node::ASK_DEADLINE`] to get its answer, and both go out
+/// behind all that waits. Tried down to 20 KiB a second, with entries and pages of them that keep
+/// the connection busy: orders got their answers within 15 s, and within 8 s at 40 KiB.
+const QUICK: usize = 64 * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -405,10 +410,19 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// Sends what waits until [`Conn::has_room`], and then gives `None`. Whatever is heard
     /// meanwhile comes first, as from [`Conn::next`].
     pub async fn next_or_room(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::has_room).await
+    }
+
+    /// [`Conn::next_or_room`], for [`Conn::is_quick`].
+    pub(crate) async fn next_or_quick(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::is_quick).await
+    }
+
+    async fn next_or(&mut self, enough: fn(&Self) -> bool) -> Result<Option<Heard>, End> {
         loop {
             match self.heard.pop_front() {
                 Some(heard) => return Ok(Some(heard)),
-                None if self.has_room() => return Ok(None),
+                None if enough(self) => return Ok(None),
                 None => self.turn().await?,
             }
         }
@@ -479,6 +493,12 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     #[must_use]
     pub const fn has_room(&self) -> bool {
         self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
+    }
+
+    /// Whether an entry or an order may be said now, and what is said after it still arrives soon
+    /// over a slow network. When it may not, wait for [`Conn::next_or_quick`].
+    pub(crate) const fn is_quick(&self) -> bool {
+        self.room().is_ok() && self.pipe.unsent() < QUICK
     }
 
     /// Whether there is room for one more message.

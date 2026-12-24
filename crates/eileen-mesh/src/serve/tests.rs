@@ -1,4 +1,4 @@
-mod slow;
+mod faults;
 
 use std::collections::BTreeMap;
 use std::future::ready;
@@ -192,10 +192,14 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
 async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes() {
     let host = host();
     // What waits to be sent takes longer than a goodbye may.
-    let (mut home, mut here) = linked_over(slow(768 * 1024)).await;
+    let (mut home, mut here) = linked_over(slow(60 * 1024)).await;
     let closes = async {
         settle().await;
-        host.ask(name::START, start(1, "burst")).unwrap();
+        host.ask(name::START, start(1, "work")).unwrap();
+        for input in 1..=3 {
+            // It says all of this back.
+            host.ask(name::TELL, tell(1, input, &"x".repeat(1 << 16))).unwrap();
+        }
         settle().await;
         host.close().await;
     };
@@ -219,7 +223,7 @@ async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes(
 #[tokio::test(start_paused = true)]
 async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice() {
     let host = host();
-    let (mut home, mut here) = linked_over(slow(100 * 1024)).await;
+    let (mut home, mut here) = linked_over(slow(20 * 1024)).await;
     let talks = async {
         let end = talk(&mut here, Some(&host), None).await;
         // Not needed, and it must go on where the talk was broken off.
@@ -247,7 +251,7 @@ async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice()
     };
     let (end, (), (heard_end, numbers)) = tokio::join!(talks, closes, hears);
     assert_eq!((end, heard_end), (End::HostClosed, End::Cut));
-    assert!((20..100).contains(&numbers.len()), "{}", numbers.len());
+    assert!((5..20).contains(&numbers.len()), "{}", numbers.len());
     assert!(numbers.iter().copied().eq(1..=numbers.len() as u64), "in order: {numbers:?}");
 }
 

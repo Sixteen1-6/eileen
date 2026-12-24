@@ -119,6 +119,25 @@ async fn a_request_that_a_connection_never_had_room_for_was_not_asked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_computer_that_never_lists_its_agents_is_what_a_request_ends_with() {
+    let (remote, _events) = remote();
+    let silent = async {
+        remote.up(&run(1));
+        loop {
+            assert_eq!(made(&remote), [name::LIST], "again and again, and nothing else");
+            sleep(20 * SECOND).await;
+            remote.heard(Heard::Expired(10));
+        }
+    };
+    let (answer, took) = tokio::select! {
+        ended = carried(&remote, "one") => ended,
+        _ = silent => panic!("it goes on"),
+    };
+    let unlisted = "it did not list its agents".to_owned();
+    assert_eq!((answer, took), (Err(MeshError::Away(unlisted)), CARRY_DEADLINE));
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_was_asked_before_a_sleep_is_not_made_after_it() {
     let (remote, _events) = remote();
     link(&remote);
