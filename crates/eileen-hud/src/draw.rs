@@ -10,7 +10,8 @@
 //! Coordinates are physical pixels of the virtual screen, as [`Rect`] is everywhere in the
 //! contracts, with the monitor's DPI and the HUD's scale already applied. A [`Frame`] holds two
 //! layers, one per window: the click-through overlay and the strip, the only window that takes
-//! clicks. Text is placed in a box with a line limit and the renderer fits it there, trimming
+//! clicks. The strip's window stays above the overlay's, so nothing on the overlay can cover a
+//! control. Text is placed in a box with a line limit and the renderer fits it there, trimming
 //! with an ellipsis, so the layout needs no font. Each layer's items draw in order, later on top.
 
 use std::fmt;

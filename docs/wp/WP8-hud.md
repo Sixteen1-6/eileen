@@ -140,8 +140,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   voice, and "yes, use my voice" while the box is empty; "Getting ready" with a bar while the
   demo's lines render, never naming what is prepared; and the reveal's question. The row is kept
   or cut whole, and the voice-rendering indicator stays off while "Getting ready" shows, since it
-  would say what is being prepared. Toward acceptance 1; the intent outline, the Back button and
-  section 2.9's "Save a test" button follow.
+  would say what is being prepared.
+- The intent outline (BUILD.md section 2.6, visible intent): a black and a white line side by
+  side around where the next click or keystroke lands, and a label naming it above the outline,
+  or below it with no room above, all inside the HUD's work area. They are on the overlay, which
+  grows to hold them and takes no clicks, so the target stays clickable. The label is the target
+  app's own text: it goes through `sanitize`, stays off the HUD's own boxes, and is left out when
+  there is nothing in it to read. Only a target that touches the HUD's work area is outlined, so a
+  rectangle an app reports far off screen never stretches the overlay. Of acceptance 1's layout,
+  the Back button is left, and section 2.9's "Save a test" button too.
 
 ## Surprises
 
@@ -177,6 +184,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
   `eileen-learn` must count the same way. It also gives no flag for a draft held whole, so the HUD
   reads an empty `held_lines` that way.
 
+- The layout knows only the monitor the HUD is on, so a target on another monitor, or on the
+  taskbar outside the work area, is not outlined, though BUILD.md section 2.6 asks for the
+  outline on any window the user can see. Clicky puts a click-through window on every screen
+  ([OverlayWindow.swift](https://github.com/farzaa/clicky/blob/e71105ce091d71dff4d89cf5d8d37ea1df460961/leanring-buddy/OverlayWindow.swift)),
+  which would do it here too, and would keep the overlay from growing over the HUD's own monitor.
+  BUILD.md section 2.9 gives the HUD two windows, so a window for the outline comes with an
+  amendment, before the HUD process is built.
+
+- The Back button after a `Show` (BUILD.md section 2.6, "Showing the user something") has no
+  field in `HudState` to say a window was brought forward, so the layout cannot know when to
+  draw it. `HudInput::Back` exists; an amendment that adds, for example, the shown window's
+  label to the state lets the strip draw Back with it.
+
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
   same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
@@ -185,6 +205,41 @@ is still open. The platform-neutral parts that need no window are built ahead of
   button back even when the estimate was wrong.
 
 ## Decisions
+
+- The intent outline is drawn on the overlay, one of BUILD.md's two windows, so the overlay's
+  bounds grow from the column to cover the target and its label, inside the work area, and can
+  reach over the strip. The strip's window stays above the overlay's, so the outline never covers a
+  control. The label is the target app's own words. An app could name a button "Allow" to have it
+  drawn over the real one, or "Not recording" to have it cover the recording icon: so the label is
+  never placed over the strip or the overlay's own boxes
+  (`the_label_never_lies_over_the_hud_s_own_boxes`), and it is white on black, which no button is.
+- The outline is two lines, one black and one white, and never fainter than 70 percent.
+  - **Read.** browser-use's
+    [highlight.py](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py),
+    Clicky's `OverlayWindow.swift` and Peekaboo's
+    [TargetWindowVisibilityEvaluator.swift](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooVisualizer/Sources/PeekabooVisualizer/Renderer/TargetWindowVisibilityEvaluator.swift)
+    (all MIT), UI-TARS's
+    [ScreenMarker.ts](https://github.com/bytedance/UI-TARS-desktop/blob/3ac2cb8d946d78d5ff92ad17b318eaafa18c178c/apps/ui-tars/src/main/window/ScreenMarker.ts)
+    and
+    [setOfMarks.ts](https://github.com/bytedance/UI-TARS-desktop/blob/3ac2cb8d946d78d5ff92ad17b318eaafa18c178c/apps/ui-tars/src/main/shared/setOfMarks.ts)
+    (Apache-2.0), and WCAG 2.2's technique
+    [C40](https://www.w3.org/WAI/WCAG22/Techniques/css/C40) for a focus indicator. Ideas only; no
+    code was copied.
+  - **The same.** One target at a time, a rectangle outside the page or app so nothing in it
+    changes, click-through, left out of screenshots (browser-use, UI-TARS), and a label beside
+    the target (Clicky).
+  - **Better here.** Each of them draws its mark in one colour (orange in browser-use, blue in
+    Clicky, red in UI-TARS, Peekaboo's own accent), and one colour is lost on a background like
+    it: a line in the HUD's accent alone comes down to 1.0:1. Of a black and a white line, the
+    better never has less than 4.6:1, 4.1:1 at the default opacity of 90 percent and 3.1:1 at 70,
+    the least the overlay is drawn at while an outline shows
+    (`one_line_of_the_outline_stands_out_from_any_background`). Clicky's label can run off the
+    screen's edge; here it stays on the work area. browser-use marks what an action reached; here
+    the outline and its label come before the action, while the user can still say "no, the other
+    one".
+  - **For the desktop server.** Peekaboo anchors no mark to a window that another window of
+    its app covers, so an intent is only for a target the user can see (BUILD.md section 2.6). The
+    HUD cannot check that: it gets a rectangle.
 
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
