@@ -576,6 +576,14 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
 }
 
 #[test]
+fn no_session_takes_messages_from_the_users_other_sessions() {
+    for (kind, spec) in all_three() {
+        let inbound = files(&spec).settings.get("crossSessionInbound").cloned();
+        assert_eq!(inbound, Some(Value::from("refuse")), "{kind}");
+    }
+}
+
+#[test]
 fn every_flag_is_in_the_flag_constant() {
     let mut spec = coding_worker();
     spec.resume_session = Some("earlier-session".to_owned());

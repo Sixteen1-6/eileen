@@ -49,8 +49,9 @@ rustix = { workspace = true, features = ["process", "net"] }
 [dev-dependencies]
 eileen-trace = { workspace = true, features = ["testing"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-# Property tests of the parsers of /proc/<pid>/stat and of the kernel's sock_diag answer.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+# Property tests: on Linux of the parsers of /proc/<pid>/stat and of the kernel's sock_diag answer,
+# on macOS of what a caller check says of the processes that other runs of Eileen started.
 proptest.workspace = true
 
 [lints]

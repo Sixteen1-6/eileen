@@ -2,6 +2,8 @@
 //! for a failure what it said and the commands that replay it. They hold the failing input
 //! itself, so they work in another checkout, and once the run's files are gone.
 
+use crate::report::{grouped, minutes, quoted};
+
 /// The kinds of input that end a run, as libFuzzer names their files: `<kind>-<SHA-1>`. It
 /// also keeps a `slow-unit` for an input that takes ten seconds, which ends nothing.
 const FAILING: [&str; 4] = ["crash", "leak", "oom", "timeout"];
@@ -9,9 +11,8 @@ const FAILING: [&str; 4] = ["crash", "leak", "oom", "timeout"];
 /// The longest input the commands hold. libFuzzer makes none longer unless a seed is.
 const SHOWN_BYTES: usize = 4096;
 
-/// How many lines of a failed run the report quotes, and the longest it quotes of one.
+/// How many lines of a failed run the report quotes.
 const QUOTED_LINES: usize = 3;
-const QUOTED_CHARS: usize = 300;
 
 /// One target of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,24 +113,13 @@ pub(super) fn printable(line: &str) -> String {
     line.chars().map(|c| if c.is_control() && c != '\t' { '?' } else { c }).collect()
 }
 
-/// A line as the report quotes it: printable ASCII without backticks, since an input can put
-/// anything into a panic message, and no longer than [`QUOTED_CHARS`].
-fn quoted(line: &str) -> String {
-    let kept = line.trim().chars().map(|c| match c {
-        '`' => '\'',
-        ' '..='~' => c,
-        _ => '?',
-    });
-    kept.take(QUOTED_CHARS).collect()
-}
-
 /// The report, in Markdown. `commit` is what was fuzzed.
-pub(super) fn render(commit: &str, minutes: u32, outcomes: &[Outcome]) -> String {
+pub(super) fn render(commit: &str, each: u32, outcomes: &[Outcome]) -> String {
     let count = |end: fn(&End) -> bool| outcomes.iter().filter(|o| end(&o.end)).count();
     let head = format!(
         "Fuzzed {} for {} each at {commit}: {} clean, {} failed{}.",
         crate::count(outcomes.len(), "target", "targets"),
-        if minutes == 1 { "a minute".to_owned() } else { format!("{minutes} minutes") },
+        minutes(each),
         count(|end| *end == End::Clean),
         count(|end| matches!(end, End::Failed(_))),
         match count(|end| *end == End::NotRun) {
@@ -227,22 +217,10 @@ fn base64(bytes: &[u8]) -> String {
     text
 }
 
-/// `n` with a comma between thousands.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut text = String::new();
-    for (left, digit) in (1..=digits.len()).rev().zip(digits.chars()) {
-        text.push(digit);
-        if left > 1 && left % 3 == 1 {
-            text.push(',');
-        }
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{End, Input, Log, Outcome, SHOWN_BYTES, base64, grouped, read_log, render};
+    use super::{End, Input, Log, Outcome, SHOWN_BYTES, base64, read_log, render};
+    use crate::report::QUOTED_CHARS;
 
     /// What libFuzzer and cargo-fuzz write when a target panics on an input, shortened. The
     /// slow input before it ends nothing.
@@ -298,7 +276,7 @@ Error: Fuzz target exited with exit status: 77
         assert_eq!((unbuilt.runs, unbuilt.edges, unbuilt.panicked), (None, None, false));
         assert_eq!(unbuilt.why, ["error[E0425]: no 'x'", "Error: failed to build fuzz script"]);
         let capped = read_log(&format!("ERROR: {}", "x".repeat(5_000)));
-        assert_eq!(capped.why[0].len(), super::QUOTED_CHARS, "one line cannot fill the report");
+        assert_eq!(capped.why[0].len(), QUOTED_CHARS, "one line cannot fill the report");
         assert_eq!(read_log(""), Log::default());
     }
 
@@ -431,12 +409,5 @@ Error: failed to build fuzz script
     fn nothing_printed_can_steer_a_terminal() {
         let line = "\u{1b}[2Jgone\u{9b}31m\r#12\tcov: ─ é";
         assert_eq!(super::printable(line), "?[2Jgone?31m?#12\tcov: ─ é");
-    }
-
-    #[test]
-    fn thousands_are_grouped() {
-        for (n, text) in [(0, "0"), (999, "999"), (1_000, "1,000"), (1_234_567, "1,234,567")] {
-            assert_eq!(grouped(n), text);
-        }
     }
 }

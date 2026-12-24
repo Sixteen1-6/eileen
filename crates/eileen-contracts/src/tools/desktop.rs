@@ -304,43 +304,54 @@ pub struct DesktopLaunchApp {
     pub wait_main_window_ms: Option<u32>,
 }
 
-/// `desktop_wait_for`: at most 30,000 ms. Tier 0.
+/// `desktop_wait_for`: until the first of its conditions holds, at most 30,000 ms. Tier 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopWaitFor {
-    /// What to wait for.
-    pub condition: WaitCondition,
+    /// What to wait for: 1 to 4 conditions. The first that holds ends the wait, so name what may
+    /// go wrong too, such as the window of an error. Those about elements name one window.
+    pub conditions: Vec<WaitCondition>,
     /// How long, ms.
     pub timeout_ms: u32,
 }
 
-/// What `desktop_wait_for` waits for.
+/// What `desktop_wait_for` waits for. One that holds already ends the wait at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitCondition {
-    /// A window of this process opens.
+    /// A window of this process is open.
     WindowOpen {
         /// The process name.
         process: String,
         /// Text its title contains.
+        #[schemars(extend("x-eileen-match" = true))]
         title_contains: Option<String>,
     },
-    /// A window closes.
+    /// A window has closed.
     WindowClosed {
         /// The window.
         hwnd: i64,
     },
-    /// An element appears.
-    Element {
-        /// The window.
-        hwnd: i64,
-        /// The element.
-        selector: Selector,
-    },
-    /// A window becomes the foreground window.
+    /// An element is in a window.
+    Element(ElementQuery),
+    /// An element is not in a window, or not any more.
+    ElementGone(ElementQuery),
+    /// A window is the foreground window.
     Foreground {
         /// The window.
         hwnd: i64,
     },
+}
+
+/// An element of a window by `query`, by `selector`, or by both when both are given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ElementQuery {
+    /// The window.
+    pub hwnd: i64,
+    /// Text that its name, automation id or control type holds.
+    #[schemars(extend("x-eileen-match" = true))]
+    pub query: Option<String>,
+    /// The element as a step recorded it.
+    pub selector: Option<Selector>,
 }
 
 /// `desktop_selection`. Tier 0.
@@ -452,6 +463,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopLaunchApp>();
     r.add::<DesktopWaitFor>();
     r.add::<WaitCondition>();
+    r.add::<ElementQuery>();
     r.add::<DesktopSelection>();
     r.add::<DesktopInsertText>();
     r.add::<InsertTarget>();

@@ -15,6 +15,7 @@ use super::{
     Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, centred, lines_for, offset,
     portion, right, span, text,
 };
+use crate::access;
 use crate::draw::{Icon, Item, Rect};
 
 /// The consent box's side, in device-independent pixels.
@@ -26,8 +27,6 @@ const SENTENCE_WIDTH: u32 = INNER - BOX - GAP;
 /// The consent box's sentence, worded so it does not spoil the surprise (BUILD.md section 2.8).
 const CONSENT: &str = "Let Eileen use my voice to personalise how she sounds and listens. You can \
                        delete it any time.";
-/// What to say to tick the box, while it is empty.
-const TICK: &str = "Say \"yes, use my voice\" to tick the box.";
 /// The reveal's question, which the user answers by voice.
 const REVEAL: &str =
     "That was your voice, by the way. Keep it, pick another voice, or go back to the default?";
@@ -88,7 +87,8 @@ impl FirstRun {
             }
         }
         if let Some(choices) = say(&view.choices) {
-            let empty = if boxed { format!("{choices} {TICK}") } else { choices.clone() };
+            let tick = format!("Say \"{}\" to tick the box.", access::CONSENT);
+            let empty = if boxed { format!("{choices} {tick}") } else { choices.clone() };
             // Room for the words of an empty box, whatever its tick.
             let lines = lines_for(&empty, INNER, SMALL, 4);
             parts.push(Part::Say { words: if consent { choices } else { empty }, lines });
@@ -113,19 +113,10 @@ const fn label(choice: FirstRunChoice) -> &'static str {
     }
 }
 
-/// The phrase that makes a choice by voice.
-const fn phrase(choice: FirstRunChoice) -> &'static str {
-    match choice {
-        FirstRunChoice::Tour => "take the tour",
-        FirstRunChoice::Skip => "skip",
-        FirstRunChoice::Surprise => "show me something cool",
-    }
-}
-
 /// What to say for each choice on offer, or `None` with no choices.
 fn say(choices: &[FirstRunChoice]) -> Option<String> {
     let phrases: Vec<String> =
-        choices.iter().map(|choice| format!("\"{}\"", phrase(*choice))).collect();
+        choices.iter().map(|&choice| format!("\"{}\"", access::first_run(choice))).collect();
     let (last, rest) = phrases.split_last()?;
     Some(if rest.is_empty() {
         format!("Or say {last}.")
