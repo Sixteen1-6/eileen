@@ -110,8 +110,9 @@ mod tests {
 
     #[test]
     fn nobody_is_asked_for_a_secret_in_the_question_or_in_a_choice() {
-        let asks = json!({"question": "What is your password?"});
-        assert_eq!(Question::read(&asks), Err(SECRET));
+        for question in ["What is your password?", "Password?"] {
+            assert_eq!(Question::read(&json!({ "question": question })), Err(SECRET), "{question}");
+        }
         let read = |choice: &str| {
             Question::read(&json!({"question": "How do I go on?", "options": ["Stop", choice]}))
         };

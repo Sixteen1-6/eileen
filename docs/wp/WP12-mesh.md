@@ -144,8 +144,8 @@ requests' types go there, by amendment. The envelope stays here, since only this
   interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
   An answer that crosses with the end of its question comes to the agent with its next message.
 - **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
-  refused, and the agent is told to let the person do that step. `mesh::question` knows the plain ways to
-  ask for one in English. It is a net and not a proof.
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 

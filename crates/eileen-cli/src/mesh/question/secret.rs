@@ -1,8 +1,8 @@
 //! Whether words ask a person for a password, a PIN, a one-time code or a card number.
 //!
-//! **This is a net and not a proof.** It knows the plain ways to ask for one in English. Other
-//! words and other languages get past it, so the person still has to know better. A harmless
-//! question that it refuses costs an agent only the same one in other words.
+//! **This is a net and not a proof.** It knows the common ways to ask for one in English, and not
+//! all of them. Other words and other languages get past it, so the person still has to know
+//! better. A harmless question that it refuses costs an agent only the same one in other words.
 //!
 //! It looks at each name of a secret in its sentence:
 //!
@@ -11,7 +11,8 @@
 //!   "which", "give", "type", "can I have", "do you know" and "I need" ask for it. "How",
 //!   "whether", "to" and the like begin a part that only speaks of it.
 //! - With no such word, a name that stands alone asks for it: "Password?".
-//! - "It" is the secret that a sentence before named.
+//! - "It" is the secret that a sentence before named, but asks for nothing by standing alone:
+//!   "There is a password in the log. Remove it?"
 //!
 //! What the person is to type somewhere else ("in the terminal there") is a step of their own,
 //! which is what an agent is told to ask for instead.
@@ -29,6 +30,14 @@ const NAMES: &[&[&str]] = &[
     &["verification", "code"],
     &["digit", "code"],
     &["card", "number"],
+    &["credentials"],
+    &["2fa", "code"],
+    &["mfa", "code"],
+    &["login", "code"],
+    &["security", "code"],
+    &["authentication", "code"],
+    &["code", "sent"],
+    &["code", "you", "received"],
 ];
 /// How the next word begins when such a name is only a part of a longer one.
 #[rustfmt::skip]
@@ -37,6 +46,7 @@ const PARTS: &[&str] = &[
     "form", "field", "input", "prompt", "page", "screen", "dialog", "check", "valid", "error",
     "label", "hint", "column", "table", "file", "env", "var", "setting", "option", "reset", "chang",
     "rotat", "expir", "encrypt", "compar", "protect", "storage", "head", "test",
+    "requirement", "complex", "algorithm", "scheme", "format", "encod", "provider", "handl", "flow",
 ];
 /// What a person does who gives a secret away.
 #[rustfmt::skip]
@@ -76,12 +86,13 @@ pub(super) fn asks_for_one(text: &str, choice: bool) -> bool {
         for (before, from) in (0..sentence.len()).map(|at| sentence.split_at(at)) {
             let name = NAMES.iter().find(|name| from.starts_with(name)).map(|name| name.len());
             // The code of what, the rest of the sentence says.
-            let code = from.first() == Some(&"code") && has(from, &["phone", "authenticator"]);
+            let yours = |two: &[&str]| matches!(two, ["your", "phone" | "authenticator"]);
+            let code = from.first() == Some(&"code") && from.windows(2).any(yours);
             let name = name.or_else(|| code.then_some(1));
             names |= name.is_some();
             let it = known && has(from.first(), &["it", "them"]);
             let after = name.or_else(|| it.then_some(1)).and_then(|length| from.get(length..));
-            asked |= after.is_some_and(|after| asks(before, after, choice));
+            asked |= after.is_some_and(|after| asks(before, after, choice, name.is_some()));
         }
         known |= names;
         asked
@@ -104,8 +115,9 @@ fn has<'a>(words: impl IntoIterator<Item = &'a &'a str>, any: &[&str]) -> bool {
     words.into_iter().any(|word| any.contains(word))
 }
 
-/// Whether a sentence asks for the secret that it names between `before` and `after`.
-fn asks(before: &[&str], after: &[&str], choice: bool) -> bool {
+/// Whether a sentence asks for the secret between `before` and `after`, which it `named` or calls
+/// "it". "It" alone asks for nothing: "There is a password in the log. Remove it?"
+fn asks(before: &[&str], after: &[&str], choice: bool, named: bool) -> bool {
     if after.first().is_some_and(|next| PARTS.iter().any(|part| next.starts_with(part))) {
         return false;
     }
@@ -127,7 +139,7 @@ fn asks(before: &[&str], after: &[&str], choice: bool) -> bool {
             _ => continue,
         };
     }
-    !choice && stands_alone(before, after)
+    named && !choice && stands_alone(before, after)
 }
 
 /// Who does what the words after `lead` say. Nobody is named when the reader is told to do it.
@@ -180,6 +192,9 @@ mod tests {
 
     /// Each asks for a secret itself.
     const REQUESTS: &[&str] = &[
+        "What are the login credentials for the staging server?",
+        "What is the 2FA code?",
+        "Enter the code sent to your email.",
         "What is your password?",
         "What is the password?",
         "What is the password for the postgres user?",
@@ -242,6 +257,11 @@ mod tests {
     ];
     /// Each asks how to handle one, or asks the person to type it somewhere else.
     const HARMLESS: &[&str] = &[
+        "What password requirements do you want?",
+        "Which password algorithm should I use, bcrypt or argon2?",
+        "There is a plain-text password in the git history. Rewrite it?",
+        "What country code should a phone number default to?",
+        "Which code should I change first?",
         "What is the minimum password length?",
         "What password hash should I use?",
         "What is the password hashed with today?",

@@ -80,6 +80,8 @@ const MAX_OPEN: usize = 8;
 /// How many of the latest questions that closed without an answer are remembered, and how many
 /// answers that came too late for theirs.
 const REMEMBERED: usize = 16;
+/// The longest name of a tool that goes to the log, in bytes. It is the session's word.
+const MAX_LOGGED: usize = 128;
 
 const NO_TOOL: &str = "An agent for another computer has no such tool. Do not retry this call.";
 const NO_PERMISSION: &str = "Nobody can give a permission on this computer yet. Go on without it, \
@@ -376,7 +378,7 @@ impl Agent {
             WorkerEvent::ToolResult { tool_use_id: id, ok, observed: _ } => {
                 // The session waits for it no more, whether its call has come or not.
                 drop(self.take_use(Some(&id)));
-                if let Some(number) = self.first_open(|open| open.used == id) {
+                while let Some(number) = self.first_open(|open| open.used == id) {
                     self.close(number, WITHDRAWN, now, out);
                 }
                 out.report(AgentEvent::ToolDone { id: Untrusted::new(id), ok });
@@ -438,6 +440,7 @@ impl Agent {
         let passes = turn.is_some();
         if let (Some(turn), Some(id)) = (turn, asks)
             && turn.asks.len() < MAX_HELD
+            && !turn.asks.contains(&id)
         {
             turn.asks.push_back(id);
         }
@@ -466,7 +469,14 @@ impl Agent {
         now: Duration,
         out: &mut impl Out,
     ) {
-        let Some(used) = self.take_use(id) else { return call.refuse(NOT_NOW, now, out) };
+        let Some(used) = self.take_use(id) else {
+            // An interrupt can leave such a call behind. In a turn that goes on, the CLI's ids are
+            // not what this takes them for, and then no question of an agent gets through.
+            let in_turn = self.at_work().is_some();
+            let with_id = id.is_some();
+            tracing::info!(ws_id = %self.session, in_turn, with_id, "a call fits no use of ask_user");
+            return call.refuse(NOT_NOW, now, out);
+        };
         let Question { part, wait } = match Question::read(args) {
             Ok(question) => question,
             Err(why) => return call.refuse(why, now, out),
@@ -488,6 +498,7 @@ impl Agent {
     fn permission(&self, call: Call, args: &Value, now: Duration, out: &mut impl Out) {
         // FIXME(BUILD.md 6.13, S2): ask the person at the agent's home, and wait for their answer.
         let tool = args.get("tool_name").and_then(Value::as_str);
+        let tool = tool.and_then(|tool| tool.get(..tool.floor_char_boundary(MAX_LOGGED)));
         tracing::info!(ws_id = %self.session, tool, "an agent was denied a permission");
         call.answer(ApproveReply::deny(NO_PERMISSION).text(), false, now, out);
     }
