@@ -11,9 +11,8 @@
 //! the suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
 //! monitor's DPI and the user's `hud.scale` together.
 //!
-//! The layout has no fonts, so the height of a text that may wrap comes from an estimate of the
-//! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
-//! estimate let through.
+//! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
+//! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
@@ -25,12 +24,14 @@ mod intent;
 mod overlay;
 mod panel;
 mod strip;
+mod words;
 
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
-use crate::draw::{Align, Frame, Item, Layer, Rect, Rgba, Text, Weight};
+use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
+use crate::text::TextMeasure;
 
 /// The monitor the HUD is drawn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,10 +76,6 @@ const SMALL_LINE: u32 = 16;
 /// The width a text box's inner area has, the column less its padding.
 const INNER: u32 = WIDTH - 2 * PAD;
 
-/// A character's average width as a fraction of the font size, numerator and denominator: a
-/// generous 0.6 em, so a text estimated to fit seldom needs the renderer to cut it.
-const CHAR_EM: (u32, u32) = (3, 5);
-
 /// Whether the state being drawn is the last thing the core said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -90,16 +87,22 @@ pub enum Standing {
 }
 
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
-/// deadline between the core's updates.
+/// deadline between the core's updates. `text` is the engine that then draws the frame.
 #[must_use]
-pub fn layout(state: &HudState, standing: Standing, screen: &Screen, now: WallTime) -> Frame {
+pub fn layout(
+    state: &HudState,
+    standing: Standing,
+    screen: &Screen,
+    now: WallTime,
+    text: &dyn TextMeasure,
+) -> Frame {
     let scale = Scale::new(state.layout.scale_pct, screen);
     let (theme, opacity_pct) = if state.layout.high_contrast {
         (&HIGH_CONTRAST, OPACITY_RANGE.1)
     } else {
         (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
     };
-    let ctx = Ctx { scale, theme, standing, now };
+    let ctx = Ctx { scale, theme, standing, now, text };
     let place = Place::new(state.layout.corner, screen, scale);
 
     // While the first run's lines render, the voice indicator would say what "getting ready"
@@ -150,14 +153,15 @@ pub fn layout(state: &HudState, standing: Standing, screen: &Screen, now: WallTi
     Frame { overlay, strip }
 }
 
-/// What every part needs: the scale, the colours, whether the state still holds and the HUD's
-/// clock.
+/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock
+/// and the engine that draws the text.
 #[derive(Debug, Clone, Copy)]
 struct Ctx<'a> {
     scale: Scale,
     theme: &'a Theme,
     standing: Standing,
     now: WallTime,
+    text: &'a dyn TextMeasure,
 }
 
 impl Ctx<'_> {
@@ -169,6 +173,11 @@ impl Ctx<'_> {
     /// Physical pixels to the most device-independent pixels that fit in them.
     fn dips(self, px: u32) -> u32 {
         self.scale.dips(px)
+    }
+
+    /// The width inside a box's padding in physical pixels, which every row of the strip has.
+    fn inner(self) -> u32 {
+        self.px(WIDTH).saturating_sub(self.px(PAD).saturating_mul(2))
     }
 
     /// A line width of 2 device-independent pixels, never under 1 pixel.
@@ -309,16 +318,33 @@ fn panel(items: &mut Vec<Item>, rect: Rect, ctx: Ctx<'_>) {
     }
 }
 
-/// A text box drawn from its left edge.
-const fn text(rect: Rect, content: String, size: u32, colour: Rgba, max_lines: u8) -> Item {
-    let weight = Weight::Regular;
-    Item::Text(Text { rect, content, size, weight, colour, max_lines, align: Align::Start })
+/// Text on one line from the box's left edge. Text that may wrap is a [`words::Words`].
+const fn text(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Regular, colour, Align::Start)
 }
 
-/// A bold text box of one line, drawn from its left edge.
+/// Bold text on one line from the box's left edge.
 const fn bold(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
-    let weight = Weight::Bold;
-    Item::Text(Text { rect, content, size, weight, colour, max_lines: 1, align: Align::Start })
+    one_line(rect, content, size, Weight::Bold, colour, Align::Start)
+}
+
+/// Bold text on one line in the middle of the box, as on a button.
+const fn bold_centred(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Bold, colour, Align::Centre)
+}
+
+/// Text on one line, which ends in an ellipsis when the box is too narrow for it, so nobody has to
+/// ask how much room it takes.
+const fn one_line(
+    rect: Rect,
+    content: String,
+    size: u32,
+    weight: Weight,
+    colour: Rgba,
+    align: Align,
+) -> Item {
+    let keep = Keep::First;
+    Item::Text(Text { rect, content, size, weight, colour, max_lines: 1, keep, align })
 }
 
 /// The colours of one theme.
@@ -469,72 +495,6 @@ fn centred(outer: Rect, size: u32) -> Rect {
         w: size,
         h: size,
     }
-}
-
-/// How many characters of `size` fit on one line `width` wide, by [`CHAR_EM`], at least one.
-/// Both are in device-independent pixels; the estimate does not change with the scale.
-fn per_line(width: u32, size: u32) -> usize {
-    let char_w = u64::from(size) * u64::from(CHAR_EM.0);
-    let chars = u64::from(width) * u64::from(CHAR_EM.1) / char_w.max(1);
-    usize::try_from(chars).unwrap_or(usize::MAX).max(1)
-}
-
-/// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], at least 1.
-/// A wide character counts as two ([`is_wide`]).
-fn lines_needed(content: &str, width: u32, size: u32) -> usize {
-    units(content).div_ceil(per_line(width, size)).max(1)
-}
-
-/// About how wide `content` is on one line at `size`, by [`CHAR_EM`], in device-independent
-/// pixels. A wide character counts as two ([`is_wide`]).
-fn text_width(content: &str, size: u32) -> u32 {
-    let units = u32::try_from(units(content)).unwrap_or(u32::MAX);
-    units.saturating_mul(size).saturating_mul(CHAR_EM.0).div_ceil(CHAR_EM.1)
-}
-
-/// The character columns `content` takes: one per character, two per wide character.
-fn units(content: &str) -> usize {
-    content.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum()
-}
-
-/// [`lines_needed`], from 1 to `max`.
-fn lines_for(content: &str, width: u32, size: u32, max: u8) -> u8 {
-    u8::try_from(lines_needed(content, width, size)).unwrap_or(u8::MAX).clamp(1, max.max(1))
-}
-
-/// Whether `c` takes about two columns: the East Asian wide and fullwidth blocks and the emoji
-/// blocks, so a line of them is not estimated at half its width.
-const fn is_wide(c: char) -> bool {
-    matches!(
-        c,
-        '\u{1100}'..='\u{115F}'
-            | '\u{2E80}'..='\u{303E}'
-            | '\u{3041}'..='\u{33FF}'
-            | '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{A000}'..='\u{A4CF}'
-            | '\u{AC00}'..='\u{D7A3}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE30}'..='\u{FE4F}'
-            | '\u{FF00}'..='\u{FF60}'
-            | '\u{FFE0}'..='\u{FFE6}'
-            | '\u{1F300}'..='\u{1F64F}'
-            | '\u{1F900}'..='\u{1F9FF}'
-            | '\u{20000}'..='\u{3FFFD}'
-    )
-}
-
-/// The end of `content` that fits in `max` lines by [`CHAR_EM`], after an ellipsis when the
-/// start was cut: for live words, whose newest part matters most.
-fn tail(content: &str, width: u32, size: u32, max: u8) -> String {
-    let room = per_line(width, size).saturating_mul(usize::from(max.max(1)));
-    let count = content.chars().count();
-    if count <= room {
-        return content.to_owned();
-    }
-    let mut cut = String::from("\u{2026}");
-    cut.extend(content.chars().skip(count - room + 1));
-    cut
 }
 
 /// The part of `whole` that is `pct` percent of it, at most all of it.
