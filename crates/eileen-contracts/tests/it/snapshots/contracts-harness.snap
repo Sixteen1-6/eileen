@@ -348,6 +348,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "minimum": 0,
                   "type": "integer"
                 },
+                "reason": {
+                  "$ref": "#/$defs/BrainExit",
+                  "default": "other",
+                  "description": "Why it ended. A message from before reasons were sent gives [`BrainExit::Other`]."
+                },
                 "which": {
                   "$ref": "#/$defs/BrainSlot",
                   "description": "Its slot."
@@ -364,6 +369,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "exited"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "BrainExit": {
+      "description": "Why a brain process ended or could not start, without any vendor text or paths. A cause has a\nvariant of its own only where the user is told, or can do, something else about it; the\nharness logs the rest.",
+      "oneOf": [
+        {
+          "const": "ordered",
+          "description": "The core ended it, with a stop, a recycle or a promotion. Nothing is wrong.",
+          "type": "string"
+        },
+        {
+          "const": "cli_not_found",
+          "description": "The route's CLI is not on this computer, or not where Eileen looks for it.",
+          "type": "string"
+        },
+        {
+          "const": "cli_too_old",
+          "description": "The CLI is older than the oldest Eileen can use safely, or gave no version that can be\nread.",
+          "type": "string"
+        },
+        {
+          "const": "signed_out",
+          "description": "Nobody is signed in to the CLI, or its sign-in does not work.",
+          "type": "string"
+        },
+        {
+          "const": "timed_out",
+          "description": "It was not ready within the init deadline, or fell silent during a turn.",
+          "type": "string"
+        },
+        {
+          "const": "bad_setting",
+          "description": "The settings name a route this version does not run, or a model name that stands for no\nfull id.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "None of the others: a crash, or a cause that only the log explains.",
+          "type": "string"
         }
       ]
     },
