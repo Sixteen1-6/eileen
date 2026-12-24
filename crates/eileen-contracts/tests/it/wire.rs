@@ -1,8 +1,8 @@
 //! The wire forms BUILD.md writes out, checked against the types: the dispatcher's rebuilt
-//! tool arguments and the shim's pipe lines (section 3.3.9), the `approve` call and reply as
-//! the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5), the HUD's
-//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input and a worker's readiness
-//! and refusal events (3.3.3) and a recording line (3.3.16).
+//! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
+//! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
+//! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input and a worker's
+//! readiness and refusal events (3.3.3) and a recording line (3.3.16).
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
@@ -22,7 +22,8 @@ use eileen_contracts::tools::desktop::{
 };
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_contracts::tools::{
-    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, ShimHello, ShimLine, Welcome,
+    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, SESSION_FILE_FORMAT,
+    SessionFile, ShimHello, ShimLine, Welcome,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -278,6 +279,20 @@ fn a_hook_answer_line_names_the_input_it_answers() {
                 "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2" } } } }
             }
         }),
+    );
+}
+
+/// The session file of section 3.3.9, as the plan writes it.
+#[test]
+fn the_session_file_has_the_plan_s_shape() {
+    round_trip(
+        &SessionFile {
+            format: SESSION_FILE_FORMAT,
+            pipe: "eileen-dispatch-owner".to_owned(),
+            pid: 4242,
+            token: SessionToken::new("9f86d081884c7d65".to_owned()),
+        },
+        &json!({ "format": 1, "pipe": "eileen-dispatch-owner", "pid": 4242, "token": "9f86d081884c7d65" }),
     );
 }
 

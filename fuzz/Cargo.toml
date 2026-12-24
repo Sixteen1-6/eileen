@@ -341,6 +341,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "session_file"
+path = "fuzz_targets/session_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "shell_command"
 path = "fuzz_targets/shell_command.rs"
 test = false
