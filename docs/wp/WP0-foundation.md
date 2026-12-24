@@ -316,8 +316,8 @@ comment after it, the form Dependabot updates. Every workflow sets `permissions`
 read-only (`{}`, `read-all` or scopes of `read` and `none`), since every job without its own
 `permissions` gets that token; a job that writes names each scope, and `write-all` is refused at
 either level. zizmor, the delegated half, audits everything else in a workflow, such as
-template injection and checkout credentials. It runs as the first step of `hygiene`, before the
-Mesh-only skip, so every pull request gets it; it reports through annotations, because an upload
+template injection and checkout credentials. It runs as the first step of `hygiene`, which has
+no condition, so every pull request gets it; it reports through annotations, because an upload
 to code scanning would need `security-events: write`.
 
 Check 21's scan (`xtask/src/lint_repo/spans.rs`) reads each crate's `src/` outside tests. A span
@@ -401,10 +401,11 @@ checksum). `long.yml` calls `fuzz.yml` through GitHub's `$/` syntax, which names
 file at the commit the run is for; zizmor asks for it, and check 20 now accepts it beside `./`. The
 `fuzz-10m` label has to exist in the repository for maintainers to add it.
 
-`wp12/node-lane` amends WP0's workflow and xtask for [Mesh](../BUILD.md#613-wp12-mesh-agents-on-every-computer).
-The lane skips its checks until the subtree arrives. The import needs the retained package
-tests, `mesh/eileen/license-check.mjs` and the `mesh-hosts` selector in `lint-repo` to pass.
-The workflow fixtures exercise both events and the aggregate before the import.
+`wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
+code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
+check and that check's fuzz target. `plan` keeps running the Rust lanes when a pull request
+reaches the files API's limit of 3,000, and the workflow fixtures still exercise both events and
+the aggregate (`xtask::workflows::tests::lanes`).
 
 WP13's A0 amendment adds `logic-macos` to WP0's workflow on the `macos-15` arm64 image
 ([MACOS.md](../MACOS.md) section 6), with the `macos` cache key and its pending snapshots.
@@ -679,11 +680,6 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   joins once the tree is clean. Until then `cargo xtask pre-push` reports `lint-repo`'s findings
   without blocking the push, and `cargo xtask ci` (acceptance 1) passes only once they are
   fixed; phase B makes the hook block when it adds `lint-repo` to CI.
-- WP12's host check runs with `lint-repo` and separately as
-  `cargo xtask lint-repo --check mesh-hosts` so the Mesh lane can enforce D91 independently.
-  It streams files under `mesh/` and reports the path and line if a line exceeds 1 MiB.
-  The `mesh_hosts` fuzz target and xtask's corpus replay exercise the same parser. The Node
-  lane that runs the check on pull requests is a separate workflow amendment.
 - Check 16 in `wp0/xtask` covers `#[ignore]` and `#[should_panic]` (also under `cfg_attr`) and
   real sleeps in test code. Its other half, that owner's-PC and real-Claude tests live only in
   `owner_pc::` and `real_claude::` modules (section 4.7), needs a way to tell such a test from
