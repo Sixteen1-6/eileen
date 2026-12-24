@@ -22,7 +22,8 @@
 //! Every later connection is `Noise_KK` between pinned keys. The dialer does not say who it is:
 //! the listener tries its few pinned keys against the first message, so an onlooker learns no
 //! fingerprint. That first message can be replayed, so a line is up only once a record proves the
-//! dialer is there now.
+//! dialer is there now. Whoever replays it learns whether this is still the same machine, and no
+//! more.
 //!
 //! # Prior art
 //!
