@@ -548,6 +548,18 @@ fn a_call_the_session_gave_up_on_closes_its_question() {
     bench.acts();
     bench.told(Told::Answer(3, vec!["now".to_owned()]));
     assert_eq!(bench.acts(), [Act::Reply(call_id(3), "now".to_owned(), true)]);
+
+    // Only so many uses are remembered. The question of one more stays open until its turn ends.
+    let mut bench = Bench::working();
+    for number in 0..MAX_HELD {
+        bench.did(use_of(&number.to_string(), ASK_USER_THERE, "And?"));
+    }
+    bench.did(use_of("u5", ASK_USER_THERE, "Which one?"));
+    bench.ask(1, "Which one?");
+    bench.did(result("u5", false));
+    bench.acts();
+    bench.told(Told::Answer(1, vec!["blue".to_owned()]));
+    assert_eq!(bench.acts(), [Act::Reply(call_id(1), "blue".to_owned(), true)]);
 }
 
 #[test]
@@ -571,9 +583,10 @@ fn an_interrupt_ends_the_turn_and_the_agent_stays() {
 
     // The harness takes none before the first init.
     let mut bench = Bench::new();
-    bench.told(Told::Interrupt);
     bench.did(WorkerEvent::Ready { pid: 1 });
     bench.acts();
+    bench.told(Told::Interrupt);
+    assert_eq!(bench.acts(), []);
     bench.did(init());
     assert_eq!(bench.acts(), [started(), Act::Command(WorkerCmd::Interrupt)]);
 }
@@ -624,6 +637,9 @@ fn a_session_that_exits_ends_its_agent_with_why() {
     let mut bench = Bench::idle();
     bench.did(WorkerEvent::Exited { code: Some(0) });
     assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::Exited)));
+    bench.message("still there?");
+    bench.hook(2, "Write");
+    assert_eq!(bench.acts(), [Act::Hook(2, false)], "nothing begins any more");
 }
 
 #[test]
