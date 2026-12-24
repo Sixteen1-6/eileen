@@ -4,7 +4,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
 {
   "definitions": {
     "MeshAgent": {
-      "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+      "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
       "properties": {
         "agent": {
           "$ref": "#/$defs/AgentId",
@@ -20,8 +20,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "folder": {
-          "description": "The folder it works in.",
-          "type": "string",
+          "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+          "type": [
+            "string",
+            "null"
+          ],
           "x-eileen-text": "untrusted"
         },
         "for_s": {
@@ -40,7 +43,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "machine": {
-          "description": "The computer it is on.",
+          "description": "The computer it is on: its name, or its id when two have that name.",
           "type": "string"
         },
         "name": {
@@ -53,8 +56,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Which AI it is."
         },
         "state": {
-          "$ref": "#/$defs/AgentState",
-          "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          "$ref": "#/$defs/MeshState",
+          "description": "What it is doing."
         }
       },
       "required": [
@@ -62,7 +65,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "name",
         "machine",
         "route",
-        "folder",
         "state",
         "last"
       ],
@@ -112,7 +114,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "why": {
           "description": "What went wrong.",
-          "type": "string"
+          "type": "string",
+          "x-eileen-text": "untrusted"
         }
       },
       "required": [
@@ -229,7 +232,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-eileen-text": "untrusted"
         }
       },
       "required": [
@@ -352,7 +356,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "MeshRecap": {
-      "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+      "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries. A text that is too long keeps its start and its end, and says between\nthem how much is left out.",
       "properties": {
         "agent": {
           "$ref": "#/$defs/MeshAgent",
@@ -470,7 +474,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_start`: starts an agent and returns at once. Tier 1.",
       "properties": {
         "folder": {
-          "description": "The folder on that computer it works in. Leave it out for a new, empty one.",
+          "description": "The folder on that computer it works in, by its whole path. Leave it out for a new, empty\none.",
           "type": [
             "string",
             "null"
@@ -513,6 +517,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "task"
       ],
       "type": "object"
+    },
+    "MeshState": {
+      "description": "What an agent is doing, in words a model understands without this comment.",
+      "oneOf": [
+        {
+          "const": "starting",
+          "description": "Its program is starting.",
+          "type": "string"
+        },
+        {
+          "const": "working",
+          "description": "It is working on a turn.",
+          "type": "string"
+        },
+        {
+          "const": "asks_you",
+          "description": "It asks something, and `asks` is the question's number.",
+          "type": "string"
+        },
+        {
+          "const": "needs_permission",
+          "description": "It waits for a permission, which only the person gives, in Eileen.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "It has done what it was told, and takes the next message.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "It is gone. What it did can still be read for a while.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A state this release does not know.",
+          "type": "string"
+        }
+      ]
     },
     "MeshTell": {
       "description": "`mesh_tell`: gives an agent its next message. Tier 1.",
@@ -557,7 +601,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "tool": {
           "description": "The tool, as the agent's AI names it.",
-          "type": "string"
+          "type": "string",
+          "x-eileen-text": "untrusted"
         }
       },
       "required": [
@@ -571,7 +616,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
       "properties": {
         "agents": {
-          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once.",
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nneeds a permission does not end it: only the person gives that, in Eileen.",
           "items": {
             "$ref": "#/$defs/AgentId"
           },
@@ -593,24 +638,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "MeshWaitOutput": {
-      "description": "What `mesh_wait` returns. With nothing in `ready`, the time ran out.",
+      "description": "What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.",
       "properties": {
         "away": {
-          "description": "Those that cannot be reached. They may well still work.",
+          "description": "Those whose computer cannot be reached. They may well still work.",
           "items": {
             "$ref": "#/$defs/MeshAway"
           },
           "type": "array"
         },
+        "lost": {
+          "description": "Those that no computer knows. An agent ends with the Eileen that ran it, and is forgotten.",
+          "items": {
+            "$ref": "#/$defs/AgentId"
+          },
+          "type": "array"
+        },
         "ready": {
-          "description": "Those that need somebody: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something.",
+          "description": "Those that need the caller: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something. Many at once\nshare the room there is, so each is shorter.",
           "items": {
             "$ref": "#/$defs/MeshRecap"
           },
           "type": "array"
         },
         "working": {
-          "description": "Those that still work.",
+          "description": "Those that still work, or wait for the person's permission.",
           "items": {
             "$ref": "#/$defs/MeshAgent"
           },
@@ -620,7 +672,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "ready",
         "working",
-        "away"
+        "away",
+        "lost"
       ],
       "type": "object"
     }
@@ -775,7 +828,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "mesh_start": {
       "$defs": {
         "Route": {
-          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
           "examples": [
             "claude",
             "codex",
@@ -791,7 +844,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_start`: starts an agent and returns at once. Tier 1.",
       "properties": {
         "folder": {
-          "description": "The folder on that computer it works in. Leave it out for a new, empty one.",
+          "description": "The folder on that computer it works in, by its whole path. Leave it out for a new, empty\none.",
           "type": [
             "string",
             "null"
@@ -897,7 +950,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
       "properties": {
         "agents": {
-          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once.",
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nneeds a permission does not end it: only the person gives that, in Eileen.",
           "items": {
             "$ref": "#/$defs/AgentId"
           },
@@ -929,8 +982,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
             "oneOf": [
               {
                 "const": "starting",
@@ -943,13 +996,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
                 "type": "string"
               },
               {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
                 "type": "string"
               },
               {
@@ -958,14 +1016,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "other",
+                "const": "unknown",
                 "description": "A state this release does not know.",
                 "type": "string"
               }
             ]
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -978,7 +1036,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentId",
@@ -994,8 +1052,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ]
           },
           "folder": {
-            "description": "The folder it works in.",
-            "type": "string",
+            "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-eileen-text": "untrusted"
           },
           "for_s": {
@@ -1014,7 +1075,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "machine": {
-            "description": "The computer it is on.",
+            "description": "The computer it is on: its name, or its id when two have that name.",
             "type": "string"
           },
           "name": {
@@ -1027,8 +1088,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Which AI it is."
           },
           "state": {
-            "$ref": "#/$defs/AgentState",
-            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+            "$ref": "#/$defs/MeshState",
+            "description": "What it is doing."
           }
         },
         "required": [
@@ -1036,7 +1097,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "name",
           "machine",
           "route",
-          "folder",
           "state",
           "last"
         ],
@@ -1052,8 +1112,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
             "oneOf": [
               {
                 "const": "starting",
@@ -1066,13 +1126,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
                 "type": "string"
               },
               {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
                 "type": "string"
               },
               {
@@ -1081,14 +1146,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "other",
+                "const": "unknown",
                 "description": "A state this release does not know.",
                 "type": "string"
               }
             ]
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -1101,7 +1166,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentId",
@@ -1117,8 +1182,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ]
           },
           "folder": {
-            "description": "The folder it works in.",
-            "type": "string",
+            "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-eileen-text": "untrusted"
           },
           "for_s": {
@@ -1137,7 +1205,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "machine": {
-            "description": "The computer it is on.",
+            "description": "The computer it is on: its name, or its id when two have that name.",
             "type": "string"
           },
           "name": {
@@ -1150,8 +1218,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Which AI it is."
           },
           "state": {
-            "$ref": "#/$defs/AgentState",
-            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+            "$ref": "#/$defs/MeshState",
+            "description": "What it is doing."
           }
         },
         "required": [
@@ -1159,7 +1227,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "name",
           "machine",
           "route",
-          "folder",
           "state",
           "last"
         ],
@@ -1175,43 +1242,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
-            "oneOf": [
-              {
-                "const": "starting",
-                "description": "Its program is starting.",
-                "type": "string"
-              },
-              {
-                "const": "working",
-                "description": "It is working on a turn.",
-                "type": "string"
-              },
-              {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
-                "type": "string"
-              },
-              {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
-                "type": "string"
-              },
-              {
-                "const": "ended",
-                "description": "It is gone. What it did can still be read for a while.",
-                "type": "string"
-              },
-              {
-                "const": "other",
-                "description": "A state this release does not know.",
-                "type": "string"
-              }
-            ]
-          },
           "MeshAgent": {
-            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
             "properties": {
               "agent": {
                 "$ref": "#/$defs/AgentId",
@@ -1227,8 +1259,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 ]
               },
               "folder": {
-                "description": "The folder it works in.",
-                "type": "string",
+                "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "x-eileen-text": "untrusted"
               },
               "for_s": {
@@ -1247,7 +1282,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "integer"
               },
               "machine": {
-                "description": "The computer it is on.",
+                "description": "The computer it is on: its name, or its id when two have that name.",
                 "type": "string"
               },
               "name": {
@@ -1260,8 +1295,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Which AI it is."
               },
               "state": {
-                "$ref": "#/$defs/AgentState",
-                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+                "$ref": "#/$defs/MeshState",
+                "description": "What it is doing."
               }
             },
             "required": [
@@ -1269,7 +1304,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "name",
               "machine",
               "route",
-              "folder",
               "state",
               "last"
             ],
@@ -1327,7 +1361,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "x-eileen-text": "untrusted"
               }
             },
             "required": [
@@ -1339,8 +1374,48 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
+                "type": "string"
+              },
+              {
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -1435,6 +1510,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               {
                 "description": "Its program is ready.",
                 "properties": {
+                  "folder": {
+                    "description": "The whole path of the folder it works in, once known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-eileen-text": "untrusted"
+                  },
                   "kind": {
                     "const": "started",
                     "type": "string"
@@ -1507,7 +1590,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "properties": {
                   "id": {
                     "description": "The vendor's id for the use.",
-                    "type": "string"
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
                   },
                   "input": {
                     "description": "Its input, cut by the node.",
@@ -1519,7 +1603,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   },
                   "tool": {
                     "description": "The tool.",
-                    "type": "string"
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
                   }
                 },
                 "required": [
@@ -1535,7 +1620,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "properties": {
                   "id": {
                     "description": "The vendor's id for the use.",
-                    "type": "string"
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
                   },
                   "kind": {
                     "const": "tool_done",
@@ -1666,43 +1752,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^input_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
-            "oneOf": [
-              {
-                "const": "starting",
-                "description": "Its program is starting.",
-                "type": "string"
-              },
-              {
-                "const": "working",
-                "description": "It is working on a turn.",
-                "type": "string"
-              },
-              {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
-                "type": "string"
-              },
-              {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
-                "type": "string"
-              },
-              {
-                "const": "ended",
-                "description": "It is gone. What it did can still be read for a while.",
-                "type": "string"
-              },
-              {
-                "const": "other",
-                "description": "A state this release does not know.",
-                "type": "string"
-              }
-            ]
-          },
           "MeshAgent": {
-            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
             "properties": {
               "agent": {
                 "$ref": "#/$defs/AgentId",
@@ -1718,8 +1769,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 ]
               },
               "folder": {
-                "description": "The folder it works in.",
-                "type": "string",
+                "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "x-eileen-text": "untrusted"
               },
               "for_s": {
@@ -1738,7 +1792,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "integer"
               },
               "machine": {
-                "description": "The computer it is on.",
+                "description": "The computer it is on: its name, or its id when two have that name.",
                 "type": "string"
               },
               "name": {
@@ -1751,8 +1805,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Which AI it is."
               },
               "state": {
-                "$ref": "#/$defs/AgentState",
-                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+                "$ref": "#/$defs/MeshState",
+                "description": "What it is doing."
               }
             },
             "required": [
@@ -1760,7 +1814,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "name",
               "machine",
               "route",
-              "folder",
               "state",
               "last"
             ],
@@ -1793,6 +1846,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
+                "type": "string"
+              },
+              {
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
           "QuestionPart": {
             "description": "One part of a question.",
             "properties": {
@@ -1817,7 +1910,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -1916,43 +2009,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
-            "oneOf": [
-              {
-                "const": "starting",
-                "description": "Its program is starting.",
-                "type": "string"
-              },
-              {
-                "const": "working",
-                "description": "It is working on a turn.",
-                "type": "string"
-              },
-              {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
-                "type": "string"
-              },
-              {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
-                "type": "string"
-              },
-              {
-                "const": "ended",
-                "description": "It is gone. What it did can still be read for a while.",
-                "type": "string"
-              },
-              {
-                "const": "other",
-                "description": "A state this release does not know.",
-                "type": "string"
-              }
-            ]
-          },
           "MeshAgent": {
-            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
             "properties": {
               "agent": {
                 "$ref": "#/$defs/AgentId",
@@ -1968,8 +2026,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 ]
               },
               "folder": {
-                "description": "The folder it works in.",
-                "type": "string",
+                "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "x-eileen-text": "untrusted"
               },
               "for_s": {
@@ -1988,7 +2049,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "integer"
               },
               "machine": {
-                "description": "The computer it is on.",
+                "description": "The computer it is on: its name, or its id when two have that name.",
                 "type": "string"
               },
               "name": {
@@ -2001,8 +2062,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Which AI it is."
               },
               "state": {
-                "$ref": "#/$defs/AgentState",
-                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+                "$ref": "#/$defs/MeshState",
+                "description": "What it is doing."
               }
             },
             "required": [
@@ -2010,7 +2071,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "name",
               "machine",
               "route",
-              "folder",
               "state",
               "last"
             ],
@@ -2039,6 +2099,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
+                "type": "string"
+              },
+              {
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
           "MeshToolUse": {
             "description": "A tool an agent used in one way, once or more.",
             "properties": {
@@ -2064,7 +2164,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               "tool": {
                 "description": "The tool, as the agent's AI names it.",
-                "type": "string"
+                "type": "string",
+                "x-eileen-text": "untrusted"
               }
             },
             "required": [
@@ -2098,7 +2199,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -2111,7 +2212,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+        "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries. A text that is too long keeps its start and its end, and says between\nthem how much is left out.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/MeshAgent",
@@ -2213,8 +2314,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
             "oneOf": [
               {
                 "const": "starting",
@@ -2227,13 +2328,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
                 "type": "string"
               },
               {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
                 "type": "string"
               },
               {
@@ -2242,14 +2348,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "other",
+                "const": "unknown",
                 "description": "A state this release does not know.",
                 "type": "string"
               }
             ]
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -2262,7 +2368,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentId",
@@ -2278,8 +2384,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ]
           },
           "folder": {
-            "description": "The folder it works in.",
-            "type": "string",
+            "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-eileen-text": "untrusted"
           },
           "for_s": {
@@ -2298,7 +2407,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "machine": {
-            "description": "The computer it is on.",
+            "description": "The computer it is on: its name, or its id when two have that name.",
             "type": "string"
           },
           "name": {
@@ -2311,8 +2420,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Which AI it is."
           },
           "state": {
-            "$ref": "#/$defs/AgentState",
-            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+            "$ref": "#/$defs/MeshState",
+            "description": "What it is doing."
           }
         },
         "required": [
@@ -2320,7 +2429,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "name",
           "machine",
           "route",
-          "folder",
           "state",
           "last"
         ],
@@ -2336,8 +2444,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
             "oneOf": [
               {
                 "const": "starting",
@@ -2350,13 +2458,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
                 "type": "string"
               },
               {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
                 "type": "string"
               },
               {
@@ -2365,14 +2478,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "other",
+                "const": "unknown",
                 "description": "A state this release does not know.",
                 "type": "string"
               }
             ]
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -2385,7 +2498,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentId",
@@ -2401,8 +2514,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ]
           },
           "folder": {
-            "description": "The folder it works in.",
-            "type": "string",
+            "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-eileen-text": "untrusted"
           },
           "for_s": {
@@ -2421,7 +2537,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "machine": {
-            "description": "The computer it is on.",
+            "description": "The computer it is on: its name, or its id when two have that name.",
             "type": "string"
           },
           "name": {
@@ -2434,8 +2550,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Which AI it is."
           },
           "state": {
-            "$ref": "#/$defs/AgentState",
-            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+            "$ref": "#/$defs/MeshState",
+            "description": "What it is doing."
           }
         },
         "required": [
@@ -2443,7 +2559,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "name",
           "machine",
           "route",
-          "folder",
           "state",
           "last"
         ],
@@ -2459,8 +2574,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
             "oneOf": [
               {
                 "const": "starting",
@@ -2473,13 +2588,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
                 "type": "string"
               },
               {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
                 "type": "string"
               },
               {
@@ -2488,14 +2608,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "string"
               },
               {
-                "const": "other",
+                "const": "unknown",
                 "description": "A state this release does not know.",
                 "type": "string"
               }
             ]
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -2508,7 +2628,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentId",
@@ -2524,8 +2644,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ]
           },
           "folder": {
-            "description": "The folder it works in.",
-            "type": "string",
+            "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-eileen-text": "untrusted"
           },
           "for_s": {
@@ -2544,7 +2667,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "machine": {
-            "description": "The computer it is on.",
+            "description": "The computer it is on: its name, or its id when two have that name.",
             "type": "string"
           },
           "name": {
@@ -2557,8 +2680,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Which AI it is."
           },
           "state": {
-            "$ref": "#/$defs/AgentState",
-            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+            "$ref": "#/$defs/MeshState",
+            "description": "What it is doing."
           }
         },
         "required": [
@@ -2566,7 +2689,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "name",
           "machine",
           "route",
-          "folder",
           "state",
           "last"
         ],
@@ -2617,43 +2739,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
-          "AgentState": {
-            "description": "What an agent is doing.",
-            "oneOf": [
-              {
-                "const": "starting",
-                "description": "Its program is starting.",
-                "type": "string"
-              },
-              {
-                "const": "working",
-                "description": "It is working on a turn.",
-                "type": "string"
-              },
-              {
-                "const": "waiting",
-                "description": "It waits for a person: a question or a permission is open.",
-                "type": "string"
-              },
-              {
-                "const": "idle",
-                "description": "Its turn is over, and it takes the next message.",
-                "type": "string"
-              },
-              {
-                "const": "ended",
-                "description": "It is gone. What it did can still be read for a while.",
-                "type": "string"
-              },
-              {
-                "const": "other",
-                "description": "A state this release does not know.",
-                "type": "string"
-              }
-            ]
-          },
           "MeshAgent": {
-            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the\nagent to end.",
             "properties": {
               "agent": {
                 "$ref": "#/$defs/AgentId",
@@ -2669,8 +2756,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 ]
               },
               "folder": {
-                "description": "The folder it works in.",
-                "type": "string",
+                "description": "The folder it works in; left out until it says which, when a new one was asked for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "x-eileen-text": "untrusted"
               },
               "for_s": {
@@ -2689,7 +2779,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "integer"
               },
               "machine": {
-                "description": "The computer it is on.",
+                "description": "The computer it is on: its name, or its id when two have that name.",
                 "type": "string"
               },
               "name": {
@@ -2702,8 +2792,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Which AI it is."
               },
               "state": {
-                "$ref": "#/$defs/AgentState",
-                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+                "$ref": "#/$defs/MeshState",
+                "description": "What it is doing."
               }
             },
             "required": [
@@ -2711,7 +2801,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "name",
               "machine",
               "route",
-              "folder",
               "state",
               "last"
             ],
@@ -2733,7 +2822,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               "why": {
                 "description": "What went wrong.",
-                "type": "string"
+                "type": "string",
+                "x-eileen-text": "untrusted"
               }
             },
             "required": [
@@ -2766,7 +2856,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "MeshRecap": {
-            "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+            "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries. A text that is too long keeps its start and its end, and says between\nthem how much is left out.",
             "properties": {
               "agent": {
                 "$ref": "#/$defs/MeshAgent",
@@ -2858,6 +2948,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshState": {
+            "description": "What an agent is doing, in words a model understands without this comment.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "asks_you",
+                "description": "It asks something, and `asks` is the question's number.",
+                "type": "string"
+              },
+              {
+                "const": "needs_permission",
+                "description": "It waits for a permission, which only the person gives, in Eileen.",
+                "type": "string"
+              },
+              {
+                "const": "done",
+                "description": "It has done what it was told, and takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
           "MeshToolUse": {
             "description": "A tool an agent used in one way, once or more.",
             "properties": {
@@ -2883,7 +3013,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               "tool": {
                 "description": "The tool, as the agent's AI names it.",
-                "type": "string"
+                "type": "string",
+                "x-eileen-text": "untrusted"
               }
             },
             "required": [
@@ -2917,7 +3048,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "Route": {
-            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
             "examples": [
               "claude",
               "codex",
@@ -2930,24 +3061,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "What `mesh_wait` returns. With nothing in `ready`, the time ran out.",
+        "description": "What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.",
         "properties": {
           "away": {
-            "description": "Those that cannot be reached. They may well still work.",
+            "description": "Those whose computer cannot be reached. They may well still work.",
             "items": {
               "$ref": "#/$defs/MeshAway"
             },
             "type": "array"
           },
+          "lost": {
+            "description": "Those that no computer knows. An agent ends with the Eileen that ran it, and is forgotten.",
+            "items": {
+              "$ref": "#/$defs/AgentId"
+            },
+            "type": "array"
+          },
           "ready": {
-            "description": "Those that need somebody: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something.",
+            "description": "Those that need the caller: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something. Many at once\nshare the room there is, so each is shorter.",
             "items": {
               "$ref": "#/$defs/MeshRecap"
             },
             "type": "array"
           },
           "working": {
-            "description": "Those that still work.",
+            "description": "Those that still work, or wait for the person's permission.",
             "items": {
               "$ref": "#/$defs/MeshAgent"
             },
@@ -2957,7 +3095,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "required": [
           "ready",
           "working",
-          "away"
+          "away",
+          "lost"
         ],
         "title": "MeshWaitOutput",
         "type": "object"

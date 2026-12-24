@@ -101,7 +101,7 @@ Every serialized type: IDs, `TraceCtx` and `Envelope`, `Input`, `Effect`, `BusEv
 
 The drivers that carry out effects and turn the world into inputs, and the binary that composes them. They hold no decisions.
 **Architecture invariant:** only `eileen-mcp` knows rmcp. Every child process starts through `eileen-supervisor` (the build guard, the guard's restart of the core and the development tools are the listed exceptions); every task through `eileen-rt`, every thread through `eileen-stdx`.
-**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session tools.
+**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session and Mesh tools.
 **API boundary:** the loopback endpoint (hooks, state, control) and the shim protocol. The bus token reaches status and control only; nothing reachable with it can approve.
 
 ### `eileen-harness`

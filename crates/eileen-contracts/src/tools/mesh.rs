@@ -3,9 +3,15 @@
 //!
 //! Provisional: WP12 pins this module (BUILD.md section 3.3).
 //!
-//! A result is written for a model. It has no clock, so an age is given in seconds, by this
-//! computer's clock less the other's. Each result names what to pass next, so nobody has to
-//! remember what a caller saw. Whatever an agent or its computer wrote is [`Untrusted`].
+//! A result is written for a model. The shim shows it no comment on a result's fields, so a value
+//! says by itself what it means ([`MeshState`]). A model has no clock, so an age is given in
+//! seconds, by this computer's clock less the other's. Each result names what to pass next, so
+//! nobody has to remember what a caller saw. Whatever an agent or its computer wrote is
+//! [`Untrusted`].
+//!
+//! The tools make the ids of [`crate::mesh`]'s requests, so the caller never sees one it could
+//! repeat. A `mesh_start` or `mesh_tell` that the other computer did not answer is repeated by the
+//! same call, word for word: it picks up where the first was, and nothing starts or is told twice.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +22,7 @@ use serde_json::Value;
 use super::{ToolInput, input, tool_schema};
 use crate::ids::{AgentId, Untrusted};
 use crate::jobs::Route;
-use crate::mesh::{AgentEnd, AgentEvent, AgentState, QuestionPart, RouteOffer};
+use crate::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer};
 use crate::schema::Registry;
 
 const MODULE: &str = "tools/mesh";
@@ -25,7 +31,8 @@ const MODULE: &str = "tools/mesh";
 /// MCP client is known to have (60 s).
 pub const WAIT_USUAL_S: u32 = 45;
 /// The longest `mesh_wait` waits, in seconds: less than the 30 minutes after which Claude Code
-/// gives up a call that says nothing.
+/// [gives up a call](https://code.claude.com/docs/en/mcp#time-limits-on-mcp-tool-calls) that says
+/// nothing.
 pub const WAIT_MOST_S: u32 = 1500;
 /// The most agents one `mesh_wait` waits for.
 pub const WAIT_MOST_AGENTS: usize = 16;
@@ -46,7 +53,8 @@ pub struct MeshStart {
     pub route: Option<Route>,
     /// A short name for the agent, by what it is to do.
     pub name: String,
-    /// The folder on that computer it works in. Leave it out for a new, empty one.
+    /// The folder on that computer it works in, by its whole path. Leave it out for a new, empty
+    /// one.
     pub folder: Option<String>,
     /// A model of that route, by name or id. Leave it out for the route's own default.
     pub model: Option<String>,
@@ -78,7 +86,8 @@ pub struct MeshAnswer {
 /// `mesh_wait`: waits until one of the agents needs somebody. Tier 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWait {
-    /// The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once.
+    /// The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that
+    /// needs a permission does not end it: only the person gives that, in Eileen.
     pub agents: Vec<AgentId>,
     /// How long to wait, in seconds: 45 when left out, 1,500 at most. Give it as long as the work
     /// may take if you can go on meanwhile, and less than your client allows a call if not.
@@ -132,7 +141,7 @@ pub struct MeshMachine {
     /// For how many seconds it has been so.
     pub for_s: Option<u64>,
     /// Why it cannot be reached, or why it did not say what is on it.
-    pub why: Option<String>,
+    pub why: Option<Untrusted<String>>,
     /// What it can start.
     pub routes: Vec<RouteOffer>,
     /// Its agents: those that need somebody first, then those that work, then ended ones.
@@ -142,22 +151,22 @@ pub struct MeshMachine {
 }
 
 /// An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and
-/// `mesh_stop` return it as it is after them.
+/// `mesh_stop` return it as it is after them; the last two wait some seconds for the turn or the
+/// agent to end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshAgent {
     /// Its id, which the other tools take.
     pub agent: AgentId,
     /// Its name.
     pub name: Untrusted<String>,
-    /// The computer it is on.
+    /// The computer it is on: its name, or its id when two have that name.
     pub machine: String,
     /// Which AI it is.
     pub route: Route,
-    /// The folder it works in.
-    pub folder: Untrusted<String>,
-    /// What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits
-    /// for a permission, which only the person gives, in Eileen.
-    pub state: AgentState,
+    /// The folder it works in; left out until it says which, when a new one was asked for.
+    pub folder: Option<Untrusted<String>>,
+    /// What it is doing.
+    pub state: MeshState,
     /// For how many seconds.
     pub for_s: Option<u64>,
     /// The number of its open question.
@@ -166,16 +175,39 @@ pub struct MeshAgent {
     pub last: u64,
 }
 
-/// What `mesh_wait` returns. With nothing in `ready`, the time ran out.
+/// What an agent is doing, in words a model understands without this comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshState {
+    /// Its program is starting.
+    Starting,
+    /// It is working on a turn.
+    Working,
+    /// It asks something, and `asks` is the question's number.
+    AsksYou,
+    /// It waits for a permission, which only the person gives, in Eileen.
+    NeedsPermission,
+    /// It has done what it was told, and takes the next message.
+    Done,
+    /// It is gone. What it did can still be read for a while.
+    Ended,
+    /// A state this release does not know.
+    Unknown,
+}
+
+/// What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWaitOutput {
-    /// Those that need somebody: they are done with what they were told, ask something, or are
-    /// gone. Each recap covers what the agent did since it was last told something.
+    /// Those that need the caller: they are done with what they were told, ask something, or are
+    /// gone. Each recap covers what the agent did since it was last told something. Many at once
+    /// share the room there is, so each is shorter.
     pub ready: Vec<MeshRecap>,
-    /// Those that still work.
+    /// Those that still work, or wait for the person's permission.
     pub working: Vec<MeshAgent>,
-    /// Those that cannot be reached. They may well still work.
+    /// Those whose computer cannot be reached. They may well still work.
     pub away: Vec<MeshAway>,
+    /// Those that no computer knows. An agent ends with the Eileen that ran it, and is forgotten.
+    pub lost: Vec<AgentId>,
 }
 
 /// An agent whose computer does not answer.
@@ -186,11 +218,12 @@ pub struct MeshAway {
     /// Its computer, when that is known.
     pub machine: Option<String>,
     /// What went wrong.
-    pub why: String,
+    pub why: Untrusted<String>,
 }
 
 /// What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of
-/// the agent's own entries, and a text that is too long keeps its start and its end.
+/// the agent's own entries. A text that is too long keeps its start and its end, and says between
+/// them how much is left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshRecap {
     /// The agent as it is now.
@@ -230,7 +263,7 @@ pub struct MeshQuestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshToolUse {
     /// The tool, as the agent's AI names it.
-    pub tool: String,
+    pub tool: Untrusted<String>,
     /// What it was used on: a file, a command, a page.
     pub on: Option<Untrusted<String>>,
     /// How many times.
@@ -307,6 +340,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<MeshListOutput>();
     r.add::<MeshMachine>();
     r.add::<MeshAgent>();
+    r.add::<MeshState>();
     r.add::<MeshWaitOutput>();
     r.add::<MeshAway>();
     r.add::<MeshRecap>();
