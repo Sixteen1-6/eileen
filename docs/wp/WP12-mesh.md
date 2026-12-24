@@ -86,6 +86,7 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
 

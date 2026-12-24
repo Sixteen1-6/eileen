@@ -14,10 +14,11 @@
 //!   host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
 //!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]), what
-//!   `desktop_wait_for` waits for ([`wait`]), set-of-mark drawing, the app-name scorer, the
-//!   insertion ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]),
-//!   monitor ordinals and where a snapped window goes ([`placement`]), when `Show` may bring a
-//!   window forward with the line Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
+//!   `desktop_wait_for` waits for ([`wait`]), what the user sees before input and the wait in
+//!   which they can stop it ([`intent`]), set-of-mark drawing, the app-name scorer, the insertion
+//!   ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]), monitor
+//!   ordinals and where a snapped window goes ([`placement`]), when `Show` may bring a window
+//!   forward with the line Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -83,6 +84,7 @@ pub mod categories;
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod intent;
 pub mod keys;
 pub mod mapping;
 pub mod placement;

@@ -215,9 +215,11 @@ fn helper_entry() {
         name @ ("peer-execs" | "peer-waits" | "tcp-client-macos") => {
             callers::macos::helper_entry(name, &dir);
         }
-        // And its registry's: a job's child with descendants that leave its session or its tree.
+        // And its registry's: a job's child with descendants that leave its session or its tree,
+        // and runs of Eileen that leave their marks, with what one of them starts.
         #[cfg(target_os = "macos")]
-        name @ ("job-parent" | "job-leaves" | "job-orphans" | "job-execs") => {
+        name @ ("job-parent" | "job-leaves" | "job-orphans" | "job-execs" | "run-starts"
+        | "run-session" | "run-judges" | "run-ends") => {
             jobs::macos::helper_entry(name, &dir);
         }
         other => panic!("unknown helper {other}"),
