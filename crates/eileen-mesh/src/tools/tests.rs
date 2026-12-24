@@ -5,6 +5,7 @@ mod fit;
 mod list;
 mod read;
 mod recap;
+mod trouble;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
