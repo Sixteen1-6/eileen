@@ -10,7 +10,9 @@
 //!
 //! - **Asking twice is asking once.** The asker makes the ids: [`StartAgent::agent`] and
 //!   [`TellAgent::input`]. After a lost connection it asks again with the same id, and the node
-//!   answers as it did the first time without starting or telling twice.
+//!   answers as it did the first time without starting or telling twice. A node that started
+//!   anew remembers nothing, and its greeting names another run: what got no answer is not asked
+//!   again there.
 //! - **Nothing is missed.** A node numbers each agent's entries from 1. It sends every new one as
 //!   the event [`name::ENTRY`]; whoever finds a gap, or comes back after a cut, reads from the
 //!   last number it has ([`ReadAgent`]). An agent's id is never used again, so its numbers never
