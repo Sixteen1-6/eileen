@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::harness::{BrainEvent, BrainSlot, Effort, EnvPolicy, SessionSpec};
+use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot, Effort, EnvPolicy, SessionSpec};
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
 use eileen_harness::session::HostEnv;
@@ -253,7 +253,12 @@ async fn a_crash_after_ready_keeps_the_instances_exit_code() {
     brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
     assert_eq!(
         next(&mut brain).await,
-        Some(BrainEvent::Exited { which: SLOT, instance: INSTANCE, code: Some(3) })
+        Some(BrainEvent::Exited {
+            which: SLOT,
+            instance: INSTANCE,
+            code: Some(3),
+            reason: BrainExit::Other
+        })
     );
     assert_eq!(next(&mut brain).await, None);
 }

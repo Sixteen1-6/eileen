@@ -21,6 +21,7 @@ commands:
   ci         what the pull request lane runs, then the CI-only steps it skipped
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
+  eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
   lint-repo  the fast repository checks (BUILD.md section 4b.3)
   pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
   setup      the pinned toolchain, the prebuilt tools and the git hooks
@@ -45,7 +46,7 @@ Options of the commands that take a slot:
   --wait-max <minutes>          how long to wait for a slot (default 30)
   --recheck-wait-max <minutes>  how long a running build waits on its re-check (default 20)
   --exclusive                   take every slot (speech models, soaks, benchmarks)
-Every other argument goes to cargo (or to eileen-sim for `sim`); `--` passes the rest as is.
+Every other argument goes to cargo (or to the tool, for `sim` and `eval`); `--` passes the rest as is.
 
 cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head <rev>] [--author <login>]
   --body-file  the pull request description, as Markdown
@@ -90,6 +91,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "fuzz",
     "scenarios",
     "e2e",
+    "eval",
     "bench",
     "soak",
     "measure-idle",
@@ -142,6 +144,8 @@ pub(crate) enum Command {
     PrePush(PrePushOptions),
     /// The simulator, through the guard.
     Sim(SimOptions),
+    /// An evaluation suite, through the guard.
+    Eval(SimOptions),
     /// The toolchain, the prebuilt tools and the hooks.
     Setup,
     /// The build slots.
@@ -266,12 +270,12 @@ pub(crate) struct PrePushOptions {
     pub(crate) base: String,
 }
 
-/// Options of `cargo xtask sim`.
+/// Options of `cargo xtask sim` and `cargo xtask eval`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SimOptions {
     /// The guard's options.
     pub(crate) guard: GuardOptions,
-    /// The arguments `eileen-sim` gets; none runs the pull request seeds.
+    /// The arguments the binary gets; none runs the simulator's pull request seeds.
     pub(crate) args: Vec<String>,
 }
 
@@ -340,6 +344,10 @@ where
         "sim" => {
             let (guard, args) = split_guard(rest)?;
             Ok(Command::Sim(SimOptions { guard, args }))
+        }
+        "eval" => {
+            let (guard, args) = split_guard(rest)?;
+            Ok(Command::Eval(SimOptions { guard, args }))
         }
         "setup" => no_options(&command, &rest).map(|()| Command::Setup),
         "slots" => parse_slots(&rest).map(Command::Slots),

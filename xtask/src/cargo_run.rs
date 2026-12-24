@@ -352,29 +352,33 @@ fn head_commit() -> Option<String> {
 /// `cargo xtask sim`: the simulator's binary through the guard. No arguments runs the pull
 /// request seed set.
 pub(crate) fn sim(options: &SimOptions, out: &mut dyn Write) -> io::Result<ExitCode> {
-    // `cargo run` already ends its own arguments with `--`, so a `--` typed after `sim` is not
-    // passed on as a simulator argument.
-    let mut rest = options.args.clone();
-    if let Some(at) = rest.iter().position(|a| a == "--") {
-        rest.remove(at);
-    }
-    let args = with(&["run", "--locked", "-p", "eileen-sim", "--bin", "eileen-sim", "--"], &rest);
-    let mut step = Step::cargo("eileen-sim", args);
+    let mut step = tool("eileen-sim", &[], &options.args);
     if let Some(commit) = head_commit() {
         // A failure prints its replay command with this commit (section 4.7).
         step.invocation = step.invocation.with_env([("EILEEN_SIM_COMMIT", commit)]);
     }
-    let steps = vec![step];
-    finish(
-        &guard::run(
-            &command_line("cargo xtask sim", &options.args),
-            options.guard,
-            steps,
-            false,
-            out,
-        )?,
-        out,
-    )
+    let line = command_line("cargo xtask sim", &options.args);
+    finish(&guard::run(&line, options.guard, vec![step], false, out)?, out)
+}
+
+/// `cargo xtask eval`: an evaluation suite through the guard (section 4.9).
+pub(crate) fn eval(options: &SimOptions, out: &mut dyn Write) -> io::Result<ExitCode> {
+    let step = tool("eileen-e2e", &["eval"], &options.args);
+    let line = command_line("cargo xtask eval", &options.args);
+    finish(&guard::run(&line, options.guard, vec![step], false, out)?, out)
+}
+
+/// One of the workspace's own binaries, `command` first and then the arguments as typed.
+fn tool(name: &'static str, command: &[&str], args: &[String]) -> Step {
+    // `cargo run` already ends its own arguments with `--`, so a `--` typed after the command is
+    // not passed on as an argument of the tool.
+    let mut rest = args.to_vec();
+    if let Some(at) = rest.iter().position(|a| a == "--") {
+        rest.remove(at);
+    }
+    let mut cargo = vec!["run", "--locked", "-p", name, "--bin", name, "--"];
+    cargo.extend(command);
+    Step::cargo(name, with(&cargo, &rest))
 }
 
 #[cfg(test)]
