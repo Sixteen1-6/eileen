@@ -171,6 +171,9 @@ fn request_id(value: &Value) -> Result<String, &'static str> {
 /// Why an interrupt was not written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
+    /// No turn runs, or the CLI has not begun the one it was sent.
+    #[error("no turn has begun that an interrupt could end")]
+    NotBegun,
     /// The session's `system/init` does not list [`INTERRUPT_CAPABILITY`].
     #[error("the CLI's system/init does not offer {}", INTERRUPT_CAPABILITY)]
     NotOffered,

@@ -1,0 +1,46 @@
+{
+  "name": "files",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@example/files-mcp": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/@example/files-mcp/-/files-mcp-1.0.0.tgz",
+      "integrity": "sha512-FuLPevChGDshgSicjisSooU0cemp/sGXR841D5LHMB7mTVOmsEHcAxaH3irL53+8YDIeVNQEySh4DaYU/iuPqQ==",
+      "bin": {
+        "files-mcp": "dist/index.js"
+      },
+      "dependencies": {
+        "ws": "8.18.0"
+      }
+    },
+    "node_modules/ws": {
+      "version": "8.18.0",
+      "resolved": "https://registry.npmjs.org/ws/-/ws-8.18.0.tgz",
+      "integrity": "sha512-FuLPevChGDshgSicjisSooU0cemp/sGXR841D5LHMB7mTVOmsEHcAxaH3irL53+8YDIeVNQEySh4DaYU/iuPqQ==",
+      "engines": {
+        ">>>>>>>a": {
+          "x": 1
+        },
+        ">>>>>>>c": {
+          "resolved": "https://example.com/ws.tgz",
+          "integrity": "sha512-FuLPevChGDshgSicjisSooU0cemp/sGXR841D5LHMB7mTVOmsEHcAxaH3irL53+8YDIeVNQEySh4DaYU/iuPqQ==",
+          "r": {
+            "q": {
+              "m": "<<<<<<<"
+            },
+            "s=======": {}
+          },
+          "t|||||||": {}
+        },
+        "z>>>>>>>": {},
+        "zz": {}
+      }
+    }
+  }
+}

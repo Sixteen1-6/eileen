@@ -203,9 +203,34 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
       "oneOf": [
         {
-          "const": "toggle_mute",
-          "description": "Toggle mute.",
+          "const": "mute",
+          "description": "Mute the microphone. It is what the user asked for, not a flip: a click made to mute can\nreach the core after another mute, a spoken one say, and a flip would then open the\nmicrophone.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "End the mute the user saw and let the microphone listen again. The core ignores it once\nthat mute has ended, so it never ends one that came after the user aimed.",
+          "properties": {
+            "unmute": {
+              "additionalProperties": false,
+              "properties": {
+                "epoch": {
+                  "description": "The `MuteMark::epoch` of the mute the HUD showed.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "epoch"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "unmute"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -1302,6 +1327,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/MicState",
           "description": "The microphone."
         },
+        "mute": {
+          "$ref": "#/$defs/MuteMark",
+          "default": {
+            "answers": null,
+            "epoch": 0
+          },
+          "description": "The mute's number and the last press taken."
+        },
         "panel": {
           "anyOf": [
             {
@@ -1626,6 +1659,52 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "MuteMark": {
+      "description": "The core's mute as a press can name it.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PressId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `UserInput::MutePress` the core has taken from the shell, whether or not it\nchanged the mute. Only the shell's presses: a HUD press, when there is one, gets its own\nfield, since the HUD is another process with its own numbering."
+        },
+        "epoch": {
+          "description": "How many times the core's mute has changed. Unique within one life of the core; it is\nkept in the snapshot's counters (`mute_epoch`), but a core resumed from a snapshot older\nthan its last change gives that change's number again, so the shell forgets what it saw\nwhen the core starts again. At `u64::MAX` it stays there and no press unmutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch"
+      ],
+      "type": "object"
+    },
+    "MuteSeen": {
+      "description": "What a press saw: the mute the tray had shown for `REACTION` and the number of that mute.",
+      "properties": {
+        "epoch": {
+          "description": "The `MuteMark::epoch` of that mute.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "muted": {
+          "description": "Whether the tray showed the core as muted.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted",
+        "epoch"
+      ],
+      "type": "object"
     },
     "SettingsPanel": {
       "description": "A settings proposal on the HUD.",

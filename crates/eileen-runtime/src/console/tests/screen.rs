@@ -7,7 +7,7 @@ use eileen_contracts::config::SettingChange;
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState,
+    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Envelope, IncidentId, Personal, SpeakId, TraceCtx, TurnId, Untrusted};
 use eileen_contracts::jobs::JobKind;
@@ -44,6 +44,7 @@ pub(crate) fn state(mic: MicState) -> HudState {
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
+        mute: MuteMark::default(),
     }
 }
 
@@ -214,10 +215,10 @@ fn a_question_while_the_brain_is_down_is_told_it_starts_again() {
     let stopped = || {
         let sentence = "The Claude session that answers your questions stopped.".to_owned();
         let fix = Some(FixAction::Doctor { area: "claude".to_owned() });
-        BusEvent::UserError(UserError { kind: UserErrorKind::Unexpected, sentence, fix })
+        BusEvent::UserError(UserError { kind: UserErrorKind::BrainStopped, sentence, fix })
     };
     let question = || [routed(), heard("Eileen, what is a river")];
-    let down = "brain  stopped, starting again: if no answer comes, run eileen doctor claude";
+    let down = "brain  stopped, starting again: the answer, or why there is none, comes next";
     // It never got ready (`claude` is missing), so the core retries without a word.
     let never: Vec<BusEvent> =
         [stopped()].into_iter().chain(question()).chain(question()).collect();
@@ -229,8 +230,14 @@ fn a_question_while_the_brain_is_down_is_told_it_starts_again() {
     let crashed = [ready(), stopped()].into_iter().chain(question()).chain([ready()]);
     let output = printed(crashed.chain(question()));
     let lines: Vec<&str> = output.lines().filter(|line| !error_row(line)).collect();
-    let ready = "brain  ready: claude-haiku-5-5";
-    assert_eq!(lines, [ready, asked, down, ready, asked], "{output}");
+    let ready_line = "brain  ready: claude-haiku-5-5";
+    assert_eq!(lines, [ready_line, asked, down, ready_line, asked], "{output}");
+    // Another error can offer the same check: only its kind says that the brain stopped.
+    let fix = Some(FixAction::Doctor { area: "claude".to_owned() });
+    let other = UserError { kind: UserErrorKind::Unexpected, sentence: "It broke.".into(), fix };
+    let output = printed([ready(), BusEvent::UserError(other)].into_iter().chain(question()));
+    let lines: Vec<&str> = output.lines().filter(|line| !error_row(line)).collect();
+    assert_eq!(lines, [ready_line, asked], "{output}");
 }
 
 #[test]

@@ -8,7 +8,7 @@ strip 1104,16 320x926 opacity 90%
   fill 1104,16 320x926 r10 #18181ce6
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
-  hit 1112,24 32x32 "toggle_mute"
+  hit 1112,24 32x32 "mute"
   text 1150,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1112,62 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
   fill 1352,62 64x32 r6 #3a3a44ff
@@ -56,7 +56,7 @@ strip 1104,16 320x530 opacity 90%
   fill 1104,16 320x530 r10 #18181ce6
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
-  hit 1112,24 32x32 "toggle_mute"
+  hit 1112,24 32x32 "mute"
   text 1150,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1112,62 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
   fill 1352,62 64x32 r6 #3a3a44ff
@@ -86,7 +86,7 @@ strip 1104,16 320x512 opacity 90%
   fill 1104,16 320x512 r10 #18181ce6
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
-  hit 1112,24 32x32 "toggle_mute"
+  hit 1112,24 32x32 "mute"
   text 1150,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1112,62 234x32 14px bold #f2f2f2ff lines 1 "This PC: roomy"
   fill 1352,62 64x32 r6 #3a3a44ff

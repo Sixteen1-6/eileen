@@ -1,30 +1,45 @@
 //! A link over a real connection (decision D96, BUILD.md section 6.13, stage S1): the only part
-//! of the crate that reads a socket and a clock. The stream is any `AsyncRead + AsyncWrite`: TCP
-//! today ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
+//! of the crate that reads a socket. The stream is any `AsyncRead + AsyncWrite`: TCP today
+//! ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
 //!
 //! - [`dial`] and [`accept`] bring a line up and greet, and give a [`Conn`], on which nodes talk.
 //! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for this side's person.
 //!
 //! Everything waits with a limit. A connection has [`crate::link::HANDSHAKE_DEADLINE`] to link and
-//! [`crate::node::GREETING_DEADLINE`] to greet. After that a node with nothing to say sends
-//! `{"event": "alive"}` every [`ALIVE_EVERY`], and one that is not heard for [`SILENT_AFTER`] is
-//! gone ([`End::Silent`]): a computer that sleeps or loses its network sends no goodbye, and TCP
-//! alone can take many minutes to notice. What waits to be sent is bounded too ([`MAX_UNSENT`]).
+//! [`crate::node::GREETING_DEADLINE`] to greet. What waits to be sent is bounded too: requests and
+//! events by [`MAX_UNSENT`], and answers by how many the other node may wait for ([`MAX_OPEN`]).
 //!
-//! After the greeting all sending happens inside [`Conn::next`], so call it in a loop. Dropping its future loses
-//! nothing, so it can sit in a `select!`.
+//! # Signs of life
+//!
+//! A computer that sleeps or loses its network sends no goodbye, and TCP alone can take many
+//! minutes to notice. So each end gives a sign every [`SIGN_EVERY`], whatever else it says, and
+//! one of which nothing is heard for [`SILENT_AFTER`] is gone ([`End::Silent`]). Only a record
+//! that opens counts, since anybody on the path can send bytes.
+//!
+//! Nobody on the path can read or change an order, but whoever carries it could deliver it
+//! hours late, when it is wanted no more. So a sign also says which of the other end's signs
+//! came, and once one was not confirmed for [`HELD_AFTER`], both ends give up ([`End::Held`]).
+//! Records only open in order, so an order is never carried out much later than that after it was
+//! sent.
+//!
+//! After the greeting all sending happens inside [`Conn::next`], so call it in a loop. Dropping
+//! its future loses nothing, so it can sit in a `select!`.
 //!
 //! # Prior art
 //!
-//! Read on 2026-12-23: Tailscale `control/controlbase/conn.go` (71dd0c8) and rust-libp2p
-//! `transports/noise/src/io` (d1d9a59). Taken: the protocol under the stream is kept free of IO
-//! (libp2p). Better here: silence ends a connection at this layer, so no caller can forget it, and
-//! a goodbye is told apart from a cut, so that only a cut is dialled again soon
-//! ([`crate::redial`]).
+//! Read on 2026-12-23 and 24: Tailscale `control/controlbase/conn.go` (71dd0c8), rust-libp2p
+//! `transports/noise/src/io` (d1d9a59) and rust-lightning `ln/peer_handler.rs` (e1f7f04).
+//!
+//! - Taken: the protocol under the stream is kept free of IO (libp2p); a peer that does not
+//!   answer a ping while it goes on sending is given up all the same (Lightning).
+//! - Better here: silence ends a connection at this layer, so no caller can forget it; the end
+//!   that listens protects itself from what is held back, where a ping protects only the end
+//!   that sends it; and a goodbye is told apart from a cut.
 
 mod pipe;
+mod signs;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -38,26 +53,36 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use self::pipe::Pipe;
+use self::signs::Signs;
 use crate::link::{
     Event, Fingerprint, Fresh, Line, LinkError, MachineKeys, Offer, PairingCode, PublicKey,
     Purpose, SendError,
 };
-use crate::node::{About, AskError, Body, Heard, Peer, Refusal, Talk, TalkError};
+use crate::node::{About, AskError, Body, Heard, MAX_OPEN, Peer, Refusal, Talk, TalkError};
 use crate::roster::{Paired, Roster};
 
-/// How long a node may say nothing before it says that it is there.
-pub const ALIVE_EVERY: Duration = Duration::from_secs(10);
-/// How long a node is waited for: two of its signs may be lost or late.
+/// How often a node gives a sign of life.
+pub const SIGN_EVERY: Duration = Duration::from_secs(5);
+/// How long after it was last heard a node is in doubt: two of its signs are late. Whoever can
+/// dial it anew does so now, and keeps this connection until the new one is up.
+pub const DOUBT_AFTER: Duration = Duration::from_secs(12);
+/// How long after it was last heard a node is given up.
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
+/// How long a node's own signs may go without being confirmed: what a slow network may take for
+/// all that waits to be sent. It and [`SIGN_EVERY`] together are the longest that anybody on the
+/// path can hold an order back.
+pub const HELD_AFTER: Duration = Duration::from_secs(60);
 /// How long a TCP connection may take to open.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
-/// How long a goodbye may take to leave.
+/// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
-/// The most bytes that wait to be sent: a few of the largest messages.
-pub const MAX_UNSENT: usize = 4 * 1024 * 1024;
-
-/// The event a node sends when it has nothing else to say.
-const ALIVE: &str = "alive";
+/// The most bytes of requests and events that wait to be sent, and one message more. A sign of life
+/// waits behind them, so it is what a slow network carries well within [`HELD_AFTER`]. Answers go
+/// past it: how much the other node asks for at once is up to that node.
+pub const MAX_UNSENT: usize = 1024 * 1024;
+/// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
+/// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
+const SPARE: usize = MAX_OPEN * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -71,6 +96,10 @@ pub enum End {
     /// Nothing was heard for [`SILENT_AFTER`]. Dial again.
     #[error("the other computer went silent")]
     Silent,
+    /// It is still heard, and confirmed nothing for [`HELD_AFTER`]: what is said takes too long to
+    /// arrive. Dial again.
+    #[error("the connection to the other computer carries too slowly")]
+    Held,
     /// No connection opened: the computer is off, away or not listening.
     #[error("the other computer could not be reached")]
     Unreachable,
@@ -84,12 +113,16 @@ pub enum End {
     /// The nodes could not talk.
     #[error(transparent)]
     Talk(#[from] TalkError),
-    /// A computer asked to pair, and this one offers no code now.
+    /// A computer asked to pair, and this one offers no code now, or another used it up.
     #[error("no pairing is open on this computer")]
     NoOffer,
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
+    /// This computer closes ([`crate::host::Host::close`]). The other one was told all there is
+    /// and goodbye, if it took that in in time. Drop the connection.
+    #[error("this computer closed")]
+    HostClosed,
 }
 
 /// Opens a TCP connection to another computer.
@@ -140,7 +173,8 @@ pub enum Accepted<S> {
 }
 
 /// Answers a connection. `offer` is called once, and only when it asks to pair: hand it
-/// [`crate::link::Desk::take`].
+/// [`crate::link::Desk::offer`]. It is used up only once the other computer proved that it holds
+/// the code.
 pub async fn accept<S: AsyncRead + AsyncWrite>(
     stream: S,
     roster: &Roster,
@@ -150,13 +184,15 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
 ) -> Result<Accepted<S>, End> {
     let mut pipe = Pipe::new(stream);
     let hello = pipe.hello().await?;
+    let mut offered = None;
+    // The handshake has what its hello left of the deadline, so a stranger is held no longer.
     let line = match hello.purpose() {
         Purpose::Link => {
-            Line::accept_link(roster.keys(), &hello, &roster.pinned(), fresh, pipe.now())
+            Line::accept_link(roster.keys(), &hello, &roster.pinned(), fresh, Duration::ZERO)
         }
         Purpose::Pair => {
-            let offer = offer().ok_or(End::NoOffer)?;
-            Line::accept_pairing(roster.keys(), &hello, &offer, fresh, pipe.now())
+            let offer = offered.insert(offer().ok_or(End::NoOffer)?);
+            Line::accept_pairing(roster.keys(), &hello, offer, fresh, Duration::ZERO)
         }
     };
     // Sent even when no version is shared, since it is what tells the dialer so.
@@ -168,10 +204,16 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
             return Err(error.into());
         }
     };
-    match hello.purpose() {
-        Purpose::Link => Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?))),
-        Purpose::Pair => Ok(Accepted::Meeting(Box::new(meet(pipe, line).await?))),
+    let Some(offer) = offered else {
+        return Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?)));
+    };
+    let mut meeting = meet(pipe, line).await?;
+    if !offer.claim() {
+        return Err(End::NoOffer);
     }
+    // The other end still waits for this one's proof, and the caller may not go on at once.
+    meeting.pipe.flush().await?;
+    Ok(Accepted::Meeting(Box::new(meeting)))
 }
 
 async fn greet<S: AsyncRead + AsyncWrite>(
@@ -193,9 +235,11 @@ async fn greet<S: AsyncRead + AsyncWrite>(
     let about = About { machine: roster.machine().clone(), expects, ..about };
     let (talk, hello) = Talk::new(about, pipe.now());
     line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
-    let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard: VecDeque::new() };
+    let signs = Signs::new(&line, pipe.now());
+    let heard = VecDeque::new();
+    let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard, signs };
     loop {
-        if let Heard::Greeted(peer) = conn.hear().await? {
+        if let Heard::Greeted(peer) = conn.next().await? {
             conn.peer = Some(peer);
             // The other node may still wait for this one's greeting, and the caller may not listen
             // at once.
@@ -274,6 +318,8 @@ impl<S: AsyncRead + AsyncWrite> Meeting<S> {
                 self.pipe.finish().await;
                 return Err(End::Refused);
             }
+            // This computer may have slept while it asked.
+            self.line.tick(self.pipe.now())?;
             let event = self.line.approve(self.pipe.out()).map_err(|_| LinkError::Crypto)?;
             self.events.extend(event);
         }
@@ -294,6 +340,16 @@ pub enum ConnError {
     Ended,
 }
 
+/// Why nothing more can be sent.
+const fn ended(error: SendError) -> End {
+    match error {
+        SendError::Crypto => End::Link(LinkError::Crypto),
+        SendError::NotUp | SendError::NothingToApprove | SendError::TooLarge(_) => {
+            End::Link(LinkError::Ended)
+        }
+    }
+}
+
 /// Two nodes that talk.
 pub struct Conn<S> {
     pipe: Pipe<S>,
@@ -303,6 +359,7 @@ pub struct Conn<S> {
     peer: Option<Peer>,
     events: VecDeque<Event>,
     heard: VecDeque<Heard>,
+    signs: Signs,
 }
 
 /// Shows nothing that was said.
@@ -327,72 +384,101 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.peer.as_ref()
     }
 
-    /// Sends what waits and gives the next thing heard. An error ends the connection; then call
-    /// [`Conn::unanswered`].
-    pub async fn next(&mut self) -> Result<Heard, End> {
-        loop {
-            let heard = self.hear().await?;
-            if !matches!(&heard, Heard::Event { name, .. } if name == ALIVE) {
-                return Ok(heard);
-            }
-        }
+    /// How long the other node has not been heard, also while this computer slept. See
+    /// [`DOUBT_AFTER`].
+    pub fn quiet(&mut self) -> Duration {
+        self.pipe.now().saturating_sub(self.signs.heard_at())
     }
 
-    async fn hear(&mut self) -> Result<Heard, End> {
+    /// Sends what waits and gives the next thing heard. An error ends the connection; then call
+    /// [`Conn::unanswered`]. Whoever holds a connection keeps calling this, since what waits longer
+    /// than [`SILENT_AFTER`] to be read counts as silence.
+    pub async fn next(&mut self) -> Result<Heard, End> {
         loop {
-            while let Some(event) = self.events.pop_front() {
-                match event {
-                    Event::Message(message) => {
-                        let mut out = Vec::new();
-                        self.heard.extend(self.talk.receive(&message, &mut out)?);
-                        for message in out {
-                            // Refusals, which are the other node's own doing.
-                            if self.pipe.unsent() >= MAX_UNSENT {
-                                let why = "requests from a node that reads no answers";
-                                return Err(LinkError::Protocol(why).into());
-                            }
-                            self.send(&message)?;
-                        }
-                    }
-                    Event::Closed => return Err(End::Closed),
-                    Event::Found { .. } | Event::Paired(_) | Event::Up(_) => {
-                        return Err(LinkError::Protocol("a link that came up twice").into());
-                    }
-                }
-            }
             if let Some(heard) = self.heard.pop_front() {
                 return Ok(heard);
             }
-            let now = self.pipe.now();
-            self.heard.extend(self.talk.tick(now)?);
-            if !self.heard.is_empty() {
-                continue;
-            }
-            let silent = self.pipe.heard_at().saturating_add(SILENT_AFTER);
-            if now >= silent {
-                return Err(End::Silent);
-            }
-            let alive = self.pipe.queued_at().saturating_add(ALIVE_EVERY);
-            // Before the greeting there is nobody to tell.
-            let alive = self.peer.is_some().then_some(alive);
-            if alive.is_some_and(|at| now >= at)
-                && let Ok(message) = self.talk.tell(ALIVE, &Body::new())
-            {
-                self.send(&message)?;
-                continue;
-            }
-            let until = [Some(silent), alive, self.talk.deadline()].into_iter().flatten().min();
-            self.pipe.step(&mut self.line, until, &mut self.events).await?;
+            self.turn().await?;
         }
     }
 
-    fn send(&mut self, message: &[u8]) -> Result<(), End> {
-        self.line.send(message, self.pipe.out()).map_err(|error| match error {
-            SendError::Crypto => LinkError::Crypto.into(),
-            SendError::NotUp | SendError::NothingToApprove | SendError::TooLarge(_) => {
-                End::Link(LinkError::Ended)
+    /// Sends what waits until [`Conn::has_room`], and then gives `None`. Whatever is heard
+    /// meanwhile comes first, as from [`Conn::next`].
+    pub async fn next_or_room(&mut self) -> Result<Option<Heard>, End> {
+        loop {
+            match self.heard.pop_front() {
+                Some(heard) => return Ok(Some(heard)),
+                None if self.has_room() => return Ok(None),
+                None => self.turn().await?,
             }
-        })
+        }
+    }
+
+    /// Takes what has come in, or waits once for more to come, to leave or to be due. Call it
+    /// with nothing heard left over.
+    async fn turn(&mut self) -> Result<(), End> {
+        // A request is open until its answer has left, and no node may have more of them open.
+        if self.pipe.owed() > MAX_OPEN {
+            let why = "requests from a node that reads no answers";
+            return Err(LinkError::Protocol(why).into());
+        }
+        while let Some(event) = self.events.pop_front() {
+            match event {
+                Event::Message(message) => {
+                    let mut out = Vec::new();
+                    self.heard.extend(self.talk.receive(&message, &mut out)?);
+                    // One that has said goodbye reads no more, and what it said first still counts.
+                    let out = if self.line.ended() { Vec::new() } else { out };
+                    for refusal in out {
+                        self.send(&refusal)?;
+                        self.pipe.answers();
+                    }
+                }
+                Event::Closed if self.heard.is_empty() => return Err(End::Closed),
+                Event::Closed => {
+                    // What came before the goodbye is heard before it.
+                    self.events.push_front(Event::Closed);
+                    return Ok(());
+                }
+                Event::Found { .. } | Event::Paired(_) | Event::Up(_) => {
+                    return Err(LinkError::Protocol("a link that came up twice").into());
+                }
+            }
+        }
+        let now = self.pipe.now();
+        if self.heard.is_empty() {
+            self.heard.extend(self.talk.tick(now)?);
+        }
+        if !self.heard.is_empty() {
+            return Ok(());
+        }
+        self.over(now)?;
+        if self.signs.due(now) {
+            self.line.sign(self.pipe.out()).map_err(ended)?;
+            self.signs.given(now);
+        }
+        let until = self.talk.deadline().unwrap_or(Duration::MAX).min(self.signs.next());
+        self.pipe.step(&mut self.line, Some(until), &mut self.events).await?;
+        // First whether it came in time, then what it was. This end may have slept meanwhile.
+        let now = self.pipe.now();
+        self.over(now)?;
+        self.signs.count(&self.line, now);
+        Ok(())
+    }
+
+    fn over(&self, now: Duration) -> Result<(), End> {
+        self.signs.over(now).map_or(Ok(()), Err)
+    }
+
+    fn send(&mut self, message: &[u8]) -> Result<(), End> {
+        self.line.send(message, self.pipe.out()).map_err(ended)
+    }
+
+    /// Whether a request or an event is taken, now and after a wait in [`Conn::next`]. When it is
+    /// not, wait for [`Conn::next_or_room`].
+    #[must_use]
+    pub const fn has_room(&self) -> bool {
+        self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
     }
 
     /// Whether there is room for one more message.
@@ -419,13 +505,14 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     }
 
     /// Settles the other node's request `id`. An id that is not open is passed over. It is sent
-    /// even past [`MAX_UNSENT`], since the other node waits for it and has at most
-    /// [`crate::node::MAX_OPEN`] open.
+    /// even past [`MAX_UNSENT`], since the other node waits for it. One that asks on and does not
+    /// read its answers is cut off once more than [`MAX_OPEN`] wait.
     pub fn answer(&mut self, id: u64, answer: Result<Body, Refusal>) -> Result<(), ConnError> {
-        match self.talk.answer(id, answer) {
-            Some(message) => self.send(&message).map_err(|_| ConnError::Ended),
-            None => Ok(()),
+        if let Some(message) = self.talk.answer(id, answer) {
+            self.send(&message).map_err(|_| ConnError::Ended)?;
+            self.pipe.answers();
         }
+        Ok(())
     }
 
     /// Once the connection ended, the requests that got no answer. The other node may still have
@@ -434,9 +521,16 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.talk.end()
     }
 
-    /// Says goodbye, after what still waits to be sent, for at most [`CLOSE_DEADLINE`].
-    pub async fn close(mut self) {
+    /// Says goodbye after what still waits to be sent, and waits for the other computer to take it
+    /// all in and hang up. What it says meanwhile is not heard. It may never do so: give this a
+    /// limit, and drop the connection afterwards.
+    pub async fn leave(&mut self) {
         self.line.close(self.pipe.out());
-        self.pipe.finish().await;
+        self.pipe.leave().await;
+    }
+
+    /// [`Conn::leave`], for at most [`CLOSE_DEADLINE`].
+    pub async fn close(mut self) {
+        drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 }

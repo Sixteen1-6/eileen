@@ -35,7 +35,7 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-pub(super) const SESSION_VARS: [&str; 12] = [
+pub(super) const SESSION_VARS: [&str; 13] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
@@ -47,6 +47,7 @@ pub(super) const SESSION_VARS: [&str; 12] = [
     "EILEEN_SHIM_TOKEN",
     "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
+    "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
     "TRACEPARENT",
 ];
 
@@ -521,6 +522,8 @@ fn mcp_tool_timeout_follows_the_hook_hold() {
         for (kind, spec) in all_three() {
             let files = session_files(&spec, &cfg, &host()).unwrap();
             assert_eq!(files.env.get("MCP_TOOL_TIMEOUT"), Some(expected), "{kind} at {hold} s");
+            let idle = files.env.get("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT");
+            assert_eq!(idle, Some("0"), "{kind}: no second limit of the CLI cuts a hold short");
         }
     }
     assert_eq!(HarnessConfig::default().hook_hold_s, 120, "approvals.hook_hold_s's default");
@@ -569,6 +572,14 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
             Some(&Value::Bool(true)),
             "{kind}: no shell from a skill"
         );
+    }
+}
+
+#[test]
+fn no_session_takes_messages_from_the_users_other_sessions() {
+    for (kind, spec) in all_three() {
+        let inbound = files(&spec).settings.get("crossSessionInbound").cloned();
+        assert_eq!(inbound, Some(Value::from("refuse")), "{kind}");
     }
 }
 

@@ -203,6 +203,7 @@ fn home(tool: &str) -> Option<Toolset> {
         Toolset::Apps,
         Toolset::Learn,
         Toolset::Session,
+        Toolset::Mesh,
         Toolset::Dev,
     ];
     homes.into_iter().find(|set| toolset_members(*set).contains(&tool))

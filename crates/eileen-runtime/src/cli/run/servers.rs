@@ -13,7 +13,9 @@
 //!   what each session is doing: the runtime cannot depend on the crates that know them. Where
 //!   there is no probe, [`NoProbe`] reads no path, so every path is unknown; [`NoOrigins`]
 //!   knows of nothing sent, so every call from a session Eileen started is refused, and only
-//!   the runtime's own tests use it.
+//!   the runtime's own tests use it. It brings the tools too, since who answers them differs:
+//!   `eileen run` serves the core's (`dispatch::catalogue::core_tools`), a Mesh node those it
+//!   answers itself (section 6.13).
 //! - **No pipes.** Where `eileen_supervisor::ipc` answers `Unsupported`, the run logs
 //!   `dispatcher.unserved` once and serves no dispatcher (section 3.3.8): a session's shim
 //!   cannot connect, and its start ends at the readiness check. Any other pipe failure, such as
@@ -21,12 +23,11 @@
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
-//!   its caller must be outside every job of the run. No owner's session can reach it until a
-//!   later part writes the owner's token file, which must wait until the harness enters each
-//!   session it starts in the run's `Jobs`, and until a survivor of an earlier core is refused.
-//!   Before the first, a session Eileen started would be outside every job too. Before the second,
-//!   so would whatever outlived an earlier run, as a crash leaves on macOS
-//!   (docs/wp/WP13-macos.md).
+//!   its caller must be outside every job of the run, which holds each session the harness starts.
+//!   No owner's session can reach it until a later part writes the owner's token file. That part
+//!   may write it only where `eileen_supervisor::ipc::refuses_what_other_runs_started` says yes:
+//!   elsewhere what outlived an earlier run, as a crash can leave on Linux, is outside every job
+//!   of this one too.
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -40,6 +41,7 @@ use std::sync::Arc;
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{SessionId, WorkerSessionId};
 use eileen_contracts::jobs::CallOrigin;
+use eileen_contracts::tools::ToolSpec;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
 use eileen_trace::names;
@@ -47,7 +49,6 @@ use eileen_trace::names;
 use super::Root;
 use crate::Component;
 use crate::cli::CliError;
-use crate::dispatch::catalogue::core_tools;
 use crate::dispatch::server::{self as dispatch, Dispatcher, Origins, Pipes};
 use crate::loopback::server::{self as loopback, Loopback, OsCallers};
 use crate::pipes::{Image, OsPipe};
@@ -65,13 +66,20 @@ pub struct ServerParts {
     pub probe: Arc<dyn PathProbe>,
     /// What each session Eileen started is doing, which a call's authority comes from.
     pub origins: Arc<dyn Origins>,
+    /// The tools the dispatcher serves, each to the roles whose toolsets hold it: only those
+    /// something in this process answers.
+    pub tools: Vec<ToolSpec>,
     /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
     pub owner_pipe: String,
 }
 
 impl std::fmt::Debug for ServerParts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServerParts").field("owner_pipe", &self.owner_pipe).finish_non_exhaustive()
+        let tools: Vec<&str> = self.tools.iter().map(|tool| tool.name.as_str()).collect();
+        f.debug_struct("ServerParts")
+            .field("tools", &tools)
+            .field("owner_pipe", &self.owner_pipe)
+            .finish_non_exhaustive()
     }
 }
 
@@ -106,9 +114,9 @@ pub fn sessions_pipe(session: SessionId) -> String {
 /// # Errors
 ///
 /// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
-/// cannot be made for a reason other than an OS with no pipes, Eileen's own executable cannot
-/// be named, or the core's tools do not match their contract; [`CliError::Random`] when the
-/// OS's random generator fails. Each names the part.
+/// cannot be made for a reason other than an OS with no pipes, or Eileen's own executable
+/// cannot be named; [`CliError::Random`] when the OS's random generator fails. Each names the
+/// part.
 pub fn servers(root: &Root<'_>, parts: ServerParts) -> Result<Servers, CliError> {
     let Made { sessions, loopback, dispatcher } = make(root, parts)?;
     let mut components: Vec<Box<dyn Component>> = vec![Box::new(loopback)];
@@ -128,7 +136,7 @@ struct Made {
 }
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
-    let ServerParts { probe, origins, owner_pipe } = parts;
+    let ServerParts { probe, origins, tools, owner_pipe } = parts;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -156,7 +164,7 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         owner: owner_token(&*random)?,
         shim: shim_image()?,
         origins,
-        tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
+        tools,
         clock: Arc::clone(root.clock),
         random,
         limits: dispatch::Limits::default(),

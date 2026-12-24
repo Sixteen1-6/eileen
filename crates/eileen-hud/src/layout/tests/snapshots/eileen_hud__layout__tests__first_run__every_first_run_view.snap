@@ -8,7 +8,7 @@ strip 1584,16 320x270 opacity 90%
   fill 1584,16 320x270 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,62 304x32 r6 #3a3a44ff
   text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
@@ -30,7 +30,7 @@ strip 1584,16 320x270 opacity 90%
   fill 1584,16 320x270 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,62 304x32 r6 #3a3a44ff
   text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
@@ -53,7 +53,7 @@ strip 16,754 320x270 opacity 90%
   fill 16,754 320x270 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   icon 30,990 20x20 Mic #f2f2f2ff
-  hit 24,984 32x32 "toggle_mute"
+  hit 24,984 32x32 "mute"
   text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 24,762 304x32 r6 #3a3a44ff
   text 24,762 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
@@ -75,7 +75,7 @@ strip 1584,16 320x108 opacity 90%
   fill 1584,16 320x108 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,62 304x32 r6 #3a3a44ff
   text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
@@ -88,7 +88,7 @@ strip 1584,16 320x82 opacity 90%
   fill 1584,16 320x82 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 304x18 14px bold #f2f2f2ff lines 1 "Getting ready"
   fill 1592,86 304x4 r2 #3a3a44ff
@@ -100,7 +100,7 @@ strip 1584,16 320x108 opacity 90%
   fill 1584,16 320x108 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 304x54 14px #f2f2f2ff lines 3 "That was your voice, by the way. Keep it, pick another voice, or go back to the default?"
 
@@ -110,7 +110,7 @@ strip 1584,16 320x226 opacity 90%
   fill 1584,16 320x226 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 304x54 14px #f2f2f2ff lines 3 "That was your voice, by the way. Keep it, pick another voice, or go back to the default?"
   text 1592,122 234x32 14px bold #f2f2f2ff lines 1 "Pick a voice"

@@ -24,8 +24,8 @@ fn code() -> PairingCode {
 
 fn offer(code: PairingCode, expected: Option<Fingerprint>) -> Offer {
     let mut desk = Desk::default();
-    desk.open(code, expected, T0).unwrap();
-    desk.take(T0).unwrap()
+    desk.open(code, expected, T0);
+    desk.offer(T0).unwrap()
 }
 
 /// Two ends and the bytes under way to each.
@@ -269,6 +269,7 @@ fn a_pairing_line_sends_no_message_and_takes_one_approval_each() {
     assert_eq!(early, Err(SendError::NothingToApprove), "nobody was found yet");
     pair.run().0.unwrap();
     assert_eq!(pair.dialer.send(b"run", &mut pair.to_listener), Err(SendError::NotUp), "no work");
+    assert_eq!(pair.dialer.sign(&mut pair.to_listener), Err(SendError::NotUp), "nor signs");
     pair.dialer.approve(&mut pair.to_listener).unwrap();
     let twice = pair.dialer.approve(&mut pair.to_listener);
     assert_eq!(twice, Err(SendError::NothingToApprove), "one approval each");
@@ -306,31 +307,27 @@ fn the_fingerprint_from_a_qr_code_must_match() {
 }
 
 #[test]
-fn an_offer_serves_one_attempt_within_its_minute_and_failures_wait_longer() {
+fn a_code_serves_one_machine_within_its_minute() {
     let mut desk = Desk::default();
-    assert!(desk.take(T0).is_none(), "nothing offered");
-    desk.open(code(), None, T0).unwrap();
-    assert!(desk.take(T0 + CODE_LIFETIME).is_none(), "the code is a minute old");
-    desk.open(code(), None, T0).unwrap();
-    desk.withdraw();
-    assert!(desk.take(T0).is_none(), "withdrawn");
+    assert!(desk.offer(T0).is_none(), "nothing offered");
+    desk.open(code(), None, T0);
+    assert!(desk.offer(T0 + CODE_LIFETIME).is_none(), "the code is a minute old");
+    let tries = [(); 3].map(|()| desk.offer(T0).unwrap());
+    assert_eq!(tries.map(|offer| offer.claim()), [true, false, false], "the first that proves it");
+    assert!(desk.offer(T0).is_none(), "it is used up");
 
-    let mut now = T0;
-    for wait in [5, 10, 20, 40, 80, 160, 300, 300] {
-        desk.open(code(), None, now).unwrap();
-        assert!(desk.take(now).is_some(), "the first connection gets it");
-        assert!(desk.take(now).is_none(), "the second does not");
-        let refused = desk.open(code(), None, now);
-        assert_eq!(refused, Err(Duration::from_secs(wait)), "each failure waits longer");
-        now += Duration::from_secs(wait);
+    // Neither a withdrawn offer nor one that another replaced serves a connection that has it.
+    for replaced in [false, true] {
+        desk.open(code(), None, T0);
+        let offer = desk.offer(T0).unwrap();
+        if replaced {
+            desk.open(code(), None, T0);
+        } else {
+            desk.withdraw();
+        }
+        assert!(!offer.claim(), "replaced: {replaced}");
+        assert_eq!(desk.offer(T0).is_some(), replaced);
     }
-    desk.open(code(), None, now).unwrap();
-    desk.take(now).unwrap();
-    desk.paired();
-    assert_eq!(desk.open(code(), None, now), Ok(()), "a pairing clears the wait");
-    desk.take(now).unwrap();
-    let refused = desk.open(code(), None, now);
-    assert_eq!(refused, Err(BACKOFF_FIRST), "and the failures before it");
 }
 
 #[test]
@@ -520,6 +517,41 @@ fn a_message_past_the_limit_is_not_sent_and_the_line_stays_up() {
 }
 
 #[test]
+fn a_sign_of_life_says_how_many_of_the_other_ends_came() {
+    let mut pair = Pair::up();
+    let before = pair.listener.opened();
+    for _ in 0..3 {
+        pair.dialer.sign(&mut pair.to_listener).unwrap();
+    }
+    assert_eq!(pair.step_listener(), Ok(Vec::new()), "nothing the caller has to hear");
+    assert_eq!((pair.listener.opened(), pair.dialer.confirmed()), (before + 3, 0));
+    pair.listener.sign(&mut pair.to_dialer).unwrap();
+    pair.step_dialer().unwrap();
+    assert_eq!((pair.dialer.confirmed(), pair.listener.confirmed()), (3, 0), "all three came");
+    pair.to_listener = vec![0x40, 0];
+    assert_eq!(pair.step_listener(), Ok(Vec::new()));
+    assert_eq!(pair.listener.opened(), before + 3, "a record counts only once it has opened");
+
+    let (mut stranger, mut listener) = Stranger::up();
+    let mut hears = |stranger: &mut Stranger, kind, data: &[u8]| {
+        listener.receive(&stranger.record(kind, data), T0, &mut Vec::new())
+    };
+    assert_eq!(hears(&mut stranger, 3, &[7; PART]), Ok(Vec::new()));
+    assert_eq!(hears(&mut stranger, 6, &[0; 8]), Ok(Vec::new()), "between two parts");
+    let whole = [&[7; PART][..], b"end"].concat();
+    assert_eq!(hears(&mut stranger, 4, b"end"), Ok(vec![Event::Message(whole)]));
+    for _ in 0..2 {
+        listener.sign(&mut Vec::new()).unwrap();
+    }
+    let confirm = |stranger: &mut Stranger, count: u64| stranger.record(6, &count.to_be_bytes());
+    let two = listener.receive(&confirm(&mut stranger, 2), T0, &mut Vec::new());
+    assert_eq!((two, listener.confirmed()), (Ok(Vec::new()), 2));
+    let fewer = listener.receive(&confirm(&mut stranger, 1), T0, &mut Vec::new());
+    assert!(matches!(fewer, Err(LinkError::Protocol(_))), "it takes nothing back: {fewer:?}");
+    assert_eq!(listener.sign(&mut Vec::new()), Err(SendError::NotUp), "the line has ended");
+}
+
+#[test]
 fn keys_change_every_1024_records_at_both_ends() {
     let mut pair = Pair::up();
     // The proof was the first record under this key, so 1023 more use it up.
@@ -573,14 +605,17 @@ fn a_frame_of_a_wrong_length_is_refused_from_its_header() {
 
 #[test]
 fn a_paired_program_that_breaks_the_records_rules_is_cut_off() {
-    let cases: [(&str, u8, Vec<u8>); 7] = [
+    let cases: [(&str, u8, Vec<u8>); 10] = [
         ("a second proof", 1, Vec::new()),
         ("an approval", 2, Vec::new()),
         ("an empty part", 3, Vec::new()),
         ("a short part", 3, vec![0; PART - 1]),
         ("a close that says something", 5, vec![0]),
         ("kind 0", 0, Vec::new()),
-        ("kind 6", 6, Vec::new()),
+        ("a sign that says nothing", 6, Vec::new()),
+        ("a sign that says more", 6, vec![0; 9]),
+        ("a sign that confirms what was never given", 6, 1_u64.to_be_bytes().to_vec()),
+        ("kind 7", 7, Vec::new()),
     ];
     for (name, kind, data) in cases {
         let (mut stranger, mut listener) = Stranger::up();
@@ -605,10 +640,11 @@ fn a_paired_program_that_breaks_the_records_rules_is_cut_off() {
 #[test]
 fn a_program_that_breaks_the_rules_of_pairing_is_cut_off() {
     type Records = &'static [(u8, &'static [u8])];
-    let cases: [(&str, Records); 4] = [
+    let cases: [(&str, Records); 5] = [
         ("an approval that says something", &[(2, b"run")]),
         ("a second approval", &[(2, b""), (2, b"")]),
         ("a message", &[(4, b"run")]),
+        ("a sign of life", &[(6, &[0; 8])]),
         ("a close that says something", &[(5, b"run")]),
     ];
     for (name, records) in cases {

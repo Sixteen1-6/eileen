@@ -5,7 +5,9 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
-use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators, MicState};
+use eileen_contracts::hud::{
+    Corner, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
+};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
 };
@@ -51,6 +53,7 @@ fn panel(text: Option<&str>) -> Envelope<Effect> {
             high_contrast: false,
         },
         mic: MicState::Muted,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,

@@ -566,6 +566,63 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::jobs::deep_answer::a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own`
   and
   `eileen-sim::it::jobs::deep_answer::a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet`.
+- `wp1/call-by-frame`: `call_frames::CallFrames`, which capture frames another app held the
+  microphone in, so a turn counts as call speech when any frame it was heard in meets a call,
+  whatever order its events arrive in: from 10 frames before its start (the recognizer's
+  pre-roll) to its end's frame. A span runs from 16 frames before a take's stamp (the operating
+  system reports a grab late) to its release's stamp; a release with no take counts back to the
+  last span or the first frame; at most 32 spans, the oldest two merging over their gap. Wired
+  in after the contracts amendment (#964, decision D107): `SpeechStarted.frame` and
+  `EndOfTurn.frame` carry the turn's first and last frames, and the core answers each change of
+  `MicInUseElsewhere` (not a repeated notice, since a second release would count back over the
+  gap) with `AudioCmd::MicElsewhere`, which the audio component answers with
+  `VoiceEvent::MicElsewhereAt`, stamped with the `seq` the next captured frame takes
+  (`SpeechRing::next_seq`) when the command arrives, even while a write waits, and sent in the
+  task that forwards the speech process's events, ahead of its next input, so it comes before
+  every event caused at or after it. A stamp the core's full queue refuses is kept and sent again
+  on the loop's next turn, a newer edge replacing it, because a lost release would leave the call
+  open and every later command private. While it is owed every other input is refused too, so
+  none overtakes it, and each refused edge is counted once in the `core.inputs` report. The core feeds the stamps to `CallFrames`, keeps the
+  earliest start frame of the turn being heard (`CallFrames::started`), marks a turn whose start
+  already meets a call at once, so its partial words never steer a barge-in, and at the turn's
+  end marks it call speech when `CallFrames::ended` says its frames, pre-roll included, meet a
+  call. `eileen record trim` keeps every stamp before a scenario's first turn, since the core
+  adds their spans up. The rule by arrival stays beside it, either saying "call" winning: a
+  start or end that arrives while the microphone flag is set, and a turn whose start was lost
+  during a call (first seen by a partial or a speech end), stay call speech. `mark_call_overlap` stays for a
+  turn open when a call begins. The playback stop still comes at once on the desktop's notice.
+  Kept: the outbox's late mark and `replay_may_include_call`, because the grab notice's latency
+  is not measured on any OS (no OS reports the grab yet) and `TAKE_GUARD` (16 frames) only
+  assumes it, and the link's own delay to its stamp is bounded only by the time it takes to read
+  an effect; so `a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well` still
+  expects nobody, and its comment says why. Not covered: a core restarted from its snapshot
+  forgets the spans (they are not in `CoreSnapshotV1`). Tests: `call_frames::tests::*`, among them
+  `every_arrival_order_keeps_call_speech_private_and_other_speech_live` (4,000 seeds, 8 arrival
+  orders each, under the order the audio link guarantees: an edge before every event caused at or
+  after its frame), `a_turn_that_ends_in_the_guard_before_the_take_is_judged_by_which_came_first`
+  and `a_take_stamped_later_than_the_guard_misses_speech_after_the_grab`, which pin the limits
+  above; `tests::by_frame::*` through `Core::step` (speech said in a call whose events all come
+  after it stays private, a command after the call is routed though a call turn ends late, the
+  pre-roll and end edges, a lost start, a turn heard while the stamp is owed, one stamp request
+  per change, no partial words kept for a call turn whose start comes after the call);
+  `eileen-sim::it::calls::speech_inside_a_call_is_never_routed_and_a_command_after_it_always_is`
+  (300 seeded calls, 4 arrival orders each, one turn's words late by up to 400 frames and the
+  events after it held behind them, through the whole simulated world with every invariant
+  checked: call speech stays private with the outbox's late mark and without it, and a command
+  after the call is always routed without the mark, which models the pipeline once the mark goes;
+  with it, some are still dropped, and the test asserts that too);
+  `eileen-audio::it::speech_pipe::calls::*` (the stamp's frame and order, a stamp sent again
+  after the core's full queue refused it, a newer edge replacing an owed one and counted once, a
+  stamp read when its edge came though a write waited);
+  `eileen-audio::link::tests::an_input_is_refused_while_a_stamp_the_queue_refused_is_owed_so_it_never_overtakes_it`;
+  and
+  `eileen-record::it::trim::trim_keeps_every_call_stamp_before_the_turn_since_the_core_adds_their_spans_up`.
+  Prior art: Pipecat's user mute strategies judge by arrival
+  (`src/pipecat/turns/user_mute/`, `bf3cf086`); LiveKit Agents rebuilds a start as wall time
+  from VAD and recognizer durations (`livekit-agents/livekit/agents/voice/audio_recognition.py`,
+  `9592e041`); Home Assistant's assist pipeline numbers chunks by stream position
+  (`assist_pipeline/audio_input.py`, `825424ff`). Eileen takes the stream position, already exact
+  in D81's frame numbers, and judges the call's edges in the same numbers rather than in time.
 - What the console needs to say why Eileen does not answer (`wp2/console-says`, slice S1's first
   live talk), three things the plan and the contracts had and the core never sent. Words the
   addressee gate did not take as meant for her now show greyed on the HUD for 30 s, as section 2.8
@@ -574,12 +631,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the bus nor a file. `BrainReady` goes on the bus when a primary that was not up becomes ready.
   And a primary that stops by itself gives a `UserError` (`user_error::brain_stopped`, with the
   `claude` doctor check as its fix): when it was up, and at the first exit of a row, not at every
-  retry of one that never gets ready. Since the bus now has an event before the first turn, the two
-  simulator tests of a stale snapshot keep its event counter, or invariant 6 would report first.
+  retry of one that never gets ready (the next entry says it again when the reason changes). Since
+  the bus now has an event before the first turn, the two simulator tests of a stale snapshot keep
+  its event counter, or invariant 6 would report first.
   Tests: `eileen-core::tests::room_talk_outside_the_window_is_greyed_and_never_a_bus_event`,
   `tests::brain_life::the_bus_says_when_the_brain_is_ready_and_when_it_stops`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_said_to_have_stopped_once` and
   `eileen-sim::it::slice::an_unnamed_non_command_outside_the_window_produces_no_bus_event`.
+- Why the brain stopped, in Eileen's words (`wp3/brain-exit-reasons`; the harness half and what was
+  read for it are in WP3-harness.md). `BrainEvent::Exited` carries a `BrainExit`, and
+  `user_error::brain_stopped` gives each one a plain sentence that says what to do next, with the
+  `claude` doctor check as its fix, or none for a setting that names no brain, which that check does
+  not read. The question the exit ended is answered with the same sentence in place of the apology,
+  because the person who asked is the one who needs it and may have no screen. The bus gets it
+  unless it is the last one the bus had since the primary was ready, so a CLI that is missing now
+  and was slow a minute ago is told, and a retry that fails the same way is not. An exit the core
+  ordered gives no error, and the primary is started again after it all the same. Tests:
+  `tests::brain_life::a_question_hears_why_the_brain_can_not_answer_it`,
+  `tests::brain_life::each_reason_has_its_sentence_and_the_check_that_can_tell_more`,
+  `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
+  `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
+  `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -764,15 +836,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Apache-2.0; nothing taken), whose recovery task retries a failed model in the background
   while requests go to the next one. Eileen has no second brain running in the owner's usual
   setup, so it restarts the same slot, bounded by the backoff so a CLI that exits at once
-  (signed out, say) is not respawned in a loop, and a waiting user skips the wait. The
+  (missing or broken, say) is not respawned in a loop, and a waiting user skips the wait. The
   simulator's fake brain now refuses a turn for an empty slot from instance 0, as the harness
   does (it used to start a process for it), and a new fault site, `sim.brain.crash`, ends the
   process after its answer's first text. Not here: the hot spare a crash would promote, and
-  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it gets
-  the usual apology); and a `Recycle` with a summary, since the core keeps none yet, so the fresh
-  process knows nothing said before the crash. The simulator's first primary and each one after a
+  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it is told
+  why the process exited, since `wp3/brain-exit-reasons`); and a `Recycle` with a summary, since the
+  core keeps none yet, so the fresh process knows nothing said before the crash. The simulator's first primary and each one after a
   core restart now send `Ready` at once, as the harness does, and a crashing process keeps its
-  slot until its `Exited` is delivered, ending a turn sent to it meanwhile just before. Invariant 8
+  slot until its `Exited` is delivered, which ends a turn sent to it meanwhile. Invariant 8
   gains `the_primary_brain_restarts`: once the primary exits, the core starts it again within
   60 s, before any turn it sends it, and never while one runs; with the restart taken out, 10 of
   the pull request seeds fail on it. Tests: `tests::brain_life::*`,
@@ -828,9 +900,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   click on the greyed words would start the job again. An unsure turn that ends or fails with
   nothing said was not judged, and neither was one a command cut off (the time, stop, cancel, mute,
   "go on" with something to play, or one not built yet): a second `TurnRouted` says `Brain` with the
-  reason `no_answer` and no `Heard` follows. A failure (the brain's error or its exit) is apologised
-  for too, as on a sure turn. The words of all these turns, ignored or not judged, and those merged
-  into them, show greyed on the HUD for 30 s (`HeardLine.addressed` false, in memory only), and the
+  reason `no_answer` and no `Heard` follows. A failure is answered too, as on a sure turn: the
+  brain's error with the apology, its exit with the reason. The words of all these turns, ignored
+  or not judged, and those merged into them, show greyed on the HUD for 30 s
+  (`HeardLine.addressed` false, in memory only), and the
   user's own click there (`HudInput::RunHeardLine` with `physical`) runs them as a new addressed
   turn. A turn the core accepted a job request from is never merged into the next, whose words go
   out alone, marked when unsure: sent again, the request could start its job twice. Accepted: talked

@@ -1,12 +1,13 @@
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, FirstRunChoice, FirstRunView, HeardLine, HudApproval, HudInput, HudJob, HudLayout,
-    HudPanel, HudState, Indicators, MicState,
+    HudPanel, HudState, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 use serde_json::json;
 
+use super::samples::every_input;
 use super::{
     JsonFault, LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, decode_input, decode_state,
     encode_input, encode_state,
@@ -42,6 +43,7 @@ fn busy_state() -> HudState {
             high_contrast: false,
         },
         mic: MicState::Hearing { level_pct: 62 },
+        mute: MuteMark::default(),
         conversation: Some(8),
         heard: Some(HeardLine {
             text: Personal::new("move this to the left half\r\nplease".to_owned()),
@@ -82,40 +84,9 @@ fn busy_state() -> HudState {
     }
 }
 
-/// One input of every kind a click or the strip's text box sends.
-fn every_input() -> Vec<HudInput> {
-    let job = JOB.parse().unwrap();
-    let approval = APPROVAL.parse().unwrap();
-    let skill = "rename-photos".parse().unwrap();
-    vec![
-        HudInput::ToggleMute,
-        HudInput::Approve(approval),
-        HudInput::Deny(approval),
-        HudInput::CancelJob(job),
-        HudInput::PauseDesktopJobs,
-        HudInput::ContinueDesktopJobs,
-        HudInput::SaveScenario,
-        HudInput::DismissPanel,
-        HudInput::ApproveSkillLine { skill: "rename-photos".parse().unwrap(), line: 3 },
-        HudInput::ApproveDraft { skill },
-        HudInput::Answer { id: 7, option: 1 },
-        HudInput::RunHeardLine { turn: TURN.parse().unwrap() },
-        HudInput::SetSetting {
-            key: "hud.corner".to_owned(),
-            value: Personal::new(json!("top_left")),
-        },
-        HudInput::ConsentOwnVoice { ticked: true },
-        HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true },
-        HudInput::StartAnyway(job),
-        HudInput::Fix { error: 2 },
-        HudInput::Back,
-        HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
-    ]
-}
-
 /// A valid input line padded with JSON whitespace to exactly `len` body bytes.
 fn padded_input(len: usize) -> Vec<u8> {
-    let mut line = br#"{"v":1,"input":"toggle_mute","physical":true"#.to_vec();
+    let mut line = br#"{"v":1,"input":"back","physical":true"#.to_vec();
     line.resize(len - 1, b' ');
     line.push(b'}');
     line
@@ -163,7 +134,7 @@ fn the_limit_counts_the_body_without_its_line_ending() {
 
 #[test]
 fn a_line_break_inside_the_body_is_refused() {
-    let line = b"{\"v\":1,\n\"input\":\"toggle_mute\",\"physical\":true}\n";
+    let line = b"{\"v\":1,\n\"input\":\"back\",\"physical\":true}\n";
     assert_eq!(decode_input(line), Err(LineError::NotOneLine { at: 7 }));
     let state = encode_state(&busy_state()).unwrap();
     let split = [&state[..10], b"\n", &state[10..]].concat();
@@ -187,7 +158,7 @@ fn a_refusal_never_quotes_the_line() {
     let cases: [(&[u8], JsonFault); 5] = [
         (br#"{"v":1,"input":"call_my_mother","physical":true}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"fix":{"error":1,"mother":2}},"physical":true}"#, JsonFault::Shape),
-        (br#"{"v":1,"input":"toggle_mute"}"#, JsonFault::Shape),
+        (br#"{"v":1,"input":"back"}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"drop_file":{"path":"mother"#, JsonFault::Truncated),
         (b"{\"v\":1,\"input\":\"mother\xff\",\"physical\":true}", JsonFault::Syntax),
     ];

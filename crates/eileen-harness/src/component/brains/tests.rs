@@ -1,18 +1,29 @@
 use std::sync::{Arc, Mutex};
 
 use eileen_contracts::core_io::{Input, ShimRole};
-use eileen_contracts::harness::{BrainEvent, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint};
-use eileen_contracts::ids::{Envelope, SessionId, WorkerSessionId};
-use eileen_contracts::jobs::{Route, Toolset};
+use eileen_contracts::harness::{
+    BrainEvent, BrainExit, BrainSlot, EnvPolicy, HookEndpoint, ShimEndpoint,
+};
+use eileen_contracts::ids::{Envelope, SessionId, TraceCtx, TurnId, WorkerSessionId};
+use eileen_contracts::jobs::{Route, Toolset, TurnAuthority};
 use eileen_contracts::ports::{Backpressure, InputSink};
 use eileen_trace::Redactor;
-use tokio::sync::{mpsc, watch};
+use eileen_trace::names;
+use eileen_trace::test_support::capture;
+use tokio::sync::watch;
+use tokio::time::timeout;
 
 use super::{
-    BOUNDARY, ModelIds, Out, PROMPT, Process, Shared, brain_session, brain_spec, prompt, run,
+    Answering, Asked, BOUNDARY, BrainEnd, Driving, Due, ModelIds, Out, PROMPT, Process, Question,
+    Shared, Stage, brain_session, brain_spec, drive, prompt, run,
 };
+use crate::brain::tests::brain_on;
 use crate::session::{is_brain, shim_role};
-use crate::{BrainModel, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds};
+use crate::worker::claude::ClaudeSession;
+use crate::worker::claude::tests::{HANG, refused, runtime, torn};
+use crate::{
+    BrainModel, Doing, DriverError, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds,
+};
 
 fn model() -> BrainModel {
     BrainModel { route: Route::CLAUDE, model: "claude-haiku-5-5".to_owned() }
@@ -95,8 +106,16 @@ impl SessionEndpoints for Closed {
     }
 }
 
-/// Runs a process whose route has no driver, so it ends at once, and gives what the core was
-/// told. `slot` does what the component does to the slot's stop flag first.
+/// A question as the component puts it in a slot.
+fn question(turn: u128) -> Arc<Question> {
+    let (authority, ctx) = (TurnAuthority::Addressed, TraceCtx::default());
+    let message = Mutex::new("What time is it?".to_owned());
+    Arc::new(Question { turn: TurnId::from_parts(1, turn), message, authority, ctx })
+}
+
+/// Runs a process whose route has no driver, so it ends at once with a question waiting for it,
+/// and gives what the core was told. `slot` does what the component does to the slot's stop flag
+/// first.
 async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
     let session = SessionId::from_parts(1_700_000_000_000, 41);
     let cfg = HarnessConfig::default();
@@ -111,24 +130,90 @@ async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<boo
         session,
     };
     let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
-    let (_commands, commands) = mpsc::channel(1);
+    let waiting = question(1);
+    let (_asks, wanted) = watch::channel(Some(Arc::clone(&waiting)));
     let (stop, stopped) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let spec = brain_spec(brain_session(session, 1), &model, "");
     let _held = slot(stop);
-    run(shared, Process { instance: 1, spec, model, commands, stop: stopped, which }).await;
-    std::mem::take(&mut *told.0.lock().unwrap())
+    run(shared, Process { instance: 1, spec, model, wanted, stop: stopped, which }).await;
+    let told = std::mem::take(&mut *told.0.lock().unwrap());
+    let kept = waiting.message.lock().unwrap();
+    assert!(told.is_empty() || kept.is_empty(), "the slot still holds what was never asked");
+    drop(kept);
+    told
 }
 
 #[tokio::test]
 async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
-    let is_exit =
-        |inputs: &[Input]| matches!(inputs, [Input::Brain(BrainEvent::Exited { instance: 1, .. })]);
-    assert!(is_exit(&told(Some).await), "its slot is still held");
-    let retired = told(|stop| {
+    let why = |inputs: Vec<Input>| match inputs[..] {
+        [Input::Brain(BrainEvent::Exited { instance: 1, reason, .. })] => Some(reason),
+        _ => None,
+    };
+    // Its route is not built.
+    assert_eq!(why(told(Some).await), Some(BrainExit::BadSetting), "its slot is still held");
+    let stopped = told(|stop| {
         stop.send_replace(true);
         None
     });
-    assert!(is_exit(&retired.await), "the core stopped it, and its slot has gone");
+    let ordered = Some(BrainExit::Ordered);
+    assert_eq!(why(stopped.await), ordered, "the core stopped it, and its slot has gone");
     assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
+}
+
+/// How a ready process on `cli` ends when a question waits for it, and what the core is told
+/// before its `Exited`.
+async fn asked(cli: ClaudeSession) -> (BrainEnd, Vec<Input>) {
+    let told = Arc::new(Told::default());
+    let out = Out { inputs: Arc::<Told>::clone(&told) };
+    let (asks, mut wanted) = watch::channel(None);
+    let sent = question(1);
+    asks.send_replace(Some(Arc::clone(&sent)));
+    let (_stop, stop) = watch::channel(false);
+    let (_which, which) = watch::channel(BrainSlot::Primary);
+    let doing = Doing::default().enter(WorkerSessionId::from_parts(1, 1));
+    let driving = Driving { wanted: &mut wanted, stop, which, instance: 1, doing, out: &out };
+    let end = timeout(HANG, drive(&mut brain_on(cli), driving)).await.unwrap().unwrap();
+    assert_eq!(*sent.message.lock().unwrap(), "", "the slot still holds what was asked");
+    (end, std::mem::take(&mut *told.0.lock().unwrap()))
+}
+
+#[test]
+fn a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due() {
+    let (doing, session) = (Doing::default(), WorkerSessionId::from_parts(1, 1));
+    let out = Out { inputs: Arc::new(Told::default()) };
+    let (first, second) = (question(1), question(2));
+    let entry = doing.enter(session);
+    entry.turn(first.turn, first.authority);
+    let asked = Asked { turn: first.turn, ctx: first.ctx, wanted: true, stage: Stage::Begun };
+    let mut answering =
+        Answering { doing: entry, out: &out, instance: 1, asked: Some(asked), next: None };
+    assert!(doing.origin(session, None).is_some(), "a call of its own turn");
+    assert!(answering.due().is_none(), "it is being answered");
+    answering.want(Some(second));
+    assert_eq!(doing.origin(session, None), None, "nobody's, before any interrupt is written");
+    assert!(matches!(answering.due(), Some(Due::Interrupt)), "it has begun");
+    answering.want(None);
+    answering.ended(first.turn);
+    assert!(answering.due().is_none(), "nothing waits behind it any more");
+}
+
+#[test]
+fn a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why() {
+    // A failed `result` had it killed, and it is not seen to exit yet.
+    let signed_out: fn() -> ClaudeSession = || refused(DriverError::SignedOut);
+    let broken = DriverError::Write { kind: std::io::ErrorKind::Interrupted };
+    for (cli, why, faults) in [
+        (signed_out, BrainExit::SignedOut, vec![]),
+        // Its stdin fails as the question is written.
+        (torn, BrainExit::Other, vec![broken.to_string()]),
+    ] {
+        let ((end, told), logs) = capture(|| runtime().block_on(async { asked(cli()).await }));
+        assert_eq!(end.reason, why);
+        assert!(told.is_empty(), "an end of the turn before the reason: {told:?}");
+        let logged = logs.events_named(names::WORKER_FAULT);
+        let logged: Vec<&str> =
+            logged.iter().filter_map(|event| event.fields.get("fault")?.as_str()).collect();
+        assert_eq!(logged, faults, "{why:?}: each fault once");
+    }
 }

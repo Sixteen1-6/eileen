@@ -5,15 +5,16 @@ use std::task::{Context, Waker};
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
-    EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint, WorkerCmd,
-    WorkerEvent, WorkerRefusal,
+    BrainExit, EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint,
+    WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
 use eileen_contracts::speech::LanguageSupport;
 
 use super::{
-    EndpointError, SessionEndpoints, SessionGrounds, StartError, WorkerEnd, run_brain, run_worker,
+    BrainEnd, EndpointError, SessionEndpoints, SessionGrounds, StartError, WorkerEnd, run_brain,
+    run_worker,
 };
 use crate::session::tests::coding_worker;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
@@ -363,6 +364,7 @@ async fn a_worker_and_a_brain_cannot_open_each_others_role() {
 async fn each_brain_instance_gets_its_own_endpoints_before_spawn() {
     let endpoints = Registry::default();
     let mut spec = brain_spec();
+    let end = BrainEnd { code: Some(7), reason: BrainExit::Other };
     for instance in 1..=3 {
         let id = WorkerSessionId::from_parts(1_790_000_000_000, instance);
         spec.session = id;
@@ -370,10 +372,10 @@ async fn each_brain_instance_gets_its_own_endpoints_before_spawn() {
             endpoints.record(Action::Spawn);
             assert_eq!(launch.hook_endpoint.path, format!("v1/hooks/claude/{id}"));
             assert_eq!(launch.shim.pipe, "dispatcher");
-            Ok(Some(7))
+            Ok(end)
         })
         .await;
-        assert_eq!(exit, Ok(Some(7)));
+        assert_eq!(exit, Ok(end));
         assert_eq!(
             endpoints.history(),
             [Action::Open(id, ShimRole::Brain), Action::Spawn, Action::Close(id)]
