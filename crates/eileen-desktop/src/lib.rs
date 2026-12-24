@@ -20,7 +20,7 @@
 //!   ([`lease`]), set-of-mark drawing, the app-name scorer, the insertion ladder's decisions, the
 //!   capture-to-screen mapping and its line ([`mapping`]), monitor ordinals and where a snapped
 //!   window goes ([`placement`]), when `Show` may bring a window forward with the line Eileen
-//!   says ([`show`]), and the `DesktopState` cache ([`state`]).
+//!   says ([`show`]), the `DesktopState` cache ([`state`]), and the selection ([`selection`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -93,6 +93,7 @@ pub mod lease;
 pub mod mapping;
 pub mod placement;
 pub mod refind;
+pub mod selection;
 pub mod send_like;
 pub mod show;
 pub mod snapshots;
