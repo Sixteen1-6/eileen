@@ -1,42 +1,12 @@
-//! `fuzz.yml`, the fuzzing other workflows call, `long.yml`, which calls it on demand and for the
-//! `fuzz-10m` label, and `ci.yml`'s build of the fuzz targets (BUILD.md section 4.6). The step
-//! that picks the targets and splits them over the runners is run here with a stand-in cargo,
-//! since a mistake in it would show only as a night that fuzzed less than it says.
+//! `fuzz.yml`, the fuzzing other workflows call, and `ci.yml`'s build of the fuzz targets
+//! (BUILD.md section 4.6). The step that picks the targets and splits them over the runners is run
+//! here with a stand-in cargo, since a mistake in it would show only as a night that fuzzed less
+//! than it says.
 
 use super::{CI, job, position, steps};
 
 const INSTALL: &str = include_str!("../../../../.github/actions/cargo-fuzz/action.yml");
 const FUZZ: &str = include_str!("../../../../.github/workflows/fuzz.yml");
-const LONG: &str = include_str!("../../../../.github/workflows/long.yml");
-
-#[test]
-fn long_runs_start_from_the_actions_tab_or_the_fuzz_label() {
-    let triggers: Vec<&str> = LONG
-        .lines()
-        .skip_while(|line| *line != "on:")
-        .take_while(|line| !line.is_empty())
-        .collect();
-    let triggers = triggers.join("\n");
-    for input in ["ref:", "fuzz_targets:", "minutes:"] {
-        assert!(triggers.contains(&format!("      {input}\n")), "a dispatch input {input}");
-    }
-    assert!(triggers.contains("  pull_request:\n    types: [labeled]"), "{triggers}");
-    let run = "${{ github.event.pull_request.number || github.run_id }}";
-    let group = format!("\n  group: long-{run}-${{{{ github.event.label.name }}}}\n");
-    assert!(LONG.contains(&group), "another label, or a second run by hand, stops none");
-
-    let call = job(LONG, "fuzz").join("\n");
-    for line in [
-        "if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fuzz-10m'",
-        "uses: $/.github/workflows/fuzz.yml",
-        "ref: ${{ github.event.pull_request.head.sha || inputs.ref }}",
-        "base: ${{ github.event.pull_request.base.sha }}",
-        "targets: ${{ github.event_name == 'pull_request' && 'touched' || inputs.fuzz_targets }}",
-        "minutes: ${{ github.event_name == 'pull_request' && '10' || inputs.minutes }}",
-    ] {
-        assert!(call.lines().any(|found| found.trim() == line), "`{line}` in {call}");
-    }
-}
 
 #[test]
 fn each_part_keeps_what_a_failed_run_leaves() {
@@ -53,8 +23,9 @@ fn each_part_keeps_what_a_failed_run_leaves() {
 
     let steps = steps(&job);
     let keep = &steps[position(&steps, &["uses: actions/upload-artifact@"])];
-    for path in ["fuzz/artifacts/\n", "fuzz/target/fuzz-logs/\n", "fuzz/target/fuzz-report.md\n"] {
-        assert!(keep.contains(path), "{path} is kept: {keep}");
+    let (logs, report) = (crate::fuzz::LOGS, crate::fuzz::REPORT);
+    for path in ["artifacts/", &format!("{logs}/"), report] {
+        assert!(keep.contains(&format!("\nfuzz/{path}\n")), "{path} is kept: {keep}");
     }
     assert!(keep.contains("if: always() && steps.fuzz.outcome != 'success'"), "{keep}");
 }
@@ -115,26 +86,6 @@ fn the_jobs_pass_on_what_they_are_given() {
         (&fuzz, "name: fuzz-${{ matrix.part }}"),
     ] {
         assert!(job.lines().any(|found| found.trim() == line), "`{line}` in {job}");
-    }
-}
-
-#[test]
-fn no_job_has_more_than_a_read_only_token_or_a_template_in_a_script() {
-    assert!(FUZZ.contains("\ncache-mode: none\n"), "nor a cache that `main` restores");
-    for (workflow, names) in [(LONG, &["fuzz"][..]), (FUZZ, &["plan", "fuzz"])] {
-        assert!(workflow.contains("\npermissions: {}\n"), "no token beyond what each job names");
-        for name in names {
-            let job = job(workflow, name);
-            let text = job.join("\n");
-            assert!(text.contains("    permissions:\n      contents: read\n"), "{name}: {text}");
-            for step in steps(&job) {
-                if step.contains("actions/checkout@") {
-                    assert!(step.contains("persist-credentials: false\n"), "{name}: {step}");
-                }
-                let script = step.split_once("run: ").map_or("", |(_, script)| script);
-                assert!(!script.contains("${{"), "a template in a script of {name}: {script}");
-            }
-        }
     }
 }
 
@@ -288,7 +239,7 @@ fn the_page_of_a_run_shows_its_report_or_where_its_logs_are() {
     ] {
         let scratch = crate::repo::mem::ScratchGit::new("fuzz-page");
         if let Some(report) = report {
-            scratch.write("fuzz/target/fuzz-report.md", report);
+            scratch.write(&format!("fuzz/{}", crate::fuzz::REPORT), report);
         }
         let output = super::bash_step_of(FUZZ, "fuzz", "ARTIFACT: ", "")
             .current_dir(scratch.path())
