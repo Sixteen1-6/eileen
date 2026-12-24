@@ -1,12 +1,20 @@
-//! `system/api_retry`: the CLI is retrying a failed model call (BUILD.md section 3.3.8, "Claude
-//! CLI 2.1.346"). The shape is the headless documentation's ("Handle API retries", read
-//! 2026-12-13) until a recorded run confirms it. The line gives no contract event yet: the HUD
-//! line and the job's end on the last attempt wait for the event WP3 proposes with a recorded
-//! line, and until then the brain counts it as the CLI being at work.
+//! A failed call to the model, in the CLI's two ways to say so (BUILD.md section 3.3.8, "Claude
+//! CLI 2.1.346"):
+//!
+//! - `system/api_retry`: it tries the call again. The shape is the headless documentation's
+//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it. The line gives no
+//!   contract event yet: the HUD line and the job's end on the last attempt wait for the event WP3
+//!   proposes with a recorded line, and until then the brain counts it as the CLI being at work.
+//! - An `assistant` message of its own, marked with the cause: it gave up, and the turn's failed
+//!   `result` follows. The mark is the vendor's Agent SDK's (`AssistantMessageError`).
 
+use eileen_contracts::ids::Untrusted;
 use serde_json::Value;
 
-use super::{Line, MAX_KIND_BYTES, cut};
+use super::{Line, MAX_KIND_BYTES, cut, str_at};
+
+/// The `model` of a message that the CLI wrote itself, in place of the model.
+const SYNTHETIC: &str = "<synthetic>";
 
 /// One retry the CLI reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +31,18 @@ pub struct ApiRetry {
     pub cause: RetryCause,
 }
 
-/// The categories the documentation lists, and any other, cut to [`MAX_KIND_BYTES`].
+/// The CLI's own word that a call to the model failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallFailed {
+    /// Why, as the CLI marked it.
+    pub cause: RetryCause,
+    /// What it says about it.
+    pub text: Untrusted<String>,
+}
+
+/// Why a call to the model failed: the categories the documentation lists, and any other, cut to
+/// [`MAX_KIND_BYTES`]. The CLI gives one for each retry, and marks the message it writes when it
+/// gives up with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryCause {
     /// `authentication_failed`.
@@ -54,24 +73,50 @@ pub enum RetryCause {
     Other(String),
 }
 
+/// The categories the documentation lists, by the CLI's names for them.
+static NAMED: [(&str, RetryCause); 12] = [
+    ("authentication_failed", RetryCause::AuthenticationFailed),
+    ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
+    ("account_on_hold", RetryCause::AccountOnHold),
+    ("billing_error", RetryCause::BillingError),
+    ("rate_limit", RetryCause::RateLimit),
+    ("overloaded", RetryCause::Overloaded),
+    ("invalid_request", RetryCause::InvalidRequest),
+    ("model_not_found", RetryCause::ModelNotFound),
+    ("server_error", RetryCause::ServerError),
+    ("max_output_tokens", RetryCause::MaxOutputTokens),
+    ("cloud_credential_error", RetryCause::CloudCredentialError),
+    ("unknown", RetryCause::Unknown),
+];
+
 impl RetryCause {
     fn from_name(name: &str) -> Self {
-        match name {
-            "authentication_failed" => Self::AuthenticationFailed,
-            "oauth_org_not_allowed" => Self::OauthOrgNotAllowed,
-            "account_on_hold" => Self::AccountOnHold,
-            "billing_error" => Self::BillingError,
-            "rate_limit" => Self::RateLimit,
-            "overloaded" => Self::Overloaded,
-            "invalid_request" => Self::InvalidRequest,
-            "model_not_found" => Self::ModelNotFound,
-            "server_error" => Self::ServerError,
-            "max_output_tokens" => Self::MaxOutputTokens,
-            "cloud_credential_error" => Self::CloudCredentialError,
-            "unknown" => Self::Unknown,
-            other => Self::Other(cut(other, MAX_KIND_BYTES).to_owned()),
-        }
+        let named = NAMED.iter().find(|(known, _)| *known == name);
+        named.map_or_else(
+            || Self::Other(cut(name, MAX_KIND_BYTES).to_owned()),
+            |(_, cause)| cause.clone(),
+        )
     }
+
+    /// Its name for the log. One that is not listed is the CLI's text, which no log takes.
+    pub(crate) fn name(&self) -> &'static str {
+        NAMED.iter().find(|(_, known)| known == self).map_or("not listed", |(name, _)| *name)
+    }
+}
+
+/// An `assistant` line with `content` as the CLI's own word that a call to the model failed, if it
+/// is one: marked with a cause, under the CLI's own name in place of a model's, and nothing but
+/// text. Anything else is the model's, whatever the mark says.
+pub(super) fn call_failed(value: &Value, content: &[Value]) -> Option<CallFailed> {
+    let cause = value.get("error").and_then(Value::as_str)?;
+    let own = value.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC);
+    let words = content
+        .iter()
+        .map(|block| (str_at(block, "type") == "text").then(|| str_at(block, "text")))
+        .collect::<Option<Vec<_>>>()
+        .filter(|words| own && !words.is_empty())?;
+    let text = Untrusted::new(words.join("\n"));
+    Some(CallFailed { cause: RetryCause::from_name(cause), text })
 }
 
 /// A `system/api_retry` line. The counts are required; a missing or unknown category is
@@ -91,4 +136,59 @@ pub(super) fn api_retry(value: &Value) -> Result<Line, &'static str> {
             value.get("error").and_then(Value::as_str).unwrap_or("unknown"),
         ),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_contracts::ids::Untrusted;
+    use eileen_trace::Redactor;
+    use serde_json::{Value, json};
+
+    use super::{CallFailed, MAX_KIND_BYTES, RetryCause};
+    use crate::stream::{Line, parse, worker_events};
+
+    fn read(line: &Value) -> Line {
+        parse(line.to_string().as_bytes(), &Redactor::new())
+    }
+
+    #[test]
+    fn a_message_marked_with_a_failed_call_is_the_clis_own() {
+        let line = |error: Value, model: &str, content: &Value| {
+            let message = json!({ "role": "assistant", "model": model, "content": content });
+            read(&json!({ "type": "assistant", "error": error, "parent_tool_use_id": null,
+                          "message": message }))
+        };
+        let (own, billing) = ("<synthetic>", || json!("billing_error"));
+        let words = json!({ "type": "text", "text": "> API Error" });
+        let failed = |cause: RetryCause, text: &str| {
+            Line::CallFailed(CallFailed { cause, text: Untrusted::new(text.to_owned()) })
+        };
+        let both = line(billing(), own, &json!([words, words]));
+        assert_eq!(both, failed(RetryCause::BillingError, "> API Error\n> API Error"));
+        assert_eq!(worker_events(both), [], "no word of the worker's, and no narration");
+        let long = line(json!("x".repeat(MAX_KIND_BYTES * 2)), own, &json!([words]));
+        let cut = RetryCause::Other("x".repeat(MAX_KIND_BYTES));
+        assert_eq!(long, failed(cut, "> API Error"), "a new cause, cut");
+        let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} });
+        let skill = json!({ "type": "tool_use", "id": "toolu_2", "name": "Skill",
+                            "input": { "skill": "s" } });
+        let server = json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search" });
+        let models = [
+            (json!([]), "nothing"),
+            (
+                json!([{ "type": "thinking", "thinking": "Let me see." }]),
+                "thoughts, which are dropped",
+            ),
+            (json!([words, { "type": "redacted_thinking", "data": "x" }]), "hidden thoughts"),
+            (json!([server]), "a call to a tool of the vendor's"),
+            (json!([call]), "a call"),
+            (json!([words, skill]), "a skill's call after words"),
+        ]
+        .map(|(content, what)| (line(billing(), own, &content), what));
+        let named = (line(billing(), "a-model", &json!([words])), "words under a model's name");
+        let unmarked = (line(Value::Null, own, &json!([words])), "words without a mark");
+        for (model, what) in models.into_iter().chain([named, unmarked]) {
+            assert!(matches!(model, Line::Assistant(_)), "{what}: {model:?}");
+        }
+    }
 }

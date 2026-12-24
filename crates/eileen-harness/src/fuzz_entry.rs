@@ -20,8 +20,9 @@ use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
 use crate::stream::{
-    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_LOAD_ERRORS,
-    MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
+    self, ApiRetry, Block, BrainAt, CallFailed, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES,
+    MAX_LOAD_ERRORS, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows,
+    RetryCause,
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
 
@@ -157,11 +158,15 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     {
         return Err("a tool result that is not an error was read as a denial");
     }
-    if let Line::ApiRetry(retry) = &line
-        && let RetryCause::Other(cause) = &retry.cause
+    if let Line::ApiRetry(ApiRetry { cause, .. }) | Line::CallFailed(CallFailed { cause, .. }) =
+        &line
+        && let RetryCause::Other(cause) = cause
         && cause.len() > MAX_KIND_BYTES
     {
-        return Err("a retry cause longer than MAX_KIND_BYTES");
+        return Err("the cause of a failed call longer than MAX_KIND_BYTES");
+    }
+    if matches!(line, Line::CallFailed(_)) && !only_text(data) {
+        return Err("a message with more than text was read as the CLI's own words");
     }
     if let Line::Init(init) = &line
         && (init.load_errors.len() > 2 * MAX_LOAD_ERRORS
@@ -189,6 +194,15 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
         brain_event_holds(&event)?;
     }
     shapes_hold(data)
+}
+
+/// Whether an `assistant` line holds text and nothing else. What a model did must never pass for
+/// the CLI's own words, which may come before a turn's init was checked.
+fn only_text(data: &[u8]) -> bool {
+    let line: Value = serde_json::from_slice(data).unwrap_or_default();
+    let blocks = line.pointer("/message/content").and_then(Value::as_array);
+    let is_text = |block: &Value| block.get("type").and_then(Value::as_str) == Some("text");
+    blocks.is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(is_text))
 }
 
 /// The same line as a live run's line for `cargo xtask contract-claude`: its shapes stay within
