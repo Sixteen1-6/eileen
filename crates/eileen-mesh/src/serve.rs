@@ -9,16 +9,20 @@
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
 //! - A home hears how each agent ended before a computer that closes lets it go
-//!   ([`End::HostClosed`]).
+//!   ([`End::HostClosed`]), if it takes that in within [`LAST_NEWS_DEADLINE`].
 
 #[cfg(test)]
 mod tests;
+
+use std::future::pending;
+use std::time::Duration;
 
 use eileen_contracts::mesh::{AgentNews, name};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::sleep;
 
 use crate::conn::{Conn, End};
 use crate::host::Host;
@@ -27,6 +31,8 @@ use crate::remote::Remote;
 
 /// Refused: the asking computer is not one this computer takes orders from.
 pub const NOT_ALLOWED: &str = "not_allowed";
+/// How long a home has to take in what it was not told yet, once this computer's host has closed.
+pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
 
 /// Runs a connection until it ends, or until `host` has closed and the other computer was told how
 /// each agent ended. `host` settles what the other computer asks, if that one is this one's home;
@@ -36,12 +42,34 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
     host: Option<&Host>,
     remote: Option<&Remote>,
 ) -> End {
-    // From before the first request is settled, so that no entry falls between the two.
-    let mut news = host.map(Host::news);
     if let Some(remote) = remote {
         remote.up();
     }
-    let end = loop {
+    let late = async {
+        match host {
+            Some(host) => host.closed().await,
+            None => pending().await,
+        }
+        sleep(LAST_NEWS_DEADLINE).await;
+    };
+    let end = tokio::select! {
+        end = run(conn, host, remote) => end,
+        () = late => End::HostClosed,
+    };
+    if let Some(remote) = remote {
+        remote.away(&end.to_string());
+    }
+    end
+}
+
+async fn run<S: AsyncRead + AsyncWrite>(
+    conn: &mut Conn<S>,
+    host: Option<&Host>,
+    remote: Option<&Remote>,
+) -> End {
+    // From before the first request is settled, so that no entry falls between the two.
+    let mut news = host.map(Host::news);
+    loop {
         if let Some(remote) = remote {
             remote.make(conn);
         }
@@ -55,8 +83,10 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
             heard = listen => heard,
             told = entry(news.as_mut()), if room => match told {
                 Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
-                Ok(_) => break End::Cut,
-                Err(end) => break end,
+                // The last of it has to leave before anybody says goodbye.
+                Err(End::HostClosed) => return conn.flush().await.err().unwrap_or(End::HostClosed),
+                Ok(_) => return End::Cut,
+                Err(end) => return end,
             },
             () = asked(remote), if room => continue,
         };
@@ -82,18 +112,14 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
                 }
             }
             Ok(None) => {}
-            Err(end) => break end,
+            Err(end) => return end,
         }
-    };
-    if let Some(remote) = remote {
-        remote.away(&end.to_string());
     }
-    end
 }
 
 /// The next entry to tell, as the event's fields.
 async fn entry(news: Option<&mut broadcast::Receiver<AgentNews>>) -> Result<Body, End> {
-    let Some(news) = news else { return std::future::pending().await };
+    let Some(news) = news else { return pending().await };
     match news.recv().await.map(serde_json::to_value) {
         Ok(Ok(Value::Object(entry))) => Ok(entry),
         Err(RecvError::Closed) => Err(End::HostClosed),
@@ -105,6 +131,6 @@ async fn entry(news: Option<&mut broadcast::Receiver<AgentNews>>) -> Result<Body
 async fn asked(remote: Option<&Remote>) {
     match remote {
         Some(remote) => remote.asked().await,
-        None => std::future::pending().await,
+        None => pending().await,
     }
 }

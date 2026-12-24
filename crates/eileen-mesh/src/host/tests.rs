@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
 use super::*;
+use crate::agents::ENDED;
 use crate::conn::MAX_UNSENT;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
@@ -29,6 +30,10 @@ impl SessionStarter for Player {
             session.report(AgentEvent::Started { model: None });
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
+                "stopped as it leaves" => {
+                    drop(session.host.ask(name::STOP, one(1)).unwrap());
+                    return AgentEnd::Exited;
+                }
                 "leave" => return AgentEnd::SignIn,
                 "hang" => std::future::pending().await,
                 "flood" => {
@@ -230,8 +235,29 @@ async fn a_session_that_takes_no_orders_is_ended() {
     for input in 0..=MAX_ORDERS.get() {
         host.ask(name::TELL, tell(1, input as u128, "still there?")).unwrap();
     }
+    let refused = host.ask(name::TELL, tell(1, 1000, "still there?")).unwrap_err();
+    assert_eq!(refused.code, ENDED, "it is being ended");
     sleep(STOP_DEADLINE * 2).await;
     assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Exited)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_stopped_before_it_began_is_never_started() {
+    let host = host();
+    // Its starter would panic, which would be another end.
+    host.ask(name::START, start(1, "refuse")).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    let task = AgentEvent::Told { input: None, text: Untrusted::new("refuse".to_owned()) };
+    assert_eq!(events(&host, 1), [task, ended(AgentEnd::Stopped)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_was_stopped_as_it_left_was_stopped() {
+    let host = host();
+    host.ask(name::START, start(1, "stopped as it leaves")).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
 }
 
 #[tokio::test(start_paused = true)]
