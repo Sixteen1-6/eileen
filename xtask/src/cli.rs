@@ -23,7 +23,7 @@ commands:
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
   eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
   lint-repo  the fast repository checks (BUILD.md section 4b.3)
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30, 31)
   setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
              fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
