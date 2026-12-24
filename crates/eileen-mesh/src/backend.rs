@@ -82,7 +82,8 @@ pub struct MeshEvent {
 /// What happened.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Happened {
-    /// The computer can be reached.
+    /// The computer can be reached, and asked something from now on. That an agent of its earlier
+    /// run is [`Happened::Gone`] may be told first.
     Up,
     /// It cannot be reached any more.
     Away,

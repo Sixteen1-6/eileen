@@ -20,7 +20,8 @@
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
 //! - A home hears how each agent ended before a computer that closes says goodbye, if it takes
-//!   that in within [`LAST_NEWS_DEADLINE`].
+//!   that in within [`LAST_NEWS_DEADLINE`] and was not more than 1024 entries behind. Else it hears
+//!   from the computer's next run that those agents are gone.
 //!
 //! # Prior art
 //!

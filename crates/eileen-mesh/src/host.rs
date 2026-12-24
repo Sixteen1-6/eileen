@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -32,6 +33,7 @@ use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
+use eileen_rt::task::panic_message;
 use eileen_stdx::clock::Clock;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::time::timeout;
@@ -198,7 +200,7 @@ impl Host {
     pub fn ask(&self, asked: &str, with: Body) -> Result<Body, Refusal> {
         // Nothing that goes wrong with finding out what can start keeps anybody from stopping.
         let starts = matches!(asked, name::LIST | name::START);
-        let offers = if starts { self.0.starter.offers() } else { Vec::new() };
+        let offers = if starts { self.offers() } else { Vec::new() };
         let mut book = self.book();
         if book.closed {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
@@ -269,6 +271,16 @@ impl Host {
             }
             told.await;
         }
+    }
+
+    /// The routes that can start now. None if the starter panics, which would else end the
+    /// connection of the home that asks.
+    fn offers(&self) -> Vec<RouteOffer> {
+        catch_unwind(AssertUnwindSafe(|| self.0.starter.offers())).unwrap_or_else(|panic| {
+            let message = panic_message(&*panic);
+            tracing::error!("pii.message" = %message, "what can start here could not be found out");
+            Vec::new()
+        })
     }
 
     fn start(&self, book: &mut Book, start: StartAgent) {

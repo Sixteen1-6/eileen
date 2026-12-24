@@ -88,8 +88,8 @@ struct Shared {
     clock: Arc<dyn Clock>,
     network: Box<dyn Network>,
     events: broadcast::Sender<MeshEvent>,
-    /// Held from a change of the roster until it is stored, so that the last one is stored last.
-    changes: Arc<tokio::sync::Mutex<()>>,
+    /// Held while the roster is stored, so that the newest is stored last.
+    stores: tokio::sync::Mutex<()>,
     book: Mutex<Book>,
 }
 
@@ -139,7 +139,7 @@ impl Node {
             clock,
             network,
             events: channel::broadcast(MAX_EVENTS).0,
-            changes: Arc::default(),
+            stores: tokio::sync::Mutex::default(),
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
@@ -173,34 +173,35 @@ impl Node {
         kept.map(|()| forgotten).map_err(NodeError::NotKept)
     }
 
-    /// Changes who is paired, here and then where that is stored, and waits until the computers
-    /// that are no longer paired as they were are left. Also gives whether it could be stored.
+    /// Changes who is paired, which counts at once, and stores it. Then it waits until the
+    /// computers that are no longer paired as they were are left. Also gives whether the change
+    /// could be stored.
     pub(super) async fn change<T>(
         &self,
         change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
     ) -> Result<(T, io::Result<()>), RosterError> {
-        let turn = Arc::clone(&self.0.changes).lock_owned().await;
-        let (made, bytes, left) = {
+        let (made, left) = {
             let mut book = self.book();
             let mut roster = Roster::read(&book.roster.write())?;
             let made = change(&mut roster)?;
-            let bytes = roster.write();
             book.roster = Arc::new(roster);
             let left = self.follow(&mut book);
             drop(book);
-            (made, bytes, left)
+            (made, left)
         };
-        let node = self.clone();
-        let kept = spawn_blocking("mesh.keep", move || {
-            // Nobody may wait for it any more, and the next change still comes after it.
-            let _turn = turn;
-            (node.0.keep)(&bytes)
-        });
-        let kept = kept.await;
+        // A task of its own, since it is to be stored also when nobody waits for it any more.
+        let kept = spawn("mesh.keep", self.clone().store()).await;
         for keeper in left {
             drop(keeper.await);
         }
         Ok((made, kept.unwrap_or_else(|panicked| Err(panicked.into()))))
+    }
+
+    /// Stores the roster as it is once the changes before this one are stored.
+    async fn store(self) -> io::Result<()> {
+        let _turn = self.0.stores.lock().await;
+        let node = self.clone();
+        spawn_blocking("mesh.keep", move || (node.0.keep)(&node.roster().write())).await?
     }
 
     /// Makes the book follow the roster. Gives the tasks that now leave a computer.

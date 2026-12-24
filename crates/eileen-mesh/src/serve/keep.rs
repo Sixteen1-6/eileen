@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
+use eileen_rt::task::spawn;
 use tokio::sync::broadcast;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::Node;
 use super::dial::dial;
@@ -16,7 +17,7 @@ use super::net::Wire;
 use crate::backend::{Happened, MeshEvent, Reach};
 use crate::conn::{Conn, DOUBT_AFTER, End};
 use crate::link::PublicKey;
-use crate::node::{MachineId, Peer};
+use crate::node::MachineId;
 use crate::plain::one_line;
 use crate::redial::Redial;
 use crate::remote::{AWAY_DEADLINE, Remote};
@@ -24,6 +25,8 @@ use crate::roster::Paired;
 
 /// How often a connection in doubt is looked at, since it may only have been slow.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How long a computer is left alone after a fault in this program.
+const PAUSE: Duration = Duration::from_secs(5);
 
 /// This node's side of a paired computer, for as long as that one is paired as it is.
 pub(super) struct Contact {
@@ -97,19 +100,18 @@ impl Contact {
         }
     }
 
-    /// A connection to it is there, the first or one in the place of another.
-    fn up(&self, peer: Option<&Peer>, now: WallTime) {
-        let release = peer.map(|peer| one_line(&peer.release)).unwrap_or_default();
+    /// A connection to it is there and carries requests, the first or one in the place of another.
+    fn up(&self, release: String, now: WallTime) {
         let mut reach = self.reach();
         let before = match &*reach {
             Reach::Up { since, .. } => Some(*since),
             Reach::Away { .. } => None,
         };
         *reach = Reach::Up { since: before.unwrap_or(now), release: Untrusted::new(release) };
-        drop(reach);
         if before.is_none() {
             self.tell(Happened::Up);
         }
+        drop(reach);
     }
 
     /// There is no connection to it. Whoever asks something of it waits up to `wait` for another.
@@ -120,9 +122,9 @@ impl Contact {
         let mut reach = self.reach();
         if matches!(*reach, Reach::Up { .. }) {
             *reach = Reach::Away { since: Some(now), why: Some(why.to_owned()) };
-            drop(reach);
             self.tell(Happened::Away);
         }
+        drop(reach);
     }
 
     /// This computer leaves it for good.
@@ -130,6 +132,8 @@ impl Contact {
         self.away("this computer has left it", Duration::ZERO, now);
     }
 
+    /// Tells whoever listens. The state is held meanwhile, or somebody could hear last that a
+    /// computer is there which was forgotten just before.
     fn tell(&self, what: Happened) {
         let Some(Met { machine, .. }) = self.met.get() else { return };
         tracing::info!(%machine, ?what, "a paired computer");
@@ -147,8 +151,30 @@ enum Next {
 }
 
 /// Keeps the connection to a paired computer until `newer` closes, which brings the connections
-/// that the computer opened. A home is dialled. The newest connection is the one that counts.
-pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<Conn<Wire>>) {
+/// that the computer opened. A fault in this program costs a connection and [`PAUSE`], and not the
+/// computer: nobody else would begin again.
+pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn<Wire>>) {
+    let newer = Arc::new(tokio::sync::Mutex::new(newer));
+    loop {
+        // A task of its own, since that ends alone when it panics, and the log says so.
+        let keeps = keep_until(node.clone(), Arc::clone(&contact), Arc::clone(&newer));
+        if spawn("mesh.connection", keeps).await.is_ok() {
+            return;
+        }
+        contact.away("something went wrong on this computer", AWAY_DEADLINE, node.now());
+        // What the computer opens meanwhile is cut, and it dials again.
+        let left = async { while newer.lock().await.recv().await.is_some() {} };
+        drop(timeout(PAUSE, left).await);
+    }
+}
+
+/// [`keep`], up to a fault. A home is dialled. The newest connection is the one that counts.
+async fn keep_until(
+    node: Node,
+    contact: Arc<Contact>,
+    newer: Arc<tokio::sync::Mutex<Receiver<Conn<Wire>>>>,
+) {
+    let mut newer = newer.lock().await;
     let turn = tokio::sync::Mutex::new(());
     let dials = |wait| Box::pin(dial(&node, &contact, &turn, wait));
     let mut link: Option<Link<Wire>> = None;
@@ -182,11 +208,13 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
             Next::Up(conn) => {
                 dialled = None;
                 up_at = Instant::now();
+                let release = conn.peer().map(|peer| one_line(&peer.release)).unwrap_or_default();
                 let host = contact.home.then(|| node.host());
-                contact.up(conn.peer(), node.now());
                 // The one before is cut, not told goodbye: if the other computer knows nothing of
                 // this one, it dials again at once.
                 link = Some(Link::new(*conn, host, contact.remote().cloned()));
+                // Last, since whoever hears it may ask something at once.
+                contact.up(release, node.now());
             }
             // This computer closes, and its home was told everything.
             Next::Ended(End::HostClosed) | Next::Leave => {

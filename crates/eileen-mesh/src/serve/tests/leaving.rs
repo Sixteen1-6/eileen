@@ -1,8 +1,7 @@
 //! How a node leaves the others: it closes, it forgets one, or it dies.
 
 use std::future::pending;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, WallTime};
@@ -18,7 +17,7 @@ use crate::conn::{CLOSE_DEADLINE, End, SILENT_AFTER};
 use crate::host::STOP_DEADLINE;
 use crate::host::tests::{self as host, ended, page, settle, start};
 use crate::remote::AWAY_DEADLINE;
-use crate::roster::{Roster, RosterError};
+use crate::roster::{Paired, Roster, RosterError};
 use crate::serve::{NOT_ALLOWED, Node, NodeError};
 
 fn agent(number: u128) -> AgentId {
@@ -66,7 +65,7 @@ async fn nothing_is_started_twice_when_eileen_starts_anew_on_the_other_computer(
     let (answer, second) = tokio::join!(order, crashes);
     assert_eq!(answer, Err(MeshError::Restarted));
     let gone = Happened::Gone { agent: agent(1) };
-    assert_eq!(told(&mut events), [Happened::Away, Happened::Up, gone]);
+    assert_eq!(told(&mut events), [Happened::Away, gone, Happened::Up]);
     // Nor when somebody asks once more, and a new one can start.
     let again = home.node.carry(&worker, name::START, start(2, "work")).await;
     assert_eq!((again, second.agents()), (Err(MeshError::Restarted), 0));
@@ -154,35 +153,77 @@ async fn a_computer_that_is_paired_in_another_role_is_left_and_taken_anew() {
     assert_eq!(refusal.code, NOT_ALLOWED);
 }
 
-#[tokio::test(start_paused = true)]
-async fn changes_are_stored_in_the_order_they_were_made() {
+/// Lets every task go on, while a disk that takes long keeps the time from passing.
+async fn go_on() {
+    for _ in 0..1000 {
+        yield_now().await;
+    }
+}
+
+/// The first computer, paired with 2, 3 and 4, none of which is there.
+fn of_three() -> Computer {
     let mut home = world::roster(1);
     for seed in [2, 3, 4] {
         home.pair(key(seed), "worker", None).unwrap();
     }
-    let (mut parts, disk) = parts(home, &Wires::default(), 1);
-    // The first one takes until this is reached twice.
-    let gate = Arc::new(Barrier::new(2));
-    let (first, opens, keep) = (AtomicBool::new(true), Arc::clone(&gate), parts.keep);
-    parts.keep = Box::new(move |bytes| {
-        if first.swap(false, Ordering::Relaxed) {
-            opens.wait();
-        }
-        keep(bytes)
-    });
-    let home = Computer::start((parts, disk), None);
-    let forget = |seed| home.node.forget(key(seed));
-    let opens = async {
-        for _ in 0..10_000 {
-            yield_now().await;
-        }
-        gate.wait();
+    Computer::start(parts(home, &Wires::default(), 1), None)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_is_forgotten_at_once_however_long_the_disk_takes() {
+    let wires = Wires::default();
+    let (mut home, node) = paired();
+    home.pair(key(3), "other", None).unwrap();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    list(&home, 2).await.unwrap();
+    let written = home.disk.takes_long();
+    let forgets = async { tokio::join!(home.node.forget(key(3)), home.node.forget(key(2))) };
+    let looks = async {
+        go_on().await;
+        assert_eq!(home.node.paired().len(), 0);
+        assert_eq!(list(&home, 2).await, Err(MeshError::NoMachine));
+        assert_eq!(node.other(), away(End::Closed));
+        written.wait();
     };
-    let (one, two, three, ()) = tokio::join!(forget(2), forget(3), forget(4), opens);
-    assert!(one.is_ok() && two.is_ok() && three.is_ok());
-    let paired = |bytes: &Vec<u8>| Roster::read(bytes).unwrap().paired().len();
-    let stored: Vec<_> = home.disk.stored.lock().unwrap().iter().map(paired).collect();
-    assert_eq!(stored, [2, 1, 0]);
+    let ((other, worker), ()) = tokio::join!(forgets, looks);
+    assert_eq!((other.unwrap().label(), worker.unwrap().label()), ("other", "worker"));
+    assert_eq!(home.disk.last().paired().len(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_forgotten_is_stored_also_when_nobody_waits_for_it() {
+    let home = of_three();
+    let written = home.disk.takes_long();
+    for seed in [2, 3] {
+        let forgets = timeout(Duration::ZERO, home.node.forget(key(seed))).await;
+        assert!(forgets.is_err(), "{seed} is stored already");
+        go_on().await;
+    }
+    written.wait();
+    settle().await;
+    let left: Vec<_> = home.disk.last().paired().iter().filter_map(Paired::key).collect();
+    assert_eq!(left, [key(4)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_change_is_told_whether_it_was_stored() {
+    let home = of_three();
+    let written = home.disk.takes_long();
+    let later = async {
+        go_on().await;
+        // The first one is written, and the disk is full from now on.
+        home.disk.full.store(true, Ordering::Relaxed);
+        let opens = async {
+            go_on().await;
+            written.wait();
+        };
+        tokio::join!(home.node.forget(key(3)), opens).0
+    };
+    let (first, second) = tokio::join!(home.node.forget(key(2)), later);
+    assert!(first.is_ok(), "{first:?}");
+    assert!(matches!(second, Err(NodeError::NotKept(_))), "{second:?}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,12 +4,16 @@ mod leaving;
 mod strangers;
 mod world;
 
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentNews, name};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use self::world::{
     Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at,
@@ -19,6 +23,7 @@ use crate::backend::{Carry as _, Happened, Machine, MeshError, MeshEvent, Reach}
 use crate::conn::{DOUBT_AFTER, End};
 use crate::host::tests::{page, settle, start};
 use crate::node::Body;
+use crate::remote::AWAY_DEADLINE;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -89,25 +94,126 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     }
 }
 
+/// Takes the network away for so long. What was open never returns: it is another address then.
+async fn gone_for(wires: &Wires, outage: Duration) {
+    wires.all(HOME, Line::Held);
+    wires.dark(HOME, true);
+    sleep(outage).await;
+    wires.dark(HOME, false);
+}
+
+/// How long it takes until the home can ask the other computer something.
+async fn back(home: &Computer) -> Duration {
+    let began = Instant::now();
+    while list(home, 2).await.is_err() {
+        sleep(Duration::from_millis(1)).await;
+    }
+    began.elapsed()
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_computer_is_there_again_soon_after_the_network() {
     let wires = Wires::default();
     let (home, _node) = connected(&wires).await;
     for outage in (0..20).chain([61, 300]) {
-        // What was open never returns: the network comes back with another address.
-        wires.all(HOME, Line::Held);
-        wires.dark(HOME, true);
-        sleep(outage * SECOND).await;
-        wires.dark(HOME, false);
-        let back = Instant::now();
-        while list(&home, 2).await.is_err() {
-            sleep(Duration::from_millis(1)).await;
-        }
-        let took = back.elapsed();
+        gone_for(&wires, outage * SECOND).await;
+        let took = back(&home).await;
         assert!(took < 10 * SECOND, "after {outage} s it took {took:?}");
         // Until another moment between two signs.
         sleep(outage * SECOND / 3 + 100 * SECOND).await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_is_there_again_soon_after_the_network_went_once_more() {
+    for delay in [10, 50, 100].map(Duration::from_millis) {
+        // It is gone for so many seconds, and once more when so much of the next dial was sent.
+        for (outage, sent) in [(60, 0), (60, 1), (60, 3), (60, 5), (20, 1), (3, 1), (3, 5)] {
+            let wires = Wires::default();
+            let (home, _node) = connected(&wires).await;
+            wires.delay(HOME, delay);
+            wires.all(HOME, Line::Cut);
+            sleep(100 * SECOND).await;
+            gone_for(&wires, outage * SECOND).await;
+            let before = wires.opened(HOME);
+            while wires.opened(HOME) == before {
+                sleep(Duration::from_millis(1)).await;
+            }
+            sleep(sent * delay).await;
+            gone_for(&wires, SECOND).await;
+            let took = back(&home).await;
+            assert!(took < 10 * SECOND, "{outage} s, {sent} times {delay:?}: it took {took:?}");
+        }
+    }
+}
+
+/// Asks the other computer something in the very moment that whoever hears the events is woken.
+struct AsksAtOnce {
+    node: Node,
+    answers: Mutex<Vec<Poll<Result<Body, MeshError>>>>,
+}
+
+impl Wake for AsksAtOnce {
+    fn wake(self: Arc<Self>) {
+        let (worker, mut context) = (id(2), Context::from_waker(Waker::noop()));
+        let answer = self.node.carry(&worker, name::LIST, Body::new()).as_mut().poll(&mut context);
+        self.answers.lock().unwrap().push(answer);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_hears_that_a_computer_is_there_can_ask_it_something_at_once() {
+    let wires = Wires::default();
+    let (home, _node) = connected(&wires).await;
+    wires.all(HOME, Line::Cut);
+    wires.dark(HOME, true);
+    // Until nobody waits for it any more.
+    sleep(AWAY_DEADLINE + SECOND).await;
+    let mut events = home.node.events();
+    let asks = Arc::new(AsksAtOnce { node: home.node.clone(), answers: Mutex::default() });
+    let waker = Waker::from(Arc::clone(&asks));
+    let mut hears = pin!(events.recv());
+    assert!(hears.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+    wires.dark(HOME, false);
+    home.is_up().await;
+    assert_eq!(*asks.answers.lock().unwrap(), [Poll::Pending], "it is on its way");
+    assert_eq!(hears.await.unwrap().what, Happened::Up);
+}
+
+/// A network on which looking for a computer fails once, as a fault in this program does.
+struct Faulty {
+    network: Box<dyn Network>,
+    fails: Arc<AtomicBool>,
+}
+
+impl Network for Faulty {
+    fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
+        assert!(!self.fails.swap(false, Ordering::Relaxed), "a fault in this program");
+        self.network.ways(place)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fault_in_this_program_costs_a_connection_and_no_computer() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let (node, disk) = parts(node, &wires, 2);
+    let fails = Arc::new(AtomicBool::new(false));
+    let network = Box::new(Faulty { network: node.network, fails: Arc::clone(&fails) });
+    let node = Computer::start((Parts { network, ..node }, disk), None);
+    node.is_up().await;
+    // Once nothing is heard any more the home is dialled anew.
+    fails.store(true, Ordering::Relaxed);
+    wires.all(HOME, Line::Held);
+    while fails.load(Ordering::Relaxed) {
+        sleep(SECOND / 100).await;
+    }
+    settle().await;
+    let shown = node.other();
+    assert!(matches!(shown, Reach::Away { since: Some(_), why: Some(_) }), "{shown:?}");
+    assert!(timeout(10 * SECOND, node.is_up()).await.is_ok(), "nobody dials any more");
+    list(&home, 2).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

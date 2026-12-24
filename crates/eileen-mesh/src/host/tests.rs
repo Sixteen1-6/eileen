@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::agents::ENDED;
+use crate::agents::{ENDED, NO_ROUTE};
 use crate::conn::MAX_UNSENT;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
@@ -423,4 +423,26 @@ async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
     host.ask(name::STOP, one(1)).unwrap();
     settle().await;
     assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
+}
+
+/// Cannot say what it can start.
+struct Faulty;
+
+impl SessionStarter for Faulty {
+    fn offers(&self) -> Vec<RouteOffer> {
+        panic!("a starter that panics")
+    }
+
+    fn run(&self, start: StartAgent, session: Session) -> Running {
+        Player.run(start, session)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_starter_that_panics_when_it_is_asked_what_can_start_offers_nothing() {
+    let host = Host::new(Box::new(Faulty), Arc::new(ManualClock::new(WallTime(5))));
+    let list = host.ask(name::LIST, Body::new()).unwrap();
+    assert_eq!((&list["routes"], &list["agents"]), (&json!([]), &json!([])));
+    let refusal = host.ask(name::START, start(1, "work")).unwrap_err();
+    assert_eq!(refusal.code, NO_ROUTE);
 }

@@ -76,7 +76,7 @@ pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// all that waits to be sent. It and [`SIGN_EVERY`] together are the longest that anybody on the
 /// path can hold an order back.
 pub const HELD_AFTER: Duration = Duration::from_secs(60);
-/// How long a TCP connection may take to open.
+/// How long a TCP connection may take to open, and each further step of a node's dial.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);

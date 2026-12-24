@@ -13,6 +13,7 @@ use super::keep::Contact;
 use super::net::Wire;
 use super::several::Several;
 use crate::conn::{Conn, End, OPEN_DEADLINE, Proved, prove};
+use crate::link::LinkError;
 use crate::node::TalkError;
 use crate::redial::Redial;
 
@@ -27,6 +28,10 @@ const MAX_WAYS: usize = 8;
 /// `turn` is held while the home is greeted. To the home the newest connection is the one that
 /// counts, so it must never get another while one is still greeting, and nothing should drop that
 /// one lightly: the home may have let go of the one before already.
+///
+/// Every step has [`OPEN_DEADLINE`]: finding the addresses, opening a connection, the proof and the
+/// greeting. The network can go at any of them, and one that waits for an answer that was lost must
+/// not wait for longer once the network is back.
 pub(super) async fn dial(
     node: &Node,
     contact: &Contact,
@@ -76,7 +81,9 @@ impl<'a> Dial<'a> {
     async fn once(&self, place: &str) -> Result<Conn<Wire>, End> {
         let proved = self.first(place).await?;
         let _turn = self.turn.lock().await;
-        let conn = proved.greet(&self.node.roster(), self.node.about()).await?;
+        let roster = self.node.roster();
+        let greets = timeout(OPEN_DEADLINE, proved.greet(&roster, self.node.about()));
+        let conn = greets.await.unwrap_or(Err(TalkError::Late.into()))?;
         let met = self.node.met(conn.key(), conn.peer()).await;
         met.map_err(|_| TalkError::WrongMachine)?;
         Ok(conn)
@@ -94,7 +101,8 @@ impl<'a> Dial<'a> {
             tries.push((), async move {
                 sleep(late).await;
                 let stream = timeout(OPEN_DEADLINE, way).await.unwrap_or(Err(End::Unreachable))?;
-                prove(stream, keys, self.contact.key(), fresh).await
+                let proves = prove(stream, keys, self.contact.key(), fresh);
+                timeout(OPEN_DEADLINE, proves).await.unwrap_or(Err(LinkError::Late.into()))
             });
         }
         let mut ends = Vec::new();
