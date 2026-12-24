@@ -3,10 +3,11 @@
 //! scenario's configuration and fixtures, never an old snapshot, so trim keeps, besides every
 //! input the recorder attributed to a chosen turn or job, the setup inputs a fresh core needs
 //! to reach the same starting state: the latest one of each kind before the first kept input
-//! ([`setup_kind`]). It keeps the setup inputs no other turn or job claims between the first
-//! and the last kept input, which change that state while the turn and its jobs run. And it
-//! keeps each kept hook input's answer, wherever the answer sits, because scenario mode
-//! compares the live core's answer with it and strict mode compares it like a bus event.
+//! ([`setup_kind`]), and every call stamp, since the core adds their spans up. It keeps the
+//! setup inputs no other turn or job claims between the first and the last kept input, which
+//! change that state while the turn and its jobs run. And it keeps each kept hook input's
+//! answer, wherever the answer sits, because scenario mode compares the live core's answer with
+//! it and strict mode compares it like a bus event.
 
 use std::collections::BTreeSet;
 
@@ -41,8 +42,9 @@ impl Selection {
     }
 }
 
-/// The standing state a setup input sets. Trim keeps the latest setup input of each kind, and
-/// for [`SetupKind::Mute`] the latest `SetMute` with every `ToggleMute` after it.
+/// The standing state a setup input sets. Trim keeps the latest setup input of each kind, for
+/// [`SetupKind::Mute`] the latest `SetMute` with every `ToggleMute` after it, and every
+/// [`SetupKind::CallStamps`] input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SetupKind {
     /// `SetMute` and `ToggleMute`.
@@ -61,6 +63,9 @@ pub enum SetupKind {
     Settings,
     /// The voice calibration.
     Calibration,
+    /// A call's edge stamped in capture frames (`MicElsewhereAt`, decision D107). The core keeps
+    /// every call's span, so all of them are kept, not only the latest.
+    CallStamps,
 }
 
 /// The standing state `input` sets that the next turn is judged by and a fresh core started
@@ -98,6 +103,7 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
         },
         Input::Voice(voice) => match voice {
             VoiceEvent::Calibration(_) => Some(SetupKind::Calibration),
+            VoiceEvent::MicElsewhereAt { .. } => Some(SetupKind::CallStamps),
             VoiceEvent::SpeechStarted { .. }
             | VoiceEvent::Partial { .. }
             | VoiceEvent::SpeechEnded { .. }
@@ -108,8 +114,7 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. }
-            | VoiceEvent::MicElsewhereAt { .. } => None,
+            | VoiceEvent::Health { .. } => None,
         },
         Input::Memory(_) => Some(SetupKind::Memory),
         Input::Playback(_)
@@ -134,9 +139,9 @@ pub const fn is_setup(input: &Input) -> bool {
 
 /// The lines of `lines` a scenario of `selection` needs, in their order: every input of a
 /// chosen turn or job; before the first of them, the latest setup input of each kind (for mute,
-/// the latest `SetMute` and every `ToggleMute` after it); between the first and the last, every
-/// setup input no other turn or job claims; and the answer to each kept hook input. Nothing
-/// when no input belongs to the selection.
+/// the latest `SetMute` and every `ToggleMute` after it; every call stamp); between the first
+/// and the last, every setup input no other turn or job claims; and the answer to each kept hook
+/// input. Nothing when no input belongs to the selection.
 #[must_use]
 pub fn trim(lines: &[RecordLine], selection: &Selection) -> Vec<RecordLine> {
     let chosen = |line: &RecordLine| match line {
@@ -156,7 +161,9 @@ pub fn trim(lines: &[RecordLine], selection: &Selection) -> Vec<RecordLine> {
             continue;
         }
         setup.insert(at);
-        if !matches!(record.input, Input::User(UserInput::ToggleMute)) {
+        if !matches!(kind, SetupKind::CallStamps)
+            && !matches!(record.input, Input::User(UserInput::ToggleMute))
+        {
             settled.insert(kind);
         }
     }

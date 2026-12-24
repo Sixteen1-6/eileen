@@ -38,6 +38,14 @@
 //! other way. `PlayPhrase` and `Record` are W2 work that the core does not send until then: one
 //! that comes anyway fails a `never!` soft assertion and is dropped with a logged reason.
 //!
+//! Calls by frame (decision D107): `MicElsewhere` is answered with `VoiceEvent::MicElsewhereAt`,
+//! stamped with the `seq` the next captured frame will take when the effect comes, even during a
+//! write's wait, and sent in the same task that forwards the speech process's events, ahead of
+//! the next one, so it reaches the core before every event caused by that frame or a later one.
+//! Events caused earlier may come after it; the core judges those by their own frames. A stamp the
+//! core's full queue refuses is not dropped: it is sent again on the loop's next turn, since a
+//! lost release would leave the call open for the core.
+//!
 //! Every wait has a deadline, and a mute or a playback command never waits on the pipe (the
 //! `wait` submodule). The handoff is drained before each write and before a closing connection's
 //! last read, so no wait of the loop's can fill it. Audio is written a frame at a time, so a mute
@@ -149,6 +157,7 @@ async fn run(component: AudioComponent, ctx: ComponentCtx) -> Result<(), Compone
             speech.on_effect(envelope).await;
             continue;
         }
+        speech.send_stamp();
         if speech.incoming.next.is_none() {
             // The effect source has ended.
             break;
@@ -376,10 +385,8 @@ impl Link {
             AudioCmd::Record { .. } => {
                 unserved("Record", "recording for the first run and enrollment is W2 work");
             }
-            AudioCmd::MicElsewhere(_) => unserved(
-                "MicElsewhere",
-                "the answer stamped with a frame comes with the core's call judgment by frame (D107)",
-            ),
+            // Stamped where it arrives and never parked (`Incoming::arrived`).
+            AudioCmd::MicElsewhere(_) => {}
         }
     }
 
@@ -607,10 +614,24 @@ impl Link {
     /// Sends an input to the core. The runtime's input queue gives inputs their place in the
     /// replay order and their times, so the envelope leaves them zero.
     fn send(&mut self, body: Input, ctx: TraceCtx) {
+        self.send_stamp();
         let input = Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx, body };
         if let Err(Backpressure { capacity }) = self.inputs.send(input) {
             self.inputs_refused = self.inputs_refused.saturating_add(1);
             self.inputs_capacity = capacity;
+        }
+    }
+
+    /// Sends the call edge still owed, if the core's queue takes it; kept for the next try if not.
+    fn send_stamp(&mut self) {
+        let Some((held, frame)) = self.incoming.stamp else {
+            return;
+        };
+        let body = Input::Voice(VoiceEvent::MicElsewhereAt { held, frame });
+        let input =
+            Envelope { seq: 0, at: WallTime(0), mono: MonoTime(0), ctx: TraceCtx::default(), body };
+        if self.inputs.send(input).is_ok() {
+            self.incoming.stamp = None;
         }
     }
 

@@ -15,12 +15,12 @@
 //! that began before a call and ran into it is call speech, and so is one whose pre-roll holds
 //! the last frames before a release.
 //!
-//! **What it needs, not built yet.** No frame reaches the core today: `SpeechStarted` and
-//! `EndOfTurn` carry none, and `MicInUseElsewhere` comes from the desktop component, which does
-//! not know the capture frame. A contracts amendment that adds them is pending as its own
-//! amendment pull request; docs/wp/WP1-core.md, entry `wp1/call-by-frame`, says what it adds and
-//! what the core then changes. Until it lands the core keeps judging by arrival, and this type is
-//! used by its tests only.
+//! **Where the frames come from** (decision D107). `SpeechStarted.frame` is the frame the turn's
+//! ID was minted at and `EndOfTurn.frame` its last frame, however late each is sent. On
+//! `MicInUseElsewhere` the core sends `AudioCmd::MicElsewhere`, and the audio component answers
+//! with `VoiceEvent::MicElsewhereAt`, stamped with the next frame it will capture. The core gives
+//! each start to [`CallFrames::started`], each stamp to [`CallFrames::taken`] or
+//! [`CallFrames::released`], and asks [`CallFrames::ended`] when a turn's end comes.
 //!
 //! **The order it relies on.** The audio component stamps an edge and forwards it in the same
 //! task that forwards the speech process's events, so an edge stamped at frame `x` reaches the
@@ -56,6 +56,8 @@ mod tests;
 
 use std::collections::VecDeque;
 
+use eileen_contracts::ids::TurnId;
+
 /// Frames a span begins before the take's stamp, for the time the operating system takes to
 /// report a grab: 512 ms. A placeholder until the shell's notice is measured on each OS.
 pub const TAKE_GUARD: u64 = 16;
@@ -81,6 +83,8 @@ pub struct CallFrames {
     spans: VecDeque<Span>,
     /// The first frame of the call still open.
     open: Option<u64>,
+    /// The turn last started and the frame of its earliest start.
+    start: Option<(TurnId, u64)>,
 }
 
 impl CallFrames {
@@ -112,6 +116,28 @@ impl CallFrames {
         {
             next.from = next.from.min(oldest.from);
         }
+    }
+
+    /// A start of `turn` heard at `frame`. A start repeated after a pause, or sent again from a
+    /// replay, belongs to the same turn and keeps its earliest frame.
+    pub fn started(&mut self, turn: TurnId, frame: u64) {
+        let frame = match self.start {
+            Some((open, from)) if open == turn => from.min(frame),
+            Some(_) | None => frame,
+        };
+        self.start = Some((turn, frame));
+    }
+
+    /// Whether `turn`, whose last frame was `end`, was heard during a call, from its start's
+    /// frame as [`CallFrames::started`] took it. A turn whose start never came is judged from
+    /// its end alone; the core keeps such a turn heard during a call as call speech anyway.
+    #[must_use]
+    pub fn ended(&self, turn: TurnId, end: u64) -> bool {
+        let start = match self.start {
+            Some((open, from)) if open == turn => from,
+            Some(_) | None => end,
+        };
+        self.during_call(start, end)
     }
 
     /// Whether a turn heard from frame `start` (its start's) to frame `end` (its end's) was
