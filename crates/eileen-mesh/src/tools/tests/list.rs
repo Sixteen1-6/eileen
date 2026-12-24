@@ -76,6 +76,12 @@ fn agents_that_need_somebody_come_first_and_ended_ones_last() {
 }
 
 #[test]
+fn a_time_ahead_of_this_computers_clock_is_no_time_ago() {
+    let list = listed(vec![(machine(1, "Desk"), vec![agent(1, AgentState::Working, None, -300)])]);
+    assert_eq!(list.machines[0].agents[0].for_s, Some(0));
+}
+
+#[test]
 fn a_computer_with_many_agents_leaves_the_others_their_room() {
     let many = |from: u128, count: u128| {
         (from..from + count).map(|number| agent(number, AgentState::Idle, None, 1)).collect()
