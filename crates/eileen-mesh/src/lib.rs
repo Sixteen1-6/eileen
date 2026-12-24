@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
-//! (BUILD.md section 6.13, decision D96). Built so far: Eileen's own encrypted
-//! link between two computers ([`link`]), the envelope their nodes speak in ([`node`]), and the
-//! client of an `OpenHarness` daemon, one backend Mesh may drive ([`ws`], [`wire`], [`ops`],
-//! [`session`]). The node's requests, the MCP tools and `eileen mesh` are to come.
+//! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
+//! ([`link`]), the envelope their nodes speak in ([`node`]), the node that runs agents
+//! ([`agents`], [`host`]), and the client of an `OpenHarness` daemon, one backend Mesh may drive
+//! ([`ws`], [`wire`], [`ops`], [`session`]). The MCP tools and `eileen mesh` are to come.
 //!
 //! # Owns
 //!
@@ -31,8 +31,8 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - No randomness is read, and no clock outside [`conn`]: request ids come from a counter, and
-//!   creation and input ids, the upgrade's nonce and the mask keys from bytes the caller draws.
+//! - No randomness is read, and only [`conn`] and [`host`] wait on a clock: request ids come from a
+//!   counter; creation and input ids, the upgrade's nonce and the mask keys are the caller's.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
 //!   built (`ops::tests`, the fuzz target).
@@ -84,6 +84,7 @@
 pub mod agents;
 pub mod conn;
 pub mod fuzz_entry;
+pub mod host;
 pub mod link;
 pub mod node;
 pub mod ops;

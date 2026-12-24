@@ -8,12 +8,16 @@ use serde_json::Value;
 
 use super::{KEPT_BYTES, KEPT_ENTRIES};
 
-/// The most bytes of entries in one page, which with their JSON escapes stays within a message.
+/// The most bytes of entries in one page, and of all texts of a question. With their JSON escapes,
+/// up to six bytes for one, both stay within a message.
 const PAGE_BYTES: usize = 128 * 1024;
 /// The most parts of a question, and choices of a part.
 const MAX_PARTS: usize = 16;
 /// The longest id or name a vendor gives.
 const MAX_ID_BYTES: usize = 256;
+/// The deepest nesting of a tool's input. A reader takes 128 levels, those of the message around it
+/// among them, and a message past that ends the connection.
+const MAX_NESTING: usize = 32;
 
 #[derive(Debug, Default)]
 pub(super) struct Journal {
@@ -97,9 +101,15 @@ fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
         }],
         AgentEvent::ToolDone { id, ok } => vec![AgentEvent::ToolDone { id: cut_id(&id), ok }],
         AgentEvent::Asked { parts } => {
+            let mut left = PAGE_BYTES;
+            let mut cut = |text: &Untrusted<String>| {
+                let text = head(text.get(), MAX_TEXT_BYTES.min(left));
+                left = left.saturating_sub(text.len());
+                Untrusted::new(text.to_owned())
+            };
             let part = |part: &QuestionPart| QuestionPart {
                 text: cut(&part.text),
-                choices: part.choices.iter().take(MAX_PARTS).map(cut).collect(),
+                choices: part.choices.iter().take(MAX_PARTS).map(&mut cut).collect(),
             };
             vec![AgentEvent::Asked { parts: parts.iter().take(MAX_PARTS).map(part).collect() }]
         }
@@ -130,12 +140,22 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
     Untrusted::new(head(id.get(), MAX_ID_BYTES).to_owned())
 }
 
-/// A tool's input as it is, or the start of its text when it is too long.
+/// A tool's input as it is, or the start of its text when it is too long or nested too deeply.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
     let text = input.get().to_string();
-    if text.len() <= MAX_TEXT_BYTES {
+    if text.len() <= MAX_TEXT_BYTES && fits_in(input.get(), MAX_NESTING) {
         input
     } else {
         Untrusted::new(Value::String(head(&text, MAX_TEXT_BYTES).to_owned()))
+    }
+}
+
+/// Whether `value` is nested at most `levels` deep.
+fn fits_in(value: &Value, levels: usize) -> bool {
+    let inside = |value: &Value| levels.checked_sub(1).is_some_and(|levels| fits_in(value, levels));
+    match value {
+        Value::Array(items) => items.iter().all(inside),
+        Value::Object(fields) => fields.values().all(inside),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
     }
 }

@@ -10,6 +10,10 @@
 //! Pairing gives a key and no id: a pairing line carries no message. The id comes with the first
 //! greeting over a link that key made, and is held to that key from then on ([`Roster::met`]).
 //!
+//! One computer gives orders to another only where that other one says so: on the computer that
+//! joined, the one it joined is its home ([`Paired::home`]), and it dials it where it is reached
+//! ([`Paired::reach`]). It is this computer's own note, so no peer can claim it.
+//!
 //! A file that does not read is an error and never replaced by a new one, since that would lose
 //! every pairing without a word. One of a later format is not written over (decision D102).
 //!
@@ -37,6 +41,10 @@ pub const FORMAT: u64 = 1;
 pub const MAX_FILE_BYTES: usize = 256 * 1024;
 /// The longest name of a computer that is kept, in bytes.
 pub const MAX_LABEL_BYTES: usize = 128;
+/// The most places kept to reach a computer at.
+pub const MAX_REACH: usize = 8;
+/// The longest of them, in bytes: a DNS name and a port.
+pub const MAX_REACH_BYTES: usize = 262;
 
 /// The one type of key link version 1 uses.
 const X25519: &str = "x25519";
@@ -59,6 +67,9 @@ pub enum RosterError {
     /// No paired computer has this key.
     #[error("no paired computer has this key")]
     Unknown,
+    /// What was given to dial is not `host:port`.
+    #[error("where to dial a computer is written host:port")]
+    NoPlace,
     /// The id a computer gives is another's, or is not the one it gave before.
     #[error("the computer says it is another one")]
     WrongMachine,
@@ -76,6 +87,8 @@ struct Key {
 pub struct Paired {
     machine: Option<MachineId>,
     label: String,
+    home: bool,
+    reach: Vec<String>,
     keys: Vec<Key>,
 }
 
@@ -90,6 +103,18 @@ impl Paired {
     #[must_use]
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    /// Whether this computer takes orders from it: list, start and stop agents here.
+    #[must_use]
+    pub const fn home(&self) -> bool {
+        self.home
+    }
+
+    /// Where to dial it, as `host:port`. Empty for a computer that dials this one.
+    #[must_use]
+    pub fn reach(&self) -> &[String] {
+        &self.reach
     }
 
     /// The key to dial it with, if it has one this build can use.
@@ -156,15 +181,26 @@ impl Roster {
         self.paired.iter().find(|peer| peer.has(key))
     }
 
-    /// Pins the key a pairing gave ([`crate::link::Event::Paired`]). Pairing again with a
-    /// computer that is here only changes its label.
-    pub fn pair(&mut self, key: PublicKey, label: &str) -> Result<(), RosterError> {
+    /// Pins the key a pairing gave ([`crate::link::Event::Paired`]). `home` is where to dial it
+    /// when this computer joined it and takes its orders, and `None` when it joined this one.
+    /// Pairing again with a computer that is here changes both and keeps its id. Close its line
+    /// too, which goes by what it was before.
+    pub fn pair(
+        &mut self,
+        key: PublicKey,
+        label: &str,
+        home: Option<&str>,
+    ) -> Result<(), RosterError> {
         if key == self.keys.public() {
             return Err(RosterError::Itself);
         }
+        if home.is_some_and(|place| !is_place(place)) {
+            return Err(RosterError::NoPlace);
+        }
         let label = cut(label);
+        let reach: Vec<_> = home.map(str::to_owned).into_iter().collect();
         if let Some(peer) = self.paired.iter_mut().find(|peer| peer.has(key)) {
-            peer.label = label;
+            (peer.label, peer.home, peer.reach) = (label, home.is_some(), reach);
             return Ok(());
         }
         // Counted in keys, since a listener tries that many.
@@ -172,7 +208,8 @@ impl Roster {
             return Err(RosterError::Full);
         }
         let key = Key { kind: X25519.to_owned(), text: hex(key.as_bytes()) };
-        self.paired.push(Paired { machine: None, label, keys: vec![key] });
+        let home = home.is_some();
+        self.paired.push(Paired { machine: None, label, home, reach, keys: vec![key] });
         Ok(())
     }
 
@@ -257,6 +294,8 @@ impl Roster {
             "paired": self.paired.iter().map(|peer| json!({
                 "machine": peer.machine().map(MachineId::as_str),
                 "label": peer.label,
+                "home": peer.home,
+                "reach": peer.reach,
                 "keys": peer.keys.iter().map(|key| key.json("public")).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         });
@@ -304,7 +343,20 @@ fn paired(peer: &Value) -> Result<Paired, RosterError> {
         return Err(RosterError::Damaged("a paired computer's key is cut"));
     }
     let label = cut(peer.get("label").and_then(Value::as_str).unwrap_or_default());
-    Ok(Paired { machine: id(peer)?, label, keys })
+    // Orders are taken only where the file plainly says so.
+    let home = peer.get("home") == Some(&Value::Bool(true));
+    let reach = peer.get("reach").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let reach = reach.iter().filter_map(Value::as_str).filter(|place| is_place(place));
+    let reach = reach.take(MAX_REACH).map(str::to_owned).collect();
+    Ok(Paired { machine: id(peer)?, label, home, reach, keys })
+}
+
+/// Whether `place` is a `host:port` to dial. The host may be a name or an address.
+fn is_place(place: &str) -> bool {
+    let port = |port: &str| port.parse::<u16>().is_ok_and(|port| port > 0);
+    let printable = |host: &str| !host.is_empty() && host.bytes().all(|b| b.is_ascii_graphic());
+    place.len() <= MAX_REACH_BYTES
+        && place.rsplit_once(':').is_some_and(|(host, end)| printable(host) && port(end))
 }
 
 /// The id under `machine`. Missing and null are none; anything else must be one.

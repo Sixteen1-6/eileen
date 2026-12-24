@@ -22,6 +22,10 @@ pub(super) struct Pipe<S> {
     /// Bytes that were read but belong to the line, which was not there yet.
     early: Vec<u8>,
     out: Vec<u8>,
+    /// How many bytes were sent.
+    sent: u64,
+    /// Where each answer that has not left whole ends, counted in bytes since the start.
+    answers: VecDeque<u64>,
     /// Nothing more can be sent. What the other end sent before it left is still read.
     deaf: bool,
     /// Whether the line was given anything.
@@ -46,6 +50,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             buffer: vec![0; READ_BYTES],
             early: Vec::new(),
             out: Vec::new(),
+            sent: 0,
+            answers: VecDeque::new(),
             deaf: false,
             answered: false,
             start: Instant::now(),
@@ -69,6 +75,16 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
 
     pub(super) const fn unsent(&self) -> usize {
         self.out.len()
+    }
+
+    /// What was queued last answers a request of the other end's.
+    pub(super) fn answers(&mut self) {
+        self.answers.push_back(self.sent.saturating_add(self.out.len() as u64));
+    }
+
+    /// How many answers have not left whole.
+    pub(super) fn owed(&self) -> usize {
+        self.answers.len()
     }
 
     /// Where to append what is to be sent.
@@ -128,16 +144,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
                 self.received(line, &bytes, events)
             }
             written = self.write.write(&self.out), if !self.out.is_empty() && !self.deaf => {
-                match written {
-                    Ok(length) if length > 0 => {
-                        self.out.drain(..length.min(self.out.len()));
-                        Ok(())
-                    }
-                    Ok(_) | Err(_) => {
-                        self.deaf = true;
-                        Ok(())
-                    }
-                }
+                self.wrote(written);
+                Ok(())
             }
             () = sleep_until(wake) => Ok(line.tick(self.now())?),
         }
@@ -171,23 +179,53 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         Ok(())
     }
 
-    /// Sends what waits, for at most [`GREETING_DEADLINE`].
-    pub(super) async fn flush(&mut self) -> Result<(), End> {
-        let sent = timeout(GREETING_DEADLINE, self.write.write_all(&self.out)).await;
-        sent.map_err(|_| End::Silent)?.map_err(|_| End::Cut)?;
-        self.out.clear();
-        Ok(())
+    /// Takes what one write came to.
+    fn wrote(&mut self, written: std::io::Result<usize>) {
+        let length = written.unwrap_or(0);
+        self.deaf |= length == 0;
+        self.out.drain(..length.min(self.out.len()));
+        self.sent = self.sent.saturating_add(length as u64);
+        while self.answers.front().is_some_and(|end| *end <= self.sent) {
+            self.answers.pop_front();
+        }
     }
 
-    /// Sends what waits and closes this end's half, for at most [`CLOSE_DEADLINE`].
-    pub(super) async fn finish(&mut self) {
-        let out = std::mem::take(&mut self.out);
-        let last = async {
-            self.write.write_all(&out).await?;
-            self.write.shutdown().await
+    /// Sends what waits, for at most [`GREETING_DEADLINE`]. Dropping the future loses nothing.
+    pub(super) async fn flush(&mut self) -> Result<(), End> {
+        let sends = async {
+            while !self.out.is_empty() && !self.deaf {
+                let written = self.write.write(&self.out).await;
+                self.wrote(written);
+            }
         };
-        // Failing or late, the other end is gone, which is what this end wants too.
-        drop(timeout(CLOSE_DEADLINE, last).await);
+        timeout(GREETING_DEADLINE, sends).await.map_err(|_| End::Silent)?;
+        if self.deaf { Err(End::Cut) } else { Ok(()) }
+    }
+
+    /// Sends what waits, closes this end's half and waits for the other end to close its own.
+    ///
+    /// What it says meanwhile counts for nothing and still has to be read. A TCP connection that
+    /// is dropped with something unread, or that gets more later, is reset, and a reset takes back
+    /// whatever has not reached the other end yet.
+    pub(super) async fn leave(&mut self) {
+        let Self { read, write, buffer, out, .. } = self;
+        let sends = async {
+            while !out.is_empty() {
+                match write.write(out).await {
+                    Ok(length @ 1..) => drop(out.drain(..length)),
+                    // The other end is gone, which is what this end wants too.
+                    Ok(_) | Err(_) => return,
+                }
+            }
+            drop(write.shutdown().await);
+        };
+        let reads = async { while matches!(read.read(buffer).await, Ok(1..)) {} };
+        tokio::join!(sends, reads);
+    }
+
+    /// [`Pipe::leave`], for at most [`CLOSE_DEADLINE`].
+    pub(super) async fn finish(&mut self) {
+        drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 
     /// Sends bytes past everything else, as a node that keeps no rules would.
