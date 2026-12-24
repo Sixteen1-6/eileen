@@ -269,10 +269,11 @@ connection is (`ipc/macos/tcp.rs`):
   starts is outside. Job Objects have the same limit with the Task Scheduler and WMI. And it can
   take away the mark its run left, a file of the user's own.
 - **What it costs.** A background process whose parent has exited is refused where Windows accepts
-  it, when it started after this core, or after one that crashed, in the same coalition. That is a
-  terminal's for an Eileen started from one, and an Eileen that is an app of its own shares its
-  coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's version, so
-  there only a registered child itself is in its job and a session's shim is refused.
+  it, when it started in the same coalition after this core, or after an earlier one whose mark is
+  still there. One that started while an earlier core ran keeps that mark there itself. The
+  coalition is a terminal's for an Eileen started from one, and an Eileen that is an app of its own
+  shares its coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's
+  version, so there only a registered child itself is in its job and a session's shim is refused.
 - **Left by a crash.** A server that is killed leaves its socket and lock file, both empty. The
   next server of that name replaces them, but a session's name never comes back, so they add up
   in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
@@ -305,16 +306,21 @@ connection is (`ipc/macos/tcp.rs`):
     mark that the other relied on.
   - **At the end.** `ipc::end_run` lets the process start no more children, and takes its mark away
     if nothing it started lives. Without it every run that ends in order would leave a mark, and
-    refuse the background processes that the user starts later from the same terminal. The mark
-    still stays until the next run starts when another run is at the marks just then, or when
-    several processes of the coalition start and end at every moment: the kernel counts one until
-    it is torn down, some time after its number can no longer be read.
+    refuse the background processes that the user starts later from the same terminal. It tries for
+    up to half a second, since another run can be at the marks, and since the kernel counts a
+    process until it is torn down, some time after its number can no longer be read: while some of
+    the coalition end at every moment, nothing can be shown. If they do all that time, the mark
+    stays until the next run starts, and for longer if a background process of the user's has
+    started in the same coalition meanwhile.
   - **Measured** on 27.2.1 (26B8132, arm64), in a debug build: 0.07 ms for a whole check with one or
     two marks and 0.24 ms with 250; 1.9 ms for a first look at a coalition of 235 among 1320
     processes and half a millisecond for each later one, up to 32. With nothing left that showed
     600 times of 600, and as often while one process after another started in the coalition, 750 a
-    second; with six such streams at once, 82 times of 600. A folder that four threads change all
-    the time never left out a file that stayed, in 110,000 readings.
+    second; with six such streams at once, 82 times of 600. Of 24 runs that ended amid the tests of
+    two crates, each took its mark away, the slowest after 284 ms. The kernel's count was never below
+    the processes that lived after it, in 121,000 readings, 40,000 of them amid 6,000 forks and
+    execs a second. A folder that four threads change all the time never left out a file that
+    stayed, in 110,000 readings.
   - **Tried with a real crash**, once, by hand: `eileen run`, with the scripted stand-in for `claude`
     and no sound device, was killed. A later process that began a run through this library refused
     what the session had left behind and what that started since, and let in the shell and a process

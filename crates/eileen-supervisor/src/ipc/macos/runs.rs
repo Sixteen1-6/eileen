@@ -29,18 +29,19 @@
 //!   (Not so for a run that lives: a chain can go through it to a process older than both.) So
 //!   there is one mark at most for each run that lives, and one for each coalition.
 //!
-//! One run at a time takes marks away, and none waits for it. Two at once could leave none: one
-//! finds an earlier run's children by a parent that then ends, while the other takes that parent's
-//! mark away because the earlier one stays.
+//! One run at a time takes marks away. Two at once could leave none: one finds an earlier run's
+//! children by a parent that then ends, while the other takes that parent's mark away because the
+//! earlier one stays. A run that starts does not wait for another that is at them.
 //!
 //! A run that ends in order starts no child from then on and takes its own mark away by the second
 //! rule. After a crash the mark stays until the next run starts, and as long as anything lives that
 //! could be the run's. Until then a process of the same coalition that started after that run and
 //! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
 //!
-//! A mark that may go can stay a while: when another run is at them, and when several processes of
-//! the coalition start and end at every moment, as in a large build. The kernel counts one until it
-//! is torn down, some time after its number can no longer be read.
+//! The kernel counts a process until it is torn down, some time after its number can no longer be
+//! read, so while processes of the coalition end at every moment, as in a large build, nothing can
+//! be shown. So a run that ends tries for a moment, or a mark that nothing needs would stay until
+//! the next run starts, and longer if such a server started meanwhile.
 //!
 //! # Prior art
 //!
@@ -51,7 +52,13 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+use eileen_stdx::clock::{self, Clock as _};
+use eileen_stdx::num;
+use eileen_stdx::thread::sleep;
 use rustix::fs::{AtFlags, Dir, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 
@@ -76,6 +83,17 @@ const MOST: usize = 256;
 /// processes started or ended meanwhile. The looks after the first take half a millisecond each.
 /// While one process after another started in it, 750 a second, these always sufficed.
 const LOOKS: usize = 32;
+
+/// How long a run that ends tries to take its mark away. The slowest of 24 needed 284 ms, amid
+/// the tests of two crates.
+const ENDS_WITHIN: Duration = Duration::from_millis(500);
+
+/// How long it leaves the marks to others between two tries.
+const AGAIN_AFTER: Duration = Duration::from_millis(5);
+
+/// How often a run that ends has tried, by which a test tells that it waits.
+#[cfg(test)]
+pub(crate) static TRIED: AtomicU64 = AtomicU64::new(0);
 
 /// The name of `run`'s mark, in the boot that has the id `boot`.
 fn name(boot: &str, run: Run) -> String {
@@ -196,18 +214,30 @@ pub(in crate::ipc) fn ends() {
 
 /// [`ends`] in `cache_dir`.
 pub(in crate::ipc) fn ends_in(cache_dir: &Path) {
-    let forget = || -> Result<(), IpcError> {
-        let (marks, us) = (Marks::open(cache_dir, false)?, Run::this()?);
-        let mark = name(&marks.boot, us);
-        if let Some(marks) = marks.alone()
-            && left_nothing(&Darwin, us)
-        {
-            marks.remove(&mark);
+    let now = || clock::system().mono().0;
+    let by = now().saturating_add(num::saturating_u64_from_u128(ENDS_WITHIN.as_nanos()));
+    // Where this fails the mark stays, as after a crash.
+    let _stays = the_last(|| {
+        while matches!(forgets(cache_dir), Ok(false)) && now() < by {
+            sleep(AGAIN_AFTER);
         }
         Ok(())
-    };
-    // Where this fails the mark stays, as after a crash.
-    let _stays = the_last(|| Ok(forget()));
+    });
+}
+
+/// Takes the mark of this run, which is over, away from `cache_dir` if nothing it started lives,
+/// and says whether it has. Not while another run is at the marks.
+fn forgets(cache_dir: &Path) -> Result<bool, IpcError> {
+    #[cfg(test)]
+    TRIED.fetch_add(1, Ordering::Relaxed);
+    let (marks, us) = (Marks::open(cache_dir, false)?, Run::this()?);
+    let mark = name(&marks.boot, us);
+    let Some(marks) = marks.alone() else { return Ok(false) };
+    let nothing = left_nothing(&Darwin, us);
+    if nothing {
+        marks.remove(&mark);
+    }
+    Ok(nothing)
 }
 
 /// Every run of this boot that has left its mark in `cache_dir`, `us` among them. An error when

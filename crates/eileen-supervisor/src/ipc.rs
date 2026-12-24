@@ -706,9 +706,10 @@ pub(crate) fn adopt_orphans_in(cache_dir: &Path) -> Result<(), IpcError> {
 
 /// Ends the run that [`adopt_orphans`] began, as the last thing it does. On macOS this process
 /// starts no child and makes no pipe from then on: each is an error. The run's mark goes if nothing
-/// that it started is seen to live. It stays otherwise, as after a crash, until a later run finds
-/// nothing left, and till then a background process of the user's own can be refused with what the
-/// run left behind ([`Peer::facts`]). On every other OS it does nothing.
+/// that it started is seen to live, for which this can hold its thread for half a second. The mark
+/// stays otherwise, as after a crash, until a later run finds nothing left, and till then a
+/// background process of the user's own can be refused with what the run left behind
+/// ([`Peer::facts`]). On every other OS it does nothing.
 #[cfg_attr(
     not(target_os = "macos"),
     expect(clippy::missing_const_for_fn, reason = "it could be const only where it does nothing")

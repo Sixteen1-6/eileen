@@ -70,6 +70,8 @@ pub(crate) use apart::{accept, alone};
 pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};
 pub(crate) use lineage::Leader;
+#[cfg(test)]
+pub(crate) use runs::TRIED;
 pub(super) use runs::{begins, ends};
 #[cfg(test)]
 pub(super) use runs::{begins_in, ends_in};
