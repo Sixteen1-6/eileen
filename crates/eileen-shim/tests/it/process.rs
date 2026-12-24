@@ -56,6 +56,7 @@ async fn the_binary_answers_initialize_within_100_ms() {
     let hello = ask(&mut stdin, &mut lines, INITIALIZE).await;
     let elapsed_ms = clock.mono().0.saturating_sub(start.0) / 1_000_000;
     assert_eq!(hello["id"], 1, "the answer to initialize");
+    assert_eq!(hello["result"].get("instructions"), None, "Eileen tells its own sessions itself");
     assert!(elapsed_ms < 100, "initialize answered in {elapsed_ms} ms");
 
     drop(stdin);

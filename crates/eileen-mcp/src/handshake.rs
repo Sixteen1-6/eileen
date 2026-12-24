@@ -13,6 +13,16 @@ pub const SERVER_NAME: &str = "eileen";
 /// `server/discover` probe fails with method-not-found.
 pub const PROTOCOL_VERSION: &str = "2025-11-25";
 
+/// What a session that the user started is told of this server in `initialize`. A client may load
+/// tools only when it looks for them, so this says when to, and says it first: Codex shows its
+/// model only the first line, and of that 250 characters. Which tools there are depends on the
+/// Eileen that runs, and none may run yet.
+pub const USER_SESSION: &str = "\
+Use the mesh_* tools when the person names another of their computers, or wants something done, \
+checked or stopped on one: they run coding agents such as Claude Code and Codex there. Start with \
+mesh_list, which shows the computers and agents.
+The tools come from Eileen, a program on this computer, and are there only while it runs.";
+
 /// JSON-RPC's code for a line that is not JSON.
 const PARSE_ERROR: i64 = -32_700;
 /// JSON-RPC's code for JSON that is not a request.
@@ -56,19 +66,23 @@ pub(crate) fn read(line: &str) -> Result<Value, String> {
 }
 
 /// The answer to a message [`read`] gave, or `None` when it needs none (a notification, or a
-/// response to a request the shim never sends).
-pub(crate) fn answer(message: &Value) -> Option<String> {
+/// response to a request the shim never sends). `instructions` go to the client with the server's
+/// name.
+pub(crate) fn answer(message: &Value, instructions: Option<&str>) -> Option<String> {
     let method = message.get("method").and_then(Value::as_str)?;
     let id = message.get("id")?;
     Some(match method {
-        "initialize" => success(
-            id,
-            &json!({
+        "initialize" => {
+            let mut server = json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-            }),
-        ),
+            });
+            if let (Some(text), Some(server)) = (instructions, server.as_object_mut()) {
+                server.insert("instructions".to_owned(), text.into());
+            }
+            success(id, &server)
+        }
         "ping" => success(id, &json!({})),
         _ => failure(id, METHOD_NOT_FOUND, "method not found"),
     })
@@ -90,7 +104,7 @@ mod tests {
 
     /// The reply to `line`, as the shim gives it.
     fn answer(line: &str) -> Option<String> {
-        super::read(line).map_or_else(Some, |message| super::answer(&message))
+        super::read(line).map_or_else(Some, |message| super::answer(&message, None))
     }
 
     fn reply(line: &str) -> Value {

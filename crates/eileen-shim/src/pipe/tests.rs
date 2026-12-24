@@ -12,13 +12,15 @@ use eileen_contracts::tools::{
 };
 use eileen_mcp::dispatch::{encode, parse};
 use eileen_supervisor::ipc::{IpcError, ServerFacts};
+use eileen_trace::Redactor;
 use serde_json::json;
 use tokio::io::{
     AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
 };
 use tokio::time::{Instant, sleep, timeout};
 
-use super::{Connect, Ends, Event, Found, Limits, Pipe, is_core};
+use super::{Connect, Core, Ends, Event, Found, Known, Limits, Pipe, is_core};
+use crate::session_file::tests::Folder;
 
 /// The core's process in these tests.
 const CORE: u32 = 42;
@@ -36,9 +38,10 @@ fn server(pid: u32, image: &str) -> ServerFacts {
 
 type Look = Box<dyn FnOnce() -> Result<ServerFacts, IpcError> + Send>;
 
-/// What the next connects find, in order; no pipe once there is nothing left.
+/// What the next connects find, in order, and the pipes they asked for; no pipe once there is
+/// nothing left.
 #[derive(Clone, Default)]
-pub(crate) struct Pipes(Arc<Mutex<VecDeque<(DuplexStream, Look)>>>);
+pub(crate) struct Pipes(Arc<Mutex<VecDeque<(DuplexStream, Look)>>>, Arc<Mutex<Vec<String>>>);
 
 impl Pipes {
     /// The other end of the next connection, served by the core.
@@ -52,24 +55,26 @@ impl Pipes {
         Far(BufReader::new(far))
     }
 
+    /// The pipe of a session the core started.
     pub(crate) fn pipe(&self) -> Pipe {
-        Pipe::new(Ends {
-            hello: hello(),
-            core: CORE,
-            connect: Box::new(self.clone()),
-            limits: Limits::default(),
-        })
+        self.pipe_to(Known::Given(Core { pipe: "given".to_owned(), hello: hello(), pid: CORE }))
+    }
+
+    /// The pipe of a session the user started, whose session file is in `folder`.
+    pub(crate) fn pipe_by(&self, folder: &Folder) -> Pipe {
+        self.pipe_to(Known::File { path: folder.file(), redactor: Arc::default() })
+    }
+
+    fn pipe_to(&self, core: Known) -> Pipe {
+        Pipe::new(Ends { core, connect: Box::new(self.clone()), limits: Limits::default() })
     }
 }
 
 impl Connect for Pipes {
-    fn connect(&self) -> Result<Found, IpcError> {
-        let (near, server) = self
-            .0
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| IpcError::NoServer { name: "test".to_owned() })?;
+    fn connect(&self, pipe: &str) -> Result<Found, IpcError> {
+        self.1.lock().unwrap().push(pipe.to_owned());
+        let next = self.0.lock().unwrap().pop_front();
+        let (near, server) = next.ok_or_else(|| IpcError::NoServer { name: pipe.to_owned() })?;
         Ok(Found { stream: Box::new(near), server })
     }
 }
@@ -93,10 +98,16 @@ impl Far {
         self.0.get_mut().write_all(&encode(line).unwrap()).await.unwrap();
     }
 
-    /// Takes the hello and welcomes the shim.
+    /// Takes the hello of a session the core started and welcomes the shim.
     pub(crate) async fn welcome(&mut self, welcome: Welcome) {
-        assert_eq!(self.next().await, Some(ShimLine::Hello(hello())));
+        assert_eq!(self.greet(welcome).await, hello());
+    }
+
+    /// Takes a hello, welcomes the shim and gives the hello back.
+    pub(crate) async fn greet(&mut self, welcome: Welcome) -> ShimHello {
+        let Some(ShimLine::Hello(hello)) = self.next().await else { panic!("not a hello") };
         self.write(&DispatcherLine::Welcome(welcome)).await;
+        hello
     }
 }
 
@@ -321,4 +332,77 @@ async fn a_check_that_hangs_is_not_started_twice() {
     }
     assert_eq!(second.next().await, None, "refused while the first still runs");
     drop(release);
+}
+
+/// Eileen starts later than the session, then again as another process: each time the file says
+/// where, and what to say there.
+#[tokio::test(start_paused = true)]
+async fn the_session_file_is_read_again_at_each_try() {
+    let (folder, pipes) = (Folder::new("again"), Pipes::default());
+    let mut pipe = pipes.pipe_by(&folder);
+    assert_eq!(pipe.next().await, Event::Absent, "no Eileen runs yet");
+    for (name, pid, token) in [("one", CORE, "first-token"), ("two", CORE + 1, "second-token")] {
+        folder.says(name, pid, token);
+        let mut far = pipes.serve_as(Box::new(move || Ok(server(pid, EILEEN))), 1024);
+        let (event, hello) = tokio::join!(pipe.next(), far.greet(Welcome { tools: Vec::new() }));
+        assert_eq!(event, Event::Welcomed(Welcome { tools: Vec::new() }), "{name}");
+        assert_eq!((hello.token.expose(), hello.role), (token, ShimRole::Session), "{name}");
+        drop(far);
+        assert_eq!(pipe.next().await, Event::Lost, "{name} has ended");
+    }
+    folder.says_nothing();
+    assert_eq!(pipe.next().await, Event::Absent, "and no other runs");
+    assert_eq!(*pipes.1.lock().unwrap(), ["one", "two"], "one try each, by the name in the file");
+}
+
+/// The file can be written by any program of the user, and outlives a crash.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_is_not_the_core_the_file_names_is_told_nothing() {
+    let (folder, pipes) = (Folder::new("other"), Pipes::default());
+    folder.says("one", CORE, "a-token");
+    for (pid, image, why) in [
+        (CORE + 1, EILEEN, "another process, as after a crash and a new start"),
+        (CORE, "/tmp/eileen", "the process id is another program's now"),
+        (CORE, SHIM, "another program of Eileen's"),
+    ] {
+        let mut far = pipes.serve_as(Box::new(move || Ok(server(pid, image))), 1024);
+        assert_eq!(pipes.pipe_by(&folder).next().await, Event::Lost, "{why}");
+        assert_eq!(far.next().await, None, "{why}");
+    }
+}
+
+/// The word that no Eileen runs shortens a wait and is told to the user, so it is given only
+/// when it is so, and never to a session the core itself started.
+#[tokio::test(start_paused = true)]
+async fn only_the_session_file_can_say_that_no_eileen_runs() {
+    let (folder, pipes) = (Folder::new("absent"), Pipes::default());
+    assert_eq!(pipes.pipe_by(&folder).next().await, Event::Absent, "no file");
+    std::fs::write(folder.file(), "{\"format\":2}").unwrap();
+    assert_eq!(pipes.pipe_by(&folder).next().await, Event::Absent, "one it cannot read");
+    folder.says("one", CORE, "a-token");
+    assert_eq!(pipes.pipe_by(&folder).next().await, Event::Absent, "one a crash left");
+    assert_eq!(pipes.pipe().next().await, Event::Lost, "the core's own session");
+    let mut slow = pipes.pipe_by(&folder);
+    let _earlier = Arc::clone(&slow.looking).try_acquire_owned().unwrap();
+    assert_eq!(slow.next().await, Event::Absent, "one the OS does not give");
+
+    let far = pipes.serve();
+    drop(far);
+    assert_eq!(pipes.pipe_by(&folder).next().await, Event::Lost, "something serves the pipe");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_from_the_file_stays_out_of_the_log_while_it_is_in_use() {
+    let (folder, pipes) = (Folder::new("log"), Pipes::default());
+    let redactor = Arc::new(Redactor::new());
+    let hides = |text: &str| !redactor.find(text).is_empty();
+    folder.says("one", CORE, "first-token");
+    let (path, log) = (folder.file(), Arc::clone(&redactor));
+    let mut pipe = pipes.pipe_to(Known::File { path, redactor: log });
+    let mut far = pipes.serve();
+    let (_welcomed, _hello) = tokio::join!(pipe.next(), far.greet(Welcome { tools: Vec::new() }));
+    assert!(hides("said first-token"));
+    drop(far);
+    assert_eq!(pipe.next().await, Event::Lost);
+    assert!(!hides("said first-token"), "a token no longer in use takes no room there");
 }

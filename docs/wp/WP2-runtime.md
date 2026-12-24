@@ -1609,6 +1609,76 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `world::mute_press::{a_press_unmutes_only_the_mute_it_saw_and_the_watch_agrees,
   the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes}`.
 
+- `amend/session-shim` (amendment, toward acceptance 4): the `session` role of `eileen-shim`, and
+  the file by which a session the user started finds the Eileen that is running (BUILD.md section
+  3.3.9). The file is `eileen_contracts::tools::SessionFile`, format 1: the owner pipe's name, the
+  process id of the Eileen that serves it, and the token. `eileen-shim --role session --file
+  <path>` reads it at each try to connect and checks the pipe's server as in every other role. With
+  no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
+  that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
+  alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
+  it is still its own. `eileen run` gives none, since it serves no tool of the `session` toolset;
+  a Mesh node (WP12) is to be the first that does.
+  - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
+    `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
+    (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
+  - **Taken.** An address and a secret in files that only the user can open, written once the
+    server listens and read again at each connect.
+  - **Better here.** Both clients send the secret to whoever listens at the address; here the OS
+    is asked first whether that is the process the file names, running `eileen` from the shim's
+    own folder. Bazel's server halts when another server has written over its files, so as not to
+    delete them; here the file is read before it is removed, and another run's stays.
+  - **What it does not protect.** Any program of the user can write the file, run the shim, or run
+    `eileen` itself. The module docs of `session_file` in `eileen-shim` and in `cli::run::servers`
+    list each case.
+  - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
+    `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
+    the_same_shim_in_a_job_of_eileen_s_is_refused,
+    a_session_file_that_names_another_process_gets_it_no_token,
+    the_shim_tells_a_server_that_is_not_the_core_nothing}`; here `cli::run::servers::tests::session_file` and
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`, whose
+    owner's caller now gets the pipe and the token from the file; in `eileen-mcp`,
+    `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`. Each line that keeps a
+    promise above was taken out once, and a test failed each time.
+  - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+    That only the user can open the file is looked at here on macOS alone, and on Windows by the
+    tests of `ipc::write_user_only`.
+  - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
+    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
+    and `session` tools in `eileen run`.
+- `amend/mesh-command` (amendment, for the command `eileen mesh` of WP12): two things the command
+  needs of these crates. `eileen_supervisor::run_in_place` gives a command's place to another
+  program, for `eileen mesh mcp`, which is the shim under another name. And the shim tells a
+  session of the user's in two lines when to use Mesh's tools
+  (`eileen_mcp::handshake::USER_SESSION`, BUILD.md section 3.3.9), since Claude Code and Codex load
+  a server's tools only when their model looks for them.
+  - **Read.** For the first, Cargo's `exec_replace` (`crates/cargo-util/src/process_builder.rs`,
+    commit [75508e4](https://github.com/rust-lang/cargo/blob/75508e4/crates/cargo-util/src/process_builder.rs))
+    and rustup's `run_command_for_dir` (`src/command.rs`, commit
+    [8a58171](https://github.com/rust-lang/rustup/blob/8a58171/src/command.rs)). For the second,
+    the instructions of Context7's server (`packages/mcp/src/lib/server-instructions.ts`, commit
+    [6bbb0fa](https://github.com/upstash/context7/blob/6bbb0fa/packages/mcp/src/lib/server-instructions.ts)),
+    and what Codex shows of any server's (`codex-rs/core/src/context/world_state/tools.rs`, commit
+    [44a0abc](https://github.com/openai/codex/blob/44a0abc/codex-rs/core/src/context/world_state/tools.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** On Unix the program takes over the process, so that whoever started the command
+    sees its id, its signals and its end; Windows cannot do that, so there the command waits. Of
+    the instructions, the first line alone says when to use the tools, within the 250 characters
+    that Codex shows.
+  - **Better here.** Context7's text is there to make a model call more often, and tells it so in
+    capitals; this one says once what the tools are for, since a person who names another computer
+    is reason enough. Cargo and rustup ignore Ctrl+C on Windows while they wait, for programs that
+    a person runs in a terminal; an MCP server has no terminal and ends when its input closes, so
+    the command keeps the usual meaning of Ctrl+C.
+  - **Tests.** In `eileen-supervisor`,
+    `tests::a_program_run_in_place_is_the_process_to_whoever_started_that` and
+    `tests::a_program_that_cannot_run_in_place_says_so`; in `eileen-mcp`,
+    `bridge::tests::only_a_session_the_user_started_is_told_when_to_look_for_the_tools`; in
+    `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
+  - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
+    the two lines yet.
+
 ## Surprises
 
 - process-wrap 10.0.1 keeps the handle of the Job Object it makes private (`JobObjectChild`

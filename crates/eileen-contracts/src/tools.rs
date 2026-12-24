@@ -10,9 +10,10 @@
 //! The shim and the dispatcher talk over the named pipe `\\.\pipe\eileen-dispatch-<session>`
 //! (`\\.\pipe\eileen-dispatch-owner` for the session role) in JSON lines of at most
 //! [`DISPATCH_MAX_LINE_BYTES`]: the shim writes [`ShimLine`]s and the dispatcher answers with
-//! [`DispatcherLine`]s.
+//! [`DispatcherLine`]s. A shim of the session role finds that pipe through a [`SessionFile`].
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -238,6 +239,81 @@ pub struct ShimHello {
     /// The role the session was started with.
     pub role: ShimRole,
 }
+
+/// The format of the [`SessionFile`] this build writes, and the only one it reads.
+pub const SESSION_FILE_FORMAT: u16 = 1;
+
+/// The longest [`SessionFile`] that is read, in bytes. One of format 1 holds under 300.
+pub const SESSION_FILE_MAX_BYTES: usize = 1024;
+
+/// Where a running Eileen is, for the sessions the user starts (section 3.3.9): one small JSON
+/// file, which that Eileen writes for this user alone and `eileen-shim --role session` reads
+/// again at each try to connect. Any program of the user can write one too, so it is read only
+/// through [`Self::read`] and nothing in it is believed: the shim sends the token to Eileen's
+/// own process alone, which it asks the OS about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionFile {
+    /// The file's format, [`SESSION_FILE_FORMAT`].
+    pub format: u16,
+    /// The bare name of the owner's pipe.
+    pub pipe: String,
+    /// The process id of the Eileen that serves it.
+    pub pid: u32,
+    /// The token that Eileen takes from the `session` role.
+    pub token: SessionToken,
+}
+
+impl SessionFile {
+    /// Reads a file's bytes, which are bounded by [`SESSION_FILE_MAX_BYTES`]. Its format is read
+    /// before anything else, so a file of another format is refused as one, whatever it holds. A
+    /// field this build does not know is passed over: a later build may add one within a format.
+    pub fn read(bytes: &[u8]) -> Result<Self, SessionFileError> {
+        /// The part every format has.
+        #[derive(Deserialize)]
+        struct Header {
+            format: u64,
+        }
+        if bytes.len() > SESSION_FILE_MAX_BYTES {
+            return Err(SessionFileError::TooLong);
+        }
+        // serde_json's own words could quote the file, and with it the token.
+        let Header { format } =
+            serde_json::from_slice(bytes).map_err(|_| SessionFileError::Damaged)?;
+        if format != u64::from(SESSION_FILE_FORMAT) {
+            return Err(SessionFileError::Format(format));
+        }
+        serde_json::from_slice(bytes).map_err(|_| SessionFileError::Damaged)
+    }
+}
+
+/// Why [`SessionFile::read`] refused a file. The words never quote it, since it holds a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionFileError {
+    /// It is longer than [`SESSION_FILE_MAX_BYTES`].
+    TooLong,
+    /// It is of this format, which this build does not know.
+    Format(u64),
+    /// It is no session file, or a part of it is missing or wrong.
+    Damaged,
+}
+
+impl fmt::Display for SessionFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong => {
+                write!(f, "the session file is longer than {SESSION_FILE_MAX_BYTES} bytes")
+            }
+            Self::Format(format) => write!(
+                f,
+                "the session file is of format {format}, and this build of Eileen reads only \
+                 format {SESSION_FILE_FORMAT}"
+            ),
+            Self::Damaged => f.write_str("the session file is damaged"),
+        }
+    }
+}
+
+impl std::error::Error for SessionFileError {}
 
 /// The tools the dispatcher serves to one role.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -483,6 +559,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<ShimLine>();
     r.add::<DispatcherLine>();
     r.add::<ShimHello>();
+    r.add::<SessionFile>();
     r.add::<Welcome>();
     r.add::<CallLine>();
     r.add::<CallMeta>();
