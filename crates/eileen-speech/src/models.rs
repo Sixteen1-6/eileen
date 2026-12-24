@@ -1,13 +1,15 @@
 //! The model list of BUILD.md section 4.2 (`models.toml`), and the check every model file passes
 //! before an engine sees it.
 //!
-//! A checked model is handed over as the bytes that were hashed, so a file changed after the
-//! check is never what runs. That suits the small ONNX models; a recognizer of hundreds of
-//! megabytes, whose library opens its own files, needs a check of its own.
+//! A checked model is handed over as the bytes that were hashed ([`Model::read`]), so a file changed
+//! after the check is never what runs. ONNX Runtime copies those bytes while it loads them, which
+//! suits the small models. One of hundreds of megabytes would be in memory twice, so its file is
+//! hashed as a stream and handed over as a path ([`Model::check`]); [`CheckedFile`] says what that
+//! leaves open.
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
 
 use eileen_contracts::machine::ModelRole;
@@ -65,6 +67,29 @@ impl Checked {
     }
 }
 
+/// A model file whose bytes, read once from the disk, had the listed number and hash, for an engine
+/// that opens it by its path. Only [`Model::check`] makes one. The file stays open for as long as
+/// this lives, so keep it until the engine has read the file.
+///
+/// # What this leaves open
+///
+/// The engine reads the file a second time, and nothing hashes what it reads then. On Windows no
+/// program can write, replace or delete the file while this holds it open. On macOS and Linux a
+/// program that runs as the same user could, in the moment between the two. It was judged the
+/// smaller harm next to holding the recognizer's 653 MB twice: such a program can change Eileen's
+/// data already, and a download that went wrong, or a disk, is caught all the same.
+#[derive(Debug)]
+pub(crate) struct CheckedFile {
+    path: PathBuf,
+    _open: File,
+}
+
+impl CheckedFile {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// Why a model cannot be used.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ModelError {
@@ -110,6 +135,52 @@ impl Model {
             Err(ModelError::WrongHash { path })
         }
     }
+
+    /// [`Model::read`] without keeping the bytes: hashes the model's file a piece at a time and
+    /// returns its path once their number and hash are the listed ones.
+    pub(crate) fn check(&self, models: &Path) -> Result<CheckedFile, ModelError> {
+        let path = models.join(&self.file);
+        let mut seen = Hashed(Sha256::new());
+        let hashed = open_to_read(&path).and_then(|file| {
+            let read = io::copy(&mut (&file).take(self.size.saturating_add(1)), &mut seen)?;
+            Ok((file, read))
+        });
+        match hashed {
+            Err(source) => Err(ModelError::Unreadable { path, source }),
+            Ok((_, read)) if read != self.size => {
+                Err(ModelError::WrongSize { path, size: self.size })
+            }
+            Ok(_) if hex(&seen.0.finalize()) != self.sha256 => Err(ModelError::WrongHash { path }),
+            Ok((file, _)) => Ok(CheckedFile { path, _open: file }),
+        }
+    }
+}
+
+/// Opens a file that, on Windows, no other program can change until it is closed.
+fn open_to_read(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        /// `FILE_SHARE_READ` alone: others may read the file, and not write or delete it.
+        const SHARE_READ: u32 = 1;
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, SHARE_READ)
+    };
+    options.open(path)
+}
+
+/// Hashes what is written to it.
+struct Hashed(Sha256);
+
+impl Write for Hashed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Model {
@@ -138,7 +209,7 @@ impl Model {
 /// A hash that bytes are copied into (`sha2` 0.11 has no `io::Write` of its own).
 struct Hashing(Sha256);
 
-impl io::Write for Hashing {
+impl Write for Hashing {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0.update(buf);
         Ok(buf.len())
