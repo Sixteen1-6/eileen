@@ -215,8 +215,8 @@ impl Core {
             (text.to_owned(), authority, by, depth, self.announced(cx.now))
         };
         // An older line would pass for this question's answer. One that may be room talk leaves it
-        // there, unless the cue that the question was taken needs its place.
-        if !unsure || !self.can_speak() {
+        // there: it was heard, so she can speak, and the earcon says that it was taken.
+        if !unsure {
             self.hud.clear();
         }
         if !during_call && self.turns.audio_allowed() {
