@@ -271,6 +271,12 @@ pub(crate) fn ci_steps(
         "cargo mutants --in-diff: never run locally, it is heavy on this PC (CI's advisory lane)"
             .to_owned(),
     );
+    if !windows {
+        skipped.push(
+            "cargo fuzz build: CI runs it, and so does `cargo xtask fuzz --build` on Linux"
+                .to_owned(),
+        );
+    }
     skipped.push(
         "zizmor: CI's hygiene job runs it through zizmor-action, which installs a hash-pinned \
          wheel"
@@ -576,6 +582,10 @@ mod tests {
         );
         let (_, without_tools) = ci_steps(false, &|_| false, false);
         assert!(without_tools.iter().any(|s| s.contains("cargo-deny")), "a missing tool is named");
+        for skipped in [&skipped, &without_tools] {
+            let named = skipped.iter().filter(|s| s.contains("cargo fuzz build")).count();
+            assert_eq!(named, 1, "the fuzz build is CI's on every OS: {skipped:?}");
+        }
     }
 
     #[test]
