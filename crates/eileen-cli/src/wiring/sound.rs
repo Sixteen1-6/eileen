@@ -3,11 +3,11 @@
 //! test's.
 //!
 //! - **A normal run** gets both default devices from [`devices`], one small function for each
-//!   operating system: both on Windows and on Linux, though nothing listens to the microphone
-//!   until the speech process runs its models; none yet on macOS, where the default devices of
-//!   `eileen_audio` join in that OS's own function and the test's expectation beside it, once
-//!   that crate exports them on macOS too. Making them opens nothing: the audio component does,
-//!   when it starts. Where an end is missing the run says once, in plain words, what it cannot do.
+//!   operating system: both on Windows, on Linux and on a Mac with Apple silicon (Core Audio,
+//!   through `eileen-audio-mac`), though nothing listens to the microphone until the speech
+//!   process runs its models; none on any other system, an Intel Mac included. Making them opens
+//!   nothing: the audio component does, when it starts. Where an end is missing the run says
+//!   once, in plain words, what it cannot do.
 //! - **A test never listens to the room.** Any flag for tests ([`is_test`]) keeps the real
 //!   microphone closed: `--audio-source` names what the run hears, and without it the run hears
 //!   nothing and the log says so (`test.route` with `silent`). A recording beside the room's
@@ -33,10 +33,26 @@
 //!   log at the level the terminal shows, once for each change, saying what to do; what was told
 //!   last is kept across a mute, so an unmute with the microphone still missing is no news. A
 //!   device gets the device thread's 5 s for its first buffer before it counts as missing, as a
-//!   Bluetooth headset needs. It names no device, since a device's name can hold a person's. What it cannot say yet: whether a
-//!   microphone is missing or refused, since the audio component gets one kind of failure for
-//!   both; and that one gives nothing but silence, as a switch on a headset makes it. Neither
-//!   reaches the HUD, since no contract carries it.
+//!   Bluetooth headset needs. It names no device, since a device's name can hold a person's.
+//! - **Refused is not missing.** A microphone the system keeps from Eileen
+//!   (`StreamHealth::refused`, read by the device thread before each open, on macOS today) is told
+//!   at the first look, not after the 5 s, with why (never asked, refused, or a rule the person
+//!   cannot change) and where to allow it: on a Mac the switch of the app the run was started
+//!   from, its terminal, since macOS holds that app responsible. It stays closed and opens within
+//!   seconds of being allowed, and gets the 5 s for its first buffer from then.
+//! - **Asked once, by a person at a terminal.** `docs/MACOS.md` section 3 asks when the person
+//!   turns listening on, and a person who types `eileen run` at a terminal, not muted, does. So a
+//!   run whose input and output are a terminal ([`foreground`]), not `--muted`, on a system that
+//!   never asked them (`Refusal::NotAsked`, from [`Devices::asking`]), says in one line what it
+//!   asks and why, and has the system ask, before the audio component opens the microphone
+//!   ([`asks`] is the rule, tested in every case). A yes opens it within seconds with no restart;
+//!   a no is told as refused. A background start, a muted run, a test and a microphone already
+//!   allowed or refused never ask; macOS lists an app under its switch only once that app has
+//!   asked, so such a run tells the person how to be asked. What it cannot say yet: whether a
+//!   microphone
+//!   that gives nothing but silence, as a switch on a headset makes it, is missing or refused on
+//!   Windows and Linux, where the audio component gets one kind of failure for both. None of it
+//!   reaches the HUD or a `UserError`, since no contract carries it.
 //! - **Headphones for now.** Nothing takes Eileen's own voice out of what the microphone hears:
 //!   the loopback of the speakers and the echo canceller are a later part. On open speakers she
 //!   would hear her own answer, take it for the user and answer that, or be stopped by it. The
@@ -46,16 +62,20 @@
 //! da0efb5e43), Zed (`crates/audio/src/audio_pipeline.rs` and
 //! `crates/livekit_client/src/lib.rs`, commit 424843ec7f), `LiveKit`'s Rust SDK
 //! (`livekit/src/platform_audio/mod.rs` and `livekit/tests/platform_audio_test.rs`, commit
-//! 3e9c6ef265) and OBS Studio (`plugins/win-wasapi/win-wasapi.cpp`, commit 8057a2e642).
+//! 3e9c6ef265) and OBS Studio (`plugins/win-wasapi/win-wasapi.cpp`, commit 8057a2e642). For the
+//! Mac's refusal: Handy (`src/components/onboarding/usePermissions.ts` and
+//! `src-tauri/src/notices.rs`, commit cbde284ecd) and screenpipe
+//! (`crates/screenpipe-core/src/permissions.rs`, commit 35d8627cb8).
 //! docs/wp/WP2-runtime.md says what was taken and what is better here.
 
 use std::fmt;
+use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use eileen_audio::{
-    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, RenderCallback, SharedSink,
-    SharedSource, StreamFormat, StreamHealth,
+    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, Refusal, RenderCallback,
+    SharedSink, SharedSource, StreamFormat, StreamHealth,
 };
 use eileen_runtime::cli::RunArgs;
 use eileen_stdx::clock::Clock;
@@ -93,6 +113,37 @@ pub struct Devices {
     /// Where a person sees to a microphone that does not work: where this system's settings let
     /// programs use it, by their own name, or its sound settings where no such switch is known.
     pub privacy: &'static str,
+    /// How this system asks the person whether Eileen may use the microphone, where it asks
+    /// before a program may: macOS. Neither read nor called until a run wants the microphone.
+    pub asking: Option<Box<dyn Asks>>,
+}
+
+/// A system that asks the person before a program may use the microphone, as macOS does.
+pub trait Asks: fmt::Debug + Send {
+    /// Why the system keeps the microphone from Eileen now, or `None` where it lets her. It never
+    /// asks the person.
+    fn access(&self) -> Option<Refusal>;
+
+    /// Has the system ask the person, if they were never asked, and returns at once. A yes
+    /// reaches the device thread, which reads the state before each open and opens the
+    /// microphone within seconds, with no restart.
+    fn ask(&self);
+}
+
+/// Whether a run asks the person for the microphone before it opens: only one started in the
+/// `foreground`, by a person at a terminal, and not `muted`, which is that person turning
+/// listening on (docs/MACOS.md section 3), and only while the system never asked them (`access`).
+/// A background start, a muted one and a microphone already allowed or refused never ask.
+#[must_use]
+pub const fn asks(foreground: bool, muted: bool, access: Option<Refusal>) -> bool {
+    foreground && !muted && matches!(access, Some(Refusal::NotAsked))
+}
+
+/// Whether this run was started by a person at a terminal: its input and its output both are
+/// one. A start at sign-in, by a service or through a pipe has neither, and so never asks.
+#[must_use]
+pub fn foreground() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
 /// Which ends [`devices`] makes here, the microphone's and the speakers', for its test.
@@ -107,6 +158,7 @@ pub fn devices() -> Devices {
     Devices {
         sound: Sound { capture: Some(capture), playback: Some(playback) },
         privacy: "Settings > Privacy & security > Microphone, desktop apps included",
+        asking: None,
     }
 }
 
@@ -123,29 +175,74 @@ pub fn devices() -> Devices {
     Devices {
         sound: Sound { capture: Some(capture), playback: Some(playback) },
         privacy: "the desktop's sound settings",
+        asking: None,
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-const MADE: (bool, bool) = (false, false);
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+const MADE: (bool, bool) = (true, true);
 
-/// macOS': none until `eileen_audio` has its `microphone` and `speakers`, which go here as on
-/// Windows, with `(true, true)` in its `MADE`. That crate's root exports them on Windows and Linux
-/// alone today, so the Mac's part has to add macOS to that `cfg`.
-#[cfg(target_os = "macos")]
+/// Whether [`devices`] here comes with a way to ask the person for the microphone, for its test.
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+const ASKS: bool = true;
+
+#[cfg(all(test, not(all(target_os = "macos", target_arch = "aarch64"))))]
+const ASKS: bool = false;
+
+/// The Mac's default microphone and speakers, through Core Audio (`eileen-audio-mac`), on Apple
+/// silicon, the only Mac Eileen supports. macOS lets the app it holds responsible use the
+/// microphone, not Eileen: the terminal a run was started from, until Eileen is an app of her own,
+/// so that is the switch a person is sent to.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[must_use]
 pub fn devices() -> Devices {
+    let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     Devices {
-        sound: Sound::default(),
-        privacy: "System Settings > Privacy & Security > Microphone",
+        sound: Sound { capture: Some(capture), playback: Some(playback) },
+        privacy: "System Settings > Privacy & Security > Microphone, under the app this run was \
+                  started from, such as its terminal",
+        asking: Some(Box::new(Mac)),
     }
 }
 
-#[cfg(all(test, not(any(windows, target_os = "linux", target_os = "macos"))))]
+/// macOS' question for the microphone (`AVCaptureDevice` audio access), through
+/// `eileen-audio-mac`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Debug)]
+struct Mac;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl Asks for Mac {
+    fn access(&self) -> Option<Refusal> {
+        refusal(eileen_audio_mac::microphone_access())
+    }
+
+    fn ask(&self) {
+        // What the state was is read again by the device thread before it opens.
+        let _was = eileen_audio_mac::ask_for_microphone();
+    }
+}
+
+/// Why macOS keeps the microphone from Eileen, as `eileen-audio`'s Core Audio devices say it.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const fn refusal(access: eileen_audio_mac::MicrophoneAccess) -> Option<Refusal> {
+    use eileen_audio_mac::MicrophoneAccess;
+    match access {
+        MicrophoneAccess::Allowed => None,
+        MicrophoneAccess::Undecided => Some(Refusal::NotAsked),
+        MicrophoneAccess::Denied => Some(Refusal::Denied),
+        MicrophoneAccess::Restricted => Some(Refusal::Restricted),
+    }
+}
+
+#[cfg(all(
+    test,
+    not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))
+))]
 const MADE: (bool, bool) = (false, false);
 
-/// Any other system's: none.
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+/// Any other system's, an Intel Mac's included: none.
+#[cfg(not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 #[must_use]
 pub fn devices() -> Devices {
     Devices::default()
@@ -177,16 +274,22 @@ pub const fn is_test(args: &RunArgs) -> bool {
 
 /// The sound of a run with `args`: what its flags `named`, and in place of an end they do not
 /// name the real one `devices` gives, when the run has a speech process (`speech`). The
-/// microphone is never a test's, and `devices` is not called when no end wants it.
+/// microphone is never a test's, and `devices` is not called when no end wants it. A run started
+/// in the `foreground` ([`foreground`]) asks for the microphone first where [`asks`] says so.
 #[must_use]
 pub fn of(
     args: &RunArgs,
     named: Sound,
     speech: bool,
+    foreground: bool,
     clock: &Arc<dyn Clock>,
     devices: impl FnOnce() -> Devices,
 ) -> Sound {
-    let wants = Wants { microphone: !is_test(args), speakers: args.audio_sink.is_none() };
+    let wants = Wants {
+        microphone: !is_test(args),
+        speakers: args.audio_sink.is_none(),
+        start: Start { foreground, muted: args.muted },
+    };
     if !wants.microphone && named.capture.is_none() {
         tracing::warn!(
             name: names::TEST_ROUTE,
@@ -206,11 +309,21 @@ pub fn of(
 struct Wants {
     microphone: bool,
     speakers: bool,
+    start: Start,
+}
+
+/// How a run was started, which says whether it may ask for the microphone.
+#[derive(Clone, Copy)]
+struct Start {
+    /// By a person at a terminal.
+    foreground: bool,
+    /// With `--muted`.
+    muted: bool,
 }
 
 /// The real `devices` a run `wants`, for a run with a speech process, and nothing without one.
 fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) -> Sound {
-    let Devices { sound: Sound { capture, playback }, privacy } = devices;
+    let Devices { sound: Sound { capture, playback }, privacy, asking } = devices;
     let capture = capture.filter(|_| wants.microphone);
     let playback = playback.filter(|_| wants.speakers);
     if !speech && (capture.is_some() || playback.is_some()) {
@@ -222,10 +335,62 @@ fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) ->
         );
         return Sound::default();
     }
-    let missing = match (
-        wants.microphone && capture.is_none(),
-        wants.speakers && playback.is_none(),
-    ) {
+    missing(wants.microphone && capture.is_none(), wants.speakers && playback.is_none());
+    if capture.is_some() && playback.is_some() {
+        tracing::warn!(
+            name: names::SOUND_DEVICE,
+            "Eileen listens to the default microphone and speaks through the default speakers. \
+             Wear headphones for now: on open speakers she would hear herself.",
+        );
+    }
+    // Before the audio component opens the microphone, so the question is up when it first looks.
+    let asked = capture.is_some() && asking.is_some_and(|system| ask(wants.start, &*system));
+    let microphone = Words {
+        device: "microphone",
+        never: format!(
+            "Eileen hears nothing: no microphone is connected, or this computer does not let her \
+             use it. Connect one, or allow it in {privacy}. She listens as soon as it works."
+        ),
+        stopped: format!(
+            "Eileen stopped hearing: the microphone was unplugged, turned off or refused. She \
+             listens again as soon as one works. If it is connected, look in {privacy}."
+        ),
+        now: "Eileen hears now: the microphone works.",
+        back: "Eileen hears again: the microphone works.",
+        privacy,
+        asked,
+        told: Mutex::new(None),
+    };
+    let speakers = Words {
+        device: "speakers",
+        never: "Eileen cannot be heard: no speakers or headphones are connected that work. She \
+                speaks aloud as soon as some do."
+            .to_owned(),
+        stopped: "Eileen cannot be heard any more: the speakers or headphones were unplugged or \
+                  turned off. She speaks aloud again as soon as some work."
+            .to_owned(),
+        now: "Eileen can be heard now: the speakers or headphones work.",
+        back: "Eileen can be heard again: the speakers or headphones work.",
+        privacy,
+        asked: false,
+        told: Mutex::new(None),
+    };
+    let (microphone, speakers) = (Arc::new(microphone), Arc::new(speakers));
+    let heard = |end| -> SharedSource {
+        shared(Told { end, words: Arc::clone(&microphone), clock: Arc::clone(clock) })
+    };
+    Sound {
+        capture: capture.map(heard),
+        playback: playback.map(|end| -> SharedSink {
+            shared(Told { end, words: speakers, clock: Arc::clone(clock) })
+        }),
+    }
+}
+
+/// Says once which ends a run wants that this system has no device for: the `microphone`, the
+/// `speakers`, or both.
+fn missing(microphone: bool, speakers: bool) {
+    let missing = match (microphone, speakers) {
         (true, true) => Some((
             "no_devices",
             "There is no sound on this operating system yet: Eileen cannot use its microphone or \
@@ -245,49 +410,23 @@ fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) ->
     if let Some((reason, said)) = missing {
         tracing::warn!(name: names::SOUND_UNSERVED, reason, "{said}");
     }
-    if capture.is_some() && playback.is_some() {
+}
+
+/// Has `system` ask the person for the microphone, saying so in one line first, when [`asks`]
+/// says a run started so (`start`) should; whether it asked.
+fn ask(start: Start, system: &dyn Asks) -> bool {
+    let asked = asks(start.foreground, start.muted, system.access());
+    if asked {
         tracing::warn!(
             name: names::SOUND_DEVICE,
-            "Eileen listens to the default microphone and speaks through the default speakers. \
-             Wear headphones for now: on open speakers she would hear herself.",
+            device = "microphone",
+            state = "asking",
+            "Eileen is asking this computer to let her use the microphone, so she can hear you: \
+             answer its question, and she listens at once. Without it, typed requests still work.",
         );
+        system.ask();
     }
-    let microphone = Words {
-        device: "microphone",
-        never: format!(
-            "Eileen hears nothing: no microphone is connected, or this computer does not let her \
-             use it. Connect one, or allow it in {privacy}. She listens as soon as it works."
-        ),
-        stopped: format!(
-            "Eileen stopped hearing: the microphone was unplugged, turned off or refused. She \
-             listens again as soon as one works. If it is connected, look in {privacy}."
-        ),
-        now: "Eileen hears now: the microphone works.",
-        back: "Eileen hears again: the microphone works.",
-        told: Mutex::new(None),
-    };
-    let speakers = Words {
-        device: "speakers",
-        never: "Eileen cannot be heard: no speakers or headphones are connected that work. She \
-                speaks aloud as soon as some do."
-            .to_owned(),
-        stopped: "Eileen cannot be heard any more: the speakers or headphones were unplugged or \
-                  turned off. She speaks aloud again as soon as some work."
-            .to_owned(),
-        now: "Eileen can be heard now: the speakers or headphones work.",
-        back: "Eileen can be heard again: the speakers or headphones work.",
-        told: Mutex::new(None),
-    };
-    let (microphone, speakers) = (Arc::new(microphone), Arc::new(speakers));
-    let heard = |end| -> SharedSource {
-        shared(Told { end, words: Arc::clone(&microphone), clock: Arc::clone(clock) })
-    };
-    Sound {
-        capture: capture.map(heard),
-        playback: playback.map(|end| -> SharedSink {
-            shared(Told { end, words: speakers, clock: Arc::clone(clock) })
-        }),
-    }
+    asked
 }
 
 fn shared<T>(end: T) -> Arc<Mutex<T>> {
@@ -309,6 +448,10 @@ struct Words {
     now: &'static str,
     /// One works again, after one had stopped.
     back: &'static str,
+    /// Where a person allows a device this system keeps from Eileen.
+    privacy: &'static str,
+    /// This run asked the person for it, so a question is up until they answer.
+    asked: bool,
     /// What the person was told last, kept across this end's streams: a mute ends the
     /// microphone's, and an unmute with it still missing is no news.
     told: Mutex<Option<State>>,
@@ -320,6 +463,8 @@ enum State {
     NeverWorked,
     Stopped,
     Works,
+    /// The system keeps it from Eileen, so it stays closed until the person allows it.
+    Refused(Refusal),
 }
 
 impl Words {
@@ -334,19 +479,57 @@ impl Words {
             // unmute makes a fresh stream, but it is the same missing device, and its return is
             // told as "again".
             | (Some(State::Stopped), State::Stopped | State::NeverWorked) => return,
-            (None | Some(State::Works), State::NeverWorked) => {
-                ("never_worked", self.never.as_str())
+            (Some(State::Refused(was)), State::Refused(is)) if was == is => return,
+            (None | Some(State::Works | State::Refused(_)), State::NeverWorked) => {
+                ("never_worked", self.never.clone())
             }
-            (None | Some(State::Works | State::NeverWorked), State::Stopped) => {
-                ("stopped", self.stopped.as_str())
+            (None | Some(State::Works | State::NeverWorked | State::Refused(_)), State::Stopped) => {
+                ("stopped", self.stopped.clone())
             }
-            (Some(State::NeverWorked), State::Works) => ("works", self.now),
-            (Some(State::Stopped), State::Works) => ("works", self.back),
+            (Some(State::NeverWorked | State::Refused(_)), State::Works) => {
+                ("works", self.now.to_owned())
+            }
+            (Some(State::Stopped), State::Works) => ("works", self.back.to_owned()),
+            (
+                None | Some(State::NeverWorked | State::Stopped | State::Works | State::Refused(_)),
+                State::Refused(refusal),
+            ) => ("refused", self.refused(refusal)),
         };
         *told = Some(state);
         drop(told);
         // A warning when it works again too: the terminal shows no less, and it told the rest.
         tracing::warn!(name: names::SOUND_DEVICE, device = self.device, state = name, "{said}");
+    }
+
+    /// Why this system keeps the device from Eileen, and what the person can do about it. Only a
+    /// run a person starts at a terminal, not muted, asks them ([`asks`]); here they are told.
+    fn refused(&self, refusal: Refusal) -> String {
+        let (device, privacy) = (self.device, self.privacy);
+        let soon = "she starts within seconds, with no restart";
+        let why = match refusal {
+            // This run asked: the question is up until the person answers it.
+            Refusal::NotAsked if self.asked => format!(
+                "this computer is asking you whether she may use the {device}. Answer its \
+                 question, and if you allow it, {soon}"
+            ),
+            // The system lists an app where it is allowed only once that app has asked, and only
+            // a run a person starts at a terminal, not muted, asks, so that is the one way in.
+            Refusal::NotAsked => format!(
+                "the app this run was started from has never been asked whether she may use the \
+                 {device}, and only a run started in a terminal without --muted asks, so there is \
+                 no switch for it to turn on yet. Start the run in a terminal, without --muted, \
+                 and answer the question this computer asks"
+            ),
+            Refusal::Denied => format!(
+                "this computer does not let her use the {device}. Allow it in {privacy}, and \
+                 {soon}"
+            ),
+            Refusal::Restricted => format!(
+                "a rule on this computer, such as an employer's, does not let her use the \
+                 {device}, and only whoever set it can change that. If they allow it, {soon}"
+            ),
+        };
+        format!("Eileen cannot use the {device}: {why}.")
     }
 }
 
@@ -407,13 +590,20 @@ impl AudioStream for ToldStream {
 
     fn health(&mut self) -> StreamHealth {
         let health = self.stream.health();
-        let state = match (health.stalled, health.devices) {
+        let state = match (health.refused, health.stalled, health.devices) {
+            // The cause before what follows from it: a refused device gives no buffers either.
+            // The first buffer's allowance starts again when it is allowed, as the device thread
+            // opens it only then.
+            (Some(refusal), _, _) => {
+                self.started = mono(&*self.clock);
+                Some(State::Refused(refusal))
+            }
             // Not a buffer yet, and not long enough to say it is missing.
-            (false, 0) => None,
-            (true, 0) => (mono(&*self.clock).saturating_sub(self.started) >= FIRST_BUFFER)
+            (None, false, 0) => None,
+            (None, true, 0) => (mono(&*self.clock).saturating_sub(self.started) >= FIRST_BUFFER)
                 .then_some(State::NeverWorked),
-            (true, _) => Some(State::Stopped),
-            (false, _) => Some(State::Works),
+            (None, true, _) => Some(State::Stopped),
+            (None, false, _) => Some(State::Works),
         };
         if let Some(state) = state {
             self.words.tell(state);

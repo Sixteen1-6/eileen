@@ -75,7 +75,8 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     // changes none that the Eileen holding the owner's pipe reads.
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
-    let sound = sound::of(args, sound, speech.transport.is_some(), root.clock, sound::devices);
+    let speaks = speech.transport.is_some();
+    let sound = sound::of(args, sound, speaks, sound::foreground(), root.clock, sound::devices);
     let config = core_config();
     let registry = Registry { sessions: made.sessions, probe };
     let models = models(args, root, registry, &config.config.routing, &doing, stub);
