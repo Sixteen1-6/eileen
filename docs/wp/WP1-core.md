@@ -581,7 +581,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   task that forwards the speech process's events, ahead of its next input, so it comes before
   every event caused at or after it. A stamp the core's full queue refuses is kept and sent again
   on the loop's next turn, a newer edge replacing it, because a lost release would leave the call
-  open and every later command private. The core feeds the stamps to `CallFrames`, keeps the
+  open and every later command private. While it is owed every other input is refused too, so
+  none overtakes it, and each refused edge is counted once in the `core.inputs` report. The core feeds the stamps to `CallFrames`, keeps the
   earliest start frame of the turn being heard (`CallFrames::started`), marks a turn whose start
   already meets a call at once, so its partial words never steer a barge-in, and at the turn's
   end marks it call speech when `CallFrames::ended` says its frames, pre-roll included, meet a
@@ -611,8 +612,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   after the call is always routed without the mark, which models the pipeline once the mark goes;
   with it, some are still dropped, and the test asserts that too);
   `eileen-audio::it::speech_pipe::calls::*` (the stamp's frame and order, a stamp sent again
-  after the core's full queue refused it, a stamp read when its edge came though a write
-  waited); and
+  after the core's full queue refused it, a newer edge replacing an owed one and counted once, a
+  stamp read when its edge came though a write waited);
+  `eileen-audio::link::tests::an_input_is_refused_while_a_stamp_the_queue_refused_is_owed_so_it_never_overtakes_it`;
+  and
   `eileen-record::it::trim::trim_keeps_every_call_stamp_before_the_turn_since_the_core_adds_their_spans_up`.
   Prior art: Pipecat's user mute strategies judge by arrival
   (`src/pipecat/turns/user_mute/`, `bf3cf086`); LiveKit Agents rebuilds a start as wall time

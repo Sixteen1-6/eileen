@@ -10,8 +10,8 @@ use eileen_contracts::ids::SpeakId;
 use eileen_contracts::speech::VoiceEvent;
 use tokio::time::sleep;
 
-use super::{FIRST, Rig, SECOND, Say, Setup, clip, speak_cmd, voice};
-use crate::support::ms;
+use super::{FIRST, Rig, SECOND, Say, Setup, channel_full, clip, speak_cmd, voice};
+use crate::support::{logged, ms};
 
 /// What the core heard, cut down to what the order is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,4 +120,33 @@ async fn a_call_is_stamped_when_its_edge_comes_though_a_write_is_waiting() {
     // only after the wait would be past 250.
     assert!((186..=194).contains(frame), "stamped when it came, {frame}");
     rig.stop().await;
+}
+
+#[test]
+fn of_two_edges_that_come_while_the_queue_is_full_only_the_newer_arrives_and_each_counts_once() {
+    let ((full, got), captured) = logged(async {
+        // The queue holds one input, and a `SpeakDone` fills it first; the take and the release
+        // both come before there is room, and the link tries the owed stamp on every turn.
+        let mut rig = Rig::start_with(
+            clip(Duration::from_secs(10), &[]),
+            Setup { inputs: 1, ..Setup::default() },
+        );
+        sleep(ms(500)).await;
+        rig.speech(speak_cmd(SpeakId::from_parts(1, 1))).await;
+        rig.effect(Effect::Audio(AudioCmd::MicElsewhere(true))).await;
+        rig.effect(Effect::Audio(AudioCmd::MicElsewhere(false))).await;
+        sleep(ms(300)).await;
+        let full = stamps(&mut rig);
+        sleep(ms(1_100)).await;
+        let got = stamps(&mut rig);
+        rig.stop().await;
+        (full, got)
+    });
+    assert_eq!(full, [], "the queue was full");
+    assert!(matches!(got.as_slice(), [Heard::Stamp { held: false, .. }]), "the newer: {got:?}");
+    assert_eq!(
+        channel_full(&captured, "core.inputs"),
+        [(Some(1), Some(2))],
+        "each refused edge counted the first time only, however often it was tried"
+    );
 }

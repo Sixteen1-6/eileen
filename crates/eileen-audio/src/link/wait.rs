@@ -98,10 +98,21 @@ pub(super) struct Incoming {
     /// Effects that came while a write or a read waited, oldest first; at most
     /// [`PARKED_EFFECTS`].
     pub(super) parked: VecDeque<Envelope<Effect>>,
-    /// The latest call edge the core's queue has not taken yet, as `held` and the frame it was
-    /// stamped with. A newer edge replaces it: a release whose take was lost counts back to the
-    /// last call, and a take whose release was lost joins the two calls, both on the private side.
-    pub(super) stamp: Option<(bool, u64)>,
+    /// The latest call edge the core's queue has not taken yet. A newer edge replaces it: a
+    /// release whose take was lost counts back to the last call, and a take whose release was
+    /// lost joins the two calls, both on the private side.
+    pub(super) stamp: Option<Stamp>,
+}
+
+/// A call edge the core's queue has not taken yet.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Stamp {
+    /// The call holds the microphone from this frame on.
+    pub(super) held: bool,
+    /// The `seq` of the next frame captured when the edge came.
+    pub(super) frame: u64,
+    /// The queue refused it once already, so it was counted as a refused input.
+    pub(super) refused: bool,
 }
 
 impl Incoming {
@@ -143,7 +154,7 @@ impl Incoming {
         self.next = Some(next_effect(source));
         if let Effect::Audio(AudioCmd::MicElsewhere(held)) = envelope.body {
             // Read now, not once a wait is over: no frame captured later is in it.
-            self.stamp = Some((held, capture.ring.next_seq()));
+            self.stamp = Some(Stamp { held, frame: capture.ring.next_seq(), refused: false });
             return;
         }
         if matches!(envelope.body, Effect::Audio(AudioCmd::SetCapture(false))) {
