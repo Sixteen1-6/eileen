@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use std::future::pending;
 use std::io;
 use std::net::IpAddr;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,19 +16,21 @@ use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentPage, AgentState, AnswerAgent, QuestionPart, ReadAgent,
     RouteOffer, StartAgent, TellAgent, name,
 };
+use eileen_mesh::agents::NO_AGENT;
 use eileen_mesh::backend::{
-    Carried, Carry as _, Happened, MeshBackend, MeshEvent, Pending, Question,
+    Carried, Carry as _, Happened, MeshBackend, MeshError, MeshEvent, Pending, Question,
 };
 use eileen_mesh::conn::End;
 use eileen_mesh::host::{Host, Running, Session, SessionStarter, Told};
 use eileen_mesh::node::MachineId;
 use eileen_mesh::roster::Roster;
-use eileen_mesh::serve::{Listener, Network, Node, Parts, Service, Way, Wire};
+use eileen_mesh::serve::{Later, Listener, Network, Node, Parts, Service, Way, Wire};
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
 use serde_json::Value;
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
 use super::sim::{Draw, Fault, net, roster};
@@ -93,7 +94,7 @@ struct Bad {
     away: Instant,
     /// Whether every connection fails.
     fails: bool,
-    connections: u32,
+    connections: Vec<JoinHandle<()>>,
 }
 
 impl Bad {
@@ -106,19 +107,18 @@ impl Bad {
         if self.fails && Instant::now() < self.away {
             return None;
         }
-        self.connections += 1;
         let faults = [Fault::Cut, Fault::Silence, Fault::Damage];
         let fault = faults[usize::try_from(self.draw.below(3)).unwrap()];
         let fault = if self.fails { fault } else { Fault::None };
         let net = net(&mut self.draw, fault, 4000);
-        spawn("test.net", net.run);
+        self.connections.push(spawn("test.net", net.run));
         self.home.try_send(Box::new(net.far)).unwrap();
         Some(Box::new(net.near))
     }
 }
 
 impl Network for Dials {
-    fn ways<'a>(&'a self, _: &'a str) -> Pin<Box<dyn Future<Output = Vec<Way>> + Send + 'a>> {
+    fn ways<'a>(&'a self, _: &'a str) -> Later<'a, Vec<Way>> {
         let bad = Arc::clone(&self.0);
         let way: Way = Box::pin(async move { bad.lock().unwrap().open().ok_or(End::Unreachable) });
         Box::pin(async { vec![way] })
@@ -130,7 +130,7 @@ struct Dials(Arc<Mutex<Bad>>);
 struct Listens(mpsc::Receiver<Wire>);
 
 impl Listener for Listens {
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = io::Result<(Wire, IpAddr)>> + Send + '_>> {
+    fn accept(&mut self) -> Later<'_, io::Result<(Wire, IpAddr)>> {
         Box::pin(async {
             match self.0.recv().await {
                 Some(wire) => Ok((wire, [10, 0, 0, 2].into())),
@@ -140,7 +140,12 @@ impl Listener for Listens {
     }
 }
 
-fn node(roster: Roster, host: Host, network: Box<dyn Network>, mut draw: Draw) -> (Node, Service) {
+pub(super) fn node(
+    roster: Roster,
+    host: Host,
+    network: Box<dyn Network>,
+    mut draw: Draw,
+) -> (Node, Service) {
     let random = Mutex::new(Draw(draw.next()));
     Node::new(Parts {
         roster,
@@ -242,33 +247,37 @@ fn listen(inbox: &mut Receiver<MeshEvent>, heard: &mut BTreeMap<AgentId, Vec<Age
     }
 }
 
+fn player(log: &Log, seed: u64) -> Host {
+    let player = Player { log: Arc::clone(log), seed };
+    Host::new(Box::new(player), Arc::new(ManualClock::new(WallTime(5))))
+}
+
+/// Two paired computers, of which the second dials the first, and the network between them.
+fn two(draw: &mut Draw) -> (Roster, Roster, Arc<Mutex<Bad>>, Box<dyn Listener>) {
+    let (mut one, mut two) = (roster(1), roster(2));
+    one.pair(two.keys().public(), "two", None).unwrap();
+    two.pair(one.keys().public(), "one", Some("home:1")).unwrap();
+    let (home, dialled) = mpsc::channel(16);
+    let (draw, away) = (Draw(draw.next()), Instant::now());
+    let bad = Bad { draw, home, away, fails: true, connections: Vec::new() };
+    (one, two, Arc::new(Mutex::new(bad)), Box::new(Listens(dialled)))
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_network() {
     let mut connections = 0;
     for seed in 0..50 {
         let mut draw = Draw(seed);
-        let (mut one, mut two) = (roster(1), roster(2));
-        one.pair(two.keys().public(), "two", None).unwrap();
-        two.pair(one.keys().public(), "one", Some("home:1")).unwrap();
+        let (one, two, bad, listener) = two(&mut draw);
         let machine = two.machine().clone();
-        let log = Log::default();
-        let player = |log: &Log| -> Host {
-            let player = Player { log: Arc::clone(log), seed };
-            Host::new(Box::new(player), Arc::new(ManualClock::new(WallTime(5))))
-        };
-        let (home, dialled) = mpsc::channel(16);
-        let away = Instant::now();
-        let bad = Bad { draw: Draw(draw.next()), home, away, fails: true, connections: 0 };
-        let bad = Arc::new(Mutex::new(bad));
         let dials = || Box::new(Dials(Arc::clone(&bad)));
-
-        let host = player(&log);
-        let (home, serves) = node(one, player(&Log::default()), dials(), Draw(draw.next()));
+        let log = Log::default();
+        let host = player(&log, seed);
+        let (home, serves) = node(one, player(&Log::default(), 0), dials(), Draw(draw.next()));
         let (_, works) = node(two, host.clone(), dials(), Draw(draw.next()));
         let mut inbox = home.events();
         let home = Carried(home);
         let both = async {
-            let listener: Box<dyn Listener> = Box::new(Listens(dialled));
             tokio::join!(serves.run(Some(listener), pending()), works.run(None, pending()));
         };
         let jobs: [_; AGENTS as usize] = [Draw(draw.next()), Draw(draw.next()), Draw(draw.next())];
@@ -307,7 +316,105 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
             assert_eq!(heard, did, "seed {seed}: what home heard is what was done");
         };
         tokio::select! { () = person => {}, () = both => panic!("a node ended") }
-        connections += bad.lock().unwrap().connections;
+        connections += bad.lock().unwrap().connections.len();
     }
     assert!(connections > 300, "the connections do fail: {connections}");
+}
+
+/// Gives an order until it has an answer. `None` when Eileen started anew there meanwhile.
+async fn order<'a, T>(ask: impl Fn() -> Pending<'a, T>) -> Option<T> {
+    loop {
+        match ask().await {
+            Ok(answer) => return Some(answer),
+            Err(MeshError::Restarted) => return None,
+            Err(MeshError::Refused(refusal)) if refusal.code == NO_AGENT => return None,
+            Err(error) => assert!(error.may_pass(), "{error}"),
+        }
+        sleep(SECOND).await;
+    }
+}
+
+/// Gives one agent work until it is gone. Gives all that it may have been told, and whether it was
+/// there at all.
+async fn work(
+    home: &Home,
+    machine: &MachineId,
+    agent: AgentId,
+    mut draw: Draw,
+) -> (Vec<String>, bool) {
+    let mut words = vec!["begin".to_owned()];
+    let start = StartAgent {
+        agent,
+        route: Route::CLAUDE,
+        label: "fixer".to_owned(),
+        folder: "~/work".to_owned(),
+        model: None,
+        task: "begin".to_owned(),
+    };
+    if order(|| home.start(machine, start.clone())).await.is_none() {
+        return (words, false);
+    }
+    for turn in 0.. {
+        sleep(Duration::from_millis(draw.below(9000))).await;
+        let text = format!("turn {turn}");
+        words.push(text.clone());
+        let input = AgentInputId::from_parts(turn, draw.next().into());
+        if order(|| home.tell(machine, TellAgent { agent, input, text: text.clone() }))
+            .await
+            .is_none()
+        {
+            break;
+        }
+    }
+    (words, true)
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_order_is_carried_out_twice_though_eileen_crashes_there_again_and_again() {
+    let (mut never_there, mut all) = (0, 0);
+    for seed in 0..50 {
+        let mut draw = Draw(seed);
+        let (one, two, bad, listener) = two(&mut draw);
+        let machine = two.machine().clone();
+        let dials = || Box::new(Dials(Arc::clone(&bad)));
+        // What every run there was told.
+        let log = Log::default();
+        let (home, serves) = node(one, player(&Log::default(), 0), dials(), Draw(draw.next()));
+        let home = Carried(home);
+        let [first, second, third, mut crashes] = [(); 4].map(|()| Draw(draw.next()));
+        let crashes = async {
+            loop {
+                let (two, host) = (Roster::read(&two.write()).unwrap(), player(&log, seed));
+                let (_, works) = node(two, host, dials(), Draw(crashes.next()));
+                let lasts = Duration::from_millis(crashes.below(60_000));
+                assert!(timeout(lasts, works.run(None, pending())).await.is_err(), "it ended");
+                // It has no time for a goodbye.
+                bad.lock().unwrap().connections.iter().for_each(JoinHandle::abort);
+            }
+        };
+        let person = async {
+            while home.machines().await.unwrap()[0].id.is_none() {
+                sleep(SECOND).await;
+            }
+            let ids = [1, 2, 3].map(|number| AgentId::from_parts(1, number));
+            let [one, two, three] = ids;
+            let words = tokio::join!(
+                work(&home, &machine, one, first),
+                work(&home, &machine, two, second),
+                work(&home, &machine, three, third),
+            );
+            for (id, (words, there)) in ids.into_iter().zip([words.0, words.1, words.2]) {
+                let told = log.lock().unwrap().get(&id).cloned().unwrap_or_default();
+                assert!(words.starts_with(&told), "seed {seed}: {told:?} of {words:?}");
+                assert!(!there || !told.is_empty(), "seed {seed}: it never began");
+                (never_there, all) = (never_there + usize::from(!there), all + 1);
+            }
+        };
+        tokio::select! {
+            () = person => {}
+            () = crashes => {}
+            () = serves.run(Some(listener), pending()) => panic!("a node ended"),
+        }
+    }
+    assert!((10..all / 2).contains(&never_there), "some crashes hit a start: {never_there}");
 }

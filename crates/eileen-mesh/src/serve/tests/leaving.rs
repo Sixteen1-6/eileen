@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep, timeout};
 use super::world::{Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts};
 use super::{SECOND, list, told};
 use crate::backend::{Carry as _, Happened, MeshError, Reach};
-use crate::conn::{CLOSE_DEADLINE, End};
+use crate::conn::{CLOSE_DEADLINE, End, SILENT_AFTER};
 use crate::host::STOP_DEADLINE;
 use crate::host::tests::{self as host, ended, page, settle, start};
 use crate::remote::AWAY_DEADLINE;
@@ -67,6 +67,35 @@ async fn nothing_is_started_twice_when_eileen_starts_anew_on_the_other_computer(
     assert_eq!((again, second.agents()), (Err(MeshError::Restarted), 0));
     home.node.carry(&worker, name::START, start(3, "work")).await.unwrap();
     assert_eq!(second.agents(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_order_whose_answer_was_lost_says_so_and_can_be_given_again() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    wires.delay(HOME, SECOND / 10);
+    let node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    let worker = id(2);
+    let order = home.node.carry(&worker, name::START, start(1, "work"));
+    let vanishes = async {
+        while node.agents() == 0 {
+            sleep(SECOND / 100).await;
+        }
+        // Its answer is on the way.
+        wires.all(HOME, Line::Held);
+        wires.dark(HOME, true);
+        Instant::now()
+    };
+    let (answer, vanished) = tokio::join!(order, vanishes);
+    assert_eq!(answer, Err(MeshError::NoAnswer));
+    assert!(vanished.elapsed() <= SILENT_AFTER + AWAY_DEADLINE, "{:?}", vanished.elapsed());
+    wires.dark(HOME, false);
+    home.is_up().await;
+    // It is the same run, and knows that it did this.
+    home.node.carry(&worker, name::START, start(1, "work")).await.unwrap();
+    assert_eq!(node.agents(), 1);
 }
 
 #[tokio::test(start_paused = true)]

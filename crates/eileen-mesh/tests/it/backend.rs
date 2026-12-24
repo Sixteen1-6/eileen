@@ -1,5 +1,6 @@
 //! The conformance suite of `MeshBackend` on each way there is to an agent.
 
+use std::future::pending;
 use std::sync::Arc;
 
 use eileen_contracts::ids::WallTime;
@@ -8,11 +9,15 @@ use eileen_mesh::backend::{
 };
 use eileen_mesh::host::Host;
 use eileen_mesh::node::{Body, MachineId};
+use eileen_mesh::serve::Tcp;
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
+use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 
 use self::suite::{Bench, Player, every_case};
+use super::jobs::node;
+use super::sim::{Draw, roster};
 
 #[path = "../conformance/backend.rs"]
 mod suite;
@@ -24,9 +29,13 @@ struct Beside {
     events: Sender<MeshEvent>,
 }
 
+fn host() -> Host {
+    Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(5))))
+}
+
 impl Beside {
     fn new(machine: MachineId) -> Self {
-        let host = Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(5))));
+        let host = host();
         let (events, _) = broadcast::channel(1024);
         let (mut news, tell, from) = (host.news(), events.clone(), machine.clone());
         spawn("test.news", async move {
@@ -65,4 +74,28 @@ async fn a_host_in_this_process_conforms() {
     let machine = MachineId::from_random([1; 16]);
     let backend = Carried(Beside::new(machine.clone()));
     every_case(&Bench { backend: &backend, machine }).await;
+}
+
+/// Two whole nodes and a real connection between them, as the commands run them.
+#[tokio::test]
+async fn another_computer_over_tcp_conforms() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let place = listener.local_addr().unwrap().to_string();
+    let (mut one, mut two) = (roster(1), roster(2));
+    one.pair(two.keys().public(), "two", None).unwrap();
+    two.pair(one.keys().public(), "one", Some(&place)).unwrap();
+    let machine = two.machine().clone();
+    let (home, serves) = node(one, host(), Box::new(Tcp::default()), Draw(1));
+    let (_, works) = node(two, host(), Box::new(Tcp::default()), Draw(2));
+    let mut events = home.events();
+    let backend = Carried(home);
+    let cases = async {
+        assert_eq!(events.recv().await.unwrap().what, Happened::Up);
+        every_case(&Bench { backend: &backend, machine }).await;
+    };
+    tokio::select! {
+        () = cases => {}
+        () = serves.run(Some(Box::new(listener)), pending()) => panic!("the home ended"),
+        () = works.run(None, pending()) => panic!("the other computer ended"),
+    }
 }
