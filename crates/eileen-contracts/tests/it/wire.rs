@@ -1,8 +1,8 @@
 //! The wire forms BUILD.md writes out, checked against the types: the dispatcher's rebuilt
 //! tool arguments and the shim's pipe lines (section 3.3.9), the `approve` call and reply as
 //! the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5), the HUD's
-//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input and a worker's readiness
-//! and refusal events (3.3.3) and a recording line (3.3.16).
+//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's readiness and
+//! refusal events and why a brain ended (3.3.3), and a recording line (3.3.16).
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
