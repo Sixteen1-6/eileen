@@ -2,6 +2,7 @@
 //! every connection to it.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use blake3::Hash;
 use eileen_contracts::ids::AgentId;
@@ -24,6 +25,9 @@ mod tests;
 /// How many of the latest requests are remembered, of this run of the computer and of those before.
 const REMEMBERED: usize = 1024;
 
+/// Why a request that was never made ends after a sleep.
+pub(super) const SLEPT: &str = "this computer was asleep meanwhile";
+
 /// How a request ends.
 pub(super) type Answer = Result<Body, MeshError>;
 
@@ -33,6 +37,8 @@ struct Order {
     name: String,
     with: Body,
     asker: oneshot::Sender<Answer>,
+    /// When it was asked.
+    asked: Duration,
     /// Whether it is on its way over this connection.
     open: bool,
     /// Whether it ever was, over any: the computer may have done it.
@@ -89,7 +95,15 @@ pub(super) struct State {
 impl State {
     /// A new connection to `run` of the computer is there. What was on its way over the last one is
     /// to be made again, in its order and before anything newer.
-    pub(super) fn up(&mut self, run: &RunId) -> Vec<Happened> {
+    ///
+    /// What was asked before `since` ends instead. Only a sleep of this computer leaves any of it
+    /// here, and by now nobody may want it done.
+    pub(super) fn up(&mut self, run: &RunId, since: Duration) -> Vec<Happened> {
+        for (_, order) in self.orders.extract_if(.., |_, order| order.asked < since) {
+            let away = || MeshError::Away(SLEPT.to_owned());
+            // Nobody may wait for it any more.
+            drop(order.asker.send(Err(if order.made { MeshError::NoAnswer } else { away() })));
+        }
         self.open.clear();
         self.list = Listing::Wanted;
         self.follow.again();
@@ -104,19 +118,22 @@ impl State {
         self.follow.start_over()
     }
 
-    /// Takes a request, and gives its number. `None` when [`MAX_CARRIED`] wait already.
+    /// Takes a request that is asked `now`, and gives its number. `None` when [`MAX_CARRIED`] wait
+    /// already.
     pub(super) fn ask(
         &mut self,
         name: &str,
         with: Body,
         asker: oneshot::Sender<Answer>,
+        now: Duration,
     ) -> Option<u64> {
         self.drop_unwanted();
         if self.orders.len() >= MAX_CARRIED {
             return None;
         }
         self.number = self.number.wrapping_add(1);
-        let order = Order { name: name.to_owned(), with, asker, open: false, made: false };
+        let name = name.to_owned();
+        let order = Order { name, with, asker, asked: now, open: false, made: false };
         self.orders.insert(self.number, order);
         Some(self.number)
     }

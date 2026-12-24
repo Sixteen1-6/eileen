@@ -7,7 +7,7 @@ use std::time::Duration;
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
 use tokio::sync::broadcast;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep};
 
 use super::Node;
 use super::dial::dial;
@@ -24,9 +24,6 @@ use crate::roster::Paired;
 
 /// How often a connection in doubt is looked at, since it may only have been slow.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
-/// How long a connection must last until its end counts as a first failure again. Two copies of one
-/// computer, which take the connection from each other, would else do so several times a second.
-const STEADY_AFTER: Duration = Duration::from_secs(10);
 
 /// This node's side of a paired computer, for as long as that one is paired as it is.
 pub(super) struct Contact {
@@ -159,15 +156,15 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
     let mut redial = Redial::default();
     let mut up_at = Instant::now();
     loop {
-        let now = Instant::now();
-        let doubt = link.as_ref().map_or(now, |link| link.heard_at() + DOUBT_AFTER);
-        if doubt <= now {
+        let quiet = link.as_mut().map_or(DOUBT_AFTER, Link::quiet);
+        let left = DOUBT_AFTER.saturating_sub(quiet);
+        if left.is_zero() {
             dialled.get_or_insert_with(|| dials(Duration::ZERO));
         } else if turn.try_lock().is_ok() {
             // The connection is well after all, and another would only take its place.
             dialled = None;
         }
-        let look = if dialled.is_some() { now + LOOK_EVERY } else { doubt };
+        let look = if dialled.is_some() { LOOK_EVERY } else { left };
         let next = tokio::select! {
             biased;
             conn = newer.recv() => conn.map_or(Next::Leave, |conn| Next::Up(Box::new(conn))),
@@ -179,7 +176,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
                 Some(link) => link.run().await,
                 None => pending().await,
             } } => Next::Ended(end),
-            () = sleep_until(look), if link.is_some() => continue,
+            () = sleep(look), if link.is_some() => continue,
         };
         match next {
             Next::Up(conn) => {
@@ -202,10 +199,9 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
             Next::Ended(end) => {
                 link = None;
                 contact.away(&end.to_string(), AWAY_DEADLINE, node.now());
-                if up_at.elapsed() >= STEADY_AFTER {
-                    redial.up();
-                }
-                let wait = redial.after(end, node.jitter());
+                // Two copies of one computer take the connection from each other, and would do so
+                // several times a second if each one counted as the first to fail.
+                let wait = redial.after(end, up_at.elapsed(), node.jitter());
                 dialled.get_or_insert_with(|| dials(wait));
             }
         }

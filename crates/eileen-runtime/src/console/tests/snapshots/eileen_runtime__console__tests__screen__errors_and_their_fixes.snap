@@ -6,8 +6,8 @@ job    the render accepted: a general task on Claude
 error  The render stopped\u{1b}[2J, and the app gave no reason for it.
 error  The render stopped\u{1b}[2J, and the app gave no reason for it. To fix
      | it, open https://example.com/help
-error  The render stopped\u{1b}[2J, and the app gave no reason for it. To find
-     | out why, run: eileen doctor claude
+error  The render stopped\u{1b}[2J, and the app gave no reason for it. To check
+     | it, run: eileen doctor claude
 error  The render stopped\u{1b}[2J, and the app gave no reason for it. To fix
      | it, set voice.speed to 1
 error  The render stopped\u{1b}[2J, and the app gave no reason for it. To fix

@@ -24,8 +24,8 @@
 //! What ends or replaces an unsure turn before that, and what becomes of its words, which stay
 //! off the bus:
 //! - It ends or fails, or the brain's process exits, with nothing said: greyed, so that a click
-//!   can run them. A failure is apologised for too, as on any turn. Text kept back is spoken
-//!   instead, and the words are then known.
+//!   can run them. A failure is apologised for too, or told by its reason, as on any turn. Text
+//!   kept back is spoken instead, and the words are then known.
 //! - A command stops it, sent or not (`drop_reply`: the time, stop, cancel, mute, "go on" with
 //!   something to play, one not built yet): greyed, even with a whole answer kept back.
 //! - A new turn for the brain, sent or not, takes them on: both are asked as one.

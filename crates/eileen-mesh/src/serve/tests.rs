@@ -243,6 +243,33 @@ async fn what_somebody_answered_is_shown_before_that_nobody_was_there() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_connection_that_held_for_a_while_is_replaced_at_once_each_time_it_is_cut() {
+    let wires = Wires::default();
+    let (home, _node) = connected(&wires).await;
+    for cut in 1..=10 {
+        sleep(100 * SECOND).await;
+        wires.all(HOME, Line::Cut);
+        let began = Instant::now();
+        list(&home, 2).await.unwrap();
+        assert!(began.elapsed() < SECOND, "cut {cut} took {:?}", began.elapsed());
+        assert_eq!(wires.opened(HOME), 1 + cut);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_refuses_is_dialled_ever_more_slowly() {
+    let wires = Wires::default();
+    let (_, node) = paired();
+    // The home has forgotten this computer.
+    let home = parts(world::roster(1), &wires, 1);
+    let _home = Computer::start(home, Some(wires.listen(HOME).1));
+    let _node = Computer::start(parts(node, &wires, 2), None);
+    sleep(100 * SECOND).await;
+    let dials = wires.opened(HOME);
+    assert!((5..12).contains(&dials), "{dials} in 100 s");
+}
+
+#[tokio::test(start_paused = true)]
 async fn two_copies_of_a_computer_do_not_fight_over_the_connection() {
     let wires = Wires::default();
     let (home, node) = connected(&wires).await;

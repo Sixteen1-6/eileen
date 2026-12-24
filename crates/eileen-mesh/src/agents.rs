@@ -3,8 +3,9 @@
 //! [`Order`] for the caller to carry out, and [`Agents::record`] takes what a session then did.
 //!
 //! - **Asking twice is asking once.** The asker makes the ids, so a request that comes again
-//!   after a lost connection gets the same answer and no second order. One that comes again
-//!   with other contents is refused ([`CONFLICT`]).
+//!   after a lost connection gets the same answer and no second order, for as long as this node
+//!   runs ([`crate::node::RunId`]). One that comes again with other contents is refused
+//!   ([`CONFLICT`]).
 //! - **Every entry has a number**, one more than the last, and what is dropped to keep within
 //!   [`KEPT_ENTRIES`] and [`KEPT_BYTES`] shows in [`AgentPage::first_kept`]. An open question is
 //!   kept until it is settled, however much comes after it.

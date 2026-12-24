@@ -306,6 +306,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "npm_lock"
+path = "fuzz_targets/npm_lock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "recording"
 path = "fuzz_targets/recording.rs"
 test = false

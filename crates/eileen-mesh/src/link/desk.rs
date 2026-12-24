@@ -42,7 +42,8 @@ impl Offer {
     }
 }
 
-/// Where a listener keeps its pairing offer.
+/// Where a listener keeps its pairing offer. The times it is given count sleep too
+/// ([`crate::elapsed::Elapsed`]): a code's minute does not wait for a computer that sleeps.
 #[derive(Debug, Default)]
 pub struct Desk {
     offer: Option<(Offer, Duration)>,
