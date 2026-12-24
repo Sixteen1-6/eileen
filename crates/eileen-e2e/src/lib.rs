@@ -1,13 +1,14 @@
 //! Eileen's end-to-end tools (BUILD.md sections 4.7 and 4.8): benchmarks B1 to B10 and
 //! B8-curve with A/B runs against the base binary, the soak runner, fleet ingest and clustering,
-//! and the result validation behind `cargo xtask fleet-validate`. Development only. A lib and the
-//! `eileen-e2e` binary that `cargo xtask` dispatches to. A stub until WP9 builds it; the stub
-//! binary says each command is not built yet.
+//! the result validation behind `cargo xtask fleet-validate`, and the evaluation framework of
+//! section 4.9 ([`eval`]). Development only. A lib and the `eileen-e2e` binary that `cargo xtask`
+//! dispatches to. Only the judging half of [`eval`] is built; every command says it is not built
+//! yet.
 //!
 //! # Owns
 //!
-//! - The benchmarks and their A/B judgement (alternating runs, Mann-Whitney, strata), and the
-//!   results history on the `devhub` branch.
+//! - The benchmarks and their A/B judgement (alternating runs, Mann-Whitney, strata), the
+//!   evaluation framework's statistics and verdicts, and the results history on `devhub`.
 //! - The soak runner, fleet ingest and triage, and result validation.
 //! - The commands `cargo xtask` dispatches here: `bench`, `triage` and `fleet-validate`
 //!   ([`cli`]).
@@ -23,6 +24,9 @@
 //!   recorded (WP9 adds the test).
 //! - Result files and comments are untrusted data, parsed by the fuzzed `fleet_result` parser
 //!   (WP9 acceptance 4 and 7).
+//! - A comparison's unit is the case, never the run, and a run that broke is neither a pass nor a
+//!   fail (tests `eval::tests::a_useless_skill_is_rarely_called_a_help_or_a_harm` and
+//!   `eval::tests::a_run_that_broke_is_neither_a_pass_nor_a_fail`).
 //!
 //! # Boundaries
 //!
@@ -59,3 +63,4 @@
 #![forbid(unsafe_code)]
 
 pub mod cli;
+pub mod eval;
