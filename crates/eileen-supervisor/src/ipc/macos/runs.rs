@@ -20,9 +20,9 @@
 //!
 //! - One of another boot, with whatever else is in the folder. Nothing outlives a boot.
 //! - One whose run has ended, once nothing the run started lives. The kernel counts the processes
-//!   a coalition has had and those that have ended. When every process of the run's coalition is
-//!   shown to be outside the run, and they are as many as live in it by that count, which did not
-//!   move meanwhile, then none was missed in a fork or an exit, and none can come.
+//!   a coalition has had and those that have ended. When the processes that are shown to be in the
+//!   run's coalition and outside the run are as many as live in it by that count, read after them,
+//!   then none was missed in a fork or an exit, and none can come.
 //! - One whose run has ended, while an earlier one of the same coalition stays. No chain of living
 //!   parents goes through a process that has ended, so whoever is outside the earlier run is
 //!   outside this one: older than both, of another coalition, or by a chain that meets neither.
@@ -44,7 +44,7 @@
 //! too. Better here: no process can get its number, as it can an id and a program's name, or shed
 //! its parents, as it can the variable GitHub's runner looks for (`JobExtension.cs`, cf65f3ec).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -252,28 +252,40 @@ pub(super) fn has_ended(kernel: &impl Kernel, run: Run) -> bool {
 
 /// Whether nothing that `run` started lives, for a run that starts nothing more.
 pub(super) fn left_nothing(kernel: &impl Kernel, run: Run) -> bool {
-    (0..LOOKS).any(|_| finds_nothing(kernel, run).unwrap_or(false))
+    let mut outside = BTreeMap::new();
+    (0..LOOKS).any(|_| finds_nothing(kernel, run, &mut outside).unwrap_or(false))
 }
 
-/// One look at every process of `run`'s coalition: whether all that live in it are shown to be
-/// outside the run, and none started or ended meanwhile.
-fn finds_nothing(kernel: &impl Kernel, run: Run) -> io::Result<bool> {
-    let (had, ended) = kernel.had_and_ended(run.coalition)?;
-    let mut outside = BTreeSet::new();
+/// One look at the processes of `run`'s coalition: whether as many of them as live are shown to be
+/// outside the run. `outside` holds those shown so far, by their ids with their numbers.
+///
+/// The kernel's count is read after them, so each that lives after it did as the kernel counted.
+/// When they are as many as it says, no other lived then, and all that starts later is theirs or
+/// launchd's.
+fn finds_nothing(
+    kernel: &impl Kernel,
+    run: Run,
+    outside: &mut BTreeMap<u32, u64>,
+) -> io::Result<bool> {
     for pid in kernel.pids()? {
-        // One that has gone, or that cannot be read, is missing from the count.
-        let Ok(peer) = kernel.kin(pid) else { continue };
-        let line = Line::of(kernel, pid, peer, run.number);
-        if line.coalition != Some(run.coalition) {
+        // The one question that settles most of them, asked first.
+        if kernel.coalition(pid).ok() != Some(run.coalition) {
             continue;
         }
-        if line.place(run, &[]) != Place::Outside {
-            return Ok(false);
+        let Ok(peer) = kernel.kin(pid) else { continue };
+        if outside.get(&pid) == Some(&peer.unique) {
+            continue;
         }
-        outside.insert(peer.unique);
+        // The id may be another process's by now, in another coalition.
+        let line = Line::of(kernel, pid, peer, run.number);
+        if line.coalition == Some(run.coalition) && line.place(run, &[]) == Place::Outside {
+            outside.insert(pid, peer.unique);
+        }
     }
-    let still = kernel.had_and_ended(run.coalition)? == (had, ended);
-    Ok(still && u64::try_from(outside.len()).ok() == had.checked_sub(ended))
+    let (had, ended) = kernel.had_and_ended(run.coalition)?;
+    let lives =
+        |&(&pid, &number): &(&u32, &u64)| kernel.kin(pid).is_ok_and(|now| now.unique == number);
+    Ok(u64::try_from(outside.iter().filter(lives).count()).ok() == had.checked_sub(ended))
 }
 
 #[cfg(test)]
@@ -366,21 +378,34 @@ mod tests {
         assert_eq!(spent(&table, vec![elsewhere, second]), [], "one of another coalition does not");
     }
 
+    /// Whether 601 is in the list or missing from it, and whatever happens at whatever moment of
+    /// the look, those shown to be outside the run stay fewer than live.
     #[test]
     fn what_a_look_missed_keeps_the_mark() {
-        let (mut table, run) = crashed();
-        table.unlisted = Some(601);
-        assert_eq!(spent(&table, vec![run]), [], "601 is counted, and not in the list");
-
-        // Once the list was read, 601 leaves a child behind, and another process gets its id.
-        let (table, run) = crashed();
-        let hands_over = |table: &mut Table| {
-            table.forks(601, 602);
-            table.exits(601);
-            table.forks(420, 601);
-        };
-        let table = Changing::new(table, 3, hands_over);
-        assert_eq!(spent(&table, vec![run]), [], "as many as before, and one of them not seen");
+        let changes: [fn(&mut Table); 4] = [
+            |_table| {},
+            // 601 leaves a child behind, and another process gets its id.
+            |table| {
+                table.forks(601, 602);
+                table.exits(601);
+                table.forks(420, 601);
+            },
+            |table| table.exits(420),
+            // One of another coalition gets the id of one that has ended.
+            |table| {
+                table.exits(420);
+                table.starts(420, LAUNCHD, THEIRS);
+            },
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            for (answers, unlisted) in (0..40).flat_map(|n| [(n, None), (n, Some(601))]) {
+                let (mut table, run) = crashed();
+                table.unlisted = unlisted;
+                let table = Changing::new(table, answers, change);
+                let said = format!("change {at} after {answers} answers, {unlisted:?} not listed");
+                assert_eq!(spent(&table, vec![run]), [], "{said}");
+            }
+        }
     }
 
     #[test]
@@ -390,7 +415,8 @@ mod tests {
         let starts = |table: &mut Table| {
             table.forks(420, 421);
         };
-        let table = Changing::new(table, 3, starts);
+        // Once its run was seen to have ended and the processes were listed.
+        let table = Changing::new(table, 2, starts);
         assert_eq!(spent(&table, vec![run]), [run], "nothing of the run lives");
     }
 
