@@ -314,6 +314,7 @@ fn hooks_pass_only_file_tools_in_the_job_folder_and_never_allow() {
         (9, "Write", vec![PathFact { git_component: true, ..path(PathClass::JobFolder) }]),
         (10, "MultiEdit", vec![path(PathClass::JobFolder)]),
         (11, "Glob", vec![path(PathClass::JobFolder)]),
+        (12, "mcp__eileen__ask_user", Vec::new()),
     ] {
         let decision = decide(request, tool, paths);
         assert!(

@@ -151,6 +151,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   share, with opposite zones tiling exactly; or the centre, as large to the eye as the window was
   on its own monitor. A window that refuses the size is put where it stays on its screen. Moving
   the window, with its invisible borders, needs the backend.
+- `eileen_desktop::tree` answers `desktop_tree` with an outline of the window, a line for each
+  element, that never passes the tool's budget of 6,000 tokens. What does not fit is counted at the
+  element it is under, and a call with the `snapshot_id` gets it: by `subtree`, by `query` or by
+  `page`. `eileen_desktop::snapshots` keeps the reads those calls answer from, four for each caller
+  and known to no other, until its job ends. A property test writes random windows with hostile
+  names and checks that every answer fits, that no name passes for a line, and that the pages list
+  each element that can be acted on. Reading a live window within acceptance 2's numbers needs the
+  backend.
+- `eileen_desktop::wait` judges what `desktop_wait_for` waits for: a window that is open, closed or
+  in front, and an element that is there or gone, up to four of them at once, of which the first
+  that holds ends the wait. Windows are judged from the changes the platform reports, without a
+  look at the screen. For an element it says when to read the window: at once, then further and
+  further apart, sooner after a change to the window, and once more when the time is up. A property
+  test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
+  to itself and finds what is there when the time is up. Reading the window and the handler need the
+  backend.
 
 ## Surprises
 
@@ -397,6 +413,97 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Restore a maximized window before placing it. Place it twice when it crosses to
     a monitor of another DPI, as FancyZones does, because the app sizes itself again on the way.
     Read the frame back, and move the window to what `align` gives when it differs.
+- The outline of a window (`wp5/tree`), after reading how six projects show a window or a code base
+  to a model:
+  - **Read.** NVIDIA's NOCA
+    ([its folded outline](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/core/semantic.py#L901-L978),
+    Apache-2.0), Chrome DevTools MCP
+    ([its page snapshot](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/formatters/SnapshotFormatter.ts),
+    Apache-2.0), Playwright MCP
+    ([a line for each element](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/isomorphic/ariaSnapshotRenderer.ts#L27-L83),
+    Apache-2.0), Windows-MCP
+    ([its element budget](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/tree/budget.py),
+    MIT), Peekaboo
+    ([its kept snapshots](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/Support/InMemorySnapshotManager.swift),
+    MIT) and aider
+    ([its map of a repository](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L629-L706),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From Playwright and Chrome DevTools MCP, one short line for each element with the
+    number an action names it by; from the second also that a text which only repeats the name it
+    stands in is left out. From NOCA, that the read is kept and the rest of it is given on request.
+    From aider, that the text is counted as it will be sent, with a search for the longest part that
+    fits.
+  - **Better here.** NOCA lists up to 200 elements by a score, and of equals the first in reading
+    order, so one long list of files can take them all. Windows-MCP stops at the 500th element it
+    walks to. Here every ten elements side by side count as one level, so a list of 1,000 mails
+    leaves room for the message beside it. What is left out is counted where it is, not only in one
+    sum. The budget holds for the text, so long names cannot break it. An element and what it holds
+    stand together whatever order the platform read them in, a large empty element without a name,
+    where an app draws on its own, has a line with its place, and a query finds a name as it is
+    written or as `refind` compares names.
+  - **Text for the model, JSON for recipes.** A File Explorer window of 485 elements was measured
+    with the plan's count: the 250 elements listed by default take 3,776 tokens as an outline and
+    31,202 as the JSON of `TreeOutput`, and 6,000 tokens hold 412 elements as an outline and 51 as
+    JSON. So `ToolResult.content` is the outline and `ToolResult.output` the JSON. The contracts say
+    that a model sees `output` as JSON, to correct with the amendment.
+  - **A read goes deeper than the answer.** `max_depth` counts the levels listed, without the
+    nameless containers in between. What a read costs is the number of its elements, and a web page
+    starts about ten levels down, so each read goes 64 levels deep and takes at least 500 elements.
+  - **What stays open.** `ElementInfo` has no value and no state (checked, open, greyed out, in
+    focus), so neither has the outline. When a read stops at 2,000 elements, the rest is out of
+    reach until the platform can read a part of a window. Tune the budget from traces.
+  - For the backend: list the `Value` and `RangeValue` patterns only when the value can be set,
+    because a link and a cell of a list have a `Value` that cannot. Read a window without holding
+    the lock on `Snapshots`, draw its first id at random, and call `forget_job` when a job ends.
+    A kept read has the `ObservedSource` of the call that made it, and a follow-up call carries it
+    too (section 3.3.9, "Result budgets").
+- Waiting for something on the screen (`wp5/wait`), after reading how seven projects wait:
+  - **Read.** Playwright MCP
+    ([a text that comes or goes](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/playwright-core/src/tools/backend/wait.ts),
+    Apache-2.0), Chrome DevTools MCP
+    ([one of several texts](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/tools/snapshot.ts#L51-L100),
+    Apache-2.0), Windows-MCP
+    ([its loop](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/tools/input.py#L548-L630),
+    MIT), terminator
+    ([its loop](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator-mcp-agent/src/server.rs#L5786-L6070),
+    MIT), Peekaboo
+    ([its loop](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BElementLookup.swift#L201-L236),
+    MIT), FlaUI
+    ([`Retry`](https://github.com/FlaUI/FlaUI/blob/fd7cc64ab01908a0ae4cc7d05e704caa34f98d16/src/FlaUI.Core/Tools/Retry.cs),
+    MIT) and pywinauto
+    ([`wait_not`](https://github.com/pywinauto/pywinauto/blob/46b1b0ae8b6cc1a5cb066ada7f88e44677231a47/pywinauto/base_application.py#L403),
+    BSD-3-Clause). Ideas only; no code was copied.
+  - **Taken.** From Playwright and Chrome DevTools MCP, that a call may name more than one thing and
+    the first ends it, and that something can also be waited for to go. From Playwright, gaps that
+    grow. From Windows-MCP, a last look when the time is up.
+  - **Better here.** The five that read other apps' windows look again every 90 to 250 ms for as
+    long as they wait. An app answers on the thread that draws its window, so that slows down the
+    work that is waited for. In 30 seconds without a change this reads the window 34 times, where a
+    gap of 100 ms makes up to 300, and a change to the window's title or focus still brings a read
+    at once. A condition about a window needs none. No call of the others can name both a window and
+    an element, so a wait for a finished export sits out its whole time while the window of an error
+    is on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
+    that was there has to stay away for 100 ms, because a window can be empty for a moment while it
+    is drawn anew, and one that never was gets 500 ms to appear. The answer says which it was. A
+    window on another virtual desktop is cloaked like one that was started ahead of time, so it is
+    found when the time is up, and the answer shows that it is cloaked.
+  - **The contract.** `DesktopWaitFor` has `conditions` in the place of `condition`, an element is
+    named by `query`, as in `desktop_tree`, or by the `selector` of a recorded step, and
+    `ElementGone` is new. The answer says which condition held and gives the `snapshot_id` of the
+    last read, so the next call can act on the element or look at the rest without another read.
+    `truncated` says that the read did not take the whole window, so that nobody takes an element it
+    lacks for one that is not there.
+    `title_contains` and `query` are only compared with what the app shows, so their schemas mark
+    them match-only (section 2.10 item 9), and a recorded step keeps them.
+  - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
+    cannot be for a button to become usable. A structure-changed event for the window that is
+    waited on would replace most of the reads.
+  - For the backend: before the first check, ask the system whether each window the call names is
+    there, and report a missing one as closed. Keep the last tree in `Snapshots`, and give the
+    outline of what matched as the text of the answer. Read with
+    `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
+    something is gone. A Chromium window shows only its frame until its page has been asked for, so
+    mark such a read `truncated`.
 
 ## Outcome
 

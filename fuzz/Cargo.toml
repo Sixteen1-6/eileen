@@ -338,6 +338,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "resolve_settings"
+path = "fuzz_targets/resolve_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "scenario_file"
 path = "fuzz_targets/scenario_file.rs"
 test = false

@@ -1,9 +1,9 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
-//! (Resolve bridge replies), `registry_reply` (MCP registry replies for `routes_lookup`),
-//! `media_link` (a link Eileen opens and the titles of its video) and `npm_lock` (the lockfile of
-//! an approved server's install). Each returns `Err` naming the invariant an input broke, and its
-//! seed corpus replays in `it::fuzz_corpus`. `resolve_reply` stays a stub until WP6 builds the
-//! bridge parser.
+//! (Resolve bridge replies), `resolve_settings` (Resolve's settings file), `registry_reply` (MCP
+//! registry replies for `routes_lookup`), `media_link` (a link Eileen opens and the titles of its
+//! video) and `npm_lock` (the lockfile of an approved server's install). Each returns `Err`
+//! naming the invariant an input broke, and its seed corpus replays in `it::fuzz_corpus`.
+//! `resolve_reply` stays a stub until WP6 builds the bridge parser.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -20,6 +20,7 @@ use crate::media::{
     MAX_TITLE_CHARS, MAX_URL_BYTES, MediaHistory, shows_expected, titles_match, url_at,
     youtube_video_id,
 };
+use crate::resolve::settings::{MAX_SETTINGS_BYTES, Scripting, scripting};
 use crate::routes::registry::{MAX_PACKAGES, MAX_REPLY_BYTES, MAX_TEXT_CHARS, version_ok};
 use crate::routes::search::MAX_SERVERS;
 use crate::routes::{AppVendors, Namespace, RegistryReplyError, Search, VendorsError, split_name};
@@ -56,6 +57,40 @@ static VENDORS: OnceLock<Result<AppVendors, VendorsError>> = OnceLock::new();
     reason = "a stub until WP6's bridge parser, whose checks can fail"
 )]
 pub fn resolve_reply(_data: &[u8]) -> Result<(), &'static str> {
+    Ok(())
+}
+
+/// The settings file Resolve writes. A line added to it must count as it would in any file: one
+/// that sets External scripting decides what the file says, and one that sets something else
+/// changes nothing. A file that is no text says nothing, whatever is added to it.
+pub fn resolve_settings(data: &[u8]) -> Result<(), &'static str> {
+    let with = |line: &str| {
+        let longer = [data, b"\n", line.as_bytes(), b"\n"].concat();
+        (longer.len() <= MAX_SETTINGS_BYTES).then(|| scripting(&longer))
+    };
+    let said = scripting(data);
+    if data.contains(&0) {
+        let local = with("System.Scripting.Mode = 1");
+        let nothing = said == Scripting::Unknown && local.is_none_or(|now| now == said);
+        return if nothing { Ok(()) } else { Err("a file that is no text says something") };
+    }
+    let key = b"System.Scripting.Mode";
+    if said == Scripting::Local && !data.windows(key.len()).any(|bytes| bytes == key) {
+        return Err("a file without the key says Local");
+    }
+    if with("System.Scripting.Mode = 1").is_some_and(|now| now != Scripting::Local) {
+        return Err("a last line that says Local does not count");
+    }
+    if with("System.Scripting.Mode = 0").is_some_and(|now| now != Scripting::NotLocal) {
+        return Err("a last line that says something else does not count");
+    }
+    let settings = with("Local.UI.Language = English");
+    if settings.is_some_and(|now| now == Scripting::Unknown) {
+        return Err("a file with a setting in it says nothing");
+    }
+    if said != Scripting::Unknown && settings.is_some_and(|now| now != said) {
+        return Err("another setting changes what the file says");
+    }
     Ok(())
 }
 
