@@ -78,7 +78,8 @@ fn nothing_brings_sherpa_onnx_back() {
 #[test]
 fn the_jobs_that_open_onnx_runtime_fetch_the_pinned_one_first() {
     let fetch = r#"run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV""#;
-    for name in ["logic-macos", "windows-test"] {
+    let opens = ["logic-linux", "logic-macos", "windows-test"];
+    for name in opens {
         let steps = steps(&job(CI, name));
         let (fetch, tests) =
             (position(&steps, &[fetch]), position(&steps, &["run: cargo nextest run "]));
@@ -90,6 +91,6 @@ fn the_jobs_that_open_onnx_runtime_fetch_the_pinned_one_first() {
     // Everything else builds without it, which these jobs show by not having it.
     for name in jobs(CI) {
         let fetches = try_position(&steps(&job(CI, name)), &["fetch-native"]).is_some();
-        assert_eq!(fetches, ["logic-macos", "windows-test"].contains(&name), "{name}");
+        assert_eq!(fetches, opens.contains(&name), "{name}");
     }
 }
