@@ -3,15 +3,14 @@
 
 mod trouble;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::core_io::Content;
-use eileen_contracts::ids::{Untrusted, WallTime};
+use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent,
+    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent, name,
 };
 use eileen_mesh::backend::{
     Carried, Carry, Happened, Machine, MeshBackend as _, MeshError, MeshEvent, Pending, Reach,
@@ -21,12 +20,14 @@ use eileen_mesh::node::{Body, MachineId};
 use eileen_mesh::tools::{MeshTools, specs};
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
-use eileen_stdx::rng::CoreRng;
+use eileen_stdx::ids::{Ids as _, SeqIds};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use tokio::time::{Instant, sleep, timeout};
 
 const SECOND: Duration = Duration::from_secs(1);
+/// The time in every id the tools are given.
+const STAMP: u64 = 7;
 
 /// Plays agents. Each message is a turn, and its first word says what happens in it.
 struct Player;
@@ -108,8 +109,8 @@ struct Computer {
     host: Host,
     restarted: Host,
     way: Mutex<Way>,
-    /// How many requests were made of it.
-    asked: AtomicUsize,
+    /// The requests that were made of it.
+    asked: Mutex<Vec<(String, Body)>>,
 }
 
 /// The person's other computers.
@@ -136,7 +137,7 @@ impl Net {
             // One that was paired and never linked since.
             let id = (!label.starts_with("new")).then_some(machine);
             let way = Mutex::new(Way::There);
-            let (label, asked) = ((*label).to_owned(), AtomicUsize::new(0));
+            let (label, asked) = ((*label).to_owned(), Mutex::default());
             Computer { id, label, host, restarted, way, asked }
         };
         let computers = labels.iter().enumerate().map(computer).collect();
@@ -174,7 +175,7 @@ impl Carry for Net {
         Box::pin(async move {
             let one = self.computers.iter().find(|one| one.id.as_ref() == Some(machine));
             let one = one.ok_or(MeshError::NoMachine)?;
-            one.asked.fetch_add(1, Ordering::Relaxed);
+            one.asked.lock().unwrap().push((name.to_owned(), with.clone()));
             let way = *one.way.lock().unwrap();
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
@@ -208,14 +209,22 @@ struct World {
     net: Net,
     tools: MeshTools,
     clock: Arc<ManualClock>,
+    ids: Arc<SeqIds>,
 }
 
 impl World {
     fn new(labels: &[&str]) -> Self {
         let clock = Arc::new(ManualClock::new(WallTime(0)));
         let net = Net::new(labels, &clock);
-        let tools = tools(&net, &clock);
-        Self { net, tools, clock }
+        let ids = Arc::new(SeqIds::new(STAMP));
+        let tools = tools(&net, &clock, &ids);
+        Self { net, tools, clock, ids }
+    }
+
+    /// The same computers with another Eileen, which started nothing.
+    fn another(self) -> Self {
+        let tools = tools(&self.net, &self.clock, &self.ids);
+        Self { tools, ..self }
     }
 
     /// Calls a tool. Gives what a recipe reads, or the words of an error.
@@ -275,9 +284,9 @@ impl World {
     }
 }
 
-fn tools(net: &Net, clock: &Arc<ManualClock>) -> MeshTools {
-    let clock = Arc::<ManualClock>::clone(clock);
-    MeshTools::new(Arc::new(Carried(net.clone())), clock, CoreRng::from_seed(1))
+fn tools(net: &Net, clock: &Arc<ManualClock>, ids: &Arc<SeqIds>) -> MeshTools {
+    let (clock, ids) = (Arc::<ManualClock>::clone(clock), Arc::<SeqIds>::clone(ids));
+    MeshTools::new(Arc::new(Carried(net.clone())), clock, ids)
 }
 
 #[tokio::test(start_paused = true)]
@@ -315,6 +324,22 @@ async fn a_model_starts_an_agent_gives_it_more_work_and_stops_it() {
     let stopped = world.call("mesh_stop", json!({"agent": agent})).await.unwrap();
     assert_eq!(stopped["state"], "ended");
     assert_eq!(world.count().await, [1, 0], "it is still there to be read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_id_is_the_next_of_those_the_tools_are_given() {
+    let world = World::new(&["Desk"]);
+    let agent = world.start("Desk", "work").await;
+    world.call("mesh_tell", json!({"agent": agent, "text": "more"})).await.unwrap();
+    world.call("mesh_interrupt", json!({"agent": agent})).await.unwrap();
+    let given = SeqIds::new(STAMP);
+    let agent = json!(AgentId::from_ulid(given.ulid()));
+    let [tell, interrupt] = [(); 2].map(|()| json!(AgentInputId::from_ulid(given.ulid())));
+    let asked = world.net.computers[0].asked.lock().unwrap();
+    let of = |wanted: &str| &asked.iter().find(|(name, _)| name == wanted).unwrap().1;
+    assert_eq!(of(name::START)["agent"], agent);
+    assert_eq!((&of(name::TELL)["agent"], &of(name::TELL)["input"]), (&agent, &tell));
+    assert_eq!(of(name::INTERRUPT)["input"], interrupt);
 }
 
 #[tokio::test(start_paused = true)]

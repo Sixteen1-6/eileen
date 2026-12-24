@@ -1,7 +1,5 @@
 //! What the tools do about computers and agents that fail them.
 
-use eileen_contracts::ids::AgentId;
-
 use super::*;
 
 /// An id that no agent has.
@@ -14,7 +12,7 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
     let world = World::new(&["Desk", "Laptop", "Mac"]);
     let agent = world.start("Laptop", "one").await;
     // Another Eileen, which started nothing.
-    let after = World { tools: tools(&world.net, &world.clock), ..world };
+    let after = world.another();
     after.net.set(0, Way::Silent);
     let asked = Instant::now();
     let told = after.call("mesh_tell", json!({"agent": agent, "text": "two"})).await.unwrap();
@@ -45,7 +43,7 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
     let told = world.call("mesh_tell", tell.clone()).await.unwrap();
     assert_eq!((&told["machine"], &told["name"]), (&json!("Desk"), &json!("player")));
     // Another Eileen has only their word for it.
-    let after = World { tools: tools(&world.net, &world.clock), ..world };
+    let after = world.another();
     let two = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(two.starts_with("Two computers say that they have the agent"), "{two}");
 }
@@ -59,7 +57,7 @@ async fn an_agent_of_a_forgotten_computer_is_lost() {
     let words = world.call("mesh_tell", tell.clone()).await.unwrap_err();
     assert!(words.contains("is not paired with this computer any more"), "{words}");
     // Another Eileen has not even heard of it.
-    let after = World { tools: tools(&world.net, &world.clock), ..world };
+    let after = world.another();
     let words = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(words.starts_with("No computer has the agent"), "{words}");
 }
@@ -90,7 +88,7 @@ async fn a_list_waits_ten_seconds_for_a_silent_computer_and_shows_the_others() {
     assert_eq!(shown(0), (json!(true), silent, none.clone()));
     assert_eq!(shown(1), (json!(true), none.clone(), agents[1].clone()));
     assert_eq!(shown(2), (json!(false), json!("asleep"), none));
-    let asked = world.net.computers.iter().map(|one| one.asked.load(Ordering::Relaxed));
+    let asked = world.net.computers.iter().map(|one| one.asked.lock().unwrap().len());
     assert_eq!(asked.collect::<Vec<_>>(), [3, 3, 0], "one that is away is not asked");
 }
 
@@ -102,7 +100,7 @@ async fn every_call_ends_in_time_with_words_whatever_a_computer_does() {
             let mut world = World::new(&["Desk"]);
             let agent = world.start("Desk", "work").await;
             if !known {
-                world.tools = tools(&world.net, &world.clock);
+                world = world.another();
             }
             world.net.set(0, way);
             for (tool, args) in [

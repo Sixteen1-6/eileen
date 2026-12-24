@@ -47,7 +47,7 @@ use eileen_contracts::tools::mesh::{
     MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshTell,
 };
 use eileen_stdx::clock::Clock;
-use eileen_stdx::rng::CoreRng;
+use eileen_stdx::ids::Ids;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -76,14 +76,10 @@ const END: Duration = Duration::from_secs(12);
 pub struct MeshTools {
     backend: Arc<dyn MeshBackend>,
     clock: Arc<dyn Clock>,
-    memory: Mutex<Memory>,
+    ids: Arc<dyn Ids>,
+    known: Mutex<Known>,
     starts: Unanswered<(MachineId, MeshStart), StartAgent>,
     messages: Unanswered<MeshTell, TellAgent>,
-}
-
-struct Memory {
-    random: CoreRng,
-    known: Known,
 }
 
 impl fmt::Debug for MeshTools {
@@ -93,15 +89,16 @@ impl fmt::Debug for MeshTools {
 }
 
 impl MeshTools {
-    /// The tools over `backend`. `random` makes the ids of agents and messages, so it is seeded
-    /// from the OS's generator.
+    /// The tools over `backend`. `ids` makes the ids of agents, messages and interrupts. A computer
+    /// that can work out the next one can claim an agent before the computer that is to run it, so
+    /// where Eileen runs they come from the OS's generator ([`OsIds`](eileen_stdx::ids::OsIds)).
     #[must_use]
-    pub fn new(backend: Arc<dyn MeshBackend>, clock: Arc<dyn Clock>, random: CoreRng) -> Self {
-        let memory = Mutex::new(Memory { random, known: Known::default() });
+    pub fn new(backend: Arc<dyn MeshBackend>, clock: Arc<dyn Clock>, ids: Arc<dyn Ids>) -> Self {
         Self {
             backend,
             clock,
-            memory,
+            ids,
+            known: Mutex::default(),
             starts: Unanswered::default(),
             messages: Unanswered::default(),
         }
@@ -158,7 +155,7 @@ impl MeshTools {
         let open = self.starts.open(asked, start.clone());
         let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
         let answer = self.agent(&machines, &machine, Of::Start, answer)?;
-        self.memory().known.learn(agent, &machine);
+        self.known().learn(agent, &machine);
         Ok(answer)
     }
 
@@ -179,7 +176,7 @@ impl MeshTools {
         };
         let MeshStart { name, folder, model, task, .. } = args.clone();
         Ok(StartAgent {
-            agent: self.new_id(AgentId::from_parts),
+            agent: AgentId::from_ulid(self.ids.ulid()),
             route,
             label: name,
             folder: folder.unwrap_or_default(),
@@ -192,7 +189,7 @@ impl MeshTools {
         let agent = args.agent;
         let (machines, machine) = self.on(agent, by).await?;
         let tell = self.messages.take(&args).unwrap_or_else(|| {
-            let input = self.new_id(AgentInputId::from_parts);
+            let input = AgentInputId::from_ulid(self.ids.ulid());
             TellAgent { agent, input, text: args.text.clone() }
         });
         let open = self.messages.open(args, tell.clone());
@@ -211,7 +208,7 @@ impl MeshTools {
     async fn interrupt(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
         let MeshOne { agent } = args;
         let (machines, machine) = self.on(agent, by).await?;
-        let input = self.new_id(AgentInputId::from_parts);
+        let input = AgentInputId::from_ulid(self.ids.ulid());
         let interrupt = InterruptAgent { agent, input };
         let answer = ask(by, self.backend.interrupt(&machine, interrupt)).await;
         let answer = self.over(&machine, answer, by).await;
@@ -294,7 +291,7 @@ impl MeshTools {
     ) -> Result<Found, Trouble> {
         let mut found = Found::default();
         for &agent in agents {
-            let known = self.memory().known.of(agent);
+            let known = self.known().of(agent);
             match known {
                 Some(machine) => found.on.push((agent, machine)),
                 None => found.nowhere.push(agent),
@@ -314,7 +311,7 @@ impl MeshTools {
             match on.as_slice() {
                 [] => found.nowhere.push(agent),
                 [machine] => {
-                    self.memory().known.learn(agent, machine);
+                    self.known().learn(agent, machine);
                     found.on.push((agent, (*machine).clone()));
                 }
                 [..] => return Err(Trouble::TwoHaveIt(agent)),
@@ -327,15 +324,8 @@ impl MeshTools {
         Ok(found)
     }
 
-    fn new_id<T>(&self, from_parts: fn(u64, u128) -> T) -> T {
-        let ms = u64::try_from(self.clock.wall().0 / 1_000).unwrap_or(0);
-        let random = &mut self.memory().random;
-        let random = u128::from(random.next_u64()) << 64 | u128::from(random.next_u64());
-        from_parts(ms, random)
-    }
-
-    fn memory(&self) -> MutexGuard<'_, Memory> {
-        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

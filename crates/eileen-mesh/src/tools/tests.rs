@@ -18,6 +18,7 @@ use eileen_contracts::mesh::{
 use eileen_contracts::tools::mesh::{MeshAgent, MeshListOutput};
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
 use eileen_stdx::clock::ManualClock;
+use eileen_stdx::ids::SeqIds;
 use eileen_stdx::rng::CoreRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -255,7 +256,7 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
         let backend = Arc::new(Anything::new(seed));
         let clock = Arc::new(ManualClock::new(WallTime(1 << 49)));
         let over = Arc::<Anything>::clone(&backend);
-        let tools = MeshTools::new(over, clock, CoreRng::from_seed(seed));
+        let tools = MeshTools::new(over, clock, Arc::new(SeqIds::new(1)));
         for ToolSpec { name, budget, timeout_ms, .. } in &specs {
             let args = {
                 let make = &mut *backend.make.lock().unwrap();

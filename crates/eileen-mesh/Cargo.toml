@@ -22,7 +22,7 @@ eileen-contracts.workspace = true
 eileen-mcp.workspace = true
 # Named bounded queues and tasks, for the sessions a host runs.
 eileen-rt.workspace = true
-# When an entry was made, and the random part of the ids the tools give.
+# When an entry was made, and the ids the tools give.
 eileen-stdx.workspace = true
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true
