@@ -109,6 +109,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Timeline::position_at` gives a session's position now from its last report, and `url_at` opens
   a known YouTube link at another start. SMTC itself, keeping the history between runs and the
   owner's-PC checks are still open.
+- 2026-12-24: the registry lookup, all but starting curl (acceptance 8, in part).
+  `routes::search` reads the pages of one search, keeps the entries that name the app and puts
+  the best first; `routes::query` builds the command for a page, for the curl of Windows, macOS
+  and Linux, and turns its exit code into a failure the worker can read; `routes::cache` keeps
+  each app's lookup for a day, at most 64 apps. `app-vendors.toml` now also says what descriptions
+  call each app. Tried against the real registry with the very command it builds: of 60 servers
+  for `resolve` the 6 for DaVinci Resolve come first, and of 212 for `word` Microsoft's own, then
+  11 more for Word documents. Starting curl through the supervisor and the 10-minute fuzz run are
+  still open.
 
 ## Surprises
 
@@ -189,6 +198,50 @@ Every pull request also meets the rules section 6.1 sets for every package.
     (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
   - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
     4.7's table does not list yet.
+- The registry lookup (`wp6/registry-lookup`), after asking the real registry for 40 app names,
+  reading how three clients search one and how Homebrew runs curl:
+  - **Measured** on 2026-12-24. The registry matches the search term anywhere in a server's whole
+    name, wants 3 characters or more, sorts by name and gives 30 entries, or up to 100 when asked.
+    Its first 30 for `resolve` held 2 of the 6 servers for DaVinci Resolve, and its first 30 for
+    `word` none of the 5 that say Microsoft Word: the rest were about resolvers, keywords and
+    passwords. One page of 100 is enough for most apps, but `chat` has 487 servers, `edge` 530 and
+    `mail` 842. A page of 100 took up to 130 KB and, from a data centre, 0.1 s.
+  - **Read.** The registry's [API](https://registry.modelcontextprotocol.io/openapi.yaml) and its
+    [advice to aggregators](https://modelcontextprotocol.io/registry/registry-aggregators), the
+    registry clients of [ToolHive](https://pkg.go.dev/github.com/stacklok/toolhive/pkg/registry@v0.21.0)
+    (Apache-2.0) and [Docker's MCP gateway](https://pkg.go.dev/github.com/docker/mcp-gateway/pkg/registryapi)
+    (MIT), [mcpm 2.15.0](https://pypi.org/project/mcpm/2.15.0/) (`utils/repository.py`, MIT),
+    Homebrew's [`curl_args`](https://docs.brew.sh/rubydoc/Utils/Curl.html) (BSD-2-Clause) and
+    this repository's `eileen_speech::setup`. Ideas only; no code was copied.
+  - **Taken.** From ToolHive, reading on page by page, 100 entries at a time. From Homebrew,
+    `--disable` as the first argument, `--globoff`, `--show-error` and `--fail`, and its finding
+    that `--retry` makes [curl 8.14 end an HTTP error with code
+    0](https://github.com/curl/curl/issues/17554): Eileen passes no `--retry`. From
+    `eileen_speech::setup`, the OS's curl by its full path and an environment of eleven named
+    variables, so that no token of the user's reaches curl.
+  - **Better here.** Those clients give what matches, in the order it came. Eileen keeps an entry
+    only when its title, its description or its own name names the app, the maker's too, since
+    Microsoft's server for passwords is not about Word. The maker's come first, then those whose
+    text names the app, and among those the ones it could install. mcpm waits without a deadline
+    and shows an old copy, or an empty list, when a download fails, and ToolHive an old copy.
+    Eileen has 10 s for all pages together, says why a query failed, and does not keep a lookup
+    that was cut short. It uses none older than a day, because a server found to be malware is
+    deleted from the registry.
+  - **The order is not a vouch.** Anyone can write "DaVinci Resolve" in a title. Only
+    `from_app_vendor` says who the maker is, nothing can push in front of the maker's servers,
+    and one publisher gets at most 5 of the 30 places, so nobody can fill the list alone.
+  - **Names of apps.** `resolve` and `word` are everyday words, so `app-vendors.toml` says what a
+    description calls these apps: "DaVinci Resolve", and "Microsoft Word" or "Word (.docx)". The
+    maker's own text may use the key alone. An app that is not in the file goes by its key's words.
+  - **The day** is the calendar's, since the monotonic clock stands still while a Mac or a Linux
+    laptop sleeps. After a clock was set back, a lookup's age is unknown, and it is not used.
+  - **Limits.** Ten pages are 1,000 servers. `code`, `github` and `git` have more, `github` because
+    every GitHub user's namespace has it, so the right server may be missed. A key of one or two
+    characters finds nothing. An entry of more than 256 KB would make its page unreadable, and a
+    lookup that meets one ends there; the largest of the 1,450 read had 10 KB. Servers that fit
+    equally well keep the registry's order, by name, because the registry counts no installs or
+    stars. The app index's own names, once this crate has them, would tell more than the key of an
+    app that is not in the file.
 
 ## Outcome
 
