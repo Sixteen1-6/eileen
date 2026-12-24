@@ -54,8 +54,8 @@ use crate::wiring::{platform, server_parts};
 
 /// The connector an agent's own tool belongs to.
 const CONNECTOR: &str = "pc.mesh";
-/// The model of an agent whose home names none, when the person's routing has none for coding: a
-/// name in `routing.models`.
+/// The model of an agent when neither its home nor the person's routing names one: a name in
+/// `routing.models`.
 const MODEL: &str = "mid";
 
 /// How the person's own sessions reach a node.
@@ -97,11 +97,17 @@ pub fn make(
     let mut components = made.components;
     components.push(eileen_harness::component(&config, endpoints, Arc::clone(root.redactor)));
     let hub = Hub::new(components, door.calls).map_err(wiring)?;
-    let coding = routing.kinds.get(&JobKind::Coding).and_then(|kind| kind.model.as_deref());
-    let model = coding.unwrap_or(MODEL);
-    let starter =
-        Starter::new(hub.lines(), &config, model, Arc::clone(root.clock), Arc::new(OsRandom));
+    let (clock, random) = (Arc::clone(root.clock), Arc::new(OsRandom));
+    let starter = Starter::new(hub.lines(), &config, model(routing), clock, random);
     Ok((hub, starter))
+}
+
+/// The model of an agent whose home names none: the person's own for coding. As for a job of the
+/// core, one that is named for another route does not count.
+fn model(routing: &RoutingConfig) -> &str {
+    let coding = routing.kinds.get(&JobKind::Coding);
+    let claudes = coding.filter(|kind| kind.route.is_none_or(|route| route == Route::CLAUDE));
+    claudes.and_then(|kind| kind.model.as_deref()).unwrap_or(MODEL)
 }
 
 fn wiring(error: impl fmt::Display) -> CliError {

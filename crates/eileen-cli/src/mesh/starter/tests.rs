@@ -1,8 +1,9 @@
 use std::time::Duration;
 
+use eileen_contracts::config::KindRouting;
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::{HookRequest, JobBinding, WorkerCmd, WorkerEvent};
-use eileen_contracts::ids::{AgentId, AgentInputId, SessionId, WallTime};
+use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
 use eileen_contracts::jobs::{Cost, Toolset};
 use eileen_contracts::mesh::{AgentPage, AnswerAgent, OneAgent, ReadAgent, TellAgent, name};
 use eileen_contracts::tools::toolset_members;
@@ -10,12 +11,8 @@ use eileen_harness::locate::ClaudeVersion;
 use eileen_mesh::agents::MAX_ANSWER_BYTES;
 use eileen_mesh::host::{Host, STOP_DEADLINE};
 use eileen_mesh::node::Body;
-use eileen_rt::channel;
-use eileen_runtime::driver::Shutdown;
 use eileen_runtime::sessions::RandomFailed;
-use eileen_stdx::clock::{ManualClock, SystemClock};
-use eileen_supervisor::ipc::Jobs;
-use eileen_trace::Redactor;
+use eileen_stdx::clock::ManualClock;
 use eileen_trace::names::HARNESS_UNSET;
 use eileen_trace::test_support::capture;
 use serde_json::{Value, json, to_value};
@@ -389,35 +386,16 @@ fn an_agent_gets_one_tool_whose_answer_everything_waits_for_and_has_room_for() {
     }
 }
 
-/// A folder of one test's own, removed with it.
-struct Scratch(std::path::PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // Best effort: a folder left in the temporary folder is harmless.
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
-#[tokio::test]
-async fn the_parts_of_a_node_are_made_for_this_machine_and_run_together() {
-    let name = format!("eileen-mesh-parts-{}", std::process::id());
-    let folder = Scratch(std::env::temp_dir().join(&name));
-    std::fs::create_dir_all(&folder.0).unwrap();
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let (redactor, jobs) = (Arc::new(Redactor::new()), Jobs::new());
-    let session = SessionId::from_parts(1, std::process::id().into());
-    let root =
-        Root { data_dir: &folder.0, session, redactor: &redactor, clock: &clock, jobs: &jobs };
-    let (calls, _) = channel::bounded("test.calls", std::num::NonZeroUsize::MIN);
-    let door = Door { pipe: name, tools: vec![], calls };
-    let (hub, starter) = make(&root, &RoutingConfig::default(), door, None).unwrap();
-    assert_eq!(starter.model, "mid");
-    assert!(starter.models.contains("opus"), "{:?}", starter.models);
-    let shutdown = Shutdown::new();
-    let stop = shutdown.clone();
-    let run =
-        eileen_rt::task::spawn("test.hub", async move { hub.run(&folder.0, session, stop).await });
-    shutdown.trigger();
-    timeout(Duration::from_secs(20), run).await.unwrap().unwrap().unwrap();
+#[test]
+fn the_persons_own_model_for_coding_counts_only_on_its_route() {
+    let given = |route, name: Option<&str>| {
+        let coding = KindRouting { route, model: name.map(str::to_owned), depth: None };
+        let kinds = [(JobKind::Coding, coding)].into();
+        model(&RoutingConfig { kinds, ..RoutingConfig::default() }).to_owned()
+    };
+    assert_eq!(model(&RoutingConfig::default()), "mid");
+    assert_eq!(given(None, None), "mid");
+    assert_eq!(given(None, Some("strong")), "strong");
+    assert_eq!(given(Some(Route::CLAUDE), Some("strong")), "strong");
+    assert_eq!(given(Some(Route::CODEX), Some("strong")), "mid", "it is a model of Codex's");
 }

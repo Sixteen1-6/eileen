@@ -1,0 +1,450 @@
+//! A Mesh node (BUILD.md section 6.13) and the agents its home runs on it, over all that a node is
+//! made of: the host, the starter, its hub, Eileen's own servers and harness, the real
+//! `eileen-shim`, and `eileen-stub-harness` for the claude CLI.
+//!
+//! - **In the place of `eileen`.** A node admits only the `eileen-shim` beside its own program,
+//!   and the shim answers only to a program named `eileen`. So each test copies this binary and
+//!   the shim into a folder of its own and runs there again, with nothing of the user's in its
+//!   environment.
+//! - **What the stub does not do.** It starts no MCP server and asks no hook. The test does both in
+//!   its stead, from the session's own job, as the files and the environment of the session say.
+//! - **No test waits for a length of time.** Each wait ends with what it waits for, or with
+//!   [`HANG`].
+
+use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var, var_os};
+use std::fs;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::id;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use eileen_cli::mesh::hub::HubError;
+use eileen_cli::mesh::starter::{Door, make};
+use eileen_cli::wiring::routes;
+use eileen_contracts::config::RoutingConfig;
+use eileen_contracts::ids::{AgentId, AgentInputId, SessionId, WorkerSessionId};
+use eileen_contracts::mesh::name;
+use eileen_harness::session::{MCP_FILE, SETTINGS_FILE};
+use eileen_mesh::host::Host;
+use eileen_rt::{channel, task};
+use eileen_runtime::cli::{Root, RunArgs};
+use eileen_runtime::driver::Shutdown;
+use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::ipc::{JobKey, Jobs};
+use eileen_supervisor::{Child, ChildSpec, spawn};
+use eileen_trace::Redactor;
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
+use tokio::net::TcpStream;
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::task::{JoinHandle, yield_now};
+use tokio::time::timeout;
+
+use crate::support;
+
+/// A guard against a hang, never a measurement.
+const HANG: Duration = Duration::from_secs(20);
+/// Names the folder a test runs in, for its copy there.
+const PLACE: &str = "EILEEN_MESH_TEST_PLACE";
+/// The hook [`as_the_cli`] asks, as its address, a tab and its body.
+const HOOK: &str = "EILEEN_MESH_TEST_HOOK";
+/// The file, in a test's folder, that the stub writes each session's environment to.
+const ENVS: &str = "env.ndjson";
+
+const HELLO: &str = include_str!("../../../../tests/harness-scripts/worker-hello.ndjson");
+const CRASH: &str = include_str!("../../../../tests/harness-scripts/worker-crash.ndjson");
+const HOLD: &str = include_str!("../../../../tests/harness-scripts/driver-hold.ndjson");
+/// How [`HELLO`]'s one turn ends.
+const HELLO_ENDS: &str = "Created hello.txt containing hi.";
+/// The model in every script.
+const MODEL: &str = "claude-haiku-5-5";
+
+/// A test's folder, removed at its end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        // Short, since a Linux socket's path under it holds 108 bytes.
+        let dir = temp_dir().join(format!("e-mesh-{}-{next}", id()));
+        let _left_by_a_crash = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        // Linux's sockets go in a folder of the user's alone.
+        fs::create_dir_all(dir.join("run")).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(dir.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _best_effort = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The program `name` in `folder`.
+fn program(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!("{name}{EXE_SUFFIX}"))
+}
+
+/// The folder the test `name` runs in, when this is its copy there. Otherwise it runs that copy
+/// and expects it to pass, and there is nothing left to do here.
+async fn place(name: &str) -> Option<PathBuf> {
+    if let Some(place) = var_os(PLACE) {
+        return Some(place.into());
+    }
+    if !support::beside_eileen(&["eileen-shim", "eileen-stub-harness"]) {
+        return None;
+    }
+    let folder = Folder::new();
+    let built = Path::new(env!("CARGO_BIN_EXE_eileen")).parent().unwrap();
+    fs::copy(program(built, "eileen-shim"), program(&folder.0, "eileen-shim")).unwrap();
+    fs::copy(current_exe().unwrap(), program(&folder.0, "eileen")).unwrap();
+    let home = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+    let spec = ChildSpec::new("test.node", program(&folder.0, "eileen"))
+        .args([&format!("mesh::{name}"), "--exact", "--nocapture"])
+        .envs(home.map(|var| (var, folder.0.join("home"))))
+        .envs([(PLACE, folder.0.clone()), ("XDG_RUNTIME_DIR", folder.0.join("run"))])
+        .envs([("EILEEN_STUB_ENV_FILE", folder.0.join(ENVS))])
+        // What Windows itself needs of a process's environment.
+        .envs(["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP"].iter().filter_map(|name| {
+            var_os(name).map(|value| (*name, value))
+        }));
+    let mut child = spawn(&ChildSpec { env_clear: true, raw_stderr: true, ..spec }).unwrap();
+    let (mut said, mut why) = (String::new(), String::new());
+    let (mut stdout, mut stderr) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
+    let read =
+        async { tokio::join!(stdout.read_to_string(&mut said), stderr.read_to_string(&mut why)) };
+    let read = timeout(HANG * 2, read).await;
+    let status = timeout(HANG, child.wait()).await;
+    let passed = matches!(&status, Ok(Ok(status)) if status.success()) && said.contains("1 passed");
+    assert!(read.is_ok() && passed, "{status:?}: {said}{why}");
+    None
+}
+
+/// A node in this process.
+struct Node {
+    host: Host,
+    jobs: Jobs,
+    shutdown: Shutdown,
+    run: JoinHandle<Result<(), HubError>>,
+    /// The test's folder, which holds the node's own.
+    place: PathBuf,
+}
+
+impl Node {
+    /// A node whose claude CLI plays `script`.
+    fn new(place: PathBuf, script: &str) -> Self {
+        let data = place.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(place.join("script.ndjson"), script).unwrap();
+        let stub_harness = Some(place.join("script.ndjson"));
+        let args = RunArgs { stub_harness, ..RunArgs::default() };
+        let built = || Ok(env!("CARGO_BIN_EXE_eileen").into());
+        let mut routes = routes::read(&args, &data, built).unwrap();
+        routes.make().unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let (redactor, jobs) = (Arc::new(Redactor::new()), Jobs::new());
+        let session = SessionId::from_parts(1, id().into());
+        let root =
+            Root { data_dir: &data, session, redactor: &redactor, clock: &clock, jobs: &jobs };
+        let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
+        let door = Door { pipe: format!("eileen-mesh-test-{}", id()), tools: Vec::new(), calls };
+        let (hub, starter) = make(&root, &RoutingConfig::default(), door, routes.stub).unwrap();
+        let shutdown = Shutdown::new();
+        let stop = shutdown.clone();
+        let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
+        Self { host: Host::new(Box::new(starter), clock), jobs, shutdown, run, place }
+    }
+
+    fn ask(&self, what: &str, with: Value) -> Map<String, Value> {
+        let Value::Object(with) = with else { panic!("a request is an object") };
+        self.host.ask(what, with).unwrap()
+    }
+
+    /// Starts the agent on `task`, with `model` when there is one.
+    fn start(&self, model: Option<&str>, task: &str) {
+        self.ask(
+            name::START,
+            json!({"agent": agent(), "route": "claude", "label": "writer", "folder": "",
+                   "model": model, "task": task}),
+        );
+    }
+
+    /// What the agent did so far.
+    fn did(&self) -> Vec<Value> {
+        let page = self.ask(name::READ, json!({"agent": agent(), "after": 0, "limit": 64}));
+        page["entries"].as_array().unwrap().iter().map(|entry| entry["event"].clone()).collect()
+    }
+
+    /// The same, once it did a thing of `kind` for the `count`th time.
+    async fn until(&self, kind: &str, count: usize) -> Vec<Value> {
+        let wait = async {
+            loop {
+                let did = self.did();
+                if did.iter().filter(|event| event["kind"] == kind).count() >= count {
+                    return did;
+                }
+                yield_now().await;
+            }
+        };
+        timeout(HANG, wait).await.unwrap_or_else(|_| panic!("no {kind}: {:#?}", self.did()))
+    }
+
+    /// The agent's session, by the folder it has.
+    fn session(&self) -> WorkerSessionId {
+        let runs = fs::read_dir(self.place.join("data").join("run")).unwrap();
+        let mut names = runs.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.find_map(|name| name.parse().ok()).expect("a session's folder")
+    }
+
+    /// The file `name` of the agent's session.
+    fn file(&self, name: &str) -> Value {
+        let folder = self.place.join("data").join("run").join(self.session().to_string());
+        serde_json::from_str(&fs::read_to_string(folder.join(name)).unwrap()).unwrap()
+    }
+
+    /// `text`, with each `${NAME}` and `$NAME` of the session's environment in it.
+    fn expanded(&self, text: &str) -> String {
+        let envs = fs::read_to_string(self.place.join(ENVS)).unwrap();
+        let env: Map<String, Value> = serde_json::from_str(envs.lines().last().unwrap()).unwrap();
+        env.iter().fold(text.to_owned(), |text, (name, value)| {
+            let value = value.as_str().unwrap();
+            text.replace(&format!("${{{name}}}"), value).replace(&format!("${name}"), value)
+        })
+    }
+
+    /// Starts `program` as the session's CLI does: in its job.
+    fn in_its_job(
+        &self,
+        program: impl Into<PathBuf>,
+        more: impl FnOnce(ChildSpec) -> ChildSpec,
+    ) -> Child {
+        let spec = ChildSpec {
+            jobs: Some(self.jobs.clone()),
+            job_key: Some(JobKey::Session(self.session())),
+            ..ChildSpec::new("test.child", program)
+        };
+        spawn(&more(spec)).unwrap()
+    }
+
+    /// The session's own shim, as its MCP configuration has the CLI start it.
+    fn shim(&self) -> Shim {
+        let server = self.file(MCP_FILE)["mcpServers"]["eileen"].take();
+        let args = server["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
+        let env = server["env"].as_object().unwrap().iter();
+        let env = env.map(|(name, value)| (name, self.expanded(value.as_str().unwrap())));
+        let command = server["command"].as_str().unwrap();
+        let mut child = self.in_its_job(command, |spec| spec.args(args).envs(env));
+        let stdin = child.take_stdin().unwrap();
+        let lines = BufReader::new(child.take_stdout().unwrap()).lines();
+        Shim { stdin, lines, _child: child }
+    }
+
+    /// What the hook before a tool runs is answered, as the CLI asks it by the session's settings.
+    async fn may(&self, tool: &str, input: Value) -> Value {
+        let mut hook = self.file(SETTINGS_FILE)["hooks"]["PreToolUse"][0]["hooks"][0].take();
+        let headers = std::mem::take(hook["headers"].as_object_mut().unwrap());
+        let line = |(name, value): (&String, &Value)| {
+            format!("{name}: {}\r\n", self.expanded(value.as_str().unwrap()))
+        };
+        let headers = headers.iter().map(line).collect::<Vec<_>>().concat();
+        let body = json!({"session_id": "a3b57c79-73b3-485d-8511-c5ae9b1cdac5",
+            "hook_event_name": "PreToolUse", "permission_mode": "dontAsk", "tool_name": tool,
+            "tool_input": input, "tool_use_id": "toolu_01MeshTest"});
+        let asks = format!("{}\t{headers}\t{body}", hook["url"].as_str().unwrap());
+        let mut child = self.in_its_job(current_exe().unwrap(), |spec| {
+            spec.args(["mesh::as_the_cli", "--exact", "--nocapture"]).envs([(HOOK, asks)])
+        });
+        let mut said = String::new();
+        let mut stdout = child.take_stdout().unwrap();
+        timeout(HANG, stdout.read_to_string(&mut said)).await.expect("a hang").unwrap();
+        let answer = said.lines().find_map(|line| line.strip_prefix("answer "));
+        serde_json::from_str(answer.unwrap_or_else(|| panic!("no answer: {said}"))).unwrap()
+    }
+
+    /// Closes it, which leaves no process of an agent.
+    async fn close(self) {
+        self.host.close().await;
+        assert!(self.jobs.is_empty(), "an agent's process is left");
+        self.shutdown.trigger();
+        timeout(HANG, self.run).await.expect("a hang").unwrap().unwrap();
+    }
+}
+
+/// The session's shim, spoken to as the CLI speaks to it.
+struct Shim {
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    _child: Child,
+}
+
+impl Shim {
+    async fn asks(&mut self, method: &str, params: Value) {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        self.stdin.write_all(format!("{ask}\n").as_bytes()).await.unwrap();
+    }
+
+    /// The result of the last request.
+    async fn result(&mut self) -> Value {
+        let line = timeout(HANG, self.lines.next_line()).await.expect("a hang").unwrap();
+        let mut answer: Value = serde_json::from_str(&line.expect("the shim ended")).unwrap();
+        answer["result"].take()
+    }
+}
+
+/// Asks the hook its environment names, and prints what it is answered. Nothing unless a test's
+/// node started it.
+#[tokio::test]
+async fn as_the_cli() {
+    let Ok(hook) = var(HOOK) else { return };
+    let [url, headers, body] = hook.split('\t').collect::<Vec<_>>().try_into().unwrap();
+    let (address, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let request = format!(
+        "POST /{path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n{headers}\r\n{body}",
+        body.len()
+    );
+    let mut conn = TcpStream::connect(address).await.unwrap();
+    conn.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    timeout(HANG, conn.read_to_string(&mut answer)).await.expect("a hang").unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    println!("answer {body}");
+}
+
+fn agent() -> AgentId {
+    AgentId::from_parts(1, 1)
+}
+
+fn told(input: Option<AgentInputId>, text: &str) -> Value {
+    json!({"kind": "told", "input": input, "text": text})
+}
+
+fn said(text: &str) -> Value {
+    json!({"kind": "said", "text": text})
+}
+
+fn started() -> Value {
+    json!({"kind": "started", "model": MODEL})
+}
+
+fn ended(reason: &str) -> Value {
+    json!({"kind": "ended", "reason": reason})
+}
+
+/// [`HELLO`]'s turn as its home reads it, ending with `answer`.
+fn hello(answer: &str) -> [Value; 5] {
+    let id = "toolu_01HelloTxtWriteScript01";
+    let input = json!({"command": "echo hi > hello.txt", "description": "Write hi to hello.txt"});
+    [
+        said("Creating hello.txt in the scratch repository"),
+        json!({"kind": "tool_used", "id": id, "tool": "Bash", "input": input}),
+        json!({"kind": "tool_done", "id": id, "ok": true}),
+        said(answer),
+        json!({"kind": "turn_ended", "failed": false, "summary": answer}),
+    ]
+}
+
+#[tokio::test]
+async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
+    let name = "an_agent_answers_each_message_and_is_gone_once_it_is_stopped";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, &[HELLO, &HELLO.replace(HELLO_ENDS, "It does.")].concat());
+    // The model is the node's own choice, so its CLI is asked what that name means there.
+    node.start(None, "Write hi to hello.txt.");
+    let mut all = vec![told(None, "Write hi to hello.txt."), started()];
+    all.extend(hello(HELLO_ENDS));
+    assert_eq!(node.until("turn_ended", 1).await, all);
+
+    let input = AgentInputId::from_parts(1, 1);
+    node.ask(name::TELL, json!({"agent": agent(), "input": input, "text": "Does it say hi?"}));
+    all.push(told(Some(input), "Does it say hi?"));
+    all.extend(hello("It does."));
+    assert_eq!(node.until("turn_ended", 2).await, all, "the same session, another turn");
+
+    let own = node.place.join("data").join("run").join(node.session().to_string());
+    assert!(own.join("cwd").is_dir(), "it works in a new folder of its own");
+    node.ask(name::STOP, json!({"agent": agent()}));
+    all.push(ended("stopped"));
+    assert_eq!(node.until("ended", 1).await, all);
+    assert!(node.jobs.is_empty(), "its process is gone by then");
+    node.close().await;
+}
+
+#[tokio::test]
+async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked() {
+    let name = "an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, HOLD);
+    node.start(Some(MODEL), "Run the build.");
+    node.until("said", 1).await;
+
+    let refused = node.may("Bash", json!({"command": "cargo build"})).await;
+    assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny", "{refused}");
+    let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
+    assert_eq!(node.may("mcp__eileen__ask_user", question.clone()).await, json!({}));
+
+    let mut shim = node.shim();
+    shim.asks("tools/list", json!({})).await;
+    let tools = shim.result().await["tools"].take();
+    let names: Vec<_> = tools.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
+    assert_eq!(names, ["ask_user"], "no other tool of Eileen's");
+    shim.asks("tools/call", json!({"name": "ask_user", "arguments": question})).await;
+    let did = node.until("asked", 1).await;
+    let parts = json!([{"text": "Which build?", "choices": ["Debug", "Release"]}]);
+    assert_eq!(did.last(), Some(&json!({"kind": "asked", "parts": parts})));
+    let answer = json!({"agent": agent(), "question": did.len(), "answers": ["Release"]});
+    node.ask(name::ANSWER, answer);
+    let content = json!([{"type": "text", "text": "Release"}]);
+    assert_eq!(shim.result().await, json!({"content": content, "isError": false}));
+
+    drop(shim);
+    assert!(!node.jobs.is_empty(), "it is still at work when its computer closes");
+    node.close().await;
+}
+
+/// Runs an agent whose CLI plays `script`, until it is gone, and gives what came after its start.
+async fn gone(place: PathBuf, script: &str) -> Vec<Value> {
+    let node = Node::new(place, script);
+    node.start(Some(MODEL), "Run the build.");
+    let mut did = node.until("ended", 1).await;
+    node.close().await;
+    assert_eq!(did[..2], [told(None, "Run the build."), started()]);
+    did.split_off(2)
+}
+
+#[tokio::test]
+async fn an_agent_whose_program_ends_in_its_turn_says_so() {
+    let name = "an_agent_whose_program_ends_in_its_turn_says_so";
+    let Some(place) = place(name).await else { return };
+    let did = gone(place, CRASH).await;
+    assert_eq!(did[0], said("Running the build"));
+    let why = "Claude ended in the middle of its turn (exit code 3).";
+    let last = [json!({"kind": "turn_ended", "failed": true, "summary": why}), ended("exited")];
+    assert_eq!(did[2..], last, "after its tool");
+}
+
+#[tokio::test]
+async fn an_agent_without_a_sign_in_says_what_to_do() {
+    let name = "an_agent_without_a_sign_in_says_what_to_do";
+    let Some(place) = place(name).await else { return };
+    let mut script: Vec<&str> = HELLO.lines().take(2).collect();
+    let result = json!({"type": "result", "subtype": "success", "is_error": true, "num_turns": 0,
+        "duration_ms": 120, "duration_api_ms": 0, "api_error_status": null,
+        "result": "Failed to authenticate: OAuth session expired and could not be refreshed"});
+    let result = json!({"kind": "event", "json": result}).to_string();
+    script.push(&result);
+    let did = gone(place, &script.join("\n")).await;
+    let [turn_ended, last] = did.as_slice() else { panic!("{did:?}") };
+    assert_eq!(turn_ended["failed"], true);
+    let why = turn_ended["summary"].as_str().unwrap();
+    assert!(why.contains("not signed in on the agent's computer"), "{why}");
+    assert_eq!(*last, ended("sign_in"));
+}
