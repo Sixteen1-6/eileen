@@ -33,7 +33,7 @@ commands:
              prints the variables cargo needs, one NAME=value per line
   lock       cargo update --workspace, failing if any third-party version changed
   fuzz       fuzz the named targets side by side with cargo-fuzz (Linux and macOS); --build
-             builds every target; --list names the ones to fuzz
+             builds every target; --list and --touched name the ones to fuzz
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -58,11 +58,13 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
 
-cargo xtask fuzz <target>... [--minutes <n>] | --build | --list
+cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--base <rev>]
   --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
                fuzzes as many targets at once as it has compile jobs
   --build      build every target, on Linux only, since some call Linux code; takes every slot
   --list       print the targets whose entry reads its input, one per line (no slot)
+  --touched    print those of them the commits since --base touch (no slot)
+  --base       for --touched, the commit they are counted from (default origin/main)
 
 cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
@@ -186,6 +188,11 @@ pub(crate) enum FuzzCommand {
     Build(GuardOptions),
     /// Print the targets whose entry reads its input.
     List,
+    /// Print those of them the commits since `base` touch.
+    Touched {
+        /// The commit they are counted from.
+        base: String,
+    },
 }
 
 /// The longest `cargo xtask fuzz` runs a target, in minutes: the targets that run at once still
@@ -493,7 +500,8 @@ fn parse_pre_push(rest: Vec<String>) -> Result<PrePushOptions, String> {
 
 fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
     let (guard, args) = split_guard(rest)?;
-    let (mut targets, mut minutes, mut form) = (Vec::new(), None, None);
+    let (mut targets, mut minutes, mut base) = (Vec::new(), None, None);
+    let mut form = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(arg);
@@ -509,7 +517,11 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
                 }
                 minutes = Some(n);
             }
-            "--build" | "--list" if inline.is_none() => {
+            "--base" => {
+                twice(base.is_some())?;
+                base = Some(value_of(&flag, inline, &mut args)?);
+            }
+            "--build" | "--list" | "--touched" if inline.is_none() => {
                 twice(form.as_ref() == Some(&flag))?;
                 if let Some(other) = form.replace(flag.clone()) {
                     return Err(format!("fuzz takes `{other}` or `{flag}`, not both"));
@@ -528,11 +540,20 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
     let alone = targets.is_empty() && minutes.is_none();
     let unguarded = guard == GuardOptions::default();
     match form.as_deref() {
-        None if targets.is_empty() => Err("fuzz needs a target, `--build` or `--list`".to_owned()),
-        None => Ok(FuzzCommand::Run { guard, targets, minutes: minutes.unwrap_or(10) }),
-        Some("--build") if alone => Ok(FuzzCommand::Build(guard)),
-        Some("--list") if alone && unguarded => Ok(FuzzCommand::List),
-        _ => Err("fuzz takes targets with `--minutes`, or `--build` or `--list` alone".to_owned()),
+        None if targets.is_empty() => {
+            Err("fuzz needs a target, `--build`, `--list` or `--touched`".to_owned())
+        }
+        None if base.is_none() => {
+            Ok(FuzzCommand::Run { guard, targets, minutes: minutes.unwrap_or(10) })
+        }
+        Some("--build") if alone && base.is_none() => Ok(FuzzCommand::Build(guard)),
+        Some("--list") if alone && base.is_none() && unguarded => Ok(FuzzCommand::List),
+        Some("--touched") if alone && unguarded => {
+            Ok(FuzzCommand::Touched { base: base.unwrap_or_else(|| "origin/main".to_owned()) })
+        }
+        _ => Err("fuzz takes targets with `--minutes`, `--build` or `--list` alone, or \
+                  `--touched` with `--base`"
+            .to_owned()),
     }
 }
 

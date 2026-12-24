@@ -14,6 +14,7 @@ pub(crate) use tests::bash_step;
 #[cfg(test)]
 mod tests {
     mod deps_age;
+    mod fuzz;
     #[cfg(unix)]
     mod macos;
     mod mergify;
@@ -107,11 +108,17 @@ mod tests {
             .unwrap_or_else(|| panic!("no step holds {needles:?}: {steps:#?}"))
     }
 
-    /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
-    /// npm and cargo, and read the step's outputs in a scratch directory.
+    /// Run a step of `ci.yml` with the runner's Bash flags. Fixtures can substitute commands
+    /// such as npm and cargo, and read the step's outputs in a scratch directory.
     #[cfg(unix)]
     pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
-        let steps = steps(&job(CI, name));
+        bash_step_of(CI, name, label, setup)
+    }
+
+    /// Run a step of any workflow the same way.
+    #[cfg(unix)]
+    fn bash_step_of(workflow: &str, name: &str, label: &str, setup: &str) -> BashStep {
+        let steps = steps(&job(workflow, name));
         let step = &steps[position(&steps, &[label])];
         let (_, script) = step.split_once("run: ").expect("a shell step");
         let script = script.strip_prefix("|\n").unwrap_or(script);
