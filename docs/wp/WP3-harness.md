@@ -890,6 +890,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
     `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
 
+- `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
+  while an agent on a Mesh node was reviewed.
+  - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
+    of its own. Every session's settings refuse that (`crossSessionInbound`).
+  - The CLI reads `@path` and a leading `/` in a user line. Every line says `client_composed` now, so
+    a text that holds one is only text. The path guard would not have seen the read.
+  - Not tried against the real CLI. Its documentation gives both, for versions older than the oldest
+    one that Eileen accepts.
+  - Tests: `session::tests::no_session_takes_messages_from_the_users_other_sessions`,
+    `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
+    snapshots of the settings.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

@@ -718,9 +718,14 @@ async fn write_files(files: &SessionFiles) -> Result<(), DriverError> {
 
 /// One stream-json user line, without its line ending, in the shape WP3's approval contract
 /// test wrote to the CLI (`worker-command.json`'s `first_user_line`).
+///
+/// `client_composed` has the CLI give the model the text as it is. Without it, the CLI puts in
+/// the content of each file the text names as `@path`, which no hook sees, and runs a text that
+/// starts with `/` as a command. A text may hold what a window, a page or another computer said.
 fn user_line(text: &str) -> String {
     let line: Value = json!({
         "type": "user",
+        "client_composed": true,
         "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
         "parent_tool_use_id": null,
         "session_id": "",
