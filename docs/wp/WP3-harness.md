@@ -972,7 +972,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     such a job still says that the worker reported an error; that is an amendment first. And a
     marked message of a helper agent would count as the session's own: no session has helper agents
     in v0.1, and whoever gives it some has to tell their messages apart anyway.
-  - Tests: `eileen-stub-harness::it::worker::a_signed_out_cli_fails_the_job_with_that_reason`,
+  - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
     `it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `eileen-core::tests::jobs::a_signed_out_worker_fails_its_job_once_and_eileen_says_so`,
     `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,

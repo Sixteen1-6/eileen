@@ -18,7 +18,8 @@ use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
-use super::worker::{SIGN_IN, Scratch, faults, refusals, script, signed_out, spec, with_logs};
+use super::signed_out::{SIGN_IN, signed_out};
+use super::worker::{Scratch, faults, refusals, script, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
 /// The readiness deadline of the test whose stub never gets ready: a real wait, as in `it::worker`.

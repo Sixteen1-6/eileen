@@ -208,7 +208,7 @@
 //!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`). Only the CLI's own
 //!   message that a call to the model failed, and the failed `result` after it, may come first,
 //!   since a CLI with no sign-in can write both with no init
-//!   (`eileen-stub-harness::it::worker::a_signed_out_cli_fails_the_job_with_that_reason`).
+//!   (`eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
