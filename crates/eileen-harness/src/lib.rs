@@ -89,7 +89,8 @@
 //!   cancelled or its process ends. From an interrupt on, a brain has no origin until every
 //!   turn sent before it has ended, so a call left over from an interrupted turn is refused
 //!   until then, and after that by its own id where the CLI sent one that the brain's driver
-//!   read (`doing::tests`, `eileen-stub-harness::it::component` and `it::component_brain`).
+//!   read (`doing::tests`, `component::brains::tests`, `eileen-stub-harness::it::component` and
+//!   `it::component_brain`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every

@@ -19,7 +19,8 @@
 //!   the process in line with it, one turn at a time: a turn that is not wanted any more is
 //!   interrupted once the backend has begun it, since an interrupt before that can be lost, and
 //!   the question waiting is asked when that turn has ended. A backend that takes no interrupt
-//!   finishes its turn first.
+//!   finishes its turn first. The slot lets go of a question's words as it is asked, or with its
+//!   process, since they may come from a call, and of those nothing is kept (section 2.12).
 //! - `Recycle` stops the slot's process and starts a fresh one in its place at once, with the
 //!   core's summary after the prompt's dynamic boundary, so a turn sent after it waits for the
 //!   fresh process; in an empty slot it only starts one. `Stop` ends the process.
@@ -40,8 +41,8 @@
 //!   process holds when they are sent.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eileen_contracts::core_io::Input;
 use eileen_contracts::harness::{
@@ -98,10 +99,17 @@ struct Shared {
 /// A question as the core sent it.
 struct Question {
     turn: TurnId,
-    message: String,
+    message: Mutex<String>,
     /// For the record of what the process is doing, not for the process.
     authority: TurnAuthority,
     ctx: TraceCtx,
+}
+
+impl Question {
+    /// Its words, once: the slot holds the question longer than they may be kept.
+    fn take_message(&self) -> String {
+        std::mem::take(&mut *self.message.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// The question the core wants a process to answer now, if any.
@@ -158,7 +166,7 @@ impl Brains {
         self.ending.retain(|task| !task.is_finished());
         match command {
             BrainCmd::Turn { slot, turn, message, authority } => {
-                let question = Question { turn, message, authority, ctx };
+                let question = Question { turn, message: Mutex::new(message), authority, ctx };
                 if !self.want(slot, Some(Arc::new(question))) {
                     self.refuse(failed(turn, 0), ctx);
                 }
@@ -326,6 +334,10 @@ async fn run(shared: Shared, process: Process) {
     // The core has stopped listening: an exit now would be read as a crash.
     if shut_down(&stop) {
         return;
+    }
+    // The slot may stay until the next question, with one in it that was never asked.
+    if let Some(question) = &*wanted.borrow() {
+        drop(question.take_message());
     }
     // Closed first, so a question sent once the core has the `Exited` finds the slot empty.
     drop(wanted);
@@ -557,11 +569,11 @@ impl Answering<'_> {
     }
 
     async fn ask(&mut self, brain: &mut AnyBrain, question: &Question) {
-        let Question { turn, ref message, authority, ctx } = *question;
+        let Question { turn, authority, ctx, .. } = *question;
         self.next = None;
         // Before the line is written, since a call can follow it at once.
         self.doing.turn(turn, authority);
-        match brain.turn(turn, message.clone()).await {
+        match brain.turn(turn, question.take_message()).await {
             Ok(()) => self.asked = Some(Asked { turn, ctx, wanted: true, stage: Stage::Sent }),
             Err(error) => {
                 self.doing.ended(turn);

@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::{
-    BOUNDARY, BrainEnd, Driving, ModelIds, Out, PROMPT, Process, Question, Shared, brain_session,
-    brain_spec, drive, prompt, run,
+    Answering, Asked, BOUNDARY, BrainEnd, Driving, Due, ModelIds, Out, PROMPT, Process, Question,
+    Shared, Stage, brain_session, brain_spec, drive, prompt, run,
 };
 use crate::brain::tests::brain_on;
 use crate::session::{is_brain, shim_role};
@@ -106,8 +106,16 @@ impl SessionEndpoints for Closed {
     }
 }
 
-/// Runs a process whose route has no driver, so it ends at once, and gives what the core was
-/// told. `slot` does what the component does to the slot's stop flag first.
+/// A question as the component puts it in a slot.
+fn question(turn: u128) -> Arc<Question> {
+    let (authority, ctx) = (TurnAuthority::Addressed, TraceCtx::default());
+    let message = Mutex::new("What time is it?".to_owned());
+    Arc::new(Question { turn: TurnId::from_parts(1, turn), message, authority, ctx })
+}
+
+/// Runs a process whose route has no driver, so it ends at once with a question waiting for it,
+/// and gives what the core was told. `slot` does what the component does to the slot's stop flag
+/// first.
 async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
     let session = SessionId::from_parts(1_700_000_000_000, 41);
     let cfg = HarnessConfig::default();
@@ -122,13 +130,18 @@ async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<boo
         session,
     };
     let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
-    let (_asks, wanted) = watch::channel(None);
+    let waiting = question(1);
+    let (_asks, wanted) = watch::channel(Some(Arc::clone(&waiting)));
     let (stop, stopped) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let spec = brain_spec(brain_session(session, 1), &model, "");
     let _held = slot(stop);
     run(shared, Process { instance: 1, spec, model, wanted, stop: stopped, which }).await;
-    std::mem::take(&mut *told.0.lock().unwrap())
+    let told = std::mem::take(&mut *told.0.lock().unwrap());
+    let kept = waiting.message.lock().unwrap();
+    assert!(told.is_empty() || kept.is_empty(), "the slot still holds what was never asked");
+    drop(kept);
+    told
 }
 
 #[tokio::test]
@@ -154,15 +167,35 @@ async fn asked(cli: ClaudeSession) -> (BrainEnd, Vec<Input>) {
     let told = Arc::new(Told::default());
     let out = Out { inputs: Arc::<Told>::clone(&told) };
     let (asks, mut wanted) = watch::channel(None);
-    let (turn, message) = (TurnId::from_parts(1, 1), "What time is it?".to_owned());
-    let (authority, ctx) = (TurnAuthority::Addressed, TraceCtx::default());
-    asks.send_replace(Some(Arc::new(Question { turn, message, authority, ctx })));
+    let sent = question(1);
+    asks.send_replace(Some(Arc::clone(&sent)));
     let (_stop, stop) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let doing = Doing::default().enter(WorkerSessionId::from_parts(1, 1));
     let driving = Driving { wanted: &mut wanted, stop, which, instance: 1, doing, out: &out };
     let end = timeout(HANG, drive(&mut brain_on(cli), driving)).await.unwrap().unwrap();
+    assert_eq!(*sent.message.lock().unwrap(), "", "the slot still holds what was asked");
     (end, std::mem::take(&mut *told.0.lock().unwrap()))
+}
+
+#[test]
+fn a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due() {
+    let (doing, session) = (Doing::default(), WorkerSessionId::from_parts(1, 1));
+    let out = Out { inputs: Arc::new(Told::default()) };
+    let (first, second) = (question(1), question(2));
+    let entry = doing.enter(session);
+    entry.turn(first.turn, first.authority);
+    let asked = Asked { turn: first.turn, ctx: first.ctx, wanted: true, stage: Stage::Begun };
+    let mut answering =
+        Answering { doing: entry, out: &out, instance: 1, asked: Some(asked), next: None };
+    assert!(doing.origin(session, None).is_some(), "a call of its own turn");
+    assert!(answering.due().is_none(), "it is being answered");
+    answering.want(Some(second));
+    assert_eq!(doing.origin(session, None), None, "nobody's, before any interrupt is written");
+    assert!(matches!(answering.due(), Some(Due::Interrupt)), "it has begun");
+    answering.want(None);
+    answering.ended(first.turn);
+    assert!(answering.due().is_none(), "nothing waits behind it any more");
 }
 
 #[test]

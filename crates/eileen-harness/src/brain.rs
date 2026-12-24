@@ -331,7 +331,7 @@ impl BrainBackend for ClaudeBrain {
         let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
         // The session keeps an earlier turn's offer, which says nothing about one not begun.
         if active.turn.as_ref().is_none_or(|turn| turn.awaiting_init) {
-            return Err(SendError::NotOffered.into());
+            return Err(SendError::NotBegun.into());
         }
         active.cli.interrupt().await
     }

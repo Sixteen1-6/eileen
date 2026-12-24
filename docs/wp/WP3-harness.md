@@ -758,6 +758,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   gap itself: its `tools/call` carries `_meta["claudecode/toolUseId"]` (recorded in
   `docs/research/fixtures/wp3-approval/mcp-approve.json`), the id of the `tool_use` block the
   harness read in one turn. `wp3/late-calls` checks it. Tests: `doing::tests`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
   and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
 - `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
@@ -785,6 +786,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the call to be one's own. A call with no id is still taken for the current turn's: refusing it
   would stop every tool if a CLI version dropped the id. Tests: `doing::tests`,
   `brain::tests::a_call_read_between_turns_is_not_the_next_ones`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
   `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
   and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
@@ -901,7 +903,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     answered is interrupted once the CLI has begun it, which its driver now says
     (`brain::Heard::Begun`, at the turn's own init), and the next is asked after the `result` of
     the one before. On a CLI that offers no interrupt, the question waits for the answer before it;
-    it was refused before.
+    it was refused before. The slot holds a question until the next one comes, but not its words,
+    which go as it is asked or with its process: they may come from a call, and of those nothing is
+    kept (section 2.12).
   - **Read**, on 2026-12-24. For what the CLI does: claude-agent-acp
     (`agentclientprotocol/claude-agent-acp` at 05afa93d). Its
     `src/tests/interrupt-queued-prompt-integration.test.ts`, run against the real CLI with a
@@ -922,9 +926,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Not recorded yet**, for the owner-run check of acceptance 3: the `result` of an interrupted
     turn in Eileen's own session, and what an interrupt does before the turn's init. The stub plays
     the worst case for the second, in which it does nothing.
-  - **Left.** claude-agent-acp also has interrupted turns that end with no `result` at all. Such a
-    turn ends the brain after its 30 s of silence, as it did before. A worker takes no interrupt
-    before its first init either.
+  - **Left.** claude-agent-acp also has interrupted turns that end with no `result` at all, and
+    others whose `result` comes late because the interrupt crossed the turn's start, which is when
+    many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
+    before. So this is the first thing for that owner-run check to look at: if the CLI does it to
+    Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
+    its first init either. The simulator's brain still gives a `TurnDone` for a question taken back
+    before it was asked, which the component does not; the core drops it.
   - Tests:
     `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
     `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
@@ -933,8 +941,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::brain::an_interrupted_turn_runs_until_its_own_result`,
     `it::brain::a_turn_takes_no_interrupt_before_its_own_init`,
     `it::play::an_interrupt_during_a_delay_is_answered_at_once_and_ends_it`,
-    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays` and
-    `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`.
+    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays`,
+    `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`,
+    `eileen-harness::component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due` and
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`.
 
 ## Surprises
 

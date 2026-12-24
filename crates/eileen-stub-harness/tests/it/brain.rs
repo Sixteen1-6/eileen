@@ -144,8 +144,8 @@ async fn ready_precedes_both_turns_and_never_repeats() {
     let mut brain = ready(&dir, TURNS).await;
     assert_eq!(
         brain.interrupt().await,
-        Err(DriverError::Interrupt(SendError::NotOffered)),
-        "readiness alone says nothing about interrupt support"
+        Err(DriverError::Interrupt(SendError::NotBegun)),
+        "nothing runs yet"
     );
     first_answer(&mut brain).await;
     prompt(&mut brain, TURN_TWO, "What's next?").await;
@@ -178,7 +178,7 @@ async fn an_interrupted_turn_runs_until_its_own_result() {
 async fn a_turn_takes_no_interrupt_before_its_own_init() {
     let dir = Scratch::new();
     let mut brain = ready(&dir, TURNS).await;
-    let refused = Err(DriverError::Interrupt(SendError::NotOffered));
+    let refused = Err(DriverError::Interrupt(SendError::NotBegun));
     prompt(&mut brain, TURN_ONE, "What time is it?").await;
     assert_eq!(brain.interrupt().await, refused);
     finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;

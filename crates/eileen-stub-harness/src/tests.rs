@@ -169,15 +169,44 @@ fn await_user_answers_an_interrupt_and_holds_until_a_user_line() {
     assert!(matches!(ending, Ok(Ending::Played)), "{ending:?}");
 }
 
+/// Stdout whose reader sends an interrupt when it reads the line `at`, and then no more.
+struct Interrupts {
+    at: &'static str,
+    queue: Option<mpsc::SyncSender<Input>>,
+}
+
+impl io::Write for Interrupts {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes == self.at.as_bytes()
+            && let Some(queue) = self.queue.take()
+        {
+            queue.send(interrupt("i1")).unwrap();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn an_interrupt_before_the_turns_init_ends_none_of_its_delays() {
+    // A turn that has begun, then one whose first line is no init.
+    let hook = r#"{"type":"system","subtype":"hook_started"}"#;
+    let event = format!(r#"{{"kind":"event","json":{hook}}}"#);
+    let delay = r#"{"kind":"delay","ms":50}"#;
+    let script = load(&[AWAIT, INIT, AWAIT, &event, delay].join("\n")).unwrap();
+    let (queue, input) = mpsc::sync_channel(3);
+    for _turn in 0..2 {
+        queue.send(Input::User).unwrap();
+    }
     let clock = clock::system();
     let start = clock.mono();
-    let delay = r#"{"kind":"delay","ms":50}"#;
-    let (lines, _) =
-        played(&format!("{AWAIT}\n{INIT}\n{delay}"), vec![Input::User, interrupt("i1")]);
-    assert_eq!(json(&lines[0])["type"], "control_response", "read before the init: {lines:?}");
+    let mut out = Interrupts { at: hook, queue: Some(queue) };
+    play::play(&script, &input, &mut out).unwrap();
     let waited = clock.mono().0.saturating_sub(start.0);
+    assert!(out.queue.is_none(), "it was sent");
     assert!(waited >= 50_000_000, "waited out: {waited} ns");
 }
 
