@@ -136,20 +136,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
                 self.received(line, &bytes, events)
             }
             written = self.write.write(&self.out), if !self.out.is_empty() && !self.deaf => {
-                match written {
-                    Ok(length) if length > 0 => {
-                        self.out.drain(..length.min(self.out.len()));
-                        self.sent = self.sent.saturating_add(length as u64);
-                        while self.answers.front().is_some_and(|end| *end <= self.sent) {
-                            self.answers.pop_front();
-                        }
-                        Ok(())
-                    }
-                    Ok(_) | Err(_) => {
-                        self.deaf = true;
-                        Ok(())
-                    }
-                }
+                self.wrote(written);
+                Ok(())
             }
             () = sleep_until(wake) => Ok(line.tick(self.now())?),
         }
@@ -177,14 +165,27 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         Ok(())
     }
 
-    /// Sends what waits, for at most [`GREETING_DEADLINE`].
+    /// Takes what one write came to.
+    fn wrote(&mut self, written: std::io::Result<usize>) {
+        let length = written.unwrap_or(0);
+        self.deaf |= length == 0;
+        self.out.drain(..length.min(self.out.len()));
+        self.sent = self.sent.saturating_add(length as u64);
+        while self.answers.front().is_some_and(|end| *end <= self.sent) {
+            self.answers.pop_front();
+        }
+    }
+
+    /// Sends what waits, for at most [`GREETING_DEADLINE`]. Dropping the future loses nothing.
     pub(super) async fn flush(&mut self) -> Result<(), End> {
-        let sent = timeout(GREETING_DEADLINE, self.write.write_all(&self.out)).await;
-        sent.map_err(|_| End::Silent)?.map_err(|_| End::Cut)?;
-        self.sent = self.sent.saturating_add(self.out.len() as u64);
-        self.out.clear();
-        self.answers.clear();
-        Ok(())
+        let sends = async {
+            while !self.out.is_empty() && !self.deaf {
+                let written = self.write.write(&self.out).await;
+                self.wrote(written);
+            }
+        };
+        timeout(GREETING_DEADLINE, sends).await.map_err(|_| End::Silent)?;
+        if self.deaf { Err(End::Cut) } else { Ok(()) }
     }
 
     /// Sends what waits and closes this end's half, for at most [`CLOSE_DEADLINE`].

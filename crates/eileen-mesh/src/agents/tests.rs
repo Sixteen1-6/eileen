@@ -192,15 +192,41 @@ fn the_state_follows_what_the_session_does() {
 }
 
 #[test]
+fn an_agent_that_is_being_ended_takes_no_more_words() {
+    // Because a home asked for it, and because this computer ends it by itself.
+    for asked_for in [true, false] {
+        let mut agents = started();
+        let question = agents.record(id(1), asked(1), NOW)[0].seq;
+        let one = OneAgent { agent: id(1) };
+        if asked_for {
+            let stop = ask(&mut agents, name::STOP, &one).unwrap();
+            assert_eq!(stop.order, Some(Order::Stop(id(1))));
+        } else {
+            agents.ends(id(1));
+        }
+        let answer = AnswerAgent { agent: id(1), question, answers: vec!["blue".to_owned()] };
+        assert_eq!(refused(&mut agents, name::ANSWER, &answer), ENDED);
+        for again in [name::STOP, name::INTERRUPT] {
+            assert_eq!(ask(&mut agents, again, &one).unwrap().order, None, "{again}");
+        }
+        let settles = AgentEvent::Settled { question, answered: false };
+        agents.record(id(1), settles, NOW);
+        assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "one more thing")), ENDED);
+        assert_ne!(state(&mut agents, 1), AgentState::Ended, "it is not gone yet");
+        assert_eq!(numbers(&agents.record(id(1), GONE, NOW)), [question + 2], "nor told that");
+    }
+}
+
+#[test]
 fn stopping_and_interrupting_ask_nothing_of_an_agent_that_does_nothing() {
     let mut agents = started();
     let one = OneAgent { agent: id(1) };
     let order = |agents: &mut Agents, name| ask(agents, name, &one).unwrap().order;
     assert_eq!(order(&mut agents, name::INTERRUPT), Some(Order::Interrupt(id(1))));
-    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))));
-    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))), "until it is gone");
     agents.record(id(1), turn_ended(), NOW);
     assert_eq!(order(&mut agents, name::INTERRUPT), None);
+    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))));
+    assert_eq!(order(&mut agents, name::STOP), None, "it ends already");
     agents.record(id(1), GONE, NOW);
     assert_eq!(order(&mut agents, name::STOP), None);
 }
@@ -393,8 +419,12 @@ fn the_longest_list_of_agents_fits_in_a_message() {
         ask(&mut agents, name::START, &start).unwrap();
         agents.record(id(number), GONE, NOW);
     }
-    let list = ask(&mut agents, name::LIST, &json!({})).unwrap().answer;
+    // What a program prints when it is asked for its version may be anything.
+    let version = Some(Untrusted::new("\u{1}".repeat(100_000)));
+    let offers = vec![RouteOffer { route: Route::CLAUDE, version }; MAX_ROUTES * 2];
+    let list = agents.ask(name::LIST, Body::new(), &offers, NOW).unwrap().answer;
     assert_eq!(list["agents"].as_array().unwrap().len(), MAX_AGENTS);
+    assert_eq!(list["routes"].as_array().unwrap().len(), MAX_ROUTES);
     assert!(serde_json::to_vec(&list).unwrap().len() < MAX_MESSAGE_BYTES * 9 / 10);
 }
 

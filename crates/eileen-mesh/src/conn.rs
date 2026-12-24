@@ -39,7 +39,7 @@
 mod pipe;
 mod signs;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -414,6 +414,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
                 Event::Message(message) => {
                     let mut out = Vec::new();
                     self.heard.extend(self.talk.receive(&message, &mut out)?);
+                    // One that has said goodbye reads no more, and what it said first still counts.
+                    let out = if self.line.ended() { Vec::new() } else { out };
                     for refusal in out {
                         self.send(&refusal)?;
                         self.pipe.answers();
@@ -504,6 +506,13 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// carried them out.
     pub fn unanswered(&mut self) -> Vec<u64> {
         self.talk.end()
+    }
+
+    /// Waits until everything said so far has left this computer, for at most
+    /// [`crate::node::GREETING_DEADLINE`]. It hears nothing meanwhile. Dropping its future loses
+    /// nothing.
+    pub async fn flush(&mut self) -> Result<(), End> {
+        self.pipe.flush().await
     }
 
     /// Says goodbye, after what still waits to be sent, for at most [`CLOSE_DEADLINE`].
