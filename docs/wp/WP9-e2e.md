@@ -56,7 +56,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp9/benchmark-catalogue` adds `eileen-e2e bench --list` for B1 to B10 and B8-curve. Add `--ci`
+  to list only the five cases for stubs. B8 and B8-curve specify which job to wait for after
+  `learn.verdict`. Both plans start with vendor memory off to isolate skill gains. In the separate
+  variant with notes on, each run's receipt lists the notes written during that run.
 
 ## Surprises
 

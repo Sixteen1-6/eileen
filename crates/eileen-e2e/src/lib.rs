@@ -1,8 +1,8 @@
 //! Eileen's end-to-end tools (BUILD.md sections 4.7 and 4.8): benchmarks B1 to B10 and
 //! B8-curve with A/B runs against the base binary, the soak runner, fleet ingest and clustering,
 //! and the result validation behind `cargo xtask fleet-validate`. Development only. A lib and the
-//! `eileen-e2e` binary that `cargo xtask` dispatches to. A stub until WP9 builds it; the stub
-//! binary says each command is not built yet.
+//! `eileen-e2e` binary for dispatch by `cargo xtask`. The binary lists the benchmark catalogue
+//! with `bench --list`. Execution, triage and fleet validation are still stubs.
 //!
 //! # Owns
 //!
@@ -40,8 +40,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-e2e`.
-//! - Layers: unit tests for the statistics and the clustering; the benchmarks themselves run on
-//!   the owner's PC.
+//! - Layers: unit tests for the catalogue and its CI selection, then for statistics and
+//!   clustering. The real benchmarks run on the owner's PC or on the fleet.
 //! - A bug here starts as a benchmark difference reported that was noise.
 //!
 //! # Traps
@@ -58,4 +58,5 @@
 
 #![forbid(unsafe_code)]
 
+mod bench;
 pub mod cli;
