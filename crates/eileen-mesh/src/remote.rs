@@ -47,7 +47,7 @@ use tokio::time::{Instant, sleep_until};
 
 use self::state::State;
 use crate::backend::{Happened, MeshError, MeshEvent};
-use crate::conn::Conn;
+use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;
 use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
 
@@ -152,9 +152,12 @@ impl Remote {
         self.0.away.send_replace(Some(Away { since: Instant::now(), why: why.to_owned() }));
     }
 
-    /// Makes what is wanted, as far as `conn` has room.
+    /// Makes what is wanted, for as long as `conn` is quick. The rest waits here, where its time to
+    /// be answered does not run yet.
     pub(crate) fn make<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>) {
-        self.state().make(|name, with| conn.ask(name, with));
+        self.state().make(|name, with| {
+            if conn.is_quick() { conn.ask(name, with) } else { Err(ConnError::Busy) }
+        });
     }
 
     /// Waits for a new request to make.

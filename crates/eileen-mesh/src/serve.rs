@@ -73,15 +73,15 @@ async fn run<S: AsyncRead + AsyncWrite>(
         if let Some(remote) = remote {
             remote.make(conn);
         }
-        let room = conn.has_room();
+        let quick = conn.is_quick();
         let listen = async {
-            // What waits for room must hear when there is some.
-            if room { conn.next().await.map(Some) } else { conn.next_or_room().await }
+            // What waits for its turn must hear when it has come.
+            if quick { conn.next().await.map(Some) } else { conn.next_or_quick().await }
         };
         let heard = tokio::select! {
             biased;
             heard = listen => heard,
-            told = entry(news.as_mut()), if room => match told {
+            told = entry(news.as_mut()), if quick => match told {
                 Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
                 Err(End::HostClosed) => {
                     // The last of it has to arrive, for which `talk` gives it time.
@@ -91,7 +91,7 @@ async fn run<S: AsyncRead + AsyncWrite>(
                 Ok(_) => return End::Cut,
                 Err(end) => return end,
             },
-            () = asked(remote), if room => continue,
+            () = asked(remote), if quick => continue,
         };
         match heard {
             Ok(Some(Heard::Ask { id, name, with })) => {
