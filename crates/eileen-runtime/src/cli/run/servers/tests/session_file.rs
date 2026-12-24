@@ -56,6 +56,13 @@ impl Drop for Run {
     }
 }
 
+/// The mode bits of `run`'s file, which say who may open it.
+#[cfg(target_os = "macos")]
+fn may_open(run: &Run) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(run.file()).unwrap().permissions().mode()
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn the_file_says_where_a_run_is_reached_and_goes_with_it() {
@@ -68,12 +75,8 @@ async fn the_file_says_where_a_run_is_reached_and_goes_with_it() {
     assert_eq!((said.format, said.pid), (SESSION_FILE_FORMAT, id()));
     assert_eq!(said.pipe, run.owner_pipe);
     let _conn = PipeConn::connect(&said.pipe).expect("it can be reached already");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(run.file()).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "only the user can open it");
-    }
+    #[cfg(target_os = "macos")]
+    assert_eq!(may_open(&run) & 0o777, 0o600, "only the user can open it");
     drop(made);
     assert!(!run.file().exists(), "the run is over");
 }
