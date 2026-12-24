@@ -78,6 +78,8 @@ struct World {
     lines: VecDeque<String>,
     in_turn: bool,
     interrupted: bool,
+    /// It never does what an interrupt says.
+    deaf: bool,
     hooks: BTreeSet<u64>,
     calls: BTreeMap<CallId, String>,
     /// What the model was given: what began each turn, and the answers to its calls.
@@ -103,7 +105,8 @@ impl Out for World {
             Act::Command(WorkerCmd::Prompt { text }) => self.line(text),
             Act::Command(WorkerCmd::Interrupt) => {
                 assert!(self.shown, "the harness takes no interrupt before the first init");
-                self.interrupted = self.in_turn || !self.lines.is_empty();
+                // It passes over one for a message that it has not begun with.
+                self.interrupted = self.in_turn;
             }
             Act::Command(WorkerCmd::Cancel) => self.cancelled = true,
             Act::Hook(request, passes) => {
@@ -176,7 +179,8 @@ impl World {
     /// Ends the turn, unless a hook or a call holds it.
     fn done(&mut self) {
         let held = !self.hooks.is_empty() || !self.calls.is_empty();
-        if self.in_turn && self.shown && (self.interrupted || !held) {
+        let ends = if self.interrupted { !self.deaf } else { !held };
+        if self.in_turn && self.shown && ends {
             self.in_turn = false;
             self.written.push_back(done(mem::take(&mut self.interrupted), "Done."));
         }
@@ -231,8 +235,8 @@ struct Run {
 }
 
 impl Run {
-    fn new() -> Self {
-        let mut world = World::default();
+    fn new(deaf: bool) -> Self {
+        let mut world = World { deaf, ..World::default() };
         let task = "the task".to_owned();
         let start = StartAgent {
             agent: AGENT,
@@ -257,12 +261,7 @@ impl Run {
             Step::Go => self.world.go(),
             Step::Done => self.world.done(),
             Step::Crash => self.world.exit(Some(1)),
-            Step::Read => {
-                if let Some(event) = self.world.written.pop_front() {
-                    self.world.seen |= matches!(event, WorkerEvent::Init { .. });
-                    self.heard(Heard::Did(event));
-                }
-            }
+            Step::Read => self.read(),
             Step::Hook if self.world.in_turn => {
                 let request = self.world.new_number();
                 self.world.hooks.insert(request);
@@ -316,6 +315,7 @@ impl Run {
                 while let Some(due) = self.agent.due().filter(|due| *due <= until) {
                     self.now = due;
                     self.agent.tick(due, &mut self.world);
+                    self.heed();
                     if self.is_over() {
                         return;
                     }
@@ -323,6 +323,27 @@ impl Run {
                 self.now = until;
             }
             Step::End => self.agent.end(AgentEnd::Stopped, self.now, &mut self.world),
+        }
+    }
+
+    fn read(&mut self) {
+        if let Some(event) = self.world.written.pop_front() {
+            self.world.seen |= matches!(event, WorkerEvent::Init { .. });
+            self.heard(Heard::Did(event));
+        }
+    }
+
+    /// Before the next interrupt is due, the session has long begun with the message it is for, or
+    /// done what the last one said.
+    fn heed(&mut self) {
+        if self.agent.turn.is_some_and(|turn| turn.interrupted.is_some()) {
+            self.world.go();
+            if self.world.interrupted {
+                self.world.done();
+            }
+            while !self.world.written.is_empty() {
+                self.read();
+            }
         }
     }
 
@@ -360,8 +381,11 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
 
     #[test]
-    fn whatever_happens_the_home_and_the_session_agree(steps in prop::collection::vec(step(), 0..100)) {
-        let mut run = Run::new();
+    fn whatever_happens_the_home_and_the_session_agree(
+        steps in prop::collection::vec(step(), 0..100),
+        deaf in prop::bool::weighted(0.1),
+    ) {
+        let mut run = Run::new(deaf);
         for step in steps {
             run.step(step);
             run.check();
@@ -376,6 +400,7 @@ proptest! {
         let Run { agent, mut world, .. } = run;
         prop_assert!(world.hooks.is_empty(), "hooks without an answer: {:?}", world.hooks);
         prop_assert!(world.calls.is_empty(), "calls without an answer: {:?}", world.calls);
+        prop_assert!(world.ended <= world.messages.len(), "no more than one end for each message");
         if agent.over().is_some() {
             return Ok(());
         }

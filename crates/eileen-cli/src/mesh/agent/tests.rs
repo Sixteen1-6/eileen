@@ -246,6 +246,10 @@ fn prompt(text: &str) -> Act {
     Act::Command(WorkerCmd::Prompt { text: text.to_owned() })
 }
 
+const fn interrupt() -> Act {
+    Act::Command(WorkerCmd::Interrupt)
+}
+
 fn said(text: &str) -> Act {
     Act::Report(AgentEvent::Said { text: words(text) })
 }
@@ -320,6 +324,52 @@ fn each_message_has_a_turn_of_its_own_in_order() {
     assert_eq!(bench.acts(), [], "a result with no turn is no message's");
     bench.message("three");
     assert_eq!(bench.acts(), [prompt("three")], "with no turn under way it goes at once");
+}
+
+/// How many messages were told that their turn is over.
+fn ends(acts: &[Act]) -> usize {
+    let ended = |act: &&Act| matches!(act, Act::Report(AgentEvent::TurnEnded { .. }));
+    acts.iter().filter(ended).count()
+}
+
+#[test]
+fn messages_have_an_end_each_also_from_a_cli_that_would_merge_them() {
+    let mut bench = Bench::working();
+    bench.message("one");
+    bench.message("two");
+    // What this CLI is given during a turn joins that turn, and one result ends it.
+    let (mut works, mut ended) = (true, 0);
+    while mem::take(&mut works) {
+        bench.did(done(false, "Done."));
+        let acts = bench.acts();
+        ended += ends(&acts);
+        works = acts.iter().any(|act| matches!(act, Act::Command(WorkerCmd::Prompt { .. })));
+    }
+    assert_eq!(ended, 3, "one for the task and one for each message");
+    assert!(bench.agent.turn.is_none());
+}
+
+#[test]
+fn a_message_has_one_end_however_its_turn_fails() {
+    let signed_out = || WorkerEvent::AuthFailed { message: words("Please run /login") };
+    let exit = || WorkerEvent::Exited { code: Some(1) };
+    // What the session does after the task was given, and whether the agent stays.
+    let failures = [
+        (vec![done(true, "It broke.")], true),
+        (vec![done(true, "It broke."), done(true, "It broke.")], true),
+        (vec![exit()], false),
+        (vec![done(true, "It broke."), exit()], false),
+        (vec![signed_out(), done(true, "Please run /login"), exit()], false),
+        (vec![WorkerEvent::MemoryLimit { limit_mb: 2048 }, exit()], false),
+    ];
+    for (events, stays) in failures {
+        let mut bench = Bench::working();
+        for event in events.clone() {
+            bench.did(event);
+        }
+        assert_eq!(ends(&bench.acts()), 1, "{events:?}");
+        assert_eq!(bench.agent.over().is_none(), stays, "{events:?}");
+    }
 }
 
 #[test]
@@ -474,8 +524,7 @@ fn a_question_closes_with_its_turn_and_with_an_interrupt() {
     bench.ask(1, "Which one?");
     bench.acts();
     bench.told(Told::Interrupt);
-    let interrupt = Act::Command(WorkerCmd::Interrupt);
-    assert_eq!(bench.acts(), [&closed[..], &[interrupt]].concat());
+    assert_eq!(bench.acts(), [&closed[..], &[interrupt()]].concat());
 }
 
 #[test]
@@ -567,7 +616,7 @@ fn an_interrupt_ends_the_turn_and_the_agent_stays() {
     let mut bench = Bench::working();
     bench.message("more");
     bench.told(Told::Interrupt);
-    assert_eq!(bench.acts(), [Act::Command(WorkerCmd::Interrupt)]);
+    assert_eq!(bench.acts(), [interrupt()]);
     bench.did(done(true, "[a diagnostic]"));
     assert_eq!(bench.acts(), [turn_ended(false, "Interrupted."), prompt("more")]);
     bench.did(done(true, "It broke."));
@@ -588,7 +637,56 @@ fn an_interrupt_ends_the_turn_and_the_agent_stays() {
     bench.told(Told::Interrupt);
     assert_eq!(bench.acts(), []);
     bench.did(init());
-    assert_eq!(bench.acts(), [started(), Act::Command(WorkerCmd::Interrupt)]);
+    assert_eq!(bench.acts(), [started(), interrupt()]);
+}
+
+#[test]
+fn an_interrupted_turn_has_one_end_also_when_the_cli_passes_over_the_interrupt() {
+    // The CLI had not begun with the message when the first interrupt came.
+    let mut bench = Bench::idle();
+    bench.message("more");
+    bench.told(Told::Interrupt);
+    assert_eq!(bench.acts(), [prompt("more"), interrupt()]);
+    bench.pass(AGAIN_AFTER.saturating_sub(Duration::from_nanos(1)));
+    bench.told(Told::Interrupt);
+    assert_eq!(bench.acts(), [interrupt()], "the home's own go through at once");
+    assert_eq!(bench.agent.due(), Some(AGAIN_AFTER), "and move nothing");
+    bench.pass(Duration::from_nanos(1));
+    assert_eq!(bench.acts(), [interrupt()]);
+    bench.did(done(true, "[a diagnostic]"));
+    bench.did(done(true, "[a diagnostic]"));
+    assert_eq!(bench.acts(), [turn_ended(false, "Interrupted.")]);
+    assert_eq!(bench.agent.due(), None);
+
+    // One that never stops. The next message must not get its result.
+    let mut bench = Bench::working();
+    bench.message("more");
+    bench.told(Told::Interrupt);
+    for _ in 1..MAX_INTERRUPTS {
+        bench.pass(AGAIN_AFTER * 100);
+        let again = Some(bench.now + AGAIN_AFTER);
+        assert_eq!(bench.agent.due(), again, "as long again, however late this one came");
+    }
+    assert_eq!(bench.acts(), vec![interrupt(); MAX_INTERRUPTS as usize]);
+    bench.pass(AGAIN_AFTER);
+    let mut acts = bench.acts();
+    assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
+    assert_eq!(failure(&acts), "Claude did not stop when it was told to, so it was ended.");
+    assert_eq!(bench.agent.due(), Some(bench.now + GONE_WITHIN));
+    bench.did(done(true, "[a diagnostic]"));
+    bench.did(WorkerEvent::Exited { code: None });
+    assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::Stopped)));
+
+    // Nor does it wait for ever for a session that never shows its first init.
+    let mut bench = Bench::new();
+    bench.did(WorkerEvent::Ready { pid: 1 });
+    bench.told(Told::Interrupt);
+    bench.acts();
+    for _ in 0..MAX_INTERRUPTS {
+        bench.pass(AGAIN_AFTER);
+    }
+    let acts = bench.acts();
+    assert_eq!((ends(&acts), acts.last()), (1, Some(&Act::Command(WorkerCmd::Cancel))));
 }
 
 /// Why the agent's last turn failed.

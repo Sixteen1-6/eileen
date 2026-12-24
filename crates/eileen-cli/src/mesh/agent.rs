@@ -2,9 +2,15 @@
 //! without IO. What its session, its home and the clock do goes in, and what follows goes out
 //! through [`Out`]. Time is a [`Duration`] since its start, never read here (rule 9).
 //!
-//! - **Each message has a turn of its own**, in order, and one [`AgentEvent::TurnEnded`]. The next
-//!   goes to the session only once the turn before it is over, so no late result of one turn is
-//!   ever taken for another's.
+//! - **Each message has a turn of its own**, in order, the first task too, and exactly one
+//!   [`AgentEvent::TurnEnded`], unless the agent ends first. The home counts them to know when the
+//!   agent is idle. The CLI gives no such promise: what it is given during a turn can join that
+//!   turn, with one result for both. So a message goes to the session only once the turn before it
+//!   is over. Its one result ends it, failed or not, and one with no turn under way is nobody's.
+//!   One message too many is not read, and has a failed end at once.
+//! - **An interrupted turn ends.** The CLI passes over an interrupt for a message that it had not
+//!   begun with, so another comes while the turn goes on ([`AGAIN_AFTER`]). After a few of them
+//!   the agent is ended, since a result that came later would be taken for the next message's.
 //! - **Nothing passes unchecked.** What the session asks before its first init waits for it, at
 //!   most [`HOLD`]. After that a tool passes only in a turn, and only as
 //!   [`eileen_core::worker_policy`] lets a worker of the core use it. The one more is `ask_user`,
@@ -46,6 +52,10 @@ const ASK_USER_THERE: &str = "mcp__eileen__ask_user";
 
 /// How long a hook or a call waits for the session's first init.
 pub const HOLD: Duration = Duration::from_secs(10);
+/// How long after an interrupt the next one comes, if the turn goes on.
+pub const AGAIN_AFTER: Duration = Duration::from_secs(10);
+/// How many interrupts a turn may go on after.
+const MAX_INTERRUPTS: u32 = 6;
 /// How long a session may take to be gone once it was cancelled. The harness kills it well before.
 pub const GONE_WITHIN: Duration = Duration::from_secs(30);
 /// The most hooks and calls that wait for the first init.
@@ -59,7 +69,8 @@ const MAX_OPEN: usize = 8;
 const REMEMBERED: usize = 16;
 
 const NO_TOOL: &str = "An agent for another computer has no such tool. Do not retry this call.";
-const NOT_NOW: &str = "Nobody can be asked now. Do not retry this call.";
+const NOT_NOW: &str = "Nobody will answer. Do not retry this call. Go on without the answer if you \
+                       can. If not, end your turn with what you need to know.";
 const TOO_MANY: &str = "Too many of your questions are open. Wait for their answers first.";
 const UNANSWERED: &str = "Nobody answered in time. Go on without the answer if you can. If not, end \
                           your turn with what you need to know: it can still come as a message.";
@@ -135,7 +146,8 @@ struct Open {
 /// The turn under way.
 #[derive(Debug, Clone, Copy, Default)]
 struct Turn {
-    interrupted: bool,
+    /// How many interrupts it had, and when the next one is due.
+    interrupted: Option<(u32, Duration)>,
 }
 
 /// One agent, from the start of its session to its end.
@@ -212,8 +224,9 @@ impl Agent {
     pub fn due(&self) -> Option<Duration> {
         let held = self.held.front().map(|(until, _)| *until);
         let open = self.open.values().map(|open| open.until).min();
+        let again = self.turn.and_then(|turn| turn.interrupted).map(|(_, again)| again);
         let ending = self.ending.map(|(_, until)| until);
-        [held, open, ending].into_iter().flatten().min()
+        [held, open, again, ending].into_iter().flatten().min()
     }
 
     /// Does what is due. An answer or an init that comes before this was called still counts.
@@ -223,6 +236,11 @@ impl Agent {
         }
         while let Some(number) = self.first_open(|open| open.until <= now) {
             self.close(number, UNANSWERED, now, out);
+        }
+        if let Some(Turn { interrupted: Some((times, again)) }) = self.turn
+            && again <= now
+        {
+            self.goes_on(times, now, out);
         }
         if let Some((reason, until)) = self.ending
             && until <= now
@@ -280,12 +298,9 @@ impl Agent {
             Told::Answer(number, answers) => self.answered(number, &answers.join("\n"), now, out),
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
-                turn.interrupted = true;
+                turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));
                 self.close_all(now, out);
-                // Before that the harness takes none, so the first init sends it.
-                if self.checked {
-                    self.command(WorkerCmd::Interrupt, out);
-                }
+                self.interrupt(out);
             }
         }
     }
@@ -296,6 +311,7 @@ impl Agent {
             return;
         }
         self.command(WorkerCmd::Cancel, out);
+        self.turn = None;
         self.ending = Some((reason, now.saturating_add(GONE_WITHIN)));
         self.let_go(now, out);
     }
@@ -363,9 +379,10 @@ impl Agent {
     /// The first init came: the agent works, and what waited for it is settled.
     fn checked(&mut self, model: String, now: Duration, out: &mut impl Out) {
         self.checked = true;
+        // FIXME(#1011): with the whole path of its folder, once the event has a place for it.
         out.report(AgentEvent::Started { model: Some(Untrusted::new(model)) });
-        if self.turn.is_some_and(|turn| turn.interrupted) {
-            self.command(WorkerCmd::Interrupt, out);
+        if self.turn.is_some_and(|turn| turn.interrupted.is_some()) {
+            self.interrupt(out);
         }
         for (_, request) in mem::take(&mut self.held) {
             self.settle(request, true, now, out);
@@ -384,8 +401,7 @@ impl Agent {
 
     /// Does what the session asks when it `may`, and it is in a turn that goes on.
     fn settle(&mut self, request: Request, may: bool, now: Duration, out: &mut impl Out) {
-        let goes_on = self.turn.is_some_and(|turn| !turn.interrupted) && self.ending.is_none();
-        let may = may && goes_on;
+        let may = may && self.turn.is_some_and(|turn| turn.interrupted.is_none());
         match request {
             Request::Tool { request, passes } => {
                 out.effect(Effect::Hook(self.session, tool_answer(request, passes && may)));
@@ -460,7 +476,7 @@ impl Agent {
     ) {
         let Some(turn) = self.turn.take() else { return };
         self.asking.clear();
-        if failed && turn.interrupted {
+        if failed && turn.interrupted.is_some() {
             // The CLI's own words for this are about itself, and it did what it was told.
             self.end_turn(false, Untrusted::new("Interrupted.".to_owned()), now, out);
         } else {
@@ -482,6 +498,28 @@ impl Agent {
     ) {
         self.close_all(now, out);
         out.report(AgentEvent::TurnEnded { failed, summary });
+    }
+
+    /// Tells the session to end its turn. The harness takes that only after the first init, which
+    /// then sends it.
+    fn interrupt(&self, out: &mut impl Out) {
+        if self.checked {
+            self.command(WorkerCmd::Interrupt, out);
+        }
+    }
+
+    /// The turn goes on, although it was interrupted so many `times`.
+    fn goes_on(&mut self, times: u32, now: Duration, out: &mut impl Out) {
+        if times < MAX_INTERRUPTS {
+            let again = now.saturating_add(AGAIN_AFTER);
+            self.turn = Some(Turn { interrupted: Some((times.saturating_add(1), again)) });
+            self.interrupt(out);
+        } else {
+            let name = self.route.display_name();
+            let why = format!("{name} did not stop when it was told to, so it was ended.");
+            self.fail(why, now, out);
+            self.end(AgentEnd::Stopped, now, out);
+        }
     }
 
     /// Ends the turn under way with why it cannot go on.
