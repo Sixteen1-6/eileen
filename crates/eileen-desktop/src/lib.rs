@@ -16,10 +16,11 @@
 //! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
 //!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]), what
 //!   `desktop_wait_for` waits for ([`wait`]), what the user sees before input and the wait in
-//!   which they can stop it ([`intent`]), set-of-mark drawing, the app-name scorer, the insertion
-//!   ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]), monitor
-//!   ordinals and where a snapped window goes ([`placement`]), when `Show` may bring a window
-//!   forward with the line Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
+//!   which they can stop it ([`intent`]), how a job borrows the screen and the user takes it back
+//!   ([`lease`]), set-of-mark drawing, the app-name scorer, the insertion ladder's decisions, the
+//!   capture-to-screen mapping and its line ([`mapping`]), monitor ordinals and where a snapped
+//!   window goes ([`placement`]), when `Show` may bring a window forward with the line Eileen
+//!   says ([`show`]), and the `DesktopState` cache ([`state`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -88,6 +89,7 @@ pub mod fuzz_entry;
 pub mod guard;
 pub mod intent;
 pub mod keys;
+pub mod lease;
 pub mod mapping;
 pub mod placement;
 pub mod refind;

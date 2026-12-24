@@ -178,6 +178,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   another window over the point, is in front when the event goes by the input queue, and what the
   event would reach needs no more than was allowed. A property test compares it with those rules.
   Reading the desktop needs the backend.
+- `eileen_desktop::lease` lends a job the screen for a phase of work: it asks the user, or says so
+  and counts down when they are away, waits until their hands are off after a yes, pauses at their
+  first own input until they say "continue", ends when the time is up, after ten minutes at most,
+  and gives the window and the cursor back. A property test checks that no event goes within 3 s of
+  the user's own input, without their leave, or for longer than the job said. Reading the hands, the
+  questions to the user and the input itself need the backend and the core.
 
 ## Surprises
 
@@ -585,6 +591,44 @@ Every pull request also meets the rules section 6.1 sets for every package.
     which lies right over the point. `SendInput` says nothing when Windows drops the input for an
     app that runs as administrator, so read back what it did. A window that hangs is replaced by one
     of another process, which is refused as closed or in the way.
+- Borrowing the screen (`wp5/lease`), after reading how two projects share it with the user:
+  - **Read.** Windows-MCP
+    ([who has the desktop](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control.py#L340-L395),
+    [its question](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_consent.py#L14-L22),
+    [the keys it holds](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_ledger.py#L52-L78),
+    MIT) and cua
+    ([when a user is busy](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/user_activity.rs#L33-L62),
+    [when it gives the front back](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-windows/src/focus.rs#L83-L128),
+    MIT). terminator, UFO, Peekaboo and browser-use do not look at what the user does. Ideas only;
+    no code was copied.
+  - **Taken.** From Windows-MCP, that the hand which clicked "Allow" does not take the screen back,
+    and that someone who said no, or did not answer while working, is not asked again. From cua,
+    that someone who types is busy for 3 s after a key, that a button which is held counts, and
+    that the front goes back only from the window that the action brought there.
+  - **Better here.** Windows-MCP acts while the hand still leaves the mouse, for a second. Here
+    nothing is sent until the hands have been off for 3 s, and each touch starts that again. cua
+    waits 8 s and then has the agent try again; here a job asks once and then waits. After a
+    takeover both leave it to the agent to start over; here "continue" goes on with the time that
+    was left, also when the user clicks it or says it before their hands are off.
+  - **A job cannot go around the takeover.** One that gives up its paused lease and asks for a new
+    one gets none until the user speaks to it. Nothing is moved after a takeover, not even the
+    cursor that the plan puts back: one that jumps under a hand on the mouse drags, or takes the
+    second click of two elsewhere.
+  - **Someone may be there without touching anything.** The plan has Eileen announce after 5 s
+    without input. While the user presents, records or watches something in full screen, it asks
+    instead. The amendment adds this, the two rules above, that a "no" holds until the user speaks
+    to the job again, and the ten minutes.
+  - **In a call** the end of a lease makes no sound either: the plan lets nothing be said then.
+  - **What stays open.** The slightest touch of the mouse takes over, as the plan has it. If desks
+    that shake turn out to stop jobs, Windows-MCP's answer is a distance that the mouse has to
+    travel. The HUD shows the countdown and the time that is left alike.
+  - For the backend: call `poll` when the time that it gave has come, and for every report of Raw
+    Input. `eileen_platform` has no way yet to say that a key or a button is held. Bring the job's
+    window to the front once `poll` says go, and note that with `used`. Leave out the reports of a
+    mouse that did not move, which some receivers send all the time. The Japanese and Korean input
+    keys send no release, so they never count as held. At a pause, let go of every key and button
+    that Eileen itself pressed. Bring a window back only while no menu is open, and only if its
+    handle still belongs to the same process.
 
 ## Outcome
 
