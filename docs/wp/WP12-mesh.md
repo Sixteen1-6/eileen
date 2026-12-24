@@ -45,7 +45,8 @@ study left open:
   its pinned keys, at most 16.
 - **Two proofs and two approvals.** After either handshake each end sends an encrypted record that proves
   it finished. Pairing then waits for both people to approve, and only then does either end learn a key
-  to pin. A pairing line carries no message.
+  to pin. A pairing line carries no message. The computer that shows the code sends its record second,
+  once the code is used up ("Pairing, as built" says why).
 - **Only a computer that holds the code uses it up.** Every connection that asks to pair within the code's
   minute tries it, and the first that proves it holds the code takes it. A wrong code costs nothing, since
   nobody guesses 100 bits in a minute. At first a code was gone with the first connection that asked, and
@@ -83,6 +84,10 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
+| KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show something to compare, and both people say yes | the side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
+| magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
@@ -171,6 +176,33 @@ requests' types go there, by amendment. The envelope stays here, since only this
 
 `crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
 of the claude CLI. No real Claude has run on one yet.
+## Pairing, as built
+
+One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed on the other
+(`Node::join`). The one that showed it gives the other one orders from then on. What building it settled:
+
+- **Both people compare and say yes**, as D96 wants. The code alone cannot stand for the yes of whoever
+  typed it. Somebody who saw it on the screen could join first, or answer at the home's address, and would
+  give the orders from then on. So each computer shows the fingerprint of the one it met, and asks.
+- **A code can be taken back until it is proved.** It is good for one computer and one minute. A newer
+  code, or closing the question, takes it back also from a connection that has asked to pair already.
+- **All addresses of a name are tried at once.** A stranger at one of them can take the connection and say
+  nothing. One address after the other, each such stranger cost 10 s of the code's minute. Now the other
+  computer dials them side by side, and is through with all of them within 21 s. The home proves itself
+  only on the connection that used up the code, so both always settle on the same one.
+- **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
+  10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
+  one does when it hears the yes.
+- **One of the two can still end up paired alone**, if the connection breaks at that moment. After a cut it
+  is the one whose person said yes last, and after a silence it is the other one. No exchange of messages
+  rules that out. The two cannot talk then. Pairing again puts it right, and they talk at once.
+- **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
+  even if the person closes the question then. Before that yes is sent, the computer makes sure that it can
+  pair: it keeps a place for the other one among the 16, so two that pair at once never get the same place.
+
+`serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
+and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
+only computers whose people both said yes are ever paired.
 
 ## The backend trait, as built
 

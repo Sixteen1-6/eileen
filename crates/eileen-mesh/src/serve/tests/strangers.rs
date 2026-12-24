@@ -1,0 +1,137 @@
+//! Whoever connects to a node: a stranger, one of many, or a paired computer that says it is
+//! another.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::time::Duration;
+
+use eileen_rt::task::spawn;
+use tokio::io::{AsyncReadExt as _, DuplexStream};
+use tokio::time::{Instant, sleep, timeout};
+
+use super::world::{Computer, HOME, Wires, connected, id, key, paired, parts};
+use super::{SECOND, told};
+use crate::backend::{Carry as _, Happened, Machine, Reach};
+use crate::conn::{Conn, End, dial};
+use crate::host::tests::settle;
+use crate::link::{Fresh, HANDSHAKE_DEADLINE};
+use crate::node::{About, RunId};
+use crate::roster::Roster;
+use crate::serve::MAX_STRANGERS;
+
+/// A connection that the computer of `roster` opens, without a node of its own.
+async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
+    let stream = wires.open(HOME, [10, 0, 0, seed].into()).await.unwrap();
+    let about = About {
+        machine: roster.machine().clone(),
+        run: RunId::from_random([seed; 16]),
+        release: "0.1.0".to_owned(),
+        can: BTreeMap::new(),
+        serves: crate::agents::SERVES,
+        expects: None,
+    };
+    dial(stream, roster, key(1), about, Fresh::new([seed; 33])).await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_newest_connection_of_a_computer_ends_the_one_before() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let mut events = home.node.events();
+    let mut first = dialled(&wires, &node, 11).await;
+    home.is_up().await;
+    let mut second = dialled(&wires, &node, 12).await;
+    let ends = async { while first.next().await.is_ok() {} };
+    assert!(timeout(SECOND, ends).await.is_ok(), "the first one was cut");
+    // It is told over the newer one, and only once that there is one.
+    let hears = async { while second.next().await.is_ok() {} };
+    assert!(timeout(SECOND, hears).await.is_err(), "the second one stays");
+    assert_eq!(told(&mut events), [Happened::Up]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stranger_that_connects_over_and_over_keeps_no_paired_computer_out() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    wires.delay(HOME, Duration::from_millis(50));
+    let floods = wires.clone();
+    let stranger = spawn("test.stranger", async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(floods.open(HOME, [10, 0, 0, 99].into()).await);
+            sleep(Duration::from_millis(1)).await;
+        }
+    });
+    sleep(SECOND).await;
+    let began = Instant::now();
+    let _node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
+    stranger.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_so_many_strangers_wait_at_once() {
+    let wires = Wires::default();
+    let (_home, _node) = connected(&wires).await;
+    let mut strangers = Vec::new();
+    for number in 0..100 {
+        strangers.push(wires.open(HOME, [10, 0, number, 99].into()).await.unwrap());
+        settle().await;
+    }
+    let mut left = 0;
+    for stranger in &mut strangers {
+        left += usize::from(timeout(Duration::ZERO, stranger.read(&mut [0])).await.is_err());
+    }
+    assert_eq!(left, MAX_STRANGERS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stranger_that_says_nothing_is_let_go() {
+    let wires = Wires::default();
+    let (_home, _node) = connected(&wires).await;
+    let began = Instant::now();
+    let mut stranger = wires.open(HOME, [10, 0, 0, 99].into()).await.unwrap();
+    assert_eq!(stranger.read(&mut [0]).await.unwrap(), 0);
+    assert_eq!(began.elapsed(), HANDSHAKE_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_accept_that_fails_pauses_unless_only_one_connection_was_lost() {
+    for (kind, pause) in
+        [(io::ErrorKind::ConnectionAborted, Duration::ZERO), (io::ErrorKind::Other, SECOND)]
+    {
+        let wires = Wires::default();
+        let (home, node) = paired();
+        let (door, listener) = wires.listen(HOME);
+        let home = Computer::start(parts(home, &wires, 1), Some(listener));
+        door.send(Err(kind.into())).await.unwrap();
+        let began = Instant::now();
+        let _here = dialled(&wires, &node, 11).await;
+        home.is_up().await;
+        let took = began.elapsed();
+        assert!((pause..pause + SECOND / 10).contains(&took), "{kind}: {took:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_takes_anothers_id_is_let_go() {
+    let wires = Wires::default();
+    let (mut home, node) = paired();
+    // It says that it is computer 2, with the key of computer 3.
+    let mut other = Roster::new([2; 16], [3; 32]).unwrap();
+    home.pair(key(3), "copy", None).unwrap();
+    other.pair(key(1), "desk", Some(HOME)).unwrap();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let _node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    let mut other = dialled(&wires, &other, 13).await;
+    assert_eq!(other.next().await, Err(End::Closed));
+    let [worker, copy] = &*home.node.machines().await.unwrap() else { panic!("two are paired") };
+    assert_eq!(worker.id, Some(id(2)));
+    assert!(matches!(worker.reach, Reach::Up { .. }), "{worker:?}");
+    let reach = Reach::Away { since: None, why: None };
+    assert_eq!(*copy, Machine { id: None, label: "copy".to_owned(), reach });
+}

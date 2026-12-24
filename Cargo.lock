@@ -1307,6 +1307,7 @@ dependencies = [
  "eileen-contracts",
  "eileen-rt",
  "eileen-stdx",
+ "eileen-supervisor",
  "rustix",
  "serde",
  "serde_json",
@@ -1314,6 +1315,7 @@ dependencies = [
  "snow",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -67,8 +67,8 @@ pub const MAX_LABEL_BYTES: usize = 1024;
 pub const MAX_ROUTES: usize = 64;
 /// The most of a program's version that a list gives, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
-/// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
-/// are remembered.
+/// How many of an agent's latest messages and answers, and of the ids of agents that are no longer
+/// kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -134,8 +134,8 @@ struct Record {
     journal: Journal,
     /// The open questions by number, since the journal may drop theirs before the answer.
     open: BTreeMap<u64, AgentEntry>,
-    /// The question answered last and its answers, for one that comes again.
-    answered: Option<(u64, Hash)>,
+    /// The latest questions answered and their answers, for one that comes again.
+    answered: VecDeque<(u64, Hash)>,
     /// The latest messages given.
     told: VecDeque<(AgentInputId, Hash)>,
     /// How many messages, its first task among them, still wait for their turn to end.
@@ -265,8 +265,8 @@ impl Agents {
             // Each on its own, so that no two lists of answers read as one text.
             words.update(blake3::hash(text.as_bytes()).as_bytes());
         }
-        let given = Some((answer.question, words.finalize()));
-        if record.answered == given {
+        let given = (answer.question, words.finalize());
+        if record.answered.contains(&given) {
             return record.settle(None, Vec::new());
         }
         let open = record.open.get(&answer.question).map(|asked| &asked.event);
@@ -281,7 +281,7 @@ impl Agents {
         for text in &answer.answers {
             fits(text, MAX_ANSWER_BYTES)?;
         }
-        record.answered = given;
+        remember(&mut record.answered, given);
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
@@ -362,7 +362,7 @@ impl Record {
             since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
-            answered: None,
+            answered: VecDeque::new(),
             told: VecDeque::new(),
             owed: 0,
             ending: false,

@@ -296,6 +296,20 @@ fn a_listener_without_the_code_is_never_named_to_the_dialer() {
 }
 
 #[test]
+fn whoever_shows_the_code_proves_itself_last() {
+    let mut pair = Pair::pairing(code(), None, &offer(code(), None));
+    pair.step_dialer().unwrap();
+    pair.step_listener().unwrap();
+    pair.step_dialer().unwrap();
+    let [third, proof] = &*frames(&pair.to_listener) else { panic!("a message and a proof") };
+    let mut out = Vec::new();
+    assert_eq!(pair.listener.receive(third, T0, &mut out), Ok(Vec::new()), "nobody is named yet");
+    assert!(out.is_empty(), "the code may still be used up elsewhere");
+    assert_eq!(pair.listener.receive(proof, T0, &mut out), Ok(found(1, false)));
+    assert_eq!(pair.dialer.receive(&out, T0, &mut Vec::new()), Ok(found(2, false)));
+}
+
+#[test]
 fn the_fingerprint_from_a_qr_code_must_match() {
     let (one, two) = (keys(1).public().fingerprint(), keys(2).public().fingerprint());
     let mut right = Pair::pairing(code(), Some(two), &offer(code(), Some(one)));
@@ -712,6 +726,22 @@ fn silence_ends_a_handshake_and_an_approval_but_not_a_line_that_is_up() {
         "people take longer than machines"
     );
     assert_eq!(pair.dialer.tick(limit), Err(LinkError::Late), "but not forever");
+
+    // Whoever has said yes waits longer, for a yes of the last second to arrive.
+    for arrives in [true, false] {
+        let mut pair = Pair::pairing(code(), None, &offer(code(), None));
+        pair.run().0.unwrap();
+        pair.dialer.approve(&mut pair.to_listener).unwrap();
+        pair.step_listener().unwrap();
+        pair.listener.approve(&mut pair.to_dialer).unwrap();
+        let last = limit + HANDSHAKE_DEADLINE;
+        let (heard, now) = if arrives {
+            (Ok(vec![Event::Paired(keys(2).public())]), last.saturating_sub(SECOND))
+        } else {
+            (Err(LinkError::Late), last)
+        };
+        assert_eq!(pair.dialer.receive(&pair.to_dialer, now, &mut Vec::new()), heard);
+    }
 
     let mut pair = Pair::up();
     assert_eq!(pair.dialer.deadline(), None, "a line that is up has no deadline here");

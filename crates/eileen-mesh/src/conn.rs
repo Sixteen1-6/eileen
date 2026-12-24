@@ -3,7 +3,9 @@
 //! ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
 //!
 //! - [`dial`] and [`accept`] bring a line up and greet, and give a [`Conn`], on which nodes talk.
-//! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for this side's person.
+//!   Whoever dials at several places at once takes the two steps apart: [`prove`] at each, and
+//!   [`Proved::greet`] at the first that succeeds.
+//! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for both people.
 //!
 //! Everything waits with a limit. A connection has [`crate::link::HANDSHAKE_DEADLINE`] to link and
 //! [`crate::node::GREETING_DEADLINE`] to greet. What waits to be sent is bounded too: requests and
@@ -55,17 +57,19 @@ use tokio::time::timeout;
 use self::pipe::Pipe;
 use self::signs::Signs;
 use crate::link::{
-    Event, Fingerprint, Fresh, Line, LinkError, MachineKeys, Offer, PairingCode, PublicKey,
-    Purpose, SendError,
+    Event, Fingerprint, Fresh, HANDSHAKE_DEADLINE, Line, LinkError, MachineKeys, Offer,
+    PairingCode, PublicKey, Purpose, SendError,
 };
 use crate::node::{About, AskError, Body, Heard, MAX_OPEN, Peer, Refusal, Talk, TalkError};
 use crate::roster::{Paired, Roster};
 
 /// How often a node gives a sign of life.
 pub const SIGN_EVERY: Duration = Duration::from_secs(5);
-/// How long after it was last heard a node is in doubt: two of its signs are late. Whoever can
-/// dial it anew does so now, and keeps this connection until the new one is up.
-pub const DOUBT_AFTER: Duration = Duration::from_secs(12);
+/// How long after it was last heard a node is in doubt: its next sign is four seconds late. Whoever
+/// can dial it anew does so now, and keeps this connection until the new one is up. A link may take
+/// ten seconds to return once the network does (BUILD.md section 6.13), also when the network was
+/// gone for only a moment.
+pub const DOUBT_AFTER: Duration = Duration::from_secs(9);
 /// How long after it was last heard a node is given up.
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// How long a node's own signs may go without being confirmed: what a slow network may take for
@@ -119,8 +123,8 @@ pub enum End {
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
-    /// This computer closes ([`crate::host::Host::close`]). The other one was told all there is
-    /// and goodbye, if it took that in in time. Drop the connection.
+    /// This computer closes ([`crate::host::Host::close`]). Its [`crate::serve::Service`] still
+    /// tells a home how each agent ended, and then goodbye.
     #[error("this computer closed")]
     HostClosed,
 }
@@ -134,8 +138,7 @@ pub async fn tcp(address: SocketAddr) -> Result<TcpStream, End> {
     Ok(stream)
 }
 
-/// Links with the paired computer that `peer` is pinned for, and greets it. `about.machine` and
-/// `about.expects` are taken from the roster.
+/// Links with the paired computer that `peer` is pinned for, and greets it.
 pub async fn dial<S: AsyncRead + AsyncWrite>(
     stream: S,
     roster: &Roster,
@@ -143,10 +146,20 @@ pub async fn dial<S: AsyncRead + AsyncWrite>(
     about: About,
     fresh: Fresh,
 ) -> Result<Conn<S>, End> {
+    prove(stream, roster.keys(), peer, fresh).await?.greet(roster, about).await
+}
+
+/// Links with the paired computer that `peer` is pinned for, up to the proof that it is that one.
+pub async fn prove<S: AsyncRead + AsyncWrite>(
+    stream: S,
+    keys: &MachineKeys,
+    peer: PublicKey,
+    fresh: Fresh,
+) -> Result<Proved<S>, End> {
     let mut pipe = Pipe::new(stream);
-    let (line, hello) = Line::dial_link(roster.keys(), peer, fresh, pipe.now());
+    let (line, hello) = Line::dial_link(keys, peer, fresh, pipe.now());
     pipe.queue(&hello);
-    greet(pipe, line, roster, about).await
+    up(pipe, line).await
 }
 
 /// Dials a computer to pair with it, with the code it shows.
@@ -205,46 +218,64 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
         }
     };
     let Some(offer) = offered else {
-        return Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?)));
+        let conn = up(pipe, line).await?.greet(roster, about).await?;
+        return Ok(Accepted::Linked(Box::new(conn)));
     };
     let mut meeting = meet(pipe, line).await?;
+    // Before the other end hears that the code was right.
     if !offer.claim() {
         return Err(End::NoOffer);
     }
-    // The other end still waits for this one's proof, and the caller may not go on at once.
+    // It still waits for this one's proof, and the caller may not go on at once.
     meeting.pipe.flush().await?;
     Ok(Accepted::Meeting(Box::new(meeting)))
 }
 
-async fn greet<S: AsyncRead + AsyncWrite>(
+async fn up<S: AsyncRead + AsyncWrite>(
     mut pipe: Pipe<S>,
     mut line: Line,
-    roster: &Roster,
-    about: About,
-) -> Result<Conn<S>, End> {
+) -> Result<Proved<S>, End> {
     let mut events = VecDeque::new();
-    let key = loop {
+    loop {
         pipe.first(&mut line, &mut events).await?;
         match events.pop_front() {
-            Some(Event::Up(key)) => break key,
+            Some(Event::Up(key)) => return Ok(Proved { pipe, line, events, key }),
             Some(_) => return Err(LinkError::Protocol("an event before the link was up").into()),
             None => {}
         }
-    };
-    let expects = roster.find(key).and_then(Paired::machine).cloned();
-    let about = About { machine: roster.machine().clone(), expects, ..about };
-    let (talk, hello) = Talk::new(about, pipe.now());
-    line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
-    let signs = Signs::new(&line, pipe.now());
-    let heard = VecDeque::new();
-    let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard, signs };
-    loop {
-        if let Heard::Greeted(peer) = conn.next().await? {
-            conn.peer = Some(peer);
-            // The other node may still wait for this one's greeting, and the caller may not listen
-            // at once.
-            conn.pipe.flush().await?;
-            return Ok(conn);
+    }
+}
+
+/// A computer that proved its key and was not greeted. Whoever drops it was never there: the other
+/// computer takes no connection for one before the greeting.
+#[derive(Debug)]
+pub struct Proved<S> {
+    pipe: Pipe<S>,
+    line: Line,
+    events: VecDeque<Event>,
+    key: PublicKey,
+}
+
+impl<S: AsyncRead + AsyncWrite> Proved<S> {
+    /// Greets it, and waits for its greeting. `about.machine` and `about.expects` are taken from
+    /// the roster.
+    pub async fn greet(self, roster: &Roster, about: About) -> Result<Conn<S>, End> {
+        let Self { mut pipe, mut line, events, key } = self;
+        let expects = roster.find(key).and_then(Paired::machine).cloned();
+        let about = About { machine: roster.machine().clone(), expects, ..about };
+        let (talk, hello) = Talk::new(about, pipe.now());
+        line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
+        let signs = Signs::new(&line, pipe.now());
+        let heard = VecDeque::new();
+        let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard, signs };
+        loop {
+            if let Heard::Greeted(peer) = conn.next().await? {
+                conn.peer = Some(peer);
+                // The other node may still wait for this one's greeting, and the caller may not
+                // listen at once.
+                conn.pipe.flush().await?;
+                return Ok(conn);
+            }
         }
     }
 }
@@ -289,40 +320,86 @@ impl<S: AsyncRead + AsyncWrite> Meeting<S> {
         self.expected
     }
 
-    /// Waits for this side's person, whose answer is `approved`, and for the other side's. Gives
-    /// the key to pin once both approved.
-    pub async fn settle(mut self, approved: impl Future<Output = bool>) -> Result<PublicKey, End> {
-        let mut approved = std::pin::pin!(approved);
-        let mut asked = false;
+    /// Waits for `answer`, for as long as the other computer waits too
+    /// ([`crate::link::APPROVAL_DEADLINE`]). An error ends the meeting.
+    pub async fn ask<T>(&mut self, answer: impl Future<Output = T>) -> Result<T, End> {
+        let mut answer = std::pin::pin!(answer);
+        loop {
+            if let Some(event) = self.events.pop_front() {
+                return Err(parted(&event));
+            }
+            tokio::select! {
+                // First whether the other computer is still there, and then the answer.
+                biased;
+                stepped = self.pipe.step(&mut self.line, None, &mut self.events) => stepped?,
+                answer = &mut answer => return Ok(answer),
+            }
+        }
+    }
+
+    /// Says no.
+    pub async fn refuse(mut self) {
+        self.line.close(self.pipe.out());
+        self.pipe.finish().await;
+    }
+
+    /// Says yes, unless it is too late for that, and waits for the yes of the other computer.
+    /// Dropping the future before that comes takes this one back.
+    pub async fn approve(mut self) -> Result<Agreed<S>, End> {
+        // This computer may have slept while it asked.
+        self.line.tick(self.pipe.now())?;
+        let event = self.line.approve(self.pipe.out()).map_err(ended)?;
+        self.events.extend(event);
         loop {
             match self.events.pop_front() {
-                Some(Event::Paired(key)) => {
-                    // The other end pairs only once this approval reaches it.
-                    self.pipe.finish().await;
-                    return Ok(key);
-                }
-                Some(Event::Closed) => return Err(End::Refused),
-                Some(_) => return Err(LinkError::Protocol("an event before the pairing").into()),
-                None => {}
+                Some(Event::Paired(key)) => return Ok(Agreed { pipe: self.pipe, key }),
+                Some(event) => return Err(parted(&event)),
+                None => self.pipe.step(&mut self.line, None, &mut self.events).await?,
             }
-            let yes = tokio::select! {
-                stepped = self.pipe.step(&mut self.line, None, &mut self.events) => {
-                    stepped?;
-                    continue;
-                }
-                yes = &mut approved, if !asked => yes,
-            };
-            asked = true;
-            if !yes {
-                self.line.close(self.pipe.out());
-                self.pipe.finish().await;
-                return Err(End::Refused);
-            }
-            // This computer may have slept while it asked.
-            self.line.tick(self.pipe.now())?;
-            let event = self.line.approve(self.pipe.out()).map_err(|_| LinkError::Crypto)?;
-            self.events.extend(event);
         }
+    }
+
+    /// The three of them in one: gives the key to pin if `approved`, this side's answer, and the
+    /// other side's are yes.
+    pub async fn settle(mut self, approved: impl Future<Output = bool>) -> Result<PublicKey, End> {
+        if self.ask(approved).await? {
+            return self.approve().await?.key().await;
+        }
+        self.refuse().await;
+        Err(End::Refused)
+    }
+}
+
+/// Why a meeting that heard `event` is over.
+fn parted(event: &Event) -> End {
+    if *event == Event::Closed {
+        return End::Refused;
+    }
+    LinkError::Protocol("an event before the pairing").into()
+}
+
+/// Two computers whose people both said yes.
+///
+/// The other one may pair from here on, so see [`Agreed::key`] through, also when nobody waits for
+/// it any more.
+///
+/// If the connection breaks at this very moment, one of the two can still end up paired alone. No
+/// exchange of messages rules that out. After a cut it is the one whose person said yes last, whose
+/// yes may not have arrived. After a silence it is the other one, whose goodbye may not have. The
+/// two cannot talk then, and pairing again puts it right.
+#[derive(Debug)]
+#[must_use]
+pub struct Agreed<S> {
+    pipe: Pipe<S>,
+    key: PublicKey,
+}
+
+impl<S: AsyncRead + AsyncWrite> Agreed<S> {
+    /// The key to pin, once the other computer has hung up, as it does when it has heard the last
+    /// yes. [`End::Silent`] if it does not in time: most likely it has not heard it.
+    pub async fn key(mut self) -> Result<PublicKey, End> {
+        let left = timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await;
+        left.map(|()| self.key).map_err(|_| End::Silent)
     }
 }
 

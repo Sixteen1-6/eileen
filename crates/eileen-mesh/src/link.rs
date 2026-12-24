@@ -16,8 +16,9 @@
 //! Two machines meet once, over `Noise_XXpsk3` with the code as the pre-shared key. The code
 //! enters only with the third message, so neither end believes the other's key until an encrypted
 //! record from it arrives. Only then does the line name the machine ([`Event::Found`]), and only
-//! after each side's person approves does either learn a key to pin ([`Event::Paired`]). A pairing
-//! line carries nothing else.
+//! after each side's person approves does either learn a key to pin ([`Event::Paired`]). The
+//! machine that shows the code sends its record second, once no other line can use the code. A
+//! pairing line carries nothing else.
 //!
 //! Every later connection is `Noise_KK` between pinned keys. The dialer does not say who it is:
 //! the listener tries its few pinned keys against the first message, so an onlooker learns no
