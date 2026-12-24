@@ -25,7 +25,9 @@
 //!   for the speakers, two scripted lines for what the speech process hears and
 //!   `tests/harness-scripts/brain-two-turns.ndjson` for `claude`, started through
 //!   `eileen_supervisor::spawn` from an empty environment holding only a home of its own and what
-//!   the case gives. Its answers are e2e.rs's four console lines, in order, each within [`HANG`].
+//!   the case gives. Its answers are e2e.rs's four console lines, in order, all within [`HANG`].
+//!   The console's other lines, such as what Eileen is doing, pass before and between them; one of
+//!   what is heard or said that is not the next answer fails ([`answered`]).
 //! - **The shell** is on the session bus: a connection of the run's own process is there, which
 //!   only the Linux shell's thread makes in it.
 //! - **The brain** is the run's `eileen-stub-harness` child, found in `/proc` as its speech
@@ -96,7 +98,7 @@ use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::process::{ChildStderr, ChildStdout};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::on_bus::on_bus;
 
@@ -135,9 +137,12 @@ const STOP: &str = r#"{"hook_event_name":"Stop","stop_hook_active":false}"#;
 /// What ends a lock file's name.
 const LOCK: &str = ".lock";
 
-/// The console lines the run prints, in order, as `eileen-cli`'s `run::e2e` expects them
-/// (`crates/eileen-cli/tests/it/run/e2e.rs`:243-249): `--console`'s format is `eileen-cli`'s, so
-/// a change to it changes this array and that one alike.
+/// What starts each console line of the talk: what is heard, and what Eileen says.
+const TALK: [&str; 2] = ["heard", "says"];
+
+/// The lines of the talk the console prints, in order, as `expected` has them in `eileen-cli`'s
+/// `run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`: `--console`'s
+/// format is `eileen-cli`'s, so a change to it changes this array and that one alike.
 fn answers() -> [fn(&str) -> bool; 4] {
     [
         |line| line == format!("heard  {}", HEARD[0]),
@@ -146,6 +151,52 @@ fn answers() -> [fn(&str) -> bool; 4] {
         // The script's first answer, so the time took no turn of the brain's.
         |line| line == format!("says   {BRAIN_SAYS}"),
     ]
+}
+
+/// A line of the console's, or why there is none.
+pub(super) type Line = Result<String, String>;
+
+/// Reads the lines `next` gives until each of [`answers`] has come, in order, all within [`HANG`].
+/// The console's other lines pass, but one of the talk ([`TALK`]) that is not the next answer does
+/// not. Otherwise answers every line it read, the last being the one that is wrong or why there is
+/// none.
+pub(super) async fn answered(mut next: impl AsyncFnMut() -> Line) -> Result<(), Vec<Line>> {
+    let deadline = Instant::now() + HANG;
+    let mut lines = Vec::new();
+    for is_expected in answers() {
+        loop {
+            // Lines that keep coming never let the timeout look at the clock.
+            let line = if Instant::now() < deadline {
+                timeout_at(deadline, next()).await.ok()
+            } else {
+                None
+            };
+            let line = line.unwrap_or_else(|| Err(format!("not every answer in {HANG:?}")));
+            let right = line.as_deref().is_ok_and(is_expected);
+            let passes = line.as_deref().is_ok_and(|line| !is_talk(line));
+            lines.push(line);
+            if right {
+                break;
+            }
+            if !passes {
+                return Err(lines);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the console prints `line` for what is heard or what Eileen says.
+fn is_talk(line: &str) -> bool {
+    TALK.iter().any(|label| line.starts_with(label))
+}
+
+/// What a run wrote to stderr that ended before any talk naming the owner's pipe, which another
+/// Eileen holds, from the lines [`answered`] read; `None` when they fail otherwise.
+pub(super) fn refused(lines: &[Line]) -> Option<&str> {
+    let (Err(complaint), before) = lines.split_last()? else { return None };
+    let at_start = !before.iter().flatten().any(|line| is_talk(line));
+    (at_start && complaint.contains(OWNER_PIPE)).then_some(complaint)
 }
 
 /// The folder the programs are in, or `None`, saying what to build, where one is missing outside
@@ -289,31 +340,17 @@ impl Run {
     /// Expects the run's four answers, in order. Answers what the run wrote to stderr when it
     /// ended at its start naming the owner's pipe, which another Eileen holds.
     pub(super) async fn answers(&mut self) -> Result<(), String> {
-        let mut lines = Vec::new();
-        for is_expected in answers() {
-            let line = self.line().await;
-            if lines.is_empty()
-                && let Err(complaint) = &line
-                && complaint.contains(OWNER_PIPE)
-            {
-                return Err(complaint.clone());
-            }
-            let right = line.as_deref().is_ok_and(is_expected);
-            lines.push(line);
-            assert!(right, "the run's answers: {lines:#?}");
-        }
-        Ok(())
+        let Err(lines) = answered(async || self.line().await).await else { return Ok(()) };
+        let refusal = refused(&lines).map(str::to_owned);
+        Err(refusal.unwrap_or_else(|| panic!("the run's answers: {lines:#?}")))
     }
 
     /// The next line the console view prints, or why there is none.
-    async fn line(&mut self) -> Result<String, String> {
-        let Ok(line) = timeout(HANG, self.lines.next_line()).await else {
-            return Err(format!("no line in {HANG:?}"));
-        };
-        if let Some(line) = line.unwrap() {
-            return Ok(line);
+    async fn line(&mut self) -> Line {
+        match self.lines.next_line().await.unwrap() {
+            Some(line) => Ok(line),
+            None => Err(format!("eileen ended: {}", self.complaint().await)),
         }
-        Err(format!("eileen ended: {}", self.complaint().await))
     }
 
     /// Everything it writes to stderr until it ends.

@@ -11,7 +11,7 @@ use eileen_record::reader::Reader;
 use eileen_record::writer::Writer;
 use eileen_trace::{Redactor, names};
 
-use super::super::on_paused_time;
+use super::super::{on_paused_time, started as run_started};
 use super::{
     CoreConfig, Driver, Limits, Probes, Resolver, Shutdown, envelope, next_seen, nz, ports, setup,
 };
@@ -20,7 +20,7 @@ use crate::driver::recorder::tests::{end, partial, saved_inputs};
 /// The speech process's start of a turn: the core routes a final only for the turn it is
 /// hearing.
 const fn started(turn: TurnId) -> Input {
-    Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false })
+    Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 })
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() 
         (lane.snapshot(), events)
     });
 
-    assert_eq!(trace.spans_named(names::CORE_STEP).len(), 6);
+    assert_eq!(trace.spans_named(names::CORE_STEP).len(), 7, "the first step, then each input's");
     let log = format!("{trace:?}");
     for private in ["whisper", "breakfast", "draft", "4111 1111"] {
         assert!(!log.contains(private), "private speech in the trace");
@@ -91,6 +91,7 @@ fn only_the_addressed_final_reaches_the_bus_and_its_card_is_redacted_on_write() 
     assert_eq!(
         saved_inputs(lines.into_iter()),
         [
+            run_started(),
             started(room),
             partial(room, ""),
             end(room, "[not addressed, 2 words]"),

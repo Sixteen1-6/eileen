@@ -19,7 +19,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 
 | Stage | State |
 |---|---|
-| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; simulator scenarios and TCP are next |
+| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); the requests, `MeshBackend`, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |

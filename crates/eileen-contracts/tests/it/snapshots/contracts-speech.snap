@@ -927,6 +927,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "speech_started": {
               "properties": {
+                "frame": {
+                  "description": "The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),\nhowever late the start is sent. The core judges a call by it (BUILD.md section 2.8,\ndecision D107).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "replayed": {
                   "description": "The speech began in a replayed audio frame ([`AudioFlags::REPLAYED`]): heard late,\nso the turn is addressed only by the name and never answers an approval, a question\nor a confirm step (BUILD.md section 2.8).",
                   "type": "boolean"
@@ -946,7 +952,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "required": [
                 "turn",
                 "source",
-                "replayed"
+                "replayed",
+                "frame"
               ],
               "type": "object"
             }
@@ -1024,6 +1031,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "minimum": 0,
                   "type": "integer"
                 },
+                "frame": {
+                  "description": "The number of the last Audio frame the turn heard, however late the end is sent. With\nthe start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,\ndecision D107).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "level_db": {
                   "description": "The active speech level: the median RMS of the turn's VAD-speech frames,\necho-cancelled, before Eileen's input gain, in dBFS.",
                   "format": "int16",
@@ -1073,7 +1086,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "asr_confidence_pct",
                 "reason",
                 "source",
-                "level_db"
+                "level_db",
+                "frame"
               ],
               "type": "object"
             }
@@ -1324,6 +1338,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "health"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sent by the audio component, not the speech process: the answer to\n`AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone\n(`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the\ncore after this one (BUILD.md section 2.8, decision D107).",
+          "properties": {
+            "mic_elsewhere_at": {
+              "properties": {
+                "frame": {
+                  "description": "The first frame captured after the change was stamped.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "held": {
+                  "description": "Whether another app now holds the microphone.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "held",
+                "frame"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "mic_elsewhere_at"
           ],
           "type": "object"
         }

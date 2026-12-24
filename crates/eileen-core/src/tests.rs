@@ -126,7 +126,12 @@ impl Harness {
     fn say(&mut self, text: &str) -> Vec<Effect> {
         self.turns += 1;
         let turn = TurnId::from_parts(self.turns, u128::from(self.turns) + 77);
-        self.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+        self.step(Input::Voice(VoiceEvent::SpeechStarted {
+            turn,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }));
         self.wait(400);
         self.step(Input::Voice(end_of_turn(turn, text)))
     }
@@ -164,6 +169,7 @@ fn end_of_turn(turn: TurnId, text: &str) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     }
 }
 
@@ -465,7 +471,7 @@ fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
     h.step(Input::User(UserInput::SetMute(true)));
     let snapshot = h.core.snapshot();
     assert!(snapshot.muted, "the snapshot holds the mute");
-    // A new process, whose audio component captures until the core turns capture off.
+    // A new process, whose audio component is told on the core's first step to keep capture off.
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
     let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
@@ -548,7 +554,7 @@ fn eileen_say_cannot_unmute() {
 fn a_repeated_end_of_turn_is_routed_once() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(40, 40);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.wait(400);
     let first = h.step(Input::Voice(end_of_turn(turn, "what time is it")));
     let again = h.step(Input::Voice(end_of_turn(turn, "what time is it")));

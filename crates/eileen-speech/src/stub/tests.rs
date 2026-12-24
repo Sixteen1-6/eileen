@@ -165,7 +165,7 @@ fn a_turn_grows_word_by_word_and_is_whole_once_the_sound_stops() {
     let [started, first, second, third, stopped, whole, ended] = events.as_slice() else {
         panic!("{events:#?}")
     };
-    assert_eq!(*started, VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    assert_eq!(*started, VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 1 });
     assert_eq!(*first, partial("open", false));
     assert_eq!(*second, partial("open the", false));
     assert_eq!(*third, partial("open the Resolve", false));

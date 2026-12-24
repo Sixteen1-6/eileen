@@ -83,6 +83,7 @@ fn end_of_turn(text: &str) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -20,
+        frame: 0,
     }
 }
 
@@ -367,6 +368,7 @@ impl StandIn {
                     turn: open.turn,
                     source: 0,
                     replayed: open.replayed,
+                    frame: 0,
                 };
                 self.event(started).await;
             }
@@ -387,6 +389,7 @@ impl StandIn {
                     reason: TurnEndReason::SmartTurn,
                     source: 0,
                     level_db: -20,
+                    frame: 0,
                 })
                 .await;
             }
@@ -597,6 +600,37 @@ fn an_overrun_sets_the_break_flag_on_the_first_frame_written_after_the_gap() {
         *totals.last().unwrap() >= audio[0].seq - 1,
         "it counts every frame dropped before the first one written: {totals:?}"
     );
+}
+
+/// A microphone that counts how often it is opened.
+struct Opened(Arc<AtomicU64>, WavSource);
+
+impl AudioSource for Opened {
+    fn format(&self) -> StreamFormat {
+        self.1.format()
+    }
+
+    fn start(&mut self, on_buffer: CaptureCallback) -> Result<Box<dyn AudioStream>, AudioError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        self.1.start(on_buffer)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted() {
+    let opened = Arc::new(AtomicU64::new(0));
+    let recording = WavSource::new(clip(Duration::from_secs(10), &[]), Pace::RealTime).unwrap();
+    let microphone: SharedSource = Arc::new(Mutex::new(Opened(Arc::clone(&opened), recording)));
+    let config = AudioConfig { capture: Some(microphone), ..AudioConfig::default() };
+    let running = Running::start(&config, 64);
+    // Queued before the component's task first runs, as the core's first step has it.
+    running.effect(Effect::Audio(AudioCmd::SetCapture(false))).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(opened.load(Ordering::Relaxed), 0, "never opened, not even to be closed again");
+
+    running.effect(Effect::Audio(AudioCmd::SetCapture(true))).await;
+    assert_eq!(opened.load(Ordering::Relaxed), 1, "opened by the unmute");
+    running.stop().await;
 }
 
 #[tokio::test(start_paused = true)]

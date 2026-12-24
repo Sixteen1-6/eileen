@@ -483,7 +483,10 @@ impl Device {
                 }
                 self.forget(*speak);
             }
-            AudioCmd::PlayPhrase { .. } | AudioCmd::Earcon(_) | AudioCmd::Record { .. } => {}
+            AudioCmd::PlayPhrase { .. }
+            | AudioCmd::Earcon(_)
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
     }
 
@@ -660,7 +663,7 @@ struct Instance {
 }
 
 /// The scripted brain: one process per slot, each with its own instance number. The primary
-/// runs from the start as instance 1 (the runtime started it before the core's first step);
+/// runs from the start as instance 1 (the harness starts it with the run, unasked);
 /// `Start`, `Recycle` and `Promote` start a process with the next number and send its `Ready`
 /// after a load, and `Stop` ends one. A turn is answered by the slot it was sent to, so a stall
 /// in one slot holds up only that slot.
@@ -689,17 +692,17 @@ impl Brain {
         self.script.push_back(reply);
     }
 
-    /// The brain as the runtime starts it before the core's first step: the primary, instance
-    /// 1, whose `Ready` comes at once, as the harness sends it.
+    /// The brain as the harness starts it with the run, unasked: the primary, instance 1, whose
+    /// `Ready` comes at once.
     pub fn started(due: &mut Due) -> Self {
         let brain = Self::default();
         brain.primary_ready(0, due);
         brain
     }
 
-    /// The core is gone, and every brain process with it. The runtime starts a fresh primary
-    /// for the next core before its first step, as it did for the first, with the next
-    /// instance number and its `Ready` at once. The script stays.
+    /// The core is gone, and every brain process with it. The harness starts a fresh
+    /// primary with the next core, as it did with the first, with the next instance number and
+    /// its `Ready` at once. The script stays.
     pub fn core_gone(&mut self, now_ms: u64, due: &mut Due) {
         self.last = self.last.saturating_add(1);
         let primary =
