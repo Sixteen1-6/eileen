@@ -4,6 +4,9 @@
 //! A pairing code is never an argument. A shell keeps what was typed and any program may read
 //! another's arguments, so `pair` shows the code and `join` asks for it in the terminal.
 
+pub mod agent;
+mod question;
+
 use clap::Subcommand;
 
 /// Why a form of `eileen mesh` failed.
