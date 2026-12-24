@@ -98,6 +98,22 @@ fn agent(number: u128) -> AgentId {
     AgentId::from_parts(7, number)
 }
 
+fn start(number: u128, task: &str) -> StartAgent {
+    StartAgent {
+        agent: agent(number),
+        route: Route::CLAUDE,
+        label: "player".to_owned(),
+        folder: String::new(),
+        model: None,
+        task: task.to_owned(),
+    }
+}
+
+fn tell(number: u128, input: u128, text: &str) -> TellAgent {
+    let input = AgentInputId::from_parts(7, number * 1000 + input);
+    TellAgent { agent: agent(number), input, text: text.to_owned() }
+}
+
 /// A backend and the computer it is tried on. Each case takes agent ids of its own, so all of them
 /// can run on one computer.
 pub(super) struct Bench<'a> {
@@ -128,14 +144,14 @@ impl Bench<'_> {
     }
 
     async fn a_request_made_twice_is_carried_out_once(&self) {
-        let start = self.task(1, "one");
+        let start = start(1, "one");
         let first = self.backend.start(&self.machine, start.clone()).await.unwrap();
         assert_eq!((first.id, first.label.get().as_str()), (start.agent, "player"));
         self.backend.start(&self.machine, start.clone()).await.unwrap();
         let other = StartAgent { task: "another".to_owned(), ..start.clone() };
         assert_eq!(refused(self.backend.start(&self.machine, other).await), CONFLICT);
 
-        let tell = self.words(1, 1, "two");
+        let tell = tell(1, 1, "two");
         self.backend.tell(&self.machine, tell.clone()).await.unwrap();
         self.backend.tell(&self.machine, tell.clone()).await.unwrap();
         let other = TellAgent { text: "another".to_owned(), ..tell };
@@ -151,7 +167,7 @@ impl Bench<'_> {
     async fn each_message_gets_a_turn_and_a_wait_ends_after_the_last(&self) {
         self.start(2, "one").await;
         for (input, words) in [(1, "two"), (2, "three")] {
-            self.backend.tell(&self.machine, self.words(2, input, words)).await.unwrap();
+            self.backend.tell(&self.machine, tell(2, input, words)).await.unwrap();
         }
         assert_eq!(self.settled(2).await, AgentState::Idle);
         let turns = |entry: AgentEntry| {
@@ -170,7 +186,7 @@ impl Bench<'_> {
         assert_eq!(question.parts[0].text.get(), "Which colour?");
         assert_eq!(question.parts[0].choices.len(), 2);
 
-        let tell = self.words(3, 1, "blue");
+        let tell = tell(3, 1, "blue");
         assert_eq!(refused(self.backend.tell(&self.machine, tell).await), WAITING);
         let answer = |number, words: &[&str]| AnswerAgent {
             agent,
@@ -205,7 +221,7 @@ impl Bench<'_> {
             assert_eq!(self.settled(number).await, AgentState::Idle, "{task}");
             assert_eq!(self.backend.question(&self.machine, agent).await.unwrap(), None);
             // It stays, and takes the next message.
-            self.backend.tell(&self.machine, self.words(number, 1, "on")).await.unwrap();
+            self.backend.tell(&self.machine, tell(number, 1, "on")).await.unwrap();
             assert_eq!(self.settled(number).await, AgentState::Idle);
             let words: Vec<_> = self.all(number).await.into_iter().filter_map(words_of).collect();
             assert_eq!(words, ["on"]);
@@ -220,7 +236,7 @@ impl Bench<'_> {
             assert_eq!(self.settled(number).await, AgentState::Ended);
             let last = self.all(number).await.pop().unwrap().event;
             assert_eq!(last, AgentEvent::Ended { reason });
-            let tell = self.words(number, 1, "still there?");
+            let tell = tell(number, 1, "still there?");
             assert_eq!(refused(self.backend.tell(&self.machine, tell).await), ENDED);
             self.backend.stop(&self.machine, agent(number)).await.unwrap();
         }
@@ -253,7 +269,7 @@ impl Bench<'_> {
         for number in numbers {
             self.start(number, "one").await;
             for input in 1..=20 {
-                self.backend.tell(&self.machine, self.words(number, input, "more")).await.unwrap();
+                self.backend.tell(&self.machine, tell(number, input, "more")).await.unwrap();
             }
         }
         let mut wanted = BTreeMap::new();
@@ -287,24 +303,8 @@ impl Bench<'_> {
         told
     }
 
-    fn task(&self, number: u128, task: &str) -> StartAgent {
-        StartAgent {
-            agent: agent(number),
-            route: Route::CLAUDE,
-            label: "player".to_owned(),
-            folder: String::new(),
-            model: None,
-            task: task.to_owned(),
-        }
-    }
-
-    fn words(&self, number: u128, input: u128, text: &str) -> TellAgent {
-        let input = AgentInputId::from_parts(7, number * 1000 + input);
-        TellAgent { agent: agent(number), input, text: text.to_owned() }
-    }
-
     async fn start(&self, number: u128, task: &str) -> AgentId {
-        self.backend.start(&self.machine, self.task(number, task)).await.unwrap().id
+        self.backend.start(&self.machine, start(number, task)).await.unwrap().id
     }
 
     /// Waits for the agent, and gives the state that ended the wait.

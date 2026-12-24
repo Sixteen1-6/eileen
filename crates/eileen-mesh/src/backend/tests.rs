@@ -176,12 +176,7 @@ impl Carry for Closed {
         self.0.0.machines()
     }
 
-    fn carry<'a>(
-        &'a self,
-        machine: &'a MachineId,
-        name: &'a str,
-        with: Body,
-    ) -> Pending<'a, Body> {
+    fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
         self.0.0.carry(machine, name, with)
     }
 
