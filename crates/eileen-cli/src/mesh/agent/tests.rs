@@ -683,15 +683,20 @@ fn a_session_that_exits_ends_its_agent_with_why() {
 
 #[test]
 fn a_missing_sign_in_ends_the_agent_and_says_what_to_do() {
-    let mut bench = Bench::working();
-    bench.did(WorkerEvent::AuthFailed { message: words("Please run /login") });
-    let mut acts = bench.acts();
-    assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
-    assert!(failure(&acts).starts_with("Claude is not signed in on the agent's computer"));
-    bench.did(done(true, "Please run /login"));
-    assert_eq!((bench.acts(), bench.agent.over()), (vec![], None));
-    bench.did(WorkerEvent::Exited { code: None });
-    assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::SignIn)));
+    // A CLI that nobody signed in to may write no init at all.
+    let mut without_init = Bench::new();
+    without_init.did(WorkerEvent::Ready { pid: 1 });
+    without_init.acts();
+    for mut bench in [Bench::working(), without_init] {
+        bench.did(WorkerEvent::AuthFailed { message: words("Please run /login") });
+        let mut acts = bench.acts();
+        assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
+        assert!(failure(&acts).starts_with("Claude is not signed in on the agent's computer"));
+        bench.did(done(true, "Please run /login"));
+        assert_eq!((bench.acts(), bench.agent.over()), (vec![], None));
+        bench.did(WorkerEvent::Exited { code: None });
+        assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::SignIn)));
+    }
 }
 
 #[test]
