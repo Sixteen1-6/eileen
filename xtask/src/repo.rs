@@ -118,6 +118,13 @@ impl GitRepo {
         self.read_at(&self.base, path)
     }
 
+    /// The content of a file at the commit where the head left the base, which the changed files
+    /// are counted from, or `None` when it does not exist there.
+    pub(crate) fn read_fork_point(&self, path: &str) -> Result<Option<String>, RepoError> {
+        let output = self.git_ok(&["merge-base", &self.base, &self.head], &[0])?;
+        self.read_at(stdout_text(&output).trim(), path)
+    }
+
     fn read_at(&self, commit: &str, path: &str) -> Result<Option<String>, RepoError> {
         let object = format!("{commit}:{path}");
         let exists = self.git(&["cat-file", "-e", &object])?;

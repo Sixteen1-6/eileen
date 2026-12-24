@@ -123,8 +123,7 @@ rmcp = { version = "=3.6.0", default-features = false }
 agent-client-protocol = { version = "=3.4.0", default-features = false }   # declared for the ACP slot; no v0.1 crate uses it
 # sha1 0.10.7 (2026-07-10, MIT OR Apache-2.0) checks the Mesh daemon's WebSocket handshake
 # (RFC 6455's Sec-WebSocket-Accept) in eileen-mesh's own sans-IO client, which needs no HTTP
-# stack. It is past the cooling-off period and already locked, with the digest 0.10 crates it
-# takes, as a build dependency of sherpa-onnx-sys through zip, so the lock does not change.
+# stack. It is past the cooling-off period, and so are the digest 0.10 crates it takes.
 sha1 = { version = "0.10.7", default-features = false }
 # snow 0.10.3 (2026-12-01, Apache-2.0 OR MIT) is the Noise protocol under Mesh's link (decision D96).
 # RUSTSEC-2026-0626 (a failed handshake message left the cipher's key and nonce behind, which could
@@ -197,8 +196,9 @@ quick-xml = "0.42.0"
 # Audio and speech
 cpal = "0.18.2"
 sonora = "0.2.0"
-sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }   # static fails to link on MSVC 14.42
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "copy-dylibs"] }   # rc.14 and rc.15 are too new; copy-dylibs puts the DLLs beside test binaries
+# ort opens ONNX Runtime at run time (load-dynamic, which brings libloading, ISC) and links nothing, so no build needs the
+# library (BUILD.md section 4.1, "The speech build"; decision D98).
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "load-dynamic"] }   # rc.14 and rc.15 are too new
 realfft = "3.5.0"
 # ptts 0.8.2 (2026-12-08, MIT OR Apache-2.0): Phonon 31M's maker's own pure-Rust runtime on the xn
 # tensor crate, the newest release past the cooling-off period on 2026-12-23. Exact, so a lock

@@ -8,7 +8,7 @@
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES,
+    HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES, MuteMark,
 };
 use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted};
 use eileen_contracts::jobs::Job;
@@ -16,8 +16,8 @@ use eileen_contracts::jobs::Job;
 use crate::speech::Owner;
 use crate::{Core, Cx};
 
-/// The HUD state's own version (section 3.3.6).
-const STATE_VERSION: u16 = 1;
+/// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
+const STATE_VERSION: u16 = 2;
 
 /// The longest line the HUD shows, in bytes. Model text has no bound, the whole state must fit
 /// one line of the HUD pipe (`eileen_contracts::hud::MAX_LINE_BYTES`, 64 KiB), and the state is
@@ -339,6 +339,7 @@ impl Core {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
+            mute: MuteMark::default(),
             conversation: None,
             heard: self.hud.greyed.as_ref().map(|(turn, words)| HeardLine {
                 text: Personal::new(escaped_within(words, HEARD_MAX_BYTES)),
