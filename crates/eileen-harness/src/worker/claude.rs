@@ -262,7 +262,7 @@ impl ClaudeSession {
     pub(crate) async fn interrupt(&mut self) -> Result<(), DriverError> {
         let session = self.session_mut()?;
         // Before the first turn's init nothing says the CLI takes an interrupt.
-        let init = session.init.as_ref().ok_or(SendError::NotOffered)?;
+        let init = session.init.as_ref().ok_or(SendError::NotBegun)?;
         let line = session.requests.interrupt(init)?;
         self.write(&line).await
     }
