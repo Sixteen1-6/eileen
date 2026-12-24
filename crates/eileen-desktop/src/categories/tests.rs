@@ -72,13 +72,13 @@ fn names_every_site_section_2_6_lists_by_host() {
 fn matches_hosts_only_at_a_label_boundary() {
     let categories = builtin();
     for host in ["evilslack.com", "slack.com.evil.example", "www.google.com", "x.co"] {
-        let window = page("Slack - Google Chrome", Some(host));
+        let window = page("Home - Google Chrome", Some(host));
         assert_eq!(categories.classify(&window), Some(Category::Browser), "{host:?}");
     }
 }
 
 #[test]
-fn reads_the_title_only_when_the_host_is_unknown() {
+fn reads_the_title_when_the_host_is_on_no_listed_site() {
     let categories = builtin();
     let cases = [
         ("Inbox (3) - me@gmail.com - Gmail - Google Chrome", Category::Mail),
@@ -100,8 +100,10 @@ fn reads_the_title_only_when_the_host_is_unknown() {
     for (title, category) in cases {
         assert_eq!(categories.classify(&page(title, None)), Some(category), "{title:?}");
     }
-    let spoofed = page("Inbox - Gmail - Google Chrome", Some("example.com"));
-    assert_eq!(categories.classify(&spoofed), Some(Category::Browser), "the host decides");
+    let edited = page("Inbox - Gmail - Google Chrome", Some("example.com"));
+    assert_eq!(categories.classify(&edited), Some(Category::Mail), "a host of no site");
+    let elsewhere = page("Inbox - Gmail - Google Chrome", Some("chat.example.org"));
+    assert_eq!(categories.classify(&elsewhere), Some(Category::Mail), "never looser");
     for host in ["", " ", "."] {
         let window = page("Inbox - Gmail - Google Chrome", Some(host));
         assert_eq!(categories.classify(&window), Some(Category::Mail), "{host:?} is no host");
