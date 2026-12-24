@@ -128,7 +128,7 @@ async fn a_file_that_is_another_run_s_by_the_end_stays() {
 #[tokio::test]
 async fn a_run_that_cannot_write_its_file_does_not_start() {
     let run = Run::new("no-folder");
-    fs::create_dir(run.file()).unwrap();
+    fs::create_dir_all(run.file()).unwrap();
     let a_folder_at_the_path = run.starts(1);
     fs::remove_dir_all(&run.folder).unwrap();
     for made in [a_folder_at_the_path, run.starts(1)] {
