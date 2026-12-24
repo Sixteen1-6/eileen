@@ -13,6 +13,7 @@ use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
 mod first_run;
+mod intent;
 mod machine;
 mod panels;
 mod parts;

@@ -75,7 +75,7 @@ priority, so a killed command leaves no compiler running. When no slot comes wit
 ONNX Runtime 1.28.2 is the one native library, and nothing links it: `ort` opens it at run time
 (BUILD.md section 4.1). Everything builds, lints and tests without it. Only a few tests of
 `eileen-speech` open it: without it they pass at once, `cargo xtask test`, `pre-push` and `ci`
-say that they did nothing, and under CI's Windows and macOS jobs, which fetch it, they fail.
+say that they did nothing, and under CI, whose test jobs fetch it, they fail.
 
 `cargo xtask fetch-native` downloads the pinned archive for Windows on x64 (8 MB), macOS on Apple
 silicon (32 MB) or Linux on x64 (9 MB) into the machine folder, checks its size and SHA256, and
@@ -93,8 +93,8 @@ every worktree shares; a second one stops with exit code 75 and touches nothing.
 
 ## Linux notes
 
-- `ort` is built on Linux x64 too, and needs no library to build or to pass CI's tests. The
-  machine folder is `~/.local/state/eileen/native`.
+- `ort` is built on Linux x64 too, and needs no library to build. The machine folder is
+  `~/.local/state/eileen/native`.
 - A test that loads a speech model reads it from the `models` folder of the folder
   `EILEEN_DATA_DIR` names, so set that variable first (on macOS too).
 - Fuzzing runs here, with the nightly pinned in `fuzz/rust-toolchain.toml` and cargo-fuzz 0.13.2
