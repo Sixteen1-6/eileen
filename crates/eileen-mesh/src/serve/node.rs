@@ -152,10 +152,18 @@ impl Node {
         self.roster().keys().public().fingerprint()
     }
 
-    /// The paired computers, in the order they paired.
+    /// The paired computers in the order they paired, this one's homes among them, and whether each
+    /// can be reached.
     #[must_use]
-    pub fn paired(&self) -> Vec<Paired> {
-        self.roster().paired().to_vec()
+    pub fn paired(&self) -> Vec<(Paired, Reach)> {
+        let book = self.book();
+        let reach = |paired: &Paired| match paired.key().and_then(|key| book.known.get(&key)) {
+            Some(known) => known.contact.reach().clone(),
+            None => Reach::Away { since: None, why: Some(NO_KEY.to_owned()) },
+        };
+        let all = book.roster.paired().iter().map(|one| (one.clone(), reach(one))).collect();
+        drop(book);
+        all
     }
 
     /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
@@ -167,7 +175,7 @@ impl Node {
 
     /// Changes who is paired, here and then where that is stored, and waits until the computers
     /// that are no longer paired as they were are left. Also gives whether it could be stored.
-    async fn change<T>(
+    pub(super) async fn change<T>(
         &self,
         change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
     ) -> Result<(T, io::Result<()>), RosterError> {
@@ -349,17 +357,13 @@ const NO_KEY: &str = "this Eileen has no key for it that it can use";
 
 impl Carry for Node {
     fn machines(&self) -> Pending<'_, Vec<Machine>> {
-        let book = self.book();
-        let machine = |paired: &Paired| Machine {
+        let others = self.paired().into_iter().filter(|(paired, _)| !paired.home());
+        let machine = |(paired, reach): (Paired, Reach)| Machine {
             id: paired.machine().cloned(),
             label: paired.label().to_owned(),
-            reach: match paired.key().and_then(|key| book.known.get(&key)) {
-                Some(known) => known.contact.reach().clone(),
-                None => Reach::Away { since: None, why: Some(NO_KEY.to_owned()) },
-            },
+            reach,
         };
-        let machines = book.roster.paired().iter().map(machine).collect();
-        drop(book);
+        let machines = others.map(machine).collect();
         Box::pin(async { Ok(machines) })
     }
 

@@ -52,7 +52,7 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     let node = Computer::start(parts(node, &wires, 2), None);
     let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
     let mut events = home.node.events();
-    assert_eq!(home.other().await.reach, Reach::Away { since: None, why: None });
+    assert_eq!(home.other(), Reach::Away { since: None, why: None });
     home.is_up().await;
     node.is_up().await;
     assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
@@ -60,8 +60,10 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     let up = Reach::Up { since: WallTime(5), release: "0.1.0".to_owned() };
     let machine = Machine { id: Some(id(2)), label: "worker".to_owned(), reach: up.clone() };
     assert_eq!(home.node.machines().await, Ok(vec![machine]));
-    let machine = Machine { id: Some(id(1)), label: "desk".to_owned(), reach: up };
-    assert_eq!(node.node.machines().await, Ok(vec![machine]));
+    // Nothing can be asked of a home, so it is not among them.
+    assert_eq!(node.node.machines().await, Ok(vec![]));
+    let [(desk, reach)] = &*node.node.paired() else { panic!("one is paired") };
+    assert_eq!((desk.label(), desk.machine(), reach), ("desk", Some(&id(1)), &up));
 
     home.node.carry(&id(2), name::START, start(1, "work")).await.unwrap();
     settle().await;
@@ -138,7 +140,7 @@ async fn a_connection_that_was_only_slow_is_kept() {
     sleep(100 * SECOND).await;
     assert_eq!(wires.opened(HOME), 1);
     list(&home, 2).await.unwrap();
-    assert!(matches!(node.other().await.reach, Reach::Up { .. }));
+    assert!(matches!(node.other(), Reach::Up { .. }));
 }
 
 #[tokio::test(start_paused = true)]
@@ -173,6 +175,37 @@ async fn a_stranger_where_the_home_once_was_holds_up_nobody() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_first_place_that_works_is_taken_and_no_later_one_is_tried() {
+    for places in [&["lan:1", HOME][..], &["lan:1+home:1"]] {
+        let wires = Wires::default();
+        let (home, node) = paired();
+        let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+        wires.also("lan:1", HOME);
+        wires.delay("lan:1", Duration::from_millis(10));
+        let _node = Computer::start(parts(reached_at(&node, places), &wires, 2), None);
+        home.is_up().await;
+        sleep(SECOND).await;
+        assert_eq!(["lan:1", HOME].map(|place| wires.opened(place)), [1, 0], "{places:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_with_many_addresses_is_tried_at_each_side_by_side() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let old: Vec<_> = (0..7).map(|number| format!("old:{number}")).collect();
+    for place in &old {
+        wires.dark(place, true);
+    }
+    let name = format!("{}+{HOME}", old.join("+"));
+    let began = Instant::now();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let _node = Computer::start(parts(reached_at(&node, &[&name]), &wires, 2), None);
+    home.is_up().await;
+    assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_home_that_is_reached_in_two_ways_at_once_is_greeted_on_one() {
     let wires = Wires::default();
     let (home, node) = paired();
@@ -201,7 +234,7 @@ async fn what_somebody_answered_is_shown_before_that_nobody_was_there() {
     sleep(SECOND).await;
     for _ in 0..100 {
         let why = Some(End::TurnedAway.to_string());
-        assert_eq!(node.other().await.reach, Reach::Away { since: None, why });
+        assert_eq!(node.other(), Reach::Away { since: None, why });
         sleep(SECOND).await;
     }
 }
@@ -247,6 +280,6 @@ async fn what_another_computer_says_of_itself_is_shown_on_one_line() {
     let release = "0.2\u{1b}[2J\r\nowned".to_owned();
     let _node = Computer::start((Parts { release, ..node }, disk), None);
     home.is_up().await;
-    let Reach::Up { release, .. } = home.other().await.reach else { panic!("it is up") };
+    let Reach::Up { release, .. } = home.other() else { panic!("it is up") };
     assert_eq!(release, "0.2[2J owned");
 }

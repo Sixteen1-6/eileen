@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
-use crate::backend::{Carry as _, Machine, Reach};
+use crate::backend::Reach;
 use crate::conn::End;
 use crate::host::Host;
 use crate::host::tests::host;
@@ -149,12 +149,16 @@ struct Reaches {
 
 impl Network for Reaches {
     fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
-        let (wires, place, from) = (self.wires.clone(), place.to_owned(), self.from);
-        let way: Way = Box::pin(async move {
-            let stream: Wire = Box::new(wires.open(&place, from).await?);
-            Ok(stream)
-        });
-        Box::pin(async { vec![way] })
+        // A place can stand for several addresses, as a name does: `one:1+two:1`.
+        let way = |address: &str| -> Way {
+            let (wires, address, from) = (self.wires.clone(), address.to_owned(), self.from);
+            Box::pin(async move {
+                let stream: Wire = Box::new(wires.open(&address, from).await?);
+                Ok(stream)
+            })
+        };
+        let ways = place.split('+').map(way).collect();
+        Box::pin(async { ways })
     }
 }
 
@@ -303,14 +307,14 @@ impl Computer {
         self.host.ask(name::LIST, Body::new()).unwrap()["agents"].as_array().unwrap().len()
     }
 
-    /// What it knows of the one computer it is paired with.
-    pub(super) async fn other(&self) -> Machine {
-        self.node.machines().await.unwrap().remove(0)
+    /// Whether it reaches the first computer it is paired with.
+    pub(super) fn other(&self) -> Reach {
+        self.node.paired().remove(0).1
     }
 
     /// Waits until the one it is paired with is there.
     pub(super) async fn is_up(&self) {
-        while !matches!(self.other().await.reach, Reach::Up { .. }) {
+        while !matches!(self.other(), Reach::Up { .. }) {
             sleep(Duration::from_millis(1)).await;
         }
     }

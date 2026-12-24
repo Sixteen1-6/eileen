@@ -80,7 +80,8 @@ async fn a_host_in_this_process_conforms() {
 #[tokio::test]
 async fn another_computer_over_tcp_conforms() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let place = listener.local_addr().unwrap().to_string();
+    // By name, as most homes are reached.
+    let place = format!("localhost:{}", listener.local_addr().unwrap().port());
     let (mut one, mut two) = (roster(1), roster(2));
     one.pair(two.keys().public(), "two", None).unwrap();
     two.pair(one.keys().public(), "one", Some(&place)).unwrap();

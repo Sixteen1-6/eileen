@@ -167,7 +167,8 @@ pub const fn needs_somebody(agent: &Agent) -> bool {
 /// The person's other computers, and the agents on them. Each request ends by itself, with an
 /// answer or an error: nobody waits for a computer that is off.
 pub trait MeshBackend: Send + Sync {
-    /// Every paired computer.
+    /// Every paired computer that takes this one's orders. The others, its homes, are left out,
+    /// since nothing here can be asked of them.
     fn machines(&self) -> Pending<'_, Vec<Machine>>;
     /// The routes a computer can start, and its agents.
     fn agents<'a>(&'a self, machine: &'a MachineId) -> Pending<'a, AgentList>;

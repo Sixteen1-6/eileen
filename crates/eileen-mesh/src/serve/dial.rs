@@ -18,8 +18,8 @@ use crate::redial::Redial;
 
 /// How long after one try the next starts beside it, so that the best way wins where all work.
 const STAGGER: Duration = Duration::from_millis(100);
-/// The most addresses tried for one place.
-const MAX_WAYS: usize = 4;
+/// The most addresses tried for one place, the best first.
+const MAX_WAYS: usize = 8;
 
 /// Dials a home at all its places at once, first after `wait` and then again and again, until it
 /// greets at one of them. Never, for a computer that has no places.

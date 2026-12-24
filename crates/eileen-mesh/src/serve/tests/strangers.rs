@@ -13,9 +13,11 @@ use super::world::{Computer, HOME, Wires, connected, id, key, paired, parts};
 use super::{SECOND, told};
 use crate::backend::{Carry as _, Happened, Machine, Reach};
 use crate::conn::{Conn, End, dial};
+use crate::host::tests::settle;
 use crate::link::{Fresh, HANDSHAKE_DEADLINE};
 use crate::node::{About, RunId};
 use crate::roster::Roster;
+use crate::serve::MAX_STRANGERS;
 
 /// A connection that the computer of `roster` opens, without a node of its own.
 async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
@@ -68,6 +70,22 @@ async fn a_stranger_that_connects_over_and_over_keeps_no_paired_computer_out() {
     home.is_up().await;
     assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
     stranger.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_so_many_strangers_wait_at_once() {
+    let wires = Wires::default();
+    let (_home, _node) = connected(&wires).await;
+    let mut strangers = Vec::new();
+    for number in 0..100 {
+        strangers.push(wires.open(HOME, [10, 0, number, 99].into()).await.unwrap());
+        settle().await;
+    }
+    let mut left = 0;
+    for stranger in &mut strangers {
+        left += usize::from(timeout(Duration::ZERO, stranger.read(&mut [0])).await.is_err());
+    }
+    assert_eq!(left, MAX_STRANGERS);
 }
 
 #[tokio::test(start_paused = true)]

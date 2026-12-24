@@ -184,9 +184,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
         match next {
             Next::Up(conn) => {
                 dialled = None;
-                if link.is_none() {
-                    up_at = Instant::now();
-                }
+                up_at = Instant::now();
                 let host = contact.home.then(|| node.host());
                 contact.up(conn.peer(), node.now());
                 // The one before is cut, not told goodbye: if the other computer knows nothing of

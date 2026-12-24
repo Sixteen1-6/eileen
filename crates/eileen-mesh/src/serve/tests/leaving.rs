@@ -1,20 +1,25 @@
 //! How a node leaves the others: it closes, it forgets one, or it dies.
 
-use std::sync::atomic::Ordering;
+use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentNews, AgentState, name};
+use eileen_rt::task::spawn;
+use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::world::{Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts};
+use super::world::{self, Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts};
 use super::{SECOND, list, told};
 use crate::backend::{Carry as _, Happened, MeshError, Reach};
 use crate::conn::{CLOSE_DEADLINE, End, SILENT_AFTER};
 use crate::host::STOP_DEADLINE;
 use crate::host::tests::{self as host, ended, page, settle, start};
 use crate::remote::AWAY_DEADLINE;
-use crate::roster::RosterError;
-use crate::serve::NodeError;
+use crate::roster::{Roster, RosterError};
+use crate::serve::{NOT_ALLOWED, Node, NodeError};
 
 fn agent(number: u128) -> AgentId {
     host::id(number)
@@ -79,7 +84,7 @@ async fn an_order_whose_answer_was_lost_says_so_and_can_be_given_again() {
     home.is_up().await;
     let worker = id(2);
     let order = home.node.carry(&worker, name::START, start(1, "work"));
-    let vanishes = async {
+    let loses = async {
         while node.agents() == 0 {
             sleep(SECOND / 100).await;
         }
@@ -88,9 +93,9 @@ async fn an_order_whose_answer_was_lost_says_so_and_can_be_given_again() {
         wires.dark(HOME, true);
         Instant::now()
     };
-    let (answer, vanished) = tokio::join!(order, vanishes);
+    let (answer, since) = tokio::join!(order, loses);
     assert_eq!(answer, Err(MeshError::NoAnswer));
-    assert!(vanished.elapsed() <= SILENT_AFTER + AWAY_DEADLINE, "{:?}", vanished.elapsed());
+    assert!(since.elapsed() <= SILENT_AFTER + AWAY_DEADLINE, "{:?}", since.elapsed());
     wires.dark(HOME, false);
     home.is_up().await;
     // It is the same run, and knows that it did this.
@@ -111,8 +116,9 @@ async fn a_computer_that_is_forgotten_is_left_at_once() {
             wires.all(HOME, line);
             let began = Instant::now();
             let forgotten = home.node.forget(key(2)).await.unwrap();
-            assert!(began.elapsed() <= CLOSE_DEADLINE, "{:?}", began.elapsed());
-            assert_eq!(forgotten.label(), "worker");
+            // It is over by then.
+            let most = if line == Line::Open { Duration::ZERO } else { CLOSE_DEADLINE };
+            assert_eq!((began.elapsed(), forgotten.label()), (most, "worker"));
         };
         let (answer, ()) = tokio::join!(list(&home, 2), forgets);
         assert_eq!(answer, Err(MeshError::NoAnswer));
@@ -122,14 +128,61 @@ async fn a_computer_that_is_forgotten_is_left_at_once() {
         assert_eq!(list(&home, 2).await, Err(MeshError::NoMachine));
         if line == Line::Open {
             settle().await;
-            assert_eq!(node.other().await.reach, away(End::Closed));
+            assert_eq!(node.other(), away(End::Closed));
         }
         // It may come again as often as it likes.
         sleep(100 * SECOND).await;
-        assert_eq!(node.other().await.reach, away(End::TurnedAway));
+        assert_eq!(node.other(), away(End::TurnedAway));
         let again = home.node.forget(key(2)).await;
         assert!(matches!(again, Err(NodeError::Roster(RosterError::Unknown))), "{again:?}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_paired_in_another_role_is_left_and_taken_anew() {
+    let wires = Wires::default();
+    let (home, _node) = connected(&wires).await;
+    let mut events = home.node.events();
+    // From now on it gives the orders.
+    let pairs = |roster: &mut Roster| roster.pair(key(2), "worker", Some("worker:1"));
+    let ((), kept) = home.node.change(pairs).await.unwrap();
+    kept.unwrap();
+    assert_eq!(told(&mut events), [Happened::Away]);
+    sleep(2 * SECOND).await;
+    assert_eq!(told(&mut events), [Happened::Up]);
+    let Err(MeshError::Refused(refusal)) = list(&home, 2).await else { panic!("it was asked") };
+    assert_eq!(refusal.code, NOT_ALLOWED);
+}
+
+#[tokio::test(start_paused = true)]
+async fn changes_are_stored_in_the_order_they_were_made() {
+    let mut home = world::roster(1);
+    for seed in [2, 3, 4] {
+        home.pair(key(seed), "worker", None).unwrap();
+    }
+    let (mut parts, disk) = parts(home, &Wires::default(), 1);
+    // The first one takes until this is reached twice.
+    let gate = Arc::new(Barrier::new(2));
+    let (first, opens, keep) = (AtomicBool::new(true), Arc::clone(&gate), parts.keep);
+    parts.keep = Box::new(move |bytes| {
+        if first.swap(false, Ordering::Relaxed) {
+            opens.wait();
+        }
+        keep(bytes)
+    });
+    let home = Computer::start((parts, disk), None);
+    let forget = |seed| home.node.forget(key(seed));
+    let opens = async {
+        for _ in 0..10_000 {
+            yield_now().await;
+        }
+        gate.wait();
+    };
+    let (one, two, three, ()) = tokio::join!(forget(2), forget(3), forget(4), opens);
+    assert!(one.is_ok() && two.is_ok() && three.is_ok());
+    let paired = |bytes: &Vec<u8>| Roster::read(bytes).unwrap().paired().len();
+    let stored: Vec<_> = home.disk.stored.lock().unwrap().iter().map(paired).collect();
+    assert_eq!(stored, [2, 1, 0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -157,7 +210,7 @@ async fn a_home_closes_in_time_though_nobody_gives_it_orders() {
         assert!(began.elapsed() <= CLOSE_DEADLINE, "{line:?}: {:?}", began.elapsed());
         if line == Line::Open {
             settle().await;
-            assert_eq!(node.other().await.reach, away(End::Closed));
+            assert_eq!(node.other(), away(End::Closed));
         }
     }
 }
@@ -180,7 +233,7 @@ async fn a_computer_that_closes_tells_its_home_how_each_agent_ended() {
     let both = [1, 2].map(|number| (agent(number), ended(AgentEnd::NodeClosed)));
     assert_eq!(ends(&told), both);
     assert_eq!(told.last(), Some(&Happened::Away));
-    assert_eq!(home.other().await.reach, away(End::Closed));
+    assert_eq!(home.other(), away(End::Closed));
 }
 
 #[tokio::test(start_paused = true)]
@@ -198,7 +251,36 @@ async fn what_cannot_be_stored_counts_until_eileen_ends() {
     assert_eq!(home.node.paired().len(), 0);
     assert_eq!(home.disk.stored.lock().unwrap().len(), 0);
     settle().await;
-    assert_eq!(node.other().await.reach, away(End::Closed));
+    assert_eq!(node.other(), away(End::Closed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_dials_and_answers_nobody_before_it_runs() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let (node, service) = Node::new(parts(node, &wires, 2).0).unwrap();
+    sleep(10 * SECOND).await;
+    assert_eq!((wires.opened(HOME), node.paired().len()), (0, 1));
+    let runs = spawn("test.node", service.run(None, pending()));
+    home.is_up().await;
+    runs.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_no_longer_runs_dials_nobody() {
+    let wires = Wires::default();
+    let (home, mut node) = paired();
+    node.pair(key(3), "other", Some("other:1")).unwrap();
+    let home = Computer::start(parts(home, &wires, 1), Some(wires.listen(HOME).1));
+    let node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    node.stops_running();
+    settle().await;
+    node.node.forget(key(3)).await.unwrap();
+    sleep(100 * SECOND).await;
+    assert_eq!(wires.opened(HOME), 1);
+    assert!(matches!(home.other(), Reach::Away { .. }));
 }
 
 #[tokio::test(start_paused = true)]
@@ -207,7 +289,7 @@ async fn a_node_that_no_longer_runs_has_left_every_computer() {
     let (home, node) = connected(&wires).await;
     home.stops_running();
     settle().await;
-    assert_eq!(node.other().await.reach, away(End::Closed));
+    assert_eq!(node.other(), away(End::Closed));
     let asks = timeout(SECOND, list(&home, 2)).await.expect("nobody waits for it");
     assert!(matches!(asks, Err(MeshError::Away(_))), "{asks:?}");
 }

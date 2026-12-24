@@ -102,3 +102,19 @@ impl Listener for TcpListener {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn names_that_nobody_knows_anything_of_do_not_pile_up() {
+        let network = Tcp { lookups: Arc::new(Semaphore::new(1)) };
+        assert_ne!(network.ways("localhost:1").await.len(), 0);
+        let held = Arc::clone(&network.lookups).try_acquire_owned().unwrap();
+        assert_eq!(network.ways("localhost:1").await.len(), 0, "one is looked up already");
+        assert_eq!(network.ways("127.0.0.1:1").await.len(), 1, "there is nothing to look up");
+        drop(held);
+        assert_ne!(network.ways("localhost:1").await.len(), 0);
+    }
+}
