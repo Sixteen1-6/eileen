@@ -20,7 +20,7 @@ use tokio::time::Instant;
 /// between the two.
 const APART: Duration = Duration::from_secs(1);
 /// The latest a timer rings, whatever it is for.
-const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+const YEAR: Duration = Duration::from_hours(365 * 24);
 
 /// The time since it was started, awake or asleep.
 #[derive(Debug)]

@@ -57,7 +57,12 @@ study left open:
   order, but could deliver it hours late. Each end gives a sign of life every 5 s, inside the encryption,
   that says how many of the other's came. An end whose sign is not confirmed within 60 s ends the
   connection, and so does one that hears no record for 30 s. A computer that slept counts that time too,
-  so it does not wake to orders from before.
+  so it does not wake to orders from before. It reads it from a clock that goes on during sleep
+  (`eileen_mesh::elapsed`), since the time of day can be set back, also on waking.
+- **Failures and refusals are counted apart.** A computer that is away is dialled every few seconds for as
+  long as it takes; one that refuses, or greets and leaves again at once, ever more slowly, up to half a
+  minute. Only refusals in a row count, and only a connection that lasted for ten seconds clears the count
+  (`eileen_mesh::redial`).
 
 The `mesh_link` fuzz target feeds either end a stranger's bytes, and lets the input drive two honest ends
 with someone on the path. It cannot yet play a paired machine that breaks the rules, nor one that is
@@ -73,6 +78,7 @@ Read in their code on 2026-12-23.
 | rust-libp2p (`transports/noise`, d1d9a59) | `io/framed.rs`, `io/handshake.rs` | a two-byte length before each Noise message | a frame past its limit is refused from its header, not held up to 64 KiB |
 | rust-lightning (`ln/peer_channel_encryptor.rs`, e1f7f04) | the whole file | a new key every so many records in each direction | none needed |
 | rust-lightning (`ln/peer_handler.rs`, e1f7f04) | its pings and timers | a peer that does not answer a ping while it goes on sending is given up all the same | the end that listens is protected from what is held back, not only the end that sends the ping |
+| WireGuard for Linux (`drivers/net/wireguard`, torvalds/linux at a79543c) | `timers.h` | the age of a key is told by the clock that counts sleep | timers still go by the ordinary clock, so a test can pause them; the same on macOS, whose ordinary clock stands still too |
 | Paseo (`packages/relay`, bc15df2) | `crypto.ts`, `encrypted-channel.ts` | refusing an all-zero key agreement | keys with forward secrecy on both sides, counters instead of random nonces, and the listener proves itself before the dialer sends anything |
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
