@@ -24,14 +24,16 @@ commands:
   eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
   lint-repo  the fast repository checks, or --check mesh-hosts for Mesh alone
   pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
-  setup      the pinned toolchain, the prebuilt tools and the git hooks
+  setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
+             fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
              --pressure <GB>
   desktop-lock --hold
              hold desktop.lock until Enter or until stopped, for manual desktop work
   fetch-native
-             fetch and verify the pinned native libraries (Windows, Linux x64); --print-env
-             prints the variables cargo needs, one NAME=value per line
+             fetch and verify the pinned ONNX Runtime (Windows and Linux on x64, macOS
+             on Apple silicon); --print-env prints the variable cargo runs need, as
+             NAME=value
   lock       cargo update --workspace, failing if any third-party version changed
   fuzz       fuzz the named targets side by side with cargo-fuzz (Linux and macOS); --build
              builds every target; --list names the ones to fuzz
@@ -152,7 +154,7 @@ pub(crate) enum Command {
     Slots(SlotsCommand),
     /// Hold `desktop.lock`.
     DesktopLock(DesktopLockOptions),
-    /// The pinned native libraries.
+    /// The pinned ONNX Runtime.
     FetchNative(FetchNativeOptions),
     /// Update the lockfile within the pins.
     Lock,

@@ -7,7 +7,7 @@ use eileen_contracts::config::SettingChange;
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState,
+    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Envelope, IncidentId, Personal, SpeakId, TraceCtx, TurnId, Untrusted};
 use eileen_contracts::jobs::JobKind;
@@ -44,6 +44,7 @@ pub(crate) fn state(mic: MicState) -> HudState {
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
+        mute: MuteMark::default(),
     }
 }
 
