@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::io::{ReadHalf, WriteHalf};
-use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+use tokio::time::{sleep_until, timeout, timeout_at};
 
 use super::{CLOSE_DEADLINE, End};
+use crate::elapsed::Elapsed;
 use crate::link::{Event, HANDSHAKE_DEADLINE, Hello, Line, LinkError, MAGIC, MAX_BODY_BYTES};
 use crate::node::GREETING_DEADLINE;
 
@@ -30,9 +31,9 @@ pub(super) struct Pipe<S> {
     deaf: bool,
     /// Whether the line was given anything.
     answered: bool,
-    start: Instant,
-    heard_at: Duration,
-    queued_at: Duration,
+    /// Since the connection opened, which is all a line and a talk need. It counts the time asleep:
+    /// the other end gave up long ago, and an order that arrives only now is one from before.
+    clock: Elapsed,
 }
 
 impl<S> fmt::Debug for Pipe<S> {
@@ -54,23 +55,13 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             answers: VecDeque::new(),
             deaf: false,
             answered: false,
-            start: Instant::now(),
-            heard_at: Duration::ZERO,
-            queued_at: Duration::ZERO,
+            clock: Elapsed::start(),
         }
     }
 
-    /// The time since the connection opened, which is all a line and a talk need.
-    pub(super) fn now(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    pub(super) const fn heard_at(&self) -> Duration {
-        self.heard_at
-    }
-
-    pub(super) const fn queued_at(&self) -> Duration {
-        self.queued_at
+    /// The time since the connection opened, awake or asleep.
+    pub(super) fn now(&mut self) -> Duration {
+        self.clock.now()
     }
 
     pub(super) const fn unsent(&self) -> usize {
@@ -88,18 +79,17 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     }
 
     /// Where to append what is to be sent.
-    pub(super) fn out(&mut self) -> &mut Vec<u8> {
-        self.queued_at = self.now();
+    pub(super) const fn out(&mut self) -> &mut Vec<u8> {
         &mut self.out
     }
 
     pub(super) fn queue(&mut self, bytes: &[u8]) {
-        self.out().extend_from_slice(bytes);
+        self.out.extend_from_slice(bytes);
     }
 
     /// Reads the dialer's hello, before there is a line.
     pub(super) async fn hello(&mut self) -> Result<Hello, End> {
-        let until = self.start + HANDSHAKE_DEADLINE;
+        let until = self.clock.instant(HANDSHAKE_DEADLINE);
         let mut received = Vec::new();
         loop {
             if let Some((hello, length)) = Hello::read(&received)? {
@@ -133,7 +123,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             return self.received(line, &early, events);
         }
         let wake = [until, line.deadline()].into_iter().flatten().min();
-        let wake = self.start + wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now));
+        let wake = wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now));
+        let wake = self.clock.instant(wake);
         tokio::select! {
             read = self.read.read(&mut self.buffer) => {
                 let length = read.map_err(|_| End::Cut)?;
@@ -141,14 +132,16 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
                     return Err(End::Cut);
                 }
                 let bytes = self.buffer.get(..length).unwrap_or_default().to_vec();
-                self.received(line, &bytes, events)
+                return self.received(line, &bytes, events);
             }
             written = self.write.write(&self.out), if !self.out.is_empty() && !self.deaf => {
                 self.wrote(written);
-                Ok(())
+                return Ok(());
             }
-            () = sleep_until(wake) => Ok(line.tick(self.now())?),
+            () = sleep_until(wake) => {}
         }
+        let now = self.now();
+        Ok(line.tick(now)?)
     }
 
     /// [`Pipe::step`] before the line is up, when the other end hangs up on whom it refuses.
@@ -168,14 +161,9 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         bytes: &[u8],
         events: &mut VecDeque<Event>,
     ) -> Result<(), End> {
-        let now = self.now();
-        self.heard_at = now;
         self.answered = true;
-        let before = self.out.len();
+        let now = self.now();
         events.extend(line.receive(bytes, now, &mut self.out)?);
-        if self.out.len() > before {
-            self.queued_at = now;
-        }
         Ok(())
     }
 
@@ -226,6 +214,12 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     /// [`Pipe::leave`], for at most [`CLOSE_DEADLINE`].
     pub(super) async fn finish(&mut self) {
         drop(timeout(CLOSE_DEADLINE, self.leave()).await);
+    }
+
+    /// This computer sleeps for `time`.
+    #[cfg(test)]
+    pub(super) fn sleep(&mut self, time: Duration) {
+        self.clock.sleep(time);
     }
 
     /// Sends bytes past everything else, as a node that keeps no rules would.
