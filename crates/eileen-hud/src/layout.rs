@@ -15,14 +15,18 @@
 //! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
 //! estimate let through.
 //!
-//! The open panel sits on the strip too, after the controls, because every panel has one. Not
-//! drawn yet, and built in later pull requests: the intent outline and the Back button.
+//! The open panel sits on the strip too, after the controls, because every panel has one. The
+//! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
+//! grows to hold it. The Back button after a `Show` is not drawn: the state does not say when a
+//! window was shown.
 
 mod first_run;
+mod intent;
 mod overlay;
 mod panel;
 mod strip;
 
+use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
@@ -125,7 +129,14 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     overlay::jobs(&mut overlay_items, &mut stack, &state.jobs, ctx);
     overlay::suggestions(&mut overlay_items, &mut stack, &state.suggestions, ctx);
 
-    let overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
+    let mut overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
+    let column = union(strip_rect, overlay.bounds);
+    if let Some(target) = &state.intent
+        && let Some(drawn) = intent::draw(&mut overlay.items, target, &column, screen, ctx)
+    {
+        overlay.bounds = union(overlay.bounds, drawn);
+        overlay.opacity_pct = opacity_pct.max(intent::MIN_OPACITY);
+    }
     Frame { overlay, strip }
 }
 
@@ -385,6 +396,54 @@ impl Column<'_> {
     }
 }
 
+/// Untrusted text as the HUD shows it: through the contracts' `sanitize`, so control,
+/// bidirectional and invisible formatting characters cannot change what the user reads, at most
+/// `max` characters, and a line break inside it shown as a space so one box stays one row.
+fn shown(content: &str, max: usize) -> String {
+    sanitize(content, max).into_inner().replace('\n', " ")
+}
+
+/// Whether `content` shows nothing: it has only spaces and characters that draw nothing by
+/// themselves, which `sanitize` keeps because emoji and several scripts need them.
+fn blank(content: &str) -> bool {
+    let nothing = |c: char| {
+        matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200d}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{ffa0}'
+        )
+    };
+    content.chars().all(|c| c.is_whitespace() || nothing(c))
+}
+
+/// The smallest rectangle holding both, where a rectangle with no width or height counts as
+/// nothing.
+fn union(a: Rect, b: Rect) -> Rect {
+    let empty = |rect: &Rect| rect.w == 0 || rect.h == 0;
+    match (empty(&a), empty(&b)) {
+        (_, true) => a,
+        (true, false) => b,
+        (false, false) => {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            let (end_x, end_y) = (right(&a).max(right(&b)), bottom(&a).max(bottom(&b)));
+            Rect { x, y, w: span(x, end_x), h: span(y, end_y) }
+        }
+    }
+}
+
+/// A rectangle's bottom edge, saturating.
+fn bottom(rect: &Rect) -> i32 {
+    offset(rect.y, rect.h)
+}
+
 /// The width from `x` to `end`, or zero when `end` is not past `x`.
 fn span(x: i32, end: i32) -> u32 {
     u32::try_from(end.saturating_sub(x)).unwrap_or(0)
@@ -411,8 +470,19 @@ fn per_line(width: u32, size: u32) -> usize {
 /// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], at least 1.
 /// A wide character counts as two ([`is_wide`]).
 fn lines_needed(content: &str, width: u32, size: u32) -> usize {
-    let units: usize = content.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum();
-    units.div_ceil(per_line(width, size)).max(1)
+    units(content).div_ceil(per_line(width, size)).max(1)
+}
+
+/// About how wide `content` is on one line at `size`, by [`CHAR_EM`], in device-independent
+/// pixels. A wide character counts as two ([`is_wide`]).
+fn text_width(content: &str, size: u32) -> u32 {
+    let units = u32::try_from(units(content)).unwrap_or(u32::MAX);
+    units.saturating_mul(size).saturating_mul(CHAR_EM.0).div_ceil(CHAR_EM.1)
+}
+
+/// The character columns `content` takes: one per character, two per wide character.
+fn units(content: &str) -> usize {
+    content.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum()
 }
 
 /// [`lines_needed`], from 1 to `max`.
