@@ -55,8 +55,8 @@ pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
 /// The longest label, folder or model name, in bytes.
 pub const MAX_LABEL_BYTES: usize = 1024;
-/// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
-/// are remembered.
+/// How many of an agent's latest messages and answers, and of the ids of agents that are no longer
+/// kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -120,8 +120,8 @@ struct Record {
     journal: Journal,
     /// The open questions, by entry number, with how many parts each has.
     open: BTreeMap<u64, usize>,
-    /// The latest answer given, for one that comes again.
-    answered: Option<AnswerAgent>,
+    /// The latest answers given, for one that comes again.
+    answered: VecDeque<AnswerAgent>,
     /// The latest messages given.
     told: VecDeque<TellAgent>,
     /// How many messages, its first task among them, still wait for their turn to end.
@@ -238,7 +238,7 @@ impl Agents {
 
     fn answer(&mut self, answer: AnswerAgent, now: WallTime) -> Result<Settled, Refusal> {
         let record = self.record_of(answer.agent)?;
-        if record.answered.as_ref() == Some(&answer) {
+        if record.answered.contains(&answer) {
             return record.settle(None, Vec::new());
         }
         if record.open.get(&answer.question) != Some(&answer.answers.len()) {
@@ -247,7 +247,7 @@ impl Agents {
         for text in &answer.answers {
             fits(text, MAX_WORDS_BYTES)?;
         }
-        record.answered = Some(answer.clone());
+        remember(&mut record.answered, answer.clone());
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
@@ -308,7 +308,7 @@ impl Record {
             since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
-            answered: None,
+            answered: VecDeque::new(),
             told: VecDeque::new(),
             owed: 0,
         }

@@ -39,7 +39,7 @@ impl Followed {
     }
 
     /// The entries up to `until` that were not told never come.
-    fn lose(&mut self, agent: AgentId, until: u64) -> Option<Happened> {
+    const fn lose(&mut self, agent: AgentId, until: u64) -> Option<Happened> {
         if until <= self.have {
             return None;
         }

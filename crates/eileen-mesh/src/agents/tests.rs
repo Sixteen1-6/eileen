@@ -138,6 +138,23 @@ fn an_answer_goes_only_to_the_question_it_names_and_once() {
 }
 
 #[test]
+fn an_answer_that_comes_twice_is_taken_once_also_after_a_later_one() {
+    let mut agents = started();
+    let answers = [asked(1), asked(1)].map(|asks| {
+        let question = agents.record(id(1), asks, NOW)[0].seq;
+        AnswerAgent { agent: id(1), question, answers: vec!["yes".to_owned()] }
+    });
+    for answer in &answers {
+        assert!(ask(&mut agents, name::ANSWER, answer).unwrap().order.is_some());
+    }
+    // The connection was cut before either was known to be there.
+    for answer in &answers {
+        let again = ask(&mut agents, name::ANSWER, answer).unwrap();
+        assert_eq!((again.order, again.news), (None, Vec::new()));
+    }
+}
+
+#[test]
 fn a_question_is_withdrawn_when_its_turn_or_its_agent_ends() {
     for (end, after) in [(turn_ended(), AgentState::Idle), (GONE, AgentState::Ended)] {
         let mut agents = started();

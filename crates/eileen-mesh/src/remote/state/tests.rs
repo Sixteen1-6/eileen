@@ -472,9 +472,8 @@ fn entries_that_a_page_skips_are_lost() {
     // Twice, and one that is too old.
     page.entries.insert(1, kept.entry(3));
     let told = state.heard(Heard::Answer { id: asked, answer: Ok(body(&page)) });
-    let (agent, news) = (id(1), |seq| {
-        Happened::News(AgentNews { agent: id(1), entry: kept.entry(seq) })
-    });
+    let (agent, news) =
+        (id(1), |seq| Happened::News(AgentNews { agent: id(1), entry: kept.entry(seq) }));
     let before = [Happened::Lost { agent, until: 2 }, news(3), news(4)];
     let after = [Happened::Lost { agent, until: 5 }, news(6), news(7), news(8), news(9)];
     assert_eq!(told, [&before[..], &after[..]].concat());

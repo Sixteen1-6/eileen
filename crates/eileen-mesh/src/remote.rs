@@ -3,9 +3,9 @@
 //! runs one connection at a time, and what the last one lost is made good on the next.
 //!
 //! - **A request ends once.** It waits while the computer is away, and is made again when a
-//!   connection is lost before the answer, in its order and unchanged; each is safe to repeat
-//!   ([`crate::agents`]). It ends with an answer or an error: at once when the computer has been
-//!   away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest.
+//!   connection is lost before the answer or the answer is late, in its order and unchanged; each
+//!   is safe to repeat ([`crate::agents`]). It ends with an answer or an error: at once when the
+//!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest.
 //! - **Following has no gaps.** Every entry of an agent is told once, in the order of its number.
 //!   What a cut or a slow connection swallowed is read from the last number that is here, and what
 //!   the computer no longer has is told as [`Happened::Lost`].
@@ -25,8 +25,8 @@
 //! - Taken: a gap is read page by page until nothing newer is left, and a request that comes to
 //!   nothing says whether it may have been carried out (Paseo).
 //! - Better here: a request outlives its connection, which ends it in Syncthing, libp2p and Paseo;
-//!   and a computer that returns tells only what is new, where Tailscale's watcher takes back all it
-//!   knew and is told it again.
+//!   and a computer that returns tells only what is new, where Tailscale's watcher takes back all
+//!   it knew and is told it again.
 
 mod follow;
 mod state;
@@ -119,15 +119,18 @@ impl Remote {
                 answer = &mut answer => return answer.unwrap_or(Err(MeshError::NoAnswer)),
                 // `self` holds the other end.
                 _ = away.changed() => {}
-                () = sleep_until(until) => match self.state().give_up(number) {
-                    Some(true) => return Err(MeshError::NoAnswer),
-                    Some(false) => {
-                        let away = away.borrow().clone();
-                        return Err(away.map_or_else(busy, |away| MeshError::Away(away.why)));
+                () = sleep_until(until) => {
+                    let given_up = self.state().give_up(number);
+                    match given_up {
+                        Some(true) => return Err(MeshError::NoAnswer),
+                        Some(false) => {
+                            let away = away.borrow().clone();
+                            return Err(away.map_or_else(busy, |away| MeshError::Away(away.why)));
+                        }
+                        // Its answer has just come.
+                        None => {}
                     }
-                    // Its answer has just come.
-                    None => {}
-                },
+                }
             }
         }
     }

@@ -124,8 +124,7 @@ impl State {
                 }
                 Err(ConnError::Ask(error @ (AskError::TooLarge(_) | AskError::Name))) => {
                     // It never can be made.
-                    let code =
-                        if error == AskError::Name { BAD_REQUEST } else { TOO_LARGE };
+                    let code = if error == AskError::Name { BAD_REQUEST } else { TOO_LARGE };
                     self.settle(number, Err(Refusal::new(code, &error.to_string()).into()));
                 }
                 Err(

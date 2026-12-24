@@ -1,17 +1,20 @@
 use std::collections::BTreeMap;
+use std::future::ready;
 use std::time::Duration;
 
-use eileen_contracts::mesh::AgentState;
+use eileen_contracts::mesh::{AgentEvent, AgentState};
 use tokio::io::{DuplexStream, duplex};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::*;
 use crate::agents::SERVES;
+use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Accepted, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
 use crate::node::{About, MachineId};
+use crate::remote::AWAY_DEADLINE;
 use crate::roster::Roster;
 
 fn about() -> About {
@@ -135,4 +138,84 @@ async fn a_burst_waits_for_the_connection_and_cuts_nobody_off() {
         home.close().await;
     };
     assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_home_asks_is_settled_before_it_is_told_more() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let asks = async {
+        settle().await;
+        let asked = home.ask(name::STOP, &one(1)).unwrap();
+        tokio::select! {
+            biased;
+            heard = home.next() => panic!("{heard:?}"),
+            // It has left by now.
+            () = ready(()) => {}
+        }
+        for input in 0..50 {
+            host.ask(name::TELL, tell(1, input, "x")).unwrap();
+        }
+        let first = home.next().await.unwrap();
+        assert!(matches!(first, Heard::Answer { id, .. } if id == asked), "{first:?}");
+        home.close().await;
+    };
+    assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_order_leaves_at_once_and_what_comes_of_it_is_told() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let (events, mut hears) = broadcast::channel(16);
+    let machine = MachineId::from_random([2; 16]);
+    let remote = Remote::new(machine.clone(), events);
+    let orders = async {
+        settle().await;
+        let asked = Instant::now();
+        remote.carry(name::START, start(1, "work")).await.unwrap();
+        assert!(asked.elapsed() < Duration::from_millis(10), "{:?}", asked.elapsed());
+        settle().await;
+        for seq in 1..=2 {
+            let MeshEvent { machine: of, what } = hears.recv().await.unwrap();
+            let Happened::News(AgentNews { agent, entry }) = what else { panic!("{what:?}") };
+            assert_eq!((of, agent, entry.seq), (machine.clone(), id(1), seq));
+        }
+    };
+    tokio::select! {
+        end = talk(&mut here, Some(&host), None) => panic!("{end}"),
+        end = talk(&mut home, None, Some(&remote)) => panic!("{end}"),
+        () = orders => {}
+    }
+
+    // Once the connection is over, the computer is away.
+    here.close().await;
+    assert_eq!(talk(&mut home, None, Some(&remote)).await, End::Closed);
+    let asked = Instant::now();
+    let away = Err(MeshError::Away(End::Closed.to_string()));
+    assert_eq!(remote.carry(name::LIST, Body::new()).await, away);
+    assert_eq!(asked.elapsed(), AWAY_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_computer_can_be_the_others_home() {
+    let (ours, theirs) = (host(), host());
+    let (mut near, mut far) = linked(1 << 16).await;
+    let remote = || Remote::new(MachineId::from_random([2; 16]), broadcast::channel(16).0);
+    let (them, us) = (remote(), remote());
+    let orders = async {
+        them.carry(name::START, start(1, "there")).await.unwrap();
+        us.carry(name::START, start(2, "here")).await.unwrap();
+    };
+    tokio::select! {
+        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
+        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
+        () = orders => {}
+    }
+    let first = |host, number| page(host, number).entries.remove(0).event;
+    for (host, number, words) in [(&theirs, 1, "there"), (&ours, 2, "here")] {
+        let AgentEvent::Told { text, .. } = first(host, number) else { panic!("its task") };
+        assert_eq!(text.get(), words);
+    }
 }
