@@ -193,13 +193,13 @@ impl Active {
             }
         }
         let Some(turn) = &mut self.turn else { return Ok(None) };
-        if turn.awaiting_init {
-            if matches!(
+        if turn.awaiting_init
+            && matches!(
                 line,
                 Line::TextDelta(_) | Line::Assistant(_) | Line::Result(_) | Line::Malformed { .. }
-            ) {
-                return Err(DriverError::MissingInit);
-            }
+            )
+        {
+            return Err(DriverError::MissingInit);
         }
         let begins = turn.awaiting_init;
         turn.progress(&line, self.tool_timeout);
