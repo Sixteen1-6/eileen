@@ -652,13 +652,13 @@ fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
         let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
         for (lines, result, signed_out, what) in [
             (vec![missing()], same(), true, "the cause alone"),
+            (Vec::new(), same(), false, "no cause, for that one had its result"),
             (vec![said("rate_limit", nameless), missing()], same(), true, "the last cause"),
             (vec![missing(), said("rate_limit", nameless)], same(), false, "not an earlier one"),
             (vec![expired()], end(json!({ "result": "" })), true, "the message's own words"),
             (vec![missing()], end(json!({ "api_error_status": 403 })), false, "a refused call"),
             (vec![missing()], end(json!({ "is_error": false })), false, "a turn that went well"),
             (vec![said("invalid_request", nameless)], end(quoted), false, "another program's"),
-            (Vec::new(), same(), false, "no cause"),
             // The model went on, or a new turn began: that cause is not this result's.
             (vec![missing(), Line::Assistant(Vec::new())], same(), false, "a message after it"),
             (vec![missing(), Line::Partial], same(), false, "part of a message after it"),
