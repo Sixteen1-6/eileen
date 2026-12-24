@@ -13,10 +13,11 @@
 //!   bridge line protocol, drop-frame-aware timecode math and the render events ([`render`]);
 //!   the media history, a session's position and video links ([`media`]); recent-work ranking
 //!   ([`recent`]); face picking, crops and tracking ([`faces`]).
-//! - `routes_lookup` ([`routes`]: the registry query and its day's cache, the reply parser,
-//!   verified namespaces and `app-vendors.toml`, the only source of `from_app_vendor`) and the
-//!   installer for approved MCP servers ([`install`]: the plan and its refusals); `models.toml`
-//!   for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
+//! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
+//!   are about the app, the day's cache, verified namespaces and `app-vendors.toml`, the only
+//!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: the
+//!   plan and its refusals); `models.toml` for the face model and `eileen-apps setup` and
+//!   `doctor` ([`cli`]).
 //! - The `resolve_reply`, `registry_reply` and `media_link` fuzz targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
@@ -55,10 +56,11 @@
 //!
 //! # Traps
 //!
-//! - The registry query runs Windows' own `curl.exe` by full path, with `--disable` first so no
-//!   `.curlrc` applies, against one fixed host, with a 10 s deadline and a 256 KB cap.
-//! - The registry's 2025-12-11 schema keeps an entry's status only in its `_meta` block, and
-//!   its search matches any server name containing the term (see [`routes`]).
+//! - The registry query runs the OS's own curl by full path, with `--disable` first so no
+//!   `.curlrc` applies, against one fixed host, 256 KB a page and 10 s for a whole lookup.
+//! - The registry's 2025-12-11 schema keeps an entry's status only in its `_meta` block, and its
+//!   search matches any part of a server's name, sorted by name: the first page is mostly about
+//!   something else (see [`routes`]).
 //!
 //! # Logs and tracing
 //!

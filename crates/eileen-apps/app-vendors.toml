@@ -8,28 +8,36 @@
 # are never listed: anyone can open a GitHub account with a maker's name.
 #
 # Each key is an app-index key. `name` is the maker's name as Eileen says it ("not by Blackmagic
-# Design"). Namespaces are lowercase, two or more labels, written as the registry writes them.
+# Design"). `app_names` is what the descriptions of servers call the app, which puts the servers
+# about it first. An app whose name is an everyday word needs more than that word ("every word
+# counts"). Namespaces are lowercase, two or more labels, written as the registry writes them.
 
 [resolve]
 name = "Blackmagic Design"
+app_names = ["DaVinci Resolve"]
 namespaces = ["com.blackmagicdesign"]
 
 [premiere]
 name = "Adobe"
+app_names = ["Premiere Pro", "Adobe Premiere"]
 namespaces = ["com.adobe"]
 
 [photoshop]
 name = "Adobe"
+app_names = ["Photoshop"]
 namespaces = ["com.adobe"]
 
 [word]
 name = "Microsoft"
+app_names = ["Microsoft Word", "MS Word", "Word docx"]
 namespaces = ["com.microsoft"]
 
 [excel]
 name = "Microsoft"
+app_names = ["Excel"]
 namespaces = ["com.microsoft"]
 
 [explorer]
 name = "Microsoft"
+app_names = ["File Explorer", "Windows Explorer"]
 namespaces = ["com.microsoft"]

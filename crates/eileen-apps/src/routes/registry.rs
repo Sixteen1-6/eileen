@@ -1,21 +1,21 @@
-//! The registry query and the parser of its reply, the `registry_reply` fuzz target's subject
-//! (BUILD.md sections 2.5 and 4.7).
+//! The addresses of the registry's pages and the parser of its replies, the `registry_reply` fuzz
+//! target's subject (BUILD.md sections 2.5 and 4.7).
 //!
 //! The reply follows the registry's v0.1 API: a `servers` list whose entries each hold a
 //! `server` object (the publisher's `server.json`) and the registry's own `_meta` block
-//! (`io.modelcontextprotocol.registry/official`), beside a `metadata` object. Each entry is
-//! read on its own, so one malformed entry drops only itself. Every field taken from
-//! `server.json` stays `Untrusted`, because anyone can publish there; only the namespace is
-//! verified, and Eileen derives the publisher from it alone.
+//! (`io.modelcontextprotocol.registry/official`), beside a `metadata` object with the cursor of
+//! the next page. Each entry is read on its own, so one malformed entry drops only itself. Every
+//! field taken from `server.json` stays `Untrusted`, because anyone can publish there; only the
+//! namespace is verified, and Eileen derives the publisher from it alone.
 //!
 //! The registry's `_meta` block is its own bookkeeping, never an endorsement. Since the
 //! 2025-12-11 schema it is also the only place an entry's status appears, so `status` is the one
 //! field read from it. `isLatest` is never read: the query asks for `version=latest` instead.
 
-use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use eileen_contracts::ids::Untrusted;
-use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer, RoutesLookupOutput};
+use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -24,16 +24,22 @@ use super::vendors::AppVendors;
 
 /// The one host `routes_lookup` may call in v0.1.
 pub const REGISTRY_HOST: &str = "registry.modelcontextprotocol.io";
-/// The largest reply read; `curl.exe` gets the same cap.
+/// The largest reply read, which is one page; curl gets the same cap. A page took up to 96 KB on
+/// 2026-12-24.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
-/// The most entries one lookup returns, and the page size it asks for.
-pub const MAX_SERVERS: usize = 30;
+/// How many entries a page holds: the most the registry gives.
+pub const PAGE_SIZE: usize = 100;
 /// The most packages kept per entry.
 pub const MAX_PACKAGES: usize = 8;
 /// The most characters kept of a description, URL, status or package field.
 pub const MAX_TEXT_CHARS: usize = 300;
+/// The shortest search term the registry takes; it answers a shorter one with an error.
+const MIN_SEARCH_LEN: usize = 3;
 /// The longest search term: an app-index key.
 const MAX_SEARCH_LEN: usize = 64;
+/// The longest cursor followed, in bytes. The registry's is a server's name, a colon and its
+/// version, which it limits to 200 and 255 characters.
+const MAX_CURSOR_BYTES: usize = 512;
 /// The longest version kept in a registry id.
 const MAX_VERSION_LEN: usize = 64;
 /// The status used when the reply gives none.
@@ -56,56 +62,87 @@ pub enum RegistryReplyError {
     NoServers,
 }
 
-/// What one reply gave: the entries for the worker, and how many were dropped.
+/// The address of one page of a search. Only this module builds one, from a checked app key and
+/// an encoded cursor, so nothing a worker or a publisher typed reaches curl's command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lookup {
-    /// The entries, in the registry's order, at most [`MAX_SERVERS`].
-    pub output: RoutesLookupOutput,
-    /// Entries dropped for a malformed name, namespace or version, as repeats, or past the cap.
-    pub dropped: usize,
+pub struct PageUrl(String);
+
+impl PageUrl {
+    /// The page of the search for an app-index key that starts after `cursor`, or the first.
+    /// `None` for a key that is not 3 to 64 lowercase letters, digits and hyphens, and for a
+    /// cursor longer than any the registry should give.
+    pub(super) fn new(app: &str, cursor: Option<&str>) -> Option<Self> {
+        let key_ok = (MIN_SEARCH_LEN..=MAX_SEARCH_LEN).contains(&app.len())
+            && app.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !key_ok || cursor.is_some_and(|cursor| cursor.len() > MAX_CURSOR_BYTES) {
+            return None;
+        }
+        let mut url = format!(
+            "https://{REGISTRY_HOST}/v0.1/servers?search={app}&version=latest&limit={PAGE_SIZE}"
+        );
+        if let Some(cursor) = cursor {
+            url.push_str("&cursor=");
+            for byte in cursor.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    url.push(char::from(byte));
+                } else {
+                    // Writing to a `String` cannot fail.
+                    let _ignored = write!(url, "%{byte:02X}");
+                }
+            }
+        }
+        Some(Self(url))
+    }
+
+    /// The address.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-/// The query URL for an app-index key, or `None` for a key that is not lowercase letters,
-/// digits and hyphens, so nothing a worker typed reaches the command line.
-#[must_use]
-pub fn query_url(app: &str) -> Option<String> {
-    let key_ok = !app.is_empty()
-        && app.len() <= MAX_SEARCH_LEN
-        && app.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    key_ok.then(|| {
-        format!(
-            "https://{REGISTRY_HOST}/v0.1/servers?search={app}&version=latest&limit={MAX_SERVERS}"
-        )
-    })
+/// One page of a reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Page {
+    /// Its entries, in the registry's order.
+    pub entries: Vec<Listed>,
+    /// How many entries had a malformed name, namespace or version.
+    pub malformed: usize,
+    /// The cursor of the next page, as the registry gave it, when there is one.
+    pub cursor: Option<String>,
 }
 
-/// Parses a registry reply for `app`, deciding `from_app_vendor` from `vendors` alone.
-pub fn parse_reply(
+/// One entry of a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Listed {
+    /// What the worker gets of it.
+    pub server: RegistryServer,
+    /// Its title, at most [`MAX_TEXT_CHARS`] characters, which only its place in the list goes
+    /// by: the worker's reply has no field for it.
+    pub title: String,
+}
+
+/// Parses one page of the reply for `app`, deciding `from_app_vendor` from `vendors` alone.
+pub(super) fn parse_page(
     data: &[u8],
     app: &str,
     vendors: &AppVendors,
-) -> Result<Lookup, RegistryReplyError> {
+) -> Result<Page, RegistryReplyError> {
     if data.len() > MAX_REPLY_BYTES {
         return Err(RegistryReplyError::TooLarge { len: data.len() });
     }
     let reply: Value = serde_json::from_slice(data)
         .map_err(|error| RegistryReplyError::NotJson(error.to_string()))?;
-    let entries =
+    let listed =
         reply.get("servers").and_then(Value::as_array).ok_or(RegistryReplyError::NoServers)?;
-    let mut servers = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut dropped = 0;
-    for entry in entries {
-        let server = (servers.len() < MAX_SERVERS)
-            .then(|| read_entry(entry, app, vendors))
-            .flatten()
-            .filter(|server| seen.insert(server.registry_id.clone()));
-        match server {
-            Some(server) => servers.push(server),
-            None => dropped += 1,
-        }
-    }
-    Ok(Lookup { output: RoutesLookupOutput { servers }, dropped })
+    let entries: Vec<_> =
+        listed.iter().filter_map(|entry| read_entry(entry, app, vendors)).collect();
+    let cursor = reply.pointer("/metadata/nextCursor").and_then(Value::as_str);
+    Ok(Page {
+        malformed: listed.len() - entries.len(),
+        entries,
+        cursor: cursor.filter(|cursor| !cursor.is_empty()).map(str::to_owned),
+    })
 }
 
 /// The registry id of an entry: its server name and version, `<name>@<version>`.
@@ -149,6 +186,7 @@ struct Bookkeeping {
 struct ServerJson {
     name: String,
     version: String,
+    title: Option<String>,
     description: Option<String>,
     /// Where schemas before 2025-12-11 put the status.
     status: Option<String>,
@@ -173,7 +211,7 @@ struct PackageJson {
 }
 
 /// One entry, or `None` when its name, namespace or version is malformed.
-fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<RegistryServer> {
+fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<Listed> {
     let Entry { server, meta } = Entry::deserialize(entry).ok()?;
     let (namespace, _) = split_name(&server.name)?;
     let namespace = Namespace::parse(namespace)?;
@@ -196,7 +234,8 @@ fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<Registry
             version: capped(&package.version),
         })
         .collect();
-    Some(RegistryServer {
+    let title = cut(server.title.as_deref().unwrap_or_default());
+    let server = RegistryServer {
         registry_id: registry_id(&server.name, &server.version),
         from_app_vendor: vendors.is_vendor(app, &namespace),
         namespace: namespace.as_str().to_owned(),
@@ -207,12 +246,17 @@ fn read_entry(entry: &Value, app: &str, vendors: &AppVendors) -> Option<Registry
             server.repository.and_then(|repo| repo.url).as_deref().unwrap_or_default(),
         ),
         packages,
-    })
+    };
+    Some(Listed { server, title })
 }
 
 /// Untrusted text cut to [`MAX_TEXT_CHARS`] characters.
 fn capped(text: &str) -> Untrusted<String> {
-    Untrusted::new(text.chars().take(MAX_TEXT_CHARS).collect())
+    Untrusted::new(cut(text))
+}
+
+fn cut(text: &str) -> String {
+    text.chars().take(MAX_TEXT_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -220,15 +264,18 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AppVendors, MAX_REPLY_BYTES, MAX_SERVERS, MAX_TEXT_CHARS, RegistryReplyError, parse_reply,
-        query_url, version_ok,
+        AppVendors, MAX_CURSOR_BYTES, MAX_PACKAGES, MAX_REPLY_BYTES, MAX_TEXT_CHARS, Page, PageUrl,
+        RegistryReplyError, parse_page, version_ok,
     };
+
+    const FIRST_PAGE: &str = "https://registry.modelcontextprotocol.io/v0.1/servers?search=resolve&version=latest&limit=100";
 
     fn entry(name: &str, version: &str) -> serde_json::Value {
         json!({
             "server": {
                 "name": name,
                 "version": version,
+                "title": "Resolve",
                 "description": "Drive DaVinci Resolve.",
                 "repository": { "url": "https://github.com/someone/resolve-mcp", "source": "github" },
                 "packages": [{
@@ -246,26 +293,28 @@ mod tests {
         })
     }
 
-    fn parse(reply: &serde_json::Value) -> super::Lookup {
+    fn parse(reply: &serde_json::Value) -> Page {
         let vendors = AppVendors::builtin().unwrap();
-        parse_reply(reply.to_string().as_bytes(), "resolve", &vendors).unwrap()
+        parse_page(reply.to_string().as_bytes(), "resolve", &vendors).unwrap()
     }
 
     #[test]
     fn a_squatter_and_the_maker_are_told_apart() {
-        let reply = json!({ "servers": [
+        let page = parse(&json!({ "servers": [
             entry("io.github.someone/resolve-mcp", "1.2.0"),
             entry("com.blackmagicdesign/resolve-mcp", "21.1.0"),
-        ], "metadata": { "count": 2 } });
-        let lookup = parse(&reply);
-        assert_eq!(lookup.dropped, 0);
-        let [squatter, maker] = lookup.output.servers.as_slice() else { panic!("two entries") };
-        assert_eq!(squatter.registry_id, "io.github.someone/resolve-mcp@1.2.0");
-        assert_eq!(squatter.namespace, "io.github.someone");
-        assert!(!squatter.from_app_vendor, "a GitHub user is never the maker");
+        ], "metadata": { "count": 2 } }));
+        assert_eq!((page.malformed, page.cursor), (0, None));
+        let [squatter, maker] = page.entries.as_slice() else { panic!("two entries") };
+        assert_eq!(squatter.server.registry_id, "io.github.someone/resolve-mcp@1.2.0");
+        assert_eq!(squatter.server.namespace, "io.github.someone");
+        assert!(!squatter.server.from_app_vendor, "a GitHub user is never the maker");
+        assert_eq!(maker.title, "Resolve");
+        let maker = &maker.server;
         assert_eq!(maker.namespace, "com.blackmagicdesign");
         assert!(maker.from_app_vendor);
         assert_eq!(maker.status.get(), "active");
+        assert_eq!(maker.description.get(), "Drive DaVinci Resolve.");
         assert_eq!(maker.source_url.get(), "https://github.com/someone/resolve-mcp");
         let package = &maker.packages[0];
         assert_eq!(
@@ -281,11 +330,11 @@ mod tests {
             "status": "deprecated", "official": true, "verified": true, "vendor": "Blackmagic Design"
         });
         claims["server"]["_meta"] = json!({ "official": true });
-        let lookup = parse(&json!({ "servers": [claims] }));
-        let server = &lookup.output.servers[0];
+        let page = parse(&json!({ "servers": [claims] }));
+        let server = &page.entries[0].server;
         assert!(!server.from_app_vendor, "no claim makes a GitHub user the maker");
         assert_eq!(server.status.get(), "deprecated");
-        let shown = serde_json::to_string(&lookup.output).unwrap();
+        let shown = serde_json::to_string(server).unwrap();
         assert!(!shown.contains("official"), "{shown}");
     }
 
@@ -296,9 +345,9 @@ mod tests {
         older["server"]["status"] = json!("active");
         let mut none = entry("com.example/none", "0.1.0");
         none.as_object_mut().unwrap().remove("_meta");
-        let lookup = parse(&json!({ "servers": [older, none] }));
+        let page = parse(&json!({ "servers": [older, none] }));
         let statuses: Vec<_> =
-            lookup.output.servers.iter().map(|s| s.status.get().as_str()).collect();
+            page.entries.iter().map(|entry| entry.server.status.get().as_str()).collect();
         assert_eq!(statuses, ["active", "unknown"]);
     }
 
@@ -307,10 +356,13 @@ mod tests {
         let mut no_version = entry("com.example/a", "1.0.0");
         no_version["server"].as_object_mut().unwrap().remove("version");
         let mut bad_package = entry("com.example/b", "1.0.0");
-        bad_package["server"]["packages"] = json!([{ "registryType": 7 }, { "registryType": "pypi", "identifier": "b", "version": "1.0.0" }]);
+        bad_package["server"]["packages"] = json!([
+            { "registryType": 7 },
+            { "registryType": "pypi", "identifier": "b", "version": "1.0.0" },
+        ]);
         let remote_only = json!({ "server": { "name": "com.example/c", "version": "2.0.0",
             "remotes": [{ "type": "streamable-http", "url": "https://example.com/mcp" }] } });
-        let reply = json!({ "servers": [
+        let page = parse(&json!({ "servers": [
             entry("no-slash", "1.0.0"),
             entry("io.github.a.b/x", "1.0.0"),
             entry("com.example/v", "^1.0.0"),
@@ -318,56 +370,79 @@ mod tests {
             json!("not an object"),
             bad_package,
             remote_only,
-            entry("com.example/c", "2.0.0"),
-        ] });
-        let lookup = parse(&reply);
-        let ids: Vec<_> = lookup.output.servers.iter().map(|s| s.registry_id.as_str()).collect();
-        assert_eq!(ids, ["com.example/b@1.0.0", "com.example/c@2.0.0"]);
-        assert_eq!(lookup.dropped, 6, "five malformed and one repeat");
-        assert_eq!(lookup.output.servers[0].packages.len(), 1, "the bad package alone is dropped");
-        assert!(lookup.output.servers[1].packages.is_empty(), "remote-only: no package");
-        assert_eq!(lookup.output.servers[1].description.get(), "", "no description");
+        ] }));
+        assert_eq!(page.malformed, 5);
+        let [bad_package, remote_only] = page.entries.as_slice() else { panic!("two entries") };
+        assert_eq!(bad_package.server.registry_id, "com.example/b@1.0.0");
+        assert_eq!(bad_package.server.packages.len(), 1, "the bad package alone is dropped");
+        assert_eq!(remote_only.server.registry_id, "com.example/c@2.0.0");
+        assert!(remote_only.server.packages.is_empty(), "remote-only: no package");
+        assert_eq!(remote_only.server.description.get(), "", "no description");
+        assert_eq!(remote_only.title, "", "no title");
     }
 
     #[test]
     fn replies_are_capped_before_and_after_parsing() {
         let vendors = AppVendors::builtin().unwrap();
-        let big = vec![b' '; MAX_REPLY_BYTES + 1];
-        assert_eq!(
-            parse_reply(&big, "resolve", &vendors),
-            Err(RegistryReplyError::TooLarge { len: MAX_REPLY_BYTES + 1 })
-        );
-        assert!(matches!(
-            parse_reply(b"{", "resolve", &vendors),
-            Err(RegistryReplyError::NotJson(_))
-        ));
-        assert_eq!(
-            parse_reply(b"{\"servers\":{}}", "resolve", &vendors),
-            Err(RegistryReplyError::NoServers)
-        );
-
-        let many: Vec<_> =
-            (0..MAX_SERVERS + 5).map(|i| entry(&format!("com.example/s{i}"), "1.0.0")).collect();
-        let lookup = parse(&json!({ "servers": many }));
-        assert_eq!((lookup.output.servers.len(), lookup.dropped), (MAX_SERVERS, 5));
+        let page = |data: &[u8]| parse_page(data, "resolve", &vendors);
+        let mut full = b"{\"servers\":[]}".to_vec();
+        full.resize(MAX_REPLY_BYTES, b' ');
+        assert!(page(&full).is_ok(), "at the cap");
+        full.push(b' ');
+        let len = MAX_REPLY_BYTES + 1;
+        assert_eq!(page(&full), Err(RegistryReplyError::TooLarge { len }));
+        assert!(matches!(page(b"{"), Err(RegistryReplyError::NotJson(_))));
+        assert_eq!(page(b"{\"servers\":{}}"), Err(RegistryReplyError::NoServers));
 
         let mut long = entry("com.example/long", "1.0.0");
         long["server"]["description"] = json!("d".repeat(MAX_TEXT_CHARS * 2));
-        let lookup = parse(&json!({ "servers": [long] }));
-        assert_eq!(lookup.output.servers[0].description.get().chars().count(), MAX_TEXT_CHARS);
+        long["server"]["title"] = json!("é".repeat(MAX_TEXT_CHARS * 2));
+        let package = long["server"]["packages"][0].clone();
+        long["server"]["packages"] = json!(vec![package; MAX_PACKAGES + 1]);
+        let page = parse(&json!({ "servers": [long] }));
+        let long = &page.entries[0];
+        assert_eq!(long.server.description.get().chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(long.title.chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(long.server.packages.len(), MAX_PACKAGES);
     }
 
     #[test]
-    fn the_query_takes_only_an_app_key() {
-        assert_eq!(
-            query_url("resolve").as_deref(),
-            Some(
-                "https://registry.modelcontextprotocol.io/v0.1/servers?search=resolve&version=latest&limit=30"
-            )
-        );
-        for bad in ["", "Resolve", "resolve&limit=1000", "a b", "resolve\n", &"x".repeat(65)] {
-            assert_eq!(query_url(bad), None, "{bad:?}");
+    fn the_cursor_of_the_next_page_is_read_when_there_is_one() {
+        for (metadata, cursor) in [
+            (
+                json!({ "nextCursor": "com.example/a:1.0.0", "count": 100 }),
+                Some("com.example/a:1.0.0"),
+            ),
+            (json!({ "nextCursor": "" }), None),
+            (json!({ "nextCursor": null }), None),
+            (json!({ "nextCursor": 7 }), None),
+            (json!({ "count": 12 }), None),
+            (json!(null), None),
+        ] {
+            let page = parse(&json!({ "servers": [], "metadata": metadata }));
+            assert_eq!(page.cursor.as_deref(), cursor, "{metadata}");
         }
+    }
+
+    #[test]
+    fn an_address_takes_only_an_app_key_and_a_cursor_that_stays_in_its_place() {
+        let url = |app, cursor| PageUrl::new(app, cursor).map(|url| url.as_str().to_owned());
+        assert_eq!(url("resolve", None).as_deref(), Some(FIRST_PAGE));
+        let long = "x".repeat(65);
+        for bad in ["", "ab", "Resolve", "resolve&limit=1000", "a b", "resolve\n", &long] {
+            assert_eq!(url(bad, None), None, "{bad:?}");
+        }
+        for (cursor, encoded) in [
+            ("com.example/a_b~c:1.0.0-rc.1+7", "com.example%2Fa_b~c%3A1.0.0-rc.1%2B7"),
+            ("x&search=other#", "x%26search%3Dother%23"),
+            ("a b\r\n\"é", "a%20b%0D%0A%22%C3%A9"),
+        ] {
+            let expected = format!("{FIRST_PAGE}&cursor={encoded}");
+            assert_eq!(url("resolve", Some(cursor)), Some(expected), "{cursor:?}");
+        }
+        let longest = "x".repeat(MAX_CURSOR_BYTES);
+        assert!(url("resolve", Some(&longest)).is_some());
+        assert_eq!(url("resolve", Some(&format!("{longest}x"))), None);
     }
 
     #[test]
