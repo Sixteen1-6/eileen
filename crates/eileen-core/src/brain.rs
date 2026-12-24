@@ -5,7 +5,8 @@
 //! aloud, because of a call, mute, a speech outage or the speech process making no clause
 //! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
 //! speaks it goes on there from what the user had not heard. A primary process that exits is
-//! started again after a backoff step, or at once for the next turn (`life`).
+//! started again after a backoff step, or at once for the next turn (`life`), and the turn it left
+//! with nothing said is told why it exited.
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -26,14 +27,14 @@ use eileen_contracts::jobs::{Depth, TurnAuthority};
 use crate::clauses::Cutter;
 use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
-use crate::{Core, Cx, TimerKind, turn_ctx};
+use crate::{Core, Cx, TimerKind, turn_ctx, user_error};
 
 mod life;
 mod unsure;
 
 use self::unsure::Addressee;
 
-/// What Eileen says when a brain turn fails before she said anything.
+/// What Eileen says when a brain turn fails before she said anything, and no reason is known.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
 /// The least time between two changes a streaming reply makes to the HUD's panel, ns.
 const PANEL_EVERY_NS: u64 = 100_000_000;
@@ -325,10 +326,10 @@ impl Core {
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
                 if self.accepts(instance, turn) {
-                    self.brain_done(cx, turn, is_error);
+                    self.brain_done(cx, turn, is_error.then_some(NO_ANSWER));
                 }
             }
-            BrainEvent::Exited { which, instance, .. } => {
+            BrainEvent::Exited { which, instance, reason, .. } => {
                 // Before its `Ready` the core does not know the primary's instance, so any
                 // primary exit then is the starting process's.
                 if which == BrainSlot::Primary
@@ -336,13 +337,14 @@ impl Core {
                     && self.brain.instance.is_none_or(|primary| primary == instance)
                 {
                     self.brain.instance = None;
-                    self.primary_exited(cx);
+                    self.primary_exited(cx, reason);
                 }
                 let turn = self.brain.live.as_ref().map(|live| live.turn);
                 if let Some(turn) = turn
                     && self.accepts(instance, turn)
                 {
-                    self.brain_done(cx, turn, true);
+                    let why = user_error::brain_stopped_sentence(reason).unwrap_or(NO_ANSWER);
+                    self.brain_done(cx, turn, Some(why));
                 }
             }
             BrainEvent::RateLimit(usage) => self.plan_usage = usage,
@@ -362,9 +364,10 @@ impl Core {
     }
 
     /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not
-    /// for Eileen, which gets no apology either. A turn that failed with nothing said gets one,
-    /// and so does a turn surely for Eileen that was only told `---ignore---`, unless it acted.
-    fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, is_error: bool) {
+    /// for Eileen, which gets no apology either. A turn that `failed` with nothing said gets those
+    /// words, and a turn surely for Eileen that was only told `---ignore---`, unless it acted, gets
+    /// the apology.
+    fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<&'static str>) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
         if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
             // The reply first, as on each delta: it is what finds a stopped reply.
@@ -377,8 +380,10 @@ impl Core {
             let idle = live.addressee == (Addressee::Sure { acted: false });
             (live.speak.is_some() || live.on_hud || live.on_panel, idle && live.cutter.ignored())
         });
-        if (is_error || refused) && !answered {
-            self.reply(cx, vec![NO_ANSWER.to_owned()], true);
+        if let Some(words) = failed.or_else(|| refused.then_some(NO_ANSWER))
+            && !answered
+        {
+            self.reply(cx, vec![words.to_owned()], true);
         }
         self.brain.live = None;
         self.turns.thought(turn);

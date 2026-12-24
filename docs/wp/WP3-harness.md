@@ -396,7 +396,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
   driver's own start error, kept whole so the component can give `Refused` for
   `EileenNotConnected` (`StartError::events`, since `wp3/worker-ready`), and
-  `StartError::exit_code` gives the code an exit before readiness carries. A start that ends
+  `StartError::exit_code` gives the code an exit before readiness carries (a brain's also comes
+  with its reason, `BrainEnd`, since `wp3/brain-exit-reasons`). A start that ends
   before any spawn logs
   `worker.fault` under the session's `ws_` id, a brain instance's included, since
   `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
@@ -635,10 +636,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   under 1,500 tokens) and, after a recycle, the core's summary as a `[summary]` block after the
   CLI's dynamic boundary, so the fixed part stays cached and the summary reads as data. One
   task drives one process, with a channel of its own: commands queue in order while it starts,
-  and its `Exited` goes only after its endpoints are closed, its channel is closed and each
-  turn still queued in it has ended as an error `TurnDone`, so a command the core sends once it
-  has the `Exited` finds the slot empty and is never lost. A turn no process can take ends at
-  once the same way (instance 0 for an empty slot), and a stop while starting drops the start.
+  and its `Exited` goes only after its endpoints and its channel are closed, so a command the core
+  sends once it has the `Exited` finds the slot empty and is never lost; the `Exited` ends each
+  turn still queued in it too (since `wp3/brain-exit-reasons`; an error `TurnDone` did before). A
+  turn no process can take ends at once with an error `TurnDone` (instance 0 for an empty slot),
+  and a stop while starting drops the start.
   A recycle stops the old process and starts the fresh one at once, so a turn sent after it
   waits for the fresh process. `Promote` hands the primary's place to the named process, which
   keeps its instance and sends a fresh `Ready` as the `Primary`; a promoted spare is replaced.
@@ -796,8 +798,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
   cannot parse does not skip the check; a failed `result` still passes, because it ends the job
   and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
-  which the core says as a sentence; a brain gives its exit and the log has the reason. Not
-  reproduced on a CLI between the two versions. Tests:
+  which the core says as a sentence; a brain gives its exit, whose reason says so too since
+  `wp3/brain-exit-reasons`, and the log has it. Not reproduced on a CLI between the two versions. Tests:
   `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
   `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
   `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
@@ -820,6 +822,73 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
   `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
   and two seeds of the `stream_json_line` corpus.
+- `wp3/brain-exit-reasons` (feature, the code behind `amend/console`): Eileen says why she cannot
+  answer, where she said "Sorry, I could not get an answer to that" to every cause. A brain's
+  `Exited` carries a `BrainExit`, the core makes it a sentence and a fix (WP1-core.md), and the
+  console prints both.
+  - **How.** `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one
+    has to choose its reason. The shared session keeps the error it is ended for until its exit,
+    `AnyBrain::stop` marks the exit as ordered before the kill, and the component's stop flag
+    carries a reason, so a process stopped for a full queue does not pass for one the core stopped.
+    A turn's `result` that reports a sign-in failure ends the brain, with an init before it or
+    none, since the CLI can stay up after one. It says so in a message first, so before a turn's
+    init a message of words alone is passed over; anything that acts or answers still ends the
+    process.
+  - **Put right on the way.** A start that failed before its process existed (no CLI, a refused
+    spec) left no line in the log, for a worker either; now each one is logged once. And a turn
+    still queued when its process ended, or sent to one already ending, got an error `TurnDone`
+    just before the `Exited`, so a question asked while the brain could not start was closed before
+    the reason came. A write that failed was logged twice.
+  - **Read**, on 2026-12-24. For the causes: Zed's `LoadError`, with the title and the button it
+    gives each (`zed-industries/zed` at 51241d45, `crates/acp_thread/src/acp_thread.rs` and
+    `crates/agent_ui/src/conversation_view.rs`), Vibe Kanban's `ExecutorError`
+    (`BloopAI/vibe-kanban` at 09576b3e, `crates/executors/src/executors/mod.rs`), Codex's
+    `CodexErrorInfo` (`openai/codex` at 1c48bf80,
+    `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`), systemd's `ServiceResult`
+    (`systemd/systemd` at e909a001, `src/core/service.h`) and the Claude Agent SDK's errors
+    (`anthropics/claude-agent-sdk-python` at 6194733e, `src/claude_agent_sdk/_errors.py`). For a
+    voice assistant on the same CLI: the one that `ethanplusai` publishes on GitHub (commit
+    16e37bd8: `brain.py`, `server.py` and `preflight.py`). For what a signed-out CLI writes:
+    claude-code-chat (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and
+    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`): both
+    have a message of its own before the failed `result`, which is all that lesson 2 of
+    `docs/research/2026-10-subscription-harnesses.md` records.
+  - **Taken.** One closed list of causes beside the exit code, an ordered stop kept apart from the
+    failures (systemd), and its own words and way out for each cause (Zed).
+  - **Better than.** That voice assistant names an expired sign-in only, says of anything else that
+    its language systems are down and to check the server's log, and gives up after the first of
+    those or after three restarts in five minutes, until it is started again. Eileen names each
+    cause and keeps trying with a backoff, so a new sign-in needs no restart of hers. Zed waits for
+    a click on Retry, while someone who asked aloud may be at no screen.
+  - **`eileen doctor claude`**, the fix of nearly every reason, reads `claude auth status` by its
+    exit code, which that assistant saw pass for a sign-in that had expired. So its "yes" now says
+    that, and what to run when Eileen says that nobody is signed in. The assistant reads the expiry
+    in the stored credential instead, which Eileen never opens.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session. The turn is played in the shape
+    recorded elsewhere. Whether that CLI gets ready and stays up, and whether a process that was up
+    before a new sign-in finds it, is not known; at worst one more question fails, and the process
+    started after it finds the sign-in.
+  - **Left.** The CLI also marks that turn's message with `error: "authentication_failed"`, which
+    would still hold when the words of the `result` change again. The parser does not read it yet.
+    And a question that the user goes on with before the process's first init is still apologised
+    for: the CLI offers no interrupt until then, so the turn that takes the first one's place finds
+    it running and is refused (`TurnInProgress`). The simulator's brain takes that interrupt, so it
+    cannot show it; that brain also ends only with `Ordered` or `Other`, and no invariant says yet
+    that a question sent to the brain must end. A worker is still ended at a message of words alone
+    before its init, so the failed `result` that says its sign-in is missing is not read then. And
+    section 2.5's rule on output before an init does not name the brain's exception yet: that is an
+    amendment to the plan.
+  - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
+    `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
+    `it::component_brain::a_turn_waiting_for_a_brain_that_never_gets_ready_ends_with_the_exit_that_says_why`,
+    `it::component_brain::a_brain_that_cannot_start_says_why_and_logs_it_once`,
+    `it::component_brain::a_brain_stopped_for_a_full_queue_was_not_ordered_to_stop`,
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`,
+    `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`,
+    `brain::tests::before_its_init_a_turn_passes_over_a_message_of_words_alone`,
+    `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
+    `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
 
 ## Surprises
 
