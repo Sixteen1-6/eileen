@@ -309,9 +309,11 @@ async fn a_question_somebody_else_answered_meanwhile_is_open_no_more() {
         let pages = vec![page(Some(5), Vec::new()), page(Some(5), unread)];
         assert_eq!(question(pages).await, Err(MeshError::Unreadable));
     }
-    // One that asks and asks, and always the same person answers first.
-    let asks = (1..99).map(|number| page(Some(number), Vec::new())).collect();
-    assert_eq!(question(asks).await, Err(MeshError::NoAnswer));
+    // One that asks and asks, and always somebody answers first.
+    let backend = pages((1..99).map(|number| page(Some(number), Vec::new())).collect());
+    assert_eq!(backend.question(&here(), id(1)).await, Err(MeshError::NoAnswer));
+    let left = backend.0.0.lock().unwrap().len();
+    assert!(left > 80, "{left} left: not for ever");
 }
 
 /// A computer that answers for agent 1, whichever was asked for.
