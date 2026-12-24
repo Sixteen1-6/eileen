@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Cursor, Read};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
+use eileen_stdx::clock::{self, Clock as _};
 use serde_json::Value;
 
 use crate::play::{self, Input, Request};
@@ -166,6 +167,18 @@ fn await_user_answers_an_interrupt_and_holds_until_a_user_line() {
     assert_eq!(reply["response"]["request_id"], "i1", "for that request");
     assert_eq!(json(&lines[1])["type"], "system", "then the turn");
     assert!(matches!(ending, Ok(Ending::Played)), "{ending:?}");
+}
+
+#[test]
+fn an_interrupt_before_the_turns_init_ends_none_of_its_delays() {
+    let clock = clock::system();
+    let start = clock.mono();
+    let delay = r#"{"kind":"delay","ms":50}"#;
+    let (lines, _) =
+        played(&format!("{AWAIT}\n{INIT}\n{delay}"), vec![Input::User, interrupt("i1")]);
+    assert_eq!(json(&lines[0])["type"], "control_response", "read before the init: {lines:?}");
+    let waited = clock.mono().0.saturating_sub(start.0);
+    assert!(waited >= 50_000_000, "waited out: {waited} ns");
 }
 
 #[test]

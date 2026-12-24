@@ -10,16 +10,15 @@ use eileen_contracts::ports::{Backpressure, InputSink};
 use eileen_trace::Redactor;
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::{
-    BOUNDARY, BrainEnd, Command, Driving, ModelIds, Out, PROMPT, Process, Shared, Stop,
-    brain_session, brain_spec, drive, prompt, run,
+    BOUNDARY, BrainEnd, Driving, ModelIds, Out, PROMPT, Process, Question, Shared, brain_session,
+    brain_spec, drive, prompt, run,
 };
 use crate::brain::tests::brain_on;
 use crate::session::{is_brain, shim_role};
-use crate::stream::control::SendError;
 use crate::worker::claude::ClaudeSession;
 use crate::worker::claude::tests::{HANG, refused, runtime, torn};
 use crate::{
@@ -109,7 +108,7 @@ impl SessionEndpoints for Closed {
 
 /// Runs a process whose route has no driver, so it ends at once, and gives what the core was
 /// told. `slot` does what the component does to the slot's stop flag first.
-async fn told(slot: impl FnOnce(watch::Sender<Stop>) -> Option<watch::Sender<Stop>>) -> Vec<Input> {
+async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
     let session = SessionId::from_parts(1_700_000_000_000, 41);
     let cfg = HarnessConfig::default();
     let told = Arc::new(Told::default());
@@ -123,12 +122,12 @@ async fn told(slot: impl FnOnce(watch::Sender<Stop>) -> Option<watch::Sender<Sto
         session,
     };
     let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
-    let (_commands, commands) = mpsc::channel(1);
-    let (stop, stopped) = watch::channel(None);
+    let (_asks, wanted) = watch::channel(None);
+    let (stop, stopped) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let spec = brain_spec(brain_session(session, 1), &model, "");
     let _held = slot(stop);
-    run(shared, Process { instance: 1, spec, model, commands, stop: stopped, which }).await;
+    run(shared, Process { instance: 1, spec, model, wanted, stop: stopped, which }).await;
     std::mem::take(&mut *told.0.lock().unwrap())
 }
 
@@ -140,30 +139,28 @@ async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
     };
     // Its route is not built.
     assert_eq!(why(told(Some).await), Some(BrainExit::BadSetting), "its slot is still held");
-    for reason in [BrainExit::Ordered, BrainExit::Other] {
-        let stopped = told(|stop| {
-            stop.send_replace(Some(reason));
-            None
-        });
-        assert_eq!(why(stopped.await), Some(reason), "what stopped it, and its slot has gone");
-    }
+    let stopped = told(|stop| {
+        stop.send_replace(true);
+        None
+    });
+    let ordered = Some(BrainExit::Ordered);
+    assert_eq!(why(stopped.await), ordered, "the core stopped it, and its slot has gone");
     assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
 }
 
-/// How a ready process on `cli` ends when an interrupt and a turn wait for it, and what the core
-/// is told before its `Exited`.
+/// How a ready process on `cli` ends when a question waits for it, and what the core is told
+/// before its `Exited`.
 async fn asked(cli: ClaudeSession) -> (BrainEnd, Vec<Input>) {
     let told = Arc::new(Told::default());
     let out = Out { inputs: Arc::<Told>::clone(&told) };
-    let (sender, mut commands) = mpsc::channel(2);
+    let (asks, mut wanted) = watch::channel(None);
     let (turn, message) = (TurnId::from_parts(1, 1), "What time is it?".to_owned());
     let (authority, ctx) = (TurnAuthority::Addressed, TraceCtx::default());
-    sender.try_send(Command::Interrupt).unwrap();
-    sender.try_send(Command::Turn { turn, message, authority, ctx }).unwrap();
-    let (_stop, stop) = watch::channel(None);
+    asks.send_replace(Some(Arc::new(Question { turn, message, authority, ctx })));
+    let (_stop, stop) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
     let doing = Doing::default().enter(WorkerSessionId::from_parts(1, 1));
-    let driving = Driving { commands: &mut commands, stop, which, instance: 1, doing, out: &out };
+    let driving = Driving { wanted: &mut wanted, stop, which, instance: 1, doing, out: &out };
     let end = timeout(HANG, drive(&mut brain_on(cli), driving)).await.unwrap().unwrap();
     (end, std::mem::take(&mut *told.0.lock().unwrap()))
 }
@@ -175,8 +172,8 @@ fn a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why() 
     let broken = DriverError::Write { kind: std::io::ErrorKind::Interrupted };
     for (cli, why, faults) in [
         (signed_out, BrainExit::SignedOut, vec![]),
-        // Its stdin fails as the question is written. The interrupt came while it still ran.
-        (torn, BrainExit::Other, vec![SendError::NotOffered.to_string(), broken.to_string()]),
+        // Its stdin fails as the question is written.
+        (torn, BrainExit::Other, vec![broken.to_string()]),
     ] {
         let ((end, told), logs) = capture(|| runtime().block_on(async { asked(cli()).await }));
         assert_eq!(end.reason, why);

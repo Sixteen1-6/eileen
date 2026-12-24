@@ -46,9 +46,11 @@
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
-//!   Each turn needs an init listing only `eileen`. After an interrupt one replacement may
-//!   wait behind the old result. The 30 s silence deadline survives dropped reads and pauses
-//!   for outstanding Eileen tools (`eileen-stub-harness::it::brain`).
+//!   Each turn needs an init listing only `eileen`, and takes an interrupt only from then on. One
+//!   turn runs at a time, an interrupted one until its own `result`, and of the questions the
+//!   core sends meanwhile only the newest is asked. The 30 s silence deadline survives dropped
+//!   reads and pauses for outstanding Eileen tools (`eileen-stub-harness::it::brain` and
+//!   `it::component_brain`).
 //! - A brain's `Exited` says why it is gone (`BrainExit`, section 3.3.8): the core's order, or the
 //!   error that ended it or kept it from starting, which is logged once every time.
 //!   `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one has to

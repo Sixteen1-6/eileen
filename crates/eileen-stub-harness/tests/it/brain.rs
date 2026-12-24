@@ -155,31 +155,42 @@ async fn ready_precedes_both_turns_and_never_repeats() {
 }
 
 #[tokio::test]
-async fn an_interrupt_allows_one_replacement_before_the_previous_result() {
+async fn an_interrupted_turn_runs_until_its_own_result() {
     let dir = Scratch::new();
     let mut brain = ready(&dir, TURNS).await;
     prompt(&mut brain, TURN_ONE, "What time is it?").await;
     delta(&mut brain, TURN_ONE, "It is ").await;
     brain.interrupt().await.unwrap();
-    prompt(&mut brain, TURN_TWO, "What's next?").await;
-    // The stub keeps playing the old answer even after acknowledging the interrupt.
+    assert_eq!(
+        brain.turn(TURN_TWO, "What's next?".to_owned()).await,
+        Err(DriverError::TurnInProgress),
+        "the CLI could fold it into the answer it is ending"
+    );
+    // The script goes on with the old answer even after the interrupt.
     finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
+    prompt(&mut brain, TURN_TWO, "What's next?").await;
     finish_answer(&mut brain, TURN_TWO, &["You have ", "one meeting ", "at four."]).await;
     timeout(HANG, brain.stop()).await.unwrap();
     exited(&mut brain, BrainExit::Ordered).await;
 }
 
 #[tokio::test]
-async fn a_failed_interrupt_cannot_admit_a_replacement() {
+async fn a_turn_takes_no_interrupt_before_its_own_init() {
     let dir = Scratch::new();
     let mut brain = ready(&dir, TURNS).await;
+    let refused = Err(DriverError::Interrupt(SendError::NotOffered));
     prompt(&mut brain, TURN_ONE, "What time is it?").await;
-    assert_eq!(brain.interrupt().await, Err(DriverError::Interrupt(SendError::NotOffered)));
-    assert_eq!(
-        brain.turn(TURN_TWO, "What's next?".to_owned()).await,
-        Err(DriverError::TurnInProgress)
-    );
+    assert_eq!(brain.interrupt().await, refused);
     finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;
+    assert_eq!(brain.interrupt().await, refused, "nothing runs");
+    prompt(&mut brain, TURN_TWO, "What's next?").await;
+    assert_eq!(
+        brain.interrupt().await,
+        refused,
+        "the first turn's init offered it, not this one's"
+    );
+    delta(&mut brain, TURN_TWO, "You have ").await;
+    brain.interrupt().await.unwrap();
     timeout(HANG, brain.stop()).await.unwrap();
     exited(&mut brain, BrainExit::Ordered).await;
 }
@@ -283,11 +294,8 @@ fn a_second_turn_cannot_use_the_first_turns_init() {
     let lines = format!(r#"{first}"subtype":"notice"{second}"#);
     let ((), logs) = with_logs(async {
         let mut brain = ready(&dir, &lines).await;
-        prompt(&mut brain, TURN_ONE, "What time is it?").await;
-        delta(&mut brain, TURN_ONE, "It is ").await;
-        brain.interrupt().await.unwrap();
+        first_answer(&mut brain).await;
         prompt(&mut brain, TURN_TWO, "What's next?").await;
-        finish_answer(&mut brain, TURN_ONE, &["half past three."]).await;
         exited(&mut brain, BrainExit::Other).await;
     });
     assert_eq!(refusals(&logs), [DriverError::MissingInit.to_string()]);
