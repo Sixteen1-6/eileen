@@ -3,7 +3,8 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Earcon, Effect, Input, UserInput};
 use eileen_contracts::harness::{BrainCmd, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::hud::MuteSeen;
+use eileen_contracts::ids::{PressId, SpeakId, TurnId};
 use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
@@ -328,6 +329,50 @@ fn invariant_9_fails_on_samples_played_while_another_app_uses_the_microphone() {
     ];
     let error = quiet(&trace).unwrap_err();
     assert!(error.detail.contains("another app used the microphone"), "{error}");
+}
+
+/// A mute press at `at_ms` that saw the mute numbered `epoch`.
+fn press(at_ms: u64, epoch: u64) -> AudioRecord {
+    let seen = Some(MuteSeen { muted: true, epoch });
+    input(at_ms, Input::User(UserInput::MutePress { press: PressId(1), seen }))
+}
+
+/// The core answers a press with an unmute at `at_ms`.
+fn unmutes(at_ms: u64) -> Vec<AudioRecord> {
+    let mut answer = unmuted(at_ms);
+    answer.remove(0);
+    answer
+}
+
+#[test]
+fn invariant_9_holds_when_a_press_unmutes_the_very_mute_it_saw() {
+    let mut trace = muted();
+    trace.push(press(20, 1));
+    trace.extend(unmutes(20));
+    trace.push(callback(30, 0, 0));
+    assert_eq!(quiet(&trace), Ok(()), "the first mute is number 1: {trace:?}");
+}
+
+#[test]
+fn invariant_9_fails_when_a_press_that_saw_another_mute_turns_capture_on() {
+    let mut trace = muted();
+    trace.extend(unmuted(20));
+    trace.extend(muted().into_iter().map(|record| AudioRecord { at_ms: 30, ..record }));
+    trace.push(press(40, 1));
+    let kept = trace.clone();
+    assert_eq!(quiet(&kept), Ok(()), "a press that saw mute 1 of a core at 3 mutes, as it is");
+    trace.extend(unmutes(40));
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("did not see this mute turned capture on at 40 ms"), "{error}");
+}
+
+#[test]
+fn invariant_9_fails_when_a_stale_press_leaves_capture_on() {
+    let mut trace = muted();
+    trace.extend(unmuted(20));
+    trace.extend([press(30, 1), callback(40, 0, 0), callback(50, 0, 0)]);
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("for the user's mute since 30 ms"), "it mutes: {error}");
 }
 
 /// Invariant 9 over `trace`, ending at its last record.
