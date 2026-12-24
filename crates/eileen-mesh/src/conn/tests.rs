@@ -191,7 +191,8 @@ async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
 #[tokio::test(start_paused = true)]
 async fn a_yes_after_a_sleep_pairs_only_while_the_question_is_open() {
     let (one, two) = (roster(1), roster(2));
-    // Chance decides whether the yes or the time is looked at first.
+    // The other person said yes before this computer went to sleep, so this yes is the last word.
+    // Chance decides whether it or the time is looked at first.
     for (slept, pairs) in [(60 * SECOND, true), (3600 * SECOND, false)].repeat(20) {
         let (near, far) = duplex(4096);
         let (near, far) = tokio::join!(
@@ -201,8 +202,12 @@ async fn a_yes_after_a_sleep_pairs_only_while_the_question_is_open() {
         let (mut near, Ok(Accepted::Meeting(far))) = (near.unwrap(), far) else {
             panic!("it asked to pair");
         };
-        near.pipe.sleep(slept);
-        let (near, far) = tokio::join!(near.settle(ready(true)), far.settle(ready(true)));
+        let sleeps = async {
+            near.pipe.step(&mut near.line, None, &mut near.events).await?;
+            near.pipe.sleep(slept);
+            near.settle(ready(true)).await
+        };
+        let (near, far) = tokio::join!(sleeps, far.settle(ready(true)));
         if pairs {
             assert_eq!((near, far), (Ok(two.keys().public()), Ok(one.keys().public())));
         } else {
