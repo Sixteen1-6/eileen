@@ -122,10 +122,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
   test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
-  picker. Options and images answer with `Answer` and their place. A question's answers show only
-  with the whole question, every one of them and its image, which shrinks to 96 pixels at 100
-  percent and no further; else the panel lists them beside their numbers and says why they are
-  answered by voice. A sheet's images are kept or cut together. A draft has
+  picker. Options and images answer with `Answer` and their place, whose number each shows. A
+  question's answers show only with the whole question, every one of them and its image, which
+  shrinks to 96 pixels at 100 percent and no further; else the panel lists them beside their numbers
+  and says why they are answered by voice. A sheet's images are kept or cut together. A draft has
   its line numbers in a column of their own, so no line can look like the next one. One held line
   by line shows each held line in the warning colour with "Approve line <n>" under it; one held
   whole has "Approve the draft" after its last line, so the button shows only when the whole draft
@@ -133,9 +133,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
   long, has hidden characters or says nothing cannot be approved there, and the panel says so.
   Untrusted text goes through `eileen_contracts::desktop::sanitize` first, so bidirectional
   controls cannot change what the user reads. A route proposal shows the registry's fields, a
-  publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
-  as not checked, and says to answer "add that server"; the voice picker says what to say for
-  each voice. Images are a new draw item, `Item::Image`, by blob reference.
+  warning when the publisher is not the app's maker, and Claude's note apart, marked as not checked.
+  Images are a new draw item, `Item::Image`, by blob reference.
 - The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
   something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
   sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
@@ -174,6 +173,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
   when the label shows nothing) that sends `HudInput::Fix` with that id. Where the user does not
   see all of the error and of the label, there is no button, and the line with the phrase says why.
+- Route proposals and voices by click (toward acceptances 5 and 9): a route proposal has an Accept
+  button that sends `HudInput::AcceptRoute` with the proposal's id. The panel says who vouches for
+  the route and what Accept does (Decisions). The button comes after every field, and only when the
+  user sees each of them whole and accepting can do what the panel says (Decisions), but before
+  Claude's note, so a short work area cuts the note first.
+  Each voice is a button that sends `Answer` with the picker's id and the voice's place; a short
+  work area shows the first voices that fit and counts the rest.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -192,26 +198,35 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
   changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
   leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
-  and `Fix`, which agree to something as an approval does. The HUD sends the `physical` flag with
-  every input either way; whether the core should require it for those three is for the owner. The
-  other way round, a click that asks for mute can only stop the microphone, so the core could take
-  it without the flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute
-  on Linux too, where no click counts as physical.
+  and `Fix`, which agree to something as an approval does. (The amendment that pins the `hud`
+  module adds `AcceptRoute` to the list.) The HUD sends the `physical` flag with every input either
+  way; whether the core should require it for those three is for the owner. The other way round, a
+  click that asks for mute can only stop the microphone, so the core could take it without the
+  flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute on Linux too,
+  where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
   says "Answer by voice."
 
-- `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
-  `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
-  server" by voice. `HudPanel::VoicePicker` carries a sample per voice, but no `HudInput` plays
-  one and the picker has no id to answer, so each voice says its "use <voice>" phrase. The
-  reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`
-  either, so the reveal is answered by voice. `DraftReview.held_lines` does not say where line
-  numbers start or how lines are split; the HUD counts from 1 over `str::lines` (a lone carriage
-  return or U+2028 does not start a line), as `ApproveSkillLine` does, and the core and
-  `eileen-learn` must count the same way. It also gives no flag for a draft held whole, so the HUD
-  reads an empty `held_lines` that way.
+- `HudPanel::VoicePicker` carries a sample of each voice, but no `HudInput` plays one, so the
+  picker shows names only. Playing a sample needs an input for it, or the core plays each one as
+  the picker opens, as section 2.8's "each with a one-line sample" may mean. A 1080p work area
+  holds about 23 voices, more than Phonon's default voice and the few saved profiles that section
+  lists; a longer list needs a way to page through it, like the about panel, before every voice is
+  in reach of a click.
+
+- The reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`,
+  so the reveal is answered by voice.
+
+- BUILD.md section 2.5 has one phrase to accept a route proposal, "add that server", also for the
+  two kinds that are no server: links that open an app and a link to its scripting guide. The panel
+  shows that phrase for all three; a better one for those two is an `intent` amendment.
+
+- `DraftReview.held_lines` does not say where line numbers start or how lines are split; the HUD
+  counts from 1 over `str::lines` (a lone carriage return or U+2028 does not start a line), as
+  `ApproveSkillLine` does, and the core and `eileen-learn` must count the same way. It also gives
+  no flag for a draft held whole, so the HUD reads an empty `held_lines` that way.
 
 - The layout knows only the monitor the HUD is on, so a target on another monitor, or on the
   taskbar outside the work area, is not outlined, though BUILD.md section 2.6 asks for the
@@ -250,11 +265,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - A click can cross a state on its way to the core: the core sends at most ten states a second
   (BUILD.md section 2.9), so for a tenth of a second the HUD can show what the core has already
   moved on from. An input that names what it acts on is safe, because the core ignores an id it no
-  longer has. `Answer`, `ApproveSkillLine`, `ApproveDraft`, `DismissPanel` and
-  `ContinueDesktopJobs` act on what is open when they arrive, so a panel that changed in that tenth
-  of a second takes a click meant for the one before it. The amendment that pins the `hud` module
-  should number the state lines and have each click bring the number of the one it was made on, so
-  the core can drop such a click.
+  longer has. `ApproveSkillLine`, `ApproveDraft`, `DismissPanel` and `ContinueDesktopJobs` act on
+  what is open when they arrive, so a panel that changed in that tenth of a second takes a click
+  meant for the one before it. The amendment that pins the `hud` module should number the state
+  lines and have each click bring the number of the one it was made on, so the core can drop such a
+  click.
 
 - A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -379,6 +394,51 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
     of five mutes and clicks on the mic (32,768) against the same rules written over the whole
     history (`session::tests::every_order`).
+- A question's options, a contact sheet's images and the voices are numbered, so nobody has to
+  count to say "the second one". What the user picks is a place in a list with an id. BUILD.md
+  section 3.3.6 gains the picker's id with the amendment that pins the `hud` module.
+  - **Read.** Talon's community commands
+    ([microphone_selection.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/plugin/microphone_selection/microphone_selection.py),
+    [homophones.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/homophones/homophones.py),
+    MIT) and Codex's
+    [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Each row shows its number, counted from 1. Talon takes the number by voice
+    ("microphone pick 2") or by key, Codex by key.
+  - **Better here.** Talon lists the microphones again when a number is picked, so one plugged in
+    meanwhile moves the numbers under the user; here the answer names the list it was read from,
+    and a click counts only while that list has not changed (`eileen_hud::session`). Codex numbers
+    only the first nine rows, because it picks by one digit; here every row has its number. The
+    number has a column of its own, so a row with a line break in it cannot pass for two
+    (`no_line_of_a_row_to_pick_from_passes_for_another_row`).
+- A route proposal says who vouches for it, and first, when that is so, that this is not the app's
+  maker; then what the route is, and what Accept does. The three kinds of route differ in that
+  (BUILD.md section 2.5): a server is added, and links to an app are allowed, after one more
+  approval, while a link to an app's scripting interface is stored at once, so there the click is
+  the approval. The panel gains the proposal's `kind` for it, and `HudInput::AcceptRoute` is one of
+  the inputs that count only from the user's own hand. BUILD.md section 3.3.6 gains both with the
+  same amendment.
+  - **Read.** Goose's
+    [ExtensionInstallModal.tsx](https://github.com/block/goose/blob/250d77def390b48065d22aa8841e1404361b69d8/ui/desktop/src/components/ExtensionInstallModal.tsx)
+    (Apache-2.0), VS Code's
+    [mcpRegistry.ts](https://github.com/microsoft/vscode/blob/37fc5ba5256bac94e4b5be1c9a0d8c2d7d1e9d6d/src/vs/workbench/contrib/mcp/common/mcpRegistry.ts)
+    (MIT) and the pairs of a name and a value in Ledger's `nbgl_use_case.c` (below, with the texts a
+    click agrees to). Ideas only; no code was copied.
+  - **The same.** Like Goose, the panel shows what would be installed and from where, and marks
+    what nobody vouches for. Like Ledger, it shows each value apart from the name it has for it.
+  - **Better here.** Goose asks about an extension by a name that its link chose, and VS Code about
+    a server by its label, with a link to where it is defined or the extension it came with; neither
+    says who published it. Here the publisher is the namespace the registry checked, a route without
+    a registry entry names none, and the warning comes before the name. Goose writes the extension's
+    name and its address into one text, so a name with a line break in it can add an address of its
+    own above the real one. Here what Eileen says takes the whole width, every field stands beside
+    its name, and Claude's note is set off by a bar
+    (`what_eileen_says_about_a_route_stands_apart_from_what_its_fields_say`). Accept is there only
+    when the user sees every field whole, the registry's longest server name of 200 characters
+    included (`a_route_can_be_accepted_only_when_the_user_sees_every_field_whole`). A server without
+    a package has none, because Eileen would refuse it after the click, and neither does a link such
+    as `https://maker.example@evil.example`, which opens `evil.example`
+    (`a_link_that_reads_as_another_site_cannot_be_accepted`).
 - Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
   amendment that pins the `hud` module.
   - **Read.** Handy's
@@ -403,11 +463,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
     time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
     that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
     read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
-- A click agrees only to what the user sees all of. "Allow", an answer to a question, an error's
-  Fix button, "Approve line", "Approve the draft", the consent box and the click that runs a greyed
-  line are there only when every text that says what they do shows whole, with the picture that a
-  question asks about, without hidden characters and not too faint to read. Where one is missing,
-  the strip says why, and the user can still deny or answer by voice.
+- A click agrees only to what the user sees all of. "Allow", an answer to a question, a voice to
+  pick, a route's Accept, an error's Fix button, "Approve line", "Approve the draft", the consent
+  box and the click that runs a greyed line are there only when every text that says what they do
+  shows whole, with the picture that a question asks about, without hidden characters and not too
+  faint to read. Where one is missing, the strip says why, and the user can still deny or answer by
+  voice.
   - **Read.** Codex's
     [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs),
     Gemini CLI's
