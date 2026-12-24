@@ -12,16 +12,19 @@ use super::net::{Listener, Wire};
 use super::several::Several;
 use crate::conn::{Accepted, accept};
 
-/// The most connections that have not linked yet.
-pub const MAX_STRANGERS: usize = 32;
+/// The most connections that have not linked yet. Each is an open file, of which a program that was
+/// started from a terminal on macOS may often have 256 and no more.
+pub const MAX_STRANGERS: usize = 128;
 /// The pause after an accept that failed, most often since the process has too many files open.
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
 /// Answers whoever connects, for as long as it is polled.
 ///
-/// Anybody can connect and say nothing, and has a few seconds to prove more. Whoever does it over
-/// and over must keep no paired computer out, which proves itself in an instant: once all places
-/// are taken, a new connection gets the oldest one of whoever holds the most.
+/// Anybody can connect and say nothing, and has a few seconds to prove more. Once all places are
+/// taken a new connection gets the oldest one of whoever holds the most. So whoever does it over
+/// and over takes places from itself, unless it counts as one with a paired computer
+/// ([`origin`]) or as very many: then it keeps that computer out by taking all places while that
+/// one proves itself.
 pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infallible {
     let mut strangers = Several::new();
     let mut from = Instant::now();

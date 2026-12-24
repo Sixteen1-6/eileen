@@ -10,7 +10,10 @@
 //!   goes on until the new one has greeted.
 //! - **Strangers wait outside.** Whoever connects has a few seconds to prove who it is, in one of
 //!   [`MAX_STRANGERS`] places. Once those are taken the newcomer gets the oldest of whoever holds
-//!   the most, so nobody can keep a paired computer out by connecting over and over.
+//!   the most, so somebody elsewhere keeps no paired computer out, however fast they connect.
+//!   Somebody at its own address, behind the same router for one, or with an address for each
+//!   place, has to take all places while it proves itself. Where what is sent takes 50 ms that is
+//!   about 500 connections a second.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
