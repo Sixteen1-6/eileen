@@ -984,6 +984,8 @@ pub fn format_line(step: u32, now_ms: u64, input: &str, effects: usize, status: 
 }
 
 #[cfg(test)]
+mod mute_press;
+#[cfg(test)]
 mod pronouns;
 
 #[cfg(test)]

@@ -44,7 +44,9 @@
 //!   and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The world also checks each call turn against its routing
+//!   another app uses the microphone; a `MutePress` that did not see the mute the core holds,
+//!   by the number the watch counts from the core's announcements, never turns capture on and
+//!   owes it off like any mute. The world also checks each call turn against its routing
 //!   effects. A voice request must start with the name and its transcript must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded. The world checks the running core's events, since an utterance ends with the core

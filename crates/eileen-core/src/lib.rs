@@ -17,6 +17,10 @@
 //!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
 //!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
+//! - The mute's number (`mute`): every change of the core's mute counts once, kept in the
+//!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
+//!   the mute whose number it names, every other press mutes, and the HUD state names the last
+//!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
 //! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
 //!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
 //!   accept, the approval deadline, which job a request names (names, ordinals, kind and route
@@ -184,6 +188,7 @@ mod hud;
 mod job;
 mod life;
 pub mod lifecycle;
+mod mute;
 mod route;
 mod router;
 mod spans;
@@ -201,7 +206,7 @@ use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
-    Envelope, JobId, MonoTime, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
+    Envelope, JobId, MonoTime, PressId, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
 use eileen_contracts::jobs::{Job, JobKind, PlanUsage, TurnSource};
 use eileen_contracts::ports::{DictationCleaner, IntentResolver, SettingsValidator, SkillEngine};
@@ -218,6 +223,7 @@ use crate::brain::Brain;
 use crate::hud::Hud;
 use crate::job::Jobs;
 use crate::life::SpeechLife;
+use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
 use crate::speech::AfterStop;
@@ -417,6 +423,11 @@ pub struct Core {
     /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,
     seq: u64,
+    /// The number of the core's mute: how many times it has changed (`mute`).
+    mute_epoch: MuteEpoch,
+    /// The last `UserInput::MutePress` taken, changed or not, which the HUD state names. Not
+    /// kept in the snapshot: a shell forgets what it saw when the core starts again.
+    mute_answers: Option<PressId>,
     /// The timestamp of the last ID minted, in milliseconds.
     minted_ms: u64,
     /// Whether a step has run, and with it the interruption of the jobs the snapshot held
@@ -465,6 +476,8 @@ impl Core {
             life: SpeechLife::default(),
             hud: Hud::default(),
             seq: counter(COUNTER_SEQ),
+            mute_epoch: MuteEpoch(counter(COUNTER_MUTE)),
+            mute_answers: None,
             minted_ms,
             stepped: false,
             resumed,
@@ -541,6 +554,7 @@ impl Core {
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
         snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.next);
         snapshot.counters.insert(COUNTER_MINTED.to_owned(), self.minted_ms);
+        snapshot.counters.insert(COUNTER_MUTE.to_owned(), self.mute_epoch.0);
         snapshot
     }
 
@@ -641,9 +655,7 @@ impl Core {
                 let muted = !self.turns.muted();
                 self.set_mute(cx, muted, false);
             }
-            // Until the core compares what the press saw with its own mute, every press mutes,
-            // which never opens the microphone.
-            UserInput::MutePress { .. } => self.set_mute(cx, true, false),
+            UserInput::MutePress { press, seen } => self.mute_press(cx, press, seen),
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
@@ -692,6 +704,8 @@ const COUNTER_SEQ: &str = "effect_seq";
 const COUNTER_TIMERS: &str = "timer_ids";
 /// The snapshot counter of the last minted ID's timestamp, in milliseconds.
 const COUNTER_MINTED: &str = "minted_ms";
+/// The snapshot counter of the mute's changes.
+const COUNTER_MUTE: &str = "mute_epoch";
 
 /// The latest timestamp among the IDs of `jobs` and their sessions, for a snapshot written
 /// before it kept [`COUNTER_MINTED`].
