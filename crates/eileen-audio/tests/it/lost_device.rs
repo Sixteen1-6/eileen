@@ -182,7 +182,7 @@ impl AudioStream for Stuck {
     fn stop(self: Box<Self>) {}
 
     fn health(&mut self) -> StreamHealth {
-        StreamHealth { stalled: true, devices: 0 }
+        StreamHealth { stalled: true, ..StreamHealth::default() }
     }
 }
 

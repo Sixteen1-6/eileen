@@ -1,13 +1,13 @@
-//! Real devices as a source and a sink: the default microphone, the default speakers and their
-//! loopback (BUILD.md sections 2.8 and 6.6), through cpal on Windows and Eileen's own client of the
-//! audio server on Linux.
+//! Real devices as a source and a sink: the default microphone, the default speakers and, on
+//! Windows and Linux, their loopback (BUILD.md sections 2.8 and 6.6), through cpal on Windows,
+//! Eileen's own client of the audio server on Linux and Core Audio on macOS.
 //!
 //! A [`Device`] is a source or sink whose format never changes, over a device that may. The source
-//! gives 16 kHz mono whatever the endpoint runs at (48, 44.1 or 16 kHz; any other rate is refused,
-//! logged and tried again, since the default device may change), and the sink takes 48 kHz stereo,
-//! which Windows or the audio server fits to the endpoint. So a lost or changed device needs no
-//! restart of the component: its device thread ([`keeper`]) opens the new default and the same
-//! callback carries on, with a reply's queued audio still in it.
+//! gives 16 kHz mono whatever the endpoint runs at (48, 44.1 or 16 kHz, and 24 kHz on macOS; any
+//! other rate is refused, logged and tried again, since the default device may change), and the
+//! sink takes 48 kHz stereo, which Windows, the audio server or Core Audio fits to the endpoint. So
+//! a lost or changed device needs no restart of the component: its device thread ([`keeper`])
+//! opens the new default and the same callback carries on, with a reply's queued audio still in it.
 //!
 //! Why 48 kHz even on a 44.1 kHz endpoint, where section 6.6 leaves the choice between Windows'
 //! converter and Eileen's 147:80 to this part: playback converts a reply as it queues it, up to
@@ -18,28 +18,36 @@
 //! - [`keeper`]: the device thread, one for each source or sink, which alone calls the device's
 //!   library: open, watch, open again with a bounded backoff, close.
 //! - `wasapi`, on Windows only: the three hosts over cpal; `pulse`, on Linux only: the three over
-//!   `eileen-audio-linux`. Everything else is tested on every OS over a host the tests play
-//!   (`tests`).
+//!   `eileen-audio-linux`; `coreaudio`, on macOS only: two over `eileen-audio-mac`. Everything else
+//!   is tested on every OS over a host the tests play (`tests`).
 //!
 //! # What the component sees
 //!
 //! - A start never waits for a device: the device thread opens it, and what fails is logged there.
 //! - A stop first closes a gate the audio callback reads, so from then on the component's callback
 //!   gets nothing even if the driver hangs, then waits up to [`STOP_WITHIN`] for the stream to be
-//!   closed: a mute really stops the microphone, since cpal's stream ends its audio thread and
-//!   lets go of the endpoint when it drops.
+//!   closed: a mute really stops the microphone, since a host's stream ends its callback and lets
+//!   go of the endpoint when it drops.
+//! - A microphone the system keeps from Eileen stays closed, and [`StreamHealth::refused`] says
+//!   why. Whether it does is read before each open, so listening starts within 4 s of the user
+//!   allowing it, and nothing here ever asks them.
+//! - A microphone that gives only exact zeros for [`BLANK_AFTER`] is [`StreamHealth::blank`]: the
+//!   quietest room has some noise. It stays open, unless the system turns out to refuse it now.
 //! - [`AudioStream::health`] says whether buffers still move and how many devices the stream has
 //!   run on. It is worked out on the asking side from a count, so a device call that never returns
 //!   shows as a stall like any other. A device counts from its first buffer, not from its open,
 //!   since cpal's `play` only queues the start, whose failure comes later as an error.
 //! - A buffer is stamped as it comes, on the source's or sink's own clock, a captured one less its
-//!   own length, so with its first sample's time. When the audio thread was held up that is late by
-//!   as long, at most its queue's 100 ms, and a frame's age is out by no more, well inside the
-//!   250 ms its replayed flag allows.
+//!   own length, so with its first sample's time. On macOS it is stamped less the device's own
+//!   delay too, read at the open (some 127 ms on an iPhone used as the microphone, under 2 ms on a
+//!   Mac's own), which the Windows host does not read. When the audio thread was held up the
+//!   stamp is late by as long, at most its queue's 100 ms on Windows, and a frame's age is out by
+//!   no more, well inside the 250 ms its replayed flag allows.
 //!
 //! # Prior art
 //!
-//! Read in their code on 2026-12-21, each at the commit given:
+//! Read in their code on 2026-12-21, each at the commit given. `coreaudio` lists what was read for
+//! macOS:
 //!
 //! - cpal 0.18.2, `src/host/wasapi/{device,stream}.rs`: a stream on the default device reports a
 //!   new default as `StreamInvalidated`, a failed one ends its thread, a wait for a buffer has no
@@ -71,6 +79,8 @@
 //! - Pipecat `f5ebf3e39d0d`, `src/pipecat/transports/local/audio.py`: no recovery from a lost
 //!   device at all.
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod coreaudio;
 mod feed;
 mod keeper;
 #[cfg(target_os = "linux")]
@@ -92,6 +102,8 @@ use crate::stream::{
     AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, RenderCallback, SetupError,
     StreamFormat, StreamHealth,
 };
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use coreaudio::{microphone, speakers};
 use feed::{Run, now};
 use keeper::{Host, Keeper, Order, Orders, Watch};
 #[cfg(target_os = "linux")]
@@ -114,6 +126,10 @@ const STOP_WITHIN: Duration = Duration::from_millis(50);
 /// How long no buffer moves before a stream counts as stalled. The device thread sees a quiet
 /// device within 1.5 s, so a reply survives one that opens again in the half second after.
 const STALLED_AFTER: Duration = Duration::from_secs(2);
+
+/// How long a device captures nothing but exact zeros before its stream counts as blank. Some
+/// send a few while they start.
+const BLANK_AFTER: Duration = Duration::from_secs(5);
 
 /// A source or sink over the default device of `H`.
 struct Device<H: Host> {
@@ -210,7 +226,12 @@ impl AudioStream for DeviceStream {
 
     fn health(&mut self) -> StreamHealth {
         let quiet = self.watch.quiet(self.run.buffers(), now(&*self.clock));
-        StreamHealth { stalled: quiet >= STALLED_AFTER, devices: self.run.devices() }
+        StreamHealth {
+            stalled: quiet >= STALLED_AFTER,
+            devices: self.run.devices(),
+            blank: self.run.blank() >= BLANK_AFTER,
+            refused: self.run.refusal(),
+        }
     }
 }
 
