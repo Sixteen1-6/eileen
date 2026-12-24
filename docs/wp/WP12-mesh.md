@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`). Permission requests, `SessionStarter`, `eileen mesh serve`, `MeshBackend` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). A starter over `eileen-harness`, permission requests, `eileen mesh serve`, `MeshBackend` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -68,6 +68,7 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 
 ## What nodes say to each other
 
@@ -90,6 +91,21 @@ Two computers are never updated at the same moment, so the layer above the link 
 
 Section 6.13's acceptance 4 wants the node protocol's types in `eileen-contracts`, pinned by snapshots. The
 requests' types go there, by amendment. The envelope stays here, since only this crate reads it.
+
+## The host, as built
+
+`eileen_mesh::host` drives the sessions behind the book of agents. What the plan left open:
+
+- **Any AI plugs in as one future.** `SessionStarter::run` is given the task and a line to its host, and
+  ends with why the agent is gone. There is no list of methods that each vendor must have, and dropping
+  the future ends the agent, so a session that panics or hangs is still recorded as ended, once.
+- **Only a home gives orders.** Which computer that is, is this computer's own note, made when it joined
+  that one. Any other computer is refused, whatever it asks.
+- **Nothing one computer does can fill another's memory.** A request counts as open until its answer has
+  left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
+  too, and reads on from its last entry over the next connection.
+- **Closing is told.** The agents end first, each home hears how, and only then do the connections say
+  goodbye.
 
 ## Not covered
 

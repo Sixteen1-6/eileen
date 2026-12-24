@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::future::ready;
 
 use serde_json::json;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex, split};
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::time::Instant;
 
 use super::*;
@@ -20,8 +21,8 @@ fn roster(seed: u8) -> Roster {
 /// The rosters of two paired computers.
 fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
-    one.pair(two.keys().public(), "two").unwrap();
-    two.pair(one.keys().public(), "one").unwrap();
+    one.pair(two.keys().public(), "two", None).unwrap();
+    two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 
@@ -57,7 +58,14 @@ type Ends = (Result<Conn<DuplexStream>, End>, Result<Accepted<DuplexStream>, End
 
 /// Computer 1 dials computer 2 over a pipe that holds `room` bytes.
 async fn connect(one: &Roster, two: &Roster, room: usize) -> Ends {
-    let (near, far) = duplex(room);
+    connect_over(duplex(room), one, two).await
+}
+
+async fn connect_over(
+    (near, far): (DuplexStream, DuplexStream),
+    one: &Roster,
+    two: &Roster,
+) -> Ends {
     tokio::join!(
         dial(near, one, two.keys().public(), about(), fresh(3)),
         accept(far, two, about(), offer, fresh(4)),
@@ -65,11 +73,37 @@ async fn connect(one: &Roster, two: &Roster, room: usize) -> Ends {
 }
 
 async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    linked_over(duplex(room)).await
+}
+
+async fn linked_over(
+    ends: (DuplexStream, DuplexStream),
+) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
     let (one, two) = paired();
-    match connect(&one, &two, room).await {
+    match connect_over(ends, &one, &two).await {
         (Ok(near), Ok(Accepted::Linked(far))) => (near, *far),
         ends => panic!("no link: {ends:?}"),
     }
+}
+
+/// The two ends of a connection that carries `rate` bytes a second each way.
+pub(crate) fn slow(rate: u32) -> (DuplexStream, DuplexStream) {
+    let ((near, here), (there, far)) = (duplex(4096), duplex(4096));
+    let ((from_near, to_near), (from_far, to_far)) = (split(here), split(there));
+    eileen_rt::task::spawn("test.slow", carry(from_near, to_far, rate));
+    eileen_rt::task::spawn("test.slow", carry(from_far, to_near, rate));
+    (near, far)
+}
+
+async fn carry(mut from: ReadHalf<DuplexStream>, mut to: WriteHalf<DuplexStream>, rate: u32) {
+    let mut buffer = [0; 4096];
+    while let Ok(length @ 1..) = from.read(&mut buffer).await {
+        tokio::time::sleep(SECOND * u32::try_from(length).unwrap() / rate).await;
+        if to.write_all(&buffer[..length]).await.is_err() {
+            break;
+        }
+    }
+    drop(to.shutdown().await);
 }
 
 #[tokio::test]
@@ -92,8 +126,8 @@ async fn two_computers_pair_then_link_over_tcp_and_one_asks_the_other() {
             meeting.settle(ready(true)).await
         },
     );
-    one.pair(near.unwrap(), "two").unwrap();
-    two.pair(far.unwrap(), "one").unwrap();
+    one.pair(near.unwrap(), "two", None).unwrap();
+    two.pair(far.unwrap(), "one", None).unwrap();
 
     let (near, far) = tokio::join!(
         async {
@@ -250,25 +284,174 @@ async fn what_waits_to_be_sent_is_bounded() {
     assert_eq!(near.ask("agent.start", &Body::new()), Err(ConnError::Busy));
 }
 
+/// Serves every request with `answer` until the connection ends.
+async fn serve(node: &mut Conn<DuplexStream>, answer: Result<Body, Refusal>) -> End {
+    loop {
+        // What one read may ask for, on top of all that may be open.
+        assert!(node.pipe.unsent() < 2 * MAX_OPEN * 130 * 1024, "{} wait", node.pipe.unsent());
+        match node.next().await {
+            Ok(Heard::Ask { id, .. }) => node.answer(id, answer.clone()).unwrap(),
+            Ok(_) => {}
+            Err(end) => break end,
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_node_that_asks_and_never_reads_is_cut_off() {
-    let (mut near, mut far) = linked(4096).await;
-    let flood = async {
-        let long = "n".repeat(60);
-        loop {
-            let ask = json!({"id": 1, "ask": long}).to_string();
-            let mut out = Vec::new();
-            for _ in 0..100 {
+    let page = body(&"x".repeat(128 * 1024));
+    // The connection itself refuses the first, since nobody serves it.
+    for (name, answer) in [
+        ("hologram.show", Ok(Body::new())),
+        ("agent.start", Err(Refusal::new("not_allowed", "no"))),
+        ("agent.start", Ok(page)),
+    ] {
+        // So narrow that fewer arrive at once than may be open.
+        let (mut near, mut far) = linked(1000).await;
+        let flood = async {
+            for id in 0_u64.. {
+                let mut out = Vec::new();
+                let ask = json!({"id": id, "ask": name}).to_string();
                 near.line.send(ask.as_bytes(), &mut out).unwrap();
+                if near.pipe.write_raw(&out).await.is_err() {
+                    break;
+                }
             }
-            if near.pipe.write_raw(&out).await.is_err() {
-                std::future::pending::<()>().await;
+            std::future::pending::<()>().await;
+        };
+        let end = tokio::select! { end = serve(&mut far, answer) => end, () = flood => continue };
+        let why = "requests from a node that reads no answers";
+        assert_eq!(end, End::Link(LinkError::Protocol(why)), "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_asks_as_much_as_it_may_gets_every_answer() {
+    let (mut near, mut far) = linked(4096).await;
+    let page = body(&"x".repeat(128 * 1024));
+    let asks = async {
+        for _ in 0..3 {
+            for _ in 0..MAX_OPEN {
+                near.ask("agent.start", &Body::new()).unwrap();
+            }
+            for _ in 0..MAX_OPEN {
+                let heard = near.next().await.unwrap();
+                assert!(matches!(heard, Heard::Answer { answer: Ok(_), .. }), "{heard:?}");
             }
         }
     };
-    let end = tokio::select! { end = far.next() => end, () = flood => unreachable!() };
-    let why = "requests from a node that reads no answers";
-    assert_eq!(end, Err(End::Link(LinkError::Protocol(why))));
+    tokio::select! { end = serve(&mut far, Ok(page)) => panic!("{end}"), () = asks => {} }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_connection_cuts_off_nobody_who_keeps_the_rules() {
+    // So slow that the last answers of a full round come after their requests expired.
+    let (mut near, mut far) = linked_over(slow(64 * 1024)).await;
+    let page = body(&"x".repeat(32 * 1024));
+    let asks = async {
+        let (started, mut expired) = (Instant::now(), 0);
+        while started.elapsed() < 90 * SECOND {
+            while near.ask("agent.start", &Body::new()).is_ok() {}
+            match near.next().await {
+                Ok(Heard::Expired(_)) => expired += 1,
+                Ok(Heard::Answer { answer: Ok(_), .. }) => {}
+                heard => panic!("{heard:?}"),
+            }
+        }
+        expired
+    };
+    let expired = tokio::select! {
+        end = serve(&mut far, Ok(page)) => panic!("{end}"),
+        expired = asks => expired,
+    };
+    assert!(expired > 0, "it was fast enough");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_comes_with_a_goodbye_is_heard_before_it() {
+    let (mut near, mut far) = linked(1 << 16).await;
+    let id = near.ask("agent.start", &Body::new()).unwrap();
+    let asked = tokio::select! { heard = far.next() => heard, _ = near.next() => unreachable!() };
+    assert!(matches!(asked, Ok(Heard::Ask { .. })));
+    far.tell("agent.said", &body("one")).unwrap();
+    // A newer release may ask what this one does not serve, and nobody waits for that answer.
+    far.ask("hologram.show", &Body::new()).unwrap();
+    far.tell("agent.said", &body("two")).unwrap();
+    far.answer(id, Ok(body("done"))).unwrap();
+    far.close().await;
+    let said = |text| Ok(Heard::Event { name: "agent.said".to_owned(), with: body(text) });
+    assert_eq!(near.next().await, said("one"));
+    assert_eq!(near.next_or_room().await, said("two").map(Some));
+    assert_eq!(near.next().await, Ok(Heard::Answer { id, answer: Ok(body("done")) }));
+    assert_eq!(near.next_or_room().await, Err(End::Closed));
+    assert_eq!(near.unanswered(), Vec::<u64>::new());
+}
+
+#[tokio::test]
+async fn the_last_words_arrive_over_tcp_though_the_other_computer_still_talks() {
+    let (one, two) = paired();
+    let (dials, listens) = (TcpSocket::new_v4().unwrap(), TcpSocket::new_v4().unwrap());
+    // Nearly all of it still waits on the computer that says it when that computer is done.
+    dials.set_recv_buffer_size(4096).unwrap();
+    listens.set_send_buffer_size(1 << 20).unwrap();
+    listens.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = listens.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (near, far) = tokio::join!(
+        async {
+            let stream = dials.connect(address).await.unwrap();
+            dial(stream, &one, two.keys().public(), about(), fresh(3)).await.unwrap()
+        },
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            accept(stream, &two, about(), offer, fresh(4)).await.unwrap()
+        },
+    );
+    let (mut near, Accepted::Linked(mut far)) = (near, far) else { panic!("it asked to link") };
+    for _ in 0..8 {
+        far.tell("agent.said", &body(&"x".repeat(100_000))).unwrap();
+    }
+    // Nobody reads this any more.
+    near.ask("agent.start", &Body::new()).unwrap();
+    near.pipe.flush().await.unwrap();
+    let says = async move { far.leave().await };
+    let hears = async move {
+        let mut heard = 0;
+        loop {
+            match near.next().await {
+                Ok(Heard::Event { .. }) => heard += 1,
+                Ok(other) => panic!("{other:?}"),
+                Err(end) => break (heard, end),
+            }
+        }
+    };
+    assert_eq!(tokio::join!(says, hears).1, (8, End::Closed), "all of it, and a goodbye");
+}
+
+#[tokio::test(start_paused = true)]
+async fn room_that_was_there_still_is_after_the_connection_spoke_for_itself() {
+    let (mut near, mut far) = linked(4096).await;
+    near.pipe.queue(&vec![0; MAX_UNSENT - SPARE - 1 - near.pipe.unsent()]);
+    assert!(near.has_room());
+    for _ in 0..MAX_OPEN {
+        far.ask("hologram.show", &Body::new()).unwrap();
+    }
+    // It refuses them all and says that it is there, and the other computer reads nothing.
+    let waits = async { tokio::join!(far.pipe.flush(), near.next()) };
+    assert!(timeout(ALIVE_EVERY * 2, waits).await.is_err(), "there is nothing to hear");
+    assert_eq!((near.pipe.owed(), near.has_room()), (MAX_OPEN, false));
+    assert_eq!(near.tell("agent.said", &body("one")), Ok(()), "what saw room gets it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_is_heard_while_there_is_no_room() {
+    let (mut near, mut far) = linked(4096).await;
+    let id = far.ask("agent.start", &Body::new()).unwrap();
+    far.pipe.flush().await.unwrap();
+    while near.tell("file", &body(&"x".repeat(1_000_000))).is_ok() {}
+    let ask = Heard::Ask { id, name: "agent.start".to_owned(), with: Body::new() };
+    assert_eq!(near.next_or_room().await, Ok(Some(ask)), "the other end reads nothing");
+    assert!(!near.has_room());
 }
 
 #[tokio::test(start_paused = true)]

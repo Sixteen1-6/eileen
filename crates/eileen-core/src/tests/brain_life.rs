@@ -1,7 +1,7 @@
 //! The primary brain process's life through `Core::step`: a restart after an exit, the
 //! backoff and its reset after a minute up, a turn that starts a primary that is down at once,
-//! an exit before the first `Ready`, the exits that are not the primary's, and what the bus says
-//! of all this.
+//! an exit before the first `Ready`, the exits that are not the primary's, and what the bus and
+//! Eileen say of all this.
 
 use eileen_contracts::bus::{BusEvent, FixAction, UserError, UserErrorKind};
 use eileen_contracts::core_io::{Effect, Input, TimerId};
@@ -25,6 +25,64 @@ fn ready(instance: u32) -> Input {
 
 fn exited(which: BrainSlot, instance: u32) -> Input {
     Input::Brain(BrainEvent::Exited { which, instance, code: Some(1), reason: BrainExit::Other })
+}
+
+/// The primary, `instance`, is gone for `reason`.
+fn gone(instance: u32, reason: BrainExit) -> Input {
+    let which = BrainSlot::Primary;
+    Input::Brain(BrainEvent::Exited { which, instance, code: None, reason })
+}
+
+/// Each reason that is an error, what Eileen says of it, and whether the doctor's check of the
+/// `claude` CLI is its fix.
+const REASONS: [(BrainExit, &str, bool); 6] = [
+    (
+        BrainExit::CliNotFound,
+        "I can't find Claude Code, so I can't answer: make sure it is installed, then start me \
+         again.",
+        true,
+    ),
+    (
+        BrainExit::CliTooOld,
+        "Claude Code is too old for me to use safely, so I can't answer: update it, then start \
+         me again.",
+        true,
+    ),
+    (
+        BrainExit::SignedOut,
+        "Claude Code is not signed in, so I can't answer: sign in to it, then ask me again.",
+        true,
+    ),
+    (
+        BrainExit::TimedOut,
+        "Claude Code took too long to respond, so I am restarting it: ask me again in a moment.",
+        true,
+    ),
+    (
+        BrainExit::BadSetting,
+        "My settings name a brain I can't run, so I can't answer: change that setting, then start \
+         me again.",
+        false,
+    ),
+    (
+        BrainExit::Other,
+        "The Claude session that answers your questions stopped, so I am restarting it: ask me \
+         again in a moment.",
+        true,
+    ),
+];
+
+/// What Eileen says aloud in `effects`.
+fn said(effects: &[Effect]) -> Vec<String> {
+    spoken(effects).into_iter().flat_map(|(_, clauses)| clauses).collect()
+}
+
+/// The errors the bus gets in `effects`.
+fn errors(effects: &[Effect]) -> Vec<&UserError> {
+    events(effects)
+        .into_iter()
+        .filter_map(|event| if let BusEvent::UserError(error) = event { Some(error) } else { None })
+        .collect()
 }
 
 /// The timer set in `effects`, with when it fires in ms of virtual time.
@@ -73,8 +131,7 @@ fn an_exit_starts_the_primary_again_after_a_second() {
         context_tokens: 0,
         is_error: false,
     })));
-    let said: Vec<String> = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
-    assert_eq!(said, ["Water that flows."], "the new instance answers");
+    assert_eq!(said(&effects), ["Water that flows."], "the new instance answers");
 }
 
 #[test]
@@ -127,12 +184,7 @@ fn an_exit_before_the_first_ready_counts_and_one_turn_is_ended() {
     let turn = ask_brain(&mut h, "Eileen, what is a river");
     let effects = h.step(exited(BrainSlot::Primary, 1));
     assert!(timer(&effects).is_some(), "a restart is set: {effects:?}");
-    let said: Vec<String> = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses).collect();
-    assert!(
-        said.iter().any(|clause| clause.contains("could not get an answer"))
-            || h.hud_line().is_some_and(|line| line.contains("could not get an answer")),
-        "the turn in flight ends: {effects:?}"
-    );
+    assert_eq!(said(&effects).len(), 1, "the turn in flight ends: {effects:?}");
     let again = h.step(exited(BrainSlot::Primary, 1));
     assert!(timer(&again).is_none(), "an exit already counted sets nothing: {again:?}");
     assert!(h.step(delta(turn, "late")).is_empty(), "the ended turn takes no more text");
@@ -155,6 +207,56 @@ fn exits_that_are_not_the_primary_s_start_nothing() {
     }
 }
 
+#[test]
+fn a_question_hears_why_the_brain_can_not_answer_it() {
+    for (reason, sentence, _) in REASONS {
+        // Before the first `Ready`, and with a brain that was up when it was asked.
+        for mut h in [Harness::new(), up()] {
+            let turn = ask_brain(&mut h, "Eileen, what is a river");
+            let effects = h.step(gone(1, reason));
+            assert_eq!(said(&effects), [sentence], "{reason:?}");
+            assert!(h.step(delta(turn, "late")).is_empty(), "the turn is over");
+        }
+    }
+    // An answer that had begun is not followed by the reason, which the bus still gives.
+    let mut h = up();
+    let turn = ask_brain(&mut h, "Eileen, what is a river");
+    assert_eq!(said(&h.step(delta(turn, "Water that flows. "))), ["Water that flows."]);
+    let effects = h.step(gone(1, BrainExit::TimedOut));
+    assert!(said(&effects).is_empty(), "{effects:?}");
+    assert_eq!(errors(&effects).len(), 1, "{effects:?}");
+}
+
+#[test]
+fn each_reason_has_its_sentence_and_the_check_that_can_tell_more() {
+    for (reason, sentence, doctor) in REASONS {
+        let mut h = up();
+        let effects = h.step(gone(1, reason));
+        let error = UserError {
+            kind: UserErrorKind::BrainStopped,
+            sentence: sentence.to_owned(),
+            fix: doctor.then(|| FixAction::Doctor { area: "claude".to_owned() }),
+        };
+        assert_eq!(errors(&effects), [&error], "{reason:?}");
+        assert!(said(&effects).is_empty(), "nobody asked: {effects:?}");
+    }
+}
+
+#[test]
+fn an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain() {
+    let mut h = up();
+    let effects = h.step(gone(1, BrainExit::Ordered));
+    assert!(errors(&effects).is_empty(), "{effects:?}");
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    assert_eq!(fire(&mut h, restart, at), [START]);
+    // A question it held has no answer and no error to give.
+    let mut h = up();
+    ask_brain(&mut h, "Eileen, what is a river");
+    let effects = h.step(gone(1, BrainExit::Ordered));
+    assert_eq!(said(&effects), ["Sorry, I could not get an answer to that."]);
+    assert!(errors(&effects).is_empty(), "{effects:?}");
+}
+
 /// What the bus says of the primary: the models of its `BrainReady`s, and "stopped" for each
 /// `UserError` that says it stopped.
 fn told(effects: &[Effect]) -> Vec<&str> {
@@ -162,9 +264,8 @@ fn told(effects: &[Effect]) -> Vec<&str> {
         if let BusEvent::BrainReady { model } = event {
             return Some(model.as_str());
         }
-        let BusEvent::UserError(UserError { kind, fix, .. }) = event else { return None };
-        assert_eq!(*kind, UserErrorKind::Unexpected);
-        assert_eq!(*fix, Some(FixAction::Doctor { area: "claude".to_owned() }));
+        let BusEvent::UserError(UserError { kind, .. }) = event else { return None };
+        assert_eq!(*kind, UserErrorKind::BrainStopped);
         Some("stopped")
     });
     told.collect()
@@ -195,6 +296,40 @@ fn a_brain_that_never_gets_ready_is_said_to_have_stopped_once() {
         fire(&mut h, restart, at);
     }
     assert_eq!(said, ["stopped"], "not at each of its retries");
+}
+
+#[test]
+fn a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes() {
+    let mut h = Harness::new();
+    let mut heard = Vec::new();
+    // The CLI answers too slowly, then its update takes the old one away.
+    let slow = BrainExit::TimedOut;
+    let missing = BrainExit::CliNotFound;
+    for reason in [slow, slow, missing, missing, slow] {
+        let effects = h.step(gone(1, reason));
+        heard.push(errors(&effects).len());
+        let (restart, at) = timer(&effects).expect("a backoff step");
+        fire(&mut h, restart, at);
+    }
+    assert_eq!(heard, [1, 0, 1, 0, 1], "each change, and no retry of the same");
+    // The bus has said it is ready since, so the same reason is news again.
+    h.step(ready(2));
+    assert_eq!(errors(&h.step(gone(2, slow))).len(), 1);
+}
+
+#[test]
+fn a_brain_down_since_the_bus_said_it_is_ready_is_always_told() {
+    let slow = BrainExit::TimedOut;
+    let mut h = up();
+    assert_eq!(errors(&h.step(gone(1, slow))).len(), 1);
+    h.step(ready(2));
+    // The core ends that one, which is no error, and the next never gets ready.
+    let effects = h.step(gone(2, BrainExit::Ordered));
+    assert!(errors(&effects).is_empty(), "{effects:?}");
+    let (restart, at) = timer(&effects).expect("a backoff step");
+    fire(&mut h, restart, at);
+    let effects = h.step(gone(3, slow));
+    assert_eq!(errors(&effects).len(), 1, "the bus had last that it is ready: {effects:?}");
 }
 
 #[test]
