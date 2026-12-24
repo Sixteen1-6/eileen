@@ -45,7 +45,7 @@ use eileen_contracts::core_io::{
     ToolCallRequest,
 };
 use eileen_contracts::harness::{
-    BrainCmd, BrainEvent, BrainSlot, HookRequest, WorkerCmd, WorkerEvent,
+    BrainCmd, BrainEvent, BrainExit, BrainSlot, HookRequest, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{
     ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
@@ -786,7 +786,12 @@ impl Brain {
     /// Ends `instance`, which ran in `slot`: nothing more of it comes, then its `Exited`.
     fn end(now_ms: u64, slot: BrainSlot, instance: Instance, code: Option<i32>, due: &mut Due) {
         due.drop_where(|input| of_instance(input, instance.number, None));
-        let exited = BrainEvent::Exited { which: slot, instance: instance.number, code };
+        let exited = BrainEvent::Exited {
+            which: slot,
+            instance: instance.number,
+            code,
+            reason: BrainExit::Other,
+        };
         due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(exited));
     }
 
@@ -812,8 +817,12 @@ impl Brain {
             due.drop_where(|input| exit_of(input, number));
             let at = dies_at.max(now_ms);
             due.schedule(at, Input::Brain(turn_done(number, turn, true)));
-            let exited =
-                BrainEvent::Exited { which: slot, instance: number, code: Some(CRASH_CODE) };
+            let exited = BrainEvent::Exited {
+                which: slot,
+                instance: number,
+                code: Some(CRASH_CODE),
+                reason: BrainExit::Other,
+            };
             due.schedule(at, Input::Brain(exited));
             return;
         }
@@ -843,8 +852,12 @@ impl Brain {
             });
             instance.dies_at = Some(end);
             self.slots.insert(slot, instance);
-            let exited =
-                BrainEvent::Exited { which: slot, instance: number, code: Some(CRASH_CODE) };
+            let exited = BrainEvent::Exited {
+                which: slot,
+                instance: number,
+                code: Some(CRASH_CODE),
+                reason: BrainExit::Other,
+            };
             due.schedule(end, Input::Brain(exited));
             return;
         }
@@ -1156,7 +1169,7 @@ fn of_session(input: &Input, session: WorkerSessionId) -> bool {
 mod tests {
     use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
     use eileen_contracts::core_io::{AudioCmd, Input, PlaybackEvent};
-    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
     use eileen_contracts::ids::{SpeakId, TurnId, Untrusted};
     use eileen_contracts::jobs::{Route, TurnAuthority};
     use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
@@ -1481,8 +1494,12 @@ mod tests {
             turn: two,
             text: Untrusted::new("First. ".to_owned()),
         };
-        let exited =
-            BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(CRASH_CODE) };
+        let exited = BrainEvent::Exited {
+            which: BrainSlot::Primary,
+            instance: 1,
+            code: Some(CRASH_CODE),
+            reason: BrainExit::Other,
+        };
         assert_eq!(
             all(&mut due),
             [
@@ -1526,7 +1543,12 @@ mod tests {
         );
         brain.command(30_000, &BrainCmd::Stop { slot: BrainSlot::Fallback }, pace, &mut due);
         assert_eq!((brain.instance(BrainSlot::Fallback), brain.running()), (None, 1), "stopped");
-        let exited = BrainEvent::Exited { which: BrainSlot::Fallback, instance: 2, code: Some(0) };
+        let exited = BrainEvent::Exited {
+            which: BrainSlot::Fallback,
+            instance: 2,
+            code: Some(0),
+            reason: BrainExit::Other,
+        };
         assert_eq!(all(&mut due), [(30_050, Input::Brain(exited))], "and its exit reported");
     }
 
@@ -1551,7 +1573,12 @@ mod tests {
         assert_eq!(brain.running(), 2, "the killed primary holds nothing");
         let items = all(&mut due);
         assert!(senders(&items, one).is_empty(), "the killed primary sends nothing more");
-        let killed = BrainEvent::Exited { which: BrainSlot::Primary, instance: 3, code: None };
+        let killed = BrainEvent::Exited {
+            which: BrainSlot::Primary,
+            instance: 3,
+            code: None,
+            reason: BrainExit::Other,
+        };
         assert!(items.contains(&(10_150, Input::Brain(killed))), "{items:?}");
         // A spare promoted while it still loads is ready once, as the primary, when loaded.
         brain.command(20_000, &BrainCmd::Stop { slot: BrainSlot::Spare }, pace, &mut due);
