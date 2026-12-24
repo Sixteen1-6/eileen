@@ -666,8 +666,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     nothing. Now she says what the core did for the brain in that turn, at most eight things, each in
     the sentence it already had for it ("Starting the hello file.", "Cancelled the river report."),
     and otherwise why the turn failed, or the apology. What was done goes before why it failed,
-    since a reason asks the user to ask again, which would do it twice. Words that may not have been
-    for her are greyed instead, as before.
+    since a reason asks the user to ask again, which would do it twice. A lookup that nobody asked
+    for is not among it. Words that may not have been for her are greyed instead, as before.
   - A question typed while she was muted or without her speech process gave no sign that it was
     taken: no earcon sounds then, and an older answer could stay on the HUD's line as if it were the
     new one's. Now the line says "Thinking...", as it did during a call.
@@ -697,6 +697,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::parts::tests::a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start`,
   `eileen-sim::it::world::an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did`,
   `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,
+  `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
   `eileen-core::tests::no_answer::*` and
   `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
