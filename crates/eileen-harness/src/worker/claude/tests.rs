@@ -24,21 +24,21 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, EXIT_DEADLINE, KEPT_LINE_CAPACITY, Lines, Pipes, Process, STATUS_POLL, Session, Status,
-    check_init, eileen_status, reply_to, unsupported, user_line, write_files,
+    Asked, ClaudeSession, EXIT_DEADLINE, Pipes, Process, STATUS_POLL, Session, Status, check_init,
+    eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
-use crate::stream::{Init, Line, MAX_LINE_BYTES, parse};
+use crate::stream::{Init, Line, parse};
 use crate::worker::{ClaudeWorker, first_turn};
 use crate::{DriverError, HarnessConfig, WorkerDriver as _};
 
 /// How long a call may take before a test calls it hung: a guard above every deadline the
 /// driver has, never a measurement.
-const HANG: Duration = Duration::from_secs(30);
+pub(crate) const HANG: Duration = Duration::from_secs(30);
 
 /// The output of a future that answers without waiting, as every refusal before a spawn does.
-fn at_once<F: Future>(future: F) -> F::Output {
+pub(super) fn at_once<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(output) => output,
@@ -362,27 +362,6 @@ fn only_the_reply_to_the_request_asked_is_taken() {
     assert_eq!(reply_to(b"not json", "eileen_ready_2"), None, "not JSON");
 }
 
-#[test]
-fn a_read_dropped_partway_keeps_the_part_of_the_line_it_had_read() {
-    let (mut writer, reader) = duplex(1024);
-    let mut lines = Lines::new(BufReader::new(reader));
-    let whole =
-        br#"{"type":"control_response","response":{"subtype":"success","request_id":"eileen_1"}}"#;
-    let (head, tail) = whole.split_at(30);
-    at_once(writer.write_all(head)).unwrap();
-    // Dropped after one poll, as a `select!` drops it when another branch wins.
-    let mut read = Box::pin(lines.next());
-    let polled = read.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    assert!(polled.is_pending(), "half a line is not a line");
-    drop(read);
-    at_once(writer.write_all(tail)).unwrap();
-    at_once(writer.write_all(b"\r\n\n")).unwrap();
-    let line = at_once(lines.next()).map(<[u8]>::to_vec);
-    assert_eq!(line.as_deref(), Some(&whole[..]), "the whole line, once, without its ending");
-    drop(writer);
-    assert_eq!(at_once(lines.next()), None, "the blank line is passed over, then stdout ends");
-}
-
 /// An email-shaped string in a CLI's `initialize` reply, which carries the signed-in account
 /// (section 3.3.8). It names no real account.
 const ACCOUNT_EMAIL: &str = "someone.signed.in@example.com";
@@ -514,7 +493,7 @@ fn mcp_status_is_asked_again_while_eileen_is_not_listed_or_pending_until_it_conn
 
 /// A runtime for a test that starts a process or writes files, on the real clock: on Windows
 /// tokio waits for a child on threads of its own, which a paused clock does not wait for.
-fn runtime() -> tokio::runtime::Runtime {
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
 
@@ -530,6 +509,17 @@ fn quiet_process() -> Process {
     Process::start(&spec).unwrap()
 }
 
+/// [`quiet_process`] with its stderr held open until the sender goes, as while the CLI's last
+/// lines are still being logged, so its end is not seen before then.
+fn logging_process() -> (Process, oneshot::Sender<()>) {
+    let mut process = quiet_process();
+    let (logged, still_logging) = oneshot::channel::<()>();
+    process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
+        let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
+    }));
+    (process, logged)
+}
+
 /// A bound session of `process` holding `secrets`, as `start` and `bind` leave one.
 fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
     Session {
@@ -539,6 +529,31 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         requests: Requests::default(),
         _secrets: secrets,
     }
+}
+
+/// A session of `process`, for the brain's tests too.
+fn driving(process: Process) -> ClaudeSession {
+    let mut cli = ClaudeSession::new();
+    cli.session = Some(session_of(process, Vec::new()));
+    cli
+}
+
+/// A session with part of a line on its stdin, so the next write ends it.
+pub(crate) fn torn() -> ClaudeSession {
+    let mut process = quiet_process();
+    process.io.torn = true;
+    driving(process)
+}
+
+/// A session being killed for `reason`, its process not yet seen to exit: the read that found the
+/// reason was dropped there, as a `select!` drops it when a command comes first.
+pub(crate) fn refused(reason: DriverError) -> ClaudeSession {
+    let (process, _logged) = logging_process();
+    let mut cli = driving(process);
+    let mut refusing = Box::pin(cli.refuse(reason));
+    assert!(refusing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    drop(refusing);
+    cli
 }
 
 /// A worker holding `session`, as if it had started it.
@@ -592,11 +607,7 @@ fn a_wait_for_its_exit_dropped_again_and_again_still_kills_it_at_its_deadline() 
 #[test]
 fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
     runtime().block_on(async {
-        let mut process = quiet_process();
-        let (logged, still_logging) = oneshot::channel::<()>();
-        process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
-            let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
-        }));
+        let (process, logged) = logging_process();
         let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
         let bad = Line::Init(Box::new(init("failed", None)));
         // The check's read is dropped while the kill is still in flight.
@@ -619,12 +630,7 @@ fn a_session_ends_only_once_its_stderr_forwarding_has_ended_with_its_tokens_regi
     runtime().block_on(async {
         let redactor = Arc::new(Redactor::new());
         let token = redactor.add_literal("token-of-a-session-being-ended").unwrap();
-        let mut process = quiet_process();
-        // Stands in for the forwarding while the CLI's last stderr lines are still being logged.
-        let (logged, still_logging) = oneshot::channel::<()>();
-        process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
-            let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
-        }));
+        let (process, logged) = logging_process();
         let mut worker = worker_with(session_of(process, vec![token]), Arc::clone(&redactor));
         let dropped = timeout(Duration::from_millis(250), worker.send(WorkerCmd::Cancel)).await;
         assert!(dropped.is_err(), "killed, and not ended while its stderr is still logged");
@@ -706,46 +712,4 @@ fn only_the_scratch_working_folder_is_made_and_a_missing_repository_is_refused()
         fs::create_dir_all(&repository).unwrap();
         assert_eq!(write_files(&in_folder(repository)).await, Ok(()), "an existing repository");
     });
-}
-
-#[test]
-fn a_line_past_the_cap_is_given_one_byte_past_it_and_leaves_no_big_buffer() {
-    let (mut writer, reader) = duplex(64 * 1024);
-    let mut lines = Lines::new(BufReader::new(reader));
-    let write = async move {
-        // Past the cap; exactly at the cap with `\r\n`; past the cap with a `\r` just after it.
-        let long: [(u8, usize, &[u8]); 3] = [
-            (b'a', MAX_LINE_BYTES + 10, b"\n"),
-            (b'b', MAX_LINE_BYTES, b"\r\n"),
-            (b'c', MAX_LINE_BYTES, b"\rcc\n"),
-        ];
-        for (byte, len, ending) in long {
-            writer.write_all(&vec![byte; len]).await.unwrap();
-            writer.write_all(ending).await.unwrap();
-        }
-        writer.write_all(b"{\"type\":\"keep_alive\"}\n").await.unwrap();
-    };
-    let read = async {
-        let redactor = Redactor::new();
-        let over_cap = |line: &[u8]| {
-            matches!(
-                parse(line, &redactor),
-                Line::Malformed { reason: "the line is longer than MAX_LINE_BYTES", .. }
-            )
-        };
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES + 1, "cut one byte past the cap");
-        assert!(over_cap(line), "so the parser takes it as malformed");
-        assert!(lines.line.capacity() <= MAX_LINE_BYTES + 1, "it cost no more than the cap");
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES, "a line exactly at the cap stays whole");
-        assert!(!over_cap(line), "and is parsed");
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES + 1, "the `\\r` after the cap is no line ending");
-        assert!(over_cap(line), "malformed too");
-        let line = lines.next().await.map(<[u8]>::to_vec);
-        assert_eq!(line.as_deref(), Some(&br#"{"type":"keep_alive"}"#[..]), "the next, whole");
-        assert!(lines.line.capacity() <= KEPT_LINE_CAPACITY, "the big buffer was given back");
-    };
-    runtime().block_on(async { tokio::join!(write, read) });
 }

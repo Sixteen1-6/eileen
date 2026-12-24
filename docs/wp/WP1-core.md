@@ -631,12 +631,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the bus nor a file. `BrainReady` goes on the bus when a primary that was not up becomes ready.
   And a primary that stops by itself gives a `UserError` (`user_error::brain_stopped`, with the
   `claude` doctor check as its fix): when it was up, and at the first exit of a row, not at every
-  retry of one that never gets ready. Since the bus now has an event before the first turn, the two
-  simulator tests of a stale snapshot keep its event counter, or invariant 6 would report first.
+  retry of one that never gets ready (the next entry says it again when the reason changes). Since
+  the bus now has an event before the first turn, the two simulator tests of a stale snapshot keep
+  its event counter, or invariant 6 would report first.
   Tests: `eileen-core::tests::room_talk_outside_the_window_is_greyed_and_never_a_bus_event`,
   `tests::brain_life::the_bus_says_when_the_brain_is_ready_and_when_it_stops`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_said_to_have_stopped_once` and
   `eileen-sim::it::slice::an_unnamed_non_command_outside_the_window_produces_no_bus_event`.
+- Why the brain stopped, in Eileen's words (`wp3/brain-exit-reasons`; the harness half and what was
+  read for it are in WP3-harness.md). `BrainEvent::Exited` carries a `BrainExit`, and
+  `user_error::brain_stopped` gives each one a plain sentence that says what to do next, with the
+  `claude` doctor check as its fix, or none for a setting that names no brain, which that check does
+  not read. The question the exit ended is answered with the same sentence in place of the apology,
+  because the person who asked is the one who needs it and may have no screen. The bus gets it
+  unless it is the last one the bus had since the primary was ready, so a CLI that is missing now
+  and was slow a minute ago is told, and a retry that fails the same way is not. An exit the core
+  ordered gives no error, and the primary is started again after it all the same. Tests:
+  `tests::brain_life::a_question_hears_why_the_brain_can_not_answer_it`,
+  `tests::brain_life::each_reason_has_its_sentence_and_the_check_that_can_tell_more`,
+  `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
+  `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
+  `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -821,15 +836,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Apache-2.0; nothing taken), whose recovery task retries a failed model in the background
   while requests go to the next one. Eileen has no second brain running in the owner's usual
   setup, so it restarts the same slot, bounded by the backoff so a CLI that exits at once
-  (signed out, say) is not respawned in a loop, and a waiting user skips the wait. The
+  (missing or broken, say) is not respawned in a loop, and a waiting user skips the wait. The
   simulator's fake brain now refuses a turn for an empty slot from instance 0, as the harness
   does (it used to start a process for it), and a new fault site, `sim.brain.crash`, ends the
   process after its answer's first text. Not here: the hot spare a crash would promote, and
-  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it gets
-  the usual apology); and a `Recycle` with a summary, since the core keeps none yet, so the fresh
-  process knows nothing said before the crash. The simulator's first primary and each one after a
+  the stall swap, both of section 2.3; sending again a turn the crash ended unanswered (it is told
+  why the process exited, since `wp3/brain-exit-reasons`); and a `Recycle` with a summary, since the
+  core keeps none yet, so the fresh process knows nothing said before the crash. The simulator's first primary and each one after a
   core restart now send `Ready` at once, as the harness does, and a crashing process keeps its
-  slot until its `Exited` is delivered, ending a turn sent to it meanwhile just before. Invariant 8
+  slot until its `Exited` is delivered, which ends a turn sent to it meanwhile. Invariant 8
   gains `the_primary_brain_restarts`: once the primary exits, the core starts it again within
   60 s, before any turn it sends it, and never while one runs; with the restart taken out, 10 of
   the pull request seeds fail on it. Tests: `tests::brain_life::*`,
@@ -885,9 +900,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   click on the greyed words would start the job again. An unsure turn that ends or fails with
   nothing said was not judged, and neither was one a command cut off (the time, stop, cancel, mute,
   "go on" with something to play, or one not built yet): a second `TurnRouted` says `Brain` with the
-  reason `no_answer` and no `Heard` follows. A failure (the brain's error or its exit) is apologised
-  for too, as on a sure turn. The words of all these turns, ignored or not judged, and those merged
-  into them, show greyed on the HUD for 30 s (`HeardLine.addressed` false, in memory only), and the
+  reason `no_answer` and no `Heard` follows. A failure is answered too, as on a sure turn: the
+  brain's error with the apology, its exit with the reason. The words of all these turns, ignored
+  or not judged, and those merged into them, show greyed on the HUD for 30 s
+  (`HeardLine.addressed` false, in memory only), and the
   user's own click there (`HudInput::RunHeardLine` with `physical`) runs them as a new addressed
   turn. A turn the core accepted a job request from is never merged into the next, whose words go
   out alone, marked when unsure: sent again, the request could start its job twice. Accepted: talked

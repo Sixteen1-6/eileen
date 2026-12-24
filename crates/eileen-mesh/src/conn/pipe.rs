@@ -4,21 +4,17 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
-use eileen_contracts::ids::WallTime;
-use eileen_stdx::clock::{self, Clock as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::io::{ReadHalf, WriteHalf};
-use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+use tokio::time::{sleep_until, timeout, timeout_at};
 
 use super::{CLOSE_DEADLINE, End};
+use crate::elapsed::Elapsed;
 use crate::link::{Event, HANDSHAKE_DEADLINE, Hello, Line, LinkError, MAGIC, MAX_BODY_BYTES};
 use crate::node::GREETING_DEADLINE;
 
 /// What is read at once.
 const READ_BYTES: usize = 16 * 1024;
-/// How far the time of day may run ahead of the clock before this computer has slept: more than a
-/// clock is ever set right by while it runs.
-const SLEPT: Duration = Duration::from_secs(5);
 
 pub(super) struct Pipe<S> {
     read: ReadHalf<S>,
@@ -35,11 +31,9 @@ pub(super) struct Pipe<S> {
     deaf: bool,
     /// Whether the line was given anything.
     answered: bool,
-    start: Instant,
-    /// The clock and the time of day when they were last read.
-    read_at: (Instant, WallTime),
-    /// How long this computer slept since the start.
-    asleep: Duration,
+    /// Since the connection opened, which is all a line and a talk need. It counts the time asleep:
+    /// the other end gave up long ago, and an order that arrives only now is one from before.
+    clock: Elapsed,
 }
 
 impl<S> fmt::Debug for Pipe<S> {
@@ -51,7 +45,6 @@ impl<S> fmt::Debug for Pipe<S> {
 impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     pub(super) fn new(stream: S) -> Self {
         let (read, write) = tokio::io::split(stream);
-        let start = Instant::now();
         Self {
             read,
             write,
@@ -62,30 +55,13 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             answers: VecDeque::new(),
             deaf: false,
             answered: false,
-            start,
-            read_at: (start, clock::system().wall()),
-            asleep: Duration::ZERO,
+            clock: Elapsed::start(),
         }
     }
 
-    /// The time since the connection opened, which is all a line and a talk need.
-    ///
-    /// Time asleep counts too, though the clock of macOS and Linux stands still meanwhile: the
-    /// other end gave up long ago, and an order that arrives only now is one from before.
+    /// The time since the connection opened, awake or asleep.
     pub(super) fn now(&mut self) -> Duration {
-        let (clock, day) = (Instant::now(), clock::system().wall());
-        let (before, day_before) = std::mem::replace(&mut self.read_at, (clock, day));
-        let passed = u64::try_from(day.0.saturating_sub(day_before.0)).unwrap_or(0);
-        let ahead = Duration::from_micros(passed).saturating_sub(clock - before);
-        if ahead > SLEPT {
-            self.asleep = self.asleep.saturating_add(ahead);
-        }
-        (clock - self.start).saturating_add(self.asleep)
-    }
-
-    /// What [`Pipe::now`] was `at`, for others who read the same clock.
-    pub(super) fn instant(&self, at: Duration) -> Instant {
-        self.start + at.saturating_sub(self.asleep)
+        self.clock.now()
     }
 
     pub(super) const fn unsent(&self) -> usize {
@@ -113,7 +89,7 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
 
     /// Reads the dialer's hello, before there is a line.
     pub(super) async fn hello(&mut self) -> Result<Hello, End> {
-        let until = self.start + HANDSHAKE_DEADLINE;
+        let until = self.clock.instant(HANDSHAKE_DEADLINE);
         let mut received = Vec::new();
         loop {
             if let Some((hello, length)) = Hello::read(&received)? {
@@ -147,7 +123,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             return self.received(line, &early, events);
         }
         let wake = [until, line.deadline()].into_iter().flatten().min();
-        let wake = self.instant(wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now)));
+        let wake = wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now));
+        let wake = self.clock.instant(wake);
         tokio::select! {
             read = self.read.read(&mut self.buffer) => {
                 let length = read.map_err(|_| End::Cut)?;
@@ -239,10 +216,10 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         drop(timeout(CLOSE_DEADLINE, self.leave()).await);
     }
 
-    /// This computer sleeps for `time`, and its clock stands still.
+    /// This computer sleeps for `time`.
     #[cfg(test)]
     pub(super) fn sleep(&mut self, time: Duration) {
-        self.read_at.1.0 -= i64::try_from(time.as_micros()).unwrap();
+        self.clock.sleep(time);
     }
 
     /// Sends bytes past everything else, as a node that keeps no rules would.

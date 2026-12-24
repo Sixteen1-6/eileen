@@ -189,6 +189,34 @@ async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_yes_after_a_sleep_pairs_only_while_the_question_is_open() {
+    let (one, two) = (roster(1), roster(2));
+    // The other person said yes before this computer went to sleep, so this yes is the last word.
+    // Chance decides whether it or the time is looked at first.
+    for (slept, pairs) in [(60 * SECOND, true), (3600 * SECOND, false)].repeat(20) {
+        let (near, far) = duplex(4096);
+        let (near, far) = tokio::join!(
+            dial_pairing(near, one.keys(), code(), None, fresh(3)),
+            accept(far, &two, about(), offer, fresh(4)),
+        );
+        let (mut near, Ok(Accepted::Meeting(far))) = (near.unwrap(), far) else {
+            panic!("it asked to pair");
+        };
+        let sleeps = async {
+            near.pipe.step(&mut near.line, None, &mut near.events).await?;
+            near.pipe.sleep(slept);
+            near.settle(ready(true)).await
+        };
+        let (near, far) = tokio::join!(sleeps, far.settle(ready(true)));
+        if pairs {
+            assert_eq!((near, far), (Ok(two.keys().public()), Ok(one.keys().public())));
+        } else {
+            assert_eq!((near, far), (Err(End::Link(LinkError::Late)), Err(End::Cut)));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn whoever_is_not_accepted_learns_only_that() {
     let (one, two) = paired();
     let pair = async |typed: PairingCode, offer: Option<Offer>| {
@@ -254,7 +282,7 @@ async fn a_quiet_connection_stays_up_and_a_silent_one_ends() {
         () = hour => {}
     }
     assert_eq!(quiet.elapsed(), 3600 * SECOND);
-    assert!(near.heard_at().elapsed() <= SIGN_EVERY, "{:?}", near.heard_at().elapsed());
+    assert!(near.quiet() <= SIGN_EVERY, "{:?}", near.quiet());
 
     // The other computer sleeps: the connection is there, and nobody moves it.
     let id = near.ask("agent.start", &Body::new()).unwrap();
@@ -264,7 +292,7 @@ async fn a_quiet_connection_stays_up_and_a_silent_one_ends() {
     assert_eq!(near.next().await, Err(End::Silent));
     let waited = silent.elapsed();
     assert!(waited <= SILENT_AFTER && waited + SIGN_EVERY >= SILENT_AFTER, "{waited:?}");
-    assert_eq!(near.heard_at().elapsed(), SILENT_AFTER);
+    assert_eq!(near.quiet(), SILENT_AFTER);
     assert_eq!(near.unanswered(), [id], "the caller knows what it cannot count on");
     drop(far);
 }
@@ -380,12 +408,14 @@ async fn nobody_on_the_path_can_hold_an_order_back_for_long() {
 
 #[tokio::test(start_paused = true)]
 async fn a_computer_that_slept_takes_no_order_from_before() {
-    // Set right by less than it takes to be asleep, slept for less than a silence, and for long.
-    for (time, takes) in [(5 * SECOND, true), (20 * SECOND, true), (3600 * SECOND, false)] {
+    // For less than a silence, for a little more, and for long.
+    for (time, takes) in [(20 * SECOND, true), (40 * SECOND, false), (3600 * SECOND, false)] {
         let (mut near, mut far) = linked(4096).await;
         let id = near.ask("agent.start", &body("claude")).unwrap();
         near.pipe.flush().await.unwrap();
         far.pipe.sleep(time);
+        let quiet = far.quiet();
+        assert!(quiet.abs_diff(time) < SECOND, "whoever can dial does so at once: {quiet:?}");
         let ask = Heard::Ask { id, name: "agent.start".to_owned(), with: body("claude") };
         let expected = if takes { Ok(ask) } else { Err(End::Silent) };
         assert_eq!(far.next().await, expected, "{time:?}");
@@ -647,17 +677,20 @@ async fn strangers_are_let_go_in_time() {
         assert_eq!(end, End::Link(LinkError::Late), "{sent:?}");
         assert_eq!(started.elapsed(), HANDSHAKE_DEADLINE, "{sent:?}");
     }
-    // A hello at the last moment gets no more time for what comes after it.
-    let (mut near, far) = duplex(4096);
-    let started = Instant::now();
-    let slow = async {
-        tokio::time::sleep_until(started + HANDSHAKE_DEADLINE.abs_diff(SECOND)).await;
-        near.write_all(&[MAGIC.as_slice(), &[3, 2, 1, 1]].concat()).await.unwrap();
-        std::future::pending::<()>().await;
-    };
-    let accepts = accept(far, &two, about(), offer, fresh(4));
-    let end = tokio::select! { end = accepts => end.unwrap_err(), () = slow => unreachable!() };
-    assert_eq!((end, started.elapsed()), (End::Link(LinkError::Late), HANDSHAKE_DEADLINE));
+    // A hello at the last moment gets no more time for what comes after it, to pair or to link.
+    for hello in [[3, 1, 1, 1], [3, 2, 1, 1]] {
+        let (mut near, far) = duplex(4096);
+        let started = Instant::now();
+        let slow = async {
+            tokio::time::sleep_until(started + HANDSHAKE_DEADLINE.abs_diff(SECOND)).await;
+            near.write_all(&[MAGIC.as_slice(), &hello].concat()).await.unwrap();
+            std::future::pending::<()>().await;
+        };
+        let accepts = accept(far, &two, about(), offer, fresh(4));
+        let end = tokio::select! { end = accepts => end.unwrap_err(), () = slow => unreachable!() };
+        let took = started.elapsed();
+        assert_eq!((end, took), (End::Link(LinkError::Late), HANDSHAKE_DEADLINE), "{hello:?}");
+    }
 
     let (mut near, far) = duplex(4096);
     near.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();

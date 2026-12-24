@@ -27,7 +27,7 @@ use eileen_mesh::serve::talk;
 use eileen_stdx::clock::ManualClock;
 use serde_json::Value;
 use tokio::sync::broadcast::{self, Receiver, Sender, error::TryRecvError};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::sim::{Draw, Fault, Net, about, net, paired};
 
@@ -248,9 +248,9 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
                 let fault = [Fault::Cut, Fault::Silence, Fault::Damage]
                     [usize::try_from(draw.below(3)).unwrap()];
                 let net = net(&mut draw, fault, 4000);
+                let began = Instant::now();
                 let end = connection(net, (&one, &two), (&remote, &host), &mut draw).await;
-                redial.up();
-                sleep(redial.after(end, draw.byte())).await;
+                sleep(redial.after(end, began.elapsed(), draw.byte())).await;
                 if draw.below(6) == 0 {
                     // Sometimes the computer is away for longer than anybody waits for it.
                     sleep(Duration::from_millis(draw.below(150_000))).await;

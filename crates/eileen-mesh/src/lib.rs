@@ -84,6 +84,7 @@
 pub mod agents;
 pub mod backend;
 pub mod conn;
+pub mod elapsed;
 pub mod fuzz_entry;
 pub mod host;
 pub mod link;

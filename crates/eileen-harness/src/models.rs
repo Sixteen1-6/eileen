@@ -42,6 +42,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use eileen_contracts::harness::BrainExit;
 pub use eileen_contracts::harness::ResolvedModels;
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn};
@@ -144,6 +145,29 @@ pub enum ModelError {
     /// The CLI answered the model list's `initialize` with an error.
     #[error("the claude CLI refused the model list's initialize request")]
     ListRefused,
+}
+
+impl ModelError {
+    /// Why a brain whose model this error left without a full id never started, as its `Exited`
+    /// says it (section 3.3.8).
+    pub(crate) const fn brain_exit(self) -> BrainExit {
+        match self {
+            Self::NoExecutable | Self::Spawn { kind: io::ErrorKind::NotFound } => {
+                BrainExit::CliNotFound
+            }
+            Self::Deadline { .. } => BrainExit::TimedOut,
+            Self::UnknownName | Self::Unresolved | Self::BadModel | Self::NotFullId => {
+                BrainExit::BadSetting
+            }
+            Self::DataDir
+            | Self::Files { .. }
+            | Self::Spawn { .. }
+            | Self::Write { .. }
+            | Self::Ended
+            | Self::LineTooLong
+            | Self::ListRefused => BrainExit::Other,
+        }
+    }
 }
 
 /// Whether `model` is a Claude full id: [`FULL_ID_PREFIX`] and more, in the safe characters.
