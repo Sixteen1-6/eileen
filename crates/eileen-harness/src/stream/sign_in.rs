@@ -1,15 +1,15 @@
 //! Whether a turn failed because nobody is signed in to the CLI, or the sign-in it has does not
 //! work, so that only signing in again helps (BUILD.md section 3.3.8).
 //!
-//! The words change with the CLI's version, and a retry's cause is marked the same way, so the
-//! mark the CLI puts on the message before the `result` counts first (`AssistantMessageError` in
-//! the vendor's Agent SDK). It does not settle every case, as claude-agent-acp found
-//! (`session-failure-extension.ts` and `message-filters.ts` at 05afa93d):
+//! The words of a failed `result` change with the CLI's version, so the cause that the CLI marks on
+//! its message before it counts first (`error` on the line, `AssistantMessageError` in the vendor's
+//! Agent SDK). The mark does not settle every case, as claude-agent-acp found
+//! (`result-end.ts`, `message-filters.ts` and `session-failure-extension.ts` at 05afa93d):
 //!
-//! - A 403 is marked as a missing sign-in too, and most come from what a new sign-in does not
-//!   change, such as a firewall before the API. The words name the one of a revoked sign-in.
+//! - A 403 is marked as a missing sign-in too, but a firewall in front of the API or an access rule
+//!   gives one as well. A new sign-in helps only when the words name a revoked one, or `/login`.
 //! - An expired sign-in can be marked `invalid_request`, with words that say to run `/login`.
-//! - The words of a usage limit can name `/login` too, to change accounts.
+//! - The words of a usage limit can name `/login` as well, to change accounts.
 
 use super::{RetryCause, TurnResult};
 
@@ -21,17 +21,19 @@ const WORDS: [&str; 3] = ["not logged in", "failed to authenticate", "authentica
 /// What the CLI tells the user to do about one, in every wording known.
 const RUN_LOGIN: &str = "run /login";
 
-/// Whether an errored turn failed for want of a sign-in: `cause` is the mark on the CLI's message
-/// before the `result`, `status` the HTTP status of the failed call and `text` the `result`'s.
+/// Whether an errored turn failed for want of a sign-in: `cause` is the one marked on the CLI's
+/// message before the `result`, `status` the HTTP status of the failed call and `text` the
+/// `result`'s.
 pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    let refused = status == Some(403) && !text.contains("revoked");
+    let told = text.contains(RUN_LOGIN);
+    let refused = status == Some(403) && !told && !text.contains("revoked");
     match cause {
         Some(RetryCause::OauthOrgNotAllowed) => true,
         Some(RetryCause::AuthenticationFailed) => !refused,
         None | Some(RetryCause::InvalidRequest | RetryCause::Unknown | RetryCause::Other(_)) => {
-            let says_so = || text.contains(RUN_LOGIN) || WORDS.iter().any(|w| text.contains(w));
-            status == Some(401) || (!refused && status != Some(429) && says_so())
+            let says_so = told || WORDS.iter().any(|words| text.contains(words));
+            status == Some(401) || (says_so && !refused && status != Some(429))
         }
         Some(
             RetryCause::AccountOnHold
@@ -47,7 +49,7 @@ pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, text: &st
 }
 
 impl TurnResult {
-    /// Judges the turn's end again by the cause of the CLI's own message before it.
+    /// Judges the turn's end again, by the cause marked on the message before it.
     pub(crate) fn caused_by(&mut self, cause: &RetryCause) {
         self.auth_failed =
             self.is_error && missing(Some(cause), self.error_status, self.text.get());
@@ -61,35 +63,33 @@ mod tests {
     #[test]
     fn only_a_missing_sign_in_is_one() {
         let never = "Not logged in \u{b7} Please run /login";
-        let unmarked = "Login expired \u{b7} Run /login to sign in again";
-        let revoked = "OAuth token revoked. Please log in again.";
+        let expired = "Login expired \u{b7} Run /login to sign in again";
         let blocked = "Failed to authenticate. API Error: 403 Attention Required!";
         let limit = "You've hit your limit \u{b7} run /login to switch accounts";
-        let failed = Some(&RetryCause::AuthenticationFailed);
-        for (cause, status, text) in [
-            (failed, None, "words nobody has seen"),
-            (failed, Some(401), "words nobody has seen"),
-            (failed, Some(403), revoked),
-            (Some(&RetryCause::OauthOrgNotAllowed), Some(403), "not allowed here"),
-            (Some(&RetryCause::InvalidRequest), None, unmarked),
-            (Some(&RetryCause::Other("new".to_owned())), None, never),
-            (None, None, never),
-            (None, None, "Failed to authenticate: OAuth session expired"),
-            (None, Some(401), "API Error: something went wrong"),
+        let new = "words nobody has seen";
+        let failed = || Some(RetryCause::AuthenticationFailed);
+        for (cause, status, text, signed_out) in [
+            (failed(), None, new, true),
+            (failed(), Some(401), new, true),
+            (failed(), Some(403), "OAuth token revoked. Please log in again.", true),
+            (failed(), Some(403), never, true),
+            (failed(), Some(403), blocked, false),
+            (Some(RetryCause::OauthOrgNotAllowed), Some(403), new, true),
+            (Some(RetryCause::InvalidRequest), None, expired, true),
+            (Some(RetryCause::InvalidRequest), None, "The prompt is too long", false),
+            (Some(RetryCause::Other("new".to_owned())), None, never, true),
+            (Some(RetryCause::RateLimit), None, limit, false),
+            (Some(RetryCause::BillingError), None, never, false),
+            (Some(RetryCause::AccountOnHold), Some(401), never, false),
+            (None, None, never, true),
+            (None, None, "Failed to authenticate: OAuth session expired", true),
+            (None, Some(401), new, true),
+            (None, Some(403), blocked, false),
+            (None, Some(429), limit, false),
+            (None, None, new, false),
         ] {
-            assert!(missing(cause, status, text), "{cause:?} {status:?} {text}");
-        }
-        for (cause, status, text) in [
-            (failed, Some(403), blocked),
-            (None, Some(403), blocked),
-            (Some(&RetryCause::RateLimit), None, limit),
-            (None, Some(429), limit),
-            (Some(&RetryCause::BillingError), None, never),
-            (Some(&RetryCause::CloudCredentialError), Some(401), "check the credentials"),
-            (Some(&RetryCause::InvalidRequest), None, "the prompt is too long"),
-            (None, None, "API Error: something went wrong"),
-        ] {
-            assert!(!missing(cause, status, text), "{cause:?} {status:?} {text}");
+            let found = missing(cause.as_ref(), status, text);
+            assert_eq!(found, signed_out, "{cause:?}, {status:?}: {text}");
         }
     }
 }
