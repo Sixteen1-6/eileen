@@ -58,6 +58,7 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - **Any AI's name is a valid route, and everything saved says its format** (D102, 2026-12-23), so a
   new agent or a new version never makes old data unreadable.
 - **The notes about you are Eileen's own** (D103, 2026-12-23), and Claude's format is one rendering.
+- **One ask at the start** covers private sources and those notes, for every AI (D106, 2026-12-23).
 - **An AI Eileen cannot stop before each action works on a copy** until you accept (D104, 2026-12-23).
 - **Eileen's voice is Phonon 31M** (D101, 2026-12-23), the leader of the open voices on Artificial
   Analysis's board, through its maker's pure-Rust crate. It replaces Kokoro.
