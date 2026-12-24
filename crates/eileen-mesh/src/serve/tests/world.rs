@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::mesh::name;
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
 use eileen_stdx::rng::CoreRng;
@@ -26,7 +27,7 @@ use crate::conn::End;
 use crate::host::Host;
 use crate::host::tests::host;
 use crate::link::PublicKey;
-use crate::node::MachineId;
+use crate::node::{Body, MachineId};
 use crate::roster::Roster;
 use crate::serve::{Listener, Network, Node, Parts, Way, Wire};
 
@@ -73,6 +74,13 @@ impl Wires {
         let (door, arrivals) = mpsc::channel(64);
         self.places().entry(place.to_owned()).or_default().door = Some(door.clone());
         (door, Box::new(Door(arrivals)))
+    }
+
+    /// Whoever dials `other` too reaches who listens at `place`.
+    pub(super) fn also(&self, other: &str, place: &str) {
+        let mut places = self.places();
+        let door = places[place].door.clone();
+        places.entry(other.to_owned()).or_default().door = door;
     }
 
     pub(super) fn dark(&self, place: &str, dark: bool) {
@@ -276,6 +284,22 @@ impl Computer {
     pub(super) async fn close(self) {
         self.stop.send(()).unwrap();
         self.runs.await.unwrap();
+    }
+
+    /// Drops what runs its node, and keeps the node.
+    pub(super) fn stops_running(&self) {
+        self.runs.abort();
+    }
+
+    /// Its Eileen crashes: it says no goodbye, and its connections to [`HOME`] are cut.
+    pub(super) fn crash(self, wires: &Wires) {
+        self.runs.abort();
+        wires.all(HOME, Line::Cut);
+    }
+
+    /// How many agents were ever started on it.
+    pub(super) fn agents(&self) -> usize {
+        self.host.ask(name::LIST, Body::new()).unwrap()["agents"].as_array().unwrap().len()
     }
 
     /// What it knows of the one computer it is paired with.
