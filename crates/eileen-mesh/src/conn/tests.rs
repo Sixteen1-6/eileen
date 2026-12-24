@@ -393,6 +393,27 @@ async fn a_computer_that_slept_takes_no_order_from_before() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_computer_that_sleeps_while_it_waits_takes_no_order_from_before() {
+    // Its clock goes on meanwhile, as on Windows. When it wakes, both the order and a timer are
+    // there, and chance decides which is looked at first.
+    for _ in 0..20 {
+        let (mut near, mut far) = linked(4096).await;
+        let sleeps = async {
+            near.ask("agent.start", &body("claude")).unwrap();
+            near.pipe.flush().await.unwrap();
+            tokio::time::advance(SILENT_AFTER).await;
+            std::future::pending::<()>().await;
+        };
+        let heard = tokio::select! {
+            biased;
+            heard = far.next() => heard,
+            () = sleeps => unreachable!(),
+        };
+        assert_eq!(heard, Err(End::Silent));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cut_is_no_goodbye_but_what_came_before_it_is_heard() {
     let (mut near, mut far) = linked(4096).await;
     far.tell("agent.ended", &body("a1")).unwrap();

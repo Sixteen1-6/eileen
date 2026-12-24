@@ -379,7 +379,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     }
 
     /// Sends what waits and gives the next thing heard. An error ends the connection; then call
-    /// [`Conn::unanswered`].
+    /// [`Conn::unanswered`]. Whoever holds a connection keeps calling this, since what waits longer
+    /// than [`SILENT_AFTER`] to be read counts as silence.
     pub async fn next(&mut self) -> Result<Heard, End> {
         loop {
             if let Some(heard) = self.heard.pop_front() {

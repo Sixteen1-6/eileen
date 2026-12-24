@@ -46,10 +46,18 @@ study left open:
 - **Two proofs and two approvals.** After either handshake each end sends an encrypted record that proves
   it finished. Pairing then waits for both people to approve, and only then does either end learn a key
   to pin. A pairing line carries no message.
-- **One attempt per code.** The first connection that asks to pair takes the offer, whatever comes of it,
-  and the next offer waits 5 s, doubling to 5 minutes, until a pairing works.
-- **Typing mistakes.** Letters that look alike read as one. A wrong but valid letter costs the code its
-  one attempt. A check letter would catch it, but would take 5 of the 100 bits.
+- **Only a computer that holds the code uses it up.** Every connection that asks to pair within the code's
+  minute tries it, and the first that proves it holds the code takes it. A wrong code costs nothing, since
+  nobody guesses 100 bits in a minute. At first a code was gone with the first connection that asked, and
+  the next one waited, up to 5 minutes. So ten bytes from anybody on the same network kept two people from
+  ever pairing.
+- **Typing mistakes.** Letters that look alike read as one, and a wrong one is typed again. A check letter
+  would catch it sooner, but would take 5 of the 100 bits.
+- **An order cannot be held back for long.** Whoever carries the bytes can neither read nor change an
+  order, but could deliver it hours late. Each end gives a sign of life every 5 s, inside the encryption,
+  that says how many of the other's came. An end whose sign is not confirmed within 60 s ends the
+  connection, and so does one that hears no record for 30 s. A computer that slept counts that time too,
+  so it does not wake to orders from before.
 
 The `mesh_link` fuzz target feeds either end a stranger's bytes, and lets the input drive two honest ends
 with someone on the path. It cannot yet play a paired machine that breaks the rules, nor one that is
@@ -64,6 +72,7 @@ Read in their code on 2026-12-23.
 | Tailscale (`control/controlbase`, 71dd0c8) | `conn.go`, `messages.go`, `fuzz_test.go` | a failed decryption ends the connection for good; the version is bound into the handshake | the version is chosen from a list; a close is told apart from a cut |
 | rust-libp2p (`transports/noise`, d1d9a59) | `io/framed.rs`, `io/handshake.rs` | a two-byte length before each Noise message | a frame past its limit is refused from its header, not held up to 64 KiB |
 | rust-lightning (`ln/peer_channel_encryptor.rs`, e1f7f04) | the whole file | a new key every so many records in each direction | none needed |
+| rust-lightning (`ln/peer_handler.rs`, e1f7f04) | its pings and timers | a peer that does not answer a ping while it goes on sending is given up all the same | the end that listens is protected from what is held back, not only the end that sends the ping |
 | Paseo (`packages/relay`, bc15df2) | `crypto.ts`, `encrypted-channel.ts` | refusing an all-zero key agreement | keys with forward secrecy on both sides, counters instead of random nonces, and the listener proves itself before the dialer sends anything |
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
@@ -82,10 +91,13 @@ Two computers are never updated at the same moment, so the layer above the link 
    key or an algorithm can change without pairing again. A pairing gives a key and no id; the first greeting
    over that key's link gives the id, which is held to that key from then on. Nothing announces a new key to
    the other computers yet; that is a request of its own.
-3. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
+3. **Built.** Each start of a node draws a random name for that run and says it in the greeting. A node
+   remembers what it was asked only while it runs, so a request that got no answer may be made again only
+   where the run is the same. Otherwise a restart in between would start a task twice.
+4. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
    contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
    or OpenHarness's own.
-4. **Stage S4.** The relay forwards by an opaque id and a length, and reads nothing else.
+5. **Stage S4.** The relay forwards by an opaque id and a length, and reads nothing else.
 
 Section 6.13's acceptance 4 wants the node protocol's types in `eileen-contracts`, pinned by snapshots. The
 requests' types go there, by amendment. The envelope stays here, since only this crate reads it.
@@ -108,4 +120,7 @@ requests' types go there, by amendment. The envelope stays here, since only this
 ## Not covered
 
 - Secret keys are not wiped from memory when a line ends; `snow` copies them where Eileen cannot reach.
+- Whoever recorded the first message of a connection can send it again, and learns from the answer whether
+  the computer there is still the same one. While a code is open, whoever connects learns this computer's
+  public key. Neither gives them a line.
 - The link is Eileen's own composition and has had no outside review.
