@@ -10,7 +10,8 @@
 //!   one D-Bus bridge; on any other OS it holds nothing.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
-//!   probe, the harness's record of what each session is doing, and the machine's owner pipe.
+//!   probe, the harness's record of what each session is doing, the tools the core answers, and
+//!   the machine's owner pipe.
 //!   They are made first, since the harness registers its sessions in their registry.
 //! - **Test routes.** [`routes::read`], before anything is made: the recording, the capture and
 //!   the stubs a run's flags put in place of the sound card, the speech models and the claude
@@ -66,7 +67,7 @@ use speech::Speech;
 pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     let mut routes = routes::read(args, root.data_dir, std::env::current_exe)?;
     let platform = platform(root.data_dir)?;
-    let (parts, doing) = server_parts(root, &platform);
+    let (parts, doing) = server_parts(root, &platform)?;
     let probe = Arc::clone(&parts.probe);
     let made = servers(root, parts)?;
     let speech = speech::parts(root, routes.transcripts.as_ref().map(|said| &*said.copy))?;

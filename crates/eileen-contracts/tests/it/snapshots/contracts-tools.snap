@@ -500,6 +500,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "learn_skill_propose",
       "learn_fact_propose"
     ],
+    "mesh": [
+      "mesh_list",
+      "mesh_start",
+      "mesh_tell",
+      "mesh_answer",
+      "mesh_wait",
+      "mesh_recap",
+      "mesh_read",
+      "mesh_interrupt",
+      "mesh_stop"
+    ],
     "session": [
       "session_status",
       "session_jobs",

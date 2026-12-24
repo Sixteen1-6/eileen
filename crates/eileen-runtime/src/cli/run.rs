@@ -64,7 +64,7 @@ use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, names};
 
-use eileen_supervisor::ipc::{Jobs, adopt_orphans, end_run};
+use eileen_supervisor::ipc::{IpcError, Jobs, adopt_orphans, end_run};
 
 use super::{CliError, RunArgs, incident};
 use crate::driver::{Driver, Limits, RunError, Setup, Shutdown};
@@ -127,15 +127,17 @@ pub fn run(
     args: &RunArgs,
     wire: impl FnOnce(&RunArgs, &Root<'_>) -> Result<Wired, CliError>,
 ) -> Result<(), CliError> {
-    let ran = until_ended(args, wire);
+    let ran = until_ended(args, adopt_orphans, wire);
     // Last, once the runtime has stopped: a child that lives now was left behind.
     end_run();
     ran
 }
 
-/// [`run`] until everything of it but the process has ended.
+/// [`run`] until everything of it but the process has ended. `keeps_track` is [`adopt_orphans`],
+/// but in a test where it fails.
 fn until_ended(
     args: &RunArgs,
+    keeps_track: impl FnOnce() -> Result<(), IpcError>,
     wire: impl FnOnce(&RunArgs, &Root<'_>) -> Result<Wired, CliError>,
 ) -> Result<(), CliError> {
     not_built_flag(args)?;
@@ -162,7 +164,7 @@ fn until_ended(
     // reaps the orphans on Linux. There and on macOS no caller from outside the run's jobs is let
     // in without it.
     runtime
-        .block_on(async { adopt_orphans() })
+        .block_on(async { keeps_track() })
         .map_err(|error| CliError::Wiring(format!("keeping track of what it starts: {error}")))?;
     let root = Root {
         data_dir: &data_dir,

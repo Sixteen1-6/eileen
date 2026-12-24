@@ -6,8 +6,9 @@
 //! # Owns
 //!
 //! - [`World`], the TOML [`Profile`]s with their schema, seeded and byte-driven runs, the
-//!   fixed-column step log, `--doublecheck`, `SimRegression` replay, the invariants, and the
-//!   exhaustive enumeration of turn-taking over `eileen_core::turn::Turns` ([`exhaustive`]).
+//!   fixed-column step log, `--doublecheck`, `SimRegression` replay, the invariants, the
+//!   exhaustive enumeration of turn-taking over `eileen_core::turn::Turns` ([`exhaustive`]), and
+//!   handoffs to screen drivers over `eileen_core::handoff::Handoffs` ([`handoff`]).
 //! - The parts that answer the core ([`parts`]): the speech process with its life (a load,
 //!   `Ready`, a heartbeat a second, and the hangs, crashes, slow loads and loads that never
 //!   finish a test or a fault injects), the playback device in 10 ms callbacks, a scripted
@@ -38,7 +39,7 @@
 //! - A replay fires exactly the faults its regression records, at their steps, and a world a
 //!   test builds fires none (`faults::tests::*`,
 //!   `run::tests::a_run_with_faults_replays_with_exactly_its_fault_records`).
-//! - Every run uses the large stack of [`run::SIM_STACK_BYTES`] ([`run::on_sim_thread`]).
+//! - Every world run uses the large stack of [`run::SIM_STACK_BYTES`] ([`run::on_sim_thread`]).
 //! - Virtual time stops at the millisecond a timer, a part's answer or a memory reading is due,
 //!   between the device's callbacks too, so a deadline such as invariant 2's 600 ms is never
 //!   missed by a callback's grain
@@ -70,7 +71,8 @@
 //!   speech process's life among them (`it::slice`), many jobs, invariant 4's deadline and a
 //!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
 //!   the world's own check (`it::barge_in`), and
-//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly).
+//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly);
+//!   and invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps
@@ -109,6 +111,7 @@ pub mod exhaustive;
 pub mod faults;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod handoff;
 pub mod hash;
 pub mod inputs;
 pub mod invariants;

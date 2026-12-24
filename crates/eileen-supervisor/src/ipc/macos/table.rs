@@ -1,6 +1,6 @@
 //! Processes as a test draws them, in place of the kernel's: [`Table`] holds them by id, and
-//! forks, runs programs and exits as the kernel does. In one that [`Changes`] any of that can happen
-//! between two answers.
+//! forks, runs programs and exits as the kernel does. In one that [`Changes`] any of that can
+//! happen between two answers.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -39,6 +39,10 @@ pub(super) struct Table {
     pub(super) unlisted: Option<u32>,
     /// A process that the kernel does not describe.
     pub(super) untold: Option<u32>,
+    /// Whether the kernel refuses the list of them all.
+    pub(super) no_list: bool,
+    /// Whether it refuses to say how many processes a coalition has had.
+    pub(super) no_count: bool,
 }
 
 impl Kernel for Table {
@@ -58,10 +62,16 @@ impl Kernel for Table {
     }
 
     fn pids(&self) -> io::Result<Vec<u32>> {
+        if self.no_list {
+            return Err(Errno::PERM.into());
+        }
         Ok(self.processes.keys().copied().filter(|&pid| self.unlisted != Some(pid)).collect())
     }
 
     fn had_and_ended(&self, coalition: u64) -> io::Result<(u64, u64)> {
+        if self.no_count {
+            return Err(Errno::PERM.into());
+        }
         Ok(self.counts.get(&coalition).copied().unwrap_or_default())
     }
 }
@@ -133,6 +143,8 @@ impl Table {
             marks: Vec::new(),
             unlisted: None,
             untold: None,
+            no_list: false,
+            no_count: false,
         }
     }
 

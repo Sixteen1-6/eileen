@@ -8,6 +8,8 @@ use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
 use tokio::time::timeout;
@@ -18,7 +20,12 @@ use super::super::super::{
 };
 use super::{facts, starts, until};
 use crate::ChildSpec;
+use crate::ipc::macos::TRIED;
 use crate::ipc::{IpcError, Jobs, adopt_orphans_in, end_run_in, refuses_what_other_runs_started};
+
+/// How long the runs that end in order have until one ends with nothing in its way, on a Mac where
+/// much starts and ends in the same app. nextest stops a test after 30 s.
+const ONE_ENDS_WITHIN: Duration = Duration::from_secs(25);
 
 /// The helpers only these tests use.
 pub(super) fn helper_entry(mode: &str, dir: &Path) {
@@ -54,8 +61,9 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
             });
             say_ready(&says.collect::<Vec<_>>().join(" "));
         }
-        // A run that ends in order, with a child that still lives and then with none, and says
-        // after each whether its mark is still there and whether it could start another child.
+        // A run that ends in order, with a child that still lives and then with none, but with
+        // another run at the marks as it ends. It says after each whether its mark is still there
+        // and whether it could start another child.
         "run-ends" => {
             let starts_another = || {
                 let spec = ChildSpec::new("test.true", "/usr/bin/true");
@@ -71,7 +79,17 @@ pub(super) fn helper_entry(mode: &str, dir: &Path) {
             child.wait().unwrap();
             adopt_orphans_in(dir).unwrap();
             let once_more = starts_another();
-            end_run_in(dir);
+            let another = File::open(folder(dir)).unwrap();
+            flock(&another, FlockOperation::LockExclusive).unwrap();
+            let tried = || TRIED.load(Ordering::Relaxed);
+            let twice = tried() + 2;
+            std::thread::scope(|scope| {
+                let ends = scope.spawn(|| end_run_in(dir));
+                while tried() < twice && !ends.is_finished() {
+                    std::thread::yield_now();
+                }
+                drop(another);
+            });
             say_ready(&format!("{with_a_child:?} {once_more} {:?}", (marked(), starts_another())));
         }
         other => panic!("unknown helper {other}"),
@@ -177,7 +195,7 @@ fn a_run_that_ends_in_order_takes_its_mark_away_once_nothing_it_started_lives() 
                 tokio::task::yield_now().await;
             }
         };
-        timeout(EXITS_WITHIN, goes).await.expect("the mark goes with nothing left");
+        timeout(ONE_ENDS_WITHIN, goes).await.expect("the mark goes with nothing left");
     });
 }
 
@@ -272,7 +290,7 @@ fn only_marks_that_nothing_needs_are_taken_away_and_by_one_run_at_a_time() {
     adopt_orphans_in(&dir.0).unwrap();
     assert_eq!(marks(&dir.0), all, "another run is at it, and this one does not wait");
     end_run_in(&dir.0);
-    assert_eq!(marks(&dir.0), all, "nor does it take its own away as it ends");
+    assert_eq!(marks(&dir.0), all, "nor does it take its own away as it ends, if that one stays");
     drop(another);
     adopt_orphans_in(&dir.0).unwrap();
     let mut left = stay.to_vec();

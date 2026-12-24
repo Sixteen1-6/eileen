@@ -46,9 +46,17 @@
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
-//!   Each turn needs an init listing only `eileen`. After an interrupt one replacement may
-//!   wait behind the old result. The 30 s silence deadline survives dropped reads and pauses
-//!   for outstanding Eileen tools (`eileen-stub-harness::it::brain`).
+//!   Each turn needs an init listing only `eileen`, and takes an interrupt only from then on. One
+//!   turn runs at a time, an interrupted one until its own `result`, and of the questions the
+//!   core sends meanwhile only the newest is asked. The 30 s silence deadline survives dropped
+//!   reads and pauses for outstanding Eileen tools (`eileen-stub-harness::it::brain` and
+//!   `it::component_brain`).
+//! - A brain's `Exited` says why it is gone (`BrainExit`, section 3.3.8): the core's order, or the
+//!   error that ended it or kept it from starting, which is logged once every time.
+//!   `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one has to
+//!   choose its reason. A turn's `result` that reports a sign-in failure ends the brain, since the
+//!   CLI can stay up after one and nothing else would say why
+//!   (`eileen-stub-harness::it::brain` and `it::component_brain`).
 //! - A worker binds only after `mcp_status` lists `eileen` as connected. Any init that lacks
 //!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
@@ -81,7 +89,8 @@
 //!   cancelled or its process ends. From an interrupt on, a brain has no origin until every
 //!   turn sent before it has ended, so a call left over from an interrupted turn is refused
 //!   until then, and after that by its own id where the CLI sent one that the brain's driver
-//!   read (`doing::tests`, `eileen-stub-harness::it::component` and `it::component_brain`).
+//!   read (`doing::tests`, `component::brains::tests`, `eileen-stub-harness::it::component` and
+//!   `it::component_brain`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
@@ -196,7 +205,9 @@
 //! - CI never holds vendor credentials, and no code path opens a vendor credential file.
 //! - Only a CLI from [`locate::MIN_CLI`] on blocks a tool call when its guard hook fails, so every
 //!   init's version is checked, and a session that gives output before a readable init is ended
-//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`).
+//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`). A brain passes over
+//!   a message of words alone there, since a CLI with no sign-in may write one before the failed
+//!   `result` that says so (`brain::tests::before_its_init_a_turn_passes_over_a_message_of_words_alone`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
@@ -237,9 +248,10 @@
 //!   and `worker.compacted` (info), each time the CLI replaces a conversation with a summary.
 //!   They keep plain identifiers and numbers, never the CLI's message
 //!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
-//! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
-//!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
-//!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
+//! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
+//!   (`eileen` not connected, a memory folder, a version too old, no sign-in, say), with Eileen's
+//!   session id and the driver's reason. `worker.fault` (warn) covers every other
+//!   start failure, failed writes, a silent brain turn, a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
 //!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
 //!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries CLI text or a path
@@ -282,6 +294,7 @@ pub use brain::{
 pub use doing::Doing;
 use eileen_contracts::config::{ApprovalsConfig, McpConfig, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
+use eileen_contracts::harness::BrainExit;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
 use eileen_supervisor::ipc::Jobs;
@@ -469,6 +482,10 @@ pub enum DriverError {
     /// guard hook that fails might let the tool call go ahead.
     #[error("the CLI is older than {}, or gave no version", locate::MIN_CLI)]
     CliTooOld,
+    /// A turn's `result` said nobody is signed in to the CLI, or that its sign-in does not work.
+    /// The CLI may stay up after one, so the brain is killed there (section 3.3.8).
+    #[error("the CLI is not signed in, or its sign-in does not work")]
+    SignedOut,
     /// A session token could not be registered with the redactor, so the session would log it
     /// in clear.
     #[error("a session token could not be registered with the redactor")]
@@ -501,6 +518,45 @@ pub enum DriverError {
     /// A write to the session's stdin did not finish within its deadline.
     #[error("a write to the session's stdin passed its deadline")]
     WriteDeadline,
+    /// A brain's turn gave nothing for as long as its silence may last (section 2.3).
+    #[error("the brain turn passed its silence deadline")]
+    SilenceDeadline,
+}
+
+impl DriverError {
+    /// Why a brain this error ended is gone, as its `Exited` says it (section 3.3.8).
+    pub(crate) const fn brain_exit(self) -> BrainExit {
+        match self {
+            Self::NoExecutable | Self::Spawn { kind: std::io::ErrorKind::NotFound } => {
+                BrainExit::CliNotFound
+            }
+            Self::CliTooOld => BrainExit::CliTooOld,
+            Self::SignedOut => BrainExit::SignedOut,
+            Self::ReadyDeadline { .. } | Self::SilenceDeadline => BrainExit::TimedOut,
+            Self::RouteUnavailable { .. } => BrainExit::BadSetting,
+            Self::NotBrain
+            | Self::TurnInProgress
+            | Self::Unsupported { .. }
+            | Self::Session(_)
+            | Self::Files { .. }
+            | Self::Spawn { .. }
+            | Self::EndedBeforeReady { .. }
+            | Self::ControlRefused { .. }
+            | Self::EileenNotConnected
+            | Self::MissingInit
+            | Self::UnexpectedMcpServer
+            | Self::MemoryPathReported
+            | Self::SecretNotRegistered
+            | Self::AlreadyStarted
+            | Self::NoSession
+            | Self::AlreadyBound
+            | Self::NotBound
+            | Self::UnnamedInlineSkill
+            | Self::Interrupt(_)
+            | Self::Write { .. }
+            | Self::WriteDeadline => BrainExit::Other,
+        }
+    }
 }
 
 /// The harness component (section 3.3.15): the worker sessions the core starts and the brain's

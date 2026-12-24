@@ -267,12 +267,17 @@ connection is (`ipc/macos/tcp.rs`):
   its core lives and after. It can ask a program outside the job to start something for it:
   launchd (`launchctl`, `open`), a terminal, a `tmux` or `ssh` server already running. What that
   starts is outside. Job Objects have the same limit with the Task Scheduler and WMI. And it can
-  take away the mark its run left, a file of the user's own.
-- **What it costs.** A background process whose parent has exited is refused where Windows accepts
-  it, when it started after this core, or after one that crashed, in the same coalition. That is a
-  terminal's for an Eileen started from one, and an Eileen that is an app of its own shares its
-  coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's version, so
-  there only a registered child itself is in its job and a session's shim is refused.
+  take away the mark its run left, a file of the user's own; a file it adds there can refuse every
+  caller from outside until the next boot, but lets none in.
+- **What it costs.** A background process is refused, where Windows accepts it, when its parent has
+  exited, as a `tmux` server's has, or lives but has run another program since, as after
+  `foo & exec bar`. So is all that starts under it, such as every shell and every Claude Code inside
+  that `tmux`. This holds for one that started in the same coalition after this core, or after
+  another whose mark is still there, earlier or later than this one. One that started while a core
+  ran keeps that core's mark there itself, so it is refused however often Eileen restarts. The
+  coalition is a terminal's for an Eileen started from one, and an Eileen that is an app of its own
+  shares its coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's
+  version, so there only a registered child itself is in its job and a session's shim is refused.
 - **Left by a crash.** A server that is killed leaves its socket and lock file, both empty. The
   next server of that name replaces them, but a session's name never comes back, so they add up
   in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
@@ -284,33 +289,46 @@ connection is (`ipc/macos/tcp.rs`):
 - **More rules no test fails without**, found the same way: the IPv4 flag of a socket's record, the
   addresses beside the ports in the loopback match, and the kill of a child that could not be
   entered in its job.
-- **What another run started** is refused (`ipc/macos/runs.rs`). A crash leaves processes behind that
-  are older than the next core, and a second Eileen, as a Mesh node beside `eileen run`, starts some
-  that no registry of the first holds. So each run says which process it is before its first
-  child, with an empty file: `eileen/runs.d/<boot>.<form>.<process id>.<number>.<coalition>`, made by
-  `ipc::adopt_orphans`. A check reads the names and walks the caller's parents once, and the caller
-  is outside only if that chain shows it outside this run and outside each of those. Saving the
-  leaders of a run's jobs would not help, since an orphan's chain is broken already, and asking for
-  a whole chain to launchd would refuse everything under a `tmux` server older than the core.
+- **What another run started** is refused (`ipc/macos/runs.rs`). A crash leaves processes behind
+  that are older than the next core, and a second Eileen, as a Mesh node beside `eileen run`, starts
+  some that no registry of the first holds. So each run says which process it is before its first
+  child, with an empty file made by `ipc::adopt_orphans`:
+  `eileen/runs.d/<boot>.<form>.<process id>.<number>.<coalition>`. A check reads the names and walks
+  the caller's parents once, and the caller is outside only if that chain shows it outside this run
+  and outside each of those. Saving the leaders of a run's jobs would not help, since an orphan's
+  chain is broken already, and asking for a whole chain to launchd would refuse everything under a
+  `tmux` server older than the core.
   - **Refused with no sure answer.** A mark that cannot be read, a folder that is not the user's
     alone, more than 256 files, and no mark of this run's own among them. The marks are read before
     the parents: the other way round, a run could be passed in the walk, end, and have its mark taken
-    away before the marks are read.
+    away before the marks are read. And the caller must still live after them: a mark goes with the
+    last process its run left, which may have been the caller.
   - **Which marks go.** Those of another boot. That of a run that has ended, once nothing it started
-    lives: when every process of its coalition is shown to be outside it, and the kernel's own
-    count of the coalition says that none was missed. A list of processes alone can miss one, since
-    macOS cuts it to the number of processes counted before it. And that of a run that has ended
-    while an earlier one of the same coalition stays, since whoever is outside the earlier one is
-    outside this one too. One run at a time takes marks away, under a lock that none waits for:
-    two at once could each drop a mark that the other relied on.
+    lives: when the processes shown to be in its coalition and outside it are as many as the kernel
+    counts there after them. A list of processes alone can miss one, since macOS cuts it to the
+    number of processes counted before it. And that of a run that has ended while an earlier one of
+    the same coalition stays, since whoever is outside the earlier one is outside this one too. One
+    run at a time takes marks away, under a lock that a run that starts does not wait for: two at
+    once could each drop a mark that the other relied on.
   - **At the end.** `ipc::end_run` lets the process start no more children, and takes its mark away
     if nothing it started lives. Without it every run that ends in order would leave a mark, and
-    refuse the background processes that the user starts later from the same terminal.
+    refuse the background processes that the user starts later from the same terminal. It tries for
+    up to half a second, since another run can be at the marks, and since the kernel counts a
+    process until it is torn down, some time after its number can no longer be read: while some of
+    the coalition end at every moment, nothing can be shown. If they do all that time, the mark
+    stays until the next run starts, and for longer if a background process of the user's has
+    started in the same coalition meanwhile. Behind a child whose start hangs it first waits for
+    its turn, as every start does, for up to 2 s.
   - **Measured** on 27.2.1 (26B8132, arm64), in a debug build: 0.07 ms for a whole check with one or
-    two marks and 0.24 ms with 250; 1.4 ms for one look at a coalition among 1331 processes, 256 of
-    300 of which stood on a machine at work, and a run looks up to eight times. A folder that
-    four threads change all the time never left out a file that stayed, in 110,000 readings.
-  - **Tried with a real crash**, once, by hand: `eileen run`, with the scripted stand-in for `claude`
+    two marks and 0.24 ms with 250; 1.9 ms for a first look at a coalition of 235 among 1320
+    processes and half a millisecond for each later one, up to 32. With nothing left that showed
+    600 times of 600, and as often while one process after another started in the coalition, 750 a
+    second; with six such streams at once, 82 times of 600. Of 24 runs that ended amid the tests of
+    two crates, each took its mark away, the slowest after 284 ms. The kernel's count was never below
+    the processes that lived after it, in 121,000 readings, 40,000 of them amid 6,000 forks and
+    execs a second. A folder that four threads change all the time never left out a file that
+    stayed, in 110,000 readings.
+  - **Tried with a real crash**, by hand: `eileen run`, with the scripted stand-in for `claude`
     and no sound device, was killed. A later process that began a run through this library refused
     what the session had left behind and what that started since, and let in the shell and a process
     started after the crashed run. A later `eileen run` kept the mark and took away its own as it

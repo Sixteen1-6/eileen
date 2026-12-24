@@ -161,3 +161,10 @@
 "BenchKind.embed.model" = "an embedding model's name, a key of Eileen's own models.toml"
 "BenchConditions.eileen_version" = "Eileen's own version string"
 "BenchResult.failed.reason" = "the sentence Eileen's benchmark code wrote"
+
+# Mesh (section 6.13): how this computer names the person's other computers. Whatever those
+# computers say is Untrusted.
+"MeshMachine.machine" = "what the person calls that computer, kept on this one"
+"MeshMachine.id" = "a computer's id, made by Eileen there and held to its key here"
+"MeshAgent.machine" = "that computer's name or id, as `mesh_list` shows it"
+"MeshAway.machine" = "that computer's name or id, as `mesh_list` shows it"

@@ -20,11 +20,11 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`). Permission requests, `SessionStarter`, `eileen mesh serve`, `MeshBackend` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
-| OpenHarness backend | its protocol client is built (#308, #340, #364, #419); the backend trait is not |
+| OpenHarness backend | its protocol client is built (#308, #340, #364, #419), and so is the trait it is to serve (`eileen_mesh::backend`); the two are not joined |
 
 Acceptance and the gate's measurements go here as they are taken. None has been taken yet. The gate falls
 on 2027-01-10, four weeks after D96. Until a row changes, the parity matrix stays in
@@ -46,10 +46,23 @@ study left open:
 - **Two proofs and two approvals.** After either handshake each end sends an encrypted record that proves
   it finished. Pairing then waits for both people to approve, and only then does either end learn a key
   to pin. A pairing line carries no message.
-- **One attempt per code.** The first connection that asks to pair takes the offer, whatever comes of it,
-  and the next offer waits 5 s, doubling to 5 minutes, until a pairing works.
-- **Typing mistakes.** Letters that look alike read as one. A wrong but valid letter costs the code its
-  one attempt. A check letter would catch it, but would take 5 of the 100 bits.
+- **Only a computer that holds the code uses it up.** Every connection that asks to pair within the code's
+  minute tries it, and the first that proves it holds the code takes it. A wrong code costs nothing, since
+  nobody guesses 100 bits in a minute. At first a code was gone with the first connection that asked, and
+  the next one waited, up to 5 minutes. So ten bytes from anybody on the same network kept two people from
+  ever pairing.
+- **Typing mistakes.** Letters that look alike read as one, and a wrong one is typed again. A check letter
+  would catch it sooner, but would take 5 of the 100 bits.
+- **An order cannot be held back for long.** Whoever carries the bytes can neither read nor change an
+  order, but could deliver it hours late. Each end gives a sign of life every 5 s, inside the encryption,
+  that says how many of the other's came. An end whose sign is not confirmed within 60 s ends the
+  connection, and so does one that hears no record for 30 s. A computer that slept counts that time too,
+  so it does not wake to orders from before. It reads it from a clock that goes on during sleep
+  (`eileen_mesh::elapsed`), since the time of day can be set back, also on waking.
+- **Failures and refusals are counted apart.** A computer that is away is dialled every few seconds for as
+  long as it takes; one that refuses, or greets and leaves again at once, ever more slowly, up to half a
+  minute. Only refusals in a row count, and only a connection that lasted for ten seconds clears the count
+  (`eileen_mesh::redial`).
 
 The `mesh_link` fuzz target feeds either end a stranger's bytes, and lets the input drive two honest ends
 with someone on the path. It cannot yet play a paired machine that breaks the rules, nor one that is
@@ -64,8 +77,13 @@ Read in their code on 2026-12-23.
 | Tailscale (`control/controlbase`, 71dd0c8) | `conn.go`, `messages.go`, `fuzz_test.go` | a failed decryption ends the connection for good; the version is bound into the handshake | the version is chosen from a list; a close is told apart from a cut |
 | rust-libp2p (`transports/noise`, d1d9a59) | `io/framed.rs`, `io/handshake.rs` | a two-byte length before each Noise message | a frame past its limit is refused from its header, not held up to 64 KiB |
 | rust-lightning (`ln/peer_channel_encryptor.rs`, e1f7f04) | the whole file | a new key every so many records in each direction | none needed |
+| rust-lightning (`ln/peer_handler.rs`, e1f7f04) | its pings and timers | a peer that does not answer a ping while it goes on sending is given up all the same | the end that listens is protected from what is held back, not only the end that sends the ping |
+| WireGuard for Linux (`drivers/net/wireguard`, torvalds/linux at a79543c) | `timers.h` | the age of a key is told by the clock that counts sleep | timers still go by the ordinary clock, so a test can pause them; the same on macOS, whose ordinary clock stands still too |
 | Paseo (`packages/relay`, bc15df2) | `crypto.ts`, `encrypted-channel.ts` | refusing an all-zero key agreement | keys with forward secrecy on both sides, counters instead of random nonces, and the listener proves itself before the dialer sends anything |
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
+| Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
+| Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 
 ## What nodes say to each other
 
@@ -81,15 +99,53 @@ Two computers are never updated at the same moment, so the layer above the link 
    key or an algorithm can change without pairing again. A pairing gives a key and no id; the first greeting
    over that key's link gives the id, which is held to that key from then on. Nothing announces a new key to
    the other computers yet; that is a request of its own.
-3. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
+3. **Built.** Each start of a node draws a random name for that run and says it in the greeting. A node
+   remembers what it was asked only while it runs, so a request that got no answer may be made again only
+   where the run is the same. Otherwise a restart in between would start a task twice.
+4. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
    contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
    or OpenHarness's own.
-4. **Stage S4.** The relay forwards by an opaque id and a length, and reads nothing else.
+5. **Stage S4.** The relay forwards by an opaque id and a length, and reads nothing else.
 
 Section 6.13's acceptance 4 wants the node protocol's types in `eileen-contracts`, pinned by snapshots. The
 requests' types go there, by amendment. The envelope stays here, since only this crate reads it.
 
+## The host, as built
+
+`eileen_mesh::host` drives the sessions behind the book of agents. What the plan left open:
+
+- **Any AI plugs in as one future.** `SessionStarter::run` is given the task and a line to its host, and
+  ends with why the agent is gone. There is no list of methods that each vendor must have, and dropping
+  the future ends the agent, so a session that panics or hangs is still recorded as ended, once.
+- **Only a home gives orders.** Which computer that is, is this computer's own note, made when it joined
+  that one. Any other computer is refused, whatever it asks.
+- **Nothing one computer does can fill another's memory.** A request counts as open until its answer has
+  left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
+  too, and reads on from its last entry over the next connection.
+- **Closing is told.** The agents end first, each home hears how, and only then do the connections say
+  goodbye.
+
+## The backend trait, as built
+
+`eileen_mesh::backend` is what the tools, the core's jobs and the HUD see: computers and agents, never how
+they are reached. Section 6.13 lists what it offers. What building it settled:
+
+- **There is no recap in it.** Every backend would make the same one. It is made above them, of what
+  `read` gives, so a new backend has less to build and no two recaps differ.
+- **`wait` and `question` come with it.** Both are made of `read` and the events, so a backend only
+  carries requests. A backend may still bring its own.
+- **An event is a hint.** Whoever waits looks at the agent itself, at once when something is told of it
+  and every 10 s in any case, so a lost event costs seconds and nothing else.
+- **What was seen before is not told of a computer that fell silent.** A wait that ends then says so.
+- **An agent that is being ended counts as working** until it is gone, since it takes neither words nor
+  answers any more.
+
+`crates/eileen-mesh/tests/conformance/backend.rs` holds every backend to this.
+
 ## Not covered
 
 - Secret keys are not wiped from memory when a line ends; `snow` copies them where Eileen cannot reach.
+- Whoever recorded the first message of a connection can send it again, and learns from the answer whether
+  the computer there is still the same one. While a code is open, whoever connects learns this computer's
+  public key. Neither gives them a line.
 - The link is Eileen's own composition and has had no outside review.

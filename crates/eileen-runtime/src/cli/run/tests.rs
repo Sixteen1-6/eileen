@@ -11,7 +11,7 @@ use eileen_contracts::ids::{MonoTime, SessionId, WallTime};
 use eileen_contracts::ports::ShutdownSignal;
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_stdx::clock::{Clock, SystemClock};
-use eileen_supervisor::ipc::Jobs;
+use eileen_supervisor::ipc::{IpcError, Jobs};
 use eileen_trace::Redactor;
 #[cfg(unix)]
 use eileen_trace::names;
@@ -272,12 +272,31 @@ fn the_session_id_carries_the_wall_clock_and_the_random_bits() {
     assert_eq!(mint_session(&At(-5_000), 7), SessionId::from_parts(0, 7), "before 1970 reads as 0");
 }
 
+/// Neither its own caller checks nor a later run's could tell what it starts without that.
+#[test]
+fn a_run_that_cannot_keep_track_of_what_it_starts_ends_before_its_wiring() {
+    let data_dir = std::env::temp_dir().join(format!("e-run-track-{}", std::process::id()));
+    let args = RunArgs { data_dir: Some(data_dir.clone()), ..RunArgs::default() };
+    let mut wired = false;
+    let ended = super::until_ended(
+        &args,
+        || Err(IpcError::Unsupported),
+        |_args, _root| {
+            wired = true;
+            Err(CliError::NotBuilt { command: "what this test does not start" })
+        },
+    );
+    let _best_effort = std::fs::remove_dir_all(data_dir);
+    assert!(!wired, "the wiring can start the first child");
+    assert!(matches!(ended, Err(CliError::Wiring(_))), "{ended:?}");
+}
+
 /// On macOS a run that has left no mark takes nobody from outside, and one that is over starts no
 /// child. What each does is the supervisor's to test (`tests::jobs::macos::runs` there).
 #[cfg(target_os = "macos")]
 #[test]
 fn a_run_leaves_its_mark_before_its_wiring_and_is_over_when_it_returns() {
-    use eileen_supervisor::ipc::{IpcError, Moment, Peer};
+    use eileen_supervisor::ipc::{Moment, Peer};
 
     let data_dir = std::env::temp_dir().join(format!("e-run-mark-{}", std::process::id()));
     let args = RunArgs { data_dir: Some(data_dir.clone()), ..RunArgs::default() };

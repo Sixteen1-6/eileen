@@ -56,8 +56,9 @@ A task can be held by one of three:
 | 13 | What leaves your computer | The task and the files the job reads, to Claude. Planned: your notes that bear on it | The task and what it reads, to its maker. Planned: your notes only after one yes at the start, which covers every AI and which you can turn off for each | **Your whole screen**, to its maker, while it works |
 
 A Claude job on another of your computers through Mesh is planned (D96) with the same check, and
-your okay is asked for here. On a computer you switch to OpenHarness, somebody else's program runs
-the agents, so do not count on the first column there.
+your okay is asked for here. Starting one is to ask nobody: pairing the two computers was your yes
+(BUILD.md section 6.13). On a computer you switch to OpenHarness, somebody else's program runs the
+agents, so do not count on the first column there.
 
 ## What to know about Skydive
 
@@ -121,15 +122,18 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-runtime::loopback::server::tests::a_worker_s_pre_tool_use_with_no_decision_in_time_is_denied`).
   A claude CLI too old to block when the check itself fails is ended before its first action
   (`eileen-harness::worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`).
-- **2.** The first test of row 1: a shell command is refused, and so is every tool that is not a
-  file tool. Nothing Eileen can answer to the CLI's check says "allow"
+- **2.** A shell command is refused, and so is every tool that is not a file tool
+  (`eileen-core::tests::jobs::hooks_pass_only_file_tools_in_the_job_folder_and_never_allow`).
+  Nothing Eileen can answer to the CLI's check says "allow"
   (`eileen-runtime::loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
-- **3.** The first test of row 1. A path that could be read two ways counts as the stricter one
+- **3.** `eileen-core::tests::jobs::hooks_pass_only_file_tools_in_the_job_folder_and_never_allow`.
+  A path that could be read two ways counts as the stricter one
   (`eileen-runtime::paths::tests::a_doubtful_spelling_takes_the_stricter_class`). A job gets a new
   folder even when you name a project
   (`eileen-core::tests::jobs::a_coding_job_works_in_its_own_folder_whatever_repository_the_brain_names`).
   On a Mac Eileen cannot place a path yet, so there every action is refused.
-- **4.** The first test of row 1, and the ones that recognise a credential file
+- **4.** `eileen-core::tests::jobs::hooks_pass_only_file_tools_in_the_job_folder_and_never_allow`,
+  and the ones that recognise a credential file
   (`eileen-runtime::paths::tests::the_classes_go_in_section_2_12s_order_on_the_final_path`,
   `eileen-runtime::paths::tests::linux::a_linux_path_takes_the_first_class_of_section_2_12_that_holds_it`).
   Of the variables in your environment, those of AI makers and AWS, GitHub's two tokens and any whose
@@ -156,12 +160,18 @@ maker. Reading the screen, clicking and typing take a second yes.
 
 ### Not built, and where it is planned
 
+- **Asking Eileen for anything**, without which nobody can use the rest: in a normal run nothing
+  recognises speech (BUILD.md section 6.6), and `eileen say` answers that it is not built yet
+  (`eileen-cli::it::commands::every_command_of_section_3_5_says_not_built_yet`). Not there yet:
+  `crates/eileen-speech/src/engines/real.rs`.
 - **A screen driver, every row**: D97 and [BUILD.md](BUILD.md) sections 2.18 and 6.16. The rules for
   its stop and its end are written and tested, but nothing in Eileen uses them yet
   (`eileen-core::handoff::tests::a_stop_reaches_every_handoff_in_its_step`,
   `eileen-core::handoff::tests::a_driver_that_ignores_the_request_has_its_processes_ended_after_2_seconds`,
   `eileen-core::handoff::tests::a_driver_that_refuses_to_exit_is_reported_and_keeps_its_desktop`,
-  `eileen-core::handoff::tests::two_drivers_never_share_a_desktop`). Not there yet:
+  `eileen-core::handoff::tests::two_drivers_never_share_a_desktop`). They also hold in every order of
+  events that a simulated driver can produce, a quarter of a second at a time
+  (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
 - **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
@@ -176,5 +186,9 @@ maker. Reading the screen, clicking and typing take a second yes.
 ## Keeping this page true
 
 A pull request that builds, changes or removes a control listed here changes this page too. A row
-turns from planned to built only when a test on `main` holds it, and the test is named above. Last
-checked against the code on 2026-12-24, at 08f2a0a.
+turns from planned to built only when a test on `main` holds it, and the test is named above.
+`cargo xtask pr-meta` fails a pull request that takes away a test named here, that marks a control as
+built and names no test for it, or that adds what the page still lists as not there yet. The rest
+takes a reader. An entry under "Built" starts with its row, for Eileen's own job, or with its row and
+the column's name, as in **6, a screen driver.** Last
+checked against the code on 2026-12-24, at 105a2b3.

@@ -167,7 +167,9 @@ fn desktop_results_clear_only_private_window_hosts() {
     );
     assert_eq!(json!(WindowsOutput { windows })["windows"], expected, "window list");
     for (window, shown) in [(private, hidden), (public.clone(), public)] {
-        let wait = WaitForOutput { matched: Some(WaitMatch::Window(window)) };
+        let matched = Some(WaitMatch::Window(window));
+        let wait =
+            WaitForOutput { matched, condition: Some(0), snapshot_id: None, truncated: false };
         assert_eq!(json!(wait)["matched"]["window"], json!(shown), "wait match");
     }
     let cached = result.state.unwrap();

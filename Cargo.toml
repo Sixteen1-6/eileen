@@ -45,6 +45,7 @@ eileen-hud-win = { path = "crates/eileen-hud-win" }
 eileen-intent = { path = "crates/eileen-intent" }
 eileen-learn = { path = "crates/eileen-learn" }
 eileen-mcp = { path = "crates/eileen-mcp" }
+eileen-mesh = { path = "crates/eileen-mesh" }
 eileen-platform = { path = "crates/eileen-platform" }
 eileen-record = { path = "crates/eileen-record" }
 eileen-replay = { path = "crates/eileen-replay" }

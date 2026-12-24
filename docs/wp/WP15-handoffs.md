@@ -40,9 +40,15 @@ The acceptance list of BUILD.md section 6.16, each recorded under Progress with 
   `a_driver_that_stops_when_asked_is_stopped_once_it_was_seen_idle`,
   `a_driver_that_ignores_the_request_has_its_processes_ended_after_2_seconds` and
   `a_driver_that_refuses_to_exit_is_reported_and_keeps_its_desktop`.
-- [ ] The simulator: a driver model, invariant 17 and the search over every state of one handoff.
-- [ ] The simulator: handoffs on three desktops from seeds, in the default run and on each pull
-  request.
+- [x] The simulator: a driver model, invariant 17 and the search over every state of one handoff
+  (`every_state_of_a_handoff_keeps_invariant_17`), and twelve broken cores that it finds
+  (`the_search_finds_every_broken_core_that_one_handoff_can_show`).
+- [x] The simulator: handoffs on three desktops from seeds, in the default run and on each pull
+  request (`eileen-sim::it::pr_seeds::handoffs`), and sixteen broken cores that they find
+  (`most_seeds_catch_every_broken_core`).
+- [x] Check 31 of BUILD.md section 4b.3 (`xtask::pr_meta::controls`), which fails a pull request that
+  leaves the controls page naming a test that is gone, calling a control built without a test, or
+  listing as not there what is there.
 
 Next, after slice S1: the manifest and its lint, the contracts, the stand-in driver, receipts,
 Skydive's manifest, the stop from the phone, and skill drafts from handoffs.
@@ -57,6 +63,14 @@ Skydive's manifest, the stop from the phone, and skill drafts from handoffs.
 | [browser-use](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/local.py) `local.py` | Asks the browser to close, ends it after 5 s, then its whole process group. A browser that is still there is a warning in the log | End all of a driver's processes, not the first | The user is told, with the name of the process |
 | [Codex](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/core/src/tasks/mod.rs) `tasks/mod.rs` | 100 ms for a turn to end by itself, then it aborts the task | Ask first, always with a deadline | It stops its own task. Someone else's program gets 2 s |
 | [cua](https://github.com/trycua/cua/blob/0c90e01d6fb749c95daae79a2f1177619713239b/libs/cua/crates/cua-spaces-cluster/tests/pool_model.rs) `pool_model.rs` | A model of its pool, checked in every state, with rules switched off to show that the checks notice, and states that must be reached | The same three ideas for the search | It checks a model of the code. The search here runs the machine itself |
+
+For the check that keeps the controls page true: rustc's
+[tidy](https://doc.rust-lang.org/nightly/nightly-rustc/src/tidy/unstable_book.rs.html) fails when its
+Unstable Book still has a section on a feature that is gone, and the Rust Reference
+[links its rules to tests](https://rust.googlesource.com/rust-lang/reference/+/refs/heads/beta/mdbook-spec/src/test_links.rs)
+but only counts a rule with no test and only notes a test that names no rule. Taken: the text is held
+to the code, and it fails. Better here: both ways. A test that went away fails, and so does something
+built that the page still calls missing.
 
 ## Decisions
 

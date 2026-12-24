@@ -9,7 +9,9 @@
 //!   inputs it finds in `fuzz/target/fuzz-corpus/<target>/`, a failing input in
 //!   `fuzz/artifacts/<target>/`, where cargo-fuzz puts it, and the report it prints at the end
 //!   ([`report`]) in `fuzz/target/fuzz-report.md`.
-//! - `cargo xtask fuzz --build` builds every target, on Linux only.
+//! - `cargo xtask fuzz --build` builds every target, on Linux only, to show that each one builds:
+//!   it does not optimize them, which takes a quarter of the time a run's build does. CI's
+//!   `fuzz-build` job runs it on every pull request that changes code.
 //! - `cargo xtask fuzz --list` prints the targets to fuzz, one per line: every one whose entry
 //!   reads its input. A stub's does not (check 17), so a "clean" run of it would claim a parser
 //!   that nobody wrote yet, and a run refuses one by name.
@@ -228,17 +230,15 @@ fn build(root: &Path, options: GuardOptions, out: &mut dyn Write) -> Result<Exit
     }
     let toolchain = prepare(root)?;
     installed(root, &toolchain, out)?;
-    let (options, step) = building(root, options, &toolchain);
-    guard::run("cargo xtask fuzz --build", options, vec![step], false, out)
+    guard::run("cargo xtask fuzz --build", options, vec![building(root, &toolchain)], false, out)
         .and_then(|ran| crate::cargo_run::finish(&ran, out))
         .map_err(|error| error.to_string())
 }
 
-/// The build of every target. cargo-fuzz builds in release mode, and a release build takes every
-/// slot.
-fn building(root: &Path, options: GuardOptions, toolchain: &str) -> (GuardOptions, Step) {
-    let args = vec!["build".to_owned(), "--target".to_owned(), host().to_owned()];
-    (GuardOptions { exclusive: true, ..options }, step("build", args, root, toolchain))
+/// The build of every target, without optimizing.
+fn building(root: &Path, toolchain: &str) -> Step {
+    let args = ["build", "--dev", "--target", host()].map(str::to_owned).to_vec();
+    step("build", args, root, toolchain)
 }
 
 /// The targets whose entry reads its input, in name order.

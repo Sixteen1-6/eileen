@@ -9,10 +9,11 @@
 //! only its own, so none is lost to another's.
 //!
 //! A caller check reads the marks anew, so a run that started later counts too, and then the
-//! caller's parents, so a run whose mark was gone by then cannot be one of them. No caller from
-//! outside is let in when the marks cannot be read, when one of this boot has a form this version
-//! does not know, or when this run's own is not among them, as in a process that never left one
-//! and in a folder that was emptied.
+//! caller's parents, so a run whose mark was gone by then cannot be one of them. Last it sees that
+//! the caller still lives, since the mark of the run that left it can go once it has ended. No
+//! caller from outside is let in when the marks cannot be read, when one of this boot has a form
+//! this version does not know, or when this run's own is not among them, as in a process that never
+//! left one and in a folder that was emptied.
 //!
 //! # Which marks go
 //!
@@ -20,23 +21,29 @@
 //!
 //! - One of another boot, with whatever else is in the folder. Nothing outlives a boot.
 //! - One whose run has ended, once nothing the run started lives. The kernel counts the processes
-//!   a coalition has had and those that have ended. When every process of the run's coalition is
-//!   shown to be outside the run, and they are as many as live in it by that count, which did not
-//!   move meanwhile, then none was missed in a fork or an exit, and none can come.
+//!   a coalition has had and those that have ended. When the processes that are shown to be in the
+//!   run's coalition and outside the run are as many as live in it by that count, read after them,
+//!   then none was missed in a fork or an exit, and none can come.
 //! - One whose run has ended, while an earlier one of the same coalition stays. No chain of living
 //!   parents goes through a process that has ended, so whoever is outside the earlier run is
 //!   outside this one: older than both, of another coalition, or by a chain that meets neither.
 //!   (Not so for a run that lives: a chain can go through it to a process older than both.) So
 //!   there is one mark at most for each run that lives, and one for each coalition.
 //!
-//! One run at a time takes marks away, and none waits for it. Two at once could leave none: one
-//! finds an earlier run's children by a parent that then ends, while the other takes that parent's
-//! mark away because the earlier one stays.
+//! One run at a time takes marks away. Two at once could leave none: one finds an earlier run's
+//! children by a parent that then ends, while the other takes that parent's mark away because the
+//! earlier one stays. A run that starts does not wait for another that is at them.
 //!
 //! A run that ends in order starts no child from then on and takes its own mark away by the second
 //! rule. After a crash the mark stays until the next run starts, and as long as anything lives that
 //! could be the run's. Until then a process of the same coalition that started after that run and
-//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
+//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left,
+//! and so is all that such a server starts.
+//!
+//! The kernel counts a process until it is torn down, some time after its number can no longer be
+//! read, so while processes of the coalition end at every moment, as in a large build, nothing can
+//! be shown. So a run that ends tries for a moment, or a mark that nothing needs would stay until
+//! the next run starts, and longer if such a server started meanwhile.
 //!
 //! # Prior art
 //!
@@ -44,10 +51,16 @@
 //! too. Better here: no process can get its number, as it can an id and a program's name, or shed
 //! its parents, as it can the variable GitHub's runner looks for (`JobExtension.cs`, cf65f3ec).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+use eileen_stdx::clock::{self, Clock as _};
+use eileen_stdx::num;
+use eileen_stdx::thread::sleep;
 use rustix::fs::{AtFlags, Dir, FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 
@@ -69,8 +82,21 @@ const FORM: &str = "1";
 const MOST: usize = 256;
 
 /// How often a coalition is looked through for what a run left, each time because one of its
-/// processes started or ended meanwhile. Four in five looks at one with 200 processes stand.
-const LOOKS: usize = 8;
+/// processes started or ended meanwhile. The looks after the first take half a millisecond each.
+/// While one process after another started in it, 750 a second, these always sufficed.
+const LOOKS: usize = 32;
+
+/// How long a run that ends tries to take its mark away, its wait for a turn in [`the_last`]
+/// included; after a longer wait it tries once. The slowest of 24 needed 284 ms, amid the tests of
+/// two crates.
+const ENDS_WITHIN: Duration = Duration::from_millis(500);
+
+/// How long it leaves the marks to others between two tries.
+const AGAIN_AFTER: Duration = Duration::from_millis(5);
+
+/// How often a run that ends has tried, by which a test tells that it waits.
+#[cfg(test)]
+pub(crate) static TRIED: AtomicU64 = AtomicU64::new(0);
 
 /// The name of `run`'s mark, in the boot that has the id `boot`.
 fn name(boot: &str, run: Run) -> String {
@@ -191,18 +217,30 @@ pub(in crate::ipc) fn ends() {
 
 /// [`ends`] in `cache_dir`.
 pub(in crate::ipc) fn ends_in(cache_dir: &Path) {
-    let forget = || -> Result<(), IpcError> {
-        let (marks, us) = (Marks::open(cache_dir, false)?, Run::this()?);
-        let mark = name(&marks.boot, us);
-        if let Some(marks) = marks.alone()
-            && left_nothing(&Darwin, us)
-        {
-            marks.remove(&mark);
+    let now = || clock::system().mono().0;
+    let by = now().saturating_add(num::saturating_u64_from_u128(ENDS_WITHIN.as_nanos()));
+    // Where this fails the mark stays, as after a crash.
+    let _stays = the_last(|| {
+        while matches!(forgets(cache_dir), Ok(false)) && now() < by {
+            sleep(AGAIN_AFTER);
         }
         Ok(())
-    };
-    // Where this fails the mark stays, as after a crash.
-    let _stays = the_last(|| Ok(forget()));
+    });
+}
+
+/// Takes the mark of this run, which is over, away from `cache_dir` if nothing it started lives,
+/// and says whether it has. Not while another run is at the marks.
+fn forgets(cache_dir: &Path) -> Result<bool, IpcError> {
+    #[cfg(test)]
+    TRIED.fetch_add(1, Ordering::Relaxed);
+    let (marks, us) = (Marks::open(cache_dir, false)?, Run::this()?);
+    let mark = name(&marks.boot, us);
+    let Some(marks) = marks.alone() else { return Ok(false) };
+    let nothing = left_nothing(&Darwin, us);
+    if nothing {
+        marks.remove(&mark);
+    }
+    Ok(nothing)
 }
 
 /// Every run of this boot that has left its mark in `cache_dir`, `us` among them. An error when
@@ -252,28 +290,39 @@ pub(super) fn has_ended(kernel: &impl Kernel, run: Run) -> bool {
 
 /// Whether nothing that `run` started lives, for a run that starts nothing more.
 pub(super) fn left_nothing(kernel: &impl Kernel, run: Run) -> bool {
-    (0..LOOKS).any(|_| finds_nothing(kernel, run).unwrap_or(false))
+    let mut judged = BTreeMap::new();
+    (0..LOOKS).any(|_| finds_nothing(kernel, run, &mut judged).unwrap_or(false))
 }
 
-/// One look at every process of `run`'s coalition: whether all that live in it are shown to be
-/// outside the run, and none started or ended meanwhile.
-fn finds_nothing(kernel: &impl Kernel, run: Run) -> io::Result<bool> {
-    let (had, ended) = kernel.had_and_ended(run.coalition)?;
-    let mut outside = BTreeSet::new();
+/// One look at every process: whether as many of `run`'s coalition as live are shown to be outside
+/// the run. `judged` holds what [`shown_outside`] said of each id, asked once, so a later look is
+/// short. Where another process has the id since, the one it was asked about has ended.
+///
+/// The kernel's count is read after them, so each that lives after it did as the kernel counted.
+/// When they are as many as it says, no other lived then, and all that starts later is theirs or
+/// launchd's.
+fn finds_nothing(
+    kernel: &impl Kernel,
+    run: Run,
+    judged: &mut BTreeMap<u32, Option<u64>>,
+) -> io::Result<bool> {
     for pid in kernel.pids()? {
-        // One that has gone, or that cannot be read, is missing from the count.
-        let Ok(peer) = kernel.kin(pid) else { continue };
-        let line = Line::of(kernel, pid, peer, run.number);
-        if line.coalition != Some(run.coalition) {
-            continue;
-        }
-        if line.place(run, &[]) != Place::Outside {
-            return Ok(false);
-        }
-        outside.insert(peer.unique);
+        judged.entry(pid).or_insert_with(|| shown_outside(kernel, run, pid));
     }
-    let still = kernel.had_and_ended(run.coalition)? == (had, ended);
-    Ok(still && u64::try_from(outside.len()).ok() == had.checked_sub(ended))
+    let (had, ended) = kernel.had_and_ended(run.coalition)?;
+    let outside = judged.iter().filter_map(|(&pid, &number)| Some((pid, number?)));
+    let live =
+        outside.filter(|&(pid, number)| kernel.kin(pid).is_ok_and(|now| now.unique == number));
+    Ok(u64::try_from(live.count()).ok() == had.checked_sub(ended))
+}
+
+/// The number of the process with the id `pid`, when it is in `run`'s coalition and shown to be
+/// outside the run.
+fn shown_outside(kernel: &impl Kernel, run: Run, pid: u32) -> Option<u64> {
+    let peer = kernel.kin(pid).ok()?;
+    let line = Line::of(kernel, pid, peer, run.number);
+    let outside = line.place(run, &[]) == Place::Outside;
+    (outside && line.coalition == Some(run.coalition)).then_some(peer.unique)
 }
 
 #[cfg(test)]
@@ -366,21 +415,34 @@ mod tests {
         assert_eq!(spent(&table, vec![elsewhere, second]), [], "one of another coalition does not");
     }
 
+    /// Whether 601 is in the list or missing from it, and whatever happens at whatever moment of
+    /// the look, those shown to be outside the run stay fewer than live.
     #[test]
     fn what_a_look_missed_keeps_the_mark() {
-        let (mut table, run) = crashed();
-        table.unlisted = Some(601);
-        assert_eq!(spent(&table, vec![run]), [], "601 is counted, and not in the list");
-
-        // Once the list was read, 601 leaves a child behind, and another process gets its id.
-        let (table, run) = crashed();
-        let hands_over = |table: &mut Table| {
-            table.forks(601, 602);
-            table.exits(601);
-            table.forks(420, 601);
-        };
-        let table = Changing::new(table, 3, hands_over);
-        assert_eq!(spent(&table, vec![run]), [], "as many as before, and one of them not seen");
+        let changes: [fn(&mut Table); 4] = [
+            |_table| {},
+            // 601 leaves a child behind, and another process gets its id.
+            |table| {
+                table.forks(601, 602);
+                table.exits(601);
+                table.forks(420, 601);
+            },
+            |table| table.exits(420),
+            // One of another coalition gets the id of one that has ended.
+            |table| {
+                table.exits(420);
+                table.starts(420, LAUNCHD, THEIRS);
+            },
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            for (answers, unlisted) in (0..60).flat_map(|n| [(n, None), (n, Some(601))]) {
+                let (mut table, run) = crashed();
+                table.unlisted = unlisted;
+                let table = Changing::new(table, answers, change);
+                let said = format!("change {at} after {answers} answers, {unlisted:?} not listed");
+                assert_eq!(spent(&table, vec![run]), [], "{said}");
+            }
+        }
     }
 
     #[test]
@@ -390,8 +452,24 @@ mod tests {
         let starts = |table: &mut Table| {
             table.forks(420, 421);
         };
-        let table = Changing::new(table, 3, starts);
+        // Once its run was seen to have ended and the processes were listed.
+        let table = Changing::new(table, 2, starts);
         assert_eq!(spent(&table, vec![run]), [run], "nothing of the run lives");
+    }
+
+    /// The kernel refuses the list or the count from the first look on, for one look or for all.
+    #[test]
+    fn a_list_or_a_count_that_is_refused_keeps_the_mark() {
+        for (no_list, no_count) in [(true, false), (false, true)] {
+            for answers in 0..60 {
+                let (mut table, run) = crashed();
+                (table.no_list, table.no_count) = (no_list, no_count);
+                let gives_in = |table: &mut Table| (table.no_list, table.no_count) = (false, false);
+                let table = Changing::new(table, answers, gives_in);
+                let said = format!("refused for {answers} answers: {no_list}, {no_count}");
+                assert_eq!(spent(&table, vec![run]), [], "601 lives, {said}");
+            }
+        }
     }
 
     #[test]
