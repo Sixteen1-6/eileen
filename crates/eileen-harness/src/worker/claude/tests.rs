@@ -153,6 +153,7 @@ fn a_user_line_has_the_shape_the_contract_test_wrote() {
         line,
         json!({
             "type": "user",
+            "client_composed": true,
             "message": {
                 "role": "user",
                 "content": [{ "type": "text", "text": "Write hi to hello.txt" }],
@@ -160,7 +161,7 @@ fn a_user_line_has_the_shape_the_contract_test_wrote() {
             "parent_tool_use_id": null,
             "session_id": "",
         }),
-        "worker-command.json's first_user_line"
+        "worker-command.json's first_user_line, and given to the model as it is"
     );
     assert!(!user_line("a\nb").contains('\n'), "one line, whatever the text holds");
 }
