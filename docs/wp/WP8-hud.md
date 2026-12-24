@@ -173,7 +173,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
   leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over. The HUD sends
   the `physical` flag with every input either way; whether the core should require it for that
-  one is for the owner.
+  one is for the owner. The other way round, a click that asks for mute can only stop the
+  microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
+  The HUD's mic button would then mute on Linux too, where no click counts as physical.
 
 - `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
   (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
@@ -287,6 +289,26 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Later.** AccessKit gives each control a name and the actions it takes, and reports them to
     the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
     phrases are then the controls' names.
+- The mic button asks to mute (`HudInput::Mute`) or to end the mute it shows (`HudInput::Unmute`,
+  with that mute's number), and never flips the mic. BUILD.md section 3.3.6 gains the two in place
+  of `ToggleMute` with the amendment that pins the `hud` module.
+  - **Read.** BUILD.md section 2.9's rule for the tray and the mute key, whose press names the mute
+    it saw, and i3status-rust's sound block, which does it both ways: its
+    [PulseAudio driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/pulseaudio.rs)
+    sends the opposite of what the bar showed and its
+    [ALSA driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/alsa.rs)
+    sends a flip (GPL-3.0). Ideas only; no code was copied.
+  - **The same.** Like the PulseAudio driver, the click carries the opposite of what the button
+    showed. Like a press of the mute key, it names the mute it saw, `MuteMark::epoch`, and the core
+    decides whether that one still holds.
+  - **Better here.** Someone who says "mute", sees nothing yet and clicks the mic would have
+    opened it again with a flip: the core takes the spoken mute first, then the click. A click on
+    the PulseAudio driver's bar opens it too when it was opened and muted again since the bar was
+    drawn. Here a mute sent late or twice changes nothing more, and an unmute ends one mute only,
+    once. The button lets the mic listen only when it shows "Muted", which the core reports before
+    anything else about the mic (`eileen-core`'s `mic_state`); in every other state, also while
+    speech loads or restarts, a click mutes. Nothing is captured while muted, so the accessibility
+    table now says that the mute key alone, and no phrase, ends it.
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
