@@ -40,6 +40,7 @@ const MODULES: &[(&str, RegisterFn)] = &[
     ("fleet", crate::fleet::register),
     ("ports", crate::ports::register),
     ("machine", crate::machine::register),
+    ("mesh", crate::mesh::register),
 ];
 
 /// The names of every contract module, as `modules.toml` keys them.

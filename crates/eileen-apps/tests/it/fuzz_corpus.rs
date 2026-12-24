@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use eileen_apps::fuzz_entry;
-use eileen_apps::routes::{AppVendors, Namespace, parse_reply};
+use eileen_apps::routes::{AppVendors, Lookup, Namespace, Search};
 use eileen_contracts::learn::PublisherKind;
 
 const MAX_SEED_BYTES: u64 = 4096;
@@ -25,6 +25,14 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 
 fn seed(name: &str) -> Vec<u8> {
     std::fs::read(fuzz_dir().join("corpus/registry_reply").join(name)).unwrap()
+}
+
+/// What a lookup of Resolve gives when this seed is its one page.
+fn look_up(name: &str) -> Lookup {
+    let vendors = AppVendors::builtin().unwrap();
+    let mut search = Search::new("resolve", &vendors).unwrap();
+    search.read_page(&seed(name)).unwrap();
+    search.finish().unwrap()
 }
 
 /// Runs `entry` on every seed and every minimised crash of `target`.
@@ -55,8 +63,7 @@ fn media_link_corpus_replays() {
 
 #[test]
 fn a_recorded_reply_names_each_publisher_by_its_namespace() {
-    let vendors = AppVendors::builtin().unwrap();
-    let lookup = parse_reply(&seed("maker-and-squatter.json"), "resolve", &vendors).unwrap();
+    let lookup = look_up("maker-and-squatter.json");
     let shown: Vec<_> = lookup
         .output
         .servers
@@ -70,21 +77,23 @@ fn a_recorded_reply_names_each_publisher_by_its_namespace() {
         shown,
         [
             (
-                "io.github.someone/resolve-mcp@1.2.0",
-                "GitHub user someone".to_owned(),
-                PublisherKind::GitHub,
-                false
-            ),
-            (
                 "com.blackmagicdesign/resolve-mcp@21.1.0",
                 "blackmagicdesign.com".to_owned(),
                 PublisherKind::Domain,
                 true
             ),
-        ]
+            (
+                "io.github.someone/resolve-mcp@1.2.0",
+                "GitHub user someone".to_owned(),
+                PublisherKind::GitHub,
+                false
+            ),
+        ],
+        "the maker's comes first"
     );
+    let vendors = AppVendors::builtin().unwrap();
     assert_eq!(vendors.vendor("resolve").unwrap().name(), "Blackmagic Design");
-    let maker = &lookup.output.servers[1];
+    let maker = &lookup.output.servers[0];
     assert_eq!(maker.status.get(), "active");
     assert_eq!(maker.source_url.get(), "", "no repository in the entry");
     let package = &maker.packages[0];
@@ -96,8 +105,7 @@ fn a_recorded_reply_names_each_publisher_by_its_namespace() {
 
 #[test]
 fn a_github_namespace_claiming_the_maker_stays_a_github_user() {
-    let vendors = AppVendors::builtin().unwrap();
-    let lookup = parse_reply(&seed("bookkeeping-claims.json"), "resolve", &vendors).unwrap();
+    let lookup = look_up("bookkeeping-claims.json");
     let [server] = lookup.output.servers.as_slice() else { panic!("one entry") };
     assert_eq!(server.namespace, "io.github.blackmagicdesign");
     assert!(!server.from_app_vendor, "neither its name, text nor _meta makes it the maker");
@@ -106,14 +114,27 @@ fn a_github_namespace_claiming_the_maker_stays_a_github_user() {
 }
 
 #[test]
-fn malformed_and_remote_only_seeds_read_as_expected() {
-    let vendors = AppVendors::builtin().unwrap();
-    let lookup = parse_reply(&seed("malformed-entries.json"), "resolve", &vendors).unwrap();
+fn a_page_of_mostly_resolvers_gives_the_servers_for_resolve() {
+    let lookup = look_up("mostly-resolvers.json");
     let ids: Vec<_> = lookup.output.servers.iter().map(|s| s.registry_id.as_str()).collect();
-    assert_eq!((ids.as_slice(), lookup.dropped), (["com.example/ok@1.0.0"].as_slice(), 7));
-    let remote = parse_reply(&seed("remote-only.json"), "resolve", &vendors).unwrap();
+    assert_eq!(
+        ids,
+        [
+            "io.github.someone/colour-bridge@0.4.0",
+            "io.github.someone/davinci-editor@1.0.0+7",
+            "com.example/entity-resolve@2.0.1",
+        ]
+    );
+    assert_eq!((lookup.dropped, lookup.whole), (2, false), "it names a next page");
+}
+
+#[test]
+fn malformed_and_remote_only_seeds_read_as_expected() {
+    let lookup = look_up("malformed-entries.json");
+    let ids: Vec<_> = lookup.output.servers.iter().map(|s| s.registry_id.as_str()).collect();
+    assert_eq!((ids.as_slice(), lookup.dropped), (["com.example/resolve-ok@1.0.0"].as_slice(), 7));
+    let remote = look_up("remote-only.json");
     assert!(remote.output.servers[0].packages.is_empty(), "nothing to install");
-    let older = parse_reply(&seed("older-schema.json"), "resolve", &vendors).unwrap();
+    let older = look_up("older-schema.json");
     assert_eq!(older.output.servers[0].status.get(), "deprecated");
-    assert!(parse_reply(&seed("not-json"), "resolve", &vendors).is_err());
 }

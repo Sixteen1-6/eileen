@@ -155,6 +155,7 @@ fn only_a_leading_name_passes_during_a_call_and_no_transcript_is_published() {
     h.step(microphone(true));
     for text in ["how long", "mute", "what time is it", "what time is it, Eileen?"] {
         assert!(h.say(text).is_empty(), "ignored even inside the window: {text}");
+        assert_eq!(h.greyed(), None, "nor shown greyed: what is said in a call is private");
     }
     let effects = h.say("Aileen, what time is it?");
     assert_silent(&effects);

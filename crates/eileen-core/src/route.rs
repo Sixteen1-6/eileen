@@ -249,6 +249,9 @@ impl Core {
             if self.turns.barge_in() {
                 self.resolve_barge_in(cx, Verdict::Resume);
             }
+            // On the HUD only, never on the bus (section 2.8, rule 6). What is said during a call
+            // without the name never comes this far.
+            self.grey_words(cx, turn, Some(text.to_owned()));
             self.spans.close_turn_if_done(turn);
             return;
         }
