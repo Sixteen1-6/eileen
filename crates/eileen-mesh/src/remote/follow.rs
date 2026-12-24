@@ -64,16 +64,12 @@ impl Follow {
 
     /// Takes the list of its agents. Those of the first list are followed from now on, and what
     /// they did before is history to read. One that a later list brings started meanwhile, so it is
-    /// followed from its first entry. One that is not in it is gone, and so is one whose numbers
-    /// start over: Eileen started again there.
+    /// followed from its first entry. One that is not in it is gone.
     pub(super) fn list(&mut self, agents: &[Agent]) -> Vec<Happened> {
         let first = !std::mem::replace(&mut self.listed, true);
         let newest = agents.iter().rev().take(MAX_FOLLOWED);
         let there: BTreeMap<_, _> = newest.map(|agent| (agent.id, agent)).collect();
-        let still = |id, have| there.get(&id).is_some_and(|agent| agent.last >= have);
-        let gone = self.agents.extract_if(.., |id, followed| !still(*id, followed.have));
-        let gone = gone.filter(|(_, followed)| !followed.ended);
-        let told = gone.map(|(agent, _)| Happened::Gone { agent }).collect();
+        let told = gone(self.agents.extract_if(.., |id, _| !there.contains_key(id)));
         for (id, agent) in there {
             let followed = self.agents.entry(id).or_default();
             if first {
@@ -83,6 +79,11 @@ impl Follow {
             followed.last = followed.last.max(agent.last);
         }
         told
+    }
+
+    /// The computer started again, and has none of the agents it had.
+    pub(super) fn start_over(&mut self) -> Vec<Happened> {
+        gone(std::mem::take(&mut self.agents))
     }
 
     /// Takes an entry that came by itself. One that is further on than the next is told once those
@@ -175,4 +176,10 @@ impl Follow {
         let ended = self.agents.iter().find_map(|(id, agent)| agent.ended.then_some(*id));
         ended.is_some_and(|id| self.agents.remove(&id).is_some())
     }
+}
+
+/// What to tell of agents that are no longer there.
+fn gone(agents: impl IntoIterator<Item = (AgentId, Followed)>) -> Vec<Happened> {
+    let open = agents.into_iter().filter(|(_, followed)| !followed.ended);
+    open.map(|(agent, _)| Happened::Gone { agent }).collect()
 }

@@ -4,9 +4,12 @@
 //! - A cut, a silence or a computer that is not there: soon, and then every few seconds for as
 //!   long as it takes. The longest wait and [`crate::conn::OPEN_DEADLINE`] together stay under
 //!   the 10 seconds a link may take to return once the network does (BUILD.md section 6.13).
-//! - Anything else, a goodbye or a refusal: now and then. The other Eileen may start again, be
-//!   updated or be paired again. It never stops, since whoever sits on the network can forge a
-//!   refusal by changing one byte; show the person why the link is down meanwhile.
+//! - Anything else, a goodbye or a refusal: as soon at first, since an Eileen that says goodbye
+//!   often starts again at once, and then ever more slowly. It never stops: the other Eileen may
+//!   be updated or be paired again. Show the person why the link is down meanwhile.
+//!
+//! Only the latest end counts. Whoever sits on the network can forge a refusal by changing one
+//! byte, and that must not slow down the dials after it.
 
 use std::time::Duration;
 
@@ -18,14 +21,13 @@ use crate::node::TalkError;
 pub const FIRST_WAIT: Duration = Duration::from_millis(250);
 /// The longest wait for a computer that is gone.
 pub const LONGEST_WAIT: Duration = Duration::from_secs(4);
-/// The wait after a goodbye or a refusal.
+/// The longest wait after a goodbye or a refusal.
 pub const REFUSED_WAIT: Duration = Duration::from_secs(30);
 
 /// The dials to one computer that failed since it last answered.
 #[derive(Debug, Default)]
 pub struct Redial {
     failed: u32,
-    refused: bool,
 }
 
 impl Redial {
@@ -37,12 +39,8 @@ impl Redial {
     /// How long to wait after `end` before the next dial. Up to a quarter of the wait is taken off
     /// by `random`, so that computers cut off together do not all return together.
     pub fn after(&mut self, end: End, random: u8) -> Duration {
-        self.refused |= !gone(end);
-        let wait = if self.refused {
-            REFUSED_WAIT
-        } else {
-            FIRST_WAIT.saturating_mul(1 << self.failed.min(8)).min(LONGEST_WAIT)
-        };
+        let longest = if gone(end) { LONGEST_WAIT } else { REFUSED_WAIT };
+        let wait = FIRST_WAIT.saturating_mul(1 << self.failed.min(8)).min(longest);
         self.failed = self.failed.saturating_add(1);
         wait.saturating_sub((wait / 1024).saturating_mul(random.into()))
     }
@@ -54,6 +52,7 @@ const fn gone(end: End) -> bool {
         end,
         End::Cut
             | End::Silent
+            | End::Held
             | End::Unreachable
             | End::Link(LinkError::Late)
             | End::Talk(TalkError::Late)
@@ -84,25 +83,35 @@ mod tests {
     }
 
     #[test]
-    fn a_goodbye_waits_long_until_the_computer_greets() {
-        let mut redial = Redial::default();
-        assert_eq!(redial.after(End::Closed, 0), REFUSED_WAIT);
-        assert_eq!(redial.after(End::Unreachable, 0), REFUSED_WAIT, "it is still closed");
-        redial.up();
-        assert_eq!(redial.after(End::Unreachable, 0), FIRST_WAIT);
+    fn a_goodbye_or_a_refusal_is_dialled_again_ever_more_slowly() {
+        for end in [
+            End::Closed,
+            End::TurnedAway,
+            End::Link(LinkError::NoCommonVersion),
+            End::Link(LinkError::Crypto),
+            End::Talk(TalkError::WrongMachine),
+        ] {
+            let mut redial = Redial::default();
+            let waits: Vec<_> = (0..9).map(|_| redial.after(end, 0).as_millis()).collect();
+            assert_eq!(waits, [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000], "{end:?}");
+        }
     }
 
     #[test]
-    fn a_refusal_is_dialled_again_slowly_and_silence_soon() {
-        for (end, wait) in [
-            (End::TurnedAway, REFUSED_WAIT),
-            (End::Link(LinkError::NoCommonVersion), REFUSED_WAIT),
-            (End::Link(LinkError::Crypto), REFUSED_WAIT),
-            (End::Talk(TalkError::WrongMachine), REFUSED_WAIT),
-            (End::Link(LinkError::Late), FIRST_WAIT),
-            (End::Talk(TalkError::Late), FIRST_WAIT),
+    fn a_forged_refusal_does_not_slow_down_the_dials_after_it() {
+        for end in [
+            End::Unreachable,
+            End::Cut,
+            End::Silent,
+            End::Held,
+            End::Link(LinkError::Late),
+            End::Talk(TalkError::Late),
         ] {
-            assert_eq!(Redial::default().after(end, 0), wait, "{end:?}");
+            let mut redial = Redial::default();
+            for _ in 0..20 {
+                redial.after(End::TurnedAway, 0);
+            }
+            assert_eq!(redial.after(end, 0), LONGEST_WAIT, "{end:?}");
         }
     }
 }

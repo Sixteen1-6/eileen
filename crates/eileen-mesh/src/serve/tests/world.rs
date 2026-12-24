@@ -5,7 +5,7 @@ use std::future::pending;
 use std::io;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -57,11 +57,15 @@ struct Place {
 
 /// A network in memory. A clone is the same.
 #[derive(Clone, Default)]
-pub(super) struct Wires(Arc<Mutex<BTreeMap<String, Place>>>);
+pub(super) struct Wires {
+    places: Arc<Mutex<BTreeMap<String, Place>>>,
+    /// How many nodes were made on it.
+    nodes: Arc<AtomicU64>,
+}
 
 impl Wires {
     fn places(&self) -> MutexGuard<'_, BTreeMap<String, Place>> {
-        self.0.lock().unwrap()
+        self.places.lock().unwrap()
     }
 
     /// Listens at `place`. Whatever is sent to the other half arrives there too.
@@ -210,10 +214,12 @@ impl Disk {
     }
 }
 
-/// What the computer `seed` is made of, which has the address 10.0.0.`seed`.
+/// What the computer `seed` is made of, which has the address 10.0.0.`seed`. Each time it is
+/// another run of it.
 pub(super) fn parts(roster: Roster, wires: &Wires, seed: u8) -> (Parts, Disk) {
     let disk = Disk::default();
-    let (stores, random) = (disk.clone(), Mutex::new(CoreRng::from_seed(seed.into())));
+    let run = wires.nodes.fetch_add(1, Ordering::Relaxed);
+    let (stores, random) = (disk.clone(), Mutex::new(CoreRng::from_seed(run)));
     let parts = Parts {
         roster,
         keep: Box::new(move |bytes| {
@@ -247,7 +253,7 @@ pub(super) struct Computer {
 impl Computer {
     pub(super) fn start((parts, disk): (Parts, Disk), listener: Option<Box<dyn Listener>>) -> Self {
         let host = parts.host.clone();
-        let (node, service) = Node::new(parts);
+        let (node, service) = Node::new(parts).unwrap();
         let (stop, stopped) = oneshot::channel();
         let stopped = async {
             drop(stopped.await);

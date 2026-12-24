@@ -1,6 +1,6 @@
 //! A computer that runs agents for the computer it joined (BUILD.md section 6.13, stage S2).
 //! [`Host`] keeps the book of them ([`Agents`]), and starts and drives their sessions.
-//! [`crate::serve::talk`] brings it the requests of the other computer, and tells what happens.
+//! [`crate::serve::Node`] brings it the requests of the other computer, and tells what happens.
 //!
 //! - **Any AI plugs in** as a [`SessionStarter`]: one future for each agent. Nothing here names a
 //!   vendor, and this crate does not depend on the harness (decision D96).
@@ -57,9 +57,11 @@ pub trait SessionStarter: Send + Sync {
     fn offers(&self) -> Vec<RouteOffer>;
 
     /// Runs one agent from its first task to its end. It reports [`AgentEvent::Started`] once the
-    /// program is ready, and ends when [`Session::next`] gives nothing more. It must never block its
-    /// thread. Wait for [`Session::next`] during a turn too, or an interrupt and a stop are heard only
-    /// after it.
+    /// program is ready, and ends when [`Session::next`] gives nothing more. Wait for that during a
+    /// turn too, or an interrupt and a stop are heard only after it.
+    ///
+    /// It must never block its thread: that stops whatever else waits on the same one, a home's
+    /// connection perhaps, and nothing here can end it.
     ///
     /// Each message, the first task among them, gets a turn of its own, in order, and one
     /// [`AgentEvent::TurnEnded`]. A home that waits is told that the agent is idle only once every
@@ -109,7 +111,8 @@ impl Session {
     }
 
     /// Asks the person something, and gives the number its answer comes under
-    /// ([`Told::Answer`]). `None` when the agent has ended.
+    /// ([`Told::Answer`]). `None` when nobody will answer: the agent has ended, or
+    /// [`MAX_OPEN_QUESTIONS`](crate::agents::MAX_OPEN_QUESTIONS) of its questions are open.
     #[must_use]
     pub fn ask(&self, parts: Vec<QuestionPart>) -> Option<u64> {
         self.host.record(self.agent, AgentEvent::Asked { parts })
@@ -146,7 +149,7 @@ struct Shared {
     starter: Box<dyn SessionStarter>,
     clock: Arc<dyn Clock>,
     book: Mutex<Book>,
-    /// Told each time an agent ends.
+    /// Told each time an agent ends, and once this host has closed.
     ended: Notify,
 }
 
@@ -214,9 +217,8 @@ impl Host {
         Ok(settled.answer)
     }
 
-    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. Keep serving
-    /// the connections meanwhile, so that the homes hear of it: each [`crate::serve::talk`] ends by
-    /// itself once its home was told everything.
+    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. The homes hear
+    /// of it if they are still served, as [`crate::serve::Service::run`] does.
     pub async fn close(&self) {
         let running: Vec<_> = {
             let mut book = self.book();
@@ -244,28 +246,47 @@ impl Host {
             }
         }
         self.book().news = None;
+        self.0.ended.notify_waiters();
+    }
+
+    /// Waits until this host has closed and nothing more can happen.
+    pub(crate) async fn closed(&self) {
+        loop {
+            // Made before the look, so that a close between the two is not missed.
+            let told = self.0.ended.notified();
+            if self.book().news.is_none() {
+                return;
+            }
+            told.await;
+        }
     }
 
     fn start(&self, book: &mut Book, start: StartAgent) {
         let agent = start.agent;
         let (told, orders) = channel::bounded("mesh.session", MAX_ORDERS);
-        let (stop, stopped) = oneshot::channel();
+        let (stop, mut stopped) = oneshot::channel();
         book.live.insert(agent, Live { told, stop });
         let session = Session { host: self.clone(), agent, told: orders };
         let host = self.clone();
         eileen_rt::task::spawn("mesh.session", async move {
             let mut ending = Ending { host, agent, reason: AgentEnd::Exited };
+            // Stopped before it began: then nothing of it may start.
+            if let Ok(reason) = stopped.try_recv() {
+                ending.reason = reason;
+                return;
+            }
             // Made here, so that a starter that panics is an agent that ended.
             let mut running = ending.host.0.starter.run(start, session);
             tokio::select! {
                 // A session that ends at once when it is told to still ended for that reason.
                 biased;
-                Ok(reason) = stopped => {
+                Ok(reason) = &mut stopped => {
                     // First, since it may panic while it ends. Its own word for why does not count.
                     ending.reason = reason;
                     _ = timeout(STOP_DEADLINE, &mut running).await;
                 }
-                reason = &mut running => ending.reason = reason,
+                // Told only now, and gone already: it still ended for the reason it was told.
+                reason = &mut running => ending.reason = stopped.try_recv().unwrap_or(reason),
             }
             // Gone before the book says so.
             drop(running);
@@ -297,6 +318,7 @@ fn pass(book: &mut Book, agent: AgentId, told: Told) {
 
 /// Tells a session to end. Its task then records why.
 fn stop(book: &mut Book, agent: AgentId, reason: AgentEnd) {
+    book.agents.ends(agent);
     if let Some(Live { told, stop }) = book.live.remove(&agent) {
         // First the reason, since a session that sees its orders end may be gone at once.
         _ = stop.send(reason);

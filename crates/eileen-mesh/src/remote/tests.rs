@@ -1,6 +1,9 @@
+use eileen_contracts::ids::{AgentId, WallTime};
+use eileen_contracts::mesh::{AgentEntry, AgentEvent, AgentList, AgentNews, name};
 use tokio::time::sleep;
 
 use super::*;
+use crate::host::tests::body;
 use crate::node::BAD_REQUEST;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -10,9 +13,13 @@ fn remote() -> (Remote, broadcast::Receiver<MeshEvent>) {
     (Remote::new(MachineId::from_random([1; 16]), events), heard)
 }
 
-/// A connection comes up, whose node has no agents and has just said so.
+fn run(number: u8) -> RunId {
+    RunId::from_random([number; 16])
+}
+
+/// A connection comes up, whose node has just refused to list its agents.
 fn link(remote: &Remote) {
-    remote.up();
+    remote.up(&run(1));
     let mut asked = None;
     remote.state().make(|_, _| {
         asked = Some(1);
@@ -133,4 +140,24 @@ async fn nobody_waits_for_a_computer_that_does_not_return() {
     let ((answer, took), ()) = tokio::join!(carried(&remote, "one"), leaves);
     assert_eq!((answer, took), (Err(MeshError::Away("it is paired no more".into())), SECOND));
     assert_eq!(carried(&remote, "two").await.1, Duration::ZERO, "nor does a later request");
+}
+
+#[tokio::test]
+async fn the_agents_of_an_earlier_run_are_told_as_gone() {
+    let (remote, mut events) = remote();
+    remote.up(&run(1));
+    remote.state().make(|_, _| Ok(1));
+    let none = AgentList { routes: Vec::new(), agents: Vec::new() };
+    remote.heard(Heard::Answer { id: 1, answer: Ok(body(&none)) });
+    let agent = AgentId::from_parts(1, 1);
+    let entry = AgentEntry { seq: 1, at: WallTime(5), event: AgentEvent::Started { model: None } };
+    let news = AgentNews { agent, entry };
+    remote.heard(Heard::Event { name: name::ENTRY.to_owned(), with: body(&news) });
+    remote.up(&run(1));
+    remote.up(&run(2));
+    for what in [Happened::News(news), Happened::Gone { agent }] {
+        let machine = MachineId::from_random([1; 16]);
+        assert_eq!(events.try_recv().unwrap(), MeshEvent { machine, what });
+    }
+    assert!(events.try_recv().is_err(), "nothing else happened");
 }

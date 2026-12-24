@@ -16,14 +16,13 @@ use tokio::time::{Instant, sleep, timeout};
 use self::world::{
     Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at, roster,
 };
-use super::keep::DOUBT_AFTER;
 use super::*;
 use crate::backend::{Carry as _, Happened, Machine, MeshError, MeshEvent, Reach};
-use crate::conn::{ALIVE_EVERY, CLOSE_DEADLINE, Conn, OPEN_DEADLINE, dial};
+use crate::conn::{CLOSE_DEADLINE, Conn, DOUBT_AFTER, OPEN_DEADLINE, SIGN_EVERY, dial};
 use crate::host::HOST_CLOSE_DEADLINE;
 use crate::host::tests::{ended, one, page, settle, start, tell};
 use crate::link::Fresh;
-use crate::node::{Body, MachineId};
+use crate::node::{About, Body, MachineId, RunId};
 use crate::remote::AWAY_DEADLINE;
 use crate::roster::{Roster, RosterError};
 
@@ -149,8 +148,9 @@ async fn a_connection_that_was_only_slow_is_kept() {
 /// A connection that the computer of `roster` opens, without a node of its own.
 async fn dialled(wires: &Wires, roster: &Roster, seed: u8) -> Conn<DuplexStream> {
     let stream = wires.open(HOME, [10, 0, 0, seed].into()).await.unwrap();
-    let about = crate::node::About {
+    let about = About {
         machine: roster.machine().clone(),
+        run: RunId::from_random([seed; 16]),
         release: "0.1.0".to_owned(),
         can: std::collections::BTreeMap::new(),
         serves: crate::agents::SERVES,

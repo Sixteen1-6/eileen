@@ -9,9 +9,9 @@ use eileen_contracts::mesh::{AgentNews, name};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
-use super::NOT_ALLOWED;
+use super::{LAST_NEWS_DEADLINE, NOT_ALLOWED};
 use crate::conn::{Conn, End};
 use crate::host::Host;
 use crate::node::{Body, Heard, Refusal};
@@ -38,8 +38,8 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
     pub(super) fn new(conn: Conn<S>, host: Option<&Host>, remote: Option<Remote>) -> Self {
         // From before the first request is settled, so that no entry falls between the two.
         let orders = host.map(|host| Orders { host: host.clone(), news: host.news() });
-        if let Some(remote) = &remote {
-            remote.up();
+        if let (Some(remote), Some(peer)) = (&remote, conn.peer()) {
+            remote.up(&peer.run);
         }
         Self { conn, orders, remote }
     }
@@ -49,8 +49,8 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
         self.conn.heard_at()
     }
 
-    /// Runs the connection until it ends, or until the host has closed and the other computer was
-    /// told how each agent ended. Dropping the future loses nothing: call it again.
+    /// Runs the connection until it ends, or until the host has closed ([`End::HostClosed`]): then
+    /// call [`Link::close`]. Dropping the future loses nothing: call it again.
     pub(super) async fn run(&mut self) -> End {
         let Self { conn, orders, remote } = self;
         loop {
@@ -65,7 +65,7 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             let heard = tokio::select! {
                 biased;
                 heard = listen => heard,
-                told = entry(orders.as_mut()), if room => match told {
+                told = entry(orders.as_mut(), room) => match told {
                     Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
                     Ok(_) => return End::Cut,
                     Err(end) => return end,
@@ -100,17 +100,32 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
         }
     }
 
-    /// Tells the other computer what happened here last, and says goodbye.
-    pub(super) async fn close(mut self) {
-        if let Some(Orders { news, .. }) = &mut self.orders {
-            while let Ok(news) = news.try_recv() {
-                if fields(&news).is_none_or(|news| self.conn.tell(name::ENTRY, &news).is_err()) {
-                    break;
-                }
-            }
+    /// Says goodbye, and hears nothing more. If the host has closed, the other computer is told
+    /// first how each agent ended, for at most [`LAST_NEWS_DEADLINE`].
+    pub(super) async fn close(self) {
+        let Self { mut conn, orders, .. } = self;
+        if let Some(Orders { mut news, .. }) = orders
+            && news.is_closed()
+        {
+            drop(timeout(LAST_NEWS_DEADLINE, tell_rest(&mut conn, &mut news)).await);
         }
-        self.conn.close().await;
+        conn.close().await;
     }
+}
+
+/// Tells all that waits, until it has left.
+async fn tell_rest<S: AsyncRead + AsyncWrite>(
+    conn: &mut Conn<S>,
+    news: &mut Receiver<AgentNews>,
+) -> Result<(), End> {
+    while let Ok(news) = news.try_recv() {
+        if !conn.has_room() {
+            conn.flush().await?;
+        }
+        let news = fields(&news).ok_or(End::Cut)?;
+        conn.tell(name::ENTRY, &news).map_err(|_| End::Cut)?;
+    }
+    conn.flush().await
 }
 
 /// An entry as the event's fields.
@@ -121,9 +136,14 @@ fn fields(news: &AgentNews) -> Option<Body> {
     }
 }
 
-/// The next entry to tell.
-async fn entry(orders: Option<&mut Orders>) -> Result<Body, End> {
-    let Some(Orders { news, .. }) = orders else { return pending().await };
+/// The next entry to tell, if there is `room` for it.
+async fn entry(orders: Option<&mut Orders>, room: bool) -> Result<Body, End> {
+    let Some(Orders { host, news }) = orders else { return pending().await };
+    if !room {
+        // A home that does not read must not keep this computer from closing.
+        host.closed().await;
+        return Err(End::HostClosed);
+    }
     match news.recv().await {
         Ok(news) => fields(&news).ok_or(End::Cut),
         Err(RecvError::Closed) => Err(End::HostClosed),

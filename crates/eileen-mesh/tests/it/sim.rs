@@ -13,7 +13,7 @@ use eileen_mesh::conn::{
     Accepted, Conn, End, OPEN_DEADLINE, SILENT_AFTER, accept, dial, dial_pairing,
 };
 use eileen_mesh::link::{Desk, Fresh, LinkError, MachineKeys, PairingCode, PublicKey};
-use eileen_mesh::node::{About, Body, Heard, MachineId, TalkError};
+use eileen_mesh::node::{About, Body, Heard, MachineId, RunId, TalkError};
 use eileen_mesh::redial::Redial;
 use eileen_mesh::roster::Roster;
 use tokio::io::{
@@ -141,6 +141,7 @@ fn paired() -> (Roster, Roster) {
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::new(),
         serves: &[],
@@ -166,7 +167,7 @@ async fn pair_once(
     let Net { near, far, run, .. } = net;
     let code: [u8; 20] = std::array::from_fn(|_| draw.byte());
     let mut desk = Desk::default();
-    desk.open(PairingCode::from_random(code), None, Duration::ZERO).unwrap();
+    desk.open(PairingCode::from_random(code), None, Duration::ZERO);
     let (fresh_near, fresh_far) = (draw.fresh(), draw.fresh());
     let ends = async {
         tokio::join!(
@@ -175,7 +176,7 @@ async fn pair_once(
                 dial_pairing(near, one, code, None, fresh_near).await?.settle(ready(true)).await
             },
             async {
-                let offer = || desk.take(Duration::ZERO);
+                let offer = || desk.offer(Duration::ZERO);
                 match accept(far, two, about(), offer, fresh_far).await? {
                     Accepted::Meeting(meeting) => meeting.settle(ready(true)).await,
                     Accepted::Linked(_) => panic!("it asked to pair"),
@@ -316,6 +317,7 @@ async fn both_ends_notice_every_fault_and_no_message_is_changed_doubled_or_skipp
                     end,
                     End::Cut
                         | End::Silent
+                        | End::Held
                         | End::TurnedAway
                         | End::Link(LinkError::Late)
                         | End::Talk(TalkError::Late)

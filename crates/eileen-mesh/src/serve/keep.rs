@@ -14,7 +14,7 @@ use super::dial::dial;
 use super::link::Link;
 use super::net::Wire;
 use crate::backend::{Happened, MeshEvent, Reach};
-use crate::conn::{ALIVE_EVERY, Conn, End};
+use crate::conn::{Conn, DOUBT_AFTER, End};
 use crate::link::PublicKey;
 use crate::node::{MachineId, Peer};
 use crate::plain::one_line;
@@ -22,9 +22,6 @@ use crate::redial::Redial;
 use crate::remote::{AWAY_DEADLINE, Remote};
 use crate::roster::Paired;
 
-/// How long a connection may be quiet until its computer is dialled again beside it. A sign of life
-/// is late by then: whoever took the network away may have given it back with another address.
-pub(super) const DOUBT_AFTER: Duration = ALIVE_EVERY.saturating_add(Duration::from_secs(2));
 /// How often a connection in doubt is looked at, since it may only have been slow.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How long a connection must last until its end counts as a first failure again. Two copies of one

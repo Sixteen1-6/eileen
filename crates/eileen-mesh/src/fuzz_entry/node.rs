@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::node::{
-    About, Body, Heard, MAX_CAPABILITIES, MAX_NAME_BYTES, MAX_OPEN, MAX_TEXT_BYTES, MachineId, Talk,
+    About, Body, Heard, MAX_CAPABILITIES, MAX_NAME_BYTES, MAX_OPEN, MAX_TEXT_BYTES, MachineId,
+    RunId, Talk,
 };
 
 const SERVES: &[&str] = &["agent.start"];
@@ -14,6 +15,7 @@ const SERVES: &[&str] = &["agent.start"];
 pub(super) fn holds(data: &[u8]) -> Result<(), &'static str> {
     let about = About {
         machine: MachineId::from_random([1; 16]),
+        run: RunId::from_random([5; 16]),
         release: String::new(),
         can: BTreeMap::new(),
         serves: SERVES,

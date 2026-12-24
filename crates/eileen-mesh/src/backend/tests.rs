@@ -159,6 +159,15 @@ async fn a_wait_never_outlasts_its_time() {
     assert_eq!((state, took), (Ok(AgentState::Working), Duration::from_secs(60)), "as last seen");
 }
 
+#[test]
+fn an_agent_needs_somebody_unless_it_works_or_only_the_person_can_help_it() {
+    let needs = |state, question| needs_somebody(&Agent { question, ..agent(state) });
+    assert!(needs(AgentState::Idle, None) && needs(AgentState::Ended, None));
+    assert!(!needs(AgentState::Starting, None) && !needs(AgentState::Working, None));
+    assert!(needs(AgentState::Waiting, Some(4)), "it asks something");
+    assert!(!needs(AgentState::Waiting, None), "a permission, which is the person's to give");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_wait_goes_on_when_nothing_is_told_any_more() {
     let mut backend = fake(idle_at_three);
@@ -229,7 +238,8 @@ fn only_what_time_may_mend_may_pass() {
     for passes in [MeshError::Away(String::new()), MeshError::NoAnswer, refused(BUSY)] {
         assert!(passes.may_pass(), "{passes:?}");
     }
-    for stays in [MeshError::NoMachine, MeshError::Unreadable, refused("no_agent")] {
+    let never = [MeshError::NoMachine, MeshError::Restarted, MeshError::Unreadable];
+    for stays in never.into_iter().chain([refused("no_agent")]) {
         assert!(!stays.may_pass(), "{stays:?}");
     }
 }

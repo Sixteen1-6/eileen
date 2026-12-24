@@ -1,11 +1,9 @@
 //! The JSON objects between two nodes. A message is one of:
 //!
-//! - `{"hello": {"speaks": [1], "machine": "…", "release": "…", "can": {"…": 1}}}`
+//! - `{"hello": {"speaks": [1], "machine": "…", "run": "…", "release": "…", "can": {"…": 1}}}`
 //! - `{"id": 7, "ask": "…", "with": {…}}`
 //! - `{"id": 7, "ok": {…}}` or `{"id": 7, "no": {"code": "…", "text": "…"}}`
 //! - `{"event": "…", "with": {…}}`
-//!
-//! A node with nothing else to say sends the event `alive` ([`crate::conn`]).
 //!
 //! What is missing but not needed reads as empty; what is not known is passed over.
 
@@ -14,7 +12,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::{
-    About, BAD_REQUEST, Body, MAX_CAPABILITIES, MachineId, Refusal, VERSIONS, cut, is_name,
+    About, BAD_REQUEST, Body, MAX_CAPABILITIES, MachineId, Refusal, RunId, VERSIONS, cut, is_name,
 };
 
 /// A version no release will ever speak, and a capability none will have.
@@ -49,6 +47,7 @@ pub(super) enum Message {
 pub(super) struct Hello {
     pub(super) speaks: Vec<u64>,
     pub(super) machine: Option<MachineId>,
+    pub(super) run: Option<RunId>,
     pub(super) release: String,
     pub(super) can: BTreeMap<String, u64>,
 }
@@ -96,6 +95,7 @@ fn read_hello(hello: &Body) -> Hello {
     Hello {
         speaks: speaks.into_iter().flatten().filter_map(Value::as_u64).collect(),
         machine: text("machine").and_then(MachineId::parse),
+        run: text("run").and_then(RunId::parse),
         release: cut(text("release").unwrap_or_default()),
         can: can
             .into_iter()
@@ -114,6 +114,7 @@ pub(super) fn hello(about: &About) -> Vec<u8> {
     write(&json!({"hello": {
         "speaks": speaks,
         "machine": about.machine.as_str(),
+        "run": about.run.as_str(),
         "release": cut(&about.release),
         "can": can,
     }}))

@@ -8,12 +8,16 @@
 //!   address is taken at once, however long the old connection seems to live.
 //! - **A quiet connection is doubted.** The home is dialled again beside it, and the old connection
 //!   goes on until the new one has greeted.
+//! - **Strangers wait outside.** Whoever connects has a few seconds to prove who it is, in one of
+//!   [`MAX_STRANGERS`] places. Once those are taken the newcomer gets the oldest of whoever holds
+//!   the most, so nobody can keep a paired computer out by connecting over and over.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended before a computer that closes says goodbye.
+//! - A home hears how each agent ended before a computer that closes says goodbye, if it takes
+//!   that in within [`LAST_NEWS_DEADLINE`].
 //!
 //! # Prior art
 //!
@@ -23,9 +27,8 @@
 //! - Taken: all places are dialled at once, each a little after the one before, and the first on
 //!   which the computer proves itself wins (all three).
 //! - Better here: the newest connection takes the place of the older, where Syncthing refuses it
-//!   until the old one has been silent for five minutes. A quiet connection is replaced before it
-//!   is given up, where all three first wait for its end. And strangers who hold every place that
-//!   is not linked yet lose them to whoever comes, where Syncthing and libp2p refuse the newcomer.
+//!   until the old one has been silent for five minutes. And a quiet connection is replaced before
+//!   it is given up, where Syncthing and Tailscale first wait for its end.
 
 mod dial;
 mod keep;
@@ -37,6 +40,8 @@ mod several;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 pub use self::listen::MAX_STRANGERS;
 pub use self::net::{Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Node, NodeError, Parts, Service};
@@ -45,3 +50,5 @@ use crate::conn::End;
 
 /// Refused: the asking computer is not one this computer takes orders from.
 pub const NOT_ALLOWED: &str = "not_allowed";
+/// How long a home has to take in what it was not told yet, once this computer's host has closed.
+pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);

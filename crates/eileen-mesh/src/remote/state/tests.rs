@@ -1,6 +1,7 @@
 //! [`State`] against a computer and a network that each seed draws: connections are cut with
 //! requests, pages and news on their way, pages come short or late, news goes missing, old
-//! entries are dropped, and Eileen starts again over there. A failure names its seed.
+//! entries are dropped, and Eileen starts again over there. Whoever asks stops waiting, and asks
+//! the same again at any time. A failure names its seed.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
@@ -96,6 +97,8 @@ struct Seen {
     cuts: u32,
     late: u32,
     answered: u32,
+    again: u32,
+    restarted: u32,
 }
 
 /// The two computers and what is on its way between them.
@@ -107,10 +110,14 @@ struct World {
     have: BTreeMap<AgentId, u64>,
     /// The agents that home knows have ended or are gone.
     over: BTreeSet<AgentId>,
+    /// How many orders were asked. Each says its number.
     asked: u64,
-    waiting: BTreeMap<u64, Receiver<Answer>>,
-    /// Orders that nobody waited for any more before they were made.
-    unwanted: BTreeSet<u64>,
+    /// Those that were asked again.
+    again: BTreeSet<u64>,
+    /// Those that somebody waits for, each with what [`State`] calls it.
+    waiting: Vec<(u64, u64, Receiver<Answer>)>,
+    /// The first run that each was made of.
+    made: BTreeMap<u64, u8>,
 
     up: bool,
     id: u64,
@@ -118,10 +125,18 @@ struct World {
     there: VecDeque<(u64, String, Body)>,
     back: VecDeque<Heard>,
 
+    /// The other computer's run, and what it did since it started.
+    run: u8,
     agents: BTreeMap<AgentId, Kept>,
+    did: BTreeSet<u64>,
     started: u128,
+    /// All that was ever done, in order.
     done: Vec<u64>,
     seen: Seen,
+}
+
+fn run(number: u8) -> RunId {
+    RunId::from_random([number; 16])
 }
 
 impl World {
@@ -143,8 +158,18 @@ impl World {
                 let ended = self.agents.iter().find(|(_, kept)| kept.ended).map(|(id, _)| *id);
                 self.agents.retain(|id, _| Some(*id) != ended);
             }
-            12..=13 => self.order(),
-            14 => self.give_up(),
+            12 => {
+                self.asked += 1;
+                self.order(self.asked);
+            }
+            13 if draw.below(4) == 0 && self.asked > 0 => {
+                // One of the latest, whatever became of it.
+                let number = self.asked - draw.below(self.asked.min(4));
+                self.again.insert(number);
+                self.seen.again += 1;
+                self.order(number);
+            }
+            13..=14 => self.give_up(draw),
             15..=20 => self.settle(draw),
             21..=28 => self.deliver(),
             29 => {
@@ -155,8 +180,11 @@ impl World {
                 }
             }
             30 if draw.below(8) == 0 => {
+                // It starts again, and has forgotten everything.
                 self.cut();
                 self.agents.clear();
+                self.did.clear();
+                self.run += 1;
             }
             _ if !self.up => self.link(),
             _ if draw.below(4) == 0 => self.cut(),
@@ -174,7 +202,9 @@ impl World {
 
     fn link(&mut self) {
         self.up = true;
-        self.state.up();
+        for happened in self.state.up(&run(self.run)) {
+            self.happened(happened);
+        }
         self.make();
     }
 
@@ -182,10 +212,16 @@ impl World {
         if !self.up {
             return;
         }
-        let Self { state, open, there, id, .. } = self;
+        let Self { state, open, there, id, made, run, waiting, seed, .. } = self;
         state.make(|name, with| {
             if open.len() > MAX_READS + 4 {
                 return Err(AskError::Full.into());
+            }
+            if name == ORDER {
+                let number = with["number"].as_u64().unwrap();
+                let wanted = waiting.iter().any(|(waits, ..)| *waits == number);
+                assert!(wanted, "seed {seed}: nobody waits for {number}");
+                made.entry(number).or_insert(*run);
             }
             *id += 1;
             open.insert(*id);
@@ -213,22 +249,41 @@ impl World {
         }
     }
 
-    fn order(&mut self) {
+    /// Somebody asks for order `number`, and waits for its answer.
+    fn order(&mut self, number: u64) {
         let (asker, answer) = channel();
-        let with = json!({ "number": self.asked + 1 }).as_object().unwrap().clone();
-        if let Some(number) = self.state.ask(ORDER, with, asker) {
-            self.asked += 1;
-            assert_eq!(number, self.asked);
-            self.waiting.insert(number, answer);
-            self.make();
+        let with = json!({ "number": number }).as_object().unwrap().clone();
+        let given = self.state.ask(ORDER, with, asker).unwrap();
+        self.waiting.push((number, given, answer));
+        self.make();
+    }
+
+    /// Whoever asked last waits no more.
+    fn give_up(&mut self, draw: &mut Draw) {
+        let Some((number, given, mut answer)) = self.waiting.pop() else { return };
+        if let Ok(answer) = answer.try_recv() {
+            self.answered(number, answer);
+        } else if draw.below(2) == 0 {
+            // Its time is over. Otherwise it is just gone.
+            let made = self.state.give_up(given).unwrap();
+            assert!(!made || self.made.contains_key(&number), "seed {}: {number}", self.seed);
         }
     }
 
-    fn give_up(&mut self) {
-        if let Some((number, _)) = self.waiting.pop_last()
-            && self.state.orders.get(&number).is_some_and(|order| !order.open)
-        {
-            self.unwanted.insert(number);
+    fn answered(&mut self, number: u64, answer: Answer) {
+        let seed = self.seed;
+        match answer {
+            Ok(answer) => {
+                assert_eq!(answer["number"], number, "seed {seed}: another one's answer");
+                assert!(self.done.contains(&number), "seed {seed}: {number} was not done");
+                self.seen.answered += 1;
+            }
+            Err(MeshError::Restarted) => {
+                let first = self.made.get(&number).copied().unwrap();
+                assert!(first < self.run, "seed {seed}: {number} was asked of no run before");
+                self.seen.restarted += 1;
+            }
+            Err(error) => panic!("seed {seed}: {number}: {error}"),
         }
     }
 
@@ -246,8 +301,9 @@ impl World {
             }
             _ => {
                 let number = with["number"].as_u64().unwrap();
-                assert!(!self.unwanted.contains(&number), "seed {}: {number}", self.seed);
-                if !self.done.contains(&number) {
+                if self.did.insert(number) {
+                    let twice = self.done.contains(&number);
+                    assert!(!twice, "seed {}: {number} was done twice", self.seed);
                     self.done.push(number);
                 }
                 Ok(with)
@@ -330,12 +386,10 @@ impl World {
         }
         let mut left = self.have.keys().filter(|agent| !self.agents.contains_key(agent));
         assert!(left.all(|agent| self.over.contains(agent)), "seed {seed}: not said to be gone");
-        assert!(self.done.is_sorted(), "seed {seed}: done out of order: {:?}", self.done);
-        for (number, mut answer) in self.waiting {
-            let answer = answer.try_recv().unwrap().unwrap();
-            assert_eq!(answer["number"], number, "seed {seed}: another one's answer");
-            assert!(self.done.contains(&number), "seed {seed}: {number} was not done");
-            self.seen.answered += 1;
+        let once = self.done.iter().filter(|number| !self.again.contains(number));
+        assert!(once.is_sorted(), "seed {seed}: done out of order: {:?}", self.done);
+        for (number, _, mut answer) in std::mem::take(&mut self.waiting) {
+            self.answered(number, answer.try_recv().unwrap());
         }
         self.seen
     }
@@ -350,16 +404,19 @@ fn every_entry_is_told_once_and_every_order_done_whatever_the_network_does() {
         for _ in 0..STEPS {
             world.step(&mut draw);
         }
-        let Seen { told, lost, gone, cuts, late, answered } = world.rest(&mut draw);
+        let seen = world.rest(&mut draw);
+        let Seen { told, lost, gone, cuts, late, answered, again, restarted } = seen;
         all.told += told;
         all.lost += lost;
         all.gone += gone;
         all.cuts += cuts;
         all.late += late;
         all.answered += answered;
+        all.again += again;
+        all.restarted += restarted;
     }
-    let Seen { told, lost, gone, cuts, late, answered } = all;
-    let each = [told, lost, gone, cuts, late, answered];
+    let Seen { told, lost, gone, cuts, late, answered, again, restarted } = all;
+    let each = [told, lost, gone, cuts, late, answered, again, restarted];
     assert!(each.iter().all(|times| *times > 1000), "{all:?}");
 }
 
@@ -380,7 +437,7 @@ impl Wire {
 
     /// Links, and has the list answered.
     fn link(&mut self, state: &mut State, list: Result<Body, Refusal>) -> Vec<Happened> {
-        state.up();
+        assert_eq!(state.up(&run(1)), []);
         let made = self.made(state);
         assert_eq!(made[0].1, name::LIST, "it comes first");
         state.heard(Heard::Answer { id: made[0].0, answer: list })
@@ -401,7 +458,7 @@ const fn runs(last: u64) -> Kept {
 fn what_was_done_before_the_first_list_is_history() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     let _answer = order(&mut state, ORDER);
-    state.up();
+    state.up(&run(1));
     let made = wire.made(&mut state);
     assert_eq!(made.len(), 1, "an agent started before it would be taken for an old one");
     let answer = Ok(listed([(id(1), runs(7))]));
@@ -428,14 +485,62 @@ fn a_list_that_is_refused_holds_up_no_order() {
 }
 
 #[test]
-fn an_agent_whose_numbers_start_over_is_gone_and_another_is_there() {
+fn a_run_that_forgot_what_it_was_asked_is_not_asked_it_again() {
     let (mut state, mut wire) = (State::default(), Wire::default());
-    wire.link(&mut state, Ok(listed([(id(1), runs(7))])));
-    let told = wire.link(&mut state, Ok(listed([(id(1), runs(6))])));
-    assert_eq!(told, [Happened::Gone { agent: id(1) }]);
+    wire.link(&mut state, Ok(listed([(id(1), runs(7)), (id(2), Kept { ended: true, ..runs(3) })])));
+    let mut made = [name::START, name::LIST, name::READ].map(|name| order(&mut state, name));
+    assert_eq!(wire.made(&mut state).len(), 3);
+    let mut waits = order(&mut state, name::TELL);
+
+    let gone = Happened::Gone { agent: id(1) };
+    assert_eq!(state.up(&run(2)), [gone], "and the other one ended before");
+    let again = wire.made(&mut state);
+    let names: Vec<_> = again.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!(names, [name::LIST, name::LIST, name::READ, name::TELL]);
+    assert_eq!(made[0].try_recv().unwrap(), Err(MeshError::Restarted));
+    for answer in made[1..].iter_mut().chain([&mut waits]) {
+        assert!(answer.try_recv().is_err(), "it is on its way");
+    }
+    // An agent it has now is another one, also under the same id.
+    let answer = Ok(listed([(id(1), runs(2))]));
+    assert_eq!(state.heard(Heard::Answer { id: again[0].0, answer }), []);
     let made = wire.made(&mut state);
-    let page = Heard::Answer { id: made[0].0, answer: Ok(runs(6).page(id(1), 0, 10)) };
-    assert_eq!(state.heard(page).len(), 6, "all of its entries");
+    let page = Heard::Answer { id: made[0].0, answer: Ok(runs(2).page(id(1), 0, 10)) };
+    assert_eq!(state.heard(page).len(), 2, "all of its entries");
+}
+
+#[test]
+fn what_an_earlier_run_was_asked_to_do_is_never_asked_of_a_later_one() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    let first = order(&mut state, ORDER);
+    assert_eq!(wire.made(&mut state).len(), 1);
+    // Whoever asked is gone, and asks the same again: once before the computer returns, and then
+    // after it did.
+    drop(first);
+    let mut again = order(&mut state, ORDER);
+    for restart in 2..5 {
+        assert_eq!(state.up(&run(restart)), []);
+        assert_eq!(wire.made(&mut state).len(), 1, "only the list");
+        assert_eq!(again.try_recv().unwrap(), Err(MeshError::Restarted));
+        again = order(&mut state, ORDER);
+    }
+}
+
+#[test]
+fn only_so_many_requests_are_remembered() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    for restart in 2..4 {
+        for number in 0..=REMEMBERED {
+            let _answer = order(&mut state, &format!("{restart} {number}"));
+            let made = wire.made(&mut state);
+            state.heard(Heard::Answer { id: made.last().unwrap().0, answer: Ok(Body::new()) });
+        }
+        assert_eq!(state.asked.len(), REMEMBERED);
+        state.up(&run(restart));
+        assert_eq!((state.asked.len(), state.asked_before.len()), (0, REMEMBERED));
+    }
 }
 
 /// A home that has heard of entry 9 of an agent and has none before it.
@@ -496,7 +601,7 @@ fn a_page_that_is_refused_waits_for_more_to_read() {
 fn what_gets_no_answer_in_time_is_asked_again_over_the_same_connection() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     let mut answer = order(&mut state, ORDER);
-    state.up();
+    state.up(&run(1));
     let mut late = |state: &mut State, name: &str| {
         for _ in 0..2 {
             let made = wire.made(state);
@@ -509,6 +614,7 @@ fn what_gets_no_answer_in_time_is_asked_again_over_the_same_connection() {
     let list = late(&mut state, name::LIST);
     assert_eq!(state.heard(Heard::Answer { id: list, answer: Ok(listed([])) }), []);
     let asked = late(&mut state, ORDER);
+    assert_eq!(state.asked.len(), 1, "remembered once, however often it is made");
     assert_eq!(state.heard(Heard::Answer { id: asked, answer: Ok(Body::new()) }), []);
     assert_eq!(answer.try_recv().unwrap(), Ok(Body::new()));
     assert_eq!(state.heard(runs(2).news(id(1))), []);

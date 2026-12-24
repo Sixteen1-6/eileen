@@ -24,7 +24,7 @@ use crate::backend::{Carry, Machine, MeshError, MeshEvent, Pending, Reach};
 use crate::conn::{Conn, End};
 use crate::host::Host;
 use crate::link::{Fingerprint, Fresh, KEY_BYTES, LinkError, PublicKey};
-use crate::node::{About, Body, MachineId, Peer, Refusal};
+use crate::node::{About, Body, MachineId, Peer, Refusal, RunId};
 use crate::remote::Remote;
 use crate::roster::{Paired, Roster, RosterError};
 
@@ -61,6 +61,9 @@ impl fmt::Debug for Parts {
 /// Why a node did not do what it was told.
 #[derive(Debug, Error)]
 pub enum NodeError {
+    /// The OS gave no random bytes.
+    #[error("this computer has no random bytes to give: {0}")]
+    NoRandom(#[source] io::Error),
     /// The change cannot be made.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -70,6 +73,8 @@ pub enum NodeError {
 }
 
 struct Shared {
+    /// This run, the same on every connection.
+    run: RunId,
     keep: Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>,
     host: Host,
     release: String,
@@ -114,11 +119,13 @@ impl fmt::Debug for Node {
 
 impl Node {
     /// The node, and its half that runs once. Neither does anything yet.
-    #[must_use]
-    pub fn new(parts: Parts) -> (Self, Service) {
+    pub fn new(parts: Parts) -> Result<(Self, Service), NodeError> {
         let Parts { roster, keep, host, release, random, clock, network } = parts;
+        let mut run = [0; 16];
+        random(&mut run).map_err(NodeError::NoRandom)?;
         let book = Book { roster: Arc::new(roster), known: BTreeMap::new(), running: false };
         let node = Self(Arc::new(Shared {
+            run: RunId::from_random(run),
             keep,
             host,
             release,
@@ -130,7 +137,7 @@ impl Node {
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
-        (node.clone(), Service(node))
+        Ok((node.clone(), Service(node)))
     }
 
     /// What this computer's person compares with what another computer shows.
@@ -148,15 +155,16 @@ impl Node {
     /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
     /// go on until somebody stops them.
     pub async fn forget(&self, key: PublicKey) -> Result<Paired, NodeError> {
-        self.change(|roster| roster.forget(key)).await
+        let (forgotten, kept) = self.change(|roster| roster.forget(key)).await?;
+        kept.map(|()| forgotten).map_err(NodeError::NotKept)
     }
 
     /// Changes who is paired, here and then where that is stored, and waits until the computers
-    /// that are no longer paired as they were are left.
+    /// that are no longer paired as they were are left. Also gives whether it could be stored.
     async fn change<T>(
         &self,
         change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
-    ) -> Result<T, NodeError> {
+    ) -> Result<(T, io::Result<()>), RosterError> {
         let turn = Arc::clone(&self.0.changes).lock_owned().await;
         let (made, bytes, left) = {
             let mut book = self.book();
@@ -176,8 +184,7 @@ impl Node {
         for keeper in left {
             drop(keeper.await);
         }
-        kept.unwrap_or_else(|panicked| Err(panicked.into())).map_err(NodeError::NotKept)?;
-        Ok(made)
+        Ok((made, kept.unwrap_or_else(|panicked| Err(panicked.into()))))
     }
 
     /// Makes the book follow the roster. Gives the tasks that now leave a computer.
@@ -233,15 +240,12 @@ impl Node {
         if self.roster().find(key).and_then(Paired::machine) == Some(machine) {
             return Ok(());
         }
-        match self.change(|roster| roster.met(key, machine)).await {
-            Ok(_) => Ok(()),
-            Err(NodeError::Roster(error)) => Err(error),
-            Err(NodeError::NotKept(error)) => {
-                // It gives the same id again after the next start.
-                tracing::warn!(%error, "the id of a paired computer could not be stored");
-                Ok(())
-            }
+        let (_, kept) = self.change(|roster| roster.met(key, machine)).await?;
+        if let Err(error) = kept {
+            // It gives the same id again after the next start.
+            tracing::warn!(%error, "the id of a paired computer could not be stored");
         }
+        Ok(())
     }
 
     /// Hands a connection that a paired computer opened to the task that keeps it.
@@ -281,6 +285,7 @@ impl Node {
     pub(super) fn about(&self) -> About {
         About {
             machine: self.roster().machine().clone(),
+            run: self.0.run.clone(),
             release: self.0.release.clone(),
             can: BTreeMap::new(),
             serves: SERVES,
@@ -358,8 +363,8 @@ pub struct Service(Node);
 
 impl Service {
     /// Keeps the connections to the paired computers, and answers those who come to `listener`,
-    /// until `stop` ends. Then it ends the agents here while their homes still listen, and says
-    /// goodbye: it is done in [`crate::host::HOST_CLOSE_DEADLINE`] and a little more.
+    /// until `stop` ends. Then it ends the agents here, tells their homes, and says goodbye. That
+    /// takes [`HOST_CLOSE_DEADLINE`], [`LAST_NEWS_DEADLINE`] and [`CLOSE_DEADLINE`] at the most.
     ///
     /// Nobody gives this computer an order before this is polled. So end first whatever agents an
     /// earlier run left behind when it crashed.

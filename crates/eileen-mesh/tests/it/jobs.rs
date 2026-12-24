@@ -154,6 +154,7 @@ fn node(roster: Roster, host: Host, network: Box<dyn Network>, mut draw: Draw) -
         clock: Arc::new(ManualClock::new(WallTime(5))),
         network,
     })
+    .unwrap()
 }
 
 type Home = Carried<Node>;

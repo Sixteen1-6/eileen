@@ -12,16 +12,18 @@ use tokio::time::sleep;
 use super::*;
 use crate::agents::SERVES;
 use crate::backend::{Happened, MeshEvent};
-use crate::conn::{Accepted, accept, dial};
+use crate::conn::tests::slow;
+use crate::conn::{Accepted, CLOSE_DEADLINE, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
-use crate::node::{About, MachineId};
+use crate::node::{About, MachineId, RunId};
 use crate::roster::Roster;
 
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::new(),
         serves: SERVES,
@@ -31,11 +33,16 @@ fn about() -> About {
 
 /// The asking computer's end of a connection, and the host's.
 async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    linked_over(duplex(room)).await
+}
+
+async fn linked_over(
+    (near, far): (DuplexStream, DuplexStream),
+) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
     let roster = |seed: u8| Roster::new([seed; 16], [seed; 32]).unwrap();
     let (mut asks, mut runs) = (roster(1), roster(2));
     asks.pair(runs.keys().public(), "runs", None).unwrap();
     runs.pair(asks.keys().public(), "asks", Some("asks:4848")).unwrap();
-    let (near, far) = duplex(room);
     let (near, far) = tokio::join!(
         dial(near, &asks, runs.keys().public(), about(), Fresh::new([3; 33])),
         accept(far, &runs, about(), || None, Fresh::new([4; 33])),
@@ -191,21 +198,63 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_happened_just_before_the_goodbye_is_told_first() {
+async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes() {
+    let host = host();
+    // What waits to be sent takes longer than a goodbye may.
+    let (mut home, here) = linked_over(slow(768 * 1024)).await;
+    let serves = async {
+        let (end, here) = talk(here, Some(&host), None).await;
+        here.close().await;
+        end
+    };
+    let closes = async {
+        settle().await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        settle().await;
+        host.close().await;
+    };
+    let hears = async {
+        let mut last = None;
+        loop {
+            match home.next().await {
+                Ok(Heard::Event { with, .. }) => last = Some(with),
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, last.unwrap()),
+            }
+        }
+    };
+    let (end, (), (heard_end, last)) = tokio::join!(serves, closes, hears);
+    assert_eq!((end, heard_end), (End::HostClosed, End::Closed), "a goodbye, not a cut");
+    let last: AgentNews = serde_json::from_value(Value::Object(last)).unwrap();
+    assert_eq!(last.entry.event, ended(AgentEnd::NodeClosed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_than_that() {
+    let host = host();
+    let (_home, here) = linked(256).await;
+    let closes = async {
+        settle().await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        settle().await;
+        host.close().await;
+        Instant::now()
+    };
+    let ((end, here), closed) = tokio::join!(talk(here, Some(&host), None), closes);
+    assert_eq!((end, closed.elapsed()), (End::HostClosed, Duration::ZERO));
+    here.close().await;
+    assert_eq!(closed.elapsed(), LAST_NEWS_DEADLINE + CLOSE_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_is_left_while_this_computer_goes_on_is_told_nothing_more() {
     let host = host();
     let (mut home, here) = linked(1 << 16).await;
     let here = Link::new(here, Some(&host), None);
     host.ask(name::START, start(1, "work")).unwrap();
     settle().await;
     here.close().await;
-    let mut entries = 0;
-    let end = loop {
-        match home.next().await {
-            Ok(heard) => entries += usize::from(matches!(heard, Heard::Event { .. })),
-            Err(end) => break end,
-        }
-    };
-    assert_eq!((entries, end), (page(&host, 1).entries.len(), End::Closed));
+    assert_eq!(home.next().await, Err(End::Closed));
 }
 
 #[tokio::test(start_paused = true)]
