@@ -297,6 +297,11 @@ jobs:
         # so the step above never lints what eileen-cli links. Libraries and binaries alone leave
         # dev-dependencies out, and with them those features.
         run: cargo clippy --workspace --locked -- -D warnings
+      - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
+        # BUILD.md section 4.1: nothing links the library, so only the tests need it, and the
+        # clippy steps above still build without it. With it eileen-speech's `onnx::tests` open
+        # the pinned file and read which build it is, and under CI they fail without it.
+        run: cargo xtask fetch-native --print-env >> "$GITHUB_ENV"
       - name: Tests
         # The ci profile runs every test after a failure (fail-fast = false in
         # .config/nextest.toml), so one failed run writes every changed snapshot.
