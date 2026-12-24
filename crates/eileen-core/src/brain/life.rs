@@ -1,5 +1,5 @@
 //! The primary brain process's life (BUILD.md section 2.3, "Lifecycle": the core recycles the
-//! brain "after a crash"). The runtime starts the primary before the core's first step, so it
+//! brain "after a crash"). The harness starts the primary as the run starts, unasked, so it
 //! begins as starting. Its `Ready` makes it up; its `Exited`, while starting or up, makes it
 //! down, and the core sends `BrainCmd::Start` for it after one backoff step: the speech
 //! process's, 1 s doubling to 60 s, starting again from 1 s once a process stayed up for a

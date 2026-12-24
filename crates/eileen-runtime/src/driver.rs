@@ -2,6 +2,8 @@
 //! [`eileen_core::Core`], feeds it every input and carries its effects to the components that
 //! claim them.
 //!
+//! - **The first step.** The core takes it as the run starts, before any component does and with
+//!   nothing sent (the `start` submodule).
 //! - **Inputs.** Components send through one bounded [`eileen_rt::channel`]; a full queue answers
 //!   [`Backpressure`] at once and never grows. A component sends an envelope's `seq` and times as
 //!   zero (a non-zero `seq` fails a soft assertion) and fills its `TraceCtx`. The input queue's
@@ -38,6 +40,8 @@
 //!   input queue, and gives the components [`Limits::stop_within`] to end; it aborts the rest.
 //!   A run that ends any other way, by a panic in the core's step or by its caller dropping it,
 //!   still triggers the shutdown and aborts every component's task.
+//!
+//! [`ComponentCtx`]: eileen_contracts::ports::ComponentCtx
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +57,7 @@ use std::time::Duration;
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, TimerId};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx};
 use eileen_contracts::ports::{
-    Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
+    Backpressure, Component, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_core::{Core, CoreConfig, CorePorts};
@@ -67,6 +71,7 @@ use tokio::time::Instant;
 use tracing::field::Empty;
 
 mod recorder;
+mod start;
 mod timing;
 
 use recorder::Recorder;
@@ -90,7 +95,9 @@ pub const HUD_EVERY: Duration = Duration::from_millis(100);
 pub struct Limits {
     /// The core's input queue: inputs past it are refused with [`Backpressure`].
     pub inputs: NonZeroUsize,
-    /// Each component's effect queue: when one is full, the driver waits for room, in order.
+    /// Each component's effect queue, for the whole run: it holds at least this many, and as
+    /// many as the core's first step asks for when that is more. When one is full, the driver
+    /// waits for room, in order.
     pub effects: NonZeroUsize,
     /// How long the components have to end after shutdown before their tasks are aborted.
     pub stop_within: Duration,
@@ -172,6 +179,8 @@ pub enum RunError {
 
 /// Asks a run to stop, and tells every component it is stopping: each [`ComponentCtx`] holds a
 /// clone as its [`ShutdownSignal`].
+///
+/// [`ComponentCtx`]: eileen_contracts::ports::ComponentCtx
 #[derive(Debug, Clone)]
 pub struct Shutdown(Arc<watch::Sender<bool>>);
 
@@ -271,31 +280,14 @@ impl Driver {
         let Self { machine, recorder, data_dir, session, clock, limits } = self;
         let routes = Routes::claim(&components)?;
         let (sink, inputs) = channel::bounded(INPUT_QUEUE, limits.inputs);
-        let mut outlets = Vec::with_capacity(components.len());
-        let mut tasks = Vec::with_capacity(components.len());
-        for component in components {
-            let name = component.name();
-            let (outlet, effects) = channel::bounded(name, limits.effects);
-            let ctx = ComponentCtx {
-                inputs: Box::new(Inputs(sink.clone())),
-                effects: Box::new(Effects(effects)),
-                data_dir: data_dir.clone(),
-                session,
-                shutdown: Box::new(shutdown.clone()),
-            };
-            let handle = eileen_rt::task::spawn(name, component.start(ctx));
-            tasks.push(Some(Task { name, handle }));
-            outlets.push(Some(outlet));
-        }
-        drop(sink);
         let origin = (Instant::now(), clock.mono());
         let mut run = Run {
             machine,
             recorder,
             clock,
             inputs: Some(inputs),
-            outlets,
-            tasks,
+            outlets: Vec::with_capacity(components.len()),
+            tasks: Vec::with_capacity(components.len()),
             routes,
             timers: Timers::default(),
             hud: HudPace::default(),
@@ -309,7 +301,10 @@ impl Driver {
         };
         // A panic in the core's step, or the caller dropping this future, skips `finish`:
         // dropping `run` then triggers the shutdown and aborts every component's task.
-        let outcome = run.drive().await;
+        let outcome = match run.start(components, sink, &data_dir, session, limits.effects).await {
+            Ok(Flow::Continue) => run.drive().await,
+            ended => ended.map(|_| ()),
+        };
         run.finish(limits.stop_within).await;
         outcome
     }
@@ -523,8 +518,14 @@ impl Run {
         self.step(input.ctx, input.body, stamp).await
     }
 
-    /// Gives an input its place, steps the core with it at `mono` and routes the effects.
+    /// Steps the core with an input at `mono` and routes the effects.
     async fn step(&mut self, ctx: TraceCtx, body: Input, mono: MonoTime) -> Result<Flow, RunError> {
+        let effects = self.advance(ctx, body, mono);
+        self.carry(effects).await
+    }
+
+    /// Gives an input its place and steps the core with it at `mono`, which gives the effects.
+    fn advance(&mut self, ctx: TraceCtx, body: Input, mono: MonoTime) -> Vec<Envelope<Effect>> {
         self.seq = self.seq.saturating_add(1);
         self.last = mono;
         let at = self.clock.wall();
@@ -541,7 +542,11 @@ impl Run {
         self.recorder.capture(&input);
         span.in_scope(|| self.machine.step(mono, input, &mut effects));
         span.record("effects", effects.len());
-        drop(span);
+        effects
+    }
+
+    /// Routes a step's effects, in order.
+    async fn carry(&mut self, mut effects: Vec<Envelope<Effect>>) -> Result<Flow, RunError> {
         let mut flow = Ok(Flow::Continue);
         for effect in effects.drain(..) {
             flow = self.route(effect).await;

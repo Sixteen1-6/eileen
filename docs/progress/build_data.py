@@ -82,14 +82,14 @@ S1_LINUX = {
     "wp2/supervisor-callers": (
         ("wp2/supervisor-callers", "wp10/ipc-linux-callers", "wp10/supervisor-tree-kill",
          "wp10/jobs-by-parents-walk", "wp10/run-adopts-orphans"),
-        "Linux checks its callers and has the registry, and a cancel ends what runs below the "
-        "session. Until the rest merges, the commands a worker runs fall outside its job, and one "
-        "whose parent has exited outlives the cancel; a Windows job holds them."),
+        "Linux checks its callers and has the registry, the commands a worker runs belong to its "
+        "job, and a cancel ends what runs below the session. One whose parent has exited still "
+        "outlives the cancel; a Windows job holds it."),
     "wp2/path-probe-trait": (SHARED, "The trait and its fake are neutral. The run's use of a probe "
                                      "counts under path classes."),
     "wp2/shell-local-time": (
         ("wp10/linux-local-time", "wp10/cli-wire-shell-linux"),
-        "Eileen tells the time in UTC on Linux until eileen run is given Linux's zone reader."),
+        "eileen run has Linux's own zone reader, so Eileen tells the local time there."),
     "wp2/speech-transport": (SHARED, "Neutral code, over Linux's own sockets and caller checks."),
     "wp2/driver": (SHARED, "The driver loop is neutral code."),
     "wp2/driver-loop": (SHARED, "The event bus and the console view are neutral code."),
@@ -98,21 +98,21 @@ S1_LINUX = {
     "wp2/path-classes": (
         ("wp2/path-classes", "wp10/path-probe-linux", "wp10/path-rules-linux",
          "wp10/path-classes-linux", "wp10/path-places-linux", "wp10/cli-wire-shell-linux"),
-        "The run's servers have Linux's probe, but the classes read Windows' paths alone, so on Linux "
-        "no path a worker names is allowed. Linux still needs its own grammar in the classes "
-        "(wp10/path-classes-linux) and its lists of credential, browser and toolchain folders "
-        "(wp10/path-places-linux)."),
+        "The run's servers class a worker's paths in Linux's own form (wp10/path-classes-linux), with "
+        "its lists of credential, browser and toolchain folders (wp10/path-places-linux) and Linux's "
+        "probe. No job by the real claude has run there yet."),
     "wp2/shell-tray": (
         ("wp10/shell-tray", "wp10/shell-shortcuts-holder", "wp10/shell-mute-inputs",
-         "wp10/shell-component-mute", "wp10/portal-press-unmutes"),
-        "Both systems' tray and hotkey are built, and eileen run starts Linux's alone so far. Linux's "
-        "can mute but not unmute. The proposed rule lets the hotkey unmute on Ubuntu 26.04; the tray "
-        "would stay mute-only, and 24.04 gains nothing."),
+         "wp10/shell-component-mute", "wp10/cli-wire-shell-linux", "wp10/portal-press-unmutes"),
+        "eileen run starts the tray and the hotkey on both systems. On Ubuntu 26.04 the hotkey mutes "
+        "and unmutes and the tray only mutes, tested against stand-ins and not yet seen on a real "
+        "desktop. 24.04 has no portal for the hotkey, so there only a restart unmutes."),
     "wp2/s1-live": (
-        ("wp2/s1-live", "wp10/cli-wire-shell-linux", "wp10/run-speakers-linux"),
-        "On Linux this also needs every Linux branch of the steps it is built from. A Linux run "
-        "plays through its speakers since wp10/run-speakers-linux. If wp2/s1-live wires the "
-        "microphone for Windows alone, Linux needs a branch for that too."),
+        ("wp2/s1-live", "wp10/cli-wire-shell-linux", "wp10/run-speakers-linux",
+         "wp10/run-microphone-linux"),
+        "On Linux this also needs every Linux branch of the steps it is built from. A Windows run has "
+        "its microphone and speakers since #889. A Linux run gets its speakers from "
+        "wp10/run-speakers-linux and its microphone from wp10/run-microphone-linux."),
     "wp3/worker-ready": (SHARED, "The worker's ready and refused states are neutral code."),
     "wp3/worker-brain": (
         ("wp3/worker-brain", "wp10/brain-env-unix"),
@@ -130,34 +130,50 @@ S1_LINUX = {
     "wp4/s1-audio-devices": (
         ("wp4/s1-audio-devices", "wp10/audioserver-crate-row", "wp10/audioserver-client",
          "wp10/audioserver-defaults", "wp10/audioserver-record", "wp10/audioserver-playback",
-         "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host"),
+         "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host",
+         "wp10/run-microphone-linux"),
         "The device thread is neutral, and Linux's microphone, loopback and speakers open through "
-        "Eileen's own audio-server client. Of these a run is given Linux's speakers alone so far."),
+        "Eileen's own audio-server client. A Linux run has its speakers, and its microphone comes "
+        "with wp10/run-microphone-linux."),
     "wp4/s1-audio": (("wp4/s1-audio",), "Complete on Linux only with its real devices too."),
     "wp4/s1-speech-turn": (SHARED, "The turn rules are neutral code."),
     "wp4/s1-speech-vad": (
         ("wp4/s1-speech-vad", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
-        "The model runs on Windows alone until Linux has its ONNX Runtime library and the engine "
-        "code builds there."),
+        "On Linux x64 the engine builds and opens its own pinned ONNX Runtime. No run loads the model "
+        "on any system yet."),
     "wp4/s1-speech-smart-turn": (
         ("wp4/s1-speech-smart-turn", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
-        "As for the Silero engine: the model runs on Windows alone."),
+        "As for the Silero engine: it builds on Linux x64, and no run loads the model yet."),
     "wp4/s1-speech-setup": (
         ("wp4/s1-speech-setup", "wp10/speech-setup-data-dir"),
-        "Setup builds on Linux but finds no data folder there unless the user sets EILEEN_DATA_DIR."),
-    "wp4/s1-speech-phonemes": (SHARED, "Neutral code."),
+        "Setup finds Eileen's data folder on Linux as eileen run does, with nothing to set."),
     "wp4/s1-speech-nemo-mel": (SHARED, "The recognizer's sound features are neutral code."),
     "wp4/s1-speech-transducer": (SHARED, "The recognizer's search is neutral code."),
     "wp4/s1-speech-seams": (SHARED, "How engines plug into the speech process is neutral code."),
-    "wp4/s1-speech": (
-        ("wp4/s1-speech", "wp4/s1-speech-native"),
-        "Complete on Linux only with its engines and setup too."),
+    "wp4/s1-speech-phonon": (
+        SHARED,
+        "Phonon runs in pure Rust, the same code on every OS. No run starts it on any system yet, and "
+        "nobody has recorded it speaking with its model on Linux."),
+    "wp4/s1-speech-native": (
+        ("wp10/onnxruntime-linux-row", "wp10/speech-engines-linux", "wp4/s1-speech-native"),
+        "Linux x64 opens its pinned ONNX Runtime by path already. This step's own branch, which makes "
+        "that one loader for every system, is left."),
+    "wp4/s1-speech-asr-thread": (SHARED, "The recognizer's thread is neutral code."),
+    "wp4/s1-speech-outbox": (SHARED, "The order of the listening events is neutral code."),
+    "wp4/s1-speech-speaking": (SHARED, "The rules of Eileen's speech and the voice's thread are "
+                                       "neutral code."),
+    "wp4/s1-speech-nemotron": (
+        ("wp10/onnxruntime-linux-row", "wp10/speech-engines-linux", "wp4/s1-speech-nemotron"),
+        "The recognizer's model runs through ONNX Runtime, which Linux x64 has. This step's own "
+        "branch is left."),
+    "wp4/s1-speech": (("wp4/s1-speech",), "Complete on Linux only with its engines and setup too."),
 }
 # The steps that close others. On Windows their merge means those before them have merged; Linux's
 # branches merge on their own, so on Linux each also needs what the steps named here need.
 S1_LINUX_AFTER = {
     "wp4/s1-audio": ("wp4/s1-audio-devices",),
-    "wp4/s1-speech": ("wp4/s1-speech-vad", "wp4/s1-speech-smart-turn", "wp4/s1-speech-setup"),
+    "wp4/s1-speech": ("wp4/s1-speech-vad", "wp4/s1-speech-smart-turn", "wp4/s1-speech-setup",
+                      "wp4/s1-speech-native", "wp4/s1-speech-nemotron"),
     "wp2/s1-live": ("wp2/supervisor-pipes", "wp2/supervisor-callers", "wp2/shell-local-time",
                     "wp2/path-classes", "wp2/shell-tray", "wp3/worker-brain", "wp4/s1-audio",
                     "wp4/s1-speech"),

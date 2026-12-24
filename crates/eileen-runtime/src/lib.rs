@@ -27,6 +27,9 @@
 //! - Every queue is bounded and every task starts through `eileen_rt` (`disallowed-methods`
 //!   bans `unbounded_channel` and `tokio::spawn`); a full input queue answers `Backpressure`
 //!   (`driver::tests::a_full_input_queue_answers_backpressure`).
+//! - The core takes its first step as a run starts, once, with no input sent; what that step asks
+//!   for is in the components' queues before any of them starts, so the audio component's queue
+//!   starts with a resumed mute (`driver::tests::starting`).
 //! - Each effect family has at most one component; a second claim, or a claim on `Timer`,
 //!   refuses to start (`driver::tests::a_family_claimed_twice_refuses_to_start`).
 //! - Inputs, a fired timer's included, reach the core in `seq` order with times that never run
@@ -105,6 +108,10 @@
 //! - A component sends an input's `seq` and times as zero (a non-zero `seq` fails a soft
 //!   assertion): the queue's receiving end in the driver stamps them as it hands the input to the
 //!   core, and stamps a fired timer the same way, never through its own queue.
+//! - The first input of every run is the driver's own `Timer(TimerId(0))`, `seq` 1: a test that
+//!   counts steps or reads a recording sees it before anything a component sends. `TimerId(0)`
+//!   stands for the run's start until an amendment names it, so a reader of a recording must not
+//!   take that first timer for one the core set.
 //! - A full component queue holds the driver, and the core with it, until there is room: no
 //!   input is stepped and no timer fires meanwhile, the core's own deadlines included, though
 //!   shutdown and any component's end still end the run. So a component keeps taking effects
