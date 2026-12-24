@@ -63,10 +63,16 @@ const MODEL: &str = "mid";
 
 /// How the person's own sessions reach a node.
 ///
-/// A caller there must be outside the jobs of every Eileen on the computer, so a node has a door only
-/// where the system shows that (BUILD.md section 6.13). On Windows one name does: only one of a node
-/// and `eileen run` can have it. On macOS each run has to leave its mark first. On Linux a node has
-/// no door.
+/// A caller there must be outside the jobs of every Eileen on the computer (BUILD.md section 6.13).
+/// So a node has a door only where [`refuses_what_other_runs_started`] says that the system can tell,
+/// and only under the name that [`owner_pipe`] gives:
+///
+/// - On Windows that one name keeps a node and `eileen run` from having a door at the same time.
+/// - On macOS each run leaves a mark, by which the others know what it started ([`adopt_orphans`]).
+/// - On Linux a node has no door.
+///
+/// [`refuses_what_other_runs_started`]: eileen_supervisor::ipc::refuses_what_other_runs_started
+/// [`adopt_orphans`]: eileen_supervisor::ipc::adopt_orphans
 #[derive(Debug)]
 pub struct Door {
     /// The name of their pipe: [`owner_pipe`], or a test's own.
@@ -94,7 +100,9 @@ fn own_pipe(session: SessionId) -> String {
 /// it can run beside `eileen run`. Without a `door` it serves none of the person's own sessions.
 /// `stub` plays the claude CLI when there is one.
 ///
-/// Needs the process's tokio runtime entered, as the pipes do.
+/// Needs the process's tokio runtime entered, as the pipes do. Before the process starts its first
+/// child it has to call [`adopt_orphans`](eileen_supervisor::ipc::adopt_orphans), as `eileen run`
+/// does.
 ///
 /// # Errors
 ///

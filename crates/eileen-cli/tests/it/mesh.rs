@@ -64,6 +64,8 @@ const HOLD: &str = include_str!("../../../../tests/harness-scripts/driver-hold.n
 const PENDING: &str = include_str!("../../../../tests/harness-scripts/driver-pending.ndjson");
 /// How [`HELLO`]'s one turn ends.
 const HELLO_ENDS: &str = "Created hello.txt containing hi.";
+/// The CLI does nothing for longer than any test runs.
+const STAYS: &str = r#"{"kind": "delay", "ms": 600000}"#;
 /// The model in every script.
 const MODEL: &str = "claude-haiku-5-5";
 /// The vendor's id for each use of a tool that a test plays.
@@ -483,7 +485,7 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
 fn waits() -> String {
     let lines: Vec<&str> = HELLO.lines().collect();
     let [prompt, init, .., last, result] = lines.as_slice() else { panic!("{HELLO}") };
-    [prompt, init, r#"{"kind": "delay", "ms": 600000}"#, last, result].join("\n")
+    [prompt, init, STAYS, last, result].join("\n")
 }
 
 #[tokio::test]
@@ -588,20 +590,44 @@ async fn an_agent_whose_program_ends_in_its_turn_says_so() {
     assert_eq!(did[2..], last, "after its tool");
 }
 
-#[tokio::test]
-async fn an_agent_without_a_sign_in_says_what_to_do() {
-    let name = "an_agent_without_a_sign_in_says_what_to_do";
-    let Some(place) = place(name).await else { return };
-    let mut script: Vec<&str> = HELLO.lines().take(2).collect();
+/// The end of a turn whose call to the model failed because nobody is signed in.
+fn signed_out() -> String {
     let result = json!({"type": "result", "subtype": "success", "is_error": true, "num_turns": 0,
         "duration_ms": 120, "duration_api_ms": 0, "api_error_status": null,
         "result": "Failed to authenticate: OAuth session expired and could not be refreshed"});
-    let result = json!({"kind": "event", "json": result}).to_string();
-    script.push(&result);
-    let did = gone(place, &script.join("\n")).await;
-    let [turn_ended, last] = did.as_slice() else { panic!("{did:?}") };
+    json!({"kind": "event", "json": result}).to_string()
+}
+
+/// Checks that an agent's home was told to sign in there, and that the agent is gone.
+fn says_to_sign_in(did: &[Value]) {
+    let [turn_ended, last] = did else { panic!("{did:?}") };
     assert_eq!(turn_ended["failed"], true);
     let why = turn_ended["summary"].as_str().unwrap();
     assert!(why.contains("not signed in on the agent's computer"), "{why}");
     assert_eq!(*last, ended("sign_in"));
+}
+
+#[tokio::test]
+async fn an_agent_without_a_sign_in_says_what_to_do() {
+    let name = "an_agent_without_a_sign_in_says_what_to_do";
+    let Some(place) = place(name).await else { return };
+    let result = signed_out();
+    let script: Vec<&str> = HELLO.lines().take(2).chain([result.as_str()]).collect();
+    says_to_sign_in(&gone(place, &script.join("\n")).await);
+}
+
+#[tokio::test]
+async fn an_agent_says_so_too_when_its_signed_out_cli_writes_no_init() {
+    let name = "an_agent_says_so_too_when_its_signed_out_cli_writes_no_init";
+    let Some(place) = place(name).await else { return };
+    let lines: Vec<&str> = HELLO.lines().collect();
+    let [prompt, init, ..] = lines.as_slice() else { panic!("{HELLO}") };
+    // The stub reads which servers to connect from the init, and never comes to write it.
+    let script = [prompt, signed_out().as_str(), STAYS, init].join("\n");
+    let node = Node::new(place, &script);
+    node.start(Some(MODEL), "Run the build.");
+    let did = node.until("ended", 1).await;
+    node.close().await;
+    assert_eq!(did[0], told(None, "Run the build."));
+    says_to_sign_in(&did[1..]);
 }
