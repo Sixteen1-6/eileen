@@ -76,6 +76,11 @@ file = "src/tools/session.rs"
 provisional = true
 pinned_by = "WP2"
 
+[modules."tools/mesh"]
+file = "src/tools/mesh.rs"
+provisional = true
+pinned_by = "WP12"
+
 [modules."tools/dev"]
 file = "src/tools/dev.rs"
 provisional = true

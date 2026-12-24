@@ -56,7 +56,7 @@ fn ws(n: u128) -> WorkerSessionId {
 }
 
 /// The tools of the test's catalogue, with the toolset each belongs to.
-const CATALOGUE: [(&str, Toolset); 8] = [
+const CATALOGUE: [(&str, Toolset); 9] = [
     ("jobs_dispatch", Toolset::Brain),
     ("jobs_status", Toolset::Brain),
     ("ask_user", Toolset::Brain),
@@ -64,6 +64,7 @@ const CATALOGUE: [(&str, Toolset); 8] = [
     ("report", Toolset::Worker),
     ("learn_skill_list", Toolset::Learn),
     ("session_say", Toolset::Session),
+    ("mesh_list", Toolset::Mesh),
     ("dev_codemap", Toolset::Dev),
 ];
 

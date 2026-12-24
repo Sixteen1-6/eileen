@@ -154,7 +154,7 @@ impl JsonSchema for Route {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,30}$",
             "description": "Which vendor harness or model family does the work, by an open name: \
-                claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+                claude, codex, grok, deepseek, local or another.",
             "examples": Self::KNOWN,
         })
     }

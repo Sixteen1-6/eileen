@@ -195,7 +195,7 @@ pub const fn toolsets(role: ShimRole) -> &'static [Toolset] {
         ShimRole::Brain => &[Toolset::Brain, Toolset::Act],
         ShimRole::Worker(_) => &[Toolset::Worker],
         ShimRole::Librarian => &[Toolset::Learn],
-        ShimRole::Session => &[Toolset::Session],
+        ShimRole::Session => &[Toolset::Session, Toolset::Mesh],
         ShimRole::Dev => &[Toolset::Dev],
     }
 }

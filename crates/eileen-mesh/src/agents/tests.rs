@@ -62,7 +62,7 @@ fn numbers(entries: &[AgentEntry]) -> Vec<u64> {
 fn started() -> Agents {
     let mut agents = Agents::default();
     ask(&mut agents, name::START, &start(1)).unwrap();
-    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    agents.record(id(1), AgentEvent::Started { model: None, folder: None }, NOW);
     agents
 }
 
@@ -171,7 +171,7 @@ fn the_state_follows_what_the_session_does() {
     assert_eq!(state(&mut agents, 1), AgentState::Starting);
     ask(&mut agents, name::TELL, &tell(1, 1, "early")).unwrap();
     assert_eq!(state(&mut agents, 1), AgentState::Starting, "it is told once it is ready");
-    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    agents.record(id(1), AgentEvent::Started { model: None, folder: None }, NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Working);
     agents.record(id(1), turn_ended(), NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Idle);
@@ -256,13 +256,13 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
     assert_eq!(agents.record(id(1), said(""), NOW), [], "nothing was said");
 
     let used = |input: Value| AgentEvent::ToolUsed {
-        id: "t".repeat(9999),
-        tool: "Write".to_owned(),
+        id: Untrusted::new("t".repeat(9999)),
+        tool: Untrusted::new("Write".to_owned()),
         input: Untrusted::new(input),
     };
     let long = agents.record(id(1), used(json!({"text": "x".repeat(MAX_TEXT_BYTES)})), NOW);
     let AgentEvent::ToolUsed { id: tool_id, input, .. } = &long[0].event else { panic!() };
-    assert!(tool_id.len() < 1000);
+    assert!(tool_id.get().len() < 1000);
     assert_eq!(input.get().as_str().unwrap().len(), MAX_TEXT_BYTES, "its start, as text");
     let short = agents.record(id(1), used(json!({"text": "x"})), NOW);
     let AgentEvent::ToolUsed { input, .. } = &short[0].event else { panic!() };
