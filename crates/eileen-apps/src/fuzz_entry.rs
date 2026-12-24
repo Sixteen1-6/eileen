@@ -115,13 +115,13 @@ pub fn media_link(data: &[u8]) -> Result<(), &'static str> {
     if titles_match(expected, seen) != titles_match(seen, expected) {
         return Err("two titles match one way round only");
     }
-    let paired = shows_expected(expected, seen);
-    if titles_match(expected, seen) && !paired {
+    let paired = titles_match(expected, seen);
+    if paired && !shows_expected(expected, seen) {
         return Err("a session with the title expected does not show it");
     }
 
     let mut history = MediaHistory::new();
-    history.opened(link, Some(expected), &[], WallTime(1));
+    history.opened(link, "browser", Some(expected), &[], WallTime(1));
     if !history.refs(usize::MAX).is_empty() || !history.candidates().is_empty() {
         return Err("a link was offered before a session showed it");
     }
@@ -132,8 +132,12 @@ pub fn media_link(data: &[u8]) -> Result<(), &'static str> {
         return if offered.is_empty() { Ok(()) } else { Err("one title made two entries") };
     };
     let kept = !link.is_empty() && link.len() <= MAX_URL_BYTES;
-    if entry.url.is_some() != (kept && paired) {
-        return Err("a link has a title that is not its own, or has none");
+    if entry.url.is_some() && !(kept && paired) {
+        return Err("a link has a title that is not its own");
+    }
+    let video = youtube_video_id(link).is_some() || !link.to_ascii_lowercase().contains("youtu");
+    if entry.url.is_none() && kept && paired && video {
+        return Err("a link has no title although its own was shown");
     }
     if entry.title.is_empty()
         || entry.title.chars().count() > MAX_TITLE_CHARS

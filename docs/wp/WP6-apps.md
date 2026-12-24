@@ -101,8 +101,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   it. Progress is announced only when it rises, and `RenderDone` once, `ok` only for a complete
   render. Wiring it to the bridge and the scenarios are still open.
 - 2026-12-24: the media history (acceptance 4, in part). `eileen_apps::media` keeps every URL
-  Eileen opens and every session title, newest first and at most 200. A URL gets its title from
-  the session that starts to show the expected one after it was opened, and is not offered
+  Eileen opens and every session title, newest first and at most 200. The URL opened last gets
+  its title when the browser that opened it starts to show the expected one, and is not offered
   before; every link to one YouTube video is one entry. Titles match when they differ only in how
   they are written and in what a YouTube page adds to them, which is what `reuse_playing` uses;
   `wait_for_media_title` also takes a title that goes on from one a results page cut short.
@@ -167,20 +167,26 @@ Every pull request also meets the rules section 6.1 sets for every package.
     paired by what starts to show after the URL was opened. A wrong pair opens the wrong thing
     another day, and a missed one costs a worker's search, so a doubt makes no pair. The title
     given with `apps_open_url` was written by a model, perhaps from a page, so it names nothing by
-    itself: a session has to start to show it within 10 minutes, and one that showed it already
-    proves nothing. A title that a results page cut short counts when what is left of it, 15
-    characters or more, begins the title shown. A URL opened without a title is never paired. The
-    same title in two apps is two entries, since a song and a video often share one.
+    itself: the app that opened the URL has to start to show it, whole, within 2 minutes. No pair
+    is made when that title was on show already, when anything else was opened since (a link that
+    did not play is often followed by the results page), when the URL is a YouTube page that lists
+    videos, or when the title was cut short, because other videos begin the same way. The same
+    title in two apps is two entries, since a song and a video often share one.
   - **A YouTube start is not kept.** The link in the history has none, so a video opened at 1:10
     once does not start there again unasked. A start of 0 is written into the link that opens,
     because YouTube otherwise may resume where the viewer stopped.
-  - **What a full history drops.** First a URL no session showed in time, then the oldest entry
+  - **What a full history drops.** First the oldest URL no session has shown, then the oldest entry
     without a URL: a day of songs would otherwise push out every link that "play that" can open.
   - **Limits.** Two uploads with one title cannot be told apart by it, nor can a page's count
-    from a number the video's own title starts with. An accented letter written as two characters
-    does not match the same letter written as one. The 10 minutes and the 15 characters are first
-    choices, not measured, and YouTube's starts and the date SMTC gives a session that never
-    reported a position are not checked on the owner's PC yet.
+    from a number the video's own title starts with. A link that turns out to be another video
+    takes the expected title when the user starts the right one by hand, in the same browser and
+    within the 2 minutes. An accented letter written as two characters does not match the same
+    letter written as one. The 2 minutes and the 15 characters are first choices, not measured,
+    and YouTube's starts and the date SMTC gives a session that never reported a position are not
+    checked on the owner's PC yet.
+  - **Next.** A video a worker opens by clicking on a results page has a title and no URL here. The
+    browser's address bar, which WP5 is to read, names both without a model, but the URL rule
+    (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
   - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
     4.7's table does not list yet.
 

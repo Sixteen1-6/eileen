@@ -40,7 +40,7 @@ fn listed(history: &MediaHistory) -> Vec<(&str, Option<&str>, &str)> {
 fn play_that_timelapse_finds_the_link_and_opens_it_at_another_start() {
     let mut history = MediaHistory::new();
     history.seen(TITLE, "chrome", Some(5.0), t(0));
-    history.opened("https://youtu.be/abcdefghijk?t=930", Some(TITLE), &[], t(DAY_S));
+    history.opened("https://youtu.be/abcdefghijk?t=930", "chrome", Some(TITLE), &[], t(DAY_S));
     history.seen("mount  rainier timelapse - YouTube", "chrome", Some(930.0), t(DAY_S + 20));
     history.seen(TITLE, "chrome", Some(931.0), t(DAY_S + 21));
     history.seen("Song", "spotify", Some(30.0), t(2 * DAY_S));
@@ -72,87 +72,125 @@ fn play_that_timelapse_finds_the_link_and_opens_it_at_another_start() {
 #[test]
 fn a_title_no_session_showed_names_nothing() {
     let mut history = MediaHistory::new();
-    history.opened("https://example.com/v", Some(TITLE), &[], t(1));
+    history.opened("https://example.com/v", "chrome", Some(TITLE), &[], t(1));
     assert_eq!(listed(&history), [("", Some("https://example.com/v"), "")], "the URL is kept");
     assert!(history.refs(10).is_empty() && history.candidates().is_empty(), "but not offered");
     history.seen("Another Video", "chrome", None, t(2));
     history.seen(TITLE, "chrome", None, t(EXPECTED_WITHIN_US / 1_000_000 + 2));
-    assert!(
-        history.candidates().iter().all(|candidate| candidate.url.is_none()),
+    assert_eq!(
+        listed(&history),
+        [
+            (TITLE, None, "chrome"),
+            ("Another Video", None, "chrome"),
+            ("", Some("https://example.com/v"), ""),
+        ],
         "neither another title nor the same one long after is its own"
     );
 }
 
 #[test]
 fn a_title_already_on_show_does_not_name_a_link() {
-    for expected in [TITLE, "Mount Rainier Timel..."] {
-        let mut history = MediaHistory::new();
-        history.seen(TITLE, "chrome", None, t(1));
-        history.opened(URL, Some(expected), &[session("Song", true), session(TITLE, false)], t(2));
-        history.seen(TITLE, "chrome", None, t(3));
-        history.seen("Mount Rainier Timelapse, 10 Hours", "chrome", None, t(4));
-        assert_eq!(
-            listed(&history),
-            [
-                ("Mount Rainier Timelapse, 10 Hours", None, "chrome"),
-                (TITLE, None, "chrome"),
-                ("", Some(URL), ""),
-            ],
-            "the tab that was open reported again; what the link shows is another title"
-        );
-    }
+    let mut history = MediaHistory::new();
+    history.seen(TITLE, "chrome", None, t(1));
+    let on_show = [session("Song", true), session(TITLE, false)];
+    history.opened(URL, "chrome", Some(TITLE), &on_show, t(2));
+    history.seen(TITLE, "chrome", None, t(3));
+    assert_eq!(
+        listed(&history),
+        [(TITLE, None, "chrome"), ("", Some(URL), "")],
+        "the tab that was open before reported again"
+    );
 }
 
 #[test]
-fn a_second_report_stays_with_the_link_that_took_the_first() {
+fn only_the_link_opened_last_waits_for_its_title() {
+    let results = "https://www.youtube.com/results?search_query=rainier";
+    let long = "x".repeat(MAX_URL_BYTES + 1);
+    for (next, expected) in [(results, None), (long.as_str(), None), (OTHER_URL, Some("Intro"))] {
+        let mut history = MediaHistory::new();
+        history.opened(URL, "chrome", Some(TITLE), &[], t(1));
+        history.opened(next, "chrome", expected, &[], t(2));
+        history.seen(TITLE, "chrome", None, t(3));
+        assert!(
+            history.refs(10).iter().all(|item| item.url.is_none()),
+            "the first never played, and the user may have found another upload: {next:.40}"
+        );
+    }
     let mut history = MediaHistory::new();
-    history.opened(URL, Some(TITLE), &[], t(1));
-    history.opened(OTHER_URL, Some(TITLE), &[], t(2));
+    history.opened(URL, "chrome", Some(TITLE), &[], t(1));
+    history.opened(OTHER_URL, "chrome", Some(TITLE), &[], t(2));
     for at in 3..6 {
         history.seen(TITLE, "chrome", None, t(at));
         assert_eq!(
             listed(&history),
             [(TITLE, Some(OTHER_URL), "chrome"), ("", Some(URL), "")],
-            "the first never played, so the second was opened instead"
+            "a second report stays with the link that took the first"
         );
+    }
+}
+
+#[test]
+fn a_page_that_lists_videos_takes_none_of_their_titles() {
+    for page in [
+        "https://www.youtube.com/results?search_query=mount+rainier+timelapse",
+        "https://www.youtube.com/@somebody/videos",
+        "https://m.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com/embed/videoseries?list=PL123",
+        "https://music.youtube.com/search?q=intro",
+        "https://youtube.com",
+    ] {
+        let mut history = MediaHistory::new();
+        history.opened(page, "chrome", Some(TITLE), &[], t(1));
+        history.seen(TITLE, "chrome", None, t(2));
+        assert_eq!(listed(&history), [(TITLE, None, "chrome"), ("", Some(page), "")]);
+    }
+    for page in ["https://music.youtube.com/watch?v=abcdefghijk", "https://example.com/rainier"] {
+        let mut history = MediaHistory::new();
+        history.opened(page, "chrome", Some(TITLE), &[], t(1));
+        history.seen(TITLE, "chrome", None, t(2));
+        assert_eq!(listed(&history), [(TITLE, Some(page), "chrome")], "kept as it was given");
     }
 }
 
 #[test]
 fn a_shown_title_outlives_what_is_expected_later() {
     let mut history = MediaHistory::new();
-    history.opened(URL, Some(TITLE), &[], t(1));
+    history.opened(URL, "chrome", Some(TITLE), &[], t(1));
     history.seen(TITLE, "chrome", Some(9.0), t(2));
-    history.opened(URL, Some("Rainier video"), &[], t(DAY_S));
+    history.opened(URL, "chrome", Some("Rainier video"), &[], t(DAY_S));
     assert_eq!(listed(&history), [(TITLE, Some(URL), "chrome")]);
     assert_eq!(history.entries()[0].at, t(DAY_S));
     history.seen(TITLE, "chrome", None, t(DAY_S + 5));
     assert_eq!(listed(&history), [(TITLE, Some(URL), "chrome")]);
     assert_eq!(history.entries()[0].position_s, Some(9.0), "a report without one changes nothing");
+    history.seen("Rainier video", "chrome", None, t(DAY_S + 6));
+    assert_eq!(
+        listed(&history),
+        [("Rainier video", None, "chrome"), (TITLE, Some(URL), "chrome")],
+        "the link has shown what it is, so this is another video"
+    );
 }
 
 #[test]
 fn a_video_whose_title_changed_takes_the_new_one() {
     let mut history = MediaHistory::new();
-    history.opened(URL, Some("Rainier, First Cut"), &[], t(1));
+    history.opened(URL, "chrome", Some("Rainier, First Cut"), &[], t(1));
     history.seen("Rainier, First Cut", "chrome", None, t(2));
-    history.opened(URL, Some(TITLE), &[], t(DAY_S));
+    history.opened(URL, "chrome", Some(TITLE), &[], t(DAY_S));
     assert_eq!(history.refs(1)[0].title, "Rainier, First Cut", "nothing has shown the new one yet");
     history.seen(TITLE, "chrome", None, t(DAY_S + 1));
     assert_eq!(listed(&history), [(TITLE, Some(URL), "chrome")]);
 }
 
 #[test]
-fn a_title_a_results_page_cut_short_still_finds_its_video() {
+fn a_title_cut_short_ends_a_wait_but_names_no_link() {
     let whole = "Mount Rainier Timelapse in 4K with the Milky Way";
     for cut in ["Mount Rainier Timelapse in ...", "Mount Rainier Timelapse in\u{2026}"] {
-        let mut history = MediaHistory::new();
-        history.seen(whole, "chrome", None, t(1));
-        history.opened(URL, Some(cut), &[], t(DAY_S));
-        history.seen(&format!("(2) {whole} - YouTube"), "chrome", None, t(DAY_S + 1));
-        history.seen(whole, "chrome", None, t(DAY_S + 2));
-        assert_eq!(listed(&history), [(whole, Some(URL), "chrome")], "{cut}");
         assert!(shows_expected(cut, whole) && !titles_match(cut, whole), "{cut}");
+        let mut history = MediaHistory::new();
+        history.opened(URL, "chrome", Some(cut), &[], t(1));
+        history.seen("Mount Rainier Timelapse in 8K", "chrome", None, t(2));
+        assert_eq!(history.refs(1)[0].url, None, "other videos begin the same way");
     }
     let page = format!("(2) {whole} - YouTube");
     assert!(shows_expected("Mount Rainier Timel ...", &page), "cut inside a word");
@@ -173,43 +211,51 @@ fn the_same_title_in_another_app_is_another_entry() {
     let song = ("Intro", None, "spotify");
     let video = ("Intro", Some(URL), "chrome");
     let mut history = MediaHistory::new();
-    history.opened(URL, Some("Intro"), &[], t(1));
-    history.seen("Intro", "chrome", Some(200.0), t(2));
-    history.seen("Intro", "spotify", Some(5.0), t(3));
-    assert_eq!(listed(&history), [song, video], "the song starts once the video has shown");
-    history.opened(URL, None, &[session("Intro", true)], t(4));
-    history.seen("Intro", "spotify", Some(6.0), t(5));
-    history.seen("Intro", "chrome", Some(201.0), t(6));
-    assert_eq!(listed(&history), [video, song], "the song plays on while the video starts again");
-    assert_eq!(history.entries()[0].position_s, Some(201.0));
-    assert_eq!(history.entries()[1].position_s, Some(6.0));
-    history.opened(OTHER_URL, Some("Intro"), &[], t(DAY_S));
+    history.opened(URL, "chrome", Some("Intro"), &[], t(1));
+    history.seen("Intro", "spotify", Some(5.0), t(2));
+    assert_eq!(listed(&history), [song, ("", Some(URL), "")], "a music app shows no link");
+    history.seen("Intro", "chrome", Some(200.0), t(3));
+    history.seen("Intro", "spotify", Some(6.0), t(4));
+    assert_eq!(listed(&history), [song, video]);
+    assert_eq!(history.entries()[0].position_s, Some(6.0));
+    assert_eq!(history.entries()[1].position_s, Some(200.0));
+    history.opened(OTHER_URL, "chrome", Some("Intro"), &[], t(DAY_S));
     history.seen("Intro", "chrome", None, t(DAY_S + 1));
     assert_eq!(
         listed(&history),
-        [("Intro", Some(OTHER_URL), "chrome"), video, song],
+        [("Intro", Some(OTHER_URL), "chrome"), song, video],
         "another upload drops neither the first one nor the song"
     );
 }
 
 #[test]
-fn a_link_is_found_in_whichever_browser_shows_it() {
+fn a_link_moves_to_the_browser_that_opens_it_now() {
     let mut history = MediaHistory::new();
-    history.opened(URL, Some(TITLE), &[], t(1));
+    history.opened(URL, "chrome", Some(TITLE), &[], t(1));
     history.seen(TITLE, "chrome", None, t(2));
-    history.opened(URL, None, &[], t(DAY_S));
-    history.seen(TITLE, "edge", None, t(DAY_S + 1));
-    assert_eq!(listed(&history), [(TITLE, Some(URL), "edge")], "under the title it had before");
+    for expected in [None, Some("Rainier video")] {
+        history.opened(URL, "edge", expected, &[], t(DAY_S));
+        history.seen(TITLE, "edge", None, t(DAY_S + 1));
+        assert_eq!(
+            listed(&history),
+            [(TITLE, Some(URL), "edge")],
+            "told {expected:?}, its own title counts too"
+        );
+    }
 }
 
 #[test]
 fn one_video_is_one_entry_whatever_link_opened_it() {
     let mut history = MediaHistory::new();
-    history.opened("https://youtu.be/abcdefghijk?t=930", None, &[], t(1));
-    history.opened(OTHER_URL, None, &[], t(2));
-    history.opened("https://www.youtube.com/watch?v=abcdefghijk&t=70s", None, &[], t(3));
-    history.opened("https://example.com/a", None, &[], t(4));
-    history.opened("https://example.com/a", None, &[], t(5));
+    for (at, link) in (1..).zip([
+        "https://youtu.be/abcdefghijk?t=930",
+        OTHER_URL,
+        "https://www.youtube.com/watch?v=abcdefghijk&t=70s",
+        "https://example.com/a",
+        "https://example.com/a",
+    ]) {
+        history.opened(link, "chrome", None, &[], t(at));
+    }
     assert_eq!(
         listed(&history),
         [("", Some("https://example.com/a"), ""), ("", Some(URL), ""), ("", Some(OTHER_URL), "")]
@@ -220,39 +266,44 @@ fn one_video_is_one_entry_whatever_link_opened_it() {
 #[test]
 fn a_full_history_drops_what_play_that_cannot_open_first() {
     let mut history = MediaHistory::new();
-    history.opened(URL, Some(TITLE), &[], t(1));
+    history.opened(URL, "chrome", Some(TITLE), &[], t(1));
     history.seen(TITLE, "chrome", None, t(2));
-    history.opened("https://example.com/page", None, &[], t(3));
+    let kept = |history: &MediaHistory| {
+        let (first, last) = (&history.entries()[0], &history.entries()[MAX_ENTRIES - 1]);
+        (first.title.clone(), last.url.clone(), history.entries().len())
+    };
+    let link = Some(URL.to_owned());
     for i in 0..MAX_ENTRIES {
-        let at = t(i64::try_from(i).unwrap() + 4);
-        history.seen(&format!("Track {i}"), "spotify", None, at);
+        history.seen(&format!("Track {i}"), "spotify", None, t(3));
     }
-    let last = MAX_ENTRIES - 1;
-    assert_eq!(history.entries().len(), MAX_ENTRIES);
-    assert_eq!(history.entries()[last].url.as_deref(), Some(URL), "the link outlives the songs");
-    assert_eq!(history.entries()[last - 1].title, "Track 1", "the page and the oldest song went");
-    history.opened(OTHER_URL, Some("Next"), &[], t(1000));
-    history.seen("One more", "spotify", None, t(1001));
-    history.seen("Next", "chrome", None, t(1002));
-    assert_eq!(history.entries()[0].url.as_deref(), Some(OTHER_URL), "a link waits for its title");
+    assert_eq!(kept(&history), ("Track 199".to_owned(), link.clone(), 200), "a song went");
+    history.opened("https://example.com/page", "chrome", None, &[], t(4));
+    assert_eq!(kept(&history), (String::new(), link.clone(), 200), "and one more for the page");
+    history.seen("One more", "spotify", None, t(5));
+    assert_eq!(kept(&history), ("One more".to_owned(), link, 200), "then the page");
+    let titles: Vec<_> = history.refs(MAX_ENTRIES).into_iter().map(|item| item.title).collect();
+    assert_eq!(titles.len(), MAX_ENTRIES, "nothing here is still without a title");
+    assert_eq!(titles[1..3], ["Track 199", "Track 198"], "the newest songs stayed");
+    history.opened(OTHER_URL, "chrome", Some("Next"), &[], t(6));
+    history.seen("Another", "spotify", None, t(7));
+    history.seen("Next", "chrome", None, t(8));
+    assert_eq!(history.entries()[0].url.as_deref(), Some(OTHER_URL), "a link still gets its title");
     for i in 0..=MAX_ENTRIES {
-        history.opened(&format!("https://example.com/{i}"), Some("Page"), &[], t(2000));
+        history.opened(&format!("https://example.com/{i}"), "chrome", Some("Page"), &[], t(9));
+        history.seen("Page", "chrome", None, t(9));
     }
-    assert_eq!(history.entries().len(), MAX_ENTRIES);
-    assert!(history.entries().iter().all(|entry| entry.title.is_empty()), "then the oldest");
-    history.seen("Song", "spotify", None, t(2001));
-    assert_eq!(history.entries().len(), MAX_ENTRIES);
-    assert_eq!(history.entries()[0].title, "Song", "what was just seen is never the one to go");
+    assert_eq!(kept(&history), ("Page".to_owned(), Some("https://example.com/1".to_owned()), 200));
 }
 
 #[test]
 fn what_cannot_be_used_is_not_kept() {
     let mut history = MediaHistory::new();
-    history.opened("", Some(TITLE), &[], t(1));
-    history.opened(&format!("https://{}", "x".repeat(MAX_URL_BYTES)), None, &[], t(1));
+    history.opened("", "chrome", Some(TITLE), &[], t(1));
+    history.opened(&format!("https://{}", "x".repeat(MAX_URL_BYTES)), "chrome", None, &[], t(1));
     history.seen("  \u{200b} ", "chrome", None, t(1));
     assert!(history.entries().is_empty(), "no URL, one too long and a title nobody can see");
-    history.opened(&format!("https://{}", "x".repeat(MAX_URL_BYTES - 8)), None, &[], t(1));
+    let longest = format!("https://{}", "x".repeat(MAX_URL_BYTES - 8));
+    history.opened(&longest, "chrome", None, &[], t(1));
     assert_eq!(history.entries().len(), 1);
     history.seen("Song", "spotify", Some(3.0), t(2));
     for position in [None, Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
@@ -262,7 +313,7 @@ fn what_cannot_be_used_is_not_kept() {
 }
 
 #[test]
-fn titles_are_kept_clean_on_one_line_and_as_the_site_gives_them() {
+fn titles_and_apps_are_kept_clean_and_short() {
     let mut history = MediaHistory::new();
     let kept = "x".repeat(MAX_TITLE_CHARS);
     let long = format!("{kept}, and more");
@@ -270,11 +321,18 @@ fn titles_are_kept_clean_on_one_line_and_as_the_site_gives_them() {
     history.seen(&long, "chrome", None, t(2));
     history.seen(&long, "chrome", None, t(3));
     history.seen("(3) Mount Rainier Timelapse - YouTube", "chrome", None, t(4));
-    assert_eq!(history.entries()[0].title, "(3) Mount Rainier Timelapse - YouTube");
+    assert_eq!(
+        history.entries()[0].title,
+        "(3) Mount Rainier Timelapse - YouTube",
+        "as the site gives it"
+    );
     history.seen(TITLE, "chrome", None, t(5));
     history.seen("(4) Mount Rainier Timelapse - YouTube", "chrome", None, t(6));
     let titles: Vec<_> = history.entries().iter().map(|entry| entry.title.as_str()).collect();
     assert_eq!(titles, [TITLE, kept.as_str(), "A title over lines"]);
+    history.opened(URL, &long, Some(TITLE), &[], t(7));
+    history.seen(TITLE, &long, None, t(8));
+    assert_eq!(listed(&history)[0], (TITLE, Some(URL), kept.as_str()));
 }
 
 #[test]
@@ -461,14 +519,18 @@ fn a_link_opens_at_the_start_asked_for() {
     assert_eq!(url_at(elsewhere, Some(70)), elsewhere, "no start another site would read");
 }
 
-/// The videos of [`a_link_is_offered_only_under_its_own_title`]: two uploads of one title, one
-/// that starts like them, and one whose title is too short to be told by its start.
-const VIDEOS: [(&str, &str); 4] = [
+/// The videos of [`a_link_is_offered_only_under_its_own_title`]: two uploads of one title, two
+/// titles that begin like it, and one that songs have too.
+const VIDEOS: [(&str, &str); 5] = [
     ("aaaaaaaaaaa", "Mount Rainier Timelapse in 4K"),
     ("bbbbbbbbbbb", "Mount Rainier Timelapse in 4K"),
-    ("ccccccccccc", "Mount Rainier by Night"),
-    ("ddddddddddd", "Intro"),
+    ("ccccccccccc", "Mount Rainier Timelapse in 8K"),
+    ("ddddddddddd", "Mount Rainier Timelapse in"),
+    ("eeeeeeeeeee", "Intro"),
 ];
+
+/// The app that opens links, another browser and a music app.
+const APPS: [&str; 3] = ["chrome", "edge", "spotify"];
 
 /// What Eileen is told of a video's title when it opens the link.
 #[derive(Debug, Clone, Copy)]
@@ -482,21 +544,24 @@ enum Told {
 enum Step {
     /// Eileen opens the video's link.
     Open(usize, Told),
-    /// The browser starts to show the video, by that link or by the user's own hand, or the
-    /// music app a song of that title.
-    Show(usize, bool),
-    /// The browser or the music app reports again what it shows.
-    Again(bool),
-    Minutes(i64),
+    /// Eileen opens a page of search results.
+    Search,
+    /// An app starts to show the video or a song of that title, by the link opened or by the
+    /// user's own hand.
+    Show(usize, usize),
+    /// An app reports again what it shows.
+    Again(usize),
+    Seconds(i64),
 }
 
 fn a_step() -> impl Strategy<Value = Step> {
     let told = proptest::sample::select(vec![Told::Whole, Told::CutShort, Told::Nothing]);
     prop_oneof![
-        3 => (0..VIDEOS.len(), told).prop_map(|(video, told)| Step::Open(video, told)),
-        3 => (0..VIDEOS.len(), any::<bool>()).prop_map(|(video, web)| Step::Show(video, web)),
-        2 => any::<bool>().prop_map(Step::Again),
-        1 => (1_i64..15).prop_map(Step::Minutes),
+        4 => (0..VIDEOS.len(), told).prop_map(|(video, told)| Step::Open(video, told)),
+        1 => Just(Step::Search),
+        6 => (0..VIDEOS.len(), 0..APPS.len()).prop_map(|(video, app)| Step::Show(video, app)),
+        3 => (0..APPS.len()).prop_map(Step::Again),
+        1 => (1_i64..180).prop_map(Step::Seconds),
     ]
 }
 
@@ -552,8 +617,9 @@ proptest! {
         }
     }
 
-    /// Told nothing wrong, the history never offers a link under another video's title, gives a
-    /// link its title as soon as a session starts to show it, and keeps to that link after.
+    /// Told nothing wrong, the history never offers a link under another video's title, gives
+    /// the link opened last its title once its app starts to show it, and keeps one entry for
+    /// each thing an app shows.
     #[test]
     fn a_link_is_offered_only_under_its_own_title(
         steps in proptest::collection::vec(a_step(), 1..60),
@@ -562,61 +628,68 @@ proptest! {
             youtube_watch_url(VIDEOS[video].0, None).expect("a video id")
         };
         let mut history = MediaHistory::new();
-        // The title each app shows, the links that wait for theirs, and those that had it once.
-        let mut shows: [Option<&str>; 2] = [None, None];
-        let mut waiting: Vec<(usize, i64)> = Vec::new();
+        // The title each app shows, the link that waits for its own, and those that had it once.
+        let mut shows: [Option<&str>; APPS.len()] = [None; APPS.len()];
+        let mut waiting: Option<(usize, i64)> = None;
         let mut named = [false; VIDEOS.len()];
         let mut now = 1;
         for step in steps {
             now += 1;
-            let shown = match step {
-                Step::Minutes(minutes) => {
-                    now += minutes * 60;
+            let app = match step {
+                Step::Seconds(seconds) => {
+                    now += seconds;
+                    continue;
+                }
+                Step::Search => {
+                    history.opened("https://www.youtube.com/results?q=x", APPS[0], None, &[], t(now));
+                    waiting = None;
                     continue;
                 }
                 Step::Open(video, told) => {
                     let title = VIDEOS[video].1;
-                    let start: String = title.chars().take(title.len() - 3).collect();
+                    let start: String = title.chars().take(title.len() - 2).collect();
                     let expected = match told {
                         Told::Whole => Some(title.to_owned()),
                         Told::CutShort => Some(format!("{start}...")),
                         Told::Nothing => None,
                     };
                     let on_show: Vec<_> =
-                        shows.iter().flatten().map(|shown| session(shown, true)).collect();
-                    history.opened(&link(video), expected.as_deref(), &on_show, t(now));
-                    waiting.retain(|(waits, _)| *waits != video);
-                    let told = match told {
-                        Told::Whole => true,
-                        Told::CutShort => title != "Intro",
-                        Told::Nothing => named[video],
-                    };
-                    if told && !shows.contains(&Some(title)) {
-                        waiting.push((video, now));
-                    }
+                        shows[0].iter().map(|shown| session(shown, true)).collect();
+                    history.opened(&link(video), APPS[0], expected.as_deref(), &on_show, t(now));
+                    let known = matches!(told, Told::Whole) || named[video];
+                    waiting = (known && shows[0] != Some(title)).then_some((video, now));
                     continue;
                 }
-                Step::Show(video, web) => {
-                    shows[usize::from(web)] = Some(VIDEOS[video].1);
-                    web
+                Step::Show(video, app) => {
+                    shows[app] = Some(VIDEOS[video].1);
+                    app
                 }
-                Step::Again(web) => web,
+                Step::Again(app) => app,
             };
-            let Some(title) = shows[usize::from(shown)] else { continue };
-            history.seen(title, if shown { "browser" } else { "music" }, None, t(now));
+            let Some(title) = shows[app] else { continue };
+            history.seen(title, APPS[app], None, t(now));
             let front = &history.entries()[0];
-            prop_assert_eq!(front.title.as_str(), title);
-            waiting.retain(|(_, since)| (now - since) * 1_000_000 <= EXPECTED_WITHIN_US);
-            if let Some((video, _)) = waiting.iter().rfind(|(video, _)| VIDEOS[*video].1 == title) {
-                prop_assert_eq!(front.url.clone(), Some(link(*video)));
-                named[*video] = true;
+            prop_assert_eq!((front.title.as_str(), front.app.as_str()), (title, APPS[app]));
+            let shown = waiting.filter(|(video, since)| {
+                app == 0
+                    && VIDEOS[*video].1 == title
+                    && (now - since) * 1_000_000 <= EXPECTED_WITHIN_US
+            });
+            if let Some((video, _)) = shown {
+                prop_assert_eq!(front.url.clone(), Some(link(video)));
+                named[video] = true;
+                waiting = None;
             }
-            waiting.retain(|(video, _)| VIDEOS[*video].1 != title);
             for entry in history.refs(usize::MAX) {
                 let Some(url) = entry.url else { continue };
                 let own = (0..VIDEOS.len()).find(|video| link(*video) == url);
                 prop_assert_eq!(own.map(|video| VIDEOS[video].1), Some(entry.title.as_str()));
+                prop_assert_eq!(entry.app.as_str(), APPS[0]);
             }
+            let same = history.entries().iter().filter(|entry| {
+                entry.title == title && entry.app == APPS[app] && entry.url.is_none()
+            });
+            prop_assert_eq!(same.count(), usize::from(front.url.is_none()));
         }
     }
 }
