@@ -74,7 +74,7 @@ async fn a_second_ctrl_c_drops_a_run_that_will_not_end() {
 }
 
 /// Sends this process `signal`, as Ctrl+C (SIGINT), a log out (SIGTERM) or a closed terminal
-/// (SIGHUP) would. Only one test sends any, so no other test's listener can hear it.
+/// (SIGHUP) would. Each test has a process of its own, so no other test's listener can hear it.
 #[cfg(unix)]
 fn send(signal: rustix::process::Signal) {
     rustix::process::kill_process(rustix::process::getpid(), signal).unwrap();
@@ -139,6 +139,43 @@ fn sigterm_and_sighup_stop_the_run_as_ctrl_c_does() {
             "SIGTERM and SIGHUP leave a stopping run to the driver"
         );
     }
+}
+
+/// Real signals again, and all of a process: one that comes while its parts are made is heard once
+/// the work runs, and once the work stops only a second Ctrl+C drops it.
+#[cfg(unix)]
+#[test]
+fn a_signal_while_its_parts_are_made_stops_the_work_once_it_runs() {
+    use rustix::process::Signal;
+    use tokio::signal::unix::{SignalKind, signal};
+
+    // As above, so that none is ignored here.
+    let holder = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _held = holder.block_on(async {
+        [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()]
+            .map(|kind| signal(kind).unwrap())
+    });
+    let data_dir = std::env::temp_dir().join(format!("e-process-stop-{}", std::process::id()));
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let mut outlived = false;
+    let goes_on = &mut outlived;
+    let done = Process::scope(&data_dir, |process| {
+        process.enter(|_root| send(Signal::TERM));
+        process.run("the work", |shutdown| async move {
+            timeout(HANG, ShutdownSignal::wait(&shutdown)).await.expect("the first was heard");
+            let mut hangup = signal(SignalKind::hangup()).unwrap();
+            send(Signal::HUP);
+            hangup.recv().await;
+            // The process has heard it too, and gets its turn now.
+            tokio::task::yield_now().await;
+            *goes_on = true;
+            send(Signal::INT);
+            pending::<Result<(), CliError>>().await
+        })
+    });
+    let _best_effort = std::fs::remove_dir_all(data_dir);
+    assert_eq!(done, Ok(()), "the second Ctrl+C drops work that will not end");
+    assert!(outlived, "SIGHUP leaves work that is stopping to end by itself");
 }
 
 /// `run` until it is stopped as `eileen run` stops it, within the guard.
