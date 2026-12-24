@@ -16,7 +16,7 @@ strip 1584,68 320x956 opacity 90%
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,904 3x74 r1 #ffb020ff
   fill 1601,946 64x32 r6 #4ea1ffff
@@ -103,7 +103,7 @@ strip 1584,68 320x956 opacity 90%
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,904 3x74 r1 #ffb020ff
   fill 1601,946 64x32 r6 #4ea1ffff
@@ -190,7 +190,7 @@ strip 16,68 320x956 opacity 90%
   fill 24,984 32x32 r16 #3a3a44ff
   stroke 24,984 32x32 r16 w2 #4ea1ffff
   icon 30,990 20x20 Mic #f2f2f2ff
-  hit 24,984 32x32 "toggle_mute"
+  hit 24,984 32x32 "mute"
   text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 24,904 3x74 r1 #ffb020ff
   fill 33,946 64x32 r6 #4ea1ffff
@@ -277,7 +277,7 @@ strip 16,16 320x956 opacity 90%
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 24,62 3x74 r1 #ffb020ff
   fill 33,104 64x32 r6 #4ea1ffff

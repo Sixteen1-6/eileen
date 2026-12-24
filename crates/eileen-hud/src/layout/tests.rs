@@ -201,6 +201,7 @@ fn every_mic_state_has_its_icon_label_and_colour() {
         .map(|mic| {
             let mut state = state(Corner::BottomRight);
             state.mic = mic.clone();
+            state.mute.epoch = 7;
             (format!("{mic:?}"), lay(&state, &DESKTOP))
         })
         .collect();
@@ -278,13 +279,16 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
     for mic in mic_states() {
         let mut state = state(Corner::TopRight);
         state.mic = mic;
+        state.mute.epoch = 7;
         state.indicators = all_on();
         let frame = lay(&state, &DESKTOP);
         assert_eq!(frame.overlay.hits().count(), 0, "the overlay is click-through");
         let hits: Vec<_> = frame.strip.hits().collect();
         assert_eq!(hits.len(), 1);
         let (rect, input) = hits[0];
-        assert_eq!(input, &HudInput::ToggleMute);
+        let muted = state.mic == MicState::Muted;
+        let asks = if muted { HudInput::Unmute { epoch: 7 } } else { HudInput::Mute };
+        assert_eq!(input, &asks, "{:?}", state.mic);
         let button = frame.strip.items.iter().find_map(|item| match item {
             Item::Fill { rect, radius, .. } if *radius == rect.w / 2 => Some(*rect),
             Item::Fill { .. }

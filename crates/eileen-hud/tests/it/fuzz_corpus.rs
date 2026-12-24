@@ -68,7 +68,8 @@ fn every_seed_reads_as_its_name_says() {
 
 /// Every kind of `HudInput`, by its wire name.
 const ALL_KINDS: &[&str] = &[
-    "toggle_mute",
+    "mute",
+    "unmute",
     "approve",
     "deny",
     "cancel_job",
@@ -93,7 +94,8 @@ const ALL_KINDS: &[&str] = &[
 /// fails to compile here until it has a name, a place in `ALL_KINDS` and a seed.
 fn kind(input: &HudInput) -> &'static str {
     match input {
-        HudInput::ToggleMute => "toggle_mute",
+        HudInput::Mute => "mute",
+        HudInput::Unmute { .. } => "unmute",
         HudInput::Approve(_) => "approve",
         HudInput::Deny(_) => "deny",
         HudInput::CancelJob(_) => "cancel_job",

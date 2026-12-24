@@ -8,7 +8,7 @@ strip 1584,952 320x72 opacity 90%
   fill 1584,952 320x72 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #3ddc84ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   fill 1630,1012 266x4 r2 #3a3a44ff
   fill 1630,1012 106x4 r2 #3ddc84ff
   text 1630,984 266x22 14px bold #f2f2f2ff lines 1 "Hearing"
@@ -23,7 +23,7 @@ strip 1584,952 320x72 opacity 90%
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,960 304x18 14px #f2f2f2ff lines 1 "open the file I was working on"
 
@@ -34,7 +34,7 @@ strip 1584,936 320x88 opacity 90%
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,944 304x18 14px #a0a0a8ff lines 1 "want coffee?"
   text 1592,962 304x16 12px #4ea1ffff lines 1 "Not for me? Click if it was"
@@ -46,7 +46,7 @@ strip 16,16 320x72 opacity 90%
   fill 16,16 320x72 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #3ddc84ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   fill 62,52 266x4 r2 #3a3a44ff
   fill 62,52 106x4 r2 #3ddc84ff
   text 62,24 266x22 14px bold #f2f2f2ff lines 1 "Hearing"
@@ -61,7 +61,7 @@ strip 16,16 320x72 opacity 90%
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 24,62 304x18 14px #f2f2f2ff lines 1 "open the file I was working on"
 
@@ -72,7 +72,7 @@ strip 16,16 320x88 opacity 90%
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 24,62 304x18 14px #a0a0a8ff lines 1 "want coffee?"
   text 24,80 304x16 12px #4ea1ffff lines 1 "Not for me? Click if it was"
