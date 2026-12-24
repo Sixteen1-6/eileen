@@ -156,7 +156,7 @@ impl WorkerDriver for ClaudeWorker {
                 return Some(event);
             }
             match self.cli.next(&self.redactor, None).await? {
-                Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
+                Output::Exited { code, .. } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
                 Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {

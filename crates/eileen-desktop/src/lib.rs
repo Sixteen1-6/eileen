@@ -10,11 +10,13 @@
 //!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
 //!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
 //!   word list with its localized forms ([`send_like`]), per-app grants, the per-call tier
-//!   those rules set ([`tiers`]), and the host and address of a browser's page ([`address`]).
+//!   those rules set ([`tiers`]), whether closing a window could lose work ([`unsaved`]), and the
+//!   host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), element indexing, set-of-mark
 //!   drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
-//!   mapping and its line ([`mapping`]), when `Show` may bring a window forward with the line
-//!   Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
+//!   mapping and its line ([`mapping`]), monitor ordinals and where a snapped window goes
+//!   ([`placement`]), when `Show` may bring a window forward with the line Eileen says ([`show`]),
+//!   and the `DesktopState` cache ([`state`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -82,8 +84,10 @@ pub mod cli;
 pub mod fuzz_entry;
 pub mod keys;
 pub mod mapping;
+pub mod placement;
 pub mod refind;
 pub mod send_like;
 pub mod show;
 pub mod state;
 pub mod tiers;
+pub mod unsaved;

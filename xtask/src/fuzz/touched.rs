@@ -1,4 +1,4 @@
-//! Which fuzz targets a change touches, so a pull request fuzzes and builds only those.
+//! Which fuzz targets a change touches, so a pull request fuzzes only those.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

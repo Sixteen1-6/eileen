@@ -1,0 +1,41 @@
+{
+  "name": "slack",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@mindstone/mcp-server-slack": "0.3.16"
+      }
+    },
+    "node_modules/@mindstone/mcp-server-slack": {
+      "version": "0.3.16",
+      "resolved": "https://registry.npmjs.org/@mindstone/mcp-server-slack/-/mcp-server-slack-0.3.16.tgz",
+      "integrity": "sha512-5y+USsbb/r+co2EjzU+imUWT7JFEdzF5D4rTFjwY4+fl4DA7S2dF5eXASEkTweR9jmyhwhlDHeEkrNBpvHo/7Q==",
+      "bundleDependencies": [
+        "@modelcontextprotocol/sdk",
+        "@slack/web-api",
+        "zod"
+      ],
+      "bin": {
+        "mcp-server-slack": "dist/index.js"
+      }
+    },
+    "node_modules/@mindstone/mcp-server-slack/node_modules/zod": {
+      "version": "3.25.76",
+      "inBundle": true
+    },
+    "node_modules/@mindstone/mcp-server-slack/node_modules/@modelcontextprotocol/sdk": {
+      "version": "1.32.2",
+      "inBundle": true
+    },
+    "node_modules/@mindstone/mcp-server-slack/node_modules/body-parser": {
+      "version": "2.4.0",
+      "inBundle": true
+    },
+    "node_modules/@mindstone/mcp-server-slack/node_modules/body-parser/node_modules/content-type": {
+      "version": "2.1.0",
+      "inBundle": true
+    }
+  }
+}

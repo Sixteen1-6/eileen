@@ -22,7 +22,7 @@ commands:
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
   sim        the simulator's pull request seeds, or the eileen-sim arguments given
   eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
-  lint-repo  the fast repository checks, or --check mesh-hosts for Mesh alone
+  lint-repo  the fast repository checks (BUILD.md section 4b.3)
   pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
   setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
              fetch-native
@@ -64,7 +64,7 @@ cargo xtask pre-push [--base <rev>]
 cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--base <rev>]
   --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
                fuzzes as many targets at once as it has compile jobs
-  --build      build every target, on Linux only, since some call Linux code; takes every slot
+  --build      build every target without optimizing it, on Linux only, since some call Linux code
   --list       print the targets whose entry reads its input, one per line (no slot)
   --touched    print those of them the commits since --base touch (no slot)
   --base       for --touched, the commit they are counted from (default origin/main)
@@ -138,8 +138,8 @@ pub(crate) enum Command {
     Help,
     /// Run the pull request checks.
     PrMeta(PrMetaOptions),
-    /// Run all fast repository checks, or just the named check.
-    LintRepo(Option<String>),
+    /// Run the fast repository checks.
+    LintRepo,
     /// One guarded cargo command.
     Cargo(CargoCommand),
     /// What the pull request lane runs, locally.
@@ -342,7 +342,7 @@ where
     match command.as_str() {
         "help" | "--help" | "-h" => no_options(&command, &rest).map(|()| Command::Help),
         "pr-meta" => parse_pr_meta(rest).map(Command::PrMeta),
-        "lint-repo" => parse_lint_repo(rest),
+        "lint-repo" => no_options(&command, &rest).map(|()| Command::LintRepo),
         "check" => parse_cargo(CargoTool::Check, rest).map(Command::Cargo),
         "test" => parse_cargo(CargoTool::Test { owner: false }, rest).map(Command::Cargo),
         "clippy" => parse_cargo(CargoTool::Clippy, rest).map(Command::Cargo),
@@ -392,20 +392,6 @@ fn parse_tidy(rest: &[String]) -> Result<Command, String> {
         [] => Err("tidy needs a subcommand: denylist-add".to_owned()),
         [_, ..] => Err("tidy has one subcommand, denylist-add".to_owned()),
     }
-}
-
-fn parse_lint_repo(rest: Vec<String>) -> Result<Command, String> {
-    let mut args = rest.into_iter();
-    let Some(first) = args.next() else { return Ok(Command::LintRepo(None)) };
-    let (flag, inline) = split_flag(first);
-    if flag != "--check" {
-        return Err(format!("lint-repo does not take `{flag}`"));
-    }
-    let check = value_of(&flag, inline, &mut args)?;
-    if let Some(extra) = args.next() {
-        return Err(format!("lint-repo does not take `{extra}` here"));
-    }
-    Ok(Command::LintRepo(Some(check)))
 }
 
 fn parse_pr_meta(rest: Vec<String>) -> Result<PrMetaOptions, String> {
