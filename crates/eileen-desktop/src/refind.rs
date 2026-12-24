@@ -234,6 +234,18 @@ pub fn resolve(tree: &ElementTree, window: TreeWindow<'_>, selector: &Selector) 
     }
 }
 
+/// Every node of `tree`, read from `window`, that `selector` fits exactly, in tree order. `None`
+/// when the selector names another process or window class. A tree that a limit cut short may
+/// hold more of them.
+#[must_use]
+pub fn exact_matches(
+    tree: &ElementTree,
+    window: TreeWindow<'_>,
+    selector: &Selector,
+) -> Option<Vec<u32>> {
+    same_window(selector, window).then(|| Read::new(tree, window).fitting(selector, Fit::Exact))
+}
+
 /// What one element of a tree is known by.
 struct Known<'t> {
     index: u32,
