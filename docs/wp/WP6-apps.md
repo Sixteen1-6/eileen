@@ -109,12 +109,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Timeline::position_at` gives a session's position now from its last report, and `url_at` opens
   a known YouTube link at another start. SMTC itself, keeping the history between runs and the
   owner's-PC checks are still open.
-- 2026-12-13: the registry query and its cache (acceptance 8, in part).
-  `eileen_apps::routes::query` builds curl's fixed arguments for an app key (`--disable` first,
-  so no `.curlrc` applies; HTTPS only, no redirect, 10 s, the 256 KB cap), names Windows' own
-  `curl.exe` by its full path, maps curl's exit codes (and a kill at the deadline, whatever its
-  code) to a failure the worker can read, and keeps each app's lookup for a day, at most 64 apps.
-  Starting curl through the supervisor is still open.
+- 2026-12-24: the registry lookup, all but starting curl (acceptance 8, in part).
+  `routes::search` reads the pages of one search, keeps the entries that name the app and puts
+  the best first; `routes::query` builds the command for a page, for the curl of Windows, macOS
+  and Linux, and turns its exit code into a failure the worker can read; `routes::cache` keeps
+  each app's lookup for a day, at most 64 apps. `app-vendors.toml` now also says what descriptions
+  call each app. Tried against the real registry with the very command it builds: of 60 servers
+  for `resolve` the 6 for DaVinci Resolve come first, and of 212 for `word` Microsoft's own, then
+  11 more for Word documents. Starting curl through the supervisor and the 10-minute fuzz run are
+  still open.
 
 ## Surprises
 
@@ -137,8 +140,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the path's facts decides. Some URI schemes (`http`, `file`, `ms-msdt`, `search-ms` and others)
   can never be approved through `permissions.uri_schemes`, and `mailto:` links with an attachment
   are refused.
-- The registry query never caches a failure, so the next lookup tries again, and starts curl by
-  its full path under `%SystemRoot%`, since a `curl.exe` earlier in `PATH` would otherwise run.
 - PyPI installs take wheels only (`--only-binary :all:`), since building a source distribution
   runs the package's own code; this is the PyPI form of npm's `--ignore-scripts`. Both installs
   name the public registry the MCP registry checks packages against.
@@ -197,6 +198,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
     (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
   - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
     4.7's table does not list yet.
+- The registry lookup (`wp6/registry-lookup`), after asking the real registry for 40 app names,
+  reading how three clients search one and how Homebrew runs curl:
+  - **Measured** on 2026-12-24. The registry matches the search term anywhere in a server's whole
+    name, wants 3 characters or more, sorts by name and gives 30 entries, or up to 100 when asked.
+    Its first 30 for `resolve` held 2 of the 6 servers for DaVinci Resolve, and its first 30 for
+    `word` none of the 5 that say Microsoft Word: the rest were about resolvers, keywords and
+    passwords. One page of 100 is enough for most apps, but `chat` has 487 servers, `edge` 530 and
+    `mail` 842. A page of 100 took up to 130 KB and, from a data centre, 0.1 s.
+  - **Read.** The registry's [API](https://registry.modelcontextprotocol.io/openapi.yaml) and its
+    [advice to aggregators](https://modelcontextprotocol.io/registry/registry-aggregators), the
+    registry clients of [ToolHive](https://pkg.go.dev/github.com/stacklok/toolhive/pkg/registry@v0.21.0)
+    (Apache-2.0) and [Docker's MCP gateway](https://pkg.go.dev/github.com/docker/mcp-gateway/pkg/registryapi)
+    (MIT), [mcpm 2.15.0](https://pypi.org/project/mcpm/2.15.0/) (`utils/repository.py`, MIT),
+    Homebrew's [`curl_args`](https://docs.brew.sh/rubydoc/Utils/Curl.html) (BSD-2-Clause) and
+    this repository's `eileen_speech::setup`. Ideas only; no code was copied.
+  - **Taken.** From ToolHive, reading on page by page, 100 entries at a time. From Homebrew,
+    `--disable` as the first argument, `--globoff`, `--show-error` and `--fail`, and its finding
+    that `--retry` makes [curl 8.14 end an HTTP error with code
+    0](https://github.com/curl/curl/issues/17554): Eileen passes no `--retry`. From
+    `eileen_speech::setup`, the OS's curl by its full path and an environment of eleven named
+    variables, so that no token of the user's reaches curl.
+  - **Better here.** Those clients give what matches, in the order it came. Eileen says which
+    entries are about the app: the maker's come first, then those whose title or description
+    names it, those it could install before the rest, and an entry that has the word only inside
+    another word is left out. mcpm waits without a deadline and shows an old copy, or an empty list, when a
+    download fails, and ToolHive an old copy. Eileen has 10 s for all pages together, says why a
+    query failed, and says when a lookup was cut short, which it does not keep. It uses no lookup
+    older than a day, because a server found to be malware is deleted from the registry.
+  - **The order is not a vouch.** Anyone can write "DaVinci Resolve" in a title. Only
+    `from_app_vendor` says who the maker is, and nothing can push in front of it.
+  - **Names of apps.** `resolve` and `word` are everyday words, so for the apps in
+    `app-vendors.toml` a description has to say more than the key ("Microsoft Word", or "Word
+    (.docx)"). An app that is not in the file goes by its key's words.
+  - **The day** is the calendar's, since the monotonic clock stands still while a Mac or a Linux
+    laptop sleeps. After a clock was set back, a lookup's age is unknown, and it is not used.
+  - **Limits.** Ten pages are 1,000 servers. `code`, `github` and `git` have more, `github` because
+    every GitHub user's namespace has it, so the right server may be missed. A key of one or two
+    characters finds nothing. Servers that fit equally well keep the registry's order, by name,
+    because the registry counts no installs or stars. The apps index's own names, once this crate
+    has them, would tell more than the key of an app that is not in the file.
 
 ## Outcome
 
