@@ -195,8 +195,9 @@ pub fn media_link(data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// One lockfile, checked for the package its root names. A refusal is an ordinary case. An
-/// accepted lockfile must start `node` on a script in the server's folder, and
-/// [`written_is_sound`] must hold for the one Eileen writes instead.
+/// accepted lockfile must start `node` on a script in the server's folder, and the one Eileen
+/// writes instead must hold what npm listed and nothing else, each package from its own address
+/// on npmjs.org and with its checksum.
 pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
     let lock = serde_json::from_slice::<Value>(data).unwrap_or_default();
     let listed = lock.get("packages").and_then(Value::as_object);
