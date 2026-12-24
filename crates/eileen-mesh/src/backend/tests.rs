@@ -98,10 +98,10 @@ async fn waited(
 }
 
 /// Idle from the third second on.
-fn idle_at_three(elapsed: Duration) -> Option<Result<AgentState, MeshError>> {
+const IDLE_AT_THREE: Look = |elapsed| {
     let idle = elapsed >= Duration::from_secs(3);
     Some(Ok(if idle { AgentState::Idle } else { AgentState::Working }))
-}
+};
 
 #[tokio::test(start_paused = true)]
 async fn a_wait_ends_as_soon_as_the_end_of_the_turn_is_told() {
@@ -113,23 +113,23 @@ async fn a_wait_ends_as_soon_as_the_end_of_the_turn_is_told() {
         (2, there, news(1, turn_ended())),
         (3, here(), news(1, turn_ended())),
     ];
-    let (state, took, looks) = waited(idle_at_three, told).await;
+    let (state, took, looks) = waited(IDLE_AT_THREE, told).await;
     assert_eq!((state, took), (Ok(AgentState::Idle), Duration::from_secs(3)));
     assert_eq!(looks, 2, "what others do, and what it says, is no reason to look");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_wait_ends_though_the_end_of_the_turn_was_never_told() {
-    let (state, took, looks) = waited(idle_at_three, Vec::new()).await;
+    let (state, took, looks) = waited(IDLE_AT_THREE, Vec::new()).await;
     assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(10), 2));
     // Its computer no longer had what it did, so the end may have been among that.
     let lost = |number| Happened::Lost { agent: id(number), until: 9 };
     let told = vec![(3, here(), lost(2)), (4, here(), lost(1))];
-    let (state, took, looks) = waited(idle_at_three, told).await;
+    let (state, took, looks) = waited(IDLE_AT_THREE, told).await;
     assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(4), 2));
     // One that missed some events looks at once, for the same reason.
     let burst = (0..9).map(|_| (4, here(), Happened::Away)).collect();
-    let (state, took, _) = waited(idle_at_three, burst).await;
+    let (state, took, _) = waited(IDLE_AT_THREE, burst).await;
     assert_eq!((state, took), (Ok(AgentState::Idle), Duration::from_secs(4)));
 }
 
@@ -168,25 +168,29 @@ fn an_agent_needs_somebody_unless_it_works_or_only_the_person_can_help_it() {
     assert!(!needs(AgentState::Waiting, None), "a permission, which is the person's to give");
 }
 
+/// A computer that tells nothing: the one receiver it gives is closed.
+struct Closed(Carried<Fake>, std::sync::Mutex<Option<broadcast::Receiver<MeshEvent>>>);
+
+impl Carry for Closed {
+    fn machines(&self) -> Pending<'_, Vec<Machine>> {
+        self.0.0.machines()
+    }
+
+    fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
+        self.0.0.carry(machine, name, with)
+    }
+
+    fn events(&self) -> broadcast::Receiver<MeshEvent> {
+        self.1.lock().unwrap().take().unwrap()
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_wait_goes_on_when_nothing_is_told_any_more() {
-    let mut backend = fake(idle_at_three);
-    // The receiver a wait makes is closed from the start.
+    let mut backend = fake(IDLE_AT_THREE);
     let (closed, _) = channel::broadcast(const { NonZeroUsize::new(1).unwrap() });
     let receiver = closed.subscribe();
     drop(closed);
-    struct Closed(Carried<Fake>, std::sync::Mutex<Option<broadcast::Receiver<MeshEvent>>>);
-    impl Carry for Closed {
-        fn machines(&self) -> Pending<'_, Vec<Machine>> {
-            self.0.0.machines()
-        }
-        fn carry<'a>(&'a self, on: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
-            self.0.0.carry(on, name, with)
-        }
-        fn events(&self) -> broadcast::Receiver<MeshEvent> {
-            self.1.lock().unwrap().take().unwrap()
-        }
-    }
     backend.0.since = Instant::now();
     let backend = Carried(Closed(backend, std::sync::Mutex::new(Some(receiver))));
     let (machine, began) = (here(), Instant::now());

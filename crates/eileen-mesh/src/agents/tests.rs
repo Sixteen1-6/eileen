@@ -230,7 +230,7 @@ fn an_agent_says_since_when_it_is_in_its_state() {
         match event {
             Some(event) => drop(agents.record(id(1), event, WallTime(at))),
             None => {
-                drop(agents.ask(name::START, body(&start(1)), &offers(), WallTime(at)).unwrap())
+                drop(agents.ask(name::START, body(&start(1)), &offers(), WallTime(at)).unwrap());
             }
         }
         page(&mut agents, 1, 0, 1).agent.since
@@ -343,7 +343,7 @@ fn an_open_question_is_kept_until_it_is_settled() {
     assert_eq!(all.first_kept, second.seq + 1, "from here on nothing is missing");
     assert_eq!(all.entries[..2], [first.clone(), second.clone()]);
     assert_eq!(numbers(&all.entries[2..]), [all.first_kept]);
-    assert_eq!(page(&mut agents, 1, first.seq, 1).entries, [second.clone()]);
+    assert_eq!(page(&mut agents, 1, first.seq, 1).entries, std::slice::from_ref(&second));
 
     let answer = AnswerAgent { agent: id(1), question: first.seq, answers: vec!["blue".into()] };
     ask(&mut agents, name::ANSWER, &answer).unwrap();

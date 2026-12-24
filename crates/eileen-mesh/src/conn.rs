@@ -80,8 +80,8 @@ pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
 /// The most bytes that wait to be sent, and one message more. A sign of life waits behind them, so
 /// it is what a slow network carries well within [`HELD_AFTER`].
 pub const MAX_UNSENT: usize = 1024 * 1024;
-/// What of [`MAX_UNSENT`] is kept for what a connection says by itself: its signs of life, and that
-/// nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
+/// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
+/// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
 const SPARE: usize = MAX_OPEN * 1024;
 
 /// Why a connection ended.
