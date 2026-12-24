@@ -339,7 +339,7 @@ async fn nobody_on_the_path_can_hold_an_order_back_for_long() {
                 }
             }
         };
-        tokio::join!(back, out).1
+        tokio::join!(back, out).1;
     };
     let home = async {
         let mut conn = dial(near, &one, two.keys().public(), about(), fresh(3)).await.unwrap();
@@ -362,7 +362,7 @@ async fn nobody_on_the_path_can_hold_an_order_back_for_long() {
             match conn.next().await {
                 Ok(Heard::Event { with, .. }) => {
                     let said: u64 = with["name"].as_str().unwrap().parse().unwrap();
-                    latest = latest.max(started.elapsed() - Duration::from_secs(said));
+                    latest = latest.max(started.elapsed().abs_diff(Duration::from_secs(said)));
                 }
                 Ok(heard) => panic!("{heard:?}"),
                 Err(end) => break (end, latest),
@@ -651,7 +651,7 @@ async fn strangers_are_let_go_in_time() {
     let (mut near, far) = duplex(4096);
     let started = Instant::now();
     let slow = async {
-        tokio::time::sleep(HANDSHAKE_DEADLINE - SECOND).await;
+        tokio::time::sleep_until(started + HANDSHAKE_DEADLINE.abs_diff(SECOND)).await;
         near.write_all(&[MAGIC.as_slice(), &[3, 2, 1, 1]].concat()).await.unwrap();
         std::future::pending::<()>().await;
     };
