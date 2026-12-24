@@ -457,7 +457,7 @@ fn a_page_that_makes_no_sense_is_told_as_lost_and_not_asked_for_again() {
         let (mut state, asked) = behind(&mut wire);
         let told = state.heard(Heard::Answer { id: asked, answer: Ok(page) });
         assert_eq!(told, [Happened::Lost { agent: id(1), until: 9 }]);
-        assert!(wire.made(&mut state).is_empty());
+        assert!(wire.made(&mut state).is_empty(), "it would come again");
         assert_eq!(state.heard(runs(10).news(id(1))).len(), 1, "it goes on");
     }
 }

@@ -211,9 +211,9 @@ fn journal(host: &Host, agent: AgentId) -> Vec<AgentEntry> {
 }
 
 /// Adds what home was told since the last time.
-fn listen(events: &mut Receiver<MeshEvent>, heard: &mut BTreeMap<AgentId, Vec<AgentEntry>>) {
+fn listen(inbox: &mut Receiver<MeshEvent>, heard: &mut BTreeMap<AgentId, Vec<AgentEntry>>) {
     loop {
-        match events.try_recv().map(|event| event.what) {
+        match inbox.try_recv().map(|event| event.what) {
             Ok(Happened::News(news)) => heard.entry(news.agent).or_default().push(news.entry),
             Ok(what) => panic!("nothing is lost: {what:?}"),
             Err(TryRecvError::Empty) => return,
@@ -228,7 +228,7 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
     for seed in 0..50 {
         let mut draw = Draw(seed);
         let (one, two) = paired();
-        let (events, mut hears) = broadcast::channel(4096);
+        let (events, mut inbox) = broadcast::channel(4096);
         let machine = two.machine().clone();
         let remote = Remote::new(machine.clone(), events.clone());
         let home = Carried(Home { machine, remote: remote.clone(), events });
@@ -270,9 +270,11 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
         let net = net(&mut draw, Fault::None, 1);
         let mut heard = BTreeMap::new();
         let did: BTreeMap<_, _> = told.keys().map(|id| (*id, journal(&host, *id))).collect();
+        let count = |all: &BTreeMap<_, Vec<_>>| all.values().map(Vec::len).sum::<usize>();
         let catches_up = async {
-            while listen_until(&mut hears, &mut heard, &did) {
+            while count(&heard) < count(&did) {
                 sleep(SECOND).await;
+                listen(&mut inbox, &mut heard);
             }
         };
         tokio::select! {
@@ -286,15 +288,4 @@ async fn every_order_is_carried_out_once_and_every_entry_heard_once_over_a_bad_n
         assert_eq!(heard, did, "seed {seed}: what home heard is what was done");
     }
     assert!(connections > 300, "the connections do fail: {connections}");
-}
-
-/// Hears what there is, and says whether more is to come.
-fn listen_until(
-    hears: &mut Receiver<MeshEvent>,
-    heard: &mut BTreeMap<AgentId, Vec<AgentEntry>>,
-    did: &BTreeMap<AgentId, Vec<AgentEntry>>,
-) -> bool {
-    listen(hears, heard);
-    let count = |all: &BTreeMap<_, Vec<_>>| all.values().map(Vec::len).sum::<usize>();
-    count(heard) < count(did)
 }

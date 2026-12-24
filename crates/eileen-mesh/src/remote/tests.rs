@@ -118,5 +118,5 @@ async fn a_request_that_nobody_waits_for_any_more_is_not_made() {
         () = sleep(SECOND) => {}
     }
     link(&remote);
-    assert!(made(&remote).is_empty());
+    assert!(made(&remote).is_empty(), "nobody would hear the answer");
 }
