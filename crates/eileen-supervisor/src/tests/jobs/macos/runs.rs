@@ -18,7 +18,7 @@ use super::super::super::{
 };
 use super::{facts, starts, until};
 use crate::ChildSpec;
-use crate::ipc::{IpcError, Jobs, adopt_orphans_in, end_run_in};
+use crate::ipc::{IpcError, Jobs, adopt_orphans_in, end_run_in, refuses_what_other_runs_started};
 
 /// The helpers only these tests use.
 pub(super) fn helper_entry(mode: &str, dir: &Path) {
@@ -118,6 +118,7 @@ fn judged(dir: &TempDir, asked: &[u32]) -> String {
 
 #[test]
 fn what_another_run_started_is_refused_and_the_users_own_is_let_in() {
+    assert!(refuses_what_other_runs_started(), "the session's door is opened by this");
     let dir = TempDir::new("runs");
     let block = hold_block(&dir.0);
     let (mut crashes, survivor) = run(&dir);

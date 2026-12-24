@@ -125,25 +125,28 @@ impl Marks {
         Ok((names, true))
     }
 
-    /// Whether this process alone takes marks away now, for as long as the folder is open here.
-    fn alone(&self) -> bool {
-        rustix::fs::flock(&self.folder.fd, FlockOperation::NonBlockingLockExclusive).is_ok()
+    /// The folder for this process alone to take marks away from; `None` while another does.
+    fn alone(self) -> Option<Alone> {
+        let taken = rustix::fs::flock(&self.folder.fd, FlockOperation::NonBlockingLockExclusive);
+        taken.is_ok().then_some(Alone(self))
     }
+}
 
+/// The folder of the marks, from which no other process takes one away while it is open here.
+struct Alone(Marks);
+
+impl Alone {
     fn remove(&self, name: &str) {
-        let _gone = rustix::fs::unlinkat(&self.folder.fd, name, AtFlags::empty());
+        let _gone = rustix::fs::unlinkat(&self.0.folder.fd, name, AtFlags::empty());
     }
 
     /// Takes away the marks that may go. One that stays refuses more than it must, never less, so
     /// nothing here is an error.
     fn tidy(&self) {
-        if !self.alone() {
-            return;
-        }
-        let Ok((names, _all)) = self.names() else { return };
+        let Ok((names, _all)) = self.0.names() else { return };
         let mut runs = Vec::new();
         for name in names {
-            match run(&self.boot, &name) {
+            match run(&self.0.boot, &name) {
                 Some(Ok(run)) => runs.push(run),
                 // It may be the only mark of what still lives.
                 Some(Err(_unread)) => {}
@@ -151,7 +154,7 @@ impl Marks {
             }
         }
         for run in spent(&Darwin, runs) {
-            self.remove(&name(&self.boot, run));
+            self.remove(&name(&self.0.boot, run));
         }
     }
 }
@@ -172,7 +175,9 @@ pub(in crate::ipc) fn begins_in(cache_dir: &Path) -> Result<(), IpcError> {
         Err(errno) => return Err(os("openat")(errno)),
     }
     from_now_on();
-    marks.tidy();
+    if let Some(marks) = marks.alone() {
+        marks.tidy();
+    }
     Ok(())
 }
 
@@ -188,8 +193,11 @@ pub(in crate::ipc) fn ends() {
 pub(in crate::ipc) fn ends_in(cache_dir: &Path) {
     let forget = || -> Result<(), IpcError> {
         let (marks, us) = (Marks::open(cache_dir, false)?, Run::this()?);
-        if marks.alone() && left_nothing(&Darwin, us) {
-            marks.remove(&name(&marks.boot, us));
+        let mark = name(&marks.boot, us);
+        if let Some(marks) = marks.alone()
+            && left_nothing(&Darwin, us)
+        {
+            marks.remove(&mark);
         }
         Ok(())
     };
@@ -373,6 +381,17 @@ mod tests {
         };
         let table = Changing::new(table, 3, hands_over);
         assert_eq!(spent(&table, vec![run]), [], "as many as before, and one of them not seen");
+    }
+
+    #[test]
+    fn a_look_that_something_disturbs_is_made_again() {
+        let (mut table, run) = crashed();
+        table.exits(601);
+        let starts = |table: &mut Table| {
+            table.forks(420, 421);
+        };
+        let table = Changing::new(table, 3, starts);
+        assert_eq!(spent(&table, vec![run]), [run], "nothing of the run lives");
     }
 
     #[test]
