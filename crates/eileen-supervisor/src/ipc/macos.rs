@@ -1,8 +1,9 @@
 //! The `ipc` types on macOS (MACOS.md section 5). The pipes are a stream Unix socket in
 //! `eileen/` in the user's own cache folder, over tokio's `UnixListener` and `UnixStream`, with
 //! the folder and the socket made through rustix's safe calls; the caller checks are in
-//! `callers`, with which job a process is in in `lineage` and whose a loopback connection is in
-//! `tcp`. The few calls neither covers are in the crate's `ffi` module.
+//! `callers`, with which job a process is in in `lineage`, the marks that tell one run of Eileen
+//! what another started in `runs`, and whose a loopback connection is in `tcp`. The few calls
+//! neither covers are in the crate's `ffi` module.
 //!
 //! The folder is `confstr`'s `_CS_DARWIN_USER_CACHE_DIR`, which macOS makes for each user with
 //! mode 0700 and never cleans while the user is signed in, as it does the temporary folder
@@ -54,7 +55,12 @@ use crate::ffi;
 
 mod apart;
 mod callers;
+#[cfg(test)]
+mod drawn;
 mod lineage;
+mod runs;
+#[cfg(test)]
+mod table;
 mod tcp;
 
 #[cfg(test)]
@@ -64,6 +70,9 @@ pub(crate) use apart::{accept, alone};
 pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};
 pub(crate) use lineage::Leader;
+pub(super) use runs::{begins, ends};
+#[cfg(test)]
+pub(super) use runs::{begins_in, ends_in};
 pub(super) use tcp::tcp_client_pid;
 
 /// The folder in the user's cache folder that holds Eileen's sockets.
@@ -145,7 +154,8 @@ struct NameLock {
     file: FileId,
 }
 
-/// The folder that holds the sockets, open, after its owner, mode and access list were checked.
+/// The folder that holds the sockets, or that of the runs' marks in it, open, after its owner,
+/// mode and access list were checked.
 #[derive(Debug)]
 struct Folder {
     fd: OwnedFd,
@@ -153,29 +163,34 @@ struct Folder {
 }
 
 impl Folder {
-    /// Opens `<cache_dir>/eileen`, first making it with mode 0700 when `make` is set and it is
-    /// missing. Fails closed unless it is a folder, not a link to one, owned by the effective
-    /// user, with nothing for group or others and no access control list: it is never repaired,
-    /// since another user may have made it.
+    /// Opens `<cache_dir>/eileen`, as [`Folder::inside`] does.
     fn open(cache_dir: &Path, make: bool) -> Result<Self, IpcError> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let parent = rustix::fs::open(cache_dir, flags, Mode::empty()).map_err(os("open"))?;
+        Self::inside(&parent, FOLDER, make)
+    }
+
+    /// Opens the folder `name` in `parent`, first making it with mode 0700 when `make` is set and
+    /// it is missing. Fails closed unless it is a folder, not a link to one, owned by the effective
+    /// user, with nothing for group or others and no access control list: it is never repaired,
+    /// since another user may have made it.
+    fn inside(parent: &OwnedFd, name: &str, make: bool) -> Result<Self, IpcError> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         if make {
-            match rustix::fs::mkdirat(&parent, FOLDER, Mode::RWXU) {
+            match rustix::fs::mkdirat(parent, name, Mode::RWXU) {
                 Ok(()) | Err(Errno::EXIST) => {}
                 Err(errno) => return Err(os("mkdirat")(errno)),
             }
         }
-        let fd = rustix::fs::openat(&parent, FOLDER, flags | OFlags::NOFOLLOW, Mode::empty())
-            .map_err(os("openat"))?;
+        let fd = rustix::fs::openat(parent, name, flags, Mode::empty()).map_err(os("openat"))?;
         let stat = rustix::fs::fstat(&fd).map_err(os("fstat"))?;
         let others = Mode::from_raw_mode(stat.st_mode).intersects(Mode::RWXG | Mode::RWXO);
         if others || stat.st_uid != rustix::process::geteuid().as_raw() {
-            let why = "the sockets' folder is not the user's own with nothing for group or others";
+            let why = "Eileen's folder is not the user's own with nothing for group or others";
             return Err(denied("fstat", why));
         }
         if ffi::has_acl(&fd).map_err(|source| IpcError::Os { call: "acl_get_fd_np", source })? {
-            let why = "the sockets' folder has an access control list, which may let others in";
+            let why = "Eileen's folder has an access control list, which may let others in";
             return Err(denied("acl_get_fd_np", why));
         }
         Ok(Self { fd, id: (stat.st_dev, stat.st_ino) })

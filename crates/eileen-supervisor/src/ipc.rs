@@ -33,9 +33,9 @@
 //! so one that ends or runs another program after the accept is refused. A child's job is the
 //! child and all that descends from it by living parents, each link shown by numbers the kernel
 //! never gives twice. A process that cannot be shown to be in a job or outside every one is an
-//! error, so it is refused wherever it calls. What outlived the Eileen that started it is outside
-//! every job of the next one (`macos/lineage.rs`, which also says what else a descendant could
-//! still do).
+//! error, so it is refused wherever it calls. So is what another run of Eileen started, whether
+//! that run lives or crashed long ago: each leaves a mark that all the others read
+//! (`macos/lineage.rs`, which also says what a descendant can still do).
 //!
 //! # Invariants
 //!
@@ -125,12 +125,15 @@
 //!   (`tests::callers::macos::the_owner_of_a_loopback_connection_is_named`,
 //!   `tests::callers::macos::a_loopback_client_two_processes_hold_is_not_named`).
 //! - On macOS a process is in a job while its living parents lead to the job's child, whatever
-//!   session or group it is in, and one that has cut that chain is unknown, not outside, for as
-//!   long as the Eileen that started it lives
+//!   session or group it is in, and one that has cut that chain is unknown, not outside
 //!   (`tests::jobs::macos::a_caller_check_finds_a_child_in_its_own_job_alone`,
 //!   `tests::jobs::macos::a_descendant_cannot_leave_its_job_unseen`,
 //!   `tests::jobs::macos::what_a_reaped_child_left_behind_is_unknown`, and the tests of
-//!   `ipc::macos::lineage`).
+//!   `ipc::macos::lineage`). What another run started is never outside, living or gone
+//!   (`tests::jobs::macos::runs::what_another_run_started_is_refused_and_the_users_own_is_let_in`,
+//!   and over drawn worlds
+//!   `ipc::macos::drawn::what_a_run_started_is_never_outside_and_what_no_run_did_is`), and nothing
+//!   from outside is let in where the marks cannot be read (`tests::jobs::macos::runs`).
 //! - On an OS other than Windows, Linux and macOS every caller check and every pipe call answers
 //!   [`IpcError::Unsupported`]
 //!   (`tests::callers::every_caller_check_answers_unsupported_off_windows_and_linux`,
@@ -159,8 +162,9 @@
 //!   in different folders: however often it retries, the client gets [`IpcError::NoServer`]
 //!   where `/run/user/<euid>` exists, and [`IpcError::Os`] (`open`) where it does not, so
 //!   whoever starts a client of such a server hands it the variable.
-//! - On Linux a process that never called [`adopt_orphans`] refuses every caller from outside
-//!   its jobs, since [`Peer::facts`] cannot tell one from a job's orphan.
+//! - On Linux and macOS a process that never called [`adopt_orphans`] refuses every caller from
+//!   outside its jobs, since [`Peer::facts`] cannot tell one from a job's orphan. A test that
+//!   stands for a run calls it before its first child, and [`end_run`] at its end.
 //! - On Linux [`Peer::open`] opens a process by its number, as `SO_PEERCRED` gives it at the
 //!   client's connect, so one that took the number between the connect and `since`, or in the
 //!   clock tick after, passes; and [`tcp_client_pid`] reads every descriptor of every process
@@ -183,10 +187,9 @@
 //!   in between passes, as on Linux; an accept that is always waiting keeps that time short. A
 //!   client that runs another program in between is taken for it, which is no more than it could
 //!   have started.
-//! - On macOS a background process that started after this Eileen and whose parent has exited is
-//!   refused as a caller, in a job or not, unless it is of another app than Eileen; Windows
-//!   accepts it in its job. One older than this Eileen is outside every job, whoever started it,
-//!   and what outlived an earlier Eileen is among those. Before macOS 15.4 the kernel does not
+//! - On macOS a background process whose parent has exited is refused as a caller, in a job or not,
+//!   when it started after this Eileen, or after another whose mark is still there, and in the same
+//!   app, such as a terminal; Windows accepts it in its job. Before macOS 15.4 the kernel does not
 //!   record what shows a parent, so only a job's own child is in it.
 //! - On macOS [`tcp_client_pid`] reads the open files of every process of the user's, about 2 ms
 //!   for 900 processes: call it off the runtime's workers. It counts open descriptors alone, so a
@@ -617,9 +620,12 @@ impl Peer {
     /// them: a process that a job orphaned and what descends from it, a child of this process that
     /// `jobs` does not hold, a process of another PID namespace (a container's) in no job, and,
     /// unless this process called [`adopt_orphans`], any process outside but this one itself. A
-    /// caller check refuses all of these. On macOS a job is its child and what descends from it,
-    /// and a process that can be shown neither in a job nor outside every one is [`IpcError::Os`]
-    /// (`proc_pidinfo`).
+    /// caller check refuses all of these.
+    ///
+    /// On macOS a job is its child and what descends from it, and a process that can be shown
+    /// neither in a job nor outside every one is [`IpcError::Os`] (`proc_pidinfo`), as is one that
+    /// another run of Eileen started, or may have. So is any process outside but this one itself
+    /// when the marks of the runs cannot all be read, or this run has left none ([`adopt_orphans`]).
     #[cfg_attr(
         not(any(windows, target_os = "linux", target_os = "macos")),
         expect(
@@ -629,6 +635,12 @@ impl Peer {
     )]
     pub fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
         self.inner.facts(jobs)
+    }
+
+    /// [`Peer::facts`] with `cache_dir` in place of the user's cache folder.
+    #[cfg(all(target_os = "macos", test))]
+    pub(crate) fn facts_in(&self, cache_dir: &Path, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+        self.inner.facts_in(Ok(cache_dir.to_owned()), jobs)
     }
 }
 
@@ -646,26 +658,32 @@ pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> 
     std::future::poll_fn(poll_accept).await
 }
 
-/// Has this process adopt what its descendants orphan, so that [`Peer::facts`] can say that a
-/// process is outside every job, and reap each orphan once it exits. Call it once, inside the
-/// process's tokio runtime, as the process that holds the [`Jobs`] starts and before its first
-/// child: what was orphaned before the call has gone to the user's service manager, and passes for
-/// a process outside.
+/// Begins this process's run of Eileen for the caller checks, so that [`Peer::facts`] can say that
+/// a process is outside every job. Call it once, inside the process's tokio runtime, as the
+/// process that holds the [`Jobs`] starts and before its first child: what was orphaned before the
+/// call passes for a process outside on Linux, and what outlives this run would to a later one on
+/// macOS.
 ///
 /// On Linux it makes the process a child subreaper (`PR_SET_CHILD_SUBREAPER`), which holds for
 /// the whole process and to its end, and which its children do not inherit. A task of the runtime
 /// then reaps each orphan that exits, for as long as the runtime runs, and no child that this
 /// process started: neither one of [`crate::spawn`]'s, whose exit its own waiter reads, nor one
 /// still in this process's session, as the guard is. The runtime needs I/O and time, without which
-/// tokio panics. On every other OS it does nothing: a Job Object keeps its orphans on Windows.
+/// tokio panics.
+///
+/// On macOS, where nothing adopts an orphan but launchd, it leaves this run's mark in the user's
+/// cache folder: an empty file that names the process, by which every other run refuses what this
+/// one starts. It takes away the marks that nothing needs any more. [`end_run`] is its other half.
+/// On every other OS it does nothing: a Job Object keeps its orphans on Windows.
 ///
 /// # Errors
 ///
 /// On Linux [`IpcError::NoRuntime`] outside a tokio runtime, before it sets anything, and
 /// [`IpcError::Os`] when `SIGCHLD` cannot be listened for or the kernel refuses the setting, which
-/// Linux since 3.4 does not.
+/// Linux since 3.4 does not. On macOS [`IpcError::Os`] when the mark cannot be left, as in a
+/// folder that is not the user's alone.
 #[cfg_attr(
-    not(target_os = "linux"),
+    not(any(target_os = "linux", target_os = "macos")),
     expect(
         clippy::missing_const_for_fn,
         clippy::unnecessary_wraps,
@@ -675,7 +693,55 @@ pub async fn accept_uninherited<T>(poll_accept: impl FnMut(&mut Context<'_>) -> 
 pub fn adopt_orphans() -> Result<(), IpcError> {
     #[cfg(target_os = "linux")]
     sys::adopt_orphans()?;
+    #[cfg(target_os = "macos")]
+    sys::begins()?;
     Ok(())
+}
+
+/// [`adopt_orphans`] with `cache_dir` in place of the user's cache folder.
+#[cfg(all(target_os = "macos", test))]
+pub(crate) fn adopt_orphans_in(cache_dir: &Path) -> Result<(), IpcError> {
+    sys::begins_in(cache_dir)
+}
+
+/// Ends the run that [`adopt_orphans`] began, as the last thing it does. On macOS this process
+/// starts no child and makes no pipe from then on: each is an error. The run's mark goes if nothing
+/// that it started lives. It stays otherwise, as after a crash, until a run that starts later finds
+/// nothing left, and till then a background process of the user's own can be refused with what the
+/// run left behind ([`Peer::facts`]). On every other OS it does nothing.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(clippy::missing_const_for_fn, reason = "it could be const only where it does nothing")
+)]
+pub fn end_run() {
+    #[cfg(target_os = "macos")]
+    sys::ends();
+}
+
+/// [`end_run`] with `cache_dir` in place of the user's cache folder.
+#[cfg(all(target_os = "macos", test))]
+pub(crate) fn end_run_in(cache_dir: &Path) {
+    sys::ends_in(cache_dir);
+}
+
+/// Whether this OS keeps what another run of Eileen started from passing for the user's own: whether
+/// a caller check that takes only a process outside every job refuses it. True on Windows and macOS.
+/// Elsewhere a door that is for the user's own processes stays shut.
+///
+/// - On Windows nothing that an earlier run started is left to ask: each run's Job Objects end with
+///   it. The check cannot tell what a second run beside this one started, so only one can run at a
+///   time: each holds the one name of the owner's pipe from its start to its end.
+/// - On macOS [`Peer::facts`] refuses it, whether that run lives or not, once both runs have called
+///   [`adopt_orphans`]. It cannot for a run of an Eileen from before there were marks, nor once a
+///   process of the user's has taken the run's mark away.
+/// - On Linux what outlives a run is a child of the user's service manager, as the user's own
+///   background processes are.
+///
+/// It promises nothing, on any OS, of a process that something outside the jobs started because a
+/// job's process asked it to: launchd, the Task Scheduler, a terminal multiplexer's server.
+#[must_use]
+pub const fn refuses_what_other_runs_started() -> bool {
+    cfg!(any(windows, target_os = "macos"))
 }
 
 /// The process that owns the client end of a loopback TCP connection: `local` is the
