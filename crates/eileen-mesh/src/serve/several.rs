@@ -1,14 +1,13 @@
 //! Futures that run side by side in one task.
 
 use std::future::{Future, poll_fn};
-use std::pin::Pin;
 use std::task::Poll;
+
+use super::net::Later;
 
 /// Futures that run side by side, each under a name. Whenever one of them wakes all are looked at,
 /// so it is for dozens. Dropping it ends what they do, where tasks of their own would go on.
-pub(super) struct Several<'a, N, T>(Vec<(N, Running<'a, T>)>);
-
-type Running<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(super) struct Several<'a, N, T>(Vec<(N, Later<'a, T>)>);
 
 impl<'a, N, T> Several<'a, N, T> {
     pub(super) const fn new() -> Self {

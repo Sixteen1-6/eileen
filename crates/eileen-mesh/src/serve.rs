@@ -43,8 +43,8 @@ mod tests;
 use std::time::Duration;
 
 pub use self::listen::MAX_STRANGERS;
-pub use self::net::{Listener, Network, Stream, Tcp, Way, Wire};
-pub use self::node::{Node, NodeError, Parts, Service};
+pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
+pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
 #[cfg(doc)]
 use crate::conn::End;
 

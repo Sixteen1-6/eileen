@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use eileen_contracts::ids::WallTime;
-use eileen_rt::channel::{self, Sender};
+use eileen_rt::channel::{self, Sender, TrySendError};
 use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
 use thiserror::Error;
@@ -33,19 +33,25 @@ const MAX_EVENTS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 /// The most connections of one computer that wait to be taken.
 const MAX_NEWER: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
+/// Stores bytes, whole or not at all.
+pub type Keep = Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>;
+/// Fills a buffer with random bytes.
+pub type Random = Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>;
+
 /// What a [`Node`] is made of.
 pub struct Parts {
     /// This computer, and those it is paired with.
     pub roster: Roster,
-    /// Stores the bytes of [`Roster::write`], whole or not at all, where the next start reads them.
-    /// It is called on a thread that may wait.
-    pub keep: Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>,
-    /// The agents of this computer, which its homes give orders.
+    /// Stores the bytes of [`Roster::write`] where the next start reads them. It is called on a
+    /// thread that may wait.
+    pub keep: Keep,
+    /// The agents of this computer, which its homes give orders. It belongs to this node alone: to
+    /// a home another node is another run, whose agents before are gone.
     pub host: Host,
     /// Eileen's release, for people to read.
     pub release: String,
-    /// Fills a buffer with bytes of the OS's generator.
-    pub random: Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>,
+    /// The OS's generator.
+    pub random: Random,
     /// For the times people read.
     pub clock: Arc<dyn Clock>,
     /// How other computers are reached.
@@ -75,10 +81,10 @@ pub enum NodeError {
 struct Shared {
     /// This run, the same on every connection.
     run: RunId,
-    keep: Box<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>,
+    keep: Keep,
     host: Host,
     release: String,
-    random: Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>,
+    random: Random,
     clock: Arc<dyn Clock>,
     network: Box<dyn Network>,
     events: broadcast::Sender<MeshEvent>,
@@ -172,7 +178,9 @@ impl Node {
             let made = change(&mut roster)?;
             let bytes = roster.write();
             book.roster = Arc::new(roster);
-            (made, bytes, self.follow(&mut book))
+            let left = self.follow(&mut book);
+            drop(book);
+            (made, bytes, left)
         };
         let node = self.clone();
         let kept = spawn_blocking("mesh.keep", move || {
@@ -223,6 +231,7 @@ impl Node {
         let mut book = self.book();
         book.running = true;
         drop(self.follow(&mut book));
+        drop(book);
     }
 
     /// Leaves every computer. Gives the tasks that do it.
@@ -230,7 +239,9 @@ impl Node {
         let mut book = self.book();
         book.running = false;
         let keepers = book.known.values_mut().filter_map(|known| known.keeper.take());
-        keepers.map(|keeper| keeper.task).collect()
+        let tasks = keepers.map(|keeper| keeper.task).collect();
+        drop(book);
+        tasks
     }
 
     /// Holds the computer that greeted over a link of `key` to its id, which the first greeting
@@ -254,11 +265,13 @@ impl Node {
             let book = self.book();
             let key = book.roster.find(conn.key()).and_then(Paired::key);
             let known = key.and_then(|key| book.known.get(&key));
-            match known.and_then(|known| known.keeper.as_ref()) {
-                Some(keeper) => keeper.newer.try_send(conn).err().map(|error| error.into_inner()),
+            let refused = match known.and_then(|known| known.keeper.as_ref()) {
+                Some(keeper) => keeper.newer.try_send(conn).err().map(TrySendError::into_inner),
                 // It was forgotten just now, or this node ends.
                 None => Some(conn),
-            }
+            };
+            drop(book);
+            refused
         };
         if let Some(conn) = refused {
             conn.close().await;
@@ -322,6 +335,7 @@ impl Node {
         }
         let known = paired.key().and_then(|key| book.known.get(&key));
         let remote = known.and_then(|known| known.contact.remote()).cloned();
+        drop(book);
         remote.ok_or_else(|| MeshError::Away(NO_KEY.to_owned()))
     }
 
@@ -345,6 +359,7 @@ impl Carry for Node {
             },
         };
         let machines = book.roster.paired().iter().map(machine).collect();
+        drop(book);
         Box::pin(async { Ok(machines) })
     }
 

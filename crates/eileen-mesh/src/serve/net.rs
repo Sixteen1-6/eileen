@@ -27,20 +27,23 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 /// A node's connection.
 pub type Wire = Box<dyn Stream>;
 
+/// What gives a `T` once it is polled for long enough.
+pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 /// One way to a computer. Nothing is opened before it is polled.
-pub type Way = Pin<Box<dyn Future<Output = Result<Wire, End>> + Send>>;
+pub type Way = Later<'static, Result<Wire, End>>;
 
 /// How other computers are reached.
 pub trait Network: Send + Sync {
     /// The ways to `place`, one of [`crate::roster::Paired::reach`], the best first. There can be
     /// several, since a name can stand for several addresses. The caller sets the deadlines.
-    fn ways<'a>(&'a self, place: &'a str) -> Pin<Box<dyn Future<Output = Vec<Way>> + Send + 'a>>;
+    fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>>;
 }
 
 /// Where other computers reach this one.
 pub trait Listener: Send {
     /// The next connection, and the address it comes from. Dropping the future loses none.
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = io::Result<(Wire, IpAddr)>> + Send + '_>>;
+    fn accept(&mut self) -> Later<'_, io::Result<(Wire, IpAddr)>>;
 }
 
 /// TCP, over whatever networks this computer is on.
@@ -70,7 +73,7 @@ impl Tcp {
 }
 
 impl Network for Tcp {
-    fn ways<'a>(&'a self, place: &'a str) -> Pin<Box<dyn Future<Output = Vec<Way>> + Send + 'a>> {
+    fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
         Box::pin(async move {
             let found = match place.parse() {
                 Ok(address) => vec![address],
@@ -88,7 +91,7 @@ impl Network for Tcp {
 }
 
 impl Listener for TcpListener {
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = io::Result<(Wire, IpAddr)>> + Send + '_>> {
+    fn accept(&mut self) -> Later<'_, io::Result<(Wire, IpAddr)>> {
         Box::pin(async {
             // An agent that this computer starts meanwhile would else hold the connection open.
             let (stream, from) = accept_uninherited(|context| self.poll_accept(context)).await?;

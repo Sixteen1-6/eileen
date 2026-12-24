@@ -143,7 +143,7 @@ impl Contact {
 
 enum Next {
     /// A new connection, which has greeted.
-    Up(Conn<Wire>),
+    Up(Box<Conn<Wire>>),
     Ended(End),
     /// This node ends, or the computer is no longer paired as it was.
     Leave,
@@ -170,11 +170,11 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
         let look = if dialled.is_some() { now + LOOK_EVERY } else { doubt };
         let next = tokio::select! {
             biased;
-            conn = newer.recv() => conn.map_or(Next::Leave, Next::Up),
+            conn = newer.recv() => conn.map_or(Next::Leave, |conn| Next::Up(Box::new(conn))),
             conn = async { match &mut dialled {
                 Some(dialled) => dialled.await,
                 None => pending().await,
-            } } => Next::Up(conn),
+            } } => Next::Up(Box::new(conn)),
             end = async { match &mut link {
                 Some(link) => link.run().await,
                 None => pending().await,
@@ -191,7 +191,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
                 contact.up(conn.peer(), node.now());
                 // The one before is cut, not told goodbye: if the other computer knows nothing of
                 // this one, it dials again at once.
-                link = Some(Link::new(conn, host, contact.remote().cloned()));
+                link = Some(Link::new(*conn, host, contact.remote().cloned()));
             }
             // This computer closes, and its home was told everything.
             Next::Ended(End::HostClosed) | Next::Leave => {

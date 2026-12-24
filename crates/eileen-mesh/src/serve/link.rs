@@ -74,12 +74,10 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             };
             match heard {
                 Ok(Some(Heard::Ask { id, name, with })) => {
-                    let answer = match orders {
-                        Some(Orders { host, .. }) => host.ask(&name, with),
-                        None => {
-                            let why = "this computer takes no orders from yours";
-                            Err(Refusal::new(NOT_ALLOWED, why))
-                        }
+                    let answer = if let Some(Orders { host, .. }) = orders {
+                        host.ask(&name, with)
+                    } else {
+                        Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
                     };
                     // A connection that has ended says so when it is next listened to.
                     _ = conn.answer(id, answer);

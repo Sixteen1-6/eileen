@@ -38,7 +38,8 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
         match accepted {
             Ok((stream, address)) => {
                 if strangers.names().len() >= MAX_STRANGERS {
-                    strangers.end(crowded(strangers.names()));
+                    let place = crowded(&strangers.names());
+                    strangers.end(place);
                 }
                 strangers.push(origin(address), answer(node, stream));
             }
@@ -62,7 +63,7 @@ fn origin(address: IpAddr) -> IpAddr {
 }
 
 /// The oldest place of whoever holds the most, or of those who do.
-fn crowded<'a>(places: impl Iterator<Item = &'a IpAddr> + Clone) -> usize {
+fn crowded<'a>(places: &(impl Iterator<Item = &'a IpAddr> + Clone)) -> usize {
     let held = |one: &IpAddr| places.clone().filter(|other| *other == one).count();
     let most = places.clone().map(held).max();
     places.clone().position(|one| Some(held(one)) == most).unwrap_or_default()
@@ -89,5 +90,30 @@ async fn answer(node: &Node, stream: Wire) {
         // No offer was given, so nobody meets here.
         Ok(Accepted::Meeting(_)) => {}
         Err(end) => tracing::debug!(why = %end, "a connection ended before it was linked"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_place_of_whoever_holds_the_most_is_given_away() {
+        let crowded = |holders: &[u8]| {
+            let places: Vec<IpAddr> = holders.iter().map(|end| [10, 0, 0, *end].into()).collect();
+            crowded(&places.iter())
+        };
+        assert_eq!(crowded(&[1, 2, 2, 3]), 1);
+        assert_eq!(crowded(&[1, 2, 3, 3, 2, 3]), 2);
+        assert_eq!(crowded(&[1, 2, 3]), 0, "among equals the oldest of all");
+    }
+
+    #[test]
+    fn a_network_of_addresses_that_one_computer_can_use_counts_as_one() {
+        let origin = |text: &str| origin(text.parse().unwrap()).to_string();
+        assert_eq!(origin("2001:db8:1:2:aaaa::1"), origin("2001:db8:1:2:bbbb::2"));
+        assert_ne!(origin("2001:db8:1:2::1"), origin("2001:db8:1:3::1"));
+        assert_ne!(origin("10.0.0.1"), origin("10.0.0.2"));
+        assert_eq!(origin("::ffff:10.0.0.1"), "10.0.0.1", "however the listener writes it");
     }
 }

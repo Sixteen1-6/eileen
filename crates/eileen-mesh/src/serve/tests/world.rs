@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::future::pending;
 use std::io;
 use std::net::IpAddr;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -29,7 +28,7 @@ use crate::host::tests::host;
 use crate::link::PublicKey;
 use crate::node::{Body, MachineId};
 use crate::roster::Roster;
-use crate::serve::{Listener, Network, Node, Parts, Way, Wire};
+use crate::serve::{Later, Listener, Network, Node, Parts, Way, Wire};
 
 /// Where the home listens in most tests.
 pub(super) const HOME: &str = "home:1";
@@ -115,7 +114,9 @@ impl Wires {
                 place.lines.push(line);
                 spawn("test.wire", wire(inner_near, inner_far, place.delay, state));
             }
-            (place.dark, door)
+            let dark = place.dark;
+            drop(places);
+            (dark, door)
         };
         if dark {
             pending::<()>().await;
@@ -130,7 +131,7 @@ impl Wires {
 struct Door(mpsc::Receiver<Arrival>);
 
 impl Listener for Door {
-    fn accept(&mut self) -> Pin<Box<dyn Future<Output = Arrival> + Send + '_>> {
+    fn accept(&mut self) -> Later<'_, Arrival> {
         Box::pin(async {
             match self.0.recv().await {
                 Some(arrival) => arrival,
@@ -147,7 +148,7 @@ struct Reaches {
 }
 
 impl Network for Reaches {
-    fn ways<'a>(&'a self, place: &'a str) -> Pin<Box<dyn Future<Output = Vec<Way>> + Send + 'a>> {
+    fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
         let (wires, place, from) = (self.wires.clone(), place.to_owned(), self.from);
         let way: Way = Box::pin(async move {
             let stream: Wire = Box::new(wires.open(&place, from).await?);

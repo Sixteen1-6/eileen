@@ -310,7 +310,8 @@ async fn a_run_that_is_dropped_and_begun_again_loses_nothing() {
                     let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
                     entries.push(news.entry);
                 }
-                heard => answers += usize::from(matches!(heard, Heard::Answer { .. })),
+                Heard::Answer { .. } => answers += 1,
+                Heard::Greeted(_) | Heard::Ask { .. } | Heard::Expired(_) => {}
             }
         }
         entries

@@ -68,7 +68,9 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     let [up, first, second] = &*told(&mut events) else { panic!("something else was told") };
     let news = |what: &Happened| match what {
         Happened::News(AgentNews { entry, .. }) => entry.clone(),
-        other => panic!("{other:?}"),
+        Happened::Up | Happened::Away | Happened::Lost { .. } | Happened::Gone { .. } => {
+            panic!("{what:?}")
+        }
     };
     assert_eq!(*up, Happened::Up);
     assert_eq!([news(first), news(second)], *page(&node.host, 1).entries);
