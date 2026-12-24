@@ -176,13 +176,13 @@ struct Interrupts {
 }
 
 impl io::Write for Interrupts {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes == self.at.as_bytes()
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf == self.at.as_bytes()
             && let Some(queue) = self.queue.take()
         {
             queue.send(interrupt("i1")).unwrap();
         }
-        Ok(bytes.len())
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
