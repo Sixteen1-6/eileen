@@ -14,12 +14,14 @@ pub const SERVER_NAME: &str = "eileen";
 pub const PROTOCOL_VERSION: &str = "2025-11-25";
 
 /// What a session that the user started is told of this server in `initialize`. A client may load
-/// tools only when it looks for them, so this says when to. Which tools there are depends on the
+/// tools only when it looks for them, so this says when to, and says it first: Codex shows its
+/// model only the first line, and of that 250 characters. Which tools there are depends on the
 /// Eileen that runs, and none may run yet.
-pub const USER_SESSION: &str = "Eileen, on this computer. Its mesh_* tools, when it has them, run \
-    coding agents such as Claude Code and Codex on the person's other computers. Look for them \
-    when the person names another of their computers, or wants something done, checked or stopped \
-    on one. Start with mesh_list, which says which computers and agents there are.";
+pub const USER_SESSION: &str = "\
+Use the mesh_* tools when the person names another of their computers, or wants something done, \
+checked or stopped on one: they run coding agents such as Claude Code and Codex there. Start with \
+mesh_list, which shows the computers and agents.
+The tools come from Eileen, a program on this computer, and are there only while it runs.";
 
 /// JSON-RPC's code for a line that is not JSON.
 const PARSE_ERROR: i64 = -32_700;

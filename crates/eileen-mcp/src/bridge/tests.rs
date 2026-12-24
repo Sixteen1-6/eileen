@@ -164,8 +164,10 @@ fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
     rig.bridge = Bridge::new(LIMITS).instructed(USER_SESSION);
     rig.client(at(0), &start);
     assert_eq!(rig.client_got()[0]["result"]["instructions"], USER_SESSION);
-    // Claude Code cuts a server's instructions at 2 KB, and loads them into every session.
-    assert!(USER_SESSION.len() < 512, "short enough for every session");
+    assert!(USER_SESSION.len() < 512, "short enough to be in every session");
+    // All that Codex shows its model until it looks for the tools.
+    let first = USER_SESSION.lines().next().unwrap();
+    assert!(first.chars().count() <= 250 && first.contains("mesh_list"), "{first}");
 }
 
 #[test]
