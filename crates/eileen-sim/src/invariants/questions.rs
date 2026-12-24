@@ -13,17 +13,18 @@
 //! - Once its end came the user was told something: a reply to it began, its text came on the HUD,
 //!   or its words were greyed as not meant for Eileen or not answered. A job it started or changed
 //!   is no answer in itself: whoever asked for it still wants to hear so.
-//! - It is taken back only for something else: a newer question, a command the user gave, or the
-//!   deep answer that came before its reply.
+//! - It is taken back only for something else: a newer question, a command the user gave, or its
+//!   own deep answer, when that came before its reply.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
 //! the harness's own deadline. A core that restarts lets its question go, with its brain.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
-use eileen_contracts::core_io::{Effect, Input};
+use eileen_contracts::core_io::{Effect, Input, Record};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::hud::HudPanel;
 use eileen_contracts::ids::{Envelope, TurnId};
+use eileen_contracts::jobs::{JobKind, JobStatus};
 
 use super::Violation;
 use crate::parts::Due;
@@ -78,8 +79,10 @@ struct Step {
     sent: bool,
     /// The question that was taken back.
     taken_back: Option<TurnId>,
-    /// The user got something else for it.
+    /// A newer question or a command came, which may take its place.
     replaced: bool,
+    /// The question whose deep answer landed, which may take its place too.
+    deep_answer_to: Option<TurnId>,
 }
 
 /// What invariant 18 keeps between steps.
@@ -150,9 +153,13 @@ impl QuestionWatch {
                 if self.step.answering && (line || panel) {
                     self.told(self.asked.or(self.step.ended).map(|asked| asked.turn));
                 }
-                self.step.replaced |= panel;
                 self.line.clone_from(&state.speaking);
                 self.panel.clone_from(&state.panel);
+            }
+            Effect::Persist(Record::JobUpsert(job))
+                if job.status == JobStatus::Completed && job.spec.kind == JobKind::DeepAnswer =>
+            {
+                self.step.deep_answer_to = Some(job.spec.authorized_by);
             }
             _ => {}
         }
@@ -176,14 +183,20 @@ impl QuestionWatch {
         let fail = |detail: String| Err(Violation::new(Self::N, Self::NAME, detail));
         let step = std::mem::take(&mut self.step);
         if let Some(ended) = step.ended.filter(|ended| !ended.told) {
-            return fail(format!("the brain is done with {} and the user was told nothing", ended.turn));
+            return fail(format!(
+                "the brain is done with {} and the user was told nothing",
+                ended.turn
+            ));
         }
-        if let Some(turn) = step.taken_back.filter(|_| !step.replaced) {
+        let replaced = |turn: &TurnId| step.replaced || step.deep_answer_to == Some(*turn);
+        if let Some(turn) = step.taken_back.filter(|turn| !replaced(turn)) {
             return fail(format!("{turn} was taken back from the brain for nothing else"));
         }
         let asked = self.asked.map(|asked| asked.turn.to_string());
         if !waiting.iter().eq(asked.iter()) {
-            return fail(format!("the core waits for {waiting:?}, and the brain was asked {asked:?}"));
+            return fail(format!(
+                "the core waits for {waiting:?}, and the brain was asked {asked:?}"
+            ));
         }
         if step.sent
             && let Some(asked) = self.asked
