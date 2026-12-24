@@ -215,13 +215,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   report); the report names the code. Signed out, it prints the `claude auth login` suggestion
   and starts nothing else; signed in, it asks `claude --version` when the layout gave no
   version and looks for `cargo` and `node` on the worker's `PATH` and the MSVC tools through
-  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.284) and the tested
+  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.295) and the tested
   release (`TESTED_CLI`, 2.1.304), names the npm shim or the native installer and the
   executable, and compares the running sessions' versions with the installed one once WP2's
   status endpoint can report them (until then it says it did not check). The tests run against
   fake npm and native layouts in a temporary folder, a scripted probe runner, and the real
   supervised runner against this test binary run again as a chatty child. This is acceptance 5
-  and the doctor half of the D77 floor. The owner's PC has the native installer (2.1.316 when
+  and the doctor half of the CLI floor. The owner's PC has the native installer (2.1.316 when
   this was written), so its run should report the native installer, the `.localin`
   executable, a version newer than the tested one, and signed in. Still to do there: that run,
   and recording here the exit code `claude auth status` gives when signed out.
@@ -784,6 +784,42 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
   `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
   and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
+- A session on a CLI that may let a tool call past a failed guard is refused
+  (`wp3/guard-floor`, with `amend/guard-cli-floor`). The guard blocks when Eileen does not answer
+  only through `onFailure: "block"`, which the CLI reads from 2.1.295 on (its hooks page and its
+  changelog), while the floor was 2.1.284 and only `eileen doctor` compared it. `MIN_CLI` is now
+  2.1.295, and `check_init` compares `claude_code_version` first at every init of every worker and
+  brain, before the model's first message. A version it cannot read is refused too, since nothing
+  then shows that the guard blocks; every recorded init gives one. The version comes from the init
+  and not from the located install, because the native installer's layout does not always give one
+  and the CLI may update itself between the two. A worker whose first turn gives output before an
+  init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
+  cannot parse does not skip the check; a failed `result` still passes, because it ends the job
+  and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
+  which the core says as a sentence; a brain gives its exit and the log has the reason. Not
+  reproduced on a CLI between the two versions. Tests:
+  `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
+  `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
+  `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
+  and `eileen-stub-harness::it::brain::a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text`.
+- What the CLI says it did to its own session is logged (`wp3/stream-signals`). A worker's context
+  can be compacted, and a plugin with the job's skills can fail to load, and until now both passed
+  unseen: `system/compact_boundary` was an unknown line and `plugin_errors` and
+  `mcp_server_errors` in the init were not read. The `stream::notices` module reads them, and the
+  driver logs `worker.compacted` and `worker.load_failed`, for a worker and a brain. **Read**, on
+  2026-12-23: the Agent SDK's message types, for the fields; claude-agent-acp
+  (agentclientprotocol, `src/context-compaction.ts` at ddd49f4f), which shows a compaction as an
+  update with an id and strips the CLI's framing from the summary; and ff-factory
+  (`server/sessions.ts`), which reports the size before and after. **Taken**: the sizes and the
+  trigger. **Better than**: showing or keeping the summary, which is the conversation itself; the
+  log keeps numbers and plain identifiers, never the CLI's message, which can quote a path. An
+  error the last init had is not logged again, since the CLI repeats its init every turn. Neither
+  gives a contract event yet. **Not recorded yet**: both shapes are the documentation's. An
+  `eileen` entry the CLI skips never reaches an init, because the readiness check ends that
+  session first, so its reason is still not known. Tests: `stream::notices::tests`,
+  `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
+  `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
+  and two seeds of the `stream_json_line` corpus.
 
 ## Surprises
 

@@ -16,10 +16,10 @@ use crate::config::{SettingsCmd, SettingsEvent, SettingsVersion};
 use crate::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use crate::desktop::PresentationState;
 use crate::harness::{BrainCmd, BrainEvent, HookReply, HookRequest, WorkerCmd, WorkerEvent};
-use crate::hud::{HudInput, HudState};
+use crate::hud::{HudInput, HudState, MuteSeen};
 use crate::ids::{
-    ApprovalId, CallId, ConnectorId, Envelope, JobId, MonoTime, Personal, SpeakId, ToolName,
-    TurnId, Untrusted, WallTime, WorkerSessionId,
+    ApprovalId, CallId, ConnectorId, Envelope, JobId, MonoTime, Personal, PressId, SpeakId,
+    ToolName, TurnId, Untrusted, WallTime, WorkerSessionId,
 };
 use crate::jobs::{CallOrigin, Job, MemoryPressure, PlanUsage, Tier};
 use crate::learn::{LearnCmd, LearnEvent};
@@ -247,15 +247,28 @@ pub enum ActivityEvent {
 }
 
 /// Input from the user's own hands and keyboard, never from screen or model text. The shell
-/// emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from a hotkey or the tray
-/// only when Raw Input saw the keys or the click come from a device.
+/// emits `Approve`, `Deny` and `MutePress` from a hotkey or the tray only when Raw Input saw the
+/// keys or the click come from a device; a press nothing vouches for is `SetMute(true)`. A
+/// `MutePress` unmutes only when `seen` is muted and its epoch is the core's mute now. On Linux
+/// the shell emits none but the mute hotkey's `ToggleMute` (section 2.9), the plain flip.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UserInput {
     /// Mute or unmute.
     SetMute(bool),
-    /// Toggle mute.
+    /// Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and
+    /// for the Windows shell until each moves to `MutePress`; a later amendment removes it.
     ToggleMute,
+    /// A press of the mute hotkey or a click of the tray's mute item that a device made. It
+    /// unmutes only when `seen` is a mute whose `epoch` is the core's mute now; every other press
+    /// mutes. A press nothing vouches for stays `SetMute(true)`.
+    MutePress {
+        /// The press, so that `MuteMark::answers` can name it.
+        press: PressId,
+        /// What the tray had shown for `REACTION`, or `None` when it showed nothing it could
+        /// vouch for.
+        seen: Option<MuteSeen>,
+    },
     /// Approve a question.
     Approve(ApprovalId),
     /// Deny a question.

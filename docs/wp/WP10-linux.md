@@ -2590,15 +2590,17 @@ dispatcher, the shim, `eileen-mcp`, the speech process on its stand-in and the a
 component's playback, neutral code whose tests run on both, and since #634, #641 and #657
 `eileen run` itself, which starts the core, makes the hooks endpoint and the dispatcher on each
 OS's pipes and starts the harness over their registry (its tests run in `logic-linux`, the list
-above), and since the owner's #701 the speech process; the real microphone, which neither OS's run
-has, though Linux's has its speakers since `wp10/run-speakers-linux` and Windows' not yet (`cpal`
-and `sherpa-onnx` are declared under Windows target tables alone; since the owner's #724 Windows'
-microphone, speakers and loopback are built on `cpal`, and since `wp10/audio-linux-host` Linux's
-are on Eileen's own client of the audio server; `ort` runs speech engines on Windows since #705,
-and on Linux x64 since `wp10/speech-engines-linux`); and the eight traits neither serves, in the
-table's last row. The shell in the run is no longer level: `eileen-cli` gives Windows the shell
-crate's idle component, which drops toasts, and Linux `eileen-shell-linux`'s component (#457),
-whose mutes #629 added, so only Linux's run has a live tray and hotkey.
+above), and since the owner's #701 the speech process; the real microphone and speakers in a
+normal run, Windows' since the owner's #889 and Linux's since `wp10/run-speakers-linux` and
+`wp10/run-microphone-linux`, with nothing listening on either OS until the speech process runs its
+models (`cpal` and `sherpa-onnx` are declared under Windows target tables alone; since the owner's
+#724 Windows' microphone, speakers and loopback are built on `cpal`, and since
+`wp10/audio-linux-host` Linux's are on Eileen's own client of the audio server; `ort` runs speech
+engines on Windows since #705, and on Linux x64 since `wp10/speech-engines-linux`); and the eight
+traits neither serves, in the table's last row. The shell in the run is no longer level:
+`eileen-cli` gives Windows the shell crate's idle component, which drops toasts, and Linux
+`eileen-shell-linux`'s component (#457), whose mutes #629 added, so only Linux's run has a live
+tray and hotkey.
 
 Open on 2026-12-18, as GitHub lists them that day, with what each waits for and whose call it is.
 None has a review yet. Since #258 a pull request into `main` merges through Mergify's queue, which
@@ -3212,8 +3214,9 @@ Not started yet:
 - wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
   `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
   `wp10/audio-linux-host`, into `eileen run`, which has the speakers since
-  `wp10/run-speakers-linux` and gives no OS its microphone yet, with the registration of their
-  threads for real time through `eileen-audio-linux`, which waits for WP4's composition;
+  `wp10/run-speakers-linux` and the microphone since `wp10/run-microphone-linux`: what is left is
+  the loopback, which no OS's run has, and the registration of their threads for real time through
+  `eileen-audio-linux`, which waits for WP4's composition;
 - opening the loopback again when the default sink changes on PulseAudio, which tells the open one
   nothing (Surprises): the client's `DefaultsWatch` hears of the change since
   `wp10/audioserver-subscribe`, and neither `eileen-audio-linux`'s streams nor `eileen-audio`'s
@@ -3479,12 +3482,12 @@ below).
     `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client` (its row
     is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server client under
     Decisions to record),
-    `eileen-audio`'s capture stream on Linux in `eileen run`, which plays through the speakers
-    there since `wp10/run-speakers-linux` and gives no OS its microphone yet (the sentence before
-    point 28, which joins #515's point 22): `eileen-audio` has the microphone, loopback and
-    speakers there since `wp10/audio-linux-host`, through `eileen-audio-linux`'s streams
-    (`wp10/audio-linux-streams`), on the client's record stream (`wp10/audioserver-record`) and its
-    playback stream (`wp10/audioserver-playback`), and none of it has opened a real microphone yet,
+    the microphone and the speakers of `eileen run` seen at work, which it has on Linux since
+    `wp10/run-microphone-linux` and `wp10/run-speakers-linux` (the sentence before point 28, which
+    joins #515's point 22): `eileen-audio` has the microphone, loopback and speakers there since
+    `wp10/audio-linux-host`, through `eileen-audio-linux`'s streams (`wp10/audio-linux-streams`),
+    on the client's record stream (`wp10/audioserver-record`) and its playback stream
+    (`wp10/audioserver-playback`), and none of it has opened a real microphone yet,
     and the speech process's recognizer, voice and engines at work, which S1-L's real recognition
     and voice need and the first live run's stand-in does not; Silero and Smart Turn load on Linux
     x64 since `wp10/speech-engines-linux` (point 28, both in Findings for other packages),
@@ -3544,7 +3547,10 @@ below).
     `wp10/audio-linux-host` (`eileen-audio`'s devices over those streams,
     `eileen-audio::device::pulse::tests`, seven tests), `wp10/run-speakers-linux` (those speakers in
     `eileen run`, where no sink is named,
-    `eileen-cli::wiring::routes::tests::a_run_given_no_sink_plays_through_the_speakers_on_linux_alone`),
+    `eileen-cli::wiring::sound::tests::this_system_s_devices_are_made_and_none_opened` since
+    `wp2/real-sound` moved it to `wiring::sound`), `wp10/run-microphone-linux` (the microphone in a
+    normal `eileen run`, the same test, and
+    `a_person_on_linux_is_sent_to_the_sound_settings_and_to_no_privacy_switch` beside it),
     `wp10/audioserver-subscribe` (a new default sink or source told once by its name, which an open
     echo reference needs to follow it on PulseAudio, `eileen-audioserver-linux::it::defaults`, nine
     tests),
@@ -3587,6 +3593,8 @@ below).
     its shell found on the session's bus in the desktop lane,
     `eileen-shell-linux::it::run_stop::e2e`, two tests more), `wp10/portal-press-unmutes` (the
     hotkey's second press unmutes that run, and its tray shows the microphone on),
+    `wp10/shown-mute-linux` (that press unmutes only while a tray watcher has the item that shows
+    the mute, `eileen-shell-linux::it::shell_unmute`, three tests more),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
@@ -4290,8 +4298,9 @@ paths is under #443, above, and the build guard under Still open.
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
     the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
     first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
-    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, which runs
-    at normal priority until something does.
+    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, and since
+    `wp10/run-microphone-linux` a normal one a capture thread, which run at normal priority until
+    something does.
 23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
     `wp10/open-linux-code-files`, which merged before any Linux path could class as a document in
     a run: the runtime's `place` read Windows' form until `wp10/path-places-linux`. `eileen-apps`'
@@ -4477,8 +4486,9 @@ off Windows and Linux; it could read "Off Windows and Linux".
     `install.cjs`, hard-links the native executable of `@anthropic-ai/claude-code-linux-x64` over
     it (`wp10/measure-cli-bash-session`, with 2.1.353), and the script's own text says npm 12 and
     later skip install scripts by default: the locator takes that placeholder for the binary. And
-    only `eileen doctor claude` holds the version found to the D77 floor
-    (`VersionCheck::of`, `cli/doctor.rs`); `eileen run` starts an older one.
+    only `eileen doctor claude` holds the version found to the floor before a start
+    (`VersionCheck::of`, `cli/doctor.rs`); `eileen run` starts an older one and ends the session at
+    its first init, since `wp3/guard-floor`.
 
     WP10's own machine has no claude CLI Eileen can use, measured on 2026-12-20 and still so on
     2026-12-22: none is on `PATH`, under nvm or in `~/.local/bin`, and the one binary is the
@@ -4547,8 +4557,9 @@ reach the core's input queue in `eileen run` on Linux:
     `eileen-hud-linux`) would take the claim back, and the tray would stop following. Asked of
     WP2, for `wp2/s1-live`, which wires the shell on both OSes: a general way for the shell
     component to follow the core's mute beside a HUD, such as an `Effect` family for the tray or
-    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then Windows'
-    tray says nothing of the mute.
+    a bus subscription in `ComponentCtx` (WP0's contracts, by amendment). Until then the
+    tray follows the mute only while nothing else claims `Hud`, on Linux and, since its shell
+    component (#743), on Windows.
 35. **A Linux mute that nothing undoes once the snapshot persists** (WP2, the owner).
     `CoreSnapshotV1::muted` (`crates/eileen-contracts/src/record.rs`) keeps the mute, a core
     restarted muted turns capture off at its first step (`eileen-core`'s crate doc, invariant 9),
@@ -4563,11 +4574,12 @@ reach the core's input queue in `eileen run` on Linux:
     `GlobalShortcuts` and gives its signals their times, as on 26.04 ("The device rule on Linux",
     Decisions to record), so the point is closed there and S1-L's hotkey and tray checks need no
     restart between them (LINUX.md section 7).
-    It stays for 24.04, whose GNOME 46 serves none, and for KDE Plasma, whose kglobalacceld sends
+    It stays for 24.04, whose GNOME 46 serves none, for KDE Plasma, whose kglobalacceld sends
     every signal with the time 0 (`src/component.cpp`, read on 2026-12-23), so that no press
-    there can show that it is new: from the day the store persists the snapshot, a mute there
-    lasts. Asked of WP2: the store's pull request says that on those two desktops a restart no
-    longer unmutes and nothing else does.
+    there can show that it is new, and, since `wp10/shown-mute-linux`, for a desktop with no tray
+    watcher, as GNOME without its `AppIndicator` extension, where nothing shows the mute: from the
+    day the store persists the snapshot, a mute there lasts. Asked of WP2: the store's pull request
+    says that on those desktops a restart no longer unmutes and nothing else does.
 
 For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
 (`wp10/shell-chord-grammar`):

@@ -11,6 +11,10 @@
   `test.route` warning names them. With no audio server or no output device the run goes on, and
   the device thread asks again after waits of at most 4 s. A run on Windows or macOS still plays
   nowhere, and no run on any OS has its microphone.
+  - Since `wp2/real-sound` the Linux arm is `wiring::sound::devices`, called after the run's files
+    are made, with the same effect; Windows' runs have their microphone and speakers there too, and
+    Linux's their microphone since `wp10/run-microphone-linux`
+    ([run-microphone-linux.md](run-microphone-linux.md)).
   - What is heard today is the tone of `--stub-speech` alone, which sounded nowhere without a sink
     before: `eileen-speech` without `--stub` is not built, so a normal run is silent and holds an
     open, silent stream from its start to its stop, muted or not (Findings for other packages).
@@ -28,8 +32,8 @@
     (`eileen-cli::it::process::eileen_run_stops_at_sigterm_and_writes_its_last_lines` and
     `eileen_run_under_nohup_leaves_sighup_ignored`) give it an emptied environment and a runtime
     folder of its own, so it finds no audio server.
-  - It advances BUILD.md 6.12 acceptance 3 by the speakers in `eileen run`. The microphone there,
-    and the slice itself, are left.
+  - It advances BUILD.md 6.12 acceptance 3 by the speakers in `eileen run`. The microphone there is
+    `wp10/run-microphone-linux`'s; the slice itself is left.
 
 ## Findings for other packages
 

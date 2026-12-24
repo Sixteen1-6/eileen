@@ -16,7 +16,8 @@ use crate::bus::VoiceApproval;
 use crate::config::DiffLine;
 use crate::desktop::Rect;
 use crate::ids::{
-    ApprovalId, JobId, Personal, ProposalId, RouteProposalId, SkillId, TurnId, Untrusted, WallTime,
+    ApprovalId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId, Untrusted,
+    WallTime,
 };
 use crate::jobs::{JobStatus, Tier};
 use crate::machine::{FitChoice, FitPause, MachineBench, MachineClass, StagedFeature};
@@ -58,6 +59,9 @@ pub struct HudState {
     pub layout: HudLayout,
     /// The microphone.
     pub mic: MicState,
+    /// The mute's number and the last press taken.
+    #[serde(default)]
+    pub mute: MuteMark,
     /// Seconds left in the conversation window.
     pub conversation: Option<u16>,
     /// What was heard.
@@ -84,6 +88,29 @@ pub struct HudState {
     pub first_run: Option<FirstRunView>,
     /// The small indicators.
     pub indicators: Indicators,
+}
+
+/// The core's mute as a press can name it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MuteMark {
+    /// How many times the core's mute has changed. Unique within one life of the core; it is
+    /// kept in the snapshot's counters (`mute_epoch`), but a core resumed from a snapshot older
+    /// than its last change gives that change's number again, so the shell forgets what it saw
+    /// when the core starts again. At `u64::MAX` it stays there and no press unmutes.
+    pub epoch: u64,
+    /// The last `UserInput::MutePress` the core has taken from the shell, whether or not it
+    /// changed the mute. Only the shell's presses: a HUD press, when there is one, gets its own
+    /// field, since the HUD is another process with its own numbering.
+    pub answers: Option<PressId>,
+}
+
+/// What a press saw: the mute the tray had shown for `REACTION` and the number of that mute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MuteSeen {
+    /// Whether the tray showed the core as muted.
+    pub muted: bool,
+    /// The `MuteMark::epoch` of that mute.
+    pub epoch: u64,
 }
 
 /// Where and how the HUD is drawn.
@@ -548,6 +575,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<HudLayout>();
     r.add::<Corner>();
     r.add::<MicState>();
+    r.add::<MuteMark>();
+    r.add::<MuteSeen>();
     r.add::<HeardLine>();
     r.add::<HudJob>();
     r.add::<HudApproval>();

@@ -49,6 +49,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "minimum": 0,
       "type": "integer"
     },
+    "PressId": {
+      "description": "One press of the mute hotkey or click of the tray's mute item, numbered by the shell in the\norder it heard them, each above the last `MuteMark::answers` the shell has read, so a shell\nthat starts again while the core runs never reuses a number the core has answered.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
     "ProposalId": {
       "description": "A ULID with the prefix `prop_`, upper-case Crockford base32",
       "pattern": "^prop_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

@@ -103,15 +103,14 @@ fn a_run_without_the_flags_opens_no_route_and_logs_none() {
 }
 
 #[test]
-fn a_run_given_no_sink_plays_through_the_speakers_on_linux_alone() {
+fn a_run_given_no_sink_has_no_playback_of_the_routes() {
+    // The speakers are `sound::of`'s to add, after these files are made.
     let folder = Folder::new("speakers");
-    let speakers = StreamFormat { sample_rate_hz: 48_000, channels: 2 };
-    let expected = cfg!(target_os = "linux").then_some(speakers);
     let others = RunArgs { audio_sink: None, ..folder.args() };
     for (run, args) in [("a normal run", RunArgs::default()), ("the other flags", others)] {
         let mut routes = folder.read(&args).unwrap();
         routes.make().unwrap();
-        assert_eq!(plays_in(&routes), expected, "{run}");
+        assert_eq!(plays_in(&routes), None, "{run}");
     }
 }
 
