@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
+use eileen_contracts::ids::WallTime;
+use eileen_stdx::clock::{self, Clock as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
@@ -14,6 +16,9 @@ use crate::node::GREETING_DEADLINE;
 
 /// What is read at once.
 const READ_BYTES: usize = 16 * 1024;
+/// How far the time of day may run ahead of the clock before this computer has slept: more than a
+/// clock is ever set right by while it runs.
+const SLEPT: Duration = Duration::from_secs(5);
 
 pub(super) struct Pipe<S> {
     read: ReadHalf<S>,
@@ -31,6 +36,10 @@ pub(super) struct Pipe<S> {
     /// Whether the line was given anything.
     answered: bool,
     start: Instant,
+    /// The clock and the time of day when they were last read.
+    read_at: (Instant, WallTime),
+    /// How long this computer slept since the start.
+    asleep: Duration,
 }
 
 impl<S> fmt::Debug for Pipe<S> {
@@ -42,6 +51,7 @@ impl<S> fmt::Debug for Pipe<S> {
 impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     pub(super) fn new(stream: S) -> Self {
         let (read, write) = tokio::io::split(stream);
+        let start = Instant::now();
         Self {
             read,
             write,
@@ -52,18 +62,30 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             answers: VecDeque::new(),
             deaf: false,
             answered: false,
-            start: Instant::now(),
+            start,
+            read_at: (start, clock::system().wall()),
+            asleep: Duration::ZERO,
         }
     }
 
     /// The time since the connection opened, which is all a line and a talk need.
-    pub(super) fn now(&self) -> Duration {
-        self.start.elapsed()
+    ///
+    /// Time asleep counts too, though the clock of macOS and Linux stands still meanwhile: the
+    /// other end gave up long ago, and an order that arrives only now is one from before.
+    pub(super) fn now(&mut self) -> Duration {
+        let (clock, day) = (Instant::now(), clock::system().wall());
+        let (before, day_before) = std::mem::replace(&mut self.read_at, (clock, day));
+        let passed = u64::try_from(day.0.saturating_sub(day_before.0)).unwrap_or(0);
+        let ahead = Duration::from_micros(passed).saturating_sub(clock - before);
+        if ahead > SLEPT {
+            self.asleep = self.asleep.saturating_add(ahead);
+        }
+        (clock - self.start).saturating_add(self.asleep)
     }
 
     /// What [`Pipe::now`] was `at`, for others who read the same clock.
     pub(super) fn instant(&self, at: Duration) -> Instant {
-        self.start + at
+        self.start + at.saturating_sub(self.asleep)
     }
 
     pub(super) const fn unsent(&self) -> usize {
@@ -125,7 +147,7 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             return self.received(line, &early, events);
         }
         let wake = [until, line.deadline()].into_iter().flatten().min();
-        let wake = self.start + wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now));
+        let wake = self.instant(wake.unwrap_or_else(|| HANDSHAKE_DEADLINE.saturating_add(now)));
         tokio::select! {
             read = self.read.read(&mut self.buffer) => {
                 let length = read.map_err(|_| End::Cut)?;
@@ -133,14 +155,16 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
                     return Err(End::Cut);
                 }
                 let bytes = self.buffer.get(..length).unwrap_or_default().to_vec();
-                self.received(line, &bytes, events)
+                return self.received(line, &bytes, events);
             }
             written = self.write.write(&self.out), if !self.out.is_empty() && !self.deaf => {
                 self.wrote(written);
-                Ok(())
+                return Ok(());
             }
-            () = sleep_until(wake) => Ok(line.tick(self.now())?),
+            () = sleep_until(wake) => {}
         }
+        let now = self.now();
+        Ok(line.tick(now)?)
     }
 
     /// [`Pipe::step`] before the line is up, when the other end hangs up on whom it refuses.
@@ -161,7 +185,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         events: &mut VecDeque<Event>,
     ) -> Result<(), End> {
         self.answered = true;
-        events.extend(line.receive(bytes, self.now(), &mut self.out)?);
+        let now = self.now();
+        events.extend(line.receive(bytes, now, &mut self.out)?);
         Ok(())
     }
 
@@ -197,6 +222,12 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         };
         // Failing or late, the other end is gone, which is what this end wants too.
         drop(timeout(CLOSE_DEADLINE, last).await);
+    }
+
+    /// This computer sleeps for `time`, and its clock stands still.
+    #[cfg(test)]
+    pub(super) fn sleep(&mut self, time: Duration) {
+        self.read_at.1.0 -= i64::try_from(time.as_micros()).unwrap();
     }
 
     /// Sends bytes past everything else, as a node that keeps no rules would.

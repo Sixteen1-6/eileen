@@ -22,7 +22,9 @@ impl Signs {
     /// For a line that is up since `now`.
     pub(super) fn new(line: &Line, now: Duration) -> Self {
         let (opened, confirmed) = (line.opened(), line.confirmed());
-        Self { open: VecDeque::new(), confirmed, opened, heard_at: now, due: now }
+        // Not at once: the greeting goes first, and whoever has it need not read on yet.
+        let due = now.saturating_add(SIGN_EVERY);
+        Self { open: VecDeque::new(), confirmed, opened, heard_at: now, due }
     }
 
     /// When the other end was last heard.

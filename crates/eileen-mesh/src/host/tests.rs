@@ -17,7 +17,7 @@ use crate::agents::{ENDED, SERVES};
 use crate::conn::tests::slow;
 use crate::conn::{Accepted, MAX_UNSENT, accept, dial};
 use crate::link::Fresh;
-use crate::node::{About, MachineId};
+use crate::node::{About, MachineId, RunId};
 use crate::roster::Roster;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
@@ -348,6 +348,7 @@ async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::new(),
         serves: SERVES,

@@ -411,7 +411,11 @@ impl Line {
     /// anybody on the path can send some.
     #[must_use]
     pub fn opened(&self) -> u64 {
-        if let State::Up { ciphers, .. } = &self.state { ciphers.noise.receiving_nonce() } else { 0 }
+        if let State::Up { ciphers, .. } = &self.state {
+            ciphers.noise.receiving_nonce()
+        } else {
+            0
+        }
     }
 
     /// Ends the line on purpose. What is appended to `out` tells the other end, when there is a

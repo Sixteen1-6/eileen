@@ -4,6 +4,7 @@
 //! - 1: what a stranger answers to a dialer.
 //! - Any other: steps on a link (even) or a pairing (odd) between two honest ends, with
 //!   somebody on the path who changes and drops bytes. Two bytes each: what to do, and a value.
+//!   The bit 0x10 gives a sign of life first.
 
 use std::time::Duration;
 
@@ -53,9 +54,7 @@ fn accept(hello: &Hello, keys: &MachineKeys, peer: PublicKey) -> Result<Line, Li
     let mut desk = Desk::default();
     desk.open(code(), None, NOW);
     match desk.offer(NOW) {
-        Some(offer) if linked.is_err() => {
-            Line::accept_pairing(keys, hello, &offer, fresh(), NOW)
-        }
+        Some(offer) if linked.is_err() => Line::accept_pairing(keys, hello, &offer, fresh(), NOW),
         _ => linked,
     }
 }
@@ -99,6 +98,8 @@ struct End {
     /// Messages the other end sent that this one has not received.
     owed: std::collections::VecDeque<Vec<u8>>,
     approved: bool,
+    /// How many signs of life it gave.
+    signs: u64,
 }
 
 /// Two honest ends and the path between them.
@@ -128,6 +129,7 @@ impl Path {
             incoming,
             owed: std::collections::VecDeque::new(),
             approved: false,
+            signs: 0,
         };
         Ok(Self {
             ends: [
@@ -143,6 +145,9 @@ impl Path {
         for step in steps.as_chunks::<2>().0.iter().take(MAX_STEPS) {
             let [what, value] = *step;
             let dialer = what & 1 == 0;
+            if what & 0x10 != 0 {
+                self.sign(dialer)?;
+            }
             match what >> 1 & 7 {
                 0 | 1 => self.deliver(dialer, usize::from(value))?,
                 2 | 3 => self.deliver(dialer, usize::MAX)?,
@@ -174,6 +179,9 @@ impl Path {
         let Ok(events) = to.line.receive(&bytes, NOW, &mut from.incoming) else {
             return if touched { Ok(()) } else { Err("honest bytes ended a line") };
         };
+        if to.line.confirmed() > to.signs {
+            return Err("a sign of life was confirmed that nobody gave");
+        }
         for event in events {
             match event {
                 Event::Found { machine, expected: false } if pairing && machine == to.peer => {}
@@ -208,6 +216,18 @@ impl Path {
                 return Err("a pairing line sent a message");
             }
             to.owed.push_back(message);
+        }
+        Ok(())
+    }
+
+    fn sign(&mut self, dialer: bool) -> Result<(), Broken> {
+        let pairing = self.pairing;
+        let (from, to) = self.ends(dialer);
+        if from.line.sign(&mut to.incoming).is_ok() {
+            if pairing {
+                return Err("a pairing line gave a sign of life");
+            }
+            from.signs += 1;
         }
         Ok(())
     }
@@ -254,9 +274,25 @@ impl Path {
         if self.ends.iter().any(|end| !end.owed.is_empty()) {
             return Err("a message never arrived");
         }
+        if !self.pairing {
+            return self.settle_signs();
+        }
         let both = self.ends.iter().all(|end| end.approved);
         if self.ends.iter().any(|end| end.line.ended() != both) {
             return Err("a line ended without both approvals, or went on after them");
+        }
+        Ok(())
+    }
+
+    /// Every sign that arrived is confirmed by the next one from the other end.
+    fn settle_signs(&mut self) -> Result<(), Broken> {
+        for dialer in [true, false, true] {
+            self.sign(dialer)?;
+            self.deliver(!dialer, usize::MAX)?;
+        }
+        let [dials, accepts] = &self.ends;
+        if accepts.line.confirmed() != accepts.signs || dials.line.confirmed() + 1 != dials.signs {
+            return Err("a sign of life was not confirmed");
         }
         Ok(())
     }
