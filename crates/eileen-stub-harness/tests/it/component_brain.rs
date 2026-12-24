@@ -276,7 +276,9 @@ impl Harness {
             match self.next().await.0 {
                 BrainEvent::TextDelta { text, .. } => words.push_str(text.get()),
                 BrainEvent::TurnDone { turn, is_error, .. } => return (turn, words, is_error),
-                other => panic!("before an answer's end: {other:?}"),
+                other @ (BrainEvent::Ready { .. }
+                | BrainEvent::RateLimit(_)
+                | BrainEvent::Exited { .. }) => panic!("before an answer's end: {other:?}"),
             }
         }
     }
