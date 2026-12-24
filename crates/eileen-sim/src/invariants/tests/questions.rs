@@ -200,11 +200,12 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
         assert_eq!(notice.step(other(), news), Ok(()), "of something else");
         broken(notice.step(end.clone(), vec![]), "the user was told nothing");
 
-        let mut same = History::default();
-        let old = shows(Some("Rivers"), None);
-        assert_eq!(same.step(other(), vec![old.clone()]), Ok(()), "an older answer shows");
-        assert_eq!(same.step(other(), asks(1)), Ok(()), "asked");
-        broken(same.step(end, vec![old]), "the user was told nothing");
+        for old in [shows(Some("Rivers"), None), shows(None, Some("Rivers"))] {
+            let mut same = History::default();
+            assert_eq!(same.step(other(), vec![old.clone()]), Ok(()), "an older answer shows");
+            assert_eq!(same.step(other(), asks(1)), Ok(()), "asked");
+            broken(same.step(end.clone(), vec![old]), "the user was told nothing");
+        }
     }
 }
 
