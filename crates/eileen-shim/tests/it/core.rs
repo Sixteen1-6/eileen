@@ -25,7 +25,7 @@ use eileen_supervisor::ipc::{
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{ChildStdin, ChildStdout};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
 /// A guard against a hang, never a measurement.
@@ -137,6 +137,35 @@ async fn a_session_file_that_names_another_process_gets_it_no_token() {
     Install::new("stale", "eileen").runs("eileen", "core::as_a_run_the_file_does_not_name").await;
 }
 
+/// The CLI keeps the shim's log. To a session the user started it is no trouble that no Eileen
+/// runs. The token in the session file is not in the log, even when another program has written
+/// it as the pipe's name too, which the reason for having no pipe quotes.
+#[tokio::test]
+async fn the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token() {
+    let install = Install::new("log", "eileen");
+    let mut shim = spawn(&ChildSpec { raw_stderr: true, ..user_shim(&install.0) }).unwrap();
+    let stdin = shim.take_stdin().unwrap();
+    let mut log = BufReader::new(shim.take_stderr().unwrap()).lines();
+    let no_file = line_with("no session file", &mut log).await;
+    assert!(no_file.contains(" INFO "), "{no_file}");
+    says(&install.0, TOKEN, id(), TOKEN);
+    let no_server = line_with("no pipe named", &mut log).await;
+    assert!(no_server.contains("[redacted:") && !no_server.contains(TOKEN), "{no_server}");
+    drop(stdin);
+    let status = timeout(HANG, shim.wait()).await.expect("it did not end").unwrap();
+    assert!(status.success(), "{status:?}");
+}
+
+/// The next line of a shim's log with `words` in it.
+async fn line_with(words: &str, log: &mut Lines<BufReader<ChildStderr>>) -> String {
+    loop {
+        let line = timeout(HANG, log.next_line()).await.expect("no word").unwrap().unwrap();
+        if line.contains(words) {
+            return line;
+        }
+    }
+}
+
 /// The shim beside this copy, told that this process is the core.
 fn shim(folder: &Path, pipe: &str) -> ChildSpec {
     ChildSpec::new("eileen-shim", folder.join(format!("eileen-shim{EXE_SUFFIX}")))
@@ -156,6 +185,13 @@ fn user_shim(folder: &Path) -> ChildSpec {
 
 fn session_file(folder: &Path) -> PathBuf {
     folder.join(RUN).join("session.json")
+}
+
+/// Writes the session file: process `pid` serves `pipe` to a shim with `token`.
+fn says(folder: &Path, pipe: &str, pid: u32, token: &str) {
+    let (pipe, token) = (pipe.to_owned(), SessionToken::new(token.to_owned()));
+    let file = SessionFile { format: SESSION_FILE_FORMAT, pipe, pid, token };
+    write_user_only(&session_file(folder), &serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
 /// The claude CLI's side of a shim.
@@ -220,9 +256,7 @@ impl Run {
 
     /// Writes the session file, with `pid` as the process to look for.
     fn says_it_is(&self, pid: u32) {
-        let (pipe, token) = (self.pipe.clone(), SessionToken::new(self.token.clone()));
-        let file = SessionFile { format: SESSION_FILE_FORMAT, pipe, pid, token };
-        write_user_only(&session_file(&self.folder), &serde_json::to_vec(&file).unwrap()).unwrap();
+        says(&self.folder, &self.pipe, pid, &self.token);
     }
 
     /// The next shim that says this run's own token as the `session` role, and whether it runs in

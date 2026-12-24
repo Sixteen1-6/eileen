@@ -65,8 +65,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - To stderr, which the CLI keeps in its own log, with the token redacted: each welcome, and
-//!   each new reason for having no pipe, once while it lasts.
+//! - To stderr, which the CLI keeps in its own log: each welcome, and each new reason for having
+//!   no pipe, once while it lasts. The token is redacted, a session file's too
+//!   (`it::core::the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token`).
 //!
 //! # Do not change without a decision record
 //!
