@@ -35,7 +35,8 @@
 //! - The watcher keeps the item only while the name has its owner, and a watcher that restarts
 //!   forgets it: the caller follows the watcher's owner and registers again, as it does on
 //!   [`TraySettings::retry_after`]'s waits after an error answer or none ([`super::host`]).
-//! - A watcher may have no host (KDE's without a panel): the item is registered, and unseen.
+//! - A watcher may have no host (KDE's without a panel): the item is registered, and unseen, and
+//!   the mute hotkey takes a mute it has drawn for shown.
 
 mod menu;
 
@@ -139,9 +140,11 @@ impl StatusNotifier {
     }
 
     /// Shows `state`, and signals what changed: `NewIcon` and `NewToolTip` for the item,
-    /// `LayoutUpdated` for the menu.
-    pub(crate) async fn show(&self, state: &TrayState) {
+    /// `LayoutUpdated` for the menu. `drawn` runs once the item has the state's icon and tooltip,
+    /// before any signal says so.
+    pub(crate) async fn show(&self, state: &TrayState, drawn: impl FnOnce()) {
         let (icon, tooltip) = self.item.get_mut().await.show(state.muted, &state.tooltip);
+        drawn();
         // A signal fails only on a connection that has closed, which takes the item with it.
         let emitter = self.item.signal_emitter();
         if icon {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::speech::{
-    AUDIO_FRAME_SAMPLES, AudioFlags, LanguageSupport, TurnEndReason, VoiceEvent,
+    AUDIO_FRAME_SAMPLES, AudioFlags, FrameBody, LanguageSupport, TurnEndReason, VoiceEvent,
 };
 
 use tokio::sync::oneshot;
@@ -14,7 +14,8 @@ use tokio::sync::oneshot;
 use super::{
     Final, Heard, Listener, MintTurn, OPEN_AFTER, PRE_ROLL, Partial, Recognizer, VoiceActivity,
 };
-use crate::pipe::AudioIn;
+use crate::outbox::Outbox;
+use crate::pipe::{AudioIn, Replies, decode};
 use crate::turn::{Ballot, TurnDetector, Vote};
 
 /// Speech probabilities, one per window, then silence. [`LOST`] is a window it cannot score.
@@ -68,13 +69,15 @@ struct Words {
     turn: usize,
     resets: usize,
     text: String,
+    /// Its partials do not cover all it was given.
+    behind: bool,
     finals: VecDeque<Final>,
 }
 
 impl Words {
     fn every(per: usize) -> Self {
-        let finals = VecDeque::new();
-        Self { per, heard: Vec::new(), turn: 0, resets: 0, text: String::new(), finals }
+        let (heard, text, finals) = (Vec::new(), String::new(), VecDeque::new());
+        Self { per, heard, turn: 0, resets: 0, text, behind: false, finals }
     }
 }
 
@@ -90,7 +93,7 @@ impl Recognizer for Words {
     }
 
     fn partial(&mut self) -> Partial {
-        Partial { text: self.text.clone(), stable: self.turn >= 40, current: true }
+        Partial { text: self.text.clone(), stable: self.turn >= 40, current: !self.behind }
     }
 
     fn finish(&mut self) -> Final {
@@ -163,6 +166,8 @@ struct Run {
     detector: Detector,
     mint: Counter,
     seq: u64,
+    out: Outbox,
+    /// What was sent: each event with the window its frame names.
     events: Vec<(u64, VoiceEvent)>,
 }
 
@@ -175,6 +180,7 @@ impl Run {
             detector: Detector { complete, votes: Vec::new() },
             mint: Counter::default(),
             seq: 0,
+            out: Outbox::new(),
             events: Vec::new(),
         }
     }
@@ -198,11 +204,24 @@ impl Run {
     fn hear(&mut self, count: usize, level: i16, flags: AudioFlags) {
         for _ in 0..count {
             self.seq += 1;
-            let mut out = Vec::new();
             let frame = window(self.seq, level, flags);
-            self.listener.hear(&frame, &mut self.detector, &mut self.mint, &mut out);
-            self.events.extend(out.into_iter().map(|event| (self.seq, event)));
+            self.listener.hear(&frame, &mut self.detector, &mut self.mint, &mut self.out);
+            self.send();
         }
+    }
+
+    /// Sends what waits for nothing.
+    fn send(&mut self) {
+        let mut bytes = Vec::new();
+        self.out.send(&mut Replies::stamped(self.seq, &mut bytes), || Ok(()));
+        for frame in decode(&bytes) {
+            let FrameBody::Event(event) = frame.body else { panic!("not an event") };
+            self.events.push((frame.seq, event.event));
+        }
+    }
+
+    fn open_turn(&self) -> Option<TurnId> {
+        self.listener.open_turn().map(|(_, turn)| turn)
     }
 
     /// The events without partials, each with the window that caused it.
@@ -230,6 +249,17 @@ impl Run {
             .filter_map(|(seq, event)| {
                 let VoiceEvent::Partial { text, stable, .. } = event else { return None };
                 Some((*seq, text.get().clone(), *stable))
+            })
+            .collect()
+    }
+
+    /// Each start's turn, and whether it is marked replayed.
+    fn starts(&self) -> Vec<(TurnId, bool)> {
+        self.events
+            .iter()
+            .filter_map(|(_, event)| {
+                let VoiceEvent::SpeechStarted { turn, replayed, .. } = event else { return None };
+                Some((*turn, *replayed))
             })
             .collect()
     }
@@ -296,7 +326,7 @@ fn a_turn_opens_after_its_run_and_ends_with_the_recognizers_words() {
     assert_eq!(text.get(), "turn lights off");
     assert_eq!((*smart_turn_pct, *silence_ms, *asr_confidence_pct), (98, 224, 87));
     assert_eq!((*reason, *source), (TurnEndReason::SmartTurn, 3));
-    assert_eq!(run.listener.open_turn(), None);
+    assert_eq!(run.open_turn(), None);
 }
 
 #[test]
@@ -335,20 +365,20 @@ fn a_run_shorter_than_the_opening_one_opens_no_turn() {
     run.hear(40, 1_000, AudioFlags::NONE);
     assert!(run.events.is_empty(), "{:?}", run.events);
     assert!(run.listener.asr.heard.is_empty(), "the recognizer heard nothing");
-    assert_eq!(run.listener.open_turn(), None);
+    assert_eq!(run.open_turn(), None);
 }
 
 #[test]
 fn the_id_minted_at_a_runs_first_window_holds_the_cores_ring_until_the_run_fails() {
     let mut run = Run::new(speech(OPEN_AFTER - 1).chain(quiet(1)).chain(speech(OPEN_AFTER)));
     run.hear(1, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), Some(id(1)), "reported from the run's first window");
+    assert_eq!(run.open_turn(), Some(id(1)), "reported from the run's first window");
     run.hear(OPEN_AFTER - 2, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), Some(id(1)));
+    assert_eq!(run.open_turn(), Some(id(1)));
     run.hear(1, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), None, "the short run's ID is dropped unsent");
+    assert_eq!(run.open_turn(), None, "the short run's ID is dropped unsent");
     run.hear(1, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), Some(id(2)));
+    assert_eq!(run.open_turn(), Some(id(2)));
     run.hear(OPEN_AFTER - 1 + 20, 1_000, AudioFlags::NONE);
     assert_eq!(
         run.moments(),
@@ -430,24 +460,16 @@ fn a_turn_whose_speech_began_in_a_replayed_window_says_so_at_every_start() {
     let mut run = Run::new(probabilities);
     run.hear(4, 1_000, AudioFlags::REPLAYED);
     run.hear(35, 1_000, AudioFlags::NONE);
-    let starts: Vec<(TurnId, bool)> = run
-        .events
-        .iter()
-        .filter_map(|(_, event)| {
-            let VoiceEvent::SpeechStarted { turn, replayed, .. } = event else { return None };
-            Some((*turn, *replayed))
-        })
-        .collect();
-    assert_eq!(starts, [(id(1), true), (id(1), true), (id(2), false)]);
+    assert_eq!(run.starts(), [(id(1), true), (id(1), true), (id(2), false)]);
 }
 
 #[test]
 fn a_break_drops_the_open_turn_unended() {
     let mut run = Run::new(speech(10).chain(quiet(2)).chain(speech(8)));
     run.hear(10, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), Some(id(1)));
+    assert_eq!(run.open_turn(), Some(id(1)));
     run.hear(1, 1_000, AudioFlags::BREAK);
-    assert_eq!(run.listener.open_turn(), None);
+    assert_eq!(run.open_turn(), None);
     run.hear(30, 1_000, AudioFlags::NONE);
     assert_eq!((run.listener.vad.resets, run.listener.asr.resets), (1, 1));
     // The second turn's vote hears none of the first's audio.
@@ -470,10 +492,10 @@ fn a_break_empties_the_pre_roll_and_restarts_the_run() {
     run.hear(5, 1_000, AudioFlags::NONE);
     run.hear(1, 1_000, AudioFlags::BREAK);
     run.hear(2, 1_000, AudioFlags::NONE);
-    assert_eq!(run.listener.open_turn(), Some(id(1)));
+    assert_eq!(run.open_turn(), Some(id(1)));
     // Speech carries on across the break, which starts a new run under a new ID.
     run.hear(1, 1_000, AudioFlags::BREAK);
-    assert_eq!(run.listener.open_turn(), Some(id(2)));
+    assert_eq!(run.open_turn(), Some(id(2)));
     run.hear(7, 1_000, AudioFlags::NONE);
     // The turn opens at window 16, hearing from the second break, not 300 ms before it.
     assert_eq!(run.moments()[..1], [(16, "started", id(2))]);
@@ -513,22 +535,90 @@ fn words_the_recognizer_settles_in_a_pause_go_out_and_reach_the_vote() {
 }
 
 #[test]
-fn an_end_goes_out_with_the_words_that_are_there() {
-    let (there, first) = oneshot::channel();
-    there.send(Heard { text: "from the thread".to_owned(), confidence_pct: 61 }).unwrap();
-    let (_late, second) = oneshot::channel();
-    let (gone, third) = oneshot::channel();
-    drop(gone);
-    for (words, expected) in [(first, ("from the thread", 61)), (second, ("", 0)), (third, ("", 0))]
-    {
-        let mut run = Run::new(speech(8));
-        run.listener.asr.finals.push_back(Final::Awaited(words));
-        run.hear(8 + 20, 1_000, AudioFlags::NONE);
-        let VoiceEvent::EndOfTurn { text, asr_confidence_pct, .. } = run.end_of_turn() else {
+fn a_vote_ends_no_turn_while_the_recognizer_is_behind_the_audio() {
+    let mut run = Run::new(speech(8).chain(quiet(20)));
+    run.listener.asr.behind = true;
+    run.hear(8 + 20, 1_000, AudioFlags::NONE);
+    assert_eq!(run.detector.votes.len(), 1, "it was asked, and said the turn is over");
+    assert_eq!(run.partials(), [(8, words(1), false)], "the core still sees the words");
+    assert_eq!(run.moments().last(), Some(&(9, "ended", id(1))));
+    run.listener.asr.behind = false;
+    run.hear(1, 1_000, AudioFlags::NONE);
+    assert_eq!(run.moments().last(), Some(&(29, "end of turn", id(1))));
+}
+
+#[test]
+fn speech_past_the_longest_turn_goes_on_in_another_and_each_has_its_own_mark() {
+    // 130 s without a pause, of which the last windows are live in the second run.
+    for replayed in [4_063, 3_750] {
+        let mut run = Run::unsure(speech(4_063));
+        for window in 1..=4_063_usize {
+            let flags = if window <= replayed { AudioFlags::REPLAYED } else { AudioFlags::NONE };
+            run.hear(1, 1_000, flags);
+            // The window that ends a turn is the last its end lets the core forget.
+            assert_eq!(run.open_turn().is_some(), window != 3_750, "window {window}");
+        }
+        assert_eq!(
+            run.moments(),
+            [(8, "started", id(1)), (3_750, "end of turn", id(1)), (3_751, "started", id(2))]
+        );
+        assert_eq!(run.starts(), [(id(1), true), (id(2), replayed == 4_063)]);
+        assert_eq!(run.listener.open_turn(), Some((3_751, id(2))), "from its first window");
+        let VoiceEvent::EndOfTurn { reason, silence_ms, .. } = run.end_of_turn() else {
             panic!("not an end of turn");
         };
-        assert_eq!((text.get().as_str(), *asr_confidence_pct), expected);
+        assert_eq!((*reason, *silence_ms), (TurnEndReason::MaxLength, 0));
+        assert_eq!(run.listener.asr.heard, ids(1, 4_063), "every window once");
     }
+}
+
+#[test]
+fn speech_that_goes_on_past_the_longest_turn_is_heard_however_short_or_soft() {
+    // Seven windows past the cut, fewer than a run that opens a turn; and 300 at 0.45, a voice
+    // that counts inside a turn though it would not start one.
+    for (tail, probability) in [(7, 0.9), (300, 0.45)] {
+        let tail_speech = std::iter::repeat_n(probability, tail);
+        let mut run = Run::unsure(speech(3_750).chain(tail_speech));
+        run.hear(3_750 + tail, 1_000, AudioFlags::NONE);
+        assert_eq!(
+            run.moments(),
+            [(8, "started", id(1)), (3_750, "end of turn", id(1)), (3_751, "started", id(2))],
+            "{tail} windows at {probability}"
+        );
+        let last = i16::try_from(3_750 + tail).unwrap();
+        assert_eq!(run.listener.asr.heard, ids(1, last), "{tail} windows at {probability}");
+    }
+}
+
+#[test]
+fn a_turn_that_reaches_its_longest_in_a_pause_leaves_the_next_to_a_run_of_its_own() {
+    // The turn reaches 120 s at window 3,750, the fifth of a pause, and a click comes right after.
+    let mut run = Run::unsure(speech(3_745).chain(quiet(5)).chain(speech(1)));
+    run.hear(3_745 + 5 + 1 + 10, 1_000, AudioFlags::NONE);
+    assert_eq!(run.moments()[1..], [(3_745 + 1, "ended", id(1)), (3_750, "end of turn", id(1))]);
+    assert_eq!(run.listener.open_turn(), None, "one window, a click, opens nothing");
+}
+
+#[test]
+fn a_break_takes_back_the_open_turn_and_leaves_an_end_that_waits() {
+    let mut run = Run::new(speech(8).chain(quiet(7)).chain(speech(10)));
+    let (there, words) = oneshot::channel();
+    run.listener.asr.finals.push_back(Final::Awaited(words));
+    run.hear(8 + 7 + 10, 1_000, AudioFlags::NONE);
+    assert_eq!(run.listener.open_turn(), Some((16, id(2))), "the second turn is open");
+    run.hear(1, 1_000, AudioFlags::BREAK);
+    assert!(!there.is_closed(), "someone still waits for the first turn's words");
+    there.send(Heard { text: "from the thread".to_owned(), confidence_pct: 61 }).unwrap();
+    run.hear(3, 1_000, AudioFlags::NONE);
+    assert_eq!(
+        run.moments(),
+        [(8, "started", id(1)), (9, "ended", id(1)), (15, "end of turn", id(1))],
+        "nothing of the second turn, which will have no end"
+    );
+    let VoiceEvent::EndOfTurn { text, asr_confidence_pct, .. } = run.end_of_turn() else {
+        panic!("not an end of turn");
+    };
+    assert_eq!((text.get().as_str(), *asr_confidence_pct), ("from the thread", 61));
 }
 
 #[test]

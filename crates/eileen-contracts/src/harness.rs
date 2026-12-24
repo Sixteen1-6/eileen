@@ -238,6 +238,9 @@ pub enum WorkerRefusal {
     EileenNotConnected,
     /// The CLI reported a notes folder outside the session's memory policy.
     MemoryPathReported,
+    /// The CLI is older than the oldest whose guard hook blocks when it fails, or gave no
+    /// version that can be read.
+    CliTooOld,
 }
 
 /// To a worker session.

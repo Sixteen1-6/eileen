@@ -4,6 +4,8 @@
 //! Smart Turn scored seven of nine synthetic cuts as complete (voice-stack report, section 5).
 //! A continuation word therefore holds the turn open even with a high score. The recognizer
 //! may revise the partial while it flushes, so only the model vote is cached for the pause.
+//! It may also be behind the audio. The words it has still choose the silence cap, but the vote
+//! ends no turn before they are all there: the next could be the "and" that holds the turn open.
 //! A vote may take longer than a window. The turn goes on meanwhile, and counts it from the first
 //! window after it arrives; speaking on takes the question back.
 
@@ -20,6 +22,12 @@ const VOTE_AFTER_MS: u32 = 200;
 const SILENCE_CAP_MS: u32 = 1_200;
 const CONTINUATION_CAP_MS: u32 = 2_500;
 const HISTORY_SAMPLES: usize = 8 * 16_000;
+
+/// The longest a turn gets, whatever is being said (BUILD.md section 2.8). The core's ring holds
+/// 180 s, and a turn stays open there until its end is sent, so its start is kept while its words
+/// come within about 60 s of its end; a recognizer that takes longer, or a second restart before
+/// they come, can lose its first seconds.
+pub(crate) const LONGEST_MS: u32 = 120_000;
 
 /// The model owns its threshold. The rounded score is for reporting the decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,13 +88,16 @@ pub(crate) struct End {
 #[derive(Debug)]
 pub(crate) struct Turn {
     audio: VecDeque<i16>,
+    /// All of the turn so far, where `audio` has only its end.
+    length_ms: u32,
     silence_ms: u32,
     ballot: Option<Ballot>,
 }
 
 impl Default for Turn {
     fn default() -> Self {
-        Self { audio: VecDeque::with_capacity(HISTORY_SAMPLES), silence_ms: 0, ballot: None }
+        let audio = VecDeque::with_capacity(HISTORY_SAMPLES);
+        Self { audio, length_ms: 0, silence_ms: 0, ballot: None }
     }
 }
 
@@ -94,17 +105,20 @@ impl Turn {
     /// Discard the open turn on a break in capture and after each decision.
     pub(crate) fn reset(&mut self) {
         self.audio.clear();
+        self.length_ms = 0;
         self.silence_ms = 0;
         self.ballot = None;
     }
 
-    /// Take one window, its voice activity and the latest recognizer partial. A pause
-    /// gets one vote, however many more quiet windows arrive before speech resumes.
+    /// Take one window, its voice activity and the latest recognizer partial, with whether that
+    /// covers all the audio so far (`current`). A pause gets one vote, however many more quiet
+    /// windows arrive before speech resumes.
     pub(crate) fn frame(
         &mut self,
         samples: &[i16; AUDIO_FRAME_SAMPLES],
         speech: bool,
         partial: &str,
+        current: bool,
         detector: &mut dyn TurnDetector,
     ) -> Option<End> {
         if !speech && self.audio.is_empty() {
@@ -114,22 +128,27 @@ impl Turn {
             self.audio.drain(..AUDIO_FRAME_SAMPLES);
         }
         self.audio.extend(samples);
+        self.length_ms += FRAME_MS;
+        let mut vote = Vote::NONE;
+        let mut reason = None;
         if speech {
             self.silence_ms = 0;
             self.ballot = None;
-            return None;
+        } else {
+            self.silence_ms += FRAME_MS;
+            if self.silence_ms >= VOTE_AFTER_MS {
+                vote = self
+                    .ballot
+                    .get_or_insert_with(|| detector.vote(self.audio.make_contiguous(), partial))
+                    .so_far();
+                reason = end_reason(self.silence_ms, vote, partial, current);
+            }
         }
-
-        self.silence_ms += FRAME_MS;
-        if self.silence_ms < VOTE_AFTER_MS {
-            return None;
+        if self.length_ms >= LONGEST_MS {
+            reason = reason.or(Some(TurnEndReason::MaxLength));
         }
-        let vote = self
-            .ballot
-            .get_or_insert_with(|| detector.vote(self.audio.make_contiguous(), partial))
-            .so_far();
         let end = End {
-            reason: end_reason(self.silence_ms, vote, partial)?,
+            reason: reason?,
             silence_ms: self.silence_ms,
             smart_turn_pct: vote.smart_turn_pct,
         };
@@ -143,7 +162,7 @@ impl Turn {
 
 /// A recognizer that has yet to return a word gets the ordinary cap to catch up.
 /// A word arriving late can change the cap, but never the time already spent in silence.
-fn end_reason(silence_ms: u32, vote: Vote, partial: &str) -> Option<TurnEndReason> {
+fn end_reason(silence_ms: u32, vote: Vote, partial: &str, current: bool) -> Option<TurnEndReason> {
     // Keep identifiers such as "save_as" intact, but skip stray underscores.
     let mut words = partial
         .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
@@ -153,7 +172,7 @@ fn end_reason(silence_ms: u32, vote: Vote, partial: &str) -> Option<TurnEndReaso
     let cap = if unfinished { CONTINUATION_CAP_MS } else { SILENCE_CAP_MS };
     if silence_ms >= cap {
         Some(TurnEndReason::Silence)
-    } else if vote.complete && last.is_some() && !unfinished {
+    } else if vote.complete && current && last.is_some() && !unfinished {
         Some(TurnEndReason::SmartTurn)
     } else {
         None

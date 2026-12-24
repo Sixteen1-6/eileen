@@ -14,7 +14,7 @@ use eileen_harness::session::HostEnv;
 use eileen_harness::stream::control::SendError;
 use eileen_harness::{AnyBrain, BrainBackend as _, DriverError, HarnessConfig, brain_for};
 use eileen_stub_harness::SCRIPT_ENV;
-use eileen_trace::Redactor;
+use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
@@ -320,6 +320,40 @@ async fn a_memory_path_on_the_first_turn_stops_the_brain_before_its_text() {
     let dir = Scratch::new();
     let lines =
         TURNS.replacen(r#""tools":[]"#, r#""tools":[],"memory_paths":{"auto":"unexpected"}"#, 1);
+    let mut brain = ready(&dir, &lines).await;
+    brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+    exited(&mut brain).await;
+}
+
+#[test]
+fn a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load() {
+    let dir = Scratch::new();
+    let compacted = r#"{"kind":"event","json":{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}}"#;
+    let (first, second) = TURNS.rsplit_once(r#""status":"connected""#).unwrap();
+    let (start, rest) = second.split_once(r#""model":"#).unwrap();
+    let error = r#""mcp_server_errors":[{"name":"eileen","type":"invalid-config"}],"model":"#;
+    let script = format!(r#"{first}"status":"failed"{start}{error}{rest}"#);
+    let mut lines: Vec<&str> = script.lines().collect();
+    lines.insert(2, compacted);
+    let ((), logs) = with_logs(async {
+        let mut brain = ready(&dir, &lines.join("\n")).await;
+        first_answer(&mut brain).await;
+        brain.turn(TURN_TWO, "What's next?".to_owned()).await.unwrap();
+        exited(&mut brain).await;
+    });
+    assert_eq!(logs.events_named(names::WORKER_COMPACTED)[0].fields["trigger"], "manual");
+    assert_eq!(refusals(&logs), [DriverError::EileenNotConnected.to_string()]);
+    let failed = logs.events_named(names::WORKER_LOAD_FAILED);
+    assert_eq!(failed[0].fields["part_name"], "eileen", "logged before the refusal");
+    assert_eq!(failed[0].fields["error_type"], "invalid-config");
+}
+
+#[tokio::test]
+async fn a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text() {
+    let dir = Scratch::new();
+    let lines =
+        TURNS.replace(r#""claude_code_version":"2.1.304""#, r#""claude_code_version":"2.1.294""#);
+    assert_ne!(lines, TURNS, "the script names the CLI it was recorded on");
     let mut brain = ready(&dir, &lines).await;
     brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
     exited(&mut brain).await;

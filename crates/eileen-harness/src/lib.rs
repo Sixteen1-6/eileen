@@ -23,7 +23,7 @@
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
 //! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
-//!   installer's layout, with its version and the D77 floor ([`locate::MIN_CLI`]); and the full
+//!   installer's layout, with its version and the oldest Eileen runs ([`locate::MIN_CLI`]); and the full
 //!   id each model alias names under that version, from the CLI's own model list or a one-turn
 //!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
 //!   CLI version, or for the run only when the version is unknown ([`models`]). Off Windows, the
@@ -194,6 +194,9 @@
 //!   name before anything there is looked at, rather than canonicalizing, which would open
 //!   whatever the link leads to.
 //! - CI never holds vendor credentials, and no code path opens a vendor credential file.
+//! - Only a CLI from [`locate::MIN_CLI`] on blocks a tool call when its guard hook fails, so every
+//!   init's version is checked, and a session that gives output before a readable init is ended
+//!   (`worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`).
 //! - The CLI writes `system/init` again at the start of every user turn, and `system/init`
 //!   lists the subagent tool as `Task` while the model calls it `Agent`.
 //! - CLI 2.1.316 writes nothing on stdout, `system/init` included, until the first user line
@@ -228,6 +231,12 @@
 //!
 //! # Logs and tracing
 //!
+//! - `worker.load_failed` (warn), once for each plugin or MCP server the CLI says it left out
+//!   (at most `stream::MAX_LOAD_ERRORS` of each in one init, and those with no readable name count
+//!   as one),
+//!   and `worker.compacted` (info), each time the CLI replaces a conversation with a summary.
+//!   They keep plain identifiers and numbers, never the CLI's message
+//!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
 //! - `worker.refused` (warn) when a Claude session is refused or killed for a policy reason,
 //!   with Eileen's session id and the driver's reason. `worker.fault` (warn) covers other
 //!   start failures, failed writes, a silent brain turn, a control reply that matched nothing
@@ -446,8 +455,8 @@ pub enum DriverError {
     /// never bound, or is killed at that init (section 2.5).
     #[error("the session does not list eileen as connected")]
     EileenNotConnected,
-    /// The brain must start each answer with its own checked `system/init`.
-    #[error("the brain received output before this turn's init")]
+    /// A brain must start each answer, and a worker its first turn, with a checked `system/init`.
+    #[error("the session gave output before an init that could be checked")]
     MissingInit,
     /// A brain's `system/init` listed another server alongside Eileen.
     #[error("the brain reported an unexpected MCP server")]
@@ -456,6 +465,10 @@ pub enum DriverError {
     /// memory off (D77), so the session is killed at that line.
     #[error("the session reported an auto-memory folder with vendor memory off")]
     MemoryPathReported,
+    /// A `system/init` gave a version under [`locate::MIN_CLI`], or none that can be read, so a
+    /// guard hook that fails might let the tool call go ahead.
+    #[error("the CLI is older than {}, or gave no version", locate::MIN_CLI)]
+    CliTooOld,
     /// A session token could not be registered with the redactor, so the session would log it
     /// in clear.
     #[error("a session token could not be registered with the redactor")]

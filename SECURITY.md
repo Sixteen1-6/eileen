@@ -18,6 +18,12 @@ disclosed.
   spoken action word in the approval window). A path where such text can approve an action, raise
   a permission tier, start a job from an ambient turn or become a learned skill without the user is
   a vulnerability.
+- **Handing a task away.** The approval above covers what Eileen and its own jobs do. Handing a
+  task to an AI that drives the screen itself is not built yet; such an AI will follow its maker's
+  safeguards instead, and [docs/HANDOFF-CONTROLS.md](docs/HANDOFF-CONTROLS.md) says which of
+  Eileen's controls hold. A handoff that text on the screen starts, a stop reported before it is
+  checked, an approval or a sign-in Eileen gives for the other AI, and a change that reaches your
+  files before you accept it, from a coding AI that works on a copy, are vulnerabilities.
 - **Containment.** Workers run in a kill-on-close Job Object, contained by their folder, a path
   guard and a shell policy. A way for a worker to write outside its folder without asking, reach
   Eileen's own data folder, or run a child that outlives the job is a vulnerability.
