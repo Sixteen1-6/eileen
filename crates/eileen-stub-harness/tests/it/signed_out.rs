@@ -16,7 +16,7 @@ use super::worker::{
 pub(super) const SIGN_IN: &str = "authentication_failed";
 
 /// A failure that is not the account's: its mark, and what the CLI says about it.
-pub(super) const BUSY: (&str, &str) = ("overloaded", "API Error: Repeated 529 Overloaded errors");
+pub(super) const BUSY: (&str, &str) = ("server_error", "API Error: Repeated 529 Overloaded errors");
 
 /// The failures that are the account's, each with its mark and what the CLI says about it, as the
 /// vendor's error reference has it. For an account to verify it has nothing, so those words are

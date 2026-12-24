@@ -223,6 +223,7 @@ impl ClaudeSession {
                 None
             }
             Line::Compacted(compaction) => {
+                session.failed = None;
                 log_compaction(session.id, compaction);
                 Some(Output::Line(Line::Compacted(compaction)))
             }
@@ -248,6 +249,7 @@ impl ClaudeSession {
             line @ (Line::Assistant(_)
             | Line::ToolResults(_)
             | Line::TextDelta(_)
+            | Line::ApiRetry(_)
             | Line::Partial) => {
                 session.failed = None;
                 Some(Output::Line(line))
@@ -256,7 +258,6 @@ impl ClaudeSession {
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
-            | Line::ApiRetry(_)
             | Line::Unknown { .. }
             | Line::Malformed { .. }) => Some(Output::Line(line)),
         }
