@@ -5,9 +5,8 @@ use eileen_contracts::hud::{Corner, HeardLine, HudInput, HudLease, MicState};
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::JobStatus;
 
-use super::super::{INNER, TEXT, lines_for, per_line, tail};
 use super::{DESKTOP, LAPTOP, approval, frames, greyed, job, lay, state, watched};
-use crate::draw::{Frame, Item, Rect, Rgba};
+use crate::draw::{Frame, Item, Keep, Rect, Rgba, Text, Weight};
 
 /// Words heard and addressed to Eileen, final or not.
 fn heard(words: &str, is_final: bool, addressed: Option<bool>) -> HeardLine {
@@ -109,37 +108,36 @@ fn turning_the_transcript_off_hides_what_was_heard() {
     assert_eq!(lay(&state, &DESKTOP), without);
 }
 
-#[test]
-fn long_live_words_keep_their_newest_part() {
-    let words = "one two three four five six seven eight nine ten eleven twelve ".repeat(3);
-    let mut state = state(Corner::BottomRight);
-    state.heard = Some(heard(words.trim_end(), false, None));
-    let frame = lay(&state, &DESKTOP);
-    let shown = super::parts::texts(&frame.strip.items)
-        .into_iter()
-        .find(|text| text.ends_with("eleven twelve"))
-        .unwrap();
-    assert!(shown.starts_with('\u{2026}'), "{shown}");
-    assert_eq!(shown.chars().count(), 2 * per_line(INNER, TEXT));
-
-    state.heard = Some(greyed(words.trim_end()));
-    let frame = lay(&state, &DESKTOP);
-    let texts = super::parts::texts(&frame.strip.items);
-    assert!(texts.contains(&words.trim_end()), "a final line keeps its start: {texts:?}");
+/// The heard words of `frame`, as they are drawn.
+fn heard_text(frame: &Frame) -> &Text {
+    let mut texts = frame.strip.items.iter().filter_map(|item| match item {
+        Item::Text(text) if text.size == 14 && text.weight == Weight::Regular => Some(text),
+        Item::Fill { .. }
+        | Item::Stroke { .. }
+        | Item::Text(_)
+        | Item::Icon { .. }
+        | Item::Thumbnail { .. }
+        | Item::Image { .. }
+        | Item::Hit { .. } => None,
+    });
+    texts.next().unwrap()
 }
 
 #[test]
-fn the_estimate_counts_characters_not_bytes() {
-    assert_eq!(per_line(INNER, TEXT), 36);
-    assert_eq!(lines_for("", INNER, TEXT, 3), 1);
-    assert_eq!(lines_for(&"a".repeat(36), INNER, TEXT, 3), 1);
-    assert_eq!(lines_for(&"a".repeat(37), INNER, TEXT, 3), 2);
-    assert_eq!(lines_for(&"é".repeat(36), INNER, TEXT, 3), 1, "two bytes each, one character");
-    assert_eq!(lines_for(&"a".repeat(500), INNER, TEXT, 3), 3);
-    assert_eq!(lines_for("a", 0, 0, 0), 1, "a zero box still takes a line");
-    assert_eq!(tail("short", INNER, TEXT, 2), "short");
-    let cut = tail(&"é".repeat(100), INNER, TEXT, 1);
-    assert_eq!(cut, format!("\u{2026}{}", "é".repeat(35)));
+fn long_live_words_keep_their_last_lines_and_final_ones_their_first() {
+    let words = "one two three four five six seven eight nine ten eleven twelve ".repeat(3);
+    let mut state = state(Corner::BottomRight);
+    let mut shown = |line| {
+        state.heard = Some(line);
+        let frame = lay(&state, &DESKTOP);
+        let text = heard_text(&frame);
+        (text.keep, text.max_lines, text.content.clone())
+    };
+    let live = shown(heard(&words, false, None));
+    assert_eq!(live, (Keep::Last, 2, words.clone()), "the engine draws the newest two lines");
+    assert_eq!(shown(heard("one two", false, None)), (Keep::Last, 1, "one two".to_owned()));
+    assert_eq!(shown(heard(&words, true, Some(true))), (Keep::First, 2, words.clone()));
+    assert_eq!(shown(greyed(&words)), (Keep::First, 2, words), "what a click would run");
 }
 
 #[test]

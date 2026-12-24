@@ -14,10 +14,10 @@
 use eileen_contracts::hud::HudIntent;
 
 use super::{
-    Ctx, GAP, INNER, PAD, SMALL, SMALL_LINE, Screen, blank, bottom, offset, right, shown, signed,
-    span, text_width, union,
+    Ctx, GAP, PAD, SMALL, SMALL_LINE, Screen, blank, bold, bottom, offset, right, shown, signed,
+    span, union,
 };
-use crate::draw::{Align, Item, Rect, Rgba, Text, Weight};
+use crate::draw::{Item, Rect, Rgba, Weight};
 
 // Sizes in device-independent pixels at 100 percent.
 /// The space between the target and its outline.
@@ -79,25 +79,18 @@ pub(super) fn draw(
     if blank(&content) {
         return Some(outline);
     }
-    // Bold words can be wider than the estimate, and one em more keeps a short name whole.
-    let wide = text_width(&content, SMALL).saturating_add(SMALL + 2 * LABEL_PAD);
-    let (w, h) = (ctx.px(wide.min(INNER)).min(area.w), ctx.px(LABEL).min(area.h));
+    // As wide as its words and no wider than a panel's, which is what one that cannot be measured
+    // gets.
+    let (size, pads) = (ctx.px(SMALL), ctx.px(LABEL_PAD).saturating_mul(2));
+    let words = ctx.text.measure(&content, u32::MAX, size, Weight::Bold);
+    let wide = words.map_or(u32::MAX, |words| words.width).min(ctx.inner()).saturating_add(pads);
+    let (w, h) = (wide.min(area.w), ctx.px(LABEL).min(area.h));
     let Some(label) = label_place(w, h, &outline, column, &area, ctx) else {
         return Some(outline);
     };
     items.push(Item::Fill { rect: label, radius, colour: outer });
-    let pad = ctx.px(LABEL_PAD);
-    let words =
-        Rect { x: offset(label.x, pad), w: label.w.saturating_sub(pad.saturating_mul(2)), ..label };
-    items.push(Item::Text(Text {
-        rect: words,
-        content,
-        size: ctx.px(SMALL),
-        weight: Weight::Bold,
-        colour: inner,
-        max_lines: 1,
-        align: Align::Start,
-    }));
+    let words = Rect { x: offset(label.x, pads / 2), w: label.w.saturating_sub(pads), ..label };
+    items.push(bold(words, content, size, inner));
     Some(union(outline, label))
 }
 

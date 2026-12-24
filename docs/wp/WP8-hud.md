@@ -113,11 +113,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
   lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
   knows, a scenario share's preview with its redaction count, a job's changes, a settings
   proposal, an error with its fix, the about panel with each credit's licence and attribution,
-  and a question from the user's own Claude session. Their only control is Close; each says how
-  to answer by voice where it asks something. Acceptance 10 stays open: the about panel is cut
-  like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
-  needs a way to page through it, and the test against `NOTICE` comes with the credits'
-  generator.
+  and a question from the user's own Claude session. Their only control is Close, apart from an
+  error's Fix button (below); each says how to answer by voice where it asks something.
+  Acceptance 10 stays open: the about panel is cut like any panel on a short work area, so
+  listing every credit of `NOTICE` and `models.toml` needs a way to page through it, and the
+  test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
   picker. Options and images answer with `Answer` and their place; a question's options and a
@@ -131,8 +131,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   cannot change what the user approves. A route proposal shows the registry's fields, a
   publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
   as not checked, and says to answer "add that server"; the voice picker says what to say for
-  each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
-  now counts East Asian wide characters and emoji as two.
+  each voice. Images are a new draw item, `Item::Image`, by blob reference.
 - The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
   something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
   sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
@@ -166,6 +165,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   entry now also draws each state it accepts on three monitors and clicks every control. It checks
   that everything stays inside its window and the work area, that no point has two things to click,
   and that a settled control sends its own input.
+- An error's Fix button (toward acceptance 9): `HudPanel::Error` has the error's `id`, and the
+  panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
+  when the label shows nothing) that sends `HudInput::Fix` with that id. The phrase comes first, so
+  a short work area that cuts the button still says how to run the fix.
+- The question the layout asks the engine that draws the text, how many lines a text takes
+  (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
+  The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
 
 ## Surprises
 
@@ -186,11 +192,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
   The HUD's mic button would then mute on Linux too, where no click counts as physical.
 
-- `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
-  (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
-  panel says `Say "fix it" to <label>`. The same holds for a settings proposal: `HudInput` has no
-  way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
-  session's question has no option to click, so it says "Answer by voice."
+- `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
+  says "Say yes to apply it.", and a Claude session's question has no option to click, so it
+  says "Answer by voice."
 
 - `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
   `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
@@ -249,9 +253,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
   same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
-  comes before it. "The whole draft shows" also rests on the layout's generous text estimate;
-  the renderer should report a text it had to trim in a draft panel, so the HUD can hold the
-  button back even when the estimate was wrong.
+  comes before it.
 
 ## Decisions
 
@@ -359,6 +361,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
     of five mutes and clicks on the mic (32,768) against the same rules written over the whole
     history (`session::tests::every_order`).
+- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
+  amendment that pins the `hud` module.
+  - **Read.** Handy's
+    [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
+    and
+    [notices.ts](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/lib/notices.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** What the user answers names the error they saw, so a newer one that took its
+    place is left alone.
+  - **Better here.** Handy names a notice by its kind, so a second failure of the same kind is
+    dismissed unseen; an id tells the two apart, for Close as well (`eileen_hud::session`). Handy's
+    notices explain what to do. Here one click, or "fix it", does it.
 - A state line the HUD cannot read leaves the last state on the strip, and the mic's row says
   "Display out of date" until a line it can read comes.
   - **Read.** i3bar's
@@ -399,15 +413,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
     the box looked, because a click can land on a frame the core has already moved on from (Codex
     guards its prompts against the same); only when both agree is it consent.
 
-- Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
-  the platform-neutral layout needs no font metrics and its snapshots match on every OS. It is
-  drawn from the box's left edge and centred vertically.
-- Without font metrics, a text that may wrap gets its line count from an estimate of 0.6 em
-  per character (`CHAR_EM` in the layout), worked out in device-independent pixels so it does
-  not change with the scale; the renderer still fits and cuts. Live heard words drop their
-  start, not their end, past two estimated lines; a final line keeps its start, so a greyed
-  line shows what a click would run. East Asian wide characters and emoji count as two, so
-  their lines are not estimated at half their width.
+- The layout asks the engine that draws the text how many lines each text that may wrap takes, at
+  the width, size and weight it is then drawn with (`eileen_hud::text::TextMeasure`), and gives it
+  that many, up to a limit of its own. The snapshots match on every OS because the tests ask a
+  stand-in.
+  - **Read.** gpui's
+    [platform.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/platform.rs)
+    (`PlatformTextSystem` and `NoopTextSystem`) and
+    [elements/text.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/elements/text.rs)
+    (Apache-2.0), iced's
+    [paragraph.rs](https://github.com/iced-rs/iced/blob/1778a675d3183f40c2e7cc2ab3234fe03cdba734/core/src/text/paragraph.rs)
+    (MIT) and Slint's
+    [renderer.rs](https://github.com/slint-ui/slint/blob/8c40384bcc9f3cec75527040cb06e3df2b9c6503/internal/core/renderer.rs)
+    (GPL-3.0 or Slint's own licences); for words that stream in, Chromium's
+    [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
+    (BSD-3-Clause) and LiveCaptions'
+    [line-gen.c](https://github.com/abb128/LiveCaptions/blob/93734270e69a9d5d8a349075604477681c308dfa/src/line-gen.c)
+    (GPL-3.0). Ideas only; no code was copied.
+  - **The same.** In all three toolkits a layout without fonts asks whatever draws the text, and
+    gpui's tests ask an engine whose characters are 0.6 em wide, as here. Live words show their
+    last two lines, as both caption windows do, so a new word joins the last line and the ones
+    before it hold still; words that are final show their first, which is what a click would run.
+  - **Better here.** gpui measures a text it cannot lay out as empty, and nothing says so. Here no
+    answer is an answer: the text gets the most room it may have and does not count as shown
+    whole, which "Approve the draft" waits for
+    (`a_text_that_cannot_be_laid_out_does_not_fit_its_room`). A text keeps the width, size and
+    weight it was measured with until it is drawn, so no box can be counted for one text and
+    drawn for another (`a_text_is_drawn_with_the_width_size_and_weight_it_was_measured_with`), and
+    no answer can push anything out of its place
+    (`whatever_the_engine_answers_everything_stays_in_place`).
+  - **Later.** The engine that answers is the surface that draws, so the question moves to
+    `eileen_platform::HudSurface` with the amendment that gives that trait this crate's draw list.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs), then the heard words, which change as they stream, then the
   thumbnail. Streaming words therefore never move a button under the pointer, and controls

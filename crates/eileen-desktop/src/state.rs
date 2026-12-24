@@ -547,7 +547,7 @@ impl StateCache {
 }
 
 /// A window by its handle and process.
-const fn reference_to(window: &WindowInfo) -> WindowRef {
+pub(crate) const fn reference_to(window: &WindowInfo) -> WindowRef {
     WindowRef { hwnd: window.hwnd, pid: window.pid }
 }
 

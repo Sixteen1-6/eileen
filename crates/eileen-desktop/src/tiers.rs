@@ -31,9 +31,9 @@
 //!   is tier 2: the first time a worker drives an app, Eileen asks once and stores the grant.
 //!   With the grant, typing where the element is unknown keeps the base tier.
 //!
-//! The rules that need the live desktop stay with the backend, which checks them before each
-//! event: a coordinate action that lands in another process or on Eileen's or Claude's own
-//! window, private windows, and the foreground check.
+//! The rules that need the live desktop are in [`crate::guard`], which the backend asks right
+//! before each event: whose window a point is on, private windows, the foreground, and whether
+//! the tier is still the one that was allowed.
 
 use std::sync::Arc;
 
