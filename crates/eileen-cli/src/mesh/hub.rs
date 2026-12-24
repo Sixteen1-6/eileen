@@ -84,7 +84,7 @@ pub type OwnersCall = (CallId, ToolCallRequest);
 
 /// The components agents work through, made and not yet running.
 pub struct Hub {
-    components: Vec<(Box<dyn Component>, Receiver<Envelope<Effect>>)>,
+    components: Vec<(Box<dyn Component>, Effects)>,
     lines: Closing,
 }
 
@@ -107,7 +107,7 @@ impl Hub {
                     return Err(HubError::Twice(family));
                 }
             }
-            joined.push((component, effects));
+            joined.push((component, Effects(effects)));
         }
         if let Some(family) = SENT.into_iter().find(|family| !queues.contains_key(family)) {
             return Err(HubError::Unserved(family));
@@ -141,7 +141,7 @@ impl Hub {
             let name = component.name();
             let ctx = ComponentCtx {
                 inputs: Box::new(Inputs(lines.0.clone())),
-                effects: Box::new(Effects(effects)),
+                effects: Box::new(effects),
                 data_dir: data_dir.to_path_buf(),
                 session,
                 shutdown: Box::new(shutdown.clone()),
@@ -210,10 +210,8 @@ impl Lines {
 
     /// Gives a session's line what it has to hear. `None` when it has no line.
     fn give(&self, session: WorkerSessionId, heard: Heard) -> Option<Result<(), Backpressure>> {
-        let open = self.lock();
-        let line = open.as_ref()?.get(&session)?;
-        let full = Backpressure { capacity: line.capacity() };
-        Some(line.try_send(heard).map_err(|_| full))
+        let line = self.lock().as_ref()?.get(&session)?.clone();
+        Some(line.try_send(heard).map_err(|_| Backpressure { capacity: line.capacity() }))
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<BTreeMap<WorkerSessionId, Sender<Heard>>>> {
@@ -323,8 +321,8 @@ impl Inputs {
             }
             Caller::Shim { role: ShimRole::Session, .. } => {
                 let calls = &self.0.0.calls;
-                let full = Backpressure { capacity: calls.capacity() };
-                calls.try_send((id, request)).map_err(|_| full)
+                let full = |_| Backpressure { capacity: calls.capacity() };
+                calls.try_send((id, request)).map_err(full)
             }
             Caller::Shim {
                 role: ShimRole::Brain | ShimRole::Librarian | ShimRole::Dev, ..

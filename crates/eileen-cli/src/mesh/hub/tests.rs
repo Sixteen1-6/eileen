@@ -2,6 +2,7 @@ use eileen_contracts::core_io::{Content, TimerId, ToolResult};
 use eileen_contracts::harness::{HookRequest, WorkerEvent};
 use eileen_contracts::ids::{JobId, ToolName, Untrusted};
 use eileen_contracts::jobs::CallOrigin;
+use eileen_trace::test_support::capture;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -9,6 +10,8 @@ use tokio::time::Instant;
 use super::*;
 
 type Ending = Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>>;
+/// What a component is given to hear and to say.
+type Given = (Box<dyn InputSink>, Box<dyn EffectSource>);
 
 /// A component that does what a test says.
 struct Part {
@@ -54,7 +57,7 @@ fn quiet(name: &'static str, accepts: &'static [EffectFamily]) -> Box<dyn Compon
 fn held(
     name: &'static str,
     accepts: &'static [EffectFamily],
-) -> (Box<dyn Component>, oneshot::Receiver<(Box<dyn InputSink>, Box<dyn EffectSource>)>) {
+) -> (Box<dyn Component>, oneshot::Receiver<Given>) {
     let (give, given) = oneshot::channel();
     let component = part(name, accepts, |ctx| async move {
         assert_eq!((ctx.data_dir.as_path(), ctx.session), (folder(), run_id()));
@@ -338,6 +341,18 @@ async fn a_shutdown_ends_the_components_and_closes_every_line() {
     soon(line.send(command(1, WorkerCmd::Interrupt))).await;
 }
 
+/// Runs `test` on a paused clock, and gives how each component ended as the log says it.
+fn logged<T>(test: impl Future<Output = T>) -> (T, Vec<(String, String)>) {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    let runtime = runtime.enable_time().start_paused(true).build().unwrap();
+    let (out, log) = capture(|| runtime.block_on(test));
+    let field = |value: &Value| value.as_str().unwrap().to_owned();
+    let ended = log.events_named(names::COMPONENT_ENDED).into_iter();
+    let ended =
+        ended.map(|line| (field(&line.fields["component"]), field(&line.fields["outcome"])));
+    (out, ended.collect())
+}
+
 /// Runs a hub in which one component ends as `ends` does, and gives what the run says.
 async fn broken(ends: impl FnOnce() -> Result<(), ComponentError> + Send + 'static) -> HubError {
     let (now, told) = oneshot::channel();
@@ -359,26 +374,45 @@ async fn broken(ends: impl FnOnce() -> Result<(), ComponentError> + Send + 'stat
     ended
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_component_that_ends_by_itself_ends_the_run_with_its_name() {
-    let error = || Err(ComponentError { component: "broken", message: "it broke".to_owned() });
-    assert_eq!(broken(error).await, HubError::Ended("broken"));
-    assert_eq!(broken(|| Ok(())).await, HubError::Ended("broken"));
-    assert_eq!(broken(|| panic!("it broke")).await, HubError::Ended("broken"));
+fn an_error(component: &'static str) -> ComponentError {
+    ComponentError { component, message: "it broke".to_owned() }
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_component_that_does_not_end_is_aborted() {
-    let (stuck, mut gone) = stuck("stuck", HARNESS);
-    let (calls, _) = channel::bounded("test.calls", CALLS);
-    let hub = Hub::new(vec![stuck, quiet("servers", SERVERS)], calls).unwrap();
-    let shutdown = Shutdown::new();
-    shutdown.trigger();
-    let start = Instant::now();
-    assert_eq!(hub.run(folder(), run_id(), shutdown).await, Ok(()));
-    gone.try_recv().expect("it is gone when the run is over");
-    let took = start.elapsed();
-    assert!(took >= STOP_WITHIN && took < STOP_WITHIN + GONE_WITHIN, "{took:?}");
+#[test]
+fn a_component_that_ends_by_itself_ends_the_run_with_its_name_and_the_log_says_how() {
+    let says = |outcome: &str| {
+        (HubError::Ended("broken"), vec![("broken".to_owned(), outcome.to_owned())])
+    };
+    assert_eq!(logged(broken(|| Err(an_error("broken")))), says("error"));
+    assert_eq!(logged(broken(|| Ok(()))), says("returned"));
+    assert_eq!(logged(broken(|| panic!("it broke"))), says("panicked"));
+}
+
+#[test]
+fn a_component_that_does_not_end_is_aborted_and_no_agent_waits_for_it() {
+    let ((), log) = logged(async {
+        let (stuck, mut gone) = stuck("stuck", HARNESS);
+        let servers = part("servers", SERVERS, |ctx| async move {
+            ctx.shutdown.wait().await;
+            Err(an_error("servers"))
+        });
+        let (calls, _) = channel::bounded("test.calls", CALLS);
+        let hub = Hub::new(vec![stuck, servers, quiet("other", &[])], calls).unwrap();
+        let mut line = soon(hub.lines().open(session(1), ctx(1))).await.unwrap();
+        let shutdown = Shutdown::new();
+        let start = Instant::now();
+        let told = async {
+            shutdown.trigger();
+            assert_eq!(soon(line.next()).await, None);
+        };
+        let run = hub.run(folder(), run_id(), shutdown.clone());
+        assert_eq!(tokio::join!(run, told), (Ok(()), ()));
+        gone.try_recv().expect("it is gone when the run is over");
+        let took = start.elapsed();
+        assert!(took >= STOP_WITHIN && took < STOP_WITHIN + GONE_WITHIN, "{took:?}");
+    });
+    let said = [("servers", "error"), ("stuck", "aborted")];
+    assert_eq!(log, said.map(|(name, outcome)| (name.to_owned(), outcome.to_owned())));
 }
 
 #[tokio::test(start_paused = true)]
