@@ -1,0 +1,2967 @@
+---
+source: crates/eileen-contracts/tests/it/schemas.rs
+---
+{
+  "definitions": {
+    "MeshAgent": {
+      "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Its id, which the other tools take."
+        },
+        "asks": {
+          "description": "The number of its open question.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "folder": {
+          "description": "The folder it works in.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "for_s": {
+          "description": "For how many seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last": {
+          "description": "The number of its newest entry.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "description": "The computer it is on.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "route": {
+          "$ref": "#/$defs/Route",
+          "description": "Which AI it is."
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState",
+          "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+        }
+      },
+      "required": [
+        "agent",
+        "name",
+        "machine",
+        "route",
+        "folder",
+        "state",
+        "last"
+      ],
+      "type": "object"
+    },
+    "MeshAnswer": {
+      "description": "`mesh_answer`: answers what an agent asks; never a permission request. Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "answers": {
+          "description": "One answer to each of its parts, in order: the words of a choice, or your own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "question",
+        "answers"
+      ],
+      "type": "object"
+    },
+    "MeshAway": {
+      "description": "An agent whose computer does not answer.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "Its id."
+        },
+        "machine": {
+          "description": "Its computer, when that is known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "What went wrong.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "why"
+      ],
+      "type": "object"
+    },
+    "MeshEntry": {
+      "description": "One thing an agent did.",
+      "properties": {
+        "ago_s": {
+          "description": "How many seconds ago it happened.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entry": {
+          "description": "Its number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "event": {
+          "$ref": "#/$defs/AgentEvent",
+          "description": "What happened."
+        }
+      },
+      "required": [
+        "entry",
+        "ago_s",
+        "event"
+      ],
+      "type": "object"
+    },
+    "MeshList": {
+      "description": "`mesh_list`: each computer, what it can start, and its agents. Tier 0.",
+      "properties": {
+        "machine": {
+          "description": "One computer, by its name or id. Leave it out for all of them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MeshListOutput": {
+      "description": "What `mesh_list` returns.",
+      "properties": {
+        "machines": {
+          "description": "The computers.",
+          "items": {
+            "$ref": "#/$defs/MeshMachine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machines"
+      ],
+      "type": "object"
+    },
+    "MeshMachine": {
+      "description": "One of the person's other computers.",
+      "properties": {
+        "agents": {
+          "description": "Its agents: those that need somebody first, then those that work, then ended ones.",
+          "items": {
+            "$ref": "#/$defs/MeshAgent"
+          },
+          "type": "array"
+        },
+        "for_s": {
+          "description": "For how many seconds it has been so.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its id, for when two have one name. `None` until it was linked once.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "left_out": {
+          "description": "How many more agents there was no room for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "description": "What the person calls it.",
+          "type": "string"
+        },
+        "routes": {
+          "description": "What it can start.",
+          "items": {
+            "$ref": "#/$defs/RouteOffer"
+          },
+          "type": "array"
+        },
+        "up": {
+          "description": "Whether it can be reached now.",
+          "type": "boolean"
+        },
+        "why": {
+          "description": "Why it cannot be reached, or why it did not say what is on it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "up",
+        "routes",
+        "agents",
+        "left_out"
+      ],
+      "type": "object"
+    },
+    "MeshOne": {
+      "description": "`mesh_interrupt` (ends the turn, not the agent) and `mesh_stop` (ends the agent). Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "MeshQuestion": {
+      "description": "An agent's open question.",
+      "properties": {
+        "parts": {
+          "description": "Its parts, answered together.",
+          "items": {
+            "$ref": "#/$defs/QuestionPart"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "Its number, which `mesh_answer` takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "question",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "MeshRead": {
+      "description": "`mesh_read`: an agent's entries, whole. Tier 0.",
+      "properties": {
+        "after": {
+          "description": "Reads on after this entry. Leave it out for the newest ones.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "limit": {
+          "description": "At most this many entries. Leave it out for as many as fit.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "MeshReadOutput": {
+      "description": "What `mesh_read` returns.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/MeshAgent",
+          "description": "The agent as it is now."
+        },
+        "cut": {
+          "description": "Whether the only entry here was too long and is cut.",
+          "type": "boolean"
+        },
+        "entries": {
+          "description": "Its entries, oldest first.",
+          "items": {
+            "$ref": "#/$defs/MeshEntry"
+          },
+          "type": "array"
+        },
+        "gone": {
+          "description": "How many entries before the first one here its computer no longer has, of those asked for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "description": "Pass this as `after` to read on; left out when there is nothing newer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "entries",
+        "gone",
+        "cut"
+      ],
+      "type": "object"
+    },
+    "MeshRecap": {
+      "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/MeshAgent",
+          "description": "The agent as it is now."
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it is gone, once it is."
+        },
+        "failed": {
+          "description": "Whether its last turn ended in an error, which `said` then tells.",
+          "type": "boolean"
+        },
+        "more_tools": {
+          "description": "How many more uses of tools there was no room for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "older": {
+          "description": "How many entries before its first one this does not cover.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeshQuestion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its open question."
+        },
+        "said": {
+          "description": "What it wrote last: its report, once it is done.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "task": {
+          "description": "Its first task; left out when only what is new was asked for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "told": {
+          "description": "The latest message it was told since.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "tools": {
+          "description": "The tools it used, the latest first.",
+          "items": {
+            "$ref": "#/$defs/MeshToolUse"
+          },
+          "type": "array"
+        },
+        "until": {
+          "description": "The newest entry this covers. Pass it as `after` to hear only what comes next.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "failed",
+        "tools",
+        "more_tools",
+        "until",
+        "older"
+      ],
+      "type": "object"
+    },
+    "MeshRecapArgs": {
+      "description": "`mesh_recap`: what an agent did, in short. Tier 0.",
+      "properties": {
+        "after": {
+          "description": "Only what came after this entry: the `until` of the recap before. Leave it out for\neverything.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "MeshStart": {
+      "description": "`mesh_start`: starts an agent and returns at once. Tier 1.",
+      "properties": {
+        "folder": {
+          "description": "The folder on that computer it works in. Leave it out for a new, empty one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine": {
+          "description": "The computer, by its name or id.",
+          "type": "string"
+        },
+        "model": {
+          "description": "A model of that route, by name or id. Leave it out for the route's own default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "A short name for the agent, by what it is to do.",
+          "type": "string"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Route"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which AI to start: one of that computer's routes. Leave it out for its first."
+        },
+        "task": {
+          "description": "The whole task. The agent knows only what stands here, so say what it needs to know and\nwhat to report.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "name",
+        "task"
+      ],
+      "type": "object"
+    },
+    "MeshTell": {
+      "description": "`mesh_tell`: gives an agent its next message. Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "text": {
+          "description": "The message. One sent while the agent works waits until its turn is over.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "type": "object"
+    },
+    "MeshToolUse": {
+      "description": "A tool an agent used in one way, once or more.",
+      "properties": {
+        "failed": {
+          "description": "How many of them failed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "description": "What it was used on: a file, a command, a page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "times": {
+          "description": "How many times.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "description": "The tool, as the agent's AI names it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "times",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "MeshWait": {
+      "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
+      "properties": {
+        "agents": {
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once.",
+          "items": {
+            "$ref": "#/$defs/AgentId"
+          },
+          "type": "array"
+        },
+        "within_s": {
+          "description": "How long to wait, in seconds: 45 when left out, 1,500 at most. Give it as long as the work\nmay take if you can go on meanwhile, and less than your client allows a call if not.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
+    "MeshWaitOutput": {
+      "description": "What `mesh_wait` returns. With nothing in `ready`, the time ran out.",
+      "properties": {
+        "away": {
+          "description": "Those that cannot be reached. They may well still work.",
+          "items": {
+            "$ref": "#/$defs/MeshAway"
+          },
+          "type": "array"
+        },
+        "ready": {
+          "description": "Those that need somebody: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something.",
+          "items": {
+            "$ref": "#/$defs/MeshRecap"
+          },
+          "type": "array"
+        },
+        "working": {
+          "description": "Those that still work.",
+          "items": {
+            "$ref": "#/$defs/MeshAgent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ready",
+        "working",
+        "away"
+      ],
+      "type": "object"
+    }
+  },
+  "tool_inputs": {
+    "mesh_answer": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_answer`: answers what an agent asks; never a permission request. Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "answers": {
+          "description": "One answer to each of its parts, in order: the words of a choice, or your own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question's number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "question",
+        "answers"
+      ],
+      "title": "MeshAnswer",
+      "type": "object"
+    },
+    "mesh_interrupt": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_interrupt` (ends the turn, not the agent) and `mesh_stop` (ends the agent). Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "title": "MeshOne",
+      "type": "object"
+    },
+    "mesh_list": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_list`: each computer, what it can start, and its agents. Tier 0.",
+      "properties": {
+        "machine": {
+          "description": "One computer, by its name or id. Leave it out for all of them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "MeshList",
+      "type": "object"
+    },
+    "mesh_read": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_read`: an agent's entries, whole. Tier 0.",
+      "properties": {
+        "after": {
+          "description": "Reads on after this entry. Leave it out for the newest ones.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "limit": {
+          "description": "At most this many entries. Leave it out for as many as fit.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "title": "MeshRead",
+      "type": "object"
+    },
+    "mesh_recap": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_recap`: what an agent did, in short. Tier 0.",
+      "properties": {
+        "after": {
+          "description": "Only what came after this entry: the `until` of the recap before. Leave it out for\neverything.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "title": "MeshRecapArgs",
+      "type": "object"
+    },
+    "mesh_start": {
+      "$defs": {
+        "Route": {
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "examples": [
+            "claude",
+            "codex",
+            "grok",
+            "deepseek",
+            "local"
+          ],
+          "pattern": "^[a-z][a-z0-9-]{0,30}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_start`: starts an agent and returns at once. Tier 1.",
+      "properties": {
+        "folder": {
+          "description": "The folder on that computer it works in. Leave it out for a new, empty one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine": {
+          "description": "The computer, by its name or id.",
+          "type": "string"
+        },
+        "model": {
+          "description": "A model of that route, by name or id. Leave it out for the route's own default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "A short name for the agent, by what it is to do.",
+          "type": "string"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Route"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which AI to start: one of that computer's routes. Leave it out for its first."
+        },
+        "task": {
+          "description": "The whole task. The agent knows only what stands here, so say what it needs to know and\nwhat to report.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "name",
+        "task"
+      ],
+      "title": "MeshStart",
+      "type": "object"
+    },
+    "mesh_stop": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_interrupt` (ends the turn, not the agent) and `mesh_stop` (ends the agent). Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "title": "MeshOne",
+      "type": "object"
+    },
+    "mesh_tell": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_tell`: gives an agent its next message. Tier 1.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent's id."
+        },
+        "text": {
+          "description": "The message. One sent while the agent works waits until its turn is over.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ],
+      "title": "MeshTell",
+      "type": "object"
+    },
+    "mesh_wait": {
+      "$defs": {
+        "AgentId": {
+          "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+          "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
+      "properties": {
+        "agents": {
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once.",
+          "items": {
+            "$ref": "#/$defs/AgentId"
+          },
+          "type": "array"
+        },
+        "within_s": {
+          "description": "How long to wait, in seconds: 45 when left out, 1,500 at most. Give it as long as the work\nmay take if you can go on meanwhile, and less than your client allows a call if not.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "title": "MeshWait",
+      "type": "object"
+    }
+  },
+  "tool_outputs": {
+    "mesh_answer": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentId",
+            "description": "Its id, which the other tools take."
+          },
+          "asks": {
+            "description": "The number of its open question.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it works in.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "for_s": {
+            "description": "For how many seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "description": "The number of its newest entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "machine": {
+            "description": "The computer it is on.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "route": {
+            "$ref": "#/$defs/Route",
+            "description": "Which AI it is."
+          },
+          "state": {
+            "$ref": "#/$defs/AgentState",
+            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "machine",
+          "route",
+          "folder",
+          "state",
+          "last"
+        ],
+        "title": "MeshAgent",
+        "type": "object"
+      }
+    },
+    "mesh_interrupt": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentId",
+            "description": "Its id, which the other tools take."
+          },
+          "asks": {
+            "description": "The number of its open question.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it works in.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "for_s": {
+            "description": "For how many seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "description": "The number of its newest entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "machine": {
+            "description": "The computer it is on.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "route": {
+            "$ref": "#/$defs/Route",
+            "description": "Which AI it is."
+          },
+          "state": {
+            "$ref": "#/$defs/AgentState",
+            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "machine",
+          "route",
+          "folder",
+          "state",
+          "last"
+        ],
+        "title": "MeshAgent",
+        "type": "object"
+      }
+    },
+    "mesh_list": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "MeshAgent": {
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "Its id, which the other tools take."
+              },
+              "asks": {
+                "description": "The number of its open question.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "folder": {
+                "description": "The folder it works in.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "for_s": {
+                "description": "For how many seconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last": {
+                "description": "The number of its newest entry.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "machine": {
+                "description": "The computer it is on.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "route": {
+                "$ref": "#/$defs/Route",
+                "description": "Which AI it is."
+              },
+              "state": {
+                "$ref": "#/$defs/AgentState",
+                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+              }
+            },
+            "required": [
+              "agent",
+              "name",
+              "machine",
+              "route",
+              "folder",
+              "state",
+              "last"
+            ],
+            "type": "object"
+          },
+          "MeshMachine": {
+            "description": "One of the person's other computers.",
+            "properties": {
+              "agents": {
+                "description": "Its agents: those that need somebody first, then those that work, then ended ones.",
+                "items": {
+                  "$ref": "#/$defs/MeshAgent"
+                },
+                "type": "array"
+              },
+              "for_s": {
+                "description": "For how many seconds it has been so.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "id": {
+                "description": "Its id, for when two have one name. `None` until it was linked once.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "left_out": {
+                "description": "How many more agents there was no room for.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "machine": {
+                "description": "What the person calls it.",
+                "type": "string"
+              },
+              "routes": {
+                "description": "What it can start.",
+                "items": {
+                  "$ref": "#/$defs/RouteOffer"
+                },
+                "type": "array"
+              },
+              "up": {
+                "description": "Whether it can be reached now.",
+                "type": "boolean"
+              },
+              "why": {
+                "description": "Why it cannot be reached, or why it did not say what is on it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "machine",
+              "up",
+              "routes",
+              "agents",
+              "left_out"
+            ],
+            "type": "object"
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          },
+          "RouteOffer": {
+            "description": "A route a node can start.",
+            "properties": {
+              "route": {
+                "$ref": "#/$defs/Route",
+                "description": "The route."
+              },
+              "version": {
+                "description": "The version of the program behind it, as that program states it.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `mesh_list` returns.",
+        "properties": {
+          "machines": {
+            "description": "The computers.",
+            "items": {
+              "$ref": "#/$defs/MeshMachine"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "machines"
+        ],
+        "title": "MeshListOutput",
+        "type": "object"
+      }
+    },
+    "mesh_read": {
+      "": {
+        "$defs": {
+          "AgentEnd": {
+            "description": "Why an agent is gone.",
+            "oneOf": [
+              {
+                "const": "stopped",
+                "description": "Somebody stopped it.",
+                "type": "string"
+              },
+              {
+                "const": "exited",
+                "description": "Its program ended by itself.",
+                "type": "string"
+              },
+              {
+                "const": "not_started",
+                "description": "Its program did not start.",
+                "type": "string"
+              },
+              {
+                "const": "sign_in",
+                "description": "The route's own sign-in is missing or has run out on that computer.",
+                "type": "string"
+              },
+              {
+                "const": "node_closed",
+                "description": "The node shut down.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A reason this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "AgentEvent": {
+            "description": "What an agent did.",
+            "oneOf": [
+              {
+                "description": "Its program is ready.",
+                "properties": {
+                  "kind": {
+                    "const": "started",
+                    "type": "string"
+                  },
+                  "model": {
+                    "description": "The model it resolved to, once known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-eileen-text": "untrusted"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It was given a message.",
+                "properties": {
+                  "input": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/AgentInputId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The message's id; `None` for the first task."
+                  },
+                  "kind": {
+                    "const": "told",
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "The message.",
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It wrote something.",
+                "properties": {
+                  "kind": {
+                    "const": "said",
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "The text.",
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It used a tool.",
+                "properties": {
+                  "id": {
+                    "description": "The vendor's id for the use.",
+                    "type": "string"
+                  },
+                  "input": {
+                    "description": "Its input, cut by the node.",
+                    "x-eileen-text": "untrusted"
+                  },
+                  "kind": {
+                    "const": "tool_used",
+                    "type": "string"
+                  },
+                  "tool": {
+                    "description": "The tool.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "tool",
+                  "input"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A tool finished.",
+                "properties": {
+                  "id": {
+                    "description": "The vendor's id for the use.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "tool_done",
+                    "type": "string"
+                  },
+                  "ok": {
+                    "description": "Whether it succeeded.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "ok"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It asks a person something. The entry's number names the question.",
+                "properties": {
+                  "kind": {
+                    "const": "asked",
+                    "type": "string"
+                  },
+                  "parts": {
+                    "description": "Its parts, answered together.",
+                    "items": {
+                      "$ref": "#/$defs/QuestionPart"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "parts"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A question is no longer open.",
+                "properties": {
+                  "answered": {
+                    "description": "Whether it was answered, not withdrawn.",
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "settled",
+                    "type": "string"
+                  },
+                  "question": {
+                    "description": "The number of the entry that asked.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "question",
+                  "answered"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Its turn is over.",
+                "properties": {
+                  "failed": {
+                    "description": "Whether it ended in an error.",
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "turn_ended",
+                    "type": "string"
+                  },
+                  "summary": {
+                    "description": "Its last message.",
+                    "type": "string",
+                    "x-eileen-text": "untrusted"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "failed",
+                  "summary"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "It is gone.",
+                "properties": {
+                  "kind": {
+                    "const": "ended",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "$ref": "#/$defs/AgentEnd",
+                    "description": "Why."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Something this release does not know. It keeps its number, so nothing looks missing.",
+                "properties": {
+                  "kind": {
+                    "const": "other",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentInputId": {
+            "description": "A ULID with the prefix `input_`, upper-case Crockford base32",
+            "pattern": "^input_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "MeshAgent": {
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "Its id, which the other tools take."
+              },
+              "asks": {
+                "description": "The number of its open question.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "folder": {
+                "description": "The folder it works in.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "for_s": {
+                "description": "For how many seconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last": {
+                "description": "The number of its newest entry.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "machine": {
+                "description": "The computer it is on.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "route": {
+                "$ref": "#/$defs/Route",
+                "description": "Which AI it is."
+              },
+              "state": {
+                "$ref": "#/$defs/AgentState",
+                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+              }
+            },
+            "required": [
+              "agent",
+              "name",
+              "machine",
+              "route",
+              "folder",
+              "state",
+              "last"
+            ],
+            "type": "object"
+          },
+          "MeshEntry": {
+            "description": "One thing an agent did.",
+            "properties": {
+              "ago_s": {
+                "description": "How many seconds ago it happened.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "entry": {
+                "description": "Its number.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event": {
+                "$ref": "#/$defs/AgentEvent",
+                "description": "What happened."
+              }
+            },
+            "required": [
+              "entry",
+              "ago_s",
+              "event"
+            ],
+            "type": "object"
+          },
+          "QuestionPart": {
+            "description": "One part of a question.",
+            "properties": {
+              "choices": {
+                "description": "The choices it offers; none when it wants words.",
+                "items": {
+                  "type": "string",
+                  "x-eileen-text": "untrusted"
+                },
+                "type": "array"
+              },
+              "text": {
+                "description": "What it asks.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "text",
+              "choices"
+            ],
+            "type": "object"
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `mesh_read` returns.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/MeshAgent",
+            "description": "The agent as it is now."
+          },
+          "cut": {
+            "description": "Whether the only entry here was too long and is cut.",
+            "type": "boolean"
+          },
+          "entries": {
+            "description": "Its entries, oldest first.",
+            "items": {
+              "$ref": "#/$defs/MeshEntry"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "description": "How many entries before the first one here its computer no longer has, of those asked for.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next": {
+            "description": "Pass this as `after` to read on; left out when there is nothing newer.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent",
+          "entries",
+          "gone",
+          "cut"
+        ],
+        "title": "MeshReadOutput",
+        "type": "object"
+      }
+    },
+    "mesh_recap": {
+      "": {
+        "$defs": {
+          "AgentEnd": {
+            "description": "Why an agent is gone.",
+            "oneOf": [
+              {
+                "const": "stopped",
+                "description": "Somebody stopped it.",
+                "type": "string"
+              },
+              {
+                "const": "exited",
+                "description": "Its program ended by itself.",
+                "type": "string"
+              },
+              {
+                "const": "not_started",
+                "description": "Its program did not start.",
+                "type": "string"
+              },
+              {
+                "const": "sign_in",
+                "description": "The route's own sign-in is missing or has run out on that computer.",
+                "type": "string"
+              },
+              {
+                "const": "node_closed",
+                "description": "The node shut down.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A reason this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "MeshAgent": {
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "Its id, which the other tools take."
+              },
+              "asks": {
+                "description": "The number of its open question.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "folder": {
+                "description": "The folder it works in.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "for_s": {
+                "description": "For how many seconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last": {
+                "description": "The number of its newest entry.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "machine": {
+                "description": "The computer it is on.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "route": {
+                "$ref": "#/$defs/Route",
+                "description": "Which AI it is."
+              },
+              "state": {
+                "$ref": "#/$defs/AgentState",
+                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+              }
+            },
+            "required": [
+              "agent",
+              "name",
+              "machine",
+              "route",
+              "folder",
+              "state",
+              "last"
+            ],
+            "type": "object"
+          },
+          "MeshQuestion": {
+            "description": "An agent's open question.",
+            "properties": {
+              "parts": {
+                "description": "Its parts, answered together.",
+                "items": {
+                  "$ref": "#/$defs/QuestionPart"
+                },
+                "type": "array"
+              },
+              "question": {
+                "description": "Its number, which `mesh_answer` takes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "question",
+              "parts"
+            ],
+            "type": "object"
+          },
+          "MeshToolUse": {
+            "description": "A tool an agent used in one way, once or more.",
+            "properties": {
+              "failed": {
+                "description": "How many of them failed.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "on": {
+                "description": "What it was used on: a file, a command, a page.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "times": {
+                "description": "How many times.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tool": {
+                "description": "The tool, as the agent's AI names it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "times",
+              "failed"
+            ],
+            "type": "object"
+          },
+          "QuestionPart": {
+            "description": "One part of a question.",
+            "properties": {
+              "choices": {
+                "description": "The choices it offers; none when it wants words.",
+                "items": {
+                  "type": "string",
+                  "x-eileen-text": "untrusted"
+                },
+                "type": "array"
+              },
+              "text": {
+                "description": "What it asks.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "text",
+              "choices"
+            ],
+            "type": "object"
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/MeshAgent",
+            "description": "The agent as it is now."
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AgentEnd"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is gone, once it is."
+          },
+          "failed": {
+            "description": "Whether its last turn ended in an error, which `said` then tells.",
+            "type": "boolean"
+          },
+          "more_tools": {
+            "description": "How many more uses of tools there was no room for.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "older": {
+            "description": "How many entries before its first one this does not cover.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MeshQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its open question."
+          },
+          "said": {
+            "description": "What it wrote last: its report, once it is done.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-eileen-text": "untrusted"
+          },
+          "task": {
+            "description": "Its first task; left out when only what is new was asked for.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-eileen-text": "untrusted"
+          },
+          "told": {
+            "description": "The latest message it was told since.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-eileen-text": "untrusted"
+          },
+          "tools": {
+            "description": "The tools it used, the latest first.",
+            "items": {
+              "$ref": "#/$defs/MeshToolUse"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "The newest entry this covers. Pass it as `after` to hear only what comes next.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent",
+          "failed",
+          "tools",
+          "more_tools",
+          "until",
+          "older"
+        ],
+        "title": "MeshRecap",
+        "type": "object"
+      }
+    },
+    "mesh_start": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentId",
+            "description": "Its id, which the other tools take."
+          },
+          "asks": {
+            "description": "The number of its open question.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it works in.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "for_s": {
+            "description": "For how many seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "description": "The number of its newest entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "machine": {
+            "description": "The computer it is on.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "route": {
+            "$ref": "#/$defs/Route",
+            "description": "Which AI it is."
+          },
+          "state": {
+            "$ref": "#/$defs/AgentState",
+            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "machine",
+          "route",
+          "folder",
+          "state",
+          "last"
+        ],
+        "title": "MeshAgent",
+        "type": "object"
+      }
+    },
+    "mesh_stop": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentId",
+            "description": "Its id, which the other tools take."
+          },
+          "asks": {
+            "description": "The number of its open question.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it works in.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "for_s": {
+            "description": "For how many seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "description": "The number of its newest entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "machine": {
+            "description": "The computer it is on.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "route": {
+            "$ref": "#/$defs/Route",
+            "description": "Which AI it is."
+          },
+          "state": {
+            "$ref": "#/$defs/AgentState",
+            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "machine",
+          "route",
+          "folder",
+          "state",
+          "last"
+        ],
+        "title": "MeshAgent",
+        "type": "object"
+      }
+    },
+    "mesh_tell": {
+      "": {
+        "$defs": {
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentId",
+            "description": "Its id, which the other tools take."
+          },
+          "asks": {
+            "description": "The number of its open question.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it works in.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "for_s": {
+            "description": "For how many seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "description": "The number of its newest entry.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "machine": {
+            "description": "The computer it is on.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string",
+            "x-eileen-text": "untrusted"
+          },
+          "route": {
+            "$ref": "#/$defs/Route",
+            "description": "Which AI it is."
+          },
+          "state": {
+            "$ref": "#/$defs/AgentState",
+            "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+          }
+        },
+        "required": [
+          "agent",
+          "name",
+          "machine",
+          "route",
+          "folder",
+          "state",
+          "last"
+        ],
+        "title": "MeshAgent",
+        "type": "object"
+      }
+    },
+    "mesh_wait": {
+      "": {
+        "$defs": {
+          "AgentEnd": {
+            "description": "Why an agent is gone.",
+            "oneOf": [
+              {
+                "const": "stopped",
+                "description": "Somebody stopped it.",
+                "type": "string"
+              },
+              {
+                "const": "exited",
+                "description": "Its program ended by itself.",
+                "type": "string"
+              },
+              {
+                "const": "not_started",
+                "description": "Its program did not start.",
+                "type": "string"
+              },
+              {
+                "const": "sign_in",
+                "description": "The route's own sign-in is missing or has run out on that computer.",
+                "type": "string"
+              },
+              {
+                "const": "node_closed",
+                "description": "The node shut down.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A reason this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "AgentId": {
+            "description": "A ULID with the prefix `agent_`, upper-case Crockford base32",
+            "pattern": "^agent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "AgentState": {
+            "description": "What an agent is doing.",
+            "oneOf": [
+              {
+                "const": "starting",
+                "description": "Its program is starting.",
+                "type": "string"
+              },
+              {
+                "const": "working",
+                "description": "It is working on a turn.",
+                "type": "string"
+              },
+              {
+                "const": "waiting",
+                "description": "It waits for a person: a question or a permission is open.",
+                "type": "string"
+              },
+              {
+                "const": "idle",
+                "description": "Its turn is over, and it takes the next message.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "It is gone. What it did can still be read for a while.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "A state this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
+          "MeshAgent": {
+            "description": "An agent on another computer. `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and\n`mesh_stop` return it as it is after them.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "Its id, which the other tools take."
+              },
+              "asks": {
+                "description": "The number of its open question.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "folder": {
+                "description": "The folder it works in.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "for_s": {
+                "description": "For how many seconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last": {
+                "description": "The number of its newest entry.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "machine": {
+                "description": "The computer it is on.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "route": {
+                "$ref": "#/$defs/Route",
+                "description": "Which AI it is."
+              },
+              "state": {
+                "$ref": "#/$defs/AgentState",
+                "description": "What it is doing. `idle` has done all it was told. `waiting` with nothing in `asks` waits\nfor a permission, which only the person gives, in Eileen."
+              }
+            },
+            "required": [
+              "agent",
+              "name",
+              "machine",
+              "route",
+              "folder",
+              "state",
+              "last"
+            ],
+            "type": "object"
+          },
+          "MeshAway": {
+            "description": "An agent whose computer does not answer.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/AgentId",
+                "description": "Its id."
+              },
+              "machine": {
+                "description": "Its computer, when that is known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "why": {
+                "description": "What went wrong.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "agent",
+              "why"
+            ],
+            "type": "object"
+          },
+          "MeshQuestion": {
+            "description": "An agent's open question.",
+            "properties": {
+              "parts": {
+                "description": "Its parts, answered together.",
+                "items": {
+                  "$ref": "#/$defs/QuestionPart"
+                },
+                "type": "array"
+              },
+              "question": {
+                "description": "Its number, which `mesh_answer` takes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "question",
+              "parts"
+            ],
+            "type": "object"
+          },
+          "MeshRecap": {
+            "description": "What `mesh_recap` returns: what an agent did, in short. No model writes it. It is made of\nthe agent's own entries, and a text that is too long keeps its start and its end.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/MeshAgent",
+                "description": "The agent as it is now."
+              },
+              "ended": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/AgentEnd"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Why it is gone, once it is."
+              },
+              "failed": {
+                "description": "Whether its last turn ended in an error, which `said` then tells.",
+                "type": "boolean"
+              },
+              "more_tools": {
+                "description": "How many more uses of tools there was no room for.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "older": {
+                "description": "How many entries before its first one this does not cover.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "question": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MeshQuestion"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Its open question."
+              },
+              "said": {
+                "description": "What it wrote last: its report, once it is done.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "task": {
+                "description": "Its first task; left out when only what is new was asked for.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "told": {
+                "description": "The latest message it was told since.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "tools": {
+                "description": "The tools it used, the latest first.",
+                "items": {
+                  "$ref": "#/$defs/MeshToolUse"
+                },
+                "type": "array"
+              },
+              "until": {
+                "description": "The newest entry this covers. Pass it as `after` to hear only what comes next.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "agent",
+              "failed",
+              "tools",
+              "more_tools",
+              "until",
+              "older"
+            ],
+            "type": "object"
+          },
+          "MeshToolUse": {
+            "description": "A tool an agent used in one way, once or more.",
+            "properties": {
+              "failed": {
+                "description": "How many of them failed.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "on": {
+                "description": "What it was used on: a file, a command, a page.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "times": {
+                "description": "How many times.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tool": {
+                "description": "The tool, as the agent's AI names it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "times",
+              "failed"
+            ],
+            "type": "object"
+          },
+          "QuestionPart": {
+            "description": "One part of a question.",
+            "properties": {
+              "choices": {
+                "description": "The choices it offers; none when it wants words.",
+                "items": {
+                  "type": "string",
+                  "x-eileen-text": "untrusted"
+                },
+                "type": "array"
+              },
+              "text": {
+                "description": "What it asks.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "text",
+              "choices"
+            ],
+            "type": "object"
+          },
+          "Route": {
+            "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+            "examples": [
+              "claude",
+              "codex",
+              "grok",
+              "deepseek",
+              "local"
+            ],
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `mesh_wait` returns. With nothing in `ready`, the time ran out.",
+        "properties": {
+          "away": {
+            "description": "Those that cannot be reached. They may well still work.",
+            "items": {
+              "$ref": "#/$defs/MeshAway"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "description": "Those that need somebody: they are done with what they were told, ask something, or are\ngone. Each recap covers what the agent did since it was last told something.",
+            "items": {
+              "$ref": "#/$defs/MeshRecap"
+            },
+            "type": "array"
+          },
+          "working": {
+            "description": "Those that still work.",
+            "items": {
+              "$ref": "#/$defs/MeshAgent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ready",
+          "working",
+          "away"
+        ],
+        "title": "MeshWaitOutput",
+        "type": "object"
+      }
+    }
+  }
+}

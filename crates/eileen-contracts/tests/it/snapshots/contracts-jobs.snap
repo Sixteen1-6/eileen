@@ -994,6 +994,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
+          "const": "mesh",
+          "description": "The person's other computers, and the agents on them.",
+          "type": "string"
+        },
+        {
           "const": "dev",
           "description": "Read-only developer tools for coding workers in an Eileen worktree.",
           "type": "string"
