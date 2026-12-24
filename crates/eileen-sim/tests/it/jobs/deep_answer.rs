@@ -476,6 +476,23 @@ fn an_anticipated_answer_only_leaves_a_hint() {
     assert!(spoken_since(&world, from).is_empty(), "the user has not asked yet");
 }
 
+/// She tells nobody of a lookup nobody asked for, so one is no answer to a question either.
+#[test]
+fn a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer() {
+    let mut world = answered(opted_in());
+    step(&mut world, Input::Brain(BrainEvent::RateLimit(usage(49))));
+    let from = world.effects().len();
+    world.script_brain(BrainReply::text(&[]).dispatching_args(follow_up()));
+    say(&mut world, 1, "Eileen, I like that noodle bar.");
+    settle(&mut world, 5_000);
+    let mut effects = world.effects()[from..].iter();
+    assert!(
+        effects.any(|e| matches!(e.body, Effect::Worker(_, WorkerCmd::Start(_)))),
+        "the lookup was accepted"
+    );
+    assert_eq!(spoken_since(&world, from), ["Sorry, I could not get an answer to that."]);
+}
+
 #[test]
 fn anticipation_is_limited_to_one_lookup_per_answer() {
     let (mut world, session) = anticipated();

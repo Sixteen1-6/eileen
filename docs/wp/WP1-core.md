@@ -652,6 +652,53 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
   `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
+- Every question to the brain ends, and the user hears of it (`wp1/question-ends`). The simulator's
+  invariant 18, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
+  routes to the brain. The step that routes it gives a sign that it was taken. It is asked within
+  100 ms, the core's own wait for the device's stop report. Its end, a `TurnDone` for it or the
+  `Exited` of its process, is on its way from the moment it is sent, and the core waits for it and
+  for no other, which the open `brain.turn` spans show. By the time its end came the user was told
+  something for it. And it is taken back only for what takes its place: a newer question, a command,
+  or its own deep answer. Each rule is judged in the step that can break it, with no time limit on an
+  answer, since how long a brain may be silent is the harness's own deadline.
+  What it showed in the core, each kept as a regression file:
+  - A model may end a turn well with no text, above all after a tool's result, and Eileen said
+    nothing. Now she says what the core did for the brain in that turn, at most eight things, each in
+    the sentence it already had for it ("Starting the hello file.", "Cancelled the river report."),
+    and otherwise why the turn failed, or the apology. What was done goes before why it failed,
+    since a reason asks the user to ask again, which would do it twice. Words that may not have been
+    for her are greyed instead, as before.
+  - A question typed while she was muted or without her speech process gave no sign that it was
+    taken: no earcon sounds then, and an older answer could stay on the HUD's line as if it were the
+    new one's. Now the line says "Thinking...", as it did during a call.
+  So that the seeds reach all this, the simulated brain can end a turn with no text
+  (`sim.brain.empty`), after its tool calls, and exit in place of its `Ready` (`sim.brain.no_start`),
+  each time for the next reason a start can fail for. As in the harness, a question taken back
+  before its process was asked gives nothing at all. It ignores room talk in a turn marked unsure.
+  Read first, for what to say: Home Assistant's `conversation/util.py` and `chat_log.py` (a02ad218),
+  where an empty answer is a silent one and takes the place of the tool's own sentence; LiveKit
+  Agents' `voice/agent_activity.py` (a1e3c415), which takes the tools away at the last step so that
+  the model has to write something, and says nothing if it does not; Pipecat's
+  `turns/empty_user_turn.py` (7d96b511), which answers a user's turn with no words but not a model's;
+  and Anthropic's
+  [stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), which
+  says that empty answers happen. Better here: no second model turn, which costs seconds of silence
+  and may come back as empty, but at once what the core knows. For the check: Coyote's and P's
+  monitors (2772c205, 05038c89), where a state is hot while something is owed, and a run that stays
+  or ends hot is a failure; TigerBeetle's `src/vopr.zig` (aea893f0), which heals every fault and
+  then wants convergence in time; and Stateright's `eventually` (5cea78f2). Better here: what the
+  parts still have to send is in a queue the check can read, so whether a question will end is known
+  when it is asked, with no bound to tune and in the step that loses it.
+  Not covered: a command such as "what time is it" still drops a question that waits for its answer,
+  as the core is built to, and a core that restarts lets its question go with its brain.
+  Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
+  `eileen-sim::world::tests::invariant_18_catches_a_question_that_nobody_ends`,
+  `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls`,
+  `eileen-sim::parts::tests::a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start`,
+  `eileen-sim::it::world::an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did`,
+  `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,
+  `eileen-core::tests::no_answer::*` and
+  `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -745,8 +792,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   stuck CLI would; the other slots answer at once. The core's per-turn filter (it accepts text
   only for the turn in flight) already drops the late answer, which `it::world` shows; the
   per-instance filter of invariant 15 is shown through the core once the core starts a fallback.
-- A turn sent to a slot with no process starts one first, as the driver would; the primary
-  runs from the start as instance 1, as the runtime starts it before the core's first step.
+- A turn sent to a slot with no process is refused at once from instance 0, as the harness refuses
+  it; the primary runs from the start as instance 1, as the runtime starts it before the core's
+  first step.
 - A memory reading is due every 5 s of virtual time and goes before a timer or a part's answer
   only when strictly earlier, so the readings never reorder what the slice tests deliver.
 
@@ -890,8 +938,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   it leaves with no letter or digit; fewer than six marks before the first words, such as "...", wait for
   those words, so they are not spoken ahead of it; a reply cut off inside it, past its first three
   dashes, counts as having it. On an unsure turn that has not acted it counts from that moment,
-  without waiting for the end of its line; on any other turn it is only left out, and a reply of
-  nothing else gets the apology, unless the brain acted. Where it stands is not judged: on an unsure
+  without waiting for the end of its line; on any other turn it is only left out, and after a reply of
+  nothing else she says what the brain did, or the apology. Where it stands is not judged: on an unsure
   turn a wrong guess only greys words that a click runs, while the other way round private words are
   published and she says the marker aloud. When the marker comes after an unsure turn's answer
   began, the speech stops and its HUD line is taken back, but no `Ignored` follows a `Heard`, the
