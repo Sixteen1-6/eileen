@@ -1,0 +1,11 @@
+---
+source: crates/eileen-hud/src/layout/tests.rs
+expression: "render(&frames[0])"
+---
+overlay 1584,970 320x0 opacity 90%
+strip 1584,976 320x48 opacity 90%
+  fill 1584,976 320x48 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Hourglass #ffb020ff
+  hit 1592,984 32x32 "mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Display out of date"
