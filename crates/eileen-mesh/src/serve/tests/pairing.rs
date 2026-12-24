@@ -137,6 +137,33 @@ async fn a_code_is_good_for_a_minute_and_until_the_next_one() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_minute_of_a_code_passes_while_the_computer_sleeps() {
+    let wires = Wires::default();
+    let (home, node) = apart(&wires);
+    let sleeps = |time| home.node.front().open().unwrap().sleep(time);
+    let join = async |code: &PairingCode| node.node.join(HOME, code, None, "desk").await;
+
+    let invite = home.node.invite(None).unwrap();
+    let code = invite.code().clone();
+    let began = Instant::now();
+    let wakes = async {
+        sleep(SECOND).await;
+        sleeps(CODE_LIFETIME);
+        assert_eq!(failed(&join(&code).await), End::Cut);
+        // Nobody can come any more, and the person need not wait for the rest of the minute.
+        sleeps(HANDSHAKE_DEADLINE);
+    };
+    let (guest, ()) = tokio::join!(invite.guest(), wakes);
+    assert!(guest.is_none() && began.elapsed() < 3 * SECOND, "{:?}", began.elapsed());
+
+    let invite = home.node.invite(None).unwrap();
+    let code = invite.code().clone();
+    sleeps(CODE_LIFETIME / 2);
+    let (worker, desk) = tokio::join!(answers(invite, Some("worker")), join(&code));
+    assert!(worker.is_ok() && desk.is_ok(), "{worker:?} {desk:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_code_that_is_typed_at_the_last_moment_is_good() {
     let wires = Wires::default();
     wires.delay(HOME, SECOND / 2);

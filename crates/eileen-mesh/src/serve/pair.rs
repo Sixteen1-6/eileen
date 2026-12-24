@@ -9,9 +9,10 @@ use std::fmt;
 use std::future::{Future, ready};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use eileen_rt::channel::{self, Receiver, Sender};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::timeout;
 
 use super::dial::{telling, ways};
 use super::net::Wire;
@@ -20,10 +21,15 @@ use super::several::Several;
 #[cfg(doc)]
 use crate::conn::End;
 use crate::conn::{Meeting, dial_pairing};
+use crate::elapsed::Elapsed;
 use crate::link::{
     CODE_LIFETIME, Desk, Fingerprint, HANDSHAKE_DEADLINE, Offer, PairingCode, PublicKey,
 };
 use crate::roster::{Paired, RosterError, is_place};
+
+/// How often a wait for a guest looks at the time. Its timers stand still while this computer
+/// sleeps, and the code's minute does not.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// The code that this computer shows now, if it shows one.
 #[derive(Default)]
@@ -44,13 +50,25 @@ impl Front {
 #[derive(Debug)]
 pub(super) struct Open {
     desk: Desk,
-    since: Instant,
+    /// Since the code was shown.
+    clock: Mutex<Elapsed>,
     guest: Sender<Box<Meeting<Wire>>>,
 }
 
 impl Open {
     pub(super) fn offer(&self) -> Option<Offer> {
-        self.desk.offer(self.since.elapsed())
+        self.desk.offer(self.shown())
+    }
+
+    /// How long the code has been shown, also while this computer slept.
+    fn shown(&self) -> Duration {
+        self.clock.lock().unwrap_or_else(PoisonError::into_inner).now()
+    }
+
+    /// This computer sleeps for `time`.
+    #[cfg(test)]
+    pub(super) fn sleep(&self, time: Duration) {
+        self.clock.lock().unwrap().sleep(time);
     }
 
     /// Hands on whoever came with the code, which is one computer at the most. If nobody waits for
@@ -79,9 +97,15 @@ impl Invite {
     /// Waits for the computer that the code is typed on. `None` when it does not come within
     /// [`CODE_LIFETIME`], and the few seconds more that one which came at the last moment needs.
     pub async fn guest(mut self) -> Option<Guest> {
-        let until = self.open.since + CODE_LIFETIME + HANDSHAKE_DEADLINE;
-        let meeting = timeout_at(until, self.guest.recv()).await.ok()??;
-        Some(Guest { node: self.node, meeting })
+        let until = CODE_LIFETIME.saturating_add(HANDSHAKE_DEADLINE);
+        loop {
+            let left = until.saturating_sub(self.open.shown());
+            match timeout(left.min(LOOK_EVERY), self.guest.recv()).await {
+                Ok(meeting) => return Some(Guest { node: self.node, meeting: meeting? }),
+                Err(_) if left.is_zero() => return None,
+                Err(_) => {}
+            }
+        }
     }
 }
 
@@ -106,7 +130,8 @@ impl Guest {
 
     /// Pairs with it once this computer's person has said yes, and from then on gives it orders.
     /// `answer` is what to call it, or `None` to refuse it. Ends early if it leaves, and within
-    /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE).
+    /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE): a yes that comes later, as after a
+    /// sleep, does not count.
     pub async fn settle(
         self,
         answer: impl Future<Output = Option<String>> + Send,
@@ -122,10 +147,10 @@ impl Node {
     /// Somebody can come only while [`Service::run`](super::Service::run) listens.
     pub fn invite(&self, expected: Option<Fingerprint>) -> Result<Invite, NodeError> {
         let code = PairingCode::from_random(self.draw().map_err(NodeError::NoRandom)?);
-        let (mut desk, since) = (Desk::default(), Instant::now());
-        desk.open(code.clone(), expected, since.elapsed());
+        let (mut desk, mut clock) = (Desk::default(), Elapsed::start());
+        desk.open(code.clone(), expected, clock.now());
         let (sender, guest) = channel::bounded("mesh.guest", NonZeroUsize::MIN);
-        let open = Arc::new(Open { desk, since, guest: sender });
+        let open = Arc::new(Open { desk, clock: Mutex::new(clock), guest: sender });
         self.front().show(&open);
         Ok(Invite { node: self.clone(), code, open, guest })
     }
