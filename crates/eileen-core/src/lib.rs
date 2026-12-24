@@ -208,6 +208,7 @@ mod route;
 mod router;
 mod spans;
 mod speech;
+mod tool_answer;
 pub mod turn;
 mod user_error;
 mod worker;

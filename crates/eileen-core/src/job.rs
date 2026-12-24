@@ -21,9 +21,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{
-    Caller, Content, Effect, Record, ShimRole, ToolCallRequest, ToolResult,
-};
+use eileen_contracts::core_io::{Caller, Effect, Record, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{
     CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
@@ -37,6 +35,7 @@ use crate::announce::{self, Announcement, Outcome};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
+use crate::tool_answer::{Done, refusal, text_result};
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -174,41 +173,6 @@ pub(crate) enum End {
     Cancelled {
         by: CancelSource,
     },
-}
-
-/// A tool result holding one sentence.
-pub(crate) fn text_result(
-    text: String,
-    is_error: bool,
-    output: Option<serde_json::Value>,
-) -> ToolResult {
-    ToolResult {
-        content: vec![Content::Text(Untrusted::new(text))],
-        is_error,
-        verification: None,
-        output: output.map(Untrusted::new),
-        duration_ms: 0,
-        rung: None,
-    }
-}
-
-/// A refusal holding one sentence.
-pub(crate) fn refusal(text: &str) -> ToolResult {
-    text_result(text.to_owned(), true, None)
-}
-
-/// A request of the brain's that was done.
-pub(crate) struct Done {
-    result: ToolResult,
-    /// What Eileen says about it if the brain says nothing; `None` for what the user is not told.
-    said: Option<String>,
-}
-
-impl Done {
-    /// Its result is the sentence itself.
-    pub(crate) fn saying(said: String) -> Self {
-        Self { result: text_result(said.clone(), false, None), said: Some(said) }
-    }
 }
 
 /// Whether the brain may dispatch a job of `kind`: the core's own kinds (act, app task,

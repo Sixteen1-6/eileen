@@ -24,10 +24,11 @@ use eileen_contracts::ids::{JobId, MonoTime, TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, JobSpec, TurnSource};
 use eileen_contracts::tools::brain::{JobAction, JobRef, JobsControl};
 
-use crate::job::{Done, FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut, refusal, text_result};
+use crate::job::{FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut};
 use crate::lifecycle::{KEPT, Pick};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
+use crate::tool_answer::{Done, refusal, text_result};
 use crate::{Core, Cx, job_ctx};
 
 /// What Eileen says when the words name no unfinished job.
