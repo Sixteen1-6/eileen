@@ -25,7 +25,7 @@ use eileen_runtime::cli::data_dir;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
 use eileen_supervisor::ipc::write_user_only;
 
-use super::MeshError;
+use super::{KEEP, MeshError, cannot};
 
 /// The folder, in Eileen's data folder.
 const FOLDER: &str = "mesh";
@@ -57,7 +57,7 @@ impl Folder {
     ///
     /// When the current folder has no path to take a relative one from.
     pub fn of(eileens: &Path) -> Result<Self, MeshError> {
-        let whole = absolute(eileens).map_err(file("find Eileen's data folder"))?;
+        let whole = absolute(eileens).map_err(cannot("find Eileen's data folder"))?;
         Ok(Self(whole.join(FOLDER)))
     }
 
@@ -97,14 +97,14 @@ impl Folder {
     ///
     /// [`MeshError::Busy`] when another program holds it.
     pub fn hold(self) -> Result<Held, MeshError> {
-        make(&self.0.join(RUNS)).map_err(file("make its Mesh folder"))?;
+        make(&self.0.join(RUNS)).map_err(cannot("make its Mesh folder"))?;
         let lock = self.0.join(LOCK);
         let lock = OpenOptions::new().create(true).write(true).truncate(false).open(lock);
-        let lock = lock.map_err(file("open its Mesh folder's lock"))?;
+        let lock = lock.map_err(cannot("open its Mesh folder's lock"))?;
         match lock.try_lock() {
             Ok(()) => Ok(Held { folder: self, _lock: lock }),
             Err(TryLockError::WouldBlock) => Err(MeshError::Busy),
-            Err(TryLockError::Error(error)) => Err(file("lock its Mesh folder")(error)),
+            Err(TryLockError::Error(error)) => Err(cannot("lock its Mesh folder")(error)),
         }
     }
 }
@@ -134,14 +134,13 @@ impl Held {
             return Ok(roster);
         }
         let (mut machine, mut secret) = ([0; 16], [0; KEY_BYTES]);
-        draw(&mut machine).and_then(|()| draw(&mut secret)).map_err(file("draw a key"))?;
+        draw(&mut machine).and_then(|()| draw(&mut secret)).map_err(cannot("draw a key"))?;
         let roster = Roster::new(machine, secret).map_err(|_| RosterError::Damaged("no key"))?;
-        self.keep()(&roster.write()).map_err(file("write its Mesh file"))?;
+        self.keep()(&roster.write()).map_err(cannot(KEEP))?;
         Ok(roster)
     }
 
     /// Stores the bytes of a roster, where only this user can read them.
-    #[must_use]
     pub fn keep(&self) -> Keep {
         let path = self.folder.0.join(ROSTER);
         Box::new(move |bytes| write_user_only(&path, bytes).map_err(io::Error::other))
@@ -170,12 +169,7 @@ fn make(folder: &Path) -> io::Result<()> {
 }
 
 fn unread(error: io::Error) -> MeshError {
-    file("read its Mesh file")(error)
-}
-
-/// What could not be done with a file, without its path, which can name the person.
-fn file(doing: &'static str) -> impl Fn(io::Error) -> MeshError {
-    move |error| MeshError::File { doing, why: error.kind() }
+    cannot("read its Mesh file")(error)
 }
 
 #[cfg(test)]

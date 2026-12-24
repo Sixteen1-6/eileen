@@ -244,3 +244,39 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     let file = Folder::of(&place.0.join("desk")).unwrap().session_file();
     assert!(cfg!(windows) || !file.exists(), "nobody looks for an Eileen that ended");
 }
+
+/// What `eileen mesh` with `args` prints, in `place`, and whether it ended well.
+async fn runs(place: &Path, args: &[&str]) -> (bool, String) {
+    let args = ["mesh"].iter().chain(args);
+    let spec = ChildSpec::new("test.eileen", env!("CARGO_BIN_EXE_eileen")).args(args);
+    let mut child = spawn(&alone(spec, place)).unwrap();
+    // Its input stays open, as a terminal's does, so that a question would wait for its answer.
+    let _stdin = child.take_stdin();
+    let (mut stdout, mut stderr) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
+    let (mut said, mut why) = (String::new(), String::new());
+    let read =
+        async { tokio::join!(stdout.read_to_string(&mut said), stderr.read_to_string(&mut why)) };
+    let (first, second) = timeout(HANG, read).await.expect("a hang");
+    first.and(second).unwrap();
+    (timeout(HANG, child.wait()).await.expect("a hang").unwrap().success(), said + &why)
+}
+
+#[tokio::test]
+async fn a_form_that_cannot_go_on_says_what_to_do() {
+    let place = Place::new();
+    let (well, shown) = runs(&place.0, &["list"]).await;
+    assert!(well && shown.contains("No computer is paired with this one."), "{shown}");
+    assert!(!place.0.join("desk").exists(), "a look makes nothing");
+    let person = "asks a question that only a person can answer.";
+    let pair = if refuses_what_other_runs_started() { person } else { "can only join another." };
+    for (args, says) in [
+        (&["serve"][..], "Run `eileen mesh pair` on the computer where you work"),
+        (&["forget", "laptop"], "No paired computer is called \"laptop\"."),
+        (&["pair"], pair),
+        (&["join"], person),
+        (&["join", "192.0.2.7:46370"], person),
+    ] {
+        let (well, shown) = runs(&place.0, args).await;
+        assert!(!well && shown.contains(says), "{args:?}: {shown}");
+    }
+}

@@ -40,7 +40,7 @@ pub enum MeshError {
     Eileen(#[from] CliError),
     /// Something with a file, the terminal or the network.
     #[error("Eileen could not {doing} ({why}).")]
-    File {
+    Cannot {
         /// What it could not do.
         doing: &'static str,
         /// What the OS said.
@@ -96,14 +96,20 @@ pub enum MeshError {
 impl From<NodeError> for MeshError {
     fn from(error: NodeError) -> Self {
         match error {
-            NodeError::NoRandom(error) => Self::File { doing: "draw a key", why: error.kind() },
+            NodeError::NoRandom(error) => cannot("draw a key")(error),
             NodeError::Roster(error) => Self::Roster(error),
-            NodeError::NotKept(error) => {
-                Self::File { doing: "write its Mesh file", why: error.kind() }
-            }
+            NodeError::NotKept(error) => cannot(KEEP)(error),
             NodeError::NotPaired(end) => Self::NotPaired(end),
         }
     }
+}
+
+/// Writing who is paired.
+const KEEP: &str = "write its Mesh file";
+
+/// The error of something that could not be done, without a path, which can name the person.
+fn cannot(doing: &'static str) -> impl Fn(io::Error) -> MeshError {
+    move |error| MeshError::Cannot { doing, why: error.kind() }
 }
 
 /// What a person can do about a pairing that came to nothing.

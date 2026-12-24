@@ -5,21 +5,21 @@ use std::io::{self, Write as _};
 use eileen_mesh::link::{Fingerprint, PublicKey};
 use eileen_mesh::roster::{Paired, Roster};
 
-use super::MeshError;
 use super::folder::Folder;
+use super::{KEEP, MeshError, cannot};
 
 /// `eileen mesh list`.
 pub(super) fn list() -> Result<(), MeshError> {
     let shown = shown(Folder::usual()?.roster()?.as_ref());
     let printed = write!(io::stdout().lock(), "{shown}");
-    printed.map_err(|error| MeshError::File { doing: "print the list", why: error.kind() })
+    printed.map_err(cannot("print the list"))
 }
 
 /// `eileen mesh forget`.
 pub(super) fn forget(name: &str) -> Result<(), MeshError> {
     let forgotten = forget_in(Folder::usual()?, name)?;
     let printed = writeln!(io::stdout().lock(), "{} is forgotten.", forgotten.label());
-    printed.map_err(|error| MeshError::File { doing: "print what it did", why: error.kind() })
+    printed.map_err(cannot("print what it did"))
 }
 
 /// Forgets the computer called `name` in `folder`.
@@ -32,7 +32,7 @@ pub fn forget_in(folder: Folder, name: &str) -> Result<Paired, MeshError> {
     let mut roster = held.roster()?;
     let forgotten = roster.forget(called(&roster, name)?)?;
     let kept = held.keep()(&roster.write());
-    kept.map_err(|error| MeshError::File { doing: "write its Mesh file", why: error.kind() })?;
+    kept.map_err(cannot(KEEP))?;
     Ok(forgotten)
 }
 

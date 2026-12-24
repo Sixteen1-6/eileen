@@ -237,3 +237,65 @@ async fn tell<W: Write>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use eileen_mesh::roster::Roster;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_agents_end_before_what_they_work_through() {
+        let (failed, parts) = (Shutdown::new(), Shutdown::new());
+        let ended = RefCell::new(Vec::new());
+        let hub = async {
+            parts.wait().await;
+            ended.borrow_mut().push("hub");
+            Ok(())
+        };
+        let service = async { ended.borrow_mut().push("service") };
+        assert_eq!(in_order(pin!(hub), pin!(service), &failed, &parts).await, Ok(()));
+        assert_eq!(ended.into_inner(), ["service", "hub"]);
+        assert!(!failed.is_triggered());
+    }
+
+    #[tokio::test]
+    async fn a_hub_that_ends_by_itself_ends_the_agents_and_says_why() {
+        let (failed, parts) = (Shutdown::new(), Shutdown::new());
+        let ended = RefCell::new(false);
+        let hub = async { Err(HubError::Ended("harness")) };
+        let service = async {
+            failed.wait().await;
+            *ended.borrow_mut() = true;
+        };
+        let why = in_order(pin!(hub), pin!(service), &failed, &parts).await;
+        assert_eq!(why, Err(HubError::Ended("harness")));
+        assert!(ended.into_inner(), "no agent goes on without it");
+    }
+
+    #[test]
+    fn a_person_reads_who_may_do_what() {
+        let mut roster = Roster::new([0; 16], [200; 32]).unwrap();
+        let key = |number| Roster::new([number; 16], [number; 32]).unwrap().keys().public();
+        roster.pair(key(1), "desk", Some("192.0.2.7:46370")).unwrap();
+        let place = "192.0.2.9:46370";
+        let joined = greeting(roster.paired(), place, false);
+        assert_eq!(
+            joined,
+            "Mesh runs until you press Ctrl+C or close this window.\n\
+             Agents started from desk run here, with your own access."
+        );
+        roster.pair(key(2), "laptop", None).unwrap();
+        roster.pair(key(3), "tower", None).unwrap();
+        let both = greeting(roster.paired(), place, true);
+        let more = format!(
+            "\nThis computer is reached at {place} by laptop, tower.\n\
+             Claude Code gets the tools for it from the MCP server `eileen mesh mcp`."
+        );
+        assert_eq!(both, joined + &more);
+        let shut = greeting(roster.paired(), place, false);
+        assert!(shut.ends_with("Claude Code gets no tools for it on this system yet."), "{shut}");
+    }
+}

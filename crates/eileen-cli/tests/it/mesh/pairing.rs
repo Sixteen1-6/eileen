@@ -28,10 +28,10 @@ use super::{Folder as Place, HANG};
 struct Screen(Arc<(Mutex<String>, Notify)>);
 
 impl Write for Screen {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.0.lock().unwrap().push_str(std::str::from_utf8(bytes).unwrap());
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.0.lock().unwrap().push_str(std::str::from_utf8(buf).unwrap());
         self.0.1.notify_waiters();
-        Ok(bytes.len())
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -42,7 +42,7 @@ impl Write for Screen {
 /// A person at one computer.
 pub(super) struct Person {
     screen: Screen,
-    types: Sender<String>,
+    keys: Sender<String>,
     /// How much of the screen they have read.
     read: usize,
 }
@@ -50,9 +50,9 @@ pub(super) struct Person {
 impl Person {
     /// A person, and what a command talks to them with.
     fn new() -> (Self, Talk<impl Write + Send>) {
-        let (types, typed) = channel::bounded("test.typed", NonZeroUsize::MIN);
+        let (keys, typed) = channel::bounded("test.typed", NonZeroUsize::MIN);
         let screen = Screen::default();
-        (Self { screen: screen.clone(), types, read: 0 }, Talk::new(typed, screen))
+        (Self { screen: screen.clone(), keys, read: 0 }, Talk::new(typed, screen))
     }
 
     /// Reads on until the screen ends with `question`, and gives what came since the last time.
@@ -60,7 +60,7 @@ impl Person {
         let reads = async {
             loop {
                 let more = self.screen.0.1.notified();
-                let shown = self.screen.0.0.lock().unwrap()[self.read..].to_owned();
+                let shown = self.screen.0.0.lock().unwrap().get(self.read..).unwrap().to_owned();
                 if shown.trim_end().ends_with(question) {
                     return shown;
                 }
@@ -75,7 +75,7 @@ impl Person {
 
     /// Types an answer to the question that stands there.
     async fn types(&self, answer: &str) {
-        self.types.send(answer.to_owned()).await.unwrap();
+        self.keys.send(answer.to_owned()).await.unwrap();
     }
 
     /// What stands on a line of its own, set in, after `words`.

@@ -10,10 +10,12 @@ use std::num::NonZeroUsize;
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_stdx::thread::spawn_named;
 
-use super::MeshError;
+use super::{MeshError, cannot};
 
 /// The most lines kept that nobody has read yet.
 const MAX_TYPED: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+const USE: &str = "use the terminal";
 
 /// A person at a terminal.
 #[derive(Debug)]
@@ -41,7 +43,7 @@ impl Talk<Stdout> {
         // Not one of the runtime's threads: a read of a terminal cannot be ended, and the runtime
         // would wait for it before the program ends.
         let reads = move || read_lines(io::stdin().lock(), &lines);
-        drop(spawn_named("mesh.typed", reads).map_err(unsaid)?);
+        drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
         Ok(Self { typed, shown: io::stdout() })
     }
 }
@@ -59,7 +61,7 @@ impl<W: Write> Talk<W> {
     ///
     /// When they cannot be written.
     pub fn say(&mut self, lines: &str) -> Result<(), MeshError> {
-        writeln!(self.shown, "{lines}").and_then(|()| self.shown.flush()).map_err(unsaid)
+        writeln!(self.shown, "{lines}").and_then(|()| self.shown.flush()).map_err(cannot(USE))
     }
 
     /// Asks a question and waits for the answer, which is `None` for no.
@@ -69,18 +71,14 @@ impl<W: Write> Talk<W> {
     /// When the question cannot be written.
     pub async fn ask(&mut self, question: &str) -> Result<Option<String>, MeshError> {
         while self.typed.try_recv().is_ok() {}
-        write!(self.shown, "{question} ").and_then(|()| self.shown.flush()).map_err(unsaid)?;
+        write!(self.shown, "{question} ").and_then(|()| self.shown.flush()).map_err(cannot(USE))?;
         let answer = self.typed.recv().await;
         if answer.is_none() {
             // The cursor still stands behind the question.
-            writeln!(self.shown).map_err(unsaid)?;
+            writeln!(self.shown).map_err(cannot(USE))?;
         }
         Ok(answer.filter(|answer| !answer.is_empty()))
     }
-}
-
-fn unsaid(error: io::Error) -> MeshError {
-    MeshError::File { doing: "use the terminal", why: error.kind() }
 }
 
 /// Passes on each line of `input`, without the space around it, until that ends.

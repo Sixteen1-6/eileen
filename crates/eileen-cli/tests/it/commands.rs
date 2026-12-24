@@ -178,6 +178,17 @@ fn a_computer_to_join_is_a_host_and_a_port_and_never_a_pairing_code() {
 }
 
 #[test]
+fn a_node_listens_at_an_address_and_a_port() {
+    let listens = |form, at| Cli::try_parse_from(["eileen", "mesh", form, "--listen", at]).is_ok();
+    for form in ["serve", "pair"] {
+        assert!(listens(form, "0.0.0.0:46370") && listens(form, "[2001:db8::7]:4070"), "{form}");
+        for wrong in ["46370", "0.0.0.0", "192.0.2.7:0", "laptop.local:4070", ""] {
+            assert!(!listens(form, wrong), "{form} {wrong}");
+        }
+    }
+}
+
+#[test]
 fn a_stub_needs_a_data_folder_of_its_own_and_scripted_words_a_recording() {
     let recording = ["--audio-source", "wav:in.wav"];
     let folder = ["--data-dir", "d"];

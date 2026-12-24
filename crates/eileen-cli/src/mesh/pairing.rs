@@ -39,7 +39,7 @@ use tokio::sync::Notify;
 
 use super::folder::{Folder, Held, draw};
 use super::talk::{Talk, is_somebody_there};
-use super::{MeshError, RELEASE, USUAL};
+use super::{MeshError, RELEASE, USUAL, cannot};
 
 /// `eileen mesh pair`.
 pub(super) fn pair(at: SocketAddr) -> Result<(), MeshError> {
@@ -135,9 +135,11 @@ impl Network for Nobody {
 ///
 /// [`MeshError::PortTaken`] when another program listens there.
 pub fn listen(at: SocketAddr) -> Result<Box<dyn Listener>, MeshError> {
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::AddrInUse => MeshError::PortTaken(at.port()),
-        why => MeshError::File { doing: "listen for your other computers", why },
+    let failed = |error: io::Error| {
+        if error.kind() == io::ErrorKind::AddrInUse {
+            return MeshError::PortTaken(at.port());
+        }
+        cannot("listen for your other computers")(error)
     };
     let socket = std::net::TcpListener::bind(at).map_err(failed)?;
     socket.set_nonblocking(true).map_err(failed)?;
