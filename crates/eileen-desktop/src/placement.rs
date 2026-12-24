@@ -280,9 +280,16 @@ fn offset(start: i32, by: u32) -> i32 {
 
 /// The area two rectangles share, in square pixels.
 fn overlap(a: Rect, b: Rect) -> u64 {
-    let width = span_overlap(a.x, a.w, b.x, b.w);
-    let height = span_overlap(a.y, a.h, b.y, b.h);
-    width.saturating_mul(height)
+    common(a, b).map_or(0, |both| u64::from(both.w) * u64::from(both.h))
+}
+
+/// The rectangle that two share, when it has an area.
+pub(crate) fn common(a: Rect, b: Rect) -> Option<Rect> {
+    let length = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        u32::try_from(span_overlap(a, a_len, b, b_len)).ok().filter(|length| *length > 0)
+    };
+    let (w, h) = (length(a.x, a.w, b.x, b.w)?, length(a.y, a.h, b.y, b.h)?);
+    Some(Rect { x: a.x.max(b.x), y: a.y.max(b.y), w, h })
 }
 
 /// The length two spans share.

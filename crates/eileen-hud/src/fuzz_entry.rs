@@ -1,20 +1,103 @@
 //! The entry point of the `hud_line` fuzz target (BUILD.md section 4.7): HUD protocol lines. The
-//! same bytes are read as a core-to-HUD state line and as a HUD-to-core input line. Its seed
-//! corpus under `fuzz/corpus/hud_line/` replays as an ordinary test (`it::fuzz_corpus`). It
-//! returns `Err` naming the invariant an input broke and never panics, because the HUD process
-//! links it.
+//! same bytes are read as a core-to-HUD state line and as a HUD-to-core input line, and a state
+//! is drawn as the HUD process draws it. Its seed corpus under `fuzz/corpus/hud_line/` replays as
+//! an ordinary test (`it::fuzz_corpus`). It returns `Err` naming the invariant an input broke and
+//! never panics, because the HUD process links it.
 
+use std::time::Duration;
+
+use eileen_contracts::hud::HudInput;
+use eileen_contracts::ids::WallTime;
 use serde_json::Value;
 
+use crate::draw::{Frame, Rect};
+use crate::layout::Screen;
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
     decode_state, encode_input, encode_state,
 };
+use crate::session::{Click, MIN_SETTLE, Session, UNMUTE_SETTLE};
+
+/// The monitors a state is drawn on: an ordinary one, a dense one to its left, and one too small
+/// for the HUD at its full size.
+const SCREENS: [Screen; 3] = [
+    Screen { work_area: Rect { x: 0, y: 0, w: 1920, h: 1040 }, dpi_pct: 100 },
+    Screen { work_area: Rect { x: -3840, y: -200, w: 3840, h: 2100 }, dpi_pct: 250 },
+    Screen { work_area: Rect { x: 0, y: 0, w: 300, h: 200 }, dpi_pct: 100 },
+];
 
 /// One HUD protocol line, read both ways.
 pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     state_line_holds(data)?;
-    input_line_holds(data)
+    input_line_holds(data)?;
+    SCREENS.into_iter().try_for_each(|screen| frame_holds(data, screen))
+}
+
+/// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
+/// strip has two things to click, so one click never has two meanings, and a click on each control
+/// sends that control's input once it has settled.
+fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
+    let mut session = Session::new(screen, MIN_SETTLE);
+    if session.state_line(data, WallTime(1_765_000_000_000_000)).is_err() {
+        return Ok(());
+    }
+    let mut at = Duration::ZERO;
+    let mut drawn = None;
+    session.draw(|frame| {
+        drawn = Some(controls(frame, screen)?);
+        Ok(at)
+    })?;
+    for (rect, input) in drawn.ok_or("an accepted state draws nothing")? {
+        at += UNMUTE_SETTLE;
+        let Click::Send(line) = session.click(rect.x, rect.y, true, at) else {
+            return Err("a settled control does not take a click");
+        };
+        if decode_input(&line).map_or(true, |line| line.input != input) {
+            return Err("a click does not send the control's input");
+        }
+    }
+    Ok(())
+}
+
+/// The strip's controls, in a frame that keeps to its monitor and its windows.
+fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'static str> {
+    for window in [&frame.overlay, &frame.strip] {
+        if !inside(&window.bounds, &screen.work_area) {
+            return Err("a window reaches past the monitor's work area");
+        }
+        if !window.items.iter().all(|item| inside(item.rect(), &window.bounds)) {
+            return Err("something is drawn outside its window");
+        }
+    }
+    if frame.overlay.hits().next().is_some() {
+        return Err("the click-through window has something to click");
+    }
+    let mut controls: Vec<(Rect, HudInput)> = Vec::new();
+    for (rect, input) in frame.strip.hits() {
+        if controls.iter().any(|(other, _)| overlap(rect, other)) {
+            return Err("a point of the strip has two things to click");
+        }
+        controls.push((*rect, input.clone()));
+    }
+    Ok(controls)
+}
+
+/// Whether `inner` lies in `outer`, checked without the layout's own arithmetic.
+fn inside(inner: &Rect, outer: &Rect) -> bool {
+    let ([left, top, right, bottom], outer) = (edges(inner), edges(outer));
+    left >= outer[0] && top >= outer[1] && right <= outer[2] && bottom <= outer[3]
+}
+
+/// Whether the two share a point.
+fn overlap(a: &Rect, b: &Rect) -> bool {
+    let ([left, top, right, bottom], b) = (edges(a), edges(b));
+    left < b[2] && b[0] < right && top < b[3] && b[1] < bottom
+}
+
+/// The left, top, right and bottom edges.
+fn edges(rect: &Rect) -> [i64; 4] {
+    let (x, y) = (i64::from(rect.x), i64::from(rect.y));
+    [x, y, x + i64::from(rect.w), y + i64::from(rect.h)]
 }
 
 /// An accepted state line kept every rule of the protocol module, and writes back to one line

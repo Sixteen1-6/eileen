@@ -17,6 +17,7 @@ use eileen_contracts::jobs::{CallOrigin, Cost, Job, JobKind, JobStatus, Route, T
 use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
+use super::steering::{announcements, start};
 use super::{Harness, ask_brain, brain_turn, done, events, ready, speech, spoken, timer_set};
 
 pub(super) const BRAIN: Caller = Caller::Shim { connection: 1, role: ShimRole::Brain };
@@ -232,6 +233,22 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             assert!(h.step(Input::Worker(session, late)).is_empty(), "the session is gone");
         }
     }
+}
+
+#[test]
+fn a_signed_out_worker_fails_its_job_once_and_eileen_says_so() {
+    let mut h = Harness::new();
+    let (job, session) = start(&mut h, "general", "the hello file");
+    h.step(Input::Worker(session, worker_ready()));
+    let message = Untrusted::new("Not logged in \u{b7} Please run /login".to_owned());
+    let ended =
+        h.step(Input::Worker(session, WorkerEvent::AuthFailed { message: message.clone() }));
+    let error = "Claude is not signed in".to_owned();
+    assert_eq!(events(&ended), [&BusEvent::JobFailed { job, error }]);
+    let turn_done =
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: true, summary: message };
+    assert!(h.step(Input::Worker(session, turn_done)).is_empty(), "its turn's end adds nothing");
+    assert_eq!(announcements(&mut h), ["The hello file failed: Claude is not signed in."]);
 }
 
 #[test]
