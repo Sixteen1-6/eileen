@@ -20,16 +20,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use eileen_cli::mesh::hub::HubError;
-use eileen_cli::mesh::starter::{Door, make};
+use eileen_cli::mesh::hub::{Hub, HubError};
+use eileen_cli::mesh::starter::{Door, Starter, make};
 use eileen_cli::wiring::routes;
+use eileen_cli::wiring::routes::stub::Stub;
 use eileen_contracts::config::RoutingConfig;
-use eileen_contracts::ids::{AgentId, AgentInputId, SessionId, WorkerSessionId};
+use eileen_contracts::core_io::Rung;
+use eileen_contracts::ids::{AgentId, AgentInputId, ConnectorId, SessionId, WorkerSessionId};
+use eileen_contracts::jobs::Tier;
 use eileen_contracts::mesh::name;
+use eileen_contracts::tools::{ObservesRule, TierRule};
 use eileen_harness::session::{MCP_FILE, SETTINGS_FILE};
+use eileen_mcp::catalogue::{Op, Tool, specs};
 use eileen_mesh::host::Host;
 use eileen_rt::{channel, task};
-use eileen_runtime::cli::{Root, RunArgs};
+use eileen_runtime::cli::{CliError, Root, RunArgs};
 use eileen_runtime::driver::Shutdown;
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::{JobKey, Jobs};
@@ -127,6 +132,29 @@ async fn place(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The parts of a node, whose door to the person's own sessions has a tool and this process's name.
+fn parts(
+    data_dir: &Path,
+    session: SessionId,
+    clock: &Arc<dyn Clock>,
+    jobs: &Jobs,
+    stub: Option<Stub>,
+) -> Result<(Hub, Starter), CliError> {
+    let root = Root { data_dir, session, redactor: &Arc::new(Redactor::new()), clock, jobs };
+    let mesh_stop = Tool {
+        name: "mesh_stop",
+        description: "Ends an agent.",
+        ops: vec![Op::new("", TierRule::Fixed(Tier::Observe), ObservesRule::None)],
+        timeout_ms: 1_000,
+        budget: 100,
+        rung: Rung::AppApi,
+    };
+    let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
+    let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
+    let door = Door { pipe: format!("eileen-mesh-test-{}", id()), tools, calls };
+    make(&root, &RoutingConfig::default(), door, stub)
+}
+
 /// A node in this process.
 struct Node {
     host: Host,
@@ -149,13 +177,8 @@ impl Node {
         let mut routes = routes::read(&args, &data, built).unwrap();
         routes.make().unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-        let (redactor, jobs) = (Arc::new(Redactor::new()), Jobs::new());
-        let session = SessionId::from_parts(1, id().into());
-        let root =
-            Root { data_dir: &data, session, redactor: &redactor, clock: &clock, jobs: &jobs };
-        let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-        let door = Door { pipe: format!("eileen-mesh-test-{}", id()), tools: Vec::new(), calls };
-        let (hub, starter) = make(&root, &RoutingConfig::default(), door, routes.stub).unwrap();
+        let (session, jobs) = (SessionId::from_parts(1, id().into()), Jobs::new());
+        let (hub, starter) = parts(&data, session, &clock, &jobs, routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -209,11 +232,18 @@ impl Node {
         serde_json::from_str(&fs::read_to_string(folder.join(name)).unwrap()).unwrap()
     }
 
+    /// The environment of the agent's CLI, when that is the only one the node started.
+    fn env(&self) -> Map<String, Value> {
+        let envs = fs::read_to_string(self.place.join(ENVS)).unwrap();
+        let mut envs = envs.lines();
+        let env = envs.next().map(|env| serde_json::from_str(env).unwrap());
+        assert_eq!(envs.next(), None, "a node has no brain");
+        env.unwrap()
+    }
+
     /// `text`, with each `${NAME}` and `$NAME` of the session's environment in it.
     fn expanded(&self, text: &str) -> String {
-        let envs = fs::read_to_string(self.place.join(ENVS)).unwrap();
-        let env: Map<String, Value> = serde_json::from_str(envs.lines().last().unwrap()).unwrap();
-        env.iter().fold(text.to_owned(), |text, (name, value)| {
+        self.env().iter().fold(text.to_owned(), |text, (name, value)| {
             let value = value.as_str().unwrap();
             text.replace(&format!("${{{name}}}"), value).replace(&format!("${name}"), value)
         })
@@ -404,11 +434,15 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
     assert!(node.passes("mcp__eileen__ask_user", question.clone()).await);
 
+    // An answer may take half a day, and the CLI ends no call before that.
+    let env = node.env();
+    assert_eq!(env["MCP_TOOL_TIMEOUT"], (12 * 60 * 60 * 1_000 + 30_000).to_string());
+    assert_eq!(env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"], "0");
     let mut shim = node.shim();
     shim.asks("tools/list", json!({})).await;
     let tools = shim.result().await["tools"].take();
     let names: Vec<_> = tools.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
-    assert_eq!(names, ["ask_user"], "no other tool of Eileen's");
+    assert_eq!(names, ["ask_user"], "and none of the person's own sessions");
     shim.asks("tools/call", json!({"name": "ask_user", "arguments": question})).await;
     let did = node.until("asked", 1).await;
     let parts = json!([{"text": "Which build?", "choices": ["Debug", "Release"]}]);
@@ -420,6 +454,20 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
 
     drop(shim);
     assert!(!node.jobs.is_empty(), "it is still at work when its computer closes");
+    node.close().await;
+}
+
+#[tokio::test]
+async fn a_node_has_the_door_it_was_given_and_shares_it_with_no_other() {
+    let name = "a_node_has_the_door_it_was_given_and_shares_it_with_no_other";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, HELLO);
+    let (clock, other): (Arc<dyn Clock>, _) = (Arc::new(SystemClock::new()), node.place.join("b"));
+    let session = SessionId::from_parts(2, id().into());
+    let Err(CliError::Wiring(why)) = parts(&other, session, &clock, &Jobs::new(), None) else {
+        panic!("one door for two nodes");
+    };
+    assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
     node.close().await;
 }
 

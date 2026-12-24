@@ -242,6 +242,17 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_busy_session_holds_up_no_word_of_its_home() {
+    let (mut node, session) = Node::working().await;
+    for _ in 0..8 {
+        node.does(session, WorkerEvent::Text { delta: words("and so on") });
+    }
+    node.ask(name::STOP, to_value(OneAgent { agent: agent() }));
+    assert_eq!(node.command(session).await, WorkerCmd::Cancel);
+    assert_eq!(node.did(1).await, [started()], "what it still says comes after that");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_question_goes_to_the_home_and_its_answer_to_the_session() {
     let (mut node, session) = Node::working().await;
     node.parts.sends(asks(session)).unwrap();
@@ -368,7 +379,7 @@ async fn a_node_offers_claude_once_both_of_its_programs_are_there() {
 fn a_nodes_harness_has_no_brain_and_knows_a_model_by_both_names() {
     let mut config = HarnessConfig {
         brain: Some(crate::wiring::harness::brain(&RoutingConfig::default())),
-        models: [("best", "opus"), ("opus", "claude-opus-5-6")]
+        models: [("best", "opus"), ("opus", "an-older-one")]
             .map(|(name, model)| (name.to_owned(), model.to_owned()))
             .into(),
         ..HarnessConfig::default()
@@ -377,8 +388,8 @@ fn a_nodes_harness_has_no_brain_and_knows_a_model_by_both_names() {
     assert_eq!(config.brain, None);
     let models: Vec<_> = config.models.iter().map(|(n, m)| (n.as_str(), m.as_str())).collect();
     // A name of the person's own keeps its meaning.
-    let own = [("opus", "claude-opus-5-6"), ("claude-opus-5-6", "claude-opus-5-6")];
-    assert_eq!(models, [("best", "opus"), own[1], own[0]]);
+    let older = ("an-older-one", "an-older-one");
+    assert_eq!(models, [older, ("best", "opus"), ("opus", "an-older-one")]);
 }
 
 #[test]
