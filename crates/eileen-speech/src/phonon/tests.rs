@@ -12,8 +12,8 @@ use eileen_contracts::ids::WallTime;
 use eileen_stdx::clock::ManualClock;
 
 use super::{
-    DIR, FRAME, Gather, NOTHING_TO_SAY, OpenError, Options, PIECE_MAX, PINS, Phonon, TAIL, speak,
-    start_pool, started, to_i16,
+    DIR, FRAME, Gather, NOTHING_TO_SAY, OpenError, Options, PIECE_MAX, PINS, Phonon, TAIL,
+    has_words, speak, start_pool, started, to_i16,
 };
 use crate::lane::Beat;
 use crate::models::{Model, ModelError};
@@ -187,6 +187,37 @@ fn a_stop_is_read_before_each_frame() {
 }
 
 #[test]
+fn a_stop_that_comes_as_the_stream_ends_leaves_the_last_piece_unsaid() {
+    let stop = Stop::default();
+    let mut left = 1;
+    // The stop lands inside the call that finds the stream over.
+    let script = std::iter::from_fn(|| {
+        if left == 0 {
+            stop.stop();
+            return None;
+        }
+        left -= 1;
+        Some(Ok::<_, String>(frame(0)))
+    });
+    let mut got = Vec::new();
+    let said = speak(script, &beat(), &stop, &mut |samples: Vec<i16>, last| {
+        got.push((samples.len(), last));
+        true
+    });
+    assert_eq!((said, got), (Ok(()), vec![(FRAME - TAIL, false)]));
+}
+
+#[test]
+fn punctuation_alone_has_no_words_to_say() {
+    for nothing in ["", " \n", "...", "?!", "\u{2026}", "!!!", ",", "-", "``` ```"] {
+        assert!(!has_words(nothing), "{nothing:?}");
+    }
+    for words in ["OK.", "9", "\u{e9}t\u{e9}", "...so."] {
+        assert!(has_words(words), "{words:?}");
+    }
+}
+
+#[test]
 fn a_sink_that_wants_no_more_ends_the_clause() {
     let (got, pulled) = spoken(50, None, 1);
     assert_eq!((got.len(), pulled), (1, 1));
@@ -333,6 +364,7 @@ pub(crate) mod owner_pc {
     use super::beat;
     use crate::lane::Beat;
     use crate::synth::{Clause, Stop, Synth, SynthError};
+    use crate::voice::conformance::{self, Ids};
 
     const SENTENCE: &str = "The meeting moved to Dec. 21 at 9-11 AM, and the tickets cost $45.20.";
 
@@ -454,6 +486,15 @@ pub(crate) mod owner_pc {
             phonon.measured_cost().unwrap()
         );
         assert!(factors[2] < 1.0, "it speaks faster than real time");
+    }
+
+    /// The suite every voice keeps to, with the real model on the real clock. Phonon streams
+    /// frames and does not cut by ids.
+    #[test]
+    fn the_real_model_keeps_every_promise_of_the_voice_suite() {
+        let Some(mut phonon) = opened(2) else { return };
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        assert_eq!(conformance::check(&mut phonon, "default", Ids::Unused, clock), Ok(()));
     }
 
     #[test]

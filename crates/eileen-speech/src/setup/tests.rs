@@ -207,8 +207,8 @@ async fn a_large_file_says_how_far_it_is() {
     assert_eq!(steps, expected);
 }
 
-/// A case's label, its environment by name and value, and the data folder it gives on Linux and
-/// elsewhere, `None` for [`SetupError::NoDataFolder`] (BUILD.md 2.15).
+/// A case's label, its environment by name and value, and the data folder it gives off Windows
+/// (Linux and macOS) and on Windows, `None` for [`SetupError::NoDataFolder`] (BUILD.md 2.15).
 type Case = (
     &'static str,
     &'static [(&'static str, &'static str)],
@@ -216,7 +216,7 @@ type Case = (
     Option<&'static str>,
 );
 
-/// On Linux, the answers of `eileen run` (`cli::incident::data_dir` in `eileen-runtime`).
+/// Off Windows, the answers of `eileen run` (`cli::incident::data_dir` in `eileen-runtime`).
 const CASES: &[Case] = &[
     (
         "EILEEN_DATA_DIR comes first",
@@ -254,7 +254,7 @@ const CASES: &[Case] = &[
         None,
     ),
     (
-        "LOCALAPPDATA is not read on Linux",
+        "LOCALAPPDATA is not read off Windows",
         &[("LOCALAPPDATA", "local"), ("HOME", "/home/sam")],
         Some("/home/sam/.local/share/eileen"),
         Some("local/eileen"),
@@ -269,8 +269,8 @@ const CASES: &[Case] = &[
 fn the_data_folder_follows_section_2_15_on_each_os() {
     let wrong: Vec<_> = CASES
         .iter()
-        .filter_map(|&(case, vars, on_linux, elsewhere)| {
-            let expected = if cfg!(target_os = "linux") { on_linux } else { elsewhere };
+        .filter_map(|&(case, vars, off_windows, on_windows)| {
+            let expected = if cfg!(windows) { on_windows } else { off_windows };
             let expected = expected.map(PathBuf::from);
             let found = data_folder(|key| {
                 vars.iter().find(|(name, _)| *name == key).map(|(_, value)| value.into())

@@ -282,8 +282,9 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// The first step after a restart from a snapshot that holds a mute: the new process's
-    /// audio component captures until told otherwise, so capture goes off again (invariant 9).
+    /// The first step after a restart from a snapshot that holds a mute: capture goes off again,
+    /// and the new process's audio component takes that mute before it opens the microphone
+    /// (invariant 9).
     /// The mute itself did not change, so nothing announces it.
     pub(crate) fn resume_mute(&mut self, cx: &mut Cx<'_>) {
         if self.turns.muted() {

@@ -105,6 +105,15 @@ impl Incoming {
         Self { next: Some(next_effect(effects)), parked: VecDeque::with_capacity(PARKED_EFFECTS) }
     }
 
+    /// Takes the first effect if it is waiting already, and waits for none.
+    pub(super) async fn waiting(&mut self, capture: &mut Capture, speakers: &mut Speakers) {
+        tokio::select! {
+            biased;
+            done = maybe(self.next.as_mut()) => self.arrived(done, capture, speakers),
+            () = std::future::ready(()) => {}
+        }
+    }
+
     /// Takes what the wait for an effect gave and starts the next wait. A mute is served at
     /// once, through `capture`, and drops any `SetCapture` still parked, which it comes after; a
     /// playback command is served at once while playback runs; any other effect is parked for

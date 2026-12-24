@@ -22,6 +22,8 @@
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
 //! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
+//! - `system/compact_boundary` is [`Line::Compacted`], and `system/init` keeps the plugins and MCP
+//!   servers the CLI did not load (the `notices` module). The driver logs both.
 //! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
 //!   the contract's [`PlanUsage`], so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event, never from the exit code.
@@ -32,6 +34,7 @@
 //!   [`control`].
 
 pub mod control;
+mod notices;
 mod retry;
 
 use std::borrow::Cow;
@@ -42,6 +45,7 @@ use eileen_contracts::jobs::{Cost, PlanUsage};
 use eileen_trace::Redactor;
 use serde_json::Value;
 
+pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
 pub use retry::{ApiRetry, RetryCause};
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
@@ -102,6 +106,8 @@ pub enum Line {
     PermissionDenied(Denial),
     /// `system/api_retry`: the CLI is retrying a failed model call.
     ApiRetry(ApiRetry),
+    /// `system/compact_boundary`: the CLI replaced the conversation so far with a summary.
+    Compacted(Compaction),
     /// The `result` that ends a turn.
     Result(Box<TurnResult>),
     /// A line of the stdio control protocol.
@@ -143,6 +149,8 @@ pub struct Init {
     pub memory_path: Option<Personal<String>>,
     /// The CLI's version.
     pub cli_version: Option<String>,
+    /// The plugins and MCP servers the CLI did not load.
+    pub load_errors: Vec<LoadError>,
 }
 
 impl Init {
@@ -369,6 +377,7 @@ impl Line {
             | Self::HookStarted(_)
             | Self::HookResponse(..)
             | Self::ApiRetry(_)
+            | Self::Compacted(_)
             | Self::Control(_)
             | Self::Unknown { .. }
             | Self::Malformed { .. } => Vec::new(),
@@ -446,6 +455,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Control(_)
         | Line::Unknown { .. } => Vec::new(),
     }
@@ -503,6 +513,7 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Control(_)
         | Line::Unknown { .. }
         | Line::Malformed { .. } => Vec::new(),
@@ -526,6 +537,7 @@ fn system(value: &Value) -> Result<Line, &'static str> {
             Ok(Line::PermissionDenied(denial(value, kind)))
         }
         "api_retry" => retry::api_retry(value),
+        "compact_boundary" => Ok(notices::compact_boundary(value)),
         other => Ok(Line::Unknown { kind: format!("system/{}", cut(other, MAX_KIND_BYTES)) }),
     }
 }
@@ -557,6 +569,7 @@ fn init(value: &Value) -> Result<Init, &'static str> {
             .and_then(Value::as_str)
             .map(|path| Personal::new(path.to_owned())),
         cli_version: text(value, "claude_code_version"),
+        load_errors: notices::load_errors(value),
     })
 }
 
