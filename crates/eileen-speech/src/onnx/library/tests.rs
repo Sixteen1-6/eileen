@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use super::{LIBRARY, LibraryError, NAMED, library, once, shipped};
-use crate::models::tests::read;
-use crate::onnx::{LoadError, session};
+use crate::models::tests::{read, with_abc};
+use crate::onnx::{LoadError, open_file, session};
 
 /// A file that is there under a full path, which each test here only names.
 fn there() -> PathBuf {
@@ -49,12 +49,24 @@ fn a_path_that_is_not_full_never_reaches_the_loader() {
     }
 }
 
+/// The system's C library, which every program here has open already.
+fn libc() -> String {
+    if cfg!(windows) {
+        let system = env::var("SystemRoot").unwrap();
+        format!(r"{system}\System32\kernel32.dll")
+    } else if cfg!(target_os = "macos") {
+        "/usr/lib/libSystem.B.dylib".to_owned()
+    } else {
+        let maps = fs::read_to_string("/proc/self/maps").unwrap();
+        let mut mapped = maps.lines().filter_map(|line| line.get(line.find('/')?..));
+        mapped.find(|path| path.contains("/libc.so")).unwrap().to_owned()
+    }
+}
+
 #[test]
 fn a_library_that_is_not_onnx_runtime_is_refused_with_its_path() {
-    // The C library this test runs on.
-    let maps = fs::read_to_string("/proc/self/maps").unwrap();
-    let mut mapped = maps.lines().filter_map(|line| line.get(line.find('/')?..));
-    let libc = mapped.find(|path| path.contains("/libc.so")).unwrap();
+    let libc = libc();
+    let libc = libc.as_str();
     let refused = once(|| Ok(libc.into())).unwrap_err();
     assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
     let said = refused.to_string();
@@ -70,8 +82,15 @@ fn a_library_that_did_not_open_is_never_tried_again() {
         let refused = once(|| Ok(text.into())).unwrap_err();
         assert!(matches!(refused, LibraryError::NotOpened(_)), "{refused}");
         let said = refused.to_string();
-        // The second part is the loader's own reason.
-        assert!(said.contains(text) && said.contains("invalid ELF header"), "{said}");
+        // The second part is the loader's own reason, in parentheses.
+        let reason = if cfg!(target_os = "linux") {
+            "invalid ELF header"
+        } else if cfg!(target_os = "macos") {
+            "not valid mach-o file"
+        } else {
+            " ("
+        };
+        assert!(said.contains(text) && said.contains(reason), "{said}");
     }
     let model = session(&read(Some(b"abc")).unwrap(), 1, &["input"], &["output"]);
     assert!(matches!(model, Err(LoadError::Library(LibraryError::NotOpened(_)))), "{model:?}");
@@ -98,7 +117,25 @@ fn only_the_commit_eileen_ships_is_the_right_build() {
 #[test]
 fn loading_a_model_opens_the_library_first_or_says_where_it_is_missing() {
     let no_model = read(Some(b"abc")).unwrap();
-    let refused = session(&no_model, 1, &["input"], &["output"]).unwrap_err();
+    opened_first(session(&no_model, 1, &["input"], &["output"]));
+}
+
+/// The same for a model ONNX Runtime reads by its path, the first way to `ort` of this process.
+#[test]
+fn opening_a_model_file_opens_the_library_first_or_says_where_it_is_missing() {
+    opened_first(with_abc(Some(b"abc"), |model, models| {
+        open_file(&model.check(models).unwrap(), 1, &["input"], &["output"])
+    }));
+}
+
+/// That the first load of a process, which `loaded` is, opened the library before it reached
+/// `ort`: the model is refused by the open library, or the library is missing beside the program.
+/// With the library named, `ort` would open the same one by itself, so what shows it was asked
+/// first is that [`once`] keeps an answer and does not look for a library again.
+fn opened_first(loaded: Result<ort::session::Session, LoadError>) {
+    let refused = loaded.unwrap_err();
+    let asked = once(|| Err(LibraryError::NotFull("never asked".into())));
+    assert!(!matches!(asked, Err(LibraryError::NotFull(_))), "the load did not open the library");
     if env::var_os(NAMED).is_some_and(|path| !path.is_empty()) {
         // `cargo xtask` gives its tests the library once `fetch-native` has run here.
         assert!(matches!(refused, LoadError::Model(_)), "{refused}");
@@ -109,4 +146,24 @@ fn loading_a_model_opens_the_library_first_or_says_where_it_is_missing() {
             "{refused}"
         );
     }
+}
+
+/// `ort` turns ONNX Runtime's reports to its makers on by default on Windows, and no test can see
+/// whether they are on. This holds the line that turns them off as the environment is made.
+#[test]
+fn the_environment_is_made_with_its_reports_off() {
+    let source = include_str!("../library.rs");
+    let line = "let _: bool = environment.with_telemetry(false).commit();";
+    assert_eq!(source.matches(line).count(), 1, "start() makes the environment with telemetry off");
+    assert_eq!(source.matches(".commit()").count(), 1, "and commits no other options");
+}
+
+/// Every test binary is a debug build, so no test sees what [`open`](super::open) does in a
+/// release. This holds the one line that decides it: only a debug build reads the variable.
+#[test]
+fn only_a_debug_build_reads_the_variable() {
+    let source = include_str!("../library.rs");
+    let line = "let named = if cfg!(debug_assertions) { env::var_os(NAMED) } else { None };";
+    assert_eq!(source.matches(line).count(), 1, "open() reads {NAMED} only in a debug build");
+    assert_eq!(source.matches("env::var_os(").count(), 1, "and nothing else reads a variable");
 }
