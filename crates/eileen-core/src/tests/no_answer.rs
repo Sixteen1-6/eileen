@@ -3,14 +3,17 @@
 
 use eileen_contracts::connectors::SidecarEvent;
 use eileen_contracts::core_io::{Effect, Input, UserInput};
-use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot};
-use eileen_contracts::ids::TurnId;
-use eileen_contracts::jobs::Cost;
+use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot, WorkerEvent};
+use eileen_contracts::ids::{TurnId, Untrusted};
+use eileen_contracts::jobs::{Cost, PlanUsage};
 use serde_json::{Value, json};
 
-use super::jobs::{BRAIN, addressed, dispatch, dispatch_from, tool_reply};
+use super::jobs::{
+    BRAIN, addressed, dispatch, dispatch_from, started_session, tool_reply, worker_ready,
+};
 use super::steering::{control, job_args, start};
 use super::{Harness, ask_brain, brain_turn, delta, done, speech, spoken, typed};
+use crate::CoreConfig;
 
 const SORRY: &str = "Sorry, I could not get an answer to that.";
 
@@ -144,6 +147,35 @@ fn a_request_that_was_refused_is_no_answer() {
     let args = json!({ "job": { "name": "river report" }, "action": "cancel" });
     assert!(tool_reply(&h.step(control(turn, args))).unwrap().0, "there is no job");
     assert_eq!(said(&h.step(done(turn))), [SORRY]);
+}
+
+/// The brain took words that may be room talk as meant for her, by starting a lookup with them, so
+/// they are not greyed. Nobody asked for that lookup and she tells nobody of it, so she has to say
+/// that she has no answer.
+#[test]
+fn words_that_only_got_a_lookup_nobody_asked_for_get_the_apology() {
+    let mut config = CoreConfig::default();
+    config.config.anticipation.enabled = true;
+    let mut h = Harness::with(config, vec!["and streams"]);
+    let (_, session) = start(&mut h, "deep_answer", "rivers");
+    h.step(Input::Worker(session, worker_ready()));
+    let found = WorkerEvent::TurnDone {
+        cost: Cost::default(),
+        is_error: false,
+        summary: Untrusted::new("They run to the sea.".to_owned()),
+    };
+    let answered = h.step(Input::Worker(session, found));
+    h.hear(&answered);
+    let room = PlanUsage { five_hour_pct: Some(10), ..PlanUsage::default() };
+    h.step(Input::Brain(BrainEvent::RateLimit(room)));
+
+    let turn = ask_brain(&mut h, "and streams");
+    let mut args = job_args("deep_answer", "streams");
+    args["anticipated"] = json!(true);
+    let effects = h.step(dispatch_from(BRAIN, addressed(turn), args));
+    assert!(started_session(&effects).is_some(), "the lookup was accepted: {effects:?}");
+    assert_eq!(said(&h.step(done(turn))), [SORRY]);
+    assert_eq!(h.greyed(), None, "they were for Eileen");
 }
 
 #[test]
