@@ -510,6 +510,10 @@ pub enum AudioCmd {
         /// What for.
         purpose: RecordPurpose,
     },
+    /// Another app took (`true`) or gave back (`false`) the microphone. The audio component
+    /// answers with `VoiceEvent::MicElsewhereAt` stamped with the next frame it will capture,
+    /// sent in order with the events it forwards (BUILD.md section 2.8, decision D107).
+    MicElsewhere(bool),
 }
 
 /// A short non-speech sound.

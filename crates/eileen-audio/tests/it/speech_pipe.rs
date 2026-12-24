@@ -83,6 +83,7 @@ fn end_of_turn(text: &str) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -20,
+        frame: 0,
     }
 }
 
@@ -367,6 +368,7 @@ impl StandIn {
                     turn: open.turn,
                     source: 0,
                     replayed: open.replayed,
+                    frame: 0,
                 };
                 self.event(started).await;
             }
@@ -387,6 +389,7 @@ impl StandIn {
                     reason: TurnEndReason::SmartTurn,
                     source: 0,
                     level_db: -20,
+                    frame: 0,
                 })
                 .await;
             }
