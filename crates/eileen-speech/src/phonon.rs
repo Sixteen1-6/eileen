@@ -98,7 +98,9 @@ const WARM_UP: &str = "Hello, I'm ready.";
 /// The voice a clause that names none speaks in.
 const DEFAULT_VOICE: &str = "default";
 
-/// Phonon's files, as `models.toml` lists them, at Hugging Face revision a924866d: each `file` is
+/// Phonon's files, as `models.toml` lists them, at Hugging Face revision a924866d, and the default
+/// voice, Hadley, from the maker's voice catalogue (`gradium/phonon-voices`) at 6eb68203. To change
+/// the voice, change the `[phonon-voice]` entry alone. Each `file` is
 /// its path under the models folder, so the entries can move into `models.toml` as they are with
 /// decision D101, which is when `eileen-speech setup` starts fetching them.
 const PINS: &str = r#"
@@ -124,11 +126,11 @@ residency = "always"
 
 [phonon-voice]
 role = "tts"
-file = "tts/phonon-31m-en/default-voice.safetensors"
-url = "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/default-voice.safetensors"
+file = "tts/phonon-31m-en/hadley.safetensors"
+url = "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/bXwrkHhURL1VFJdG.safetensors"
 redirects = ["us.aws.cdn.hf.co"]
 size = 256136
-sha256 = "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a"
+sha256 = "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2"
 license = "Apache-2.0"
 languages = { listed = ["en"] }
 residency = "always"
