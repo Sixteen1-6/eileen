@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use eileen_apps::resolve::bridge::methods::clip::{AddVersion, ApplyDrx, LoadVersion};
+use eileen_apps::resolve::bridge::methods::timeline::CurrentItem;
 use eileen_apps::resolve::bridge::methods::{
     self, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
 };
-use eileen_apps::resolve::bridge::{Answer, Bridge, Failure, RequestId, Step as BridgeStep};
+use eileen_apps::resolve::bridge::{Answer, Bridge, Code, Failure, RequestId, Step as BridgeStep};
 use eileen_apps::resolve::project::{NextStep, ProjectView, TimelineSearch};
 use eileen_apps::resolve::settings::Scripting;
 use eileen_apps::resolve::{
@@ -32,29 +34,73 @@ struct Resolve {
     projects: BTreeMap<&'static str, Vec<&'static str>>,
     project: String,
     timeline: Option<String>,
+    /// Its clips, by their ids.
+    clips: BTreeMap<&'static str, Clip>,
+    under_playhead: &'static str,
+}
+
+/// A clip, with the label of the node of each of its colour versions.
+struct Clip {
+    versions: BTreeMap<String, String>,
+    current: String,
+}
+
+impl Clip {
+    fn new(version: &str, label: &str) -> Self {
+        let versions = [(version.to_owned(), label.to_owned())].into();
+        Self { versions, current: version.to_owned() }
+    }
+
+    fn answer(&mut self, request: &[&str]) -> Result<Value, &'static str> {
+        let previous = self.current.clone();
+        Ok(match *request {
+            ["add_version", _, name] if !self.versions.contains_key(name) => {
+                let before: Vec<_> = self.versions.keys().cloned().collect();
+                let label = self.versions.get(&previous).cloned().unwrap_or_default();
+                self.versions.insert(name.to_owned(), label);
+                self.current = name.to_owned();
+                json!({ "before": before, "previous": previous, "current": name })
+            }
+            ["load_version", _, name] if self.versions.contains_key(name) => {
+                self.current = name.to_owned();
+                json!({ "current": name })
+            }
+            ["apply_drx", _, version, _, _] if version == previous => {
+                let label = version.to_owned();
+                let before = self.versions.insert(previous, label).unwrap_or_default();
+                json!({ "before": [before], "labels": [version], "current": version })
+            }
+            _ => return Err("refused"),
+        })
+    }
 }
 
 impl Resolve {
-    fn answer(&mut self, method: &str, arg: &str) -> Result<Value, &'static str> {
+    fn answer(&mut self, request: &[&str]) -> Result<Value, &'static str> {
         let timelines = self.projects.get(self.project.as_str()).cloned().unwrap_or_default();
-        Ok(match method {
-            "hello" => json!({ "version": "21.0.1" }),
-            "projects_recent" => {
+        Ok(match *request {
+            ["hello"] => json!({ "version": "21.0.1" }),
+            ["projects_recent"] => {
                 let names: Vec<_> = self.projects.keys().collect();
                 json!({ "names": names, "current": self.project })
             }
             // What a Lua script without a type for lists writes for an empty one.
-            "timelines" if timelines.is_empty() => json!({ "names": {} }),
-            "timelines" => json!({ "names": timelines, "current": self.timeline }),
-            "load_project" if self.projects.contains_key(arg) => {
-                (self.project, self.timeline) = (arg.to_owned(), None);
-                json!({ "current": arg })
+            ["timelines"] if timelines.is_empty() => json!({ "names": {} }),
+            ["timelines"] => json!({ "names": timelines, "current": self.timeline }),
+            ["load_project", name] if self.projects.contains_key(name) => {
+                (self.project, self.timeline) = (name.to_owned(), None);
+                json!({ "current": name })
             }
-            "set_timeline" if timelines.contains(&arg) => {
-                self.timeline = Some(arg.to_owned());
-                json!({ "current": arg })
+            ["set_timeline", name] if timelines.contains(&name) => {
+                self.timeline = Some(name.to_owned());
+                json!({ "current": name })
             }
-            _ => return Err("refused"),
+            ["current_item"] => {
+                let id = self.under_playhead;
+                json!({ "id": id, "name": "A001.mov", "start_frame": 86_400, "end_frame": 86_640 })
+            }
+            [_, clip, ..] => self.clips.get_mut(clip).ok_or("no_item")?.answer(request)?,
+            _ => return Err("unknown_method"),
         })
     }
 }
@@ -88,6 +134,9 @@ impl Sidecar {
                 projects: projects.into(),
                 project: "Untitled Project".to_owned(),
                 timeline: None,
+                clips: [("c1", Clip::new("Version 1", "Skin")), ("c2", Clip::new("warm", ""))]
+                    .into(),
+                under_playhead: "c1",
             },
             runs: false,
             works_on: None,
@@ -145,13 +194,12 @@ impl Sidecar {
             self.bridge.on_line(b"{\"ready\":1}\n").unwrap();
         }
         if let Some((line, _)) = self.works_on.take_if(|(_, done)| *done <= self.now) {
-            let mut parts = line.trim_end().split('\t');
-            let id: u64 = parts.next().unwrap().parse().unwrap();
-            let (method, arg) = (parts.next().unwrap(), parts.next().unwrap_or_default());
+            let parts: Vec<_> = line.trim_end().split('\t').collect();
+            let id: u64 = parts[0].parse().unwrap();
             let answer = if self.now < self.resolve.answers_from {
                 Err("no_resolve")
             } else {
-                self.resolve.answer(method, arg)
+                self.resolve.answer(&parts[1..])
             };
             let line = match answer {
                 Ok(result) => json!({ "id": id, "result": result }),
@@ -266,4 +314,37 @@ fn a_resolve_that_hangs_costs_each_call_its_own_time_only() {
     assert_eq!(view.project.as_deref(), Some("Untitled Project"));
     let loads = sidecar.asked().iter().filter(|line| line.starts_with("load_project")).count();
     assert_eq!(loads, 1, "what may have been done is not asked for again");
+}
+
+/// An undo can come long after its edit, when the user has moved on to another clip. A grade that
+/// comes after the undo must not take the place of the user's own.
+#[test]
+fn an_edit_is_undone_on_its_own_clip_and_the_users_grade_stays() {
+    let mut sidecar = Sidecar::new();
+    sidecar.resolve.opened = Some(0);
+    let clip = sidecar.ask(&CurrentItem).unwrap().unwrap().id;
+    let version = |name: &str| AddVersion { item: clip.clone(), name: name.to_owned() };
+    let grade = |version: &str| {
+        let (version, file) = (version.to_owned(), "/tmp/j7/sharpen.drx".to_owned());
+        ApplyDrx { item: clip.clone(), version, file, all_layers: false }
+    };
+    let added = sidecar.ask(&version("eileen-j7")).unwrap().unwrap();
+    let graded = sidecar.ask(&grade("eileen-j7")).unwrap().unwrap();
+    assert_eq!((graded.before, graded.labels), (vec!["Skin".into()], vec!["eileen-j7".into()]));
+
+    sidecar.resolve.under_playhead = "c2";
+    let undo = LoadVersion { item: clip.clone(), name: added.previous };
+    sidecar.ask(&undo).unwrap().unwrap();
+    let late = sidecar.ask(&grade("eileen-j7")).unwrap();
+    let refused = Failure::Refused { code: Code::Refused, message: String::new() };
+    assert_eq!(late, Err(refused), "another version is current");
+    sidecar.ask(&version("eileen-j8")).unwrap().unwrap();
+    sidecar.ask(&grade("eileen-j8")).unwrap().unwrap();
+
+    let clips = &sidecar.resolve.clips;
+    let labels: Vec<_> =
+        clips["c1"].versions.iter().map(|(name, label)| (&**name, &**label)).collect();
+    let own = [("eileen-j7", "eileen-j7"), ("eileen-j8", "eileen-j8")];
+    assert_eq!(labels, [("Version 1", "Skin"), own[0], own[1]]);
+    assert_eq!((&*clips["c1"].current, &*clips["c2"].current), ("eileen-j8", "warm"));
 }

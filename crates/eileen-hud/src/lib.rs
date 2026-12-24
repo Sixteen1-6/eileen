@@ -13,8 +13,8 @@
 //! # Owns
 //!
 //! - The layout and its draw list, with insta snapshots of the draw lists at each corner, at
-//!   several scales and in high contrast. Text goes in a box with a line limit, fitted by the
-//!   renderer.
+//!   several scales and in high contrast, and the question it asks whatever draws the text: how
+//!   many lines a text takes ([`text`]).
 //! - The HUD protocol's reader and writer with the `physical` flag on every input
 //!   ([`protocol`]), and the process's command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
@@ -81,3 +81,4 @@ pub mod fuzz_entry;
 pub mod layout;
 pub mod protocol;
 pub mod session;
+pub mod text;

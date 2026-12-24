@@ -11,10 +11,8 @@
 use eileen_contracts::hud::{FirstRunChoice, FirstRunView, HudInput};
 
 use super::strip::{CONTROL, button};
-use super::{
-    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, centred, lines_for, offset,
-    portion, right, span, text,
-};
+use super::words::{BODY, FINE, Words};
+use super::{Column, Ctx, GAP, LINE, TEXT, bold, centred, offset, portion};
 use crate::access;
 use crate::draw::{Icon, Item, Rect};
 
@@ -22,8 +20,8 @@ use crate::draw::{Icon, Item, Rect};
 const BOX: u32 = 16;
 /// The getting-ready bar's height.
 const BAR: u32 = 4;
-/// The width the consent sentence has beside its box.
-const SENTENCE_WIDTH: u32 = INNER - BOX - GAP;
+/// The most lines of each text in the row.
+const MOST_LINES: u8 = 4;
 /// The consent box's sentence, worded so it does not spoil the surprise (BUILD.md section 2.8).
 const CONSENT: &str = "Let Eileen use my voice to personalise how she sounds and listens. You can \
                        delete it any time.";
@@ -44,13 +42,13 @@ enum Part {
     /// "Getting ready", and a bar filled to the percent, never naming what is being prepared.
     Ready(u8),
     /// The reveal's question.
-    Reveal { lines: u8 },
+    Reveal(Words),
     /// A choice's button, which sends the choice with the box as it shows.
     Choice { choice: FirstRunChoice, consent: bool },
     /// The consent box, ticked or not, and its sentence.
-    Consent { ticked: bool, lines: u8 },
+    Consent { ticked: bool, sentence: Words },
     /// The phrases that make the choices by voice.
-    Say { words: String, lines: u8 },
+    Say(Words),
 }
 
 impl Part {
@@ -58,23 +56,23 @@ impl Part {
     fn height(&self) -> u32 {
         match self {
             Self::Ready(_) => LINE + GAP + BAR,
-            Self::Reveal { lines } => LINE * u32::from(*lines),
+            Self::Reveal(words) | Self::Say(words) => words.height(),
             Self::Choice { .. } => CONTROL,
-            Self::Consent { lines, .. } => BOX.max(SMALL_LINE * u32::from(*lines)),
-            Self::Say { lines, .. } => SMALL_LINE * u32::from(*lines),
+            Self::Consent { sentence, .. } => BOX.max(sentence.height()),
         }
     }
 }
 
 impl FirstRun {
     /// The row for `view`, or `None` when it has nothing to show, as while the demo runs.
-    pub(super) fn new(view: &FirstRunView) -> Option<Self> {
+    pub(super) fn new(view: &FirstRunView, ctx: Ctx<'_>) -> Option<Self> {
+        let width = ctx.inner();
         let mut parts = Vec::new();
         if let Some(pct) = view.progress_pct {
             parts.push(Part::Ready(pct.min(100)));
         }
         if view.reveal {
-            parts.push(Part::Reveal { lines: lines_for(REVEAL, INNER, TEXT, 4) });
+            parts.push(Part::Reveal(Words::new(REVEAL, width, BODY, MOST_LINES, ctx)));
         }
         // Without "Show me something cool" no box shows, so no choice sends one that is ticked.
         let boxed = view.choices.contains(&FirstRunChoice::Surprise);
@@ -82,16 +80,21 @@ impl FirstRun {
         for &choice in &view.choices {
             parts.push(Part::Choice { choice, consent });
             if choice == FirstRunChoice::Surprise {
-                let lines = lines_for(CONSENT, SENTENCE_WIDTH, SMALL, 4);
-                parts.push(Part::Consent { ticked: consent, lines });
+                let beside = width.saturating_sub(ctx.px(BOX)).saturating_sub(ctx.px(GAP));
+                let sentence = Words::new(CONSENT, beside, FINE, MOST_LINES, ctx);
+                parts.push(Part::Consent { ticked: consent, sentence });
             }
         }
         if let Some(choices) = say(&view.choices) {
-            let tick = format!("Say \"{}\" to tick the box.", access::CONSENT);
-            let empty = if boxed { format!("{choices} {tick}") } else { choices.clone() };
-            // Room for the words of an empty box, whatever its tick.
-            let lines = lines_for(&empty, INNER, SMALL, 4);
-            parts.push(Part::Say { words: if consent { choices } else { empty }, lines });
+            let say = |words: &str| Words::new(words, width, FINE, MOST_LINES, ctx);
+            let mut words = say(&choices);
+            if boxed {
+                // Room for the words of an empty box, whatever its tick.
+                let tick = format!("Say \"{}\" to tick the box.", access::CONSENT);
+                let empty = say(&format!("{choices} {tick}"));
+                words = if consent { words.with_room_for(&empty) } else { empty };
+            }
+            parts.push(Part::Say(words));
         }
         (!parts.is_empty()).then_some(Self { parts })
     }
@@ -145,9 +148,7 @@ pub(super) fn draw(items: &mut Vec<Item>, first_run: &FirstRun, row: Rect, ctx: 
                 items.push(Item::Fill { rect: track, radius: bar_h / 2, colour: theme.track });
                 items.push(Item::Fill { rect: filled, radius: bar_h / 2, colour: theme.accent });
             }
-            Part::Reveal { lines } => {
-                items.push(text(rect, REVEAL.to_owned(), ctx.px(TEXT), theme.text, *lines));
-            }
+            Part::Reveal(words) => items.push(words.draw(rect, theme.text)),
             Part::Choice { choice, consent } => {
                 let input = HudInput::FirstRun { choice: *choice, consent_own_voice: *consent };
                 let colours = match choice {
@@ -156,10 +157,8 @@ pub(super) fn draw(items: &mut Vec<Item>, first_run: &FirstRun, row: Rect, ctx: 
                 };
                 button(items, rect, label(*choice), colours, input, ctx);
             }
-            Part::Consent { ticked, lines } => consent(items, *ticked, *lines, rect, ctx),
-            Part::Say { words, lines } => {
-                items.push(text(rect, words.clone(), ctx.px(SMALL), theme.dim, *lines));
-            }
+            Part::Consent { ticked, sentence } => consent(items, *ticked, sentence, rect, ctx),
+            Part::Say(words) => items.push(words.draw(rect, theme.dim)),
         }
     }
 }
@@ -167,7 +166,7 @@ pub(super) fn draw(items: &mut Vec<Item>, first_run: &FirstRun, row: Rect, ctx: 
 /// The consent box at the left of `rect`, centred down the part as the renderer centres the
 /// sentence in its box, and the sentence beside it. A click anywhere on the part, as on a box's
 /// label, asks for the other value.
-fn consent(items: &mut Vec<Item>, ticked: bool, lines: u8, rect: Rect, ctx: Ctx<'_>) {
+fn consent(items: &mut Vec<Item>, ticked: bool, sentence: &Words, rect: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
     let side = ctx.px(BOX).min(rect.h).min(rect.w);
     let square = Rect { x: rect.x, ..centred(rect, side) };
@@ -180,8 +179,7 @@ fn consent(items: &mut Vec<Item>, ticked: bool, lines: u8, rect: Rect, ctx: Ctx<
         let width = ctx.line_width();
         items.push(Item::Stroke { rect: square, radius, width, colour: theme.text });
     }
-    let x = offset(rect.x, side.saturating_add(ctx.px(GAP)).min(rect.w));
-    let sentence = Rect { x, w: span(x, right(&rect)), ..rect };
-    items.push(text(sentence, CONSENT.to_owned(), ctx.px(SMALL), theme.text, lines));
+    let x = offset(rect.x, ctx.px(BOX).saturating_add(ctx.px(GAP)));
+    items.push(sentence.draw(Rect { x, ..rect }, theme.text));
     items.push(Item::Hit { rect, input: HudInput::ConsentOwnVoice { ticked: !ticked } });
 }
