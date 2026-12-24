@@ -77,6 +77,9 @@ const MODEL: &str = "mid";
 pub struct Door {
     /// The name of their pipe: [`owner_pipe`], or a test's own.
     pub pipe: String,
+    /// The file by which they find it ([`ServerParts::session_file`]). On Windows only a door under
+    /// the one name can have one, so a test's own has none there.
+    pub session_file: Option<PathBuf>,
     /// The tools they get.
     pub tools: Vec<ToolSpec>,
     /// Takes their calls. [`Lines::send`] takes the answers.
@@ -137,13 +140,14 @@ fn fit(
     session: SessionId,
 ) -> Result<Option<Sender<OwnersCall>>, CliError> {
     brings.tools = tools()?;
-    let Some(Door { pipe, tools, calls }) = door else {
+    let Some(Door { pipe, session_file, tools, calls }) = door else {
         // The servers make this pipe in any case. Nobody is told its name or given its token.
         brings.owner_pipe = own_pipe(session);
         return Ok(None);
     };
     brings.tools.extend(tools);
     brings.owner_pipe = pipe;
+    brings.session_file = session_file;
     Ok(Some(calls))
 }
 

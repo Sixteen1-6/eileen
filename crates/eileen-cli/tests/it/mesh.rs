@@ -11,6 +11,9 @@
 //! - **No test waits for a length of time.** Each wait ends with what it waits for, or with
 //!   [`HANG`].
 
+mod e2e;
+mod pairing;
+
 use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var, var_os};
 use std::fs;
 use std::num::NonZeroUsize;
@@ -149,7 +152,7 @@ fn door(name: &str) -> Door {
     };
     let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
     let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    Door { pipe: format!("eileen-mesh-{name}-{}", id()), tools, calls }
+    Door { pipe: format!("eileen-mesh-{name}-{}", id()), session_file: None, tools, calls }
 }
 
 /// A node in this process.

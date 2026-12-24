@@ -1,38 +1,159 @@
 //! `eileen mesh` (BUILD.md sections 3.5 and 6.13): agents on a person's other computers. WP12 owns
-//! this module, and a form it has not built yet says so.
+//! this module.
 //!
 //! A pairing code is never an argument. A shell keeps what was typed and any program may read
 //! another's arguments, so `pair` shows the code and `join` asks for it in the terminal, and takes
 //! nothing but a `HOST:PORT` on the command line.
 
 pub mod agent;
+mod client;
+pub mod door;
+pub mod folder;
 pub mod hub;
+pub mod paired;
+pub mod pairing;
 mod question;
+pub mod serve;
 pub mod starter;
+pub mod talk;
 
-use clap::Subcommand;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use clap::{Args, Subcommand};
+use eileen_mesh::conn::End;
+use eileen_mesh::roster::RosterError;
+use eileen_mesh::serve::NodeError;
+use eileen_runtime::cli::CliError;
+
+/// Eileen's release, which other computers show to people.
+const RELEASE: &str = env!("CARGO_PKG_VERSION");
+/// Where other computers reach this one unless a person says otherwise: at each of its addresses.
+/// Nobody has registered the port.
+const USUAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 46370);
 
 /// Why a form of `eileen mesh` failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MeshError {
-    /// The command exists, and WP12 has not built it yet.
-    #[error("`{command}` is not built yet (WP12 builds it)")]
-    NotBuilt {
-        /// The command as the user typed it, without its arguments.
-        command: &'static str,
+    /// What any command of Eileen's that runs something can fail with.
+    #[error(transparent)]
+    Eileen(#[from] CliError),
+    /// Something with a file, the terminal or the network.
+    #[error("Eileen could not {doing} ({why}).")]
+    File {
+        /// What it could not do.
+        doing: &'static str,
+        /// What the OS said.
+        why: io::ErrorKind,
     },
+    /// What is kept about this computer cannot be used or changed so.
+    #[error("Mesh cannot go on: {0}.")]
+    Roster(#[from] RosterError),
+    /// Another program holds the folder.
+    #[error(
+        "Another `eileen mesh` command runs on this computer, most likely `eileen mesh serve`. \
+         End it first, and start it again afterwards."
+    )]
+    Busy,
+    /// The command asks something only a person may answer.
+    #[error("`{0}` asks a question that only a person can answer. Run it in a terminal.")]
+    NobodyThere(&'static str),
+    /// No computer came with the code in time.
+    #[error("No computer came with the code in time. Run the command again for a new one.")]
+    NobodyCame,
+    /// The two computers did not pair.
+    #[error("The computers were not paired: {0}. {hint}", hint = hint(*.0))]
+    NotPaired(End),
+    /// Another program listens on the port.
+    #[error(
+        "Another program on this computer uses port {0} already. Choose another one with \
+         `--listen ADDRESS:PORT`."
+    )]
+    PortTaken(u16),
+    /// This computer cannot give orders yet.
+    #[error(
+        "Your Claude cannot start agents from this system yet, so this computer can only join \
+         another. Run `eileen mesh pair` on the other one."
+    )]
+    OnlyJoins,
+    /// There is nobody to serve.
+    #[error(
+        "No computer is paired with this one yet. Run `eileen mesh pair` on the computer where \
+         you work, and on the other one the command that it shows."
+    )]
+    Alone,
+    /// No paired computer has the name.
+    #[error("No paired computer is called {0:?}. `eileen mesh list` shows them.")]
+    Unknown(String),
+    /// More than one has it.
+    #[error("Several computers are called {0:?}. Give the fingerprint of the one you mean.")]
+    Several(String),
+    /// A later Eileen paired it in a way of its own.
+    #[error("A newer Eileen paired {0:?}. Update this one first.")]
+    NoKey(String),
+}
+
+impl From<NodeError> for MeshError {
+    fn from(error: NodeError) -> Self {
+        match error {
+            NodeError::NoRandom(error) => Self::File { doing: "draw a key", why: error.kind() },
+            NodeError::Roster(error) => Self::Roster(error),
+            NodeError::NotKept(error) => {
+                Self::File { doing: "write its Mesh file", why: error.kind() }
+            }
+            NodeError::NotPaired(end) => Self::NotPaired(end),
+        }
+    }
+}
+
+/// What a person can do about a pairing that came to nothing.
+const fn hint(end: End) -> &'static str {
+    match end {
+        End::Unreachable => {
+            "`eileen mesh pair` has to run on the other one, and its firewall has to let this one \
+             through. If the address it shows does not work here, use another of its addresses, or \
+             its name."
+        }
+        End::Cut => "The code may not be shown any more. Run `eileen mesh pair` there again.",
+        End::Closed
+        | End::Silent
+        | End::Held
+        | End::TurnedAway
+        | End::Link(_)
+        | End::Talk(_)
+        | End::NoOffer
+        | End::Refused
+        | End::HostClosed => "Nothing changed.",
+    }
+}
+
+/// Where this computer listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
+pub struct Listen {
+    /// The address and port where your other computers reach this one. Give one address to be
+    /// reached on that network only.
+    #[arg(long, value_name = "ADDRESS:PORT", default_value_t = USUAL, value_parser = listens)]
+    listen: SocketAddr,
+}
+
+/// An `ADDRESS:PORT` of this computer, as it was typed.
+fn listens(typed: &str) -> Result<SocketAddr, &'static str> {
+    let at = typed.parse().ok().filter(|at: &SocketAddr| at.port() != 0);
+    at.ok_or("give ADDRESS:PORT, such as 192.0.2.7:46370, or 0.0.0.0:46370 for every address")
 }
 
 /// The forms of `eileen mesh`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum MeshCommand {
-    /// Run this computer's node, so that your other computers can start agents here.
-    Serve,
-    /// Show a one-use code, and pair the computer it is typed into.
-    Pair,
+    /// Run this computer's node: the agents your other computer starts here, and the tools for
+    /// your own Claude to start agents there.
+    Serve(Listen),
+    /// Show a one-use code, and pair the computer it is typed into. That one runs agents for this
+    /// one from then on.
+    Pair(Listen),
     /// Pair with the computer that shows a code. Asks for the code.
     Join {
-        /// Where that computer is reached, as `HOST:PORT`, when the code does not say.
+        /// Where that computer is reached, as `HOST:PORT`. Asked for when it is left out.
         #[arg(value_name = "HOST:PORT", value_parser = place)]
         place: Option<String>,
     },
@@ -40,7 +161,7 @@ pub enum MeshCommand {
     List,
     /// Forget a paired computer.
     Forget {
-        /// Its name, as `eileen mesh list` shows it.
+        /// Its name or its fingerprint, as `eileen mesh list` shows them.
         name: String,
     },
     /// Give an agent Mesh's tools, as an MCP server over standard input and output.
@@ -62,15 +183,14 @@ fn place(typed: &str) -> Result<String, &'static str> {
 ///
 /// # Errors
 ///
-/// [`MeshError::NotBuilt`] for a form WP12 has not built yet, which is each of them.
-pub const fn run(command: &MeshCommand) -> Result<(), MeshError> {
-    let command = match command {
-        MeshCommand::Serve => "eileen mesh serve",
-        MeshCommand::Pair => "eileen mesh pair",
-        MeshCommand::Join { place: _ } => "eileen mesh join",
-        MeshCommand::List => "eileen mesh list",
-        MeshCommand::Forget { name: _ } => "eileen mesh forget",
-        MeshCommand::Mcp => "eileen mesh mcp",
-    };
-    Err(MeshError::NotBuilt { command })
+/// Why it failed, for a person to read.
+pub fn run(command: MeshCommand) -> Result<(), MeshError> {
+    match command {
+        MeshCommand::Serve(Listen { listen }) => serve::serve(listen),
+        MeshCommand::Pair(Listen { listen }) => pairing::pair(listen),
+        MeshCommand::Join { place } => pairing::join(place),
+        MeshCommand::List => paired::list(),
+        MeshCommand::Forget { name } => paired::forget(&name),
+        MeshCommand::Mcp => client::mcp(),
+    }
 }
