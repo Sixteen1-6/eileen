@@ -802,6 +802,24 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
   `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
   and `eileen-stub-harness::it::brain::a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text`.
+- What the CLI says it did to its own session is logged (`wp3/stream-signals`). A worker's context
+  can be compacted, and a plugin with the job's skills can fail to load, and until now both passed
+  unseen: `system/compact_boundary` was an unknown line and `plugin_errors` and
+  `mcp_server_errors` in the init were not read. The `stream::notices` module reads them, and the
+  driver logs `worker.compacted` and `worker.load_failed`, for a worker and a brain. **Read**, on
+  2026-12-23: the Agent SDK's message types, for the fields; claude-agent-acp
+  (agentclientprotocol, `src/context-compaction.ts` at ddd49f4f), which shows a compaction as an
+  update with an id and strips the CLI's framing from the summary; and ff-factory
+  (`server/sessions.ts`), which reports the size before and after. **Taken**: the sizes and the
+  trigger. **Better than**: showing or keeping the summary, which is the conversation itself; the
+  log keeps numbers and plain identifiers, never the CLI's message, which can quote a path. An
+  error the last init had is not logged again, since the CLI repeats its init every turn. Neither
+  gives a contract event yet. **Not recorded yet**: both shapes are the documentation's. An
+  `eileen` entry the CLI skips never reaches an init, because the readiness check ends that
+  session first, so its reason is still not known. Tests: `stream::notices::tests`,
+  `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
+  `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
+  and two seeds of the `stream_json_line` corpus.
 
 ## Surprises
 
