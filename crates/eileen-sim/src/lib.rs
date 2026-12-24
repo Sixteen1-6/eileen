@@ -13,8 +13,8 @@
 //!   `Ready`, a heartbeat a second, and the hangs, crashes, slow loads and loads that never
 //!   finish a test or a fault injects), the playback device in 10 ms callbacks, a scripted
 //!   brain ([`BrainReply`]) with one process per slot, each with its own instance number, at
-//!   the profile's pace, that can stall and fail, and scripted worker sessions that can crash
-//!   or run slow; the PC ([`pc`]): available memory, commit headroom and paging read into
+//!   the profile's pace, that can stall, fail, say nothing, crash and not start, and scripted
+//!   worker sessions that can crash or run slow; the PC ([`pc`]): available memory, commit headroom and paging read into
 //!   `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load, power and build slot, and a
 //!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
 //!   its own settings validator.

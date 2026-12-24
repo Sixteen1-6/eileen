@@ -1,8 +1,8 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12 and 13 after every
-//! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
-//! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13 and 18 after
+//! every step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback
+//! as it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
 //! ([`EXHAUSTIVE`]), and [`crate::handoff`] checks 17. WP1 adds the others.
 //!
@@ -63,6 +63,10 @@
 //!   [`ENDED_AFTER_MS`]. It gets the task once, never after a stop and never while it is at work
 //!   on something else. No end is reported while it acts on the task or still may, two never share
 //!   a desktop, and once it is done its handoff ends.
+//! - 18, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
+//!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
+//!   core waits for it and for no other, and by the time it came the user was told something. It is
+//!   taken back only for something that takes its place (`questions`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;

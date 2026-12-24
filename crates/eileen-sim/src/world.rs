@@ -8,7 +8,8 @@
 //! power and a heavy app that grows and closes ([`crate::pc`]), read into `Input::Memory`
 //! every 5 s, the bus with one slow subscriber, the HUD's last state, the supervised
 //! children's lives (invariant 8), and the span collector ([`crate::collect`]), which keeps
-//! every span and log line the core produces on the simulator's thread for invariant 13.
+//! every span and log line the core produces on the simulator's thread for invariant 13, and
+//! knows by them which question the core waits for (invariant 18).
 //! What the parts answer is scheduled at virtual times, and [`World::advance`] delivers it,
 //! the timers and the memory readings, in time order, running the device's 10 ms callbacks as
 //! time passes. Invariants 2, 3 and 9 follow every input, effect and callback as it happens,
@@ -1005,6 +1006,7 @@ mod pronouns;
 mod tests {
     use eileen_contracts::bus::{BusEvent, TurnRoute};
     use eileen_contracts::core_io::{ActivityEvent, Effect, Input, TimerId, UserInput};
+    use eileen_contracts::harness::{BrainCmd, BrainSlot};
     use eileen_contracts::ids::{Envelope, Personal, TraceCtx, TurnId, WallTime};
     use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 
@@ -1147,5 +1149,22 @@ mod tests {
             let violation = world.check(0).expect("a silent route still needs the name");
             assert_eq!(violation.number, 9, "{violation}");
         }
+    }
+
+    #[test]
+    fn invariant_18_catches_a_question_that_nobody_ends() {
+        let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        world.step(Input::User(UserInput::Typed { text: Personal::new("tell me".to_owned()) }));
+        assert_eq!(world.check(0), None, "asked by the real core");
+        // A broken core takes it back and tells nobody.
+        world.apply_effect(Envelope {
+            seq: 100,
+            at: WallTime(0),
+            mono: world.mono(),
+            ctx: TraceCtx::default(),
+            body: Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }),
+        });
+        let violation = world.check(0).expect("the question is lost");
+        assert_eq!(violation.number, 18, "{violation}");
     }
 }

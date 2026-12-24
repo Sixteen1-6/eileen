@@ -2,6 +2,8 @@
 //! effects and the brain events the world delivers to it. A question is a turn the core routes to
 //! the brain, and the user never waits for one in silence:
 //!
+//! - The step that routes it gives a sign that it was taken: the earcon, or the cue on the HUD's
+//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process.
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first.
@@ -20,7 +22,7 @@
 //! the harness's own deadline. A core that restarts lets its question go, with its brain.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
-use eileen_contracts::core_io::{Effect, Input, Record};
+use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, Record};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::hud::HudPanel;
 use eileen_contracts::ids::{Envelope, TurnId};
@@ -32,6 +34,9 @@ use crate::parts::Due;
 /// The longest a question waits to be sent, ms: the core's own limit for the device's report of
 /// where Eileen's speech stopped, which goes to the brain with the question.
 const ASKED_WITHIN_MS: u64 = 100;
+
+/// The HUD's line while a question waits for an answer that can not be spoken. It answers nothing.
+const CUE: &str = "Thinking...";
 
 /// The process that refuses a question sent to an empty slot.
 const NOBODY: u32 = 0;
@@ -75,6 +80,9 @@ struct Step {
     ended: Option<Asked>,
     /// The input is part of the answer, so text new on the HUD is for the question.
     answering: bool,
+    /// The question that was routed, and whether the earcon said so.
+    taken: Option<TurnId>,
+    earcon: bool,
     /// A question was sent.
     sent: bool,
     /// The question that was taken back.
@@ -129,6 +137,7 @@ impl QuestionWatch {
                 if reason != "no_answer" =>
             {
                 self.routed = turn.map(|turn| (turn, at_ms));
+                self.step.taken = turn;
                 self.step.replaced = true;
             }
             Effect::Emit(BusEvent::TurnRouted { route: TurnRoute::FastPath, .. }) => {
@@ -138,6 +147,7 @@ impl QuestionWatch {
             Effect::Emit(BusEvent::TurnRouted { .. } | BusEvent::Speaking { .. }) => {
                 self.told(turn);
             }
+            Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => self.step.earcon = true,
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, .. }) => {
                 self.routed = self.routed.filter(|(routed, _)| routed != turn);
                 let instance = primary.unwrap_or(NOBODY);
@@ -148,7 +158,8 @@ impl QuestionWatch {
                 self.step.taken_back = self.asked.take().map(|asked| asked.turn);
             }
             Effect::Hud(state) => {
-                let line = state.speaking.is_some() && state.speaking != self.line;
+                let line = state.speaking.as_deref().is_some_and(|line| line != CUE)
+                    && state.speaking != self.line;
                 let panel = state.panel.is_some() && state.panel != self.panel;
                 if self.step.answering && (line || panel) {
                     self.told(self.asked.or(self.step.ended).map(|asked| asked.turn));
@@ -187,6 +198,12 @@ impl QuestionWatch {
                 "the brain is done with {} and the user was told nothing",
                 ended.turn
             ));
+        }
+        if let Some(turn) = step.taken
+            && !step.earcon
+            && self.line.as_deref() != Some(CUE)
+        {
+            return fail(format!("{turn} was taken for the brain and nothing said so"));
         }
         let replaced = |turn: &TurnId| step.replaced || step.deep_answer_to == Some(*turn);
         if let Some(turn) = step.taken_back.filter(|turn| !replaced(turn)) {

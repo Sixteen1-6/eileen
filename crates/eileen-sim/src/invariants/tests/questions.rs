@@ -2,7 +2,7 @@
 //! wait that the user is told of, and the cores that leave the user waiting.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{Effect, Input, TimerId};
+use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, TimerId};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{Cost, JobKind, JobStatus, TurnAuthority};
@@ -99,9 +99,17 @@ fn sent(n: u64) -> (TraceCtx, Effect) {
     (in_turn(turn), Effect::Brain(cmd))
 }
 
-/// Question `n` is routed to the brain and sent.
+/// Question `n` is routed to the brain, and the user hears so.
+fn takes(n: u64) -> Vec<(TraceCtx, Effect)> {
+    let earcon = Effect::Audio(AudioCmd::Earcon(Earcon::Routed));
+    vec![routed(n, TurnRoute::Brain, "question"), (in_turn(turn(n)), earcon)]
+}
+
+/// Question `n` is taken and sent at once.
 fn asks(n: u64) -> Vec<(TraceCtx, Effect)> {
-    vec![routed(n, TurnRoute::Brain, "question"), sent(n)]
+    let mut effects = takes(n);
+    effects.push(sent(n));
+    effects
 }
 
 fn takes_back(n: u64) -> (TraceCtx, Effect) {
@@ -171,10 +179,8 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
     for end in [done(one), exited()] {
         broken(History::asked().step(end.clone(), vec![]), "the user was told nothing");
 
-        let mut cue = History::default();
-        let mut effects = asks(1);
-        effects.push(shows(Some("Thinking..."), None));
-        assert_eq!(cue.step(other(), effects), Ok(()), "the cue shows");
+        let mut cue = History::asked();
+        assert_eq!(cue.step(answers(one), vec![shows(Some("Thinking..."), None)]), Ok(()));
         broken(cue.step(end.clone(), vec![shows(None, None)]), "the user was told nothing");
 
         let mut notice = History::asked();
@@ -187,6 +193,27 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
         assert_eq!(same.step(other(), vec![old.clone()]), Ok(()), "an older answer shows");
         assert_eq!(same.step(other(), asks(1)), Ok(()), "asked");
         broken(same.step(end, vec![old]), "the user was told nothing");
+    }
+}
+
+#[test]
+fn a_question_that_is_taken_gives_a_sign_in_that_step() {
+    let route = || routed(1, TurnRoute::Brain, "question");
+    let mut seen = History::default();
+    assert_eq!(
+        seen.step(other(), vec![route(), sent(1), shows(Some("Thinking..."), None)]),
+        Ok(())
+    );
+    let newer = vec![takes_back(1), routed(2, TurnRoute::Brain, "question"), sent(2)];
+    assert_eq!(seen.step(other(), newer), Ok(()), "the cue still shows");
+    for effects in [
+        vec![route(), sent(1)],
+        vec![route(), sent(1), shows(Some("Rivers"), None)],
+        vec![route(), sent(1), (in_turn(turn(1)), Effect::Audio(AudioCmd::Earcon(Earcon::Done)))],
+        // One that still waits for the device is taken all the same.
+        vec![route()],
+    ] {
+        broken(History::default().step(other(), effects), "nothing said so");
     }
 }
 
@@ -251,8 +278,7 @@ fn a_question_has_its_end_on_its_way_from_the_start() {
 fn a_question_waits_no_longer_than_the_device_to_be_asked() {
     let waits = || {
         let mut history = History::default();
-        let route = vec![routed(1, TurnRoute::Brain, "question")];
-        assert_eq!(history.step(other(), route), Ok(()), "the device still has to report");
+        assert_eq!(history.step(other(), takes(1)), Ok(()), "the device still has to report");
         history.now_ms = 100;
         assert_eq!(history.step(other(), vec![]), Ok(()), "as long as the core waits");
         history

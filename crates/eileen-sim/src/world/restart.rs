@@ -46,7 +46,8 @@ impl World {
     /// the next input the core takes is its first. Invariant 9's call watch keeps whether the
     /// microphone is taken and forgets the turns the old core heard; its mute watch takes the
     /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old
-    /// core's utterance, and invariant 11's forgets the old core's answers and turns.
+    /// core's utterance, invariant 11's forgets the old core's answers and turns, and invariant
+    /// 18's the question it waited for, which goes with its brain.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
         // The core's own counter (`eileen_core`'s `mute` module), absent from older snapshots.

@@ -938,7 +938,8 @@ impl Brain {
                     return;
                 }
                 let Some(promoted) = self.slots.remove(slot) else { return };
-                // A spare still loading becomes ready as the primary only.
+                // A spare still loading becomes ready as the primary only. So does one that is
+                // dying, unlike in the harness, which is for the day the core promotes any.
                 let number = promoted.number;
                 due.drop_where(|input| {
                     if let Input::Brain(BrainEvent::Ready { instance, .. }) = input {
