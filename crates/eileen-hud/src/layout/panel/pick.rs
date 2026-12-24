@@ -9,7 +9,7 @@ use eileen_contracts::hud::{ContactItem, HudInput};
 use eileen_contracts::ids::SkillId;
 use eileen_contracts::record::BlobRef;
 
-use super::{Block, Button, Cell, INNER, Panel, SMALL, Tone, lines_needed, shown};
+use super::{Block, Button, Cell, Ctx, FINE, Panel, READ, Tone, Words, shown};
 
 /// The most images on a contact sheet (BUILD.md section 2.7: up to nine thumbnails).
 const MAX_CONTACTS: usize = 9;
@@ -18,8 +18,9 @@ const MAX_DRAFT_LINES: usize = 200;
 /// The most rows one line of a draft takes. A longer line cannot be shown whole, so nothing that
 /// includes it can be approved from the panel.
 const MAX_LINE_ROWS: u8 = 12;
-/// The most characters of one draft line read for the panel, past what [`MAX_LINE_ROWS`] holds.
-const LINE_CHARS: usize = 2_000;
+/// The most characters of one draft line read for the panel: with its number, more than a
+/// [`Words`] reads, so a line that was not read to its end never counts as shown whole.
+const LINE_CHARS: usize = READ;
 /// The most characters of a label or a registry field read for the panel.
 const FIELD_CHARS: usize = 500;
 /// "Approve line <n>"'s width.
@@ -33,12 +34,13 @@ pub(super) fn confirm(
     question: &str,
     options: &[String],
     id: u64,
+    ctx: Ctx<'_>,
 ) -> Panel {
     let mut blocks = Vec::new();
     if let Some(image) = image {
         blocks.push(Block::Image(image.clone()));
     }
-    blocks.push(Block::body(question.to_owned(), 4));
+    blocks.push(Block::body(question, 4, ctx));
     let choices = options.iter().zip(0..=u8::MAX).map(|(label, option)| {
         let input = HudInput::Answer { id, option };
         Button { label: label.clone(), input, width: 0 }
@@ -50,7 +52,7 @@ pub(super) fn confirm(
 /// Up to nine images in rows of three, each numbered with its label. A click on one sends
 /// `Answer` with the sheet's id and the image's place, from 0. The images are one block, so a
 /// short work area shows all of them or none.
-pub(super) fn contact_sheet(items: &[ContactItem], id: u64) -> Panel {
+pub(super) fn contact_sheet(items: &[ContactItem], id: u64, ctx: Ctx<'_>) -> Panel {
     let cells = items
         .iter()
         .take(MAX_CONTACTS)
@@ -61,8 +63,8 @@ pub(super) fn contact_sheet(items: &[ContactItem], id: u64) -> Panel {
             input: HudInput::Answer { id, option },
         })
         .collect();
-    let blocks =
-        vec![Block::Cells(cells), Block::line("Click the one you mean.".to_owned(), Tone::Dim, 1)];
+    let hint = Block::line("Click the one you mean.", Tone::Dim, 1, ctx);
+    let blocks = vec![Block::Cells(cells), hint];
     Panel { title: "Which one?".to_owned(), blocks }
 }
 
@@ -72,17 +74,14 @@ pub(super) fn contact_sheet(items: &[ContactItem], id: u64) -> Panel {
 /// draft" after its last line, so the button shows only when every line does: never past 200
 /// lines, never when one line is longer than [`MAX_LINE_ROWS`] rows, and never when the work
 /// area cuts the panel. An empty `held` means the draft is held whole.
-pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32]) -> Panel {
+pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32], ctx: Ctx<'_>) -> Panel {
     let whole = held.is_empty();
-    let mut blocks = vec![Block::line(
-        if whole {
-            "Read the whole draft before approving it.".to_owned()
-        } else {
-            "Some lines wait for your approval.".to_owned()
-        },
-        Tone::Dim,
-        2,
-    )];
+    let wanted = if whole {
+        "Read the whole draft before approving it."
+    } else {
+        "Some lines wait for your approval."
+    };
+    let mut blocks = vec![Block::line(wanted, Tone::Dim, 2, ctx)];
     let mut too_long = None;
     let mut lines = draft.lines().zip(1_u32..);
     for (line, number) in lines.by_ref().take(MAX_DRAFT_LINES) {
@@ -93,8 +92,9 @@ pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32]) -> Panel 
             (false, false) => Tone::Dim,
         };
         let content = format!("{number}  {}", shown(line, LINE_CHARS));
-        let fits = lines_needed(&content, INNER, SMALL) <= usize::from(MAX_LINE_ROWS);
-        blocks.push(Block::line(content, tone, MAX_LINE_ROWS));
+        let words = Words::new(&content, ctx.inner(), FINE, MAX_LINE_ROWS, ctx);
+        let fits = words.fits();
+        blocks.push(Block::Text { words, tone });
         if !fits {
             too_long.get_or_insert(number);
         }
@@ -107,12 +107,12 @@ pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32]) -> Panel 
                 let why = format!(
                     "Line {number} is too long to show whole, so it cannot be approved here."
                 );
-                Block::line(why, Tone::Warn, 2)
+                Block::line(&why, Tone::Warn, 2, ctx)
             });
         }
     }
     if lines.next().is_some() {
-        blocks.push(Block::line("The rest was cut.".to_owned(), Tone::Dim, 1));
+        blocks.push(Block::line("The rest was cut.", Tone::Dim, 1, ctx));
     } else if whole {
         blocks.push(match too_long {
             None => {
@@ -123,7 +123,7 @@ pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32]) -> Panel 
                 let why = format!(
                     "Line {number} is too long to show whole, so the draft cannot be approved here."
                 );
-                Block::line(why, Tone::Warn, 2)
+                Block::line(&why, Tone::Warn, 2, ctx)
             }
         });
     }
@@ -146,38 +146,40 @@ pub(super) struct Route<'a> {
 /// Accepting it is a Safety settings change that needs its own approval, so the panel only
 /// says how to start it by voice. A publisher that is not the app's maker is said so, in the
 /// warning colour (BUILD.md section 6, WP5: the squatter entry).
-pub(super) fn route_proposal(route: &Route<'_>) -> Panel {
+pub(super) fn route_proposal(route: &Route<'_>, ctx: Ctx<'_>) -> Panel {
     let publisher = match (route.publisher, route.from_app_vendor) {
         (Some(name), true) => (format!("Published by {name}, the app's maker"), Tone::Plain),
         (Some(name), false) => (format!("Published by {name}, not by the app's maker"), Tone::Warn),
         (None, _) => ("The publisher is not verified".to_owned(), Tone::Warn),
     };
     let verified = if route.verified {
-        ("Matched to a registry entry".to_owned(), Tone::Plain)
+        ("Matched to a registry entry", Tone::Plain)
     } else {
-        ("Not matched to a registry entry".to_owned(), Tone::Warn)
+        ("Not matched to a registry entry", Tone::Warn)
     };
     let package = route.package.map_or_else(
         || "No package".to_owned(),
         |name| format!("Package {}", shown(name, FIELD_CHARS)),
     );
+    let source = format!("Source: {}", shown(route.source_url, FIELD_CHARS));
     let blocks = vec![
-        Block::entry(shown(route.server, FIELD_CHARS), package, Tone::Plain, None),
-        Block::line(publisher.0, publisher.1, 2),
-        Block::line(verified.0, verified.1, 1),
-        Block::line(format!("Source: {}", shown(route.source_url, FIELD_CHARS)), Tone::Plain, 2),
+        Block::entry(shown(route.server, FIELD_CHARS), &package, Tone::Plain, None, ctx),
+        Block::line(&publisher.0, publisher.1, 2, ctx),
+        Block::line(verified.0, verified.1, 1, ctx),
+        Block::line(&source, Tone::Plain, 2, ctx),
         Block::Heading("Claude's note, not checked".to_owned()),
-        Block::line(shown(route.note, FIELD_CHARS), Tone::Dim, 6),
-        Block::line("Say \"add that server\" to start adding it.".to_owned(), Tone::Plain, 2),
+        Block::line(&shown(route.note, FIELD_CHARS), Tone::Dim, 6, ctx),
+        Block::line("Say \"add that server\" to start adding it.", Tone::Plain, 2, ctx),
     ];
     Panel { title: format!("A server for {}", route.app), blocks }
 }
 
 /// The voices to pick from, each with the phrase that picks it.
-pub(super) fn voice_picker(voices: &[String]) -> Panel {
-    let blocks = voices
-        .iter()
-        .map(|voice| Block::entry(voice.clone(), format!("Say \"use {voice}\""), Tone::Plain, None))
-        .collect();
+pub(super) fn voice_picker(voices: &[String], ctx: Ctx<'_>) -> Panel {
+    let voice = |voice: &String| {
+        let say = format!("Say \"use {voice}\"");
+        Block::entry(voice.clone(), &say, Tone::Plain, None, ctx)
+    };
+    let blocks = voices.iter().map(voice).collect();
     Panel { title: "Pick a voice".to_owned(), blocks }
 }

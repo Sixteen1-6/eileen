@@ -104,6 +104,8 @@ pub enum BrainExit {
     CliTooOld,
     /// Nobody is signed in to the CLI, or its sign-in does not work.
     SignedOut,
+    /// Somebody is signed in, and the vendor does not serve that account.
+    Account(AccountProblem),
     /// It was not ready within the init deadline, or fell silent during a turn.
     TimedOut,
     /// The settings name a route this version does not run, or a model name that stands for no
@@ -112,6 +114,21 @@ pub enum BrainExit {
     /// None of the others: a crash, or a cause that only the log explains.
     #[default]
     Other,
+}
+
+/// Why the vendor does not serve the account that a CLI is signed in to, without any vendor text.
+/// Signing in to the same account again changes nothing, so none of these is a missing sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountProblem {
+    /// Its billing is not in order: the credit it pays with is used up, or a payment failed.
+    Unpaid,
+    /// The vendor suspended it.
+    OnHold,
+    /// The vendor wants its owner, or its organization, verified first.
+    Unverified,
+    /// Its organization has turned off subscription access for the CLI.
+    SubscriptionOff,
 }
 
 /// To the brain driver; every command names a slot.
@@ -253,14 +270,15 @@ pub enum WorkerEvent {
         /// The process id.
         pid: u32,
     },
-    /// A policy check failed. The session's exit follows.
+    /// The session cannot go on: a check of the harness failed, the vendor does not serve the
+    /// account, or it took too long to start. Its exit follows.
     Refused {
         /// Why the driver killed the session.
         reason: WorkerRefusal,
     },
 }
 
-/// Why the harness refused a worker, without any vendor text or paths.
+/// Why the harness killed a worker's session that cannot go on, without any vendor text or paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerRefusal {
@@ -271,6 +289,10 @@ pub enum WorkerRefusal {
     /// The CLI is older than the oldest whose guard hook blocks when it fails, or gave no
     /// version that can be read.
     CliTooOld,
+    /// The vendor does not serve the account that the CLI is signed in to, as a turn showed.
+    Account(AccountProblem),
+    /// It was not ready within the init deadline, or did not begin its job within it.
+    TimedOut,
 }
 
 /// To a worker session.
@@ -632,6 +654,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainSlot>();
     r.add::<BrainEvent>();
     r.add::<BrainExit>();
+    r.add::<AccountProblem>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
     r.add::<WorkerRefusal>();

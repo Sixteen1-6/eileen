@@ -11,8 +11,8 @@
 //! contracts, with the monitor's DPI and the HUD's scale already applied. A [`Frame`] holds two
 //! layers, one per window: the click-through overlay and the strip, the only window that takes
 //! clicks. The strip's window stays above the overlay's, so nothing on the overlay can cover a
-//! control. Text is placed in a box with a line limit and the renderer fits it there, trimming
-//! with an ellipsis, so the layout needs no font. Each layer's items draw in order, later on top.
+//! control. Text is placed in a box with room for the lines that the engine drawing it counted
+//! ([`crate::text`]), so the layout needs no font. Each layer's items draw in order, later on top.
 
 use std::fmt;
 
@@ -101,8 +101,18 @@ pub enum Item {
     },
 }
 
-/// Text fitted into a box: centred vertically in it, wrapped at its width, and drawn from its
-/// left edge or centred across it.
+/// Text fitted into a box: centred vertically in it, and drawn from its left edge or centred
+/// across it.
+///
+/// The layout asks the engine that draws a text how many lines it takes
+/// ([`crate::text::TextMeasure`]), so the engine draws it the way it measured it:
+///
+/// - It wraps at the box's width: at a line break in the text, else between words, and inside a
+///   word only when the word is wider than the box.
+/// - When the box has room for several lines, each takes the same part of its height, whatever
+///   line height the font asks for.
+/// - It draws nothing outside the box, and reads the box from left to right even when the text
+///   starts with a script that does not, so another party's text never changes sides.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Text {
     /// The box.
@@ -115,8 +125,10 @@ pub struct Text {
     pub weight: Weight,
     /// The colour.
     pub colour: Rgba,
-    /// The most lines it may wrap to; past that, the renderer trims it with an ellipsis.
+    /// The lines the box has room for.
     pub max_lines: u8,
+    /// Which lines show when the text takes more.
+    pub keep: Keep,
     /// Where the lines sit across the box.
     pub align: Align,
 }
@@ -130,9 +142,20 @@ impl fmt::Debug for Text {
             .field("weight", &self.weight)
             .field("colour", &self.colour)
             .field("max_lines", &self.max_lines)
+            .field("keep", &self.keep)
             .field("align", &self.align)
             .finish()
     }
+}
+
+/// Which lines of a text show when it takes more than its box has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Keep {
+    /// The first ones, the last of them ending in an ellipsis.
+    First,
+    /// The last ones, as live captions show them: a word that streams in joins the last line, and
+    /// no word that shows moves until a new line begins.
+    Last,
 }
 
 /// Where text sits across its box.
