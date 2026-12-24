@@ -31,8 +31,8 @@
 //! # Invariants
 //!
 //! - Bridge replies are parsed as JSON, never compared as strings (the fuzzed `resolve_reply`
-//!   parser; WP6 acceptance 6). A request is sent at most once, and what it changes counts only
-//!   once Resolve shows it.
+//!   parser; WP6 acceptance 6). A request is sent at most once and names the clip it changes, and
+//!   that counts only once Resolve shows it, where Resolve can (see [`resolve::bridge::methods`]).
 //! - "Official" is never said of a route: the publisher's verified namespace is shown, and
 //!   `from_app_vendor` comes only from `app-vendors.toml` (WP6 acceptance 8; see [`routes`]).
 //! - Code, shells and unclassified paths open at tier 2 on the HUD only, protected paths at

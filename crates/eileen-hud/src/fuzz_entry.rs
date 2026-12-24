@@ -17,6 +17,7 @@ use crate::protocol::{
     decode_state, encode_input, encode_state,
 };
 use crate::session::{Click, MIN_SETTLE, Session, UNMUTE_SETTLE};
+use crate::text::FixedWidth;
 
 /// The monitors a state is drawn on: an ordinary one, a dense one to its left, and one too small
 /// for the HUD at its full size.
@@ -37,7 +38,7 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
 /// strip has two things to click, so one click never has two meanings, and a click on each control
 /// sends that control's input once it has settled.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
-    let mut session = Session::new(screen, MIN_SETTLE);
+    let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
     if session.state_line(data, WallTime(1_765_000_000_000_000)).is_err() {
         return Ok(());
     }

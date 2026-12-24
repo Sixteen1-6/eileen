@@ -108,11 +108,18 @@ pub enum Code {
     NoResolve,
     /// No project is open.
     NoProject,
+    /// The project has no current timeline.
+    NoTimeline,
+    /// There is no clip under the playhead, or the project's timelines no longer have the one asked
+    /// for.
+    NoItem,
     /// The open project could not be saved, so no other was opened in its place.
     Unsaved,
+    /// Resolve is playing. A change of page can then hang it until the user stops it.
+    Playing,
     /// Resolve is rendering. Another project or timeline can then hang the render for good.
     Rendering,
-    /// Resolve said no, and did not do it.
+    /// Resolve said no, and nothing has changed.
     Refused,
     /// Resolve gave nothing at all, as while one of its windows waits for the user.
     NoAnswer,
@@ -120,7 +127,7 @@ pub enum Code {
     BadArgument,
     /// The bridge does not know the method.
     UnknownMethod,
-    /// Something else, such as an error in the script.
+    /// Something else, such as an error in the script, or a change that was left half done.
     #[serde(other)]
     Other,
 }
