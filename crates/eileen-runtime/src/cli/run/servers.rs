@@ -72,7 +72,8 @@ pub struct ServerParts {
     /// The tools the dispatcher serves, each to the roles whose toolsets hold it: only those
     /// something in this process answers.
     pub tools: Vec<ToolSpec>,
-    /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
+    /// The name of the owner's pipe: [`OWNER_PIPE`], or another one for a process that can run
+    /// beside the one that has it, such as a Mesh node or a test.
     pub owner_pipe: String,
     /// The path of this run's session file, by which the sessions the user starts find it
     /// (`eileen-shim --role session --file <path>`). It is written once both pipes exist and
