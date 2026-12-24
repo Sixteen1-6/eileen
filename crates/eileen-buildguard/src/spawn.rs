@@ -28,6 +28,7 @@
 //! stand-in rustc).
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -63,6 +64,8 @@ pub struct CargoInvocation {
     pub quiet: bool,
     /// A pipe for stdout ([`CargoChild::take_stdout`]), with null stdin and stderr.
     pub piped_stdout: bool,
+    /// A file for stdout and stderr, with a null stdin (see [`Self::logged_to`]).
+    pub log: Option<PathBuf>,
     /// An ordinary child that stays in the caller's Job Object (on Unix, its process group and
     /// nice value) instead of one in a fresh container of its own (see [`Self::in_caller_job`]).
     pub in_caller_job: bool,
@@ -91,6 +94,7 @@ impl CargoInvocation {
             cwd: None,
             quiet: false,
             piped_stdout: false,
+            log: None,
             in_caller_job: false,
         }
     }
@@ -118,6 +122,15 @@ impl CargoInvocation {
     #[must_use]
     pub const fn piped_stdout(mut self) -> Self {
         self.piped_stdout = true;
+        self
+    }
+
+    /// Writes the child's stdout and stderr to `file`, replacing it, with a null stdin, so
+    /// several children can run side by side without mixing their output. It wins over
+    /// [`Self::quiet`] and [`Self::piped_stdout`].
+    #[must_use]
+    pub fn logged_to(mut self, file: impl Into<PathBuf>) -> Self {
+        self.log = Some(file.into());
         self
     }
 
@@ -175,7 +188,10 @@ pub fn spawn_cargo(invocation: &CargoInvocation) -> io::Result<CargoChild> {
     if let Some(cwd) = &invocation.cwd {
         command.current_dir(cwd);
     }
-    if invocation.quiet || invocation.piped_stdout {
+    if let Some(log) = &invocation.log {
+        let file = File::create(log)?;
+        command.stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file);
+    } else if invocation.quiet || invocation.piped_stdout {
         let stdout = if invocation.piped_stdout { Stdio::piped() } else { Stdio::null() };
         command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null());
     }
@@ -351,11 +367,28 @@ impl Drop for CargoChild {
 
 #[cfg(test)]
 mod tests {
+    use super::{CargoInvocation, spawn_cargo};
+
+    #[test]
+    fn a_logged_child_writes_both_its_streams_to_the_file() {
+        let log = std::env::temp_dir().join(format!("eileen-guard-log-{}", std::process::id()));
+        std::fs::write(&log, "an older run").unwrap();
+        let script = if cfg!(windows) {
+            CargoInvocation::program("cmd", ["/c", "echo out& echo err 1>&2"])
+        } else {
+            CargoInvocation::program("sh", ["-c", "echo out; echo err >&2"])
+        };
+        let mut child = spawn_cargo(&script.quiet().logged_to(&log)).unwrap();
+        assert!(child.wait().unwrap().success(), "the script ran");
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+        assert_eq!(lines, ["out", "err"], "both streams, in order, and nothing older");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_program_that_cannot_start_exits_127_through_nice() {
-        use super::{CargoInvocation, spawn_cargo};
-
         let missing = CargoInvocation::program("/nonexistent/eileen-buildguard-test", [""; 0]);
         let mut child = spawn_cargo(&missing.quiet()).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(127), "nice could not start it");

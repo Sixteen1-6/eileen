@@ -42,6 +42,7 @@ mod spans;
 mod style;
 mod tidy;
 
+pub(crate) use fuzz::Entry as FuzzEntry;
 pub(crate) use style::{MAX_PHRASE, entry_hash, word_count};
 
 use std::collections::BTreeMap;
@@ -248,6 +249,11 @@ enum LintError<'a> {
 #[cfg(test)]
 pub(crate) fn run(tree: &impl Tree) -> Result<Vec<Finding>, TreeError> {
     Ok(inspect(tree, Some(tree))?.findings)
+}
+
+/// Each fuzz target of the working tree at `root` with its entry, as check 17 reads them.
+pub(crate) fn fuzz_entries(root: &Path) -> Result<BTreeMap<String, Option<FuzzEntry>>, TreeError> {
+    fuzz::entries(&FsTree::open(root, Scope::All)?)
 }
 
 /// The numbered checks keep their own view of the tree, excluding every target directory.

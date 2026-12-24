@@ -107,6 +107,12 @@ impl GitRepo {
         &self.base
     }
 
+    /// Whether the working tree holds exactly the commit it is on, with no new file that git
+    /// does not ignore.
+    pub(crate) fn is_clean(&self) -> Result<bool, RepoError> {
+        Ok(self.git_ok(&["status", "--porcelain"], &[0])?.stdout.is_empty())
+    }
+
     /// The content of a file at the base commit, or `None` when it does not exist there.
     pub(crate) fn read_base(&self, path: &str) -> Result<Option<String>, RepoError> {
         self.read_at(&self.base, path)
