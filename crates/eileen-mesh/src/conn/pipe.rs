@@ -31,8 +31,6 @@ pub(super) struct Pipe<S> {
     /// Whether the line was given anything.
     answered: bool,
     start: Instant,
-    heard_at: Duration,
-    queued_at: Duration,
 }
 
 impl<S> fmt::Debug for Pipe<S> {
@@ -55,8 +53,6 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
             deaf: false,
             answered: false,
             start: Instant::now(),
-            heard_at: Duration::ZERO,
-            queued_at: Duration::ZERO,
         }
     }
 
@@ -65,12 +61,9 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         self.start.elapsed()
     }
 
-    pub(super) const fn heard_at(&self) -> Duration {
-        self.heard_at
-    }
-
-    pub(super) const fn queued_at(&self) -> Duration {
-        self.queued_at
+    /// What [`Pipe::now`] was `at`, for others who read the same clock.
+    pub(super) fn instant(&self, at: Duration) -> Instant {
+        self.start + at
     }
 
     pub(super) const fn unsent(&self) -> usize {
@@ -88,13 +81,12 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
     }
 
     /// Where to append what is to be sent.
-    pub(super) fn out(&mut self) -> &mut Vec<u8> {
-        self.queued_at = self.now();
+    pub(super) const fn out(&mut self) -> &mut Vec<u8> {
         &mut self.out
     }
 
     pub(super) fn queue(&mut self, bytes: &[u8]) {
-        self.out().extend_from_slice(bytes);
+        self.out.extend_from_slice(bytes);
     }
 
     /// Reads the dialer's hello, before there is a line.
@@ -180,14 +172,8 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         bytes: &[u8],
         events: &mut VecDeque<Event>,
     ) -> Result<(), End> {
-        let now = self.now();
-        self.heard_at = now;
         self.answered = true;
-        let before = self.out.len();
-        events.extend(line.receive(bytes, now, &mut self.out)?);
-        if self.out.len() > before {
-            self.queued_at = now;
-        }
+        events.extend(line.receive(bytes, self.now(), &mut self.out)?);
         Ok(())
     }
 

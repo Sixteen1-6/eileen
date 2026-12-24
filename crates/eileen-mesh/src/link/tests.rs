@@ -24,8 +24,8 @@ fn code() -> PairingCode {
 
 fn offer(code: PairingCode, expected: Option<Fingerprint>) -> Offer {
     let mut desk = Desk::default();
-    desk.open(code, expected, T0).unwrap();
-    desk.take(T0).unwrap()
+    desk.open(code, expected, T0);
+    desk.offer(T0).unwrap()
 }
 
 /// Two ends and the bytes under way to each.
@@ -306,31 +306,27 @@ fn the_fingerprint_from_a_qr_code_must_match() {
 }
 
 #[test]
-fn an_offer_serves_one_attempt_within_its_minute_and_failures_wait_longer() {
+fn a_code_serves_one_machine_within_its_minute() {
     let mut desk = Desk::default();
-    assert!(desk.take(T0).is_none(), "nothing offered");
-    desk.open(code(), None, T0).unwrap();
-    assert!(desk.take(T0 + CODE_LIFETIME).is_none(), "the code is a minute old");
-    desk.open(code(), None, T0).unwrap();
-    desk.withdraw();
-    assert!(desk.take(T0).is_none(), "withdrawn");
+    assert!(desk.offer(T0).is_none(), "nothing offered");
+    desk.open(code(), None, T0);
+    assert!(desk.offer(T0 + CODE_LIFETIME).is_none(), "the code is a minute old");
+    let tries = [(); 3].map(|()| desk.offer(T0).unwrap());
+    assert_eq!(tries.map(|offer| offer.claim()), [true, false, false], "the first that proves it");
+    assert!(desk.offer(T0).is_none(), "it is used up");
 
-    let mut now = T0;
-    for wait in [5, 10, 20, 40, 80, 160, 300, 300] {
-        desk.open(code(), None, now).unwrap();
-        assert!(desk.take(now).is_some(), "the first connection gets it");
-        assert!(desk.take(now).is_none(), "the second does not");
-        let refused = desk.open(code(), None, now);
-        assert_eq!(refused, Err(Duration::from_secs(wait)), "each failure waits longer");
-        now += Duration::from_secs(wait);
+    // Neither a withdrawn offer nor one that another replaced serves a connection that has it.
+    for replaced in [false, true] {
+        desk.open(code(), None, T0);
+        let offer = desk.offer(T0).unwrap();
+        if replaced {
+            desk.open(code(), None, T0);
+        } else {
+            desk.withdraw();
+        }
+        assert!(!offer.claim(), "replaced: {replaced}");
+        assert_eq!(desk.offer(T0).is_some(), replaced);
     }
-    desk.open(code(), None, now).unwrap();
-    desk.take(now).unwrap();
-    desk.paired();
-    assert_eq!(desk.open(code(), None, now), Ok(()), "a pairing clears the wait");
-    desk.take(now).unwrap();
-    let refused = desk.open(code(), None, now);
-    assert_eq!(refused, Err(BACKOFF_FIRST), "and the failures before it");
 }
 
 #[test]

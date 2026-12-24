@@ -166,7 +166,7 @@ async fn pair_once(
     let Net { near, far, run, .. } = net;
     let code: [u8; 20] = std::array::from_fn(|_| draw.byte());
     let mut desk = Desk::default();
-    desk.open(PairingCode::from_random(code), None, Duration::ZERO).unwrap();
+    desk.open(PairingCode::from_random(code), None, Duration::ZERO);
     let (fresh_near, fresh_far) = (draw.fresh(), draw.fresh());
     let ends = async {
         tokio::join!(
@@ -175,7 +175,7 @@ async fn pair_once(
                 dial_pairing(near, one, code, None, fresh_near).await?.settle(ready(true)).await
             },
             async {
-                let offer = || desk.take(Duration::ZERO);
+                let offer = || desk.offer(Duration::ZERO);
                 match accept(far, two, about(), offer, fresh_far).await? {
                     Accepted::Meeting(meeting) => meeting.settle(ready(true)).await,
                     Accepted::Linked(_) => panic!("it asked to pair"),

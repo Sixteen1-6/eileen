@@ -45,8 +45,8 @@ fn code() -> PairingCode {
 
 fn offer() -> Option<Offer> {
     let mut desk = Desk::default();
-    desk.open(code(), None, Duration::ZERO).unwrap();
-    desk.take(Duration::ZERO)
+    desk.open(code(), None, Duration::ZERO);
+    desk.offer(Duration::ZERO)
 }
 
 fn body(name: &str) -> Body {

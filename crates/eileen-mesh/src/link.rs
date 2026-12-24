@@ -3,7 +3,7 @@
 //!
 //! - [`MachineKeys`], [`Fingerprint`] and the one-use [`PairingCode`].
 //! - [`Hello`]: the few open bytes that choose the link's version, so it can be replaced.
-//! - [`Desk`]: the one pairing offer a machine has open, its minute and its backoff.
+//! - [`Desk`]: the one pairing offer a machine has open, for a minute and one machine.
 //! - [`Line`]: one connection, from its first byte to its last: the Noise handshake, the proof
 //!   that both ends finished it, and the records that carry messages.
 //!
@@ -35,7 +35,9 @@
 //!   key agreement (Paseo).
 //! - Better here: a version is chosen from a list instead of one being announced; an oversized
 //!   record is refused from its header; a stream cut short is told apart from one closed; the
-//!   ephemeral key comes from the caller and serves once, so the whole link replays in tests.
+//!   ephemeral key comes from the caller and serves once, so the whole link replays in tests;
+//!   a sign of life says what came of the other end's ([`Line::sign`]), so a line that is held
+//!   back shows.
 
 mod desk;
 mod hello;
@@ -47,7 +49,7 @@ mod tests;
 
 use thiserror::Error;
 
-pub use desk::{BACKOFF_FIRST, BACKOFF_MOST, CODE_LIFETIME, Desk, Offer};
+pub use desk::{CODE_LIFETIME, Desk, Offer};
 pub use hello::{Hello, MAGIC, MAX_BODY_BYTES, Purpose, VERSIONS};
 pub use keys::{
     CODE_CHARS, FINGERPRINT_CHARS, Fingerprint, KEY_BYTES, MachineKeys, PairingCode, PublicKey,

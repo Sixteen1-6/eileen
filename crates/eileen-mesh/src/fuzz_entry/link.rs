@@ -51,9 +51,9 @@ fn accept(hello: &Hello, keys: &MachineKeys, peer: PublicKey) -> Result<Line, Li
     let fresh = || Fresh::new([4; 33]);
     let linked = Line::accept_link(keys, hello, &[peer], fresh(), NOW);
     let mut desk = Desk::default();
-    let offered = desk.open(code(), None, NOW).is_ok();
-    match desk.take(NOW) {
-        Some(offer) if offered && linked.is_err() => {
+    desk.open(code(), None, NOW);
+    match desk.offer(NOW) {
+        Some(offer) if linked.is_err() => {
             Line::accept_pairing(keys, hello, &offer, fresh(), NOW)
         }
         _ => linked,
