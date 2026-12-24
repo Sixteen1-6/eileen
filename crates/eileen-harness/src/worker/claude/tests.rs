@@ -9,7 +9,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use eileen_contracts::harness::{
-    BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal, WorktreeSpec,
+    AccountProblem, BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
+    WorkerRefusal, WorktreeSpec,
 };
 use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::JobKind;
@@ -608,59 +609,81 @@ fn a_wait_for_its_exit_dropped_again_and_again_still_kills_it_at_its_deadline() 
 
 #[test]
 fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
-    runtime().block_on(async {
-        let (process, logged) = logging_process();
-        let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
-        let bad = Line::Init(Box::new(init("failed", None)));
-        // The check's read is dropped while the kill is still in flight.
-        let mut checking = Box::pin(worker.cli.on_line(bad));
-        assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-        drop(checking);
-        logged.send(()).unwrap();
-        assert_eq!(
-            timeout(HANG, worker.next_event()).await.unwrap(),
-            Some(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected })
-        );
-        let exit = timeout(HANG, worker.next_event()).await.unwrap();
-        assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
-        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
-    });
+    let unconnected = Line::Init(Box::new(init("failed", None)));
+    let unpaid = WorkerRefusal::Account(AccountProblem::Unpaid);
+    for (before, last, reason) in [
+        (None, unconnected, WorkerRefusal::EileenNotConnected),
+        (Some(call_failed("billing_error", NAMELESS)), failed_result(&json!({})), unpaid),
+    ] {
+        runtime().block_on(async {
+            let (process, logged) = logging_process();
+            let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
+            if let Some(line) = before {
+                assert!(worker.cli.on_line(line).await.is_none(), "the driver's own");
+            }
+            // The check's read is dropped while the kill is still in flight.
+            let mut checking = Box::pin(worker.cli.on_line(last));
+            assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+            drop(checking);
+            logged.send(()).unwrap();
+            assert_eq!(
+                timeout(HANG, worker.next_event()).await.unwrap(),
+                Some(WorkerEvent::Refused { reason })
+            );
+            let exit = timeout(HANG, worker.next_event()).await.unwrap();
+            assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
+            assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
+        });
+    }
+}
+
+/// Words of the CLI's that say nothing about the cause.
+const NAMELESS: &str = "Something failed.";
+
+/// The CLI's own message that a call to the model failed, marked with `error`.
+fn call_failed(error: &str, text: &str) -> Line {
+    let message = json!({ "role": "assistant", "model": "<synthetic>",
+                          "content": [{ "type": "text", "text": text }] });
+    let line = json!({ "type": "assistant", "error": error, "message": message });
+    parse(line.to_string().as_bytes(), &Redactor::new())
+}
+
+/// A failed `result` with [`NAMELESS`] words, but for what `other` says.
+fn failed_result(other: &Value) -> Line {
+    let mut line = json!({ "type": "result", "subtype": "success", "is_error": true,
+                           "num_turns": 1, "duration_ms": 1, "duration_api_ms": 0,
+                           "result": NAMELESS });
+    line.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+    parse(line.to_string().as_bytes(), &Redactor::new())
 }
 
 #[test]
 fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
-    let read = |line: Value| parse(line.to_string().as_bytes(), &Redactor::new());
-    let said = |error: &str, text: &str| {
-        read(json!({ "type": "assistant", "error": error, "message": {
-            "role": "assistant", "model": "<synthetic>",
-            "content": [{ "type": "text", "text": text }] } }))
-    };
-    let nameless = "Something failed.";
-    let missing = || said("authentication_failed", nameless);
-    let expired = || said("invalid_request", "Login expired \u{b7} Run /login to sign in again");
-    // A failed `result` with those words, but for what `other` says.
-    let end = |other: Value| {
-        let mut line = json!({ "type": "result", "subtype": "success", "is_error": true,
-                               "num_turns": 1, "duration_ms": 1, "duration_api_ms": 0,
-                               "result": nameless });
-        line.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
-        read(line)
-    };
-    let same = || end(json!({}));
+    let missing = || call_failed("authentication_failed", NAMELESS);
+    let on_hold = || call_failed("account_on_hold", NAMELESS);
+    let expired =
+        || call_failed("invalid_request", "Login expired \u{b7} Run /login to sign in again");
+    let limited = || call_failed("rate_limit", NAMELESS);
+    let same = || failed_result(&json!({}));
+    let went_well = || failed_result(&json!({ "is_error": false }));
+    let unnamed = call_failed("invalid_request", NAMELESS);
+    let refused = json!({ "api_error_status": 403 });
     let quoted = json!({ "result": null, "errors": ["gh: You are not logged in."] });
     runtime().block_on(async {
         let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
         for (lines, result, signed_out, what) in [
             (vec![missing()], same(), true, "the cause alone"),
             (Vec::new(), same(), false, "no cause, for that one had its result"),
-            (vec![said("rate_limit", nameless), missing()], same(), true, "the last cause"),
-            (vec![missing(), said("rate_limit", nameless)], same(), false, "not an earlier one"),
-            (vec![expired()], end(json!({ "result": "" })), true, "the message's own words"),
-            (vec![missing()], end(json!({ "api_error_status": 403 })), false, "a refused call"),
-            (vec![missing()], end(json!({ "is_error": false })), false, "a turn that went well"),
-            (vec![said("invalid_request", nameless)], end(quoted), false, "another program's"),
+            (vec![limited(), missing()], same(), true, "the last cause"),
+            (vec![missing(), limited()], same(), false, "not an earlier one"),
+            (vec![expired()], failed_result(&json!({ "result": "" })), true, "its own words"),
+            (vec![missing()], failed_result(&refused), false, "a refused call"),
+            (vec![missing()], went_well(), false, "a turn that went well"),
+            (vec![on_hold()], went_well(), false, "one that went well, whatever the cause"),
+            (vec![unnamed], failed_result(&quoted), false, "another program's"),
             // The model went on, or a new turn began: that cause is not this result's.
             (vec![missing(), Line::Assistant(Vec::new())], same(), false, "a message after it"),
+            (vec![on_hold(), Line::Assistant(Vec::new())], same(), false, "whatever it was"),
             (vec![missing(), Line::Partial], same(), false, "part of a message after it"),
             (
                 vec![missing(), Line::TextDelta(Untrusted::new("Hello".to_owned()))],

@@ -19,8 +19,10 @@
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
 //! - `next` checks every init before handing it to either driver. A CLI under
 //!   `locate::MIN_CLI`, a missing connection or a reported auto-memory folder (D77) kills the
-//!   session at that line (`init::check_init`). Only the worker sends the first init on to the core. Section 3.3.8 also requires the core to hold the worker's
-//!   `PreToolUse` until then, since the stdout reader can fall behind the CLI.
+//!   session at that line (`init::check_init`). Only the worker sends the first init on to the
+//!   core. Section 3.3.8 also requires the core to hold the worker's `PreToolUse` until then, since
+//!   the stdout reader can fall behind the CLI. A turn that failed because the vendor does not
+//!   serve the account kills the session too (`stream::sign_in`).
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
@@ -75,8 +77,8 @@ const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
 /// The shared driver passes on checked lines and exactly one exit per started session, with
-/// the refusal of an init it held back just before that exit. The exit carries the error the
-/// session was ended for, none when it exited by itself or was told to stop.
+/// the refusal of an init or a `result` it held back just before that exit. The exit carries the
+/// error the session was ended for, none when it exited by itself or was told to stop.
 pub(crate) enum Output {
     Line(Line),
     Refused(WorkerRefusal),
@@ -175,6 +177,13 @@ impl ClaudeSession {
         self.kill().await;
     }
 
+    /// [`Self::refuse`], for a reason that a worker gives the core.
+    async fn refuse_as(&mut self, refusal: WorkerRefusal) {
+        // Set before awaiting the kill so a dropped read cannot lose the reason.
+        self.refusal = Some(refusal);
+        self.refuse(super::refusal_error(refusal)).await;
+    }
+
     /// Kills the session for a fault in it, and logs the fault.
     async fn fail(&mut self, fault: DriverError) {
         if let Some(session) = &self.session {
@@ -193,9 +202,7 @@ impl ClaudeSession {
                 // Before the check, which these errors can explain.
                 log_load_errors(session.id, session.init.as_ref(), &init);
                 if let Err(refusal) = check_init(&init) {
-                    // Set before awaiting the kill so a dropped read cannot lose the reason.
-                    self.refusal = Some(refusal);
-                    self.refuse(super::refusal_error(refusal)).await;
+                    self.refuse_as(refusal).await;
                     return None;
                 }
                 session.init = Some((*init).clone());
@@ -229,8 +236,11 @@ impl ClaudeSession {
                 None
             }
             Line::Result(mut result) => {
-                if let Some(failed) = session.failed.take() {
-                    result.after(&failed);
+                let failed = session.failed.take();
+                // No later turn of this session can do better, and the CLI may stay up.
+                if let Some(problem) = failed.and_then(|failed| result.after(&failed)) {
+                    self.refuse_as(WorkerRefusal::Account(problem)).await;
+                    return None;
                 }
                 Some(Output::Line(Line::Result(result)))
             }

@@ -1,19 +1,42 @@
 //! A turn whose call to the model failed, as the stub plays it for the worker and the brain driver:
-//! the claude CLI answers with its own words in place of the model's. One that says that nobody is
-//! signed in tells a job so. The brain's own tests stand in `brain`.
+//! the claude CLI answers with its own words in place of the model's. When nobody is signed in, or
+//! the vendor does not serve the account, a job says so. The brain's own tests stand in `brain`.
 
 use std::fs;
 
-use eileen_contracts::harness::WorkerEvent;
+use eileen_contracts::harness::{AccountProblem, WorkerEvent, WorkerRefusal};
+use eileen_harness::DriverError;
 use serde_json::{Value, json};
 
-use super::worker::{Scratch, cancel, events_until, script, started};
+use super::worker::{
+    Scratch, cancel, events_until, faults, refusals, rest, script, started, with_logs,
+};
 
 /// What the CLI marks a message with that it wrote because its sign-in is missing.
 pub(super) const SIGN_IN: &str = "authentication_failed";
 
-/// Another failure: its mark, and what the CLI says about it.
-pub(super) const NO_CREDIT: (&str, &str) = ("billing_error", "Credit balance is too low");
+/// A failure that is not the account's: its mark, and what the CLI says about it.
+pub(super) const BUSY: (&str, &str) = ("overloaded", "API Error: Repeated 529 Overloaded errors");
+
+/// The failures that are the account's, each with its mark and what the CLI says about it, as the
+/// vendor's error reference has it. For an account to verify it has nothing, so those words are
+/// made up.
+pub(super) const ACCOUNTS: [(AccountProblem, &str, &str); 4] = [
+    (AccountProblem::Unpaid, "billing_error", "Credit balance is too low"),
+    (
+        AccountProblem::OnHold,
+        "account_on_hold",
+        "Your account is on hold and can't use Claude Code. View details or appeal: \
+         https://claude.ai/restricted",
+    ),
+    (AccountProblem::Unverified, "verification_required", "Please run /login once verified."),
+    (
+        AccountProblem::SubscriptionOff,
+        "oauth_org_not_allowed",
+        "Your organization has disabled Claude subscription access for Claude Code \u{b7} Use an \
+         Anthropic API key instead, or ask your admin to enable access",
+    ),
+];
 
 /// A turn whose call to the model failed: `text` in a failed `result`, as recorded for a CLI that
 /// is signed out (`docs/research/2026-10-subscription-harnesses.md`, lesson 2), after a message of
@@ -48,7 +71,7 @@ pub(super) fn failed_turn(turns: &str, init_first: bool, cause: &str, text: &str
 async fn a_signed_out_cli_fails_the_job_with_that_reason() {
     let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
     let never = (SIGN_IN, "Not logged in \u{b7} Please run /login");
-    for ((cause, text), signed_out) in [(never, true), (NO_CREDIT, false)] {
+    for ((cause, text), signed_out) in [(never, true), (BUSY, false)] {
         for init_first in [true, false] {
             let dir = Scratch::new();
             let path = dir.join("failed-turn.ndjson");
@@ -63,6 +86,32 @@ async fn a_signed_out_cli_fails_the_job_with_that_reason() {
             let said = |event| matches!(event, &WorkerEvent::AuthFailed { .. });
             assert_eq!(events.iter().any(said), signed_out, "{cause}: {events:?}");
             cancel(&mut worker).await;
+        }
+    }
+}
+
+/// Its mark alone tells it. The CLI may stay up after such a turn, but no later one can do better.
+#[test]
+fn an_account_the_vendor_does_not_serve_ends_the_session_with_that_reason() {
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    for (problem, cause, text) in ACCOUNTS {
+        for init_first in [true, false] {
+            let dir = Scratch::new();
+            let path = dir.join("failed-turn.ndjson");
+            fs::write(&path, failed_turn(&hold, init_first, cause, text)).unwrap();
+            let (events, logs) = with_logs(async {
+                let mut worker = started(&dir, path.to_str().unwrap()).await;
+                rest(&mut worker).await
+            });
+            let what = format!("{cause}, init first {init_first}: {events:?}");
+            let refused = WorkerEvent::Refused { reason: WorkerRefusal::Account(problem) };
+            let (init, end) = events.split_at(usize::from(init_first));
+            assert!(init.iter().all(|event| matches!(event, WorkerEvent::Init { .. })), "{what}");
+            let [first, WorkerEvent::Exited { .. }] = end else { panic!("{what}") };
+            assert_eq!(first, &refused, "in place of the turn's end: {what}");
+            assert_eq!(refusals(&logs), [DriverError::Account(problem).to_string()]);
+            assert_eq!(faults(&logs), [format!("a call to the model failed: {cause}")]);
+            assert!(!format!("{logs:?}").contains(text), "no CLI text in the log");
         }
     }
 }
