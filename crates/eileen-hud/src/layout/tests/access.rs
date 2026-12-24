@@ -14,7 +14,7 @@ use crate::protocol::samples::kind;
 /// Every state whose strip has something to click: a crowded HUD in each corner, a muted mic,
 /// every panel, drafts held both ways, the machine panel, a greyed heard line, and the first run
 /// with the consent box empty and ticked.
-fn states() -> Vec<HudState> {
+pub(super) fn states() -> Vec<HudState> {
     let mut states: Vec<_> = CORNERS.into_iter().map(crowded).collect();
     states.push(HudState { mic: MicState::Muted, ..state(Corner::TopRight) });
     let mut panels: Vec<HudPanel> = super::panels::all().into_iter().map(|(_, p)| p).collect();
@@ -65,6 +65,7 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
             "deny",
             "dismiss_panel",
             "first_run",
+            "fix",
             "mute",
             "run_heard_line",
             "set_setting",

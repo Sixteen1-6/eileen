@@ -9,6 +9,9 @@
 
 use eileen_contracts::desktop::sanitize;
 
+use super::bridge::methods::Names;
+use super::bridge::{Code, Failure};
+
 /// The most names a question offers.
 pub const MAX_OFFERED: usize = 3;
 /// The longest question, in characters (`ask_user`, BUILD.md section 3.3.9).
@@ -43,6 +46,20 @@ pub struct ProjectView {
     pub timelines: Vec<String>,
     /// The current timeline.
     pub current_timeline: Option<String>,
+}
+
+impl ProjectView {
+    /// What the bridge's `projects_recent` and `timelines` gave. When the second says that no
+    /// project is open, none is, whatever the first one saw. Any other failure says nothing of
+    /// the project.
+    pub fn read(projects: Names, timelines: Result<Names, Failure>) -> Result<Self, Failure> {
+        let recent = projects.names;
+        if let Err(Failure::Refused { code: Code::NoProject, .. }) = timelines {
+            return Ok(Self { recent, ..Self::default() });
+        }
+        let Names { names: timelines, current: current_timeline } = timelines?;
+        Ok(Self { project: projects.current, recent, timelines, current_timeline })
+    }
 }
 
 /// A name a question offers.
