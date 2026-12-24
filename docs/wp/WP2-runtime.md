@@ -1551,6 +1551,44 @@ Every pull request also meets the rules section 6.1 sets for every package.
   tables' formats are read by the tests alone; the other files of section 2.15 get their number
   when they are first written.
 
+- `amend/session-shim` (amendment, toward acceptance 4): the `session` role of `eileen-shim`, and
+  the file by which a session the user started finds the Eileen that is running (BUILD.md section
+  3.3.9). The file is `eileen_contracts::tools::SessionFile`, format 1: the owner pipe's name, the
+  process id of the Eileen that serves it, and the token. `eileen-shim --role session --file
+  <path>` reads it at each try to connect and checks the pipe's server as in every other role. With
+  no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
+  that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
+  alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
+  it is still its own. `eileen run` gives none, since it serves no tool of the `session` toolset;
+  a Mesh node (WP12) is to be the first that does.
+  - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
+    `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
+    (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
+  - **Taken.** An address and a secret in files that only the user can open, written once the
+    server listens and read again at each connect.
+  - **Better here.** Both clients send the secret to whoever listens at the address; here the OS
+    is asked first whether that is the process the file names, running `eileen` from the shim's
+    own folder. Bazel's server halts when another server has written over its files, so as not to
+    delete them; here the file is read before it is removed, and another run's stays.
+  - **What it does not protect.** Any program of the user can write the file, run the shim, or run
+    `eileen` itself. The module docs of `session_file` in `eileen-shim` and in `cli::run::servers`
+    list each case.
+  - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
+    `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
+    the_same_shim_in_a_job_of_eileen_s_is_refused,
+    a_session_file_that_names_another_process_gets_it_no_token,
+    the_shim_tells_a_server_that_is_not_the_core_nothing}`; here `cli::run::servers::tests::session_file` and
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`, whose
+    owner's caller now gets the pipe and the token from the file; in `eileen-mcp`,
+    `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`. Each line that keeps a
+    promise above was taken out once, and a test failed each time.
+  - **Not verified.** The Windows and Linux lines were read, not compiled, on the Mac this was
+    built on. The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+  - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
+    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
+    and `session` tools in `eileen run`.
+
 ## Surprises
 
 - process-wrap 10.0.1 keeps the handle of the Job Object it makes private (`JobObjectChild`

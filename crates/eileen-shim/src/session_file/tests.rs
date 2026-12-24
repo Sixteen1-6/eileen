@@ -3,7 +3,7 @@
 
 use std::env::temp_dir;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::id;
 
 use eileen_contracts::core_io::ShimRole;
@@ -88,7 +88,7 @@ fn a_missing_file_is_told_apart_from_one_that_does_not_read() {
 #[cfg(unix)]
 #[test]
 fn nothing_but_a_file_is_opened() {
-    assert_eq!(read(Path::new("/dev/zero")), Err(NoFile::NotAFile));
+    assert_eq!(read(&PathBuf::from("/dev/zero")), Err(NoFile::NotAFile));
 }
 
 /// Read whole, one of this length would need more memory than there is. macOS keeps such a file

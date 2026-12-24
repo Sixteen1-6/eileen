@@ -14,7 +14,8 @@
 //! - **A file a crash left, whose process id another program has now.** That program does not run
 //!   `eileen`, and mostly serves no pipe, so it is told nothing either.
 //! - **A file that names another pipe.** Only who serves it counts. Eileen's own other pipes
-//!   refuse this token and this role.
+//!   refuse this token and this role, and a name with a path in it, as a pipe of another
+//!   computer has on Windows, is not opened.
 //! - **A worker Eileen started** cannot use the role. Running this shim, it is inside its job;
 //!   connecting itself, it is not `eileen-shim`: the dispatcher refuses both. What it has the OS
 //!   start for it outside its job passes, as section 7 of BUILD.md says.

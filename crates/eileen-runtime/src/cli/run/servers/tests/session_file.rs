@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::SessionId;
+#[cfg(any(windows, target_os = "macos"))]
 use eileen_contracts::tools::{SESSION_FILE_FORMAT, SessionFile};
 use eileen_supervisor::ipc::IpcError;
 use eileen_trace::Redactor;
