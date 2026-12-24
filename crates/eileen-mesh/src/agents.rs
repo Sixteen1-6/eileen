@@ -123,6 +123,8 @@ struct Record {
     answered: Option<AnswerAgent>,
     /// The latest messages given.
     told: VecDeque<TellAgent>,
+    /// How many messages, its first task among them, still wait for their turn to end.
+    owed: usize,
 }
 
 /// The agents of one node.
@@ -304,6 +306,7 @@ impl Record {
             open: BTreeMap::new(),
             answered: None,
             told: VecDeque::new(),
+            owed: 0,
         }
     }
 
@@ -340,16 +343,22 @@ impl Record {
             AgentEvent::Settled { .. } if self.open.is_empty() => {
                 self.state = AgentState::Working;
             }
-            AgentEvent::Told { .. } if self.state == AgentState::Idle => {
-                self.state = AgentState::Working;
+            AgentEvent::Told { .. } => {
+                self.owed = self.owed.saturating_add(1);
+                if self.state == AgentState::Idle {
+                    self.state = AgentState::Working;
+                }
             }
             // Its first task went with the start, so it works from the moment it is ready.
             AgentEvent::Started { .. } => self.state = AgentState::Working,
             AgentEvent::Asked { .. } => self.state = AgentState::Waiting,
-            AgentEvent::TurnEnded { .. } => self.state = AgentState::Idle,
+            AgentEvent::TurnEnded { .. } => {
+                // One told meanwhile is next, so it is not idle yet.
+                self.owed = self.owed.saturating_sub(1);
+                self.state = if self.owed == 0 { AgentState::Idle } else { AgentState::Working };
+            }
             AgentEvent::Ended { .. } => self.state = AgentState::Ended,
             AgentEvent::Settled { .. }
-            | AgentEvent::Told { .. }
             | AgentEvent::Said { .. }
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }

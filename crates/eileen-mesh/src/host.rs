@@ -63,6 +63,10 @@ pub trait SessionStarter: Send + Sync {
 
     /// Runs one agent from its first task to its end. It reports [`AgentEvent::Started`] once the
     /// program is ready, and ends when [`Session::next`] gives nothing more.
+    ///
+    /// Each message, the first task among them, gets a turn of its own, in order, and one
+    /// [`AgentEvent::TurnEnded`]. A home that waits is told that the agent is idle only once every
+    /// message it sent has had its turn.
     fn run(&self, start: StartAgent, session: Session) -> Running;
 }
 

@@ -174,6 +174,8 @@ fn the_state_follows_what_the_session_does() {
     agents.record(id(1), AgentEvent::Started { model: None }, NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Working);
     agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Working, "the early message is next");
+    agents.record(id(1), turn_ended(), NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Idle);
     ask(&mut agents, name::TELL, &tell(1, 2, "next")).unwrap();
     assert_eq!(state(&mut agents, 1), AgentState::Working);
@@ -336,4 +338,22 @@ fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
     let answer = AnswerAgent { agent: id(1), question, answers: vec![long] };
     assert_eq!(refused(&mut agents, name::ANSWER, &answer), TOO_LARGE);
     assert_eq!(state(&mut agents, 1), AgentState::Waiting, "the question is still open");
+}
+
+#[test]
+fn an_agent_is_idle_only_once_every_message_had_its_turn() {
+    let mut agents = started();
+    ask(&mut agents, name::TELL, &tell(1, 1, "and the tests")).unwrap();
+    // Asked twice after a lost connection, told once.
+    ask(&mut agents, name::TELL, &tell(1, 1, "and the tests")).unwrap();
+    agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Working, "the second message is next");
+    agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Idle);
+    // A turn the agent began by itself owes nothing.
+    agents.record(id(1), turn_ended(), NOW);
+    ask(&mut agents, name::TELL, &tell(1, 2, "once more")).unwrap();
+    assert_eq!(state(&mut agents, 1), AgentState::Working);
+    agents.record(id(1), turn_ended(), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Idle);
 }
