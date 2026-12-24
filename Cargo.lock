@@ -1308,7 +1308,9 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-stdx",
+ "serde",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

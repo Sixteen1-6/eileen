@@ -9,7 +9,8 @@
 # so narrowed entries come first.
 #
 # A `[[site]]` names a web site by its hosts (each also covers its subdomains) and by the names
-# its pages put in their titles, which count only when a browser's address bar cannot be read.
+# its pages put in their titles, which count when the address bar's host is unknown or on no
+# listed site.
 
 # System tools: any input to them is tier 2.
 

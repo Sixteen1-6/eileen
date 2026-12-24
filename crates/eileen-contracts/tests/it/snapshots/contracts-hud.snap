@@ -100,7 +100,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "consent_own_voice": {
-          "description": "Whether the own-voice consent box is ticked.",
+          "description": "Whether the own-voice consent box is ticked. The core holds the one tick, set by\n[`HudInput::ConsentOwnVoice`] or by \"yes, use my voice\".",
           "type": "boolean"
         },
         "progress_pct": {
@@ -405,6 +405,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "Tick the first run's own-voice consent box, or empty it. Only a tick needs the `physical`\nflag: taking consent back is no harder than giving it, also where no click has the flag.",
+          "properties": {
+            "consent_own_voice": {
+              "additionalProperties": false,
+              "properties": {
+                "ticked": {
+                  "description": "The value the user asked for, not a flip, so a line sent twice changes nothing more.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ticked"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "consent_own_voice"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A first-run choice.",
           "properties": {
             "first_run": {
@@ -415,7 +438,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "description": "The choice."
                 },
                 "consent_own_voice": {
-                  "description": "Whether the own-voice consent box is ticked.",
+                  "description": "The own-voice consent box as the user saw it when choosing, false when none showed. It\nis consent only when the core's own tick agrees, so a choice that crosses a change of\nthe box records nobody.",
                   "type": "boolean"
                 }
               },
@@ -508,7 +531,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "What was clicked or typed."
         },
         "physical": {
-          "description": "Whether the click came with a Raw Input device handle.",
+          "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;\nalways false on Linux.",
           "type": "boolean"
         },
         "v": {
