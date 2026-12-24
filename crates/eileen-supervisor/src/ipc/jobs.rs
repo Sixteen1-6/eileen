@@ -29,10 +29,8 @@ pub struct PeerFacts {
     /// The keys of the registry's jobs it is in, in key order, each once. On Linux a job is its
     /// child and what descends from it, which a member cannot leave alone, so there is one key at
     /// most; a process whose job cannot be shown has no facts, only an error. On macOS a job is
-    /// the same, which a member cannot leave alone while the Eileen that started it lives: once
-    /// its parent has exited it is in none that can be shown, so its facts are an error. To the
-    /// next Eileen it is a process older than its own jobs, in none of them, as the user's own
-    /// processes are.
+    /// the same: once a member's parent has exited it is in none that can be shown, so its facts
+    /// are an error, to the Eileen that started it and to every other.
     pub jobs: Vec<JobKey>,
     /// Whether it is in any job the registry holds, keyed or not.
     pub in_any_job: bool,
