@@ -79,6 +79,7 @@ mod audio_watch;
 mod brain;
 mod handoffs;
 mod jobs;
+mod questions;
 mod rows;
 mod speeds;
 
@@ -93,6 +94,7 @@ pub(crate) use brain::BrainWatch;
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
+pub(crate) use questions::QuestionWatch;
 pub(crate) use rows::{
     RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
 };
@@ -113,6 +115,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (11, SpeedsWatch::NAME),
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
+    (18, QuestionWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section

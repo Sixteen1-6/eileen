@@ -73,6 +73,7 @@ impl World {
         self.sound.core_restarted(self.now_ms, muted, epoch);
         self.calls.core_restarted();
         self.speeds.core_restarted(muted);
+        self.questions.core_restarted();
         if self.facts.other_audio {
             let playing = Input::Activity(ActivityEvent::OtherAudio { playing: true });
             self.due.schedule(self.now_ms, playing);

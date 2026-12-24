@@ -5,12 +5,15 @@
 //! Times are a counter of records, not the clock, so a run's records are the same run after
 //! run and a child's close is ordered against its parent's exactly as the subscriber closed
 //! them. The check runs again only after a step that produced a record.
+//!
+//! The `brain.turn` spans still open say which question the core waits for, which invariant 18
+//! compares with the one it asked ([`Collector::waiting`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use eileen_trace::{EventRecord, SpanRecord};
+use eileen_trace::{EventRecord, SpanRecord, names};
 use serde_json::Value;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -28,6 +31,8 @@ const PROCESS: &str = "eileen";
 struct Records {
     spans: Vec<SpanRecord>,
     events: Vec<EventRecord>,
+    /// The `brain.turn` spans still open.
+    brain_turns: BTreeSet<u64>,
     clock: i64,
     /// A record arrived since the last check.
     changed: bool,
@@ -112,6 +117,21 @@ impl Collector {
     pub fn spans(&self) -> usize {
         self.lock().spans.len()
     }
+
+    /// The ids of the turns whose `brain.turn` span is open: the questions the core waits for.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<String> {
+        let mut records = self.lock();
+        let open: Vec<u64> = records.brain_turns.iter().copied().collect();
+        open.into_iter()
+            .map(|uid| {
+                let turn = records.span_mut(uid).and_then(|span| span.parent);
+                let turn = turn.and_then(|uid| records.span_mut(uid));
+                let id = turn.and_then(|turn| turn.fields.get("turn_id")).and_then(Value::as_str);
+                id.unwrap_or_default().to_owned()
+            })
+            .collect()
+    }
 }
 
 /// Writes spans and events into a [`Collector`].
@@ -137,6 +157,9 @@ where
         let parent = span.parent().and_then(|p| p.extensions().get::<Uid>().map(|uid| uid.0));
         let mut records = self.lock();
         let uid = u64::try_from(records.spans.len()).unwrap_or(u64::MAX).saturating_add(1);
+        if span.name() == names::BRAIN_TURN {
+            records.brain_turns.insert(uid);
+        }
         let start_us = records.tick();
         records.spans.push(SpanRecord {
             id: uid,
@@ -188,6 +211,7 @@ where
             return;
         };
         let mut records = self.lock();
+        records.brain_turns.remove(&uid);
         let end_us = records.tick();
         if let Some(span) = records.span_mut(uid) {
             span.end_us = Some(end_us);

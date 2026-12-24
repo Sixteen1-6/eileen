@@ -12,7 +12,8 @@ use eileen_contracts::ids::{Personal, TurnId};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
-    self, BRAIN_CRASH, BRAIN_FAIL, BUS_STALL, Faults, SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
+    self, BRAIN_CRASH, BRAIN_EMPTY, BRAIN_FAIL, BRAIN_NO_START, BUS_STALL, Faults, SPEECH_CRASH,
+    SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
 use eileen_sim::parts::{LOAD_MS, Process, SLOW_LOAD_MS};
@@ -217,6 +218,38 @@ fn a_failed_brain_turn_is_answered_with_an_apology() {
     );
     let spoken = spoken(&world);
     assert!(spoken.iter().any(|clause| clause.starts_with("Sorry")), "{spoken:?}");
+}
+
+/// A model may end its turn with nothing at all, most of all after a tool's result.
+#[test]
+fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
+    for (text, said) in [
+        ("Eileen, tell me about rivers", "Sorry, I could not get an answer to that."),
+        ("Eileen, create a file called hello dot txt", "Starting the hello file."),
+    ] {
+        let mut world = world_with("default", Faults::every(&[BRAIN_EMPTY]).unwrap());
+        settle(&mut world, LOAD_MS);
+        say(&mut world, 1, text);
+        settle(&mut world, 1_500);
+        assert_eq!(spoken(&world), [said], "{text}");
+    }
+}
+
+/// The question that starts the process is told why it did not start, and so is the next one.
+#[test]
+fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_CRASH, BRAIN_NO_START]).unwrap());
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 1_500);
+    let before = spoken(&world).len();
+    for (n, why) in [(2, "too old"), (3, "not signed in"), (4, "took too long")] {
+        say(&mut world, n, "Eileen, tell me about lakes");
+        settle(&mut world, 2_100);
+        let spoken = spoken(&world);
+        assert_eq!(spoken.len(), before + usize::try_from(n).unwrap() - 1, "{spoken:?}");
+        assert!(spoken.last().unwrap().contains(why), "{why}: {spoken:?}");
+    }
 }
 
 #[test]
