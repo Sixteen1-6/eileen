@@ -255,6 +255,16 @@ async fn what_cannot_be_stored_counts_until_eileen_ends() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_node_that_has_ended_has_said_goodbye() {
+    let wires = Wires::default();
+    wires.delay(HOME, SECOND / 100);
+    let (home, node) = connected(&wires).await;
+    // Whoever ran it may end the process at that moment.
+    home.close().await;
+    assert_eq!(node.other(), away(End::Closed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_node_dials_and_answers_nobody_before_it_runs() {
     let wires = Wires::default();
     let (home, node) = paired();

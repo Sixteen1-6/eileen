@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
-//! ([`link`]), what their nodes say over it ([`node`]), the agents a node runs ([`host`]), what
-//! their home asks and hears of them ([`remote`]), what everything above talks to ([`backend`]),
-//! and the client of an `OpenHarness` daemon ([`session`]). The tools and commands are to come.
+//! ([`link`]), what their nodes say over it ([`node`]), the node that keeps the links ([`serve`]),
+//! the agents it runs ([`host`]), what their home asks and hears of them ([`remote`]), what all
+//! above talks to ([`backend`]), and the client of an `OpenHarness` daemon ([`session`]).
 //!
 //! # Owns
 //!
@@ -31,8 +31,8 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - No randomness is read, and only [`conn`], [`host`] and [`remote`] wait on a clock: ids are a
-//!   count; creation and input ids, the upgrade's nonce and the mask keys are the caller's.
+//! - No randomness is read, and only [`conn`], [`host`], [`remote`] and [`serve`] wait on a
+//!   clock: what is random is the caller's, be it an id, a nonce or a mask key.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
 //!   built (`ops::tests`, the fuzz target).
@@ -59,7 +59,7 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
 //! - Layers: unit tests; every byte prefix of each fuzz seed (`it::fuzz_corpus`); two computers on
-//!   a bad network (`it::sim`); every [`backend::MeshBackend`] passes `tests/conformance`.
+//!   a bad network (`it::{sim, jobs}`); every [`backend::MeshBackend`] passes `tests/conformance`.
 //!
 //! # Traps
 //!
@@ -73,7 +73,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; S2 logs each connection, refusal and reconnect, never a frame's text.
+//! - [`serve`]: which computer came and went, by its id, and why. Never a frame's text or a label.
 //!
 //! # Do not change without a decision record
 //!
