@@ -32,8 +32,6 @@
 //! no open turn and an empty outbox at that instant: an end that was said and has not left the
 //! process yet would go with it ([`Unfit::Failing`](crate::lane::Unfit::Failing)).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::pending;

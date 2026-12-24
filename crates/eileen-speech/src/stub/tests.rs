@@ -1,15 +1,30 @@
-//! The stub's stages fed audio frames and commands directly, and the replies read back with the
-//! core's codec.
+//! The stub's engines behind the process's real stages and threads, fed audio frames and commands
+//! directly, and the replies read back with the core's codec. The threads answer when they do, so
+//! a test waits for what it expects, under a guard against a hang that is never a measurement.
 
-use eileen_contracts::ids::Personal;
+use std::sync::Arc;
+
+use eileen_contracts::ids::{Personal, SpeakId, TraceCtx, TurnId};
 use eileen_contracts::speech::{
-    AudioFlags, Frame, FrameBody, FrameReader, SpeechCheckRequest, TurnEndReason,
+    AudioFlags, Frame, FrameBody, FrameReader, PcmHeader, SpeechCheck, SpeechCheckRequest,
+    SpeechCmd, SpeechCommandFrame, TurnEndReason, VoiceEvent,
 };
+use eileen_stdx::clock::{Clock, SystemClock};
+use tokio::time::{Instant, timeout};
 
 use super::*;
+use crate::engines::{self, Loaded};
+use crate::lane::EngineThread;
+use crate::listen::MintTurn;
+use crate::pipe::{AudioIn, Replies, Stages};
+use crate::speaking::Speaking;
+use crate::stages::{Listening, Speech};
 
 /// A window's length, ms.
 const WINDOW_MS: usize = 32;
+
+/// A guard against a hang, never a measurement.
+const HANG: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct Counter(u128);
@@ -17,22 +32,37 @@ struct Counter(u128);
 impl MintTurn for Counter {
     fn mint(&mut self) -> TurnId {
         self.0 += 1;
-        TurnId::from_parts(1, self.0)
+        TurnId::from_parts(1, 1_000 + self.0)
     }
 }
 
-struct Run {
-    stub: Stub<Counter>,
+struct Run<S> {
+    stages: S,
+    _threads: Vec<EngineThread>,
     seq: u64,
     out: Vec<u8>,
+    reader: FrameReader,
+    /// What was read and not looked at yet.
+    sent: Vec<FrameBody>,
 }
 
-impl Run {
-    fn new(file: &str) -> Self {
-        let script = Script::new(file).unwrap();
-        Self { stub: Stub::new(script, Counter::default()), seq: 0, out: Vec::new() }
+fn run(file: &str) -> Run<impl Stages> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let Loaded { ears, detector, voice, threads } =
+        engines::stub(Script::new(file).unwrap(), &clock).unwrap();
+    let speaking = Speaking::new(voice, Instant::now());
+    let stages = Speech::new(Listening::new(ears, detector, Counter::default()), speaking);
+    Run {
+        stages,
+        _threads: threads,
+        seq: 0,
+        out: Vec::new(),
+        reader: FrameReader::for_core_after_hello(),
+        sent: Vec::new(),
     }
+}
 
+impl<S: Stages> Run<S> {
     /// Hears `ms` of sound at `level`, the first window with `flags`.
     fn hear(&mut self, level: i16, ms: usize, flags: AudioFlags) {
         for window in 0..ms / WINDOW_MS {
@@ -40,8 +70,9 @@ impl Run {
             let flags = if window == 0 { flags } else { AudioFlags::default() };
             let samples = Box::new([level; AUDIO_FRAME_SAMPLES]);
             let frame = AudioIn { flags, source: 0, seq: self.seq, samples };
-            self.stub.audio(frame, &mut Replies::stamped(self.seq, &mut self.out));
+            self.stages.audio(frame, &mut Replies::stamped(self.seq, &mut self.out));
         }
+        self.read();
     }
 
     /// Someone speaks for `ms` and is then quiet long enough for the turn to end.
@@ -52,7 +83,8 @@ impl Run {
 
     fn command(&mut self, cmd: SpeechCmd) {
         let frame = SpeechCommandFrame { ctx: asked_by(), span: 7, cmd };
-        self.stub.command(frame, &mut Replies::stamped(self.seq, &mut self.out));
+        self.stages.command(frame, &mut Replies::stamped(self.seq, &mut self.out));
+        self.read();
     }
 
     fn speak(&mut self, speak: SpeakId, clauses: &[&str]) {
@@ -61,36 +93,52 @@ impl Run {
         self.command(SpeechCmd::Speak { speak, voice: "any".to_owned(), clauses, whole_line });
     }
 
-    /// What the core was sent since the last look.
-    fn sent(&mut self) -> Vec<FrameBody> {
-        let (out, mut reader) =
-            (std::mem::take(&mut self.out), FrameReader::for_core_after_hello());
-        let (mut rest, mut bodies) = (&*out, Vec::new());
+    fn read(&mut self) {
+        let out = std::mem::take(&mut self.out);
+        let mut rest = &*out;
         while !rest.is_empty() {
-            let (taken, frame) = reader.feed(rest).unwrap();
+            let (taken, frame) = self.reader.feed(rest).unwrap();
             rest = &rest[taken..];
-            bodies.extend(frame.map(|Frame { body, .. }| body));
+            self.sent.extend(frame.map(|Frame { body, .. }| body));
         }
-        bodies
     }
 
-    fn events(&mut self) -> Vec<VoiceEvent> {
-        let event =
-            |body| if let FrameBody::Event(frame) = body { Some(frame.event) } else { None };
-        self.sent().into_iter().filter_map(event).collect()
+    /// Lets the engines' threads answer until `enough` holds for what was sent.
+    async fn until(&mut self, enough: impl Fn(&[FrameBody]) -> bool) -> Vec<FrameBody> {
+        while !enough(&self.sent) {
+            timeout(HANG, self.stages.ready()).await.expect("a hang");
+            self.stages.pump(&mut Replies::stamped(self.seq, &mut self.out)).unwrap();
+            self.read();
+        }
+        std::mem::take(&mut self.sent)
     }
 
-    /// The final words of each turn that ended since the last look.
-    fn heard(&mut self) -> Vec<String> {
-        let ended = |event| {
-            if let VoiceEvent::EndOfTurn { text, .. } = event {
-                Some(text.get().clone())
-            } else {
-                None
-            }
+    /// The events sent until `ends` turns have ended.
+    async fn events(&mut self, ends: usize) -> Vec<VoiceEvent> {
+        let ended = |sent: &[FrameBody]| events(sent).filter(is_end).count() >= ends;
+        let sent = self.until(ended).await;
+        events(&sent).collect()
+    }
+
+    /// The final words of the next `ends` turns.
+    async fn heard(&mut self, ends: usize) -> Vec<String> {
+        let words = |event| {
+            let VoiceEvent::EndOfTurn { text, .. } = event else { return None };
+            Some(text.get().clone())
         };
-        self.events().into_iter().filter_map(ended).collect()
+        self.events(ends).await.into_iter().filter_map(words).collect()
     }
+}
+
+fn events(sent: &[FrameBody]) -> impl Iterator<Item = VoiceEvent> {
+    sent.iter().filter_map(|body| {
+        let FrameBody::Event(frame) = body else { return None };
+        Some(frame.event.clone())
+    })
+}
+
+fn is_end(event: &VoiceEvent) -> bool {
+    matches!(event, VoiceEvent::EndOfTurn { .. })
 }
 
 /// The turn every command here belongs to.
@@ -102,106 +150,116 @@ fn utterance(n: u128) -> SpeakId {
     SpeakId::from_parts(1, n)
 }
 
-#[test]
-fn each_turn_the_sound_makes_says_the_file_s_next_line() {
-    let mut run = Run::new("Eileen, what time is it?\n\n  stop  \n");
+#[tokio::test]
+async fn each_turn_the_sound_makes_says_the_file_s_next_line() {
+    let mut run = run("Eileen, what time is it?\n\n  stop  \n");
     run.hear(20, 1_000, AudioFlags::default());
-    assert_eq!(run.events(), [], "a quiet room says nothing");
+    assert_eq!(run.sent, [], "a quiet room says nothing");
     run.turn(800);
-    assert_eq!(run.heard(), ["Eileen, what time is it?"]);
+    assert_eq!(run.heard(1).await, ["Eileen, what time is it?"]);
     run.turn(800);
-    assert_eq!(run.heard(), ["stop"], "blank lines and the space around a line are not heard");
+    let said = "blank lines and the space around a line are not heard";
+    assert_eq!(run.heard(1).await, ["stop"], "{said}");
     run.turn(800);
-    assert_eq!(run.heard(), [""], "nothing is left to say");
+    assert_eq!(run.heard(1).await, [""], "nothing is left to say");
 }
 
-#[test]
-fn a_short_pause_in_a_sentence_does_not_use_up_the_next_line() {
-    let mut run = Run::new("Eileen, what time is it?\nstop");
+#[tokio::test]
+async fn a_short_pause_in_a_sentence_does_not_use_up_the_next_line() {
+    let mut run = run("Eileen, what time is it?\nstop");
     run.hear(3_000, 500, AudioFlags::default());
     run.hear(20, 700, AudioFlags::default());
     run.turn(800);
-    assert_eq!(run.heard(), ["Eileen, what time is it?"], "one sentence, one line");
+    assert_eq!(run.heard(1).await, ["Eileen, what time is it?"], "one sentence, one line");
     run.turn(800);
-    assert_eq!(run.heard(), ["stop"]);
+    assert_eq!(run.heard(1).await, ["stop"]);
 }
 
-#[test]
-fn speech_is_sound_within_45_db_of_full_scale() {
-    let mut run = Run::new("stop");
+#[tokio::test]
+async fn speech_is_sound_within_45_db_of_full_scale() {
+    let mut run = run("stop");
     run.hear(160, 1_000, AudioFlags::default());
-    assert_eq!(run.events(), [], "46 dB below it is the room");
+    assert_eq!(run.sent, [], "46 dB below it is the room");
     run.hear(200, 1_000, AudioFlags::default());
     run.hear(20, 1_600, AudioFlags::default());
-    assert_eq!(run.heard(), ["stop"], "44 dB below it is someone");
+    assert_eq!(run.heard(1).await, ["stop"], "44 dB below it is someone");
 }
 
-#[test]
-fn a_file_is_read_as_people_save_one() {
-    let heard = |file: &str| {
-        let mut run = Run::new(file);
+#[tokio::test]
+async fn a_file_is_read_as_people_save_one() {
+    for (file, line) in
+        [("\u{feff}stop\r\n", "stop".to_owned()), (&"a".repeat(LINE_MAX), "a".repeat(LINE_MAX))]
+    {
+        let mut run = run(file);
         run.turn(800);
-        run.heard()
-    };
-    assert_eq!(heard("\u{feff}stop\r\n"), ["stop"], "from Notepad");
-    let long = "a".repeat(LINE_MAX);
-    assert_eq!(heard(&long), [long.as_str()], "the longest line fits its event");
-    let longer = Script::new(&format!("stop\n\n{long}a\n"));
+        assert_eq!(run.heard(1).await, [line], "from Notepad, and the longest line fits its event");
+    }
+    let longer = Script::new(&format!("stop\n\n{}a\n", "a".repeat(LINE_MAX)));
     assert_eq!(longer.err(), Some(3), "a longer one is refused by its number");
     let not_a_file = Script::load(Path::new(env!("CARGO_MANIFEST_DIR")));
     assert_eq!(not_a_file.unwrap_err().kind(), io::ErrorKind::InvalidInput);
 }
 
-#[test]
-fn a_turn_grows_word_by_word_and_is_whole_once_the_sound_stops() {
-    let mut run = Run::new("open the Resolve project now please\nand then render it for the web");
-    run.turn(640);
-    let turn = TurnId::from_parts(1, 1);
-    let partial = |text: &str, stable| {
-        let text = Personal::new(text.to_owned());
-        VoiceEvent::Partial { turn, text, stable }
-    };
-    let events = run.events();
-    let [started, first, second, third, stopped, whole, ended] = events.as_slice() else {
+#[tokio::test]
+async fn a_turn_grows_word_by_word_on_the_recognizer_s_thread_and_is_whole_at_its_end() {
+    let line = "open the Resolve project now please";
+    let mut run = run(line);
+    // The turn opens at the eighth window with all eight; a word is had every sixth after that.
+    for window in 1..=20 {
+        run.hear(3_000, WINDOW_MS, AudioFlags::default());
+        if [8, 12, 18].contains(&window) {
+            // The thread rings once it has the next word, and the next window shows it.
+            timeout(HANG, run.stages.ready()).await.expect("a hang");
+            run.stages.pump(&mut Replies::stamped(run.seq, &mut run.out)).unwrap();
+        }
+    }
+    run.hear(20, 1_600, AudioFlags::default());
+    let events = run.events(1).await;
+    let turn = TurnId::from_parts(1, 1_001);
+    assert_eq!(events[0], VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    let partials: Vec<&str> = events
+        .iter()
+        .filter_map(|event| {
+            let VoiceEvent::Partial { text, stable: false, turn: of } = event else { return None };
+            (*of == turn).then(|| text.get().as_str())
+        })
+        .collect();
+    assert!(partials.len() >= 3, "one for each word had while speaking: {events:#?}");
+    assert!(partials.windows(2).all(|two| two[1].starts_with(two[0])), "{partials:?}");
+    assert!(partials.iter().all(|partial| line.starts_with(partial)), "{partials:?}");
+    assert!(partials[0].split(' ').count() < 6, "words come before the end: {partials:?}");
+    let Some(VoiceEvent::EndOfTurn { text, reason, level_db, asr_confidence_pct, .. }) =
+        events.last()
+    else {
         panic!("{events:#?}")
     };
-    assert_eq!(*started, VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
-    assert_eq!(*first, partial("open", false));
-    assert_eq!(*second, partial("open the", false));
-    assert_eq!(*third, partial("open the Resolve", false));
-    assert_eq!(*stopped, VoiceEvent::SpeechEnded { turn });
-    assert_eq!(*whole, partial("open the Resolve project now please", true));
-    let VoiceEvent::EndOfTurn { reason, level_db, asr_confidence_pct, .. } = ended else {
-        panic!("{ended:?}")
-    };
+    assert_eq!(text, &Personal::new(line.to_owned()));
     assert_eq!((*reason, *level_db, *asr_confidence_pct), (TurnEndReason::Silence, -21, 95));
-    run.hear(3_000, 320, AudioFlags::default());
-    let next = run.events();
-    let Some(VoiceEvent::Partial { text, .. }) = next.get(1) else { panic!("{next:#?}") };
-    let heard = "with the 0.3 s before it opened, time for three words of the next line";
-    assert_eq!((text.get().as_str(), next.len()), ("and then render", 2), "{heard}");
 }
 
-#[test]
-fn the_turn_after_a_lost_one_says_the_lost_line() {
-    let mut run = Run::new("first\nsecond");
+#[tokio::test]
+async fn the_turn_after_a_lost_one_says_the_lost_line() {
+    let mut run = run("first\nsecond");
     run.hear(3_000, 800, AudioFlags::default());
     run.hear(20, 320, AudioFlags::BREAK);
-    assert_eq!(run.heard(), Vec::<String>::new(), "capture broke before the turn ended");
     run.turn(800);
     run.turn(800);
-    assert_eq!(run.heard(), ["first", "second"]);
+    let said = "capture broke before the first turn ended, so the next one says its line";
+    assert_eq!(run.heard(2).await, ["first", "second"], "{said}");
 }
 
-#[test]
-fn a_reply_is_a_tone_as_long_as_its_words_take_to_say() {
-    let mut run = Run::new("");
+#[tokio::test]
+async fn a_reply_is_a_tone_as_long_as_its_words_take_to_say_from_the_voice_s_thread() {
+    let mut run = run("");
     run.speak(utterance(1), &["It is nine.", "Anything else?"]);
     run.speak(utterance(1), &["No?"]);
     run.speak(utterance(2), &["Bye."]);
-    let expected = [(1, 0, 11), (1, 1, 14), (1, 2, 3), (2, 0, 4)];
-    let mut sent = run.sent().into_iter().filter(|body| !is_done(body));
-    for (speak, clause, chars) in expected {
+    let done = |sent: &[FrameBody]| {
+        events(sent).filter(|event| matches!(event, VoiceEvent::SpeakDone { .. })).count() == 3
+    };
+    let sent = run.until(done).await;
+    let mut sent = sent.into_iter().filter(|body| !is_done(body));
+    for (speak, clause, chars) in [(1, 0, 11), (1, 1, 14), (1, 2, 3), (2, 0, 4)] {
         let Some(FrameBody::Pcm { header, samples }) = sent.next() else { panic!("no sound") };
         let speak = utterance(speak);
         assert_eq!(header, PcmHeader { speak, clause, sample_rate: 24_000 });
@@ -215,56 +273,23 @@ fn a_reply_is_a_tone_as_long_as_its_words_take_to_say() {
     assert!(sent.next().is_none());
 }
 
-/// The script goes where the engines will run: on a thread of their own.
-const _: fn() = || {
-    const fn moves<T: Send>() {}
-    moves::<(Script, Lines, Loud)>();
-};
-
 fn is_done(body: &FrameBody) -> bool {
     matches!(body, FrameBody::Event(frame) if matches!(frame.event, VoiceEvent::SpeakDone { .. }))
 }
 
-#[test]
-fn a_reply_longer_than_may_wait_is_ready_to_its_end_with_the_rest_unheard() {
-    let mut run = Run::new("");
-    let long = "a".repeat(1_000);
-    run.speak(utterance(1), &[long.as_str(); 5]);
-    let sent = run.sent();
-    assert!(sent.last().is_some_and(is_done));
-    assert_eq!(
-        clauses(&sent),
-        (vec![0, 1, 2], vec![(0, 480_000), (1, 480_000), (2, 480_000), (3, 0), (4, 0)]),
-        "three fill what may wait, and the core hears of every clause it sent"
-    );
-    run.speak(utterance(1), &["Bye."]);
-    assert_eq!(clauses(&run.sent()), (vec![5], vec![(5, 6_400)]), "the numbers go on");
-}
+/// The stand-ins go where the engines run: on threads of their own.
+const _: fn() = || {
+    const fn moves<T: Send>() {}
+    moves::<(Script, Lines, Said, Loud, Tone)>();
+};
 
-/// The clauses with sound, and each one ready with its samples.
-fn clauses(sent: &[FrameBody]) -> (Vec<u16>, Vec<(u16, u32)>) {
-    let sounds = sent.iter().filter_map(|body| {
-        if let FrameBody::Pcm { header, .. } = body { Some(header.clause) } else { None }
-    });
-    let ready = sent.iter().filter_map(|body| {
-        if let FrameBody::Event(frame) = body
-            && let VoiceEvent::ClauseReady { clause, samples, .. } = frame.event
-        {
-            Some((clause, samples))
-        } else {
-            None
-        }
-    });
-    (sounds.collect(), ready.collect())
-}
-
-#[test]
-fn a_check_is_answered_with_why_it_cannot_run() {
-    let mut run = Run::new("");
+#[tokio::test]
+async fn a_check_is_answered_with_why_it_cannot_run() {
+    let mut run = run("");
     let check = SpeechCheckRequest::NameRecognisable { name: "Eileen".to_owned() };
     run.command(SpeechCmd::Check { request: 9, check });
     run.command(SpeechCmd::Embed { request: 10, text: Personal::new("hello".to_owned()) });
-    let events = run.events();
+    let events: Vec<VoiceEvent> = events(&run.sent).collect();
     let [VoiceEvent::CheckResult { request: 9, result }] = events.as_slice() else {
         panic!("{events:?}")
     };

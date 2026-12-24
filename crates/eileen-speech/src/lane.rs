@@ -11,12 +11,17 @@
 //! that `Beat` says is final, so a call that comes back is forgiven (docs/wp/WP4-voice.md).
 
 use std::fmt;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_stdx::clock::Clock;
-use tokio::sync::Notify;
+use eileen_stdx::thread::spawn_named;
+use tokio::sync::{Notify, oneshot};
+use tokio::time::{Instant, timeout_at};
 
 /// What an engine's thread rings when it has something for the connection's task. A ring nobody
 /// waits for is kept, and any number of them count as one, so whoever answers takes all there is.
@@ -105,6 +110,96 @@ pub(crate) enum Unfit {
         /// The engine, as the log names it.
         engine: &'static str,
     },
+}
+
+/// The word an engine's thread sends once its model is loaded and warmed up there, or why not.
+/// It says it once, so its queue of one is never full.
+pub(crate) struct Loaded<T>(SyncSender<Result<T, String>>);
+
+impl<T> Loaded<T> {
+    pub(crate) fn say(self, loaded: Result<T, String>) {
+        // Nobody listens once the load was given up.
+        drop(self.0.try_send(loaded));
+    }
+}
+
+/// The other end: whoever waits for the load.
+pub(crate) struct Loading<T>(Receiver<Result<T, String>>);
+
+/// Why a load gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum LoadFailed {
+    #[error("{0}")]
+    Failed(String),
+    #[error("it was not loaded in time")]
+    Late,
+    #[error("its thread ended before it was loaded")]
+    Gone,
+}
+
+pub(crate) fn loading<T>() -> (Loaded<T>, Loading<T>) {
+    let (said, heard) = sync_channel(1);
+    (Loaded(said), Loading(heard))
+}
+
+impl<T> Loading<T> {
+    /// Waits for the word, for at most `within`. A thread that panicked or returned without a
+    /// word is [`LoadFailed::Gone`].
+    pub(crate) fn wait(self, within: Duration) -> Result<T, LoadFailed> {
+        match self.0.recv_timeout(within) {
+            Ok(loaded) => loaded.map_err(LoadFailed::Failed),
+            Err(RecvTimeoutError::Timeout) => Err(LoadFailed::Late),
+            Err(RecvTimeoutError::Disconnected) => Err(LoadFailed::Gone),
+        }
+    }
+}
+
+/// A thread that holds an engine's model, for whoever ends the process: each is waited for, so
+/// that its session is gone before `main` returns (ruling 2 of the engines design).
+pub(crate) struct EngineThread {
+    /// The engine, as the log names it.
+    engine: &'static str,
+    /// Closes as the thread ends.
+    is_over: oneshot::Receiver<()>,
+    thread: JoinHandle<()>,
+}
+
+impl EngineThread {
+    /// Starts `run` on a thread called `name`, which holds `engine`.
+    pub(crate) fn spawn(
+        name: &str,
+        engine: &'static str,
+        run: impl FnOnce() + Send + 'static,
+    ) -> io::Result<Self> {
+        let (over, is_over) = oneshot::channel();
+        let thread = spawn_named(name, move || {
+            // Dropped after `run` and all it held, also when the engine panics.
+            let _over: oneshot::Sender<()> = over;
+            run();
+        })?;
+        Ok(Self { engine, is_over, thread })
+    }
+
+    /// Waits for the thread to end, until `by` at most; whatever feeds it has to be dropped first.
+    /// All engines' threads are stopped before the first is waited for, and share one `by`, so
+    /// together they take no longer than one. False, and logged, when the thread is still in its
+    /// model: the process then leaves without it, and its exit handlers run while that session is
+    /// still in use.
+    pub(crate) async fn join_by(self, by: Instant) -> bool {
+        let Self { engine, is_over, thread } = self;
+        // Nothing is ever sent, so it closes or the time is up.
+        if timeout_at(by, is_over).await.is_err() {
+            tracing::warn!(
+                engine,
+                "an engine's thread does not come out of its model; leaving without it"
+            );
+            return false;
+        }
+        if thread.join().is_err() {
+            tracing::error!(engine, "an engine's thread panicked");
+        }
+        true
+    }
 }
 
 #[cfg(test)]

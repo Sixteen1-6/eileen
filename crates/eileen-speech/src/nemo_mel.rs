@@ -21,11 +21,6 @@
 //! goes on by itself: the recognizer ends a copy with silence to read the words so far.
 //!
 //! `tests` checks frames against `NeMo`'s arithmetic, which `tools/nemo_mel_reference.py` repeats.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the recognizer's engine reads it once it lands")
-)]
-
 use crate::mel::{MelBank, MelError, Scratch, hann, narrow};
 
 /// The model's mel rows.

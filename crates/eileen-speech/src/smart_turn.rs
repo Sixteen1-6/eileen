@@ -23,21 +23,25 @@
 
 use std::io;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::speech::LanguageSupport;
 use eileen_rt::channel::{Receiver, Sender, TrySendError, bounded};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::num::rounded_u32_from_f64;
-use eileen_stdx::thread::spawn_named;
 use tokio::sync::oneshot;
 
+use crate::lane::{self, EngineThread, LoadFailed, Loading};
 use crate::mel::{LogMel, MelError};
 use crate::stages::MAX_SOURCES;
 use crate::turn::{Ballot, TurnDetector, Vote};
 
 #[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 mod session;
+
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+pub(crate) use session::OnnxSmartTurn;
 
 /// The score, in whole percent, from which the speaker has finished.
 const COMPLETE_PCT: u8 = 90;
@@ -76,6 +80,15 @@ struct Judge<N> {
 }
 
 impl<N: Network> Judge<N> {
+    /// The judge of `network`, which has scored silence twice; the second run's time by `clock`.
+    fn warm(network: N, clock: &dyn Clock) -> Result<(Self, Duration), NetworkError> {
+        let mut judge = Self { mel: LogMel::new(), network, unsettled: 0 };
+        judge.score(&[])?;
+        let before = clock.mono().0;
+        judge.score(&[])?;
+        Ok((judge, Duration::from_nanos(clock.mono().0.saturating_sub(before))))
+    }
+
     fn score(&mut self, audio: &[i16]) -> Result<f32, NetworkError> {
         let score = self.network.run(&self.mel.features(audio)?)?;
         if (0.0..=1.0).contains(&score) { Ok(score) } else { Err(NetworkError::NotAScore) }
@@ -117,7 +130,7 @@ struct Question {
 }
 
 /// The end-of-turn vote every source shares, on a thread of its own. The thread ends after this is
-/// dropped, once the run it is on is done; nothing waits for that.
+/// dropped, once the run it is on is done; only the end of the process waits for that.
 #[derive(Debug)]
 pub(crate) struct SmartTurn {
     questions: Sender<Question>,
@@ -136,19 +149,61 @@ impl SmartTurn {
     ///
     /// When the network cannot score silence, so a model that does not run is known at the start,
     /// or the OS gives no thread.
+    #[cfg(test)]
     pub(crate) fn start<N: Network + Send + 'static>(
         network: N,
         languages: LanguageSupport,
         clock: &dyn Clock,
     ) -> Result<Self, NetworkError> {
-        let mut judge = Judge { mel: LogMel::new(), network, unsettled: 0 };
-        judge.score(&[])?;
-        let before = clock.mono().0;
-        judge.score(&[])?;
-        let cost = Duration::from_nanos(clock.mono().0.saturating_sub(before));
+        let (judge, cost) = Judge::warm(network, clock)?;
         let (questions, asked) = bounded("speech.turn", WAITING);
-        spawn_named("eileen-turn", move || judge.serve(asked)).map_err(NetworkError::Thread)?;
+        eileen_stdx::thread::spawn_named("eileen-turn", move || judge.serve(asked))
+            .map_err(NetworkError::Thread)?;
         Ok(Self { questions, languages, cost, refused: false })
+    }
+
+    /// Starts the thread, which loads the network with `load` and warms it up there, where it
+    /// will run, as [`SmartTurn::start`] does.
+    ///
+    /// # Errors
+    ///
+    /// When the OS gives no thread. One that fails to load says so through [`StartingTurn`].
+    pub(crate) fn spawn<N: Network>(
+        load: impl FnOnce() -> Result<N, NetworkError> + Send + 'static,
+        languages: LanguageSupport,
+        clock: Arc<dyn Clock>,
+    ) -> Result<StartingTurn, NetworkError> {
+        let (questions, asked) = bounded("speech.turn", WAITING);
+        let (loaded, loading) = lane::loading();
+        let thread = EngineThread::spawn("eileen-turn", "end of turn", move || {
+            match load().and_then(|network| Judge::warm(network, &*clock)) {
+                Ok((judge, cost)) => {
+                    loaded.say(Ok(cost));
+                    judge.serve(asked);
+                }
+                Err(why) => loaded.say(Err(why.to_string())),
+            }
+        })
+        .map_err(NetworkError::Thread)?;
+        Ok(StartingTurn { questions, languages, loading, thread })
+    }
+}
+
+/// Smart Turn's thread while its model loads.
+pub(crate) struct StartingTurn {
+    questions: Sender<Question>,
+    languages: LanguageSupport,
+    loading: Loading<Duration>,
+    thread: EngineThread,
+}
+
+impl StartingTurn {
+    /// Waits for the model, for at most `within`, and gives back the thread with it, for whoever
+    /// ends the process.
+    pub(crate) fn wait(self, within: Duration) -> Result<(SmartTurn, EngineThread), LoadFailed> {
+        let Self { questions, languages, loading, thread } = self;
+        let cost = loading.wait(within)?;
+        Ok((SmartTurn { questions, languages, cost, refused: false }, thread))
     }
 }
 

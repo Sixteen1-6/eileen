@@ -75,10 +75,8 @@ pub(crate) trait VoiceActivity {
     /// Forgets the audio scored so far, after a break in capture.
     fn reset(&mut self);
     /// The languages the engine handles.
-    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
-    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
@@ -111,7 +109,6 @@ pub(crate) enum Final {
     /// answer has no words to give: the turn was lost, or the recognizer's thread is gone. The
     /// [`Outbox`] asks [`Engines::fit`](crate::stages::Engines::fit) which, once it finds it
     /// closed, so a thread that leaves has to be unfit before it lets go of this.
-    #[cfg_attr(not(test), expect(dead_code, reason = "a recognizer's thread answers so"))]
     Awaited(oneshot::Receiver<Heard>),
 }
 
@@ -132,10 +129,8 @@ pub(crate) trait Recognizer {
     /// finished still get their words.
     fn reset(&mut self);
     /// The languages the engine handles.
-    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn languages(&self) -> LanguageSupport;
     /// The time one window takes, once measured.
-    #[expect(dead_code, reason = "the core asks for it once the engines report themselves")]
     fn measured_cost(&self) -> Option<Duration>;
 }
 
