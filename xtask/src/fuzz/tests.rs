@@ -22,6 +22,21 @@ fn scratch(label: &str) -> ScratchGit {
     repo
 }
 
+/// cargo-fuzz builds the manifest's bins, so the build would miss a target that is none of them.
+#[test]
+fn the_build_misses_no_target_file() {
+    let root = crate::repo_root();
+    let manifest = std::fs::read_to_string(root.join("fuzz/Cargo.toml")).unwrap();
+    let manifest: toml::Table = manifest.parse().unwrap();
+    let bins = manifest["bin"].as_array().unwrap().iter();
+    let mut bins: Vec<&str> = bins.map(|bin| bin["path"].as_str().unwrap()).collect();
+    bins.sort_unstable();
+    let targets = crate::lint_repo::fuzz_entries(&root).unwrap();
+    let files: Vec<String> =
+        targets.keys().map(|target| format!("fuzz_targets/{target}.rs")).collect();
+    assert_eq!(bins, files);
+}
+
 #[test]
 fn a_run_grows_its_own_corpus_from_the_committed_one() {
     let seeds_only = |path: &str| path == "corpus/sim";
@@ -56,12 +71,10 @@ fn cargo_fuzz_runs_in_the_fuzz_workspace_under_its_nightly() {
     assert!(toolchain.starts_with("nightly-"), "a nightly pinned by date: {toolchain}");
     assert_eq!(channel("[toolchain]\nprofile = \"minimal\"\n"), None);
 
-    let asked = GuardOptions::default();
-    let (options, step) = building(Path::new("/repo"), asked, &toolchain);
-    assert_eq!(options, GuardOptions { exclusive: true, ..asked }, "as every release build");
+    let step = building(Path::new("/repo"), &toolchain);
     let args: Vec<String> =
         step.invocation.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    assert_eq!(args, ["fuzz", "build", "--target", super::host()]);
+    assert_eq!(args, ["fuzz", "build", "--dev", "--target", super::host()]);
     assert_eq!(step.invocation.cwd.as_deref(), Some(Path::new("/repo/fuzz")));
     assert_eq!(step.invocation.env, [("RUSTUP_TOOLCHAIN".into(), toolchain.into())]);
 }
