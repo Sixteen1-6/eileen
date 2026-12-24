@@ -1,39 +1,35 @@
 //! MACOS.md section 6's table of callers over the run's real servers: the dispatcher's two pipes
 //! and the hook endpoint, each called with the right token by a real process from every place a
-//! caller can stand. This test binary starts itself as the run, and a copy of it named
-//! `eileen-shim` plays every caller: started by the run in a job, in another's, in one with no
-//! key and in none, and by the test itself, which is outside the run.
+//! caller can stand. A copy of this test binary named `eileen` is the run, and one named
+//! `eileen-shim` beside it plays every caller: started by the run in a job, in another's, in one
+//! with no key and in none, and by the test itself, which is outside the run. A caller of the
+//! owner's pipe has its name and its token from the run's session file.
 
 use std::env::{current_exe, temp_dir, var, var_os};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::id;
-use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{SessionId, WorkerSessionId};
-use eileen_contracts::ports::{Component, ComponentCtx};
-use eileen_contracts::tools::{DISPATCH_VERSION, DispatcherLine, ShimHello, ShimLine};
+use eileen_contracts::ports::ComponentCtx;
+use eileen_contracts::tools::{DISPATCH_VERSION, DispatcherLine, SessionFile, ShimHello, ShimLine};
 use eileen_mcp::dispatch::{encode, parse};
-use eileen_platform::FakePathProbe;
 use eileen_rt::channel;
-use eileen_stdx::clock::SystemClock;
-use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn, PipeServer};
+use eileen_supervisor::ipc::{JobKey, Jobs, PipeConn};
 use eileen_supervisor::{ChildSpec, spawn};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use super::super::NoOrigins;
-use crate::dispatch::server::{self as dispatch, Dispatcher, Pipes};
+use super::parts;
+use crate::cli::run::servers::{ServerParts, Servers, servers};
+use crate::cli::run::tests::with_root;
 use crate::driver::Shutdown;
-use crate::loopback::server::{self as loopback, Loopback, OsCallers};
 use crate::paths::place::Grounds;
 use crate::pipes::fakes::{Inputs, Queue};
-use crate::pipes::{Image, OsPipe};
-use crate::sessions::{self, OsRandom, Sessions};
 
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
@@ -41,6 +37,7 @@ const HANG: Duration = Duration::from_secs(20);
 const FOLDER: &str = "EILEEN_CALLERS_TEST_FOLDER";
 /// What a caller calls: [`Doors::said`]'s text.
 const CALL: &str = "EILEEN_CALLERS_TEST_CALL";
+const EILEEN: &str = "eileen";
 const SHIM: &str = "eileen-shim";
 /// The bodies the CLI posted in WP3's approval contract test.
 const RECORDED: &str =
@@ -85,8 +82,10 @@ async fn each_server_takes_a_caller_only_from_its_own_place() {
     let folder = temp_dir().join(format!("e-callers-{}", id()));
     let _left_by_a_crash = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
-    fs::copy(current_exe().unwrap(), folder.join(SHIM)).unwrap();
-    let spec = ChildSpec::new("test.run", current_exe().unwrap())
+    for name in [EILEEN, SHIM] {
+        fs::copy(current_exe().unwrap(), folder.join(name)).unwrap();
+    }
+    let spec = ChildSpec::new("test.run", folder.join(EILEEN))
         .args(["cli::run::servers::tests::callers::as_the_run", "--exact", "--nocapture"])
         .envs([(FOLDER, &folder)]);
     let mut run = spawn(&spec).unwrap();
@@ -111,36 +110,17 @@ async fn each_server_takes_a_caller_only_from_its_own_place() {
 #[tokio::test]
 async fn as_the_run() {
     let Some(folder) = var_os(FOLDER).map(PathBuf::from) else { return };
-    let jobs = Jobs::new();
-    let listener = loopback::bind().unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let [pipe, owners] = ["", "-owner"].map(|what| format!("eileen-callers{what}-{}", id()));
-    let random = Arc::new(OsRandom);
-    let sessions = Sessions::new(port, pipe.clone(), Arc::<OsRandom>::clone(&random));
-    let owner = sessions::mint(&*random).unwrap();
-    let door = |name: &str| {
-        Box::new(OsPipe { server: PipeServer::bind(name).unwrap(), jobs: jobs.clone() })
-    };
-    let setup = dispatch::Setup {
-        sessions: sessions.clone(),
-        owner: owner.clone(),
-        shim: Image::new(fs::canonicalize(folder.join(SHIM)).unwrap().to_str().unwrap().into()),
-        origins: Arc::new(NoOrigins),
-        tools: Vec::new(),
-        clock: Arc::new(SystemClock::new()),
-        random,
-        limits: dispatch::Limits::default(),
-    };
-    let dispatcher = Dispatcher::new(Pipes { sessions: door(&pipe), owner: door(&owners) }, setup);
-    let callers = Arc::new(OsCallers(jobs.clone()));
-    let probe = Arc::new(FakePathProbe::default());
-    let limits = loopback::Limits::default();
-    let hooks = Loopback::new(listener, sessions.clone(), callers, probe, limits);
+    let file = folder.join("session.json");
+    let owner_pipe = format!("eileen-callers-owner-{}", id());
+    let parts = ServerParts { session_file: Some(file.clone()), ..parts(&owner_pipe) };
+    let session = SessionId::from_parts(1_790_000_000_000, u128::from(id()));
+    let (jobs, made) = with_root(session, |root| (root.jobs.clone(), servers(root, parts)));
+    let Servers { sessions, components } = made.unwrap();
 
     let shutdown = Shutdown::new();
-    let servers: [Box<dyn Component>; 2] = [Box::new(dispatcher), Box::new(hooks)];
     let mut held = Vec::new();
-    let tasks = servers.map(|server| {
+    let mut tasks = Vec::new();
+    for server in components {
         let one = std::num::NonZeroUsize::MIN;
         let (to_core, inputs) = channel::bounded("test.inputs", one);
         let (effects, queue) = channel::bounded("test.effects", one);
@@ -149,18 +129,19 @@ async fn as_the_run() {
             inputs: Box::new(Inputs(to_core)),
             effects: Box::new(Queue(queue)),
             data_dir: PathBuf::from("data"),
-            session: SessionId::from_parts(1, 1),
+            session,
             shutdown: Box::new(shutdown.clone()),
         };
-        eileen_rt::task::spawn("test.server", server.start(ctx))
-    });
+        tasks.push(eileen_rt::task::spawn("test.server", server.start(ctx)));
+    }
 
     let (hook, shim) = sessions.open(ws(1), ShimRole::Brain, Grounds::default()).unwrap();
     let _another = sessions.open(ws(2), ShimRole::Brain, Grounds::default()).unwrap();
+    let owner = SessionFile::read(&fs::read(&file).unwrap()).unwrap();
     let doors = Doors([
-        format!("brain {pipe} {}", shim.token.expose()),
-        format!("session {owners} {}", owner.expose()),
-        format!("hook {port} {}", hook.token.expose()),
+        format!("brain {} {}", shim.pipe, shim.token.expose()),
+        format!("session {} {}", owner.pipe, owner.token.expose()),
+        format!("hook {} {}", hook.port, hook.token.expose()),
     ]);
     let refused = ["closed", "closed", "403"];
     for (place, caller, expected) in [
@@ -184,6 +165,7 @@ async fn as_the_run() {
     for task in tasks {
         timeout(HANG, task).await.expect("a hang").unwrap().unwrap();
     }
+    assert!(!file.exists(), "the run is over");
 }
 
 /// A caller: says what the server its environment names answered it.

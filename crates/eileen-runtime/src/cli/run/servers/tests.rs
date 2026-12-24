@@ -10,6 +10,7 @@ use super::{NoOrigins, ServerParts};
 
 #[cfg(target_os = "macos")]
 mod callers;
+mod session_file;
 
 /// The parts of a run, with an owner's pipe of the test's own.
 fn parts(owner_pipe: &str) -> ServerParts {
@@ -17,6 +18,7 @@ fn parts(owner_pipe: &str) -> ServerParts {
         probe: Arc::new(FakePathProbe::default()),
         origins: Arc::new(NoOrigins),
         owner_pipe: owner_pipe.to_owned(),
+        session_file: None,
     }
 }
 

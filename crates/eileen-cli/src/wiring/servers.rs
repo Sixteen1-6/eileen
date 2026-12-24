@@ -7,6 +7,8 @@
 //! - **Path probe.** `eileen-shell-win`'s on Windows, and on Linux the platform's
 //!   `LinuxPathProbe`, the same one the platform gives every caller. On any other OS none, so
 //!   every path a worker's tool names reads as unknown there and is never allowed.
+//! - **Session file.** None: this run serves no tool of the `session` toolset yet, so the
+//!   sessions the user starts would find an Eileen with nothing for them.
 
 use std::sync::Arc;
 
@@ -44,6 +46,7 @@ pub fn parts(root: &Root<'_>, platform: &Platform) -> (ServerParts, Doing) {
         probe,
         origins: Arc::new(Recorded(doing.clone())),
         owner_pipe: OWNER_PIPE.to_owned(),
+        session_file: None,
     };
     (parts, doing)
 }

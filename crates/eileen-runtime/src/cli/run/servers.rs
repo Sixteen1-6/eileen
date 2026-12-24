@@ -21,12 +21,11 @@
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
-//!   its caller must be outside every job of the run. No owner's session can reach it until a
-//!   later part writes the owner's token file, which must wait until the harness enters each
-//!   session it starts in the run's `Jobs`, and until a survivor of an earlier core is refused.
-//!   Before the first, a session Eileen started would be outside every job too. Before the second,
-//!   so would whatever outlived an earlier run, as a crash leaves on macOS
-//!   (docs/wp/WP13-macos.md).
+//!   its caller must be outside every job of the run. The sessions the user starts find it by the
+//!   file at [`ServerParts::session_file`] (`session_file`), and reach nothing in a run that
+//!   writes none. What the run starts is in its `Jobs`, so it is refused; what another run
+//!   started is in none of them, so a path is refused where the OS does not refuse that process
+//!   too (`refuses_other_runs`).
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -44,14 +43,17 @@ use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError
 use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
 use eileen_trace::names;
 
+use self::session_file::Announced;
 use super::Root;
 use crate::Component;
 use crate::cli::CliError;
 use crate::dispatch::catalogue::core_tools;
 use crate::dispatch::server::{self as dispatch, Dispatcher, Origins, Pipes};
 use crate::loopback::server::{self as loopback, Loopback, OsCallers};
-use crate::pipes::{Image, OsPipe};
+use crate::pipes::{Image, Listener, OsPipe};
 use crate::sessions::{self, OsRandom, Sessions, TokenSource};
+
+mod session_file;
 
 /// The pipe the owner's own Claude sessions reach the dispatcher by: one per machine.
 pub const OWNER_PIPE: &str = "eileen-dispatch-owner";
@@ -67,6 +69,11 @@ pub struct ServerParts {
     pub origins: Arc<dyn Origins>,
     /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
     pub owner_pipe: String,
+    /// The path of this run's session file, by which the sessions the user starts find it
+    /// (`eileen-shim --role session --file <path>`). It is written once both pipes exist and
+    /// removed when the owner's is served no more. Its folder must exist, and only the user may
+    /// write there. `None` for a run they are not to find.
+    pub session_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ServerParts {
@@ -105,6 +112,9 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
+/// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written or that this
+/// OS may not have.
+///
 /// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
 /// cannot be made for a reason other than an OS with no pipes, Eileen's own executable cannot
 /// be named, or the core's tools do not match their contract; [`CliError::Random`] when the
@@ -128,7 +138,8 @@ struct Made {
 }
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
-    let ServerParts { probe, origins, owner_pipe } = parts;
+    let ServerParts { probe, origins, owner_pipe, session_file } = parts;
+    let session_file = session_file::allowed(session_file, refuses_other_runs())?;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -161,8 +172,22 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         random,
         limits: dispatch::Limits::default(),
     };
-    let pipes = Pipes { sessions: Box::new(sessions_door), owner: Box::new(owner_door) };
+    let owner_door: Box<dyn Listener> = match session_file {
+        Some(path) => {
+            let token = setup.owner.clone();
+            Box::new(Announced::new(owner_door, owner_pipe, token, path, root.redactor)?)
+        }
+        None => Box::new(owner_door),
+    };
+    let pipes = Pipes { sessions: Box::new(sessions_door), owner: owner_door };
     Ok(Made { sessions, loopback, dispatcher: Some(Dispatcher::new(pipes, setup)) })
+}
+
+/// Whether this OS refuses what another run of Eileen started when it calls as if from outside
+/// this run's jobs. On Windows an earlier run's jobs ended with it, and on macOS the supervisor
+/// knows what outlived one; on Linux nothing does yet.
+const fn refuses_other_runs() -> bool {
+    cfg!(any(windows, target_os = "macos"))
 }
 
 /// The pipe `name`, whose callers are checked against the run's jobs; `None` where the OS has

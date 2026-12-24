@@ -119,6 +119,7 @@ fn wire(root: &Root<'_>, ports: CorePorts) -> Result<Wired, CliError> {
             probe: platform.path_probe(),
             origins: Arc::new(NoOrigins),
             owner_pipe: owner_pipe(test),
+            session_file: None,
         },
     )?;
     let shell = ShellConfig {
