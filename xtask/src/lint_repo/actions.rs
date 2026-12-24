@@ -2,10 +2,11 @@
 //! 4.6).
 //!
 //! Every `uses:` of a workflow, `.github/workflows/<name>.yml` or `.yaml`, and of a composite
-//! action under `.github/` (`action.yml` or `action.yaml`) names a local path (`./...`), a
-//! container image by digest (`docker://<image>@sha256:<64 hex digits>`), or an action or
-//! reusable workflow at a full commit SHA with its version in the comment after it
-//! (`owner/repo@<40 hex digits> # v1.2.3`), the form Dependabot keeps current. A tag or a
+//! action under `.github/` (`action.yml` or `action.yaml`) names a path of this repository
+//! (`$/...` at the commit the workflow runs from, which zizmor asks for, or `./...` in the
+//! runner's checkout), a container image by digest (`docker://<image>@sha256:<64 hex digits>`),
+//! or an action or reusable workflow at a full commit SHA with its version in the comment after
+//! it (`owner/repo@<40 hex digits> # v1.2.3`), the form Dependabot keeps current. A tag or a
 //! branch can move under a workflow; a SHA cannot.
 //!
 //! Every workflow sets `permissions` at the top, and they are read-only there: `{}`, `read-all`,
@@ -98,7 +99,7 @@ pub(crate) fn check(tree: &dyn Tree, findings: &mut Vec<Finding>) -> Result<(), 
 /// What is wrong with a `uses:` target and how to fix it, if anything.
 fn unpinned(entry: &Entry<'_>) -> Option<(String, &'static str)> {
     let target = entry.value;
-    if target.starts_with("./") {
+    if target.starts_with("./") || target.starts_with("$/") {
         return None;
     }
     if let Some(image) = target.strip_prefix("docker://") {
@@ -488,6 +489,7 @@ mod tests {
         assert!(fix(image, "docker://a:3 # ").contains("by digest"), "an image's own fix");
         let reusable = "uses: ./.github/workflows/reusable.yml";
         one(reusable, "uses: org/repo/.github/workflows/reusable.yml@v1", "can move");
+        none(reusable, "uses: $/.github/workflows/reusable.yml");
         let mut tree = MemTree::clean();
         tree.set(
             ".github/actions/setup/action.yml",
