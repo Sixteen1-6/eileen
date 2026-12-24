@@ -15,6 +15,7 @@ fn machine(seed: u8) -> MachineId {
 fn about(seed: u8) -> About {
     About {
         machine: machine(seed),
+        run: RunId::from_random([seed + 100; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::from([("agents".to_owned(), 2)]),
         serves: SERVES,
@@ -37,7 +38,8 @@ fn pair() -> (Talk, Talk) {
     for (talk, hello, seed) in [(&mut one, hello_two, 2), (&mut two, hello_one, 1)] {
         let heard = talk.receive(&hello, &mut Vec::new());
         let Ok(Some(Heard::Greeted(peer))) = heard else { panic!("no greeting: {heard:?}") };
-        assert_eq!((peer.machine, peer.version), (machine(seed), 1), "who and which version");
+        let run = RunId::from_random([seed + 100; 16]);
+        assert_eq!((peer.machine, peer.run, peer.version), (machine(seed), run, 1), "who it is");
     }
     (one, two)
 }
@@ -76,7 +78,8 @@ fn a_node_from_another_release_is_understood() {
     // A later one: more versions, capabilities of another form, fields and kinds nobody here knows.
     let (mut talk, _) = Talk::new(about(1), T0);
     let later = json!({"hello": {
-        "speaks": [3, 2, 1, "four"], "machine": "m-2", "release": "9.0.0", "mood": "good",
+        "speaks": [3, 2, 1, "four"], "machine": "m-2", "run": "r-7", "release": "9.0.0",
+        "mood": "good",
         "can": {"agents": 7, "holograms": 1, "odd": {"since": 3}, "no name": 1},
     }, "signed": true});
     let (heard, _) = hear(&mut talk, &later);
@@ -110,7 +113,8 @@ fn a_node_from_another_release_is_understood() {
 #[test]
 fn an_earlier_release_with_the_least_it_may_say_is_understood() {
     let (mut talk, _) = Talk::new(about(1), T0);
-    let (heard, _) = hear(&mut talk, &json!({"hello": {"speaks": [1], "machine": "m"}}));
+    let hello = json!({"hello": {"speaks": [1], "machine": "m", "run": "r"}});
+    let (heard, _) = hear(&mut talk, &hello);
     let Ok(Some(Heard::Greeted(peer))) = heard else { panic!("{heard:?}") };
     assert_eq!((peer.release.as_str(), peer.capabilities().count()), ("", 0));
     let (heard, _) = hear(&mut talk, &json!({"id": 1, "ask": "agent.start"}));
@@ -129,8 +133,8 @@ fn version_1_is_written_as_it_always_was() {
     let (mut talk, hello) = Talk::new(about(1), T0);
     let id = "01010101010101010101010101010101";
     let expected = json!({"hello": {
-        "speaks": [1, 4_000_000_000_u64], "machine": id, "release": "0.1.0",
-        "can": {"agents": 2, "x-never": 1},
+        "speaks": [1, 4_000_000_000_u64], "machine": id, "run": "65".repeat(16),
+        "release": "0.1.0", "can": {"agents": 2, "x-never": 1},
     }});
     assert_eq!(json(&hello), expected, "with a version and a capability that do not exist");
     hear(&mut talk, &expected).0.unwrap();
@@ -161,13 +165,23 @@ fn a_greeting_that_cannot_be_used_ends_the_conversation() {
         ),
         ("no versions", json!({"hello": {"machine": "m"}}), TalkError::NoCommonVersion),
         ("newer, named otherwise", json!({"hello": {"speaks": [2]}}), TalkError::NoCommonVersion),
-        ("no machine", json!({"hello": {"speaks": [1]}}), TalkError::NoGreeting),
-        ("a bad id", json!({"hello": {"speaks": [1], "machine": "../m"}}), TalkError::NoGreeting),
+        ("no machine", json!({"hello": {"speaks": [1], "run": "r"}}), TalkError::NoGreeting),
+        ("no run", json!({"hello": {"speaks": [1], "machine": "m"}}), TalkError::NoGreeting),
+        (
+            "a bad id",
+            json!({"hello": {"speaks": [1], "machine": "../m", "run": "r"}}),
+            TalkError::NoGreeting,
+        ),
+        (
+            "a bad run",
+            json!({"hello": {"speaks": [1], "machine": "m", "run": 1}}),
+            TalkError::NoGreeting,
+        ),
         ("a request first", json!({"id": 1, "ask": "agent.start"}), TalkError::NoGreeting),
         ("no object", json!([1]), TalkError::NoGreeting),
         (
             "another machine",
-            json!({"hello": {"speaks": [1], "machine": "m"}}),
+            json!({"hello": {"speaks": [1], "machine": "m", "run": "r"}}),
             TalkError::WrongMachine,
         ),
     ];
@@ -259,7 +273,9 @@ fn names_texts_and_sizes_are_bounded() {
     assert_eq!(Refusal::new("c", &text).text.len(), MAX_TEXT_BYTES, "whole characters");
     let can: BTreeMap<_, _> = (0..MAX_CAPABILITIES + 9).map(|n| (format!("c{n}"), 1)).collect();
     let (mut talk, _) = Talk::new(about(1), T0);
-    let hello = json!({"hello": {"speaks": [1], "machine": "m", "release": text, "can": can}});
+    let hello = json!({"hello": {
+        "speaks": [1], "machine": "m", "run": "r", "release": text, "can": can,
+    }});
     let Ok(Some(Heard::Greeted(peer))) = hear(&mut talk, &hello).0 else { panic!("no greeting") };
     assert_eq!(peer.release.len(), MAX_TEXT_BYTES);
     assert_eq!(peer.capabilities().count(), MAX_CAPABILITIES);
