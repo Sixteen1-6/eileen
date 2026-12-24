@@ -5,7 +5,8 @@ works on its own. This page says which of Eileen's controls still hold after suc
 which do not, and keeps what is built apart from what is only planned. It covers the tasks Eileen
 gives away (decisions
 [D97](DECISIONS.md#d97-eileen-hands-tasks-to-any-model-that-can-drive-the-screen-keeps-working-beside-it-and-can-always-stop-it)
-and [D104](DECISIONS.md#d104-an-ai-that-eileen-cannot-stop-before-each-action-works-on-a-copy)).
+and [D104](DECISIONS.md#d104-an-ai-that-eileen-cannot-stop-before-each-action-works-on-a-copy)), and
+further down the agents you connect to Eileen's tools yourself (D105).
 The planned `/eileen:handoff`, which will give Eileen a Claude session to continue, is something
 else.
 
@@ -23,9 +24,10 @@ else.
   safeguards are the only check. The owner accepted this for runs while you are away (D97): no pauses
   and no time limit of Eileen's, and a receipt of every run. The plan sets no other limit at the desk
   (BUILD.md section 2.18).
-- **What Eileen is to do in that case**: ask the other AI to stop, end its program if that fails and
-  tell you if even that fails; keep its own hands off the mouse meanwhile; put nothing private in
-  the request beyond what you said; and never approve or sign in to anything for it.
+- **What Eileen is to do in that case**: stop the other AI when you say "stop", the way you would do
+  it yourself, end its program if that fails and tell you if even that fails; keep its own hands off
+  the mouse meanwhile; put nothing private in the request beyond what you said; and never approve or
+  sign in to anything for it.
 
 ## Control by control
 
@@ -44,14 +46,14 @@ A task can be held by one of three:
 | 3 | Only the job's own files are in reach | **Built** | Planned: your files change only when you accept the result. What keeps it from writing elsewhere is still to be designed | **No.** It reaches whatever you can reach |
 | 4 | Credentials, payments and security settings are off limits | **Built**: credential files are refused, and no tool can sign in, pay or change a setting | Planned | **No.** Planned: Eileen never types a password or a key for it |
 | 5 | Text on a page or screen cannot start or approve anything | **Built** for starting, changing and cancelling a job. Approving is not built | Planned | Planned in Eileen. In the driver, **no**: a page can mislead it |
-| 6 | Your word ends it | **Built**, with the gaps under Proof: "cancel" ends the job and what runs under it. "Stop" only silences Eileen | Planned | Planned: "stop", spoken or from your phone, asks it to stop, ends its program if it still acts 2 s later, and says so if that is still there 3 s after |
+| 6 | Your word ends it | **Built**, with the gaps under Proof: "cancel" ends the job and what runs under it. "Stop" only silences Eileen | Planned | Planned: "stop", spoken or from your phone, asks it to stop as you would, for Skydive with its own Stop button. If Eileen has not seen it stop 2 s later, its program is ended, and if Eileen has not seen that go 3 s after, you are told. A driver still without the task never gets it |
 | 7 | Moving your mouse stops it | Planned: its work on the screen stops until you say "continue" | It uses no mouse | **Not for sure.** Skydive can pause, and may go on when you let go |
 | 8 | Only one of them uses the mouse and keyboard at a time | Planned | It uses neither | Planned: Eileen's own jobs keep off both while it works, and two drivers never share a desktop |
 | 9 | It ends when Eileen ends | **Built** on Windows and Linux, with the gaps under Proof. Planned on a Mac, where it can outlive a crash of Eileen | Planned | **No.** It is your own app and carries on |
 | 10 | "Undo that" takes it back | Planned | Planned: your files stay as they were until you accept | **No** |
 | 11 | A record says what was done | Planned | Planned | Planned: a receipt of what Eileen saw change, with a list of what it could not see |
 | 12 | "Done" is checked, not only claimed | **No.** A job is done when Claude says so. Eileen repeats Claude's words and says whose they are | You see the result before you accept it (planned) | **No.** Planned: "stopped" is said only after a check |
-| 13 | What leaves your computer | The task and the files the job reads, to Claude. Planned: your notes that bear on it | The task and what it reads, to its maker. Planned: your notes only after you say yes to that AI | **Your whole screen**, to its maker, while it works |
+| 13 | What leaves your computer | The task and the files the job reads, to Claude. Planned: your notes that bear on it | The task and what it reads, to its maker. Planned: your notes only after one yes at the start, which covers every AI and which you can turn off for each | **Your whole screen**, to its maker, while it works |
 
 A Claude job on another of your computers through Mesh is planned (D96) with the same check, and
 your okay is asked for here. On a computer you switch to OpenHarness, somebody else's program runs
@@ -74,12 +76,41 @@ What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2
 - **Its own stop works without Eileen**: Stop in its window, or Escape twice within a second with
   the cursor outside its text box. Moving the mouse can pause it, "but some actions may continue".
 - **Ending its program** may close the ChatGPT app and the other chats in it (D97; OpenAI's pages do
-  not say), so Eileen is to ask first and to end the program only when asking did not work.
+  not say), so Eileen is to press Stop first and to end the program only when it does not see
+  Skydive stop. That includes a stop so early that Eileen has not yet seen it begin: it looks idle
+  then, but could still start.
+- **"Stopped" rests on what Eileen can see.** Several times a second it is to look whether Skydive has
+  a task in hand and whether its program is there, and to believe that Skydive stopped once its looks
+  have agreed for half a second that there is no task or no program. A paused task counts as work, and
+  so does a look that cannot tell. But if Skydive looked idle, or was gone, for longer than that in
+  the middle of a task and then went on by itself, Eileen would be wrong about it.
 - **Its actions cannot go through Eileen's tools**, where Eileen's checks sit. The pages describe no
   way for another program to take part. If a driver ever offers one, rows 1 to 4 could change;
   nothing plans that yet.
 - **Eileen would see results, not intentions.** It can list the windows and files that changed. A
   message sent from a browser tab may leave nothing for it to see.
+
+## When an agent you started uses Eileen's tools
+
+This is planned too (decision
+[D105](DECISIONS.md#d105-an-outside-agent-the-user-connects-may-use-eileens-desktop-and-app-tools-under-eileens-own-controls),
+BUILD.md section 2.19). It is no handoff: you work in Codex or Claude Code yourself and let it borrow
+Eileen's tools, once you have said yes to that agent. With that yes it can open apps and pages and
+arrange your windows, and it sees your windows' titles and the sites open in them, which go to its
+maker. Reading the screen, clicking and typing take a second yes.
+
+- **What it does with Eileen's tools** is to be checked, asked about and recorded as Eileen's own
+  actions are.
+- **What it does by its own means**, such as its own commands and file changes, Eileen neither sees
+  nor stops.
+- **"Stop" is to reach it as well**, in two steps. Eileen closes its tools to every agent that used
+  them in the last ten minutes, at once. Then it tells the agent itself, as you would: it presses Stop
+  in its window or writes "stop" in its chat. A plain "stop" tells only an agent that used the tools
+  in the last minute and, while something else is playing, only if you also say Eileen's name. "Stop
+  Codex" always does both.
+- **It may still go on.** Eileen never types in a terminal, so an agent there learns of the stop only
+  when its next call is refused. Eileen never ends the agent's program, and tells you when it could
+  not reach it.
 
 ## Proof
 
@@ -125,10 +156,16 @@ What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2
 
 ### Not built, and where it is planned
 
-- **A screen driver, every row**: D97 and [BUILD.md](BUILD.md) sections 2.18 and 6.16. Not there
-  yet: `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
-- **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 for your notes. Only
-  Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
+- **A screen driver, every row**: D97 and [BUILD.md](BUILD.md) sections 2.18 and 6.16. The rules for
+  its stop and its end are written and tested, but nothing in Eileen uses them yet
+  (`eileen-core::handoff::tests::a_stop_reaches_every_handoff_in_its_step`,
+  `eileen-core::handoff::tests::a_driver_that_ignores_the_request_has_its_processes_ended_after_2_seconds`,
+  `eileen-core::handoff::tests::a_driver_that_refuses_to_exit_is_reported_and_keeps_its_desktop`,
+  `eileen-core::handoff::tests::two_drivers_never_share_a_desktop`). Not there yet:
+  `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
+- **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17.
+- **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
+  Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.
 - **7 and 8**: BUILD.md section 2.6.
 - **6 and 9, the gaps**: [LINUX.md](LINUX.md) section 5 and [MACOS.md](MACOS.md) section 5.
@@ -140,4 +177,4 @@ What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2
 
 A pull request that builds, changes or removes a control listed here changes this page too. A row
 turns from planned to built only when a test on `main` holds it, and the test is named above. Last
-checked against the code on 2026-12-24, at db46409.
+checked against the code on 2026-12-24, at 08f2a0a.

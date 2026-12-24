@@ -13,8 +13,8 @@
 //!   those rules set ([`tiers`]), and the host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), element indexing, set-of-mark
 //!   drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
-//!   mapping and its line ([`mapping`]), and when `Show` may bring a window forward with the line
-//!   Eileen says ([`show`]).
+//!   mapping and its line ([`mapping`]), when `Show` may bring a window forward with the line
+//!   Eileen says ([`show`]), and the `DesktopState` cache ([`state`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -85,4 +85,5 @@ pub mod mapping;
 pub mod refind;
 pub mod send_like;
 pub mod show;
+pub mod state;
 pub mod tiers;
