@@ -5,8 +5,8 @@
 //! - **Dropping the future is enough.** Its line goes with it, and that cancels the session.
 //! - **Whoever starts an agent reads why it did not start**, as the end of a failed turn.
 //! - **An agent works in a new folder of its own**, `run/<session>/cwd` in the node's data folder,
-//!   and its home hears where that is. A start that names a folder is refused for now
-//!   (`Starter::begin` says what is missing).
+//!   and its home hears where that is. What it makes there stays. A start that names a folder is
+//!   refused for now (`Starter::begin` says what is missing).
 //! - **A question may wait half a day.** The tool, the CLI's own limit for a call and the agent
 //!   take that time from one constant.
 //! - **A program that is installed later** is offered once the node starts again.
@@ -116,7 +116,7 @@ fn wiring(error: impl fmt::Display) -> CliError {
 }
 
 /// Changes the configuration of `eileen run`'s harness to that of a node's.
-pub fn adapt(config: &mut HarnessConfig) {
+fn adapt(config: &mut HarnessConfig) {
     config.brain = None;
     config.hook_hold_s = LONGEST_WAIT_S;
     // Whoever asks for a model may say the vendor's own name for it.
@@ -173,8 +173,7 @@ pub struct Starter {
 impl Starter {
     /// A starter over `lines`, whose harness has `config`. An agent whose home names no model gets
     /// `model`. Its ids are made of `clock` and `random`.
-    #[must_use]
-    pub fn new(
+    fn new(
         lines: Lines,
         config: &HarnessConfig,
         model: &str,

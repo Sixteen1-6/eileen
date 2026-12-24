@@ -402,7 +402,7 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     let own = node.place.join("data").join("run").join(node.session().to_string()).join("cwd");
     assert!(own.is_dir(), "it works in a new folder of its own");
     let named = fs::canonicalize(folder.as_str().unwrap()).unwrap();
-    assert_eq!(named, fs::canonicalize(own).unwrap(), "and its home knows where that is");
+    assert_eq!(named, fs::canonicalize(&own).unwrap(), "and its home knows where that is");
 
     let input = AgentInputId::from_parts(1, 1);
     node.ask(name::TELL, json!({"agent": agent(), "input": input, "text": "Does it say hi?"}));
@@ -415,6 +415,7 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     assert_eq!(node.until("ended", 1).await, all);
     assert!(node.jobs.is_empty(), "its process is gone by then");
     node.close().await;
+    assert!(own.is_dir(), "what it made there stays");
 }
 
 #[tokio::test]
