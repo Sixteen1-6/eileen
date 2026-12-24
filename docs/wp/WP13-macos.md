@@ -310,6 +310,13 @@ connection is (`ipc/macos/tcp.rs`):
     two marks and 0.24 ms with 250; 1.4 ms for one look at a coalition among 1331 processes, 256 of
     300 of which stood on a machine at work, and a run looks up to eight times. A folder that
     four threads change all the time never left out a file that stayed, in 110,000 readings.
+  - **Tried with a real crash**, once, by hand: `eileen run`, with the scripted stand-in for `claude`
+    and no sound device, was killed. A later process that began a run through this library refused
+    what the session had left behind and what that started since, and let in the shell and a process
+    started after the crashed run. A later `eileen run` kept the mark and took away its own as it
+    stopped, and the mark went once all that was left had ended. Not tried: a survivor that calls the
+    owner's pipe, whose token nothing writes yet, and a real session of a vendor's CLI. The tests use
+    a helper in place of each run.
   - **On other systems.** `ipc::refuses_what_other_runs_started` says yes on Windows too, whose Job
     Objects end with their run. It tells two runs at once apart by nothing but the one name of the
     owner's pipe. On Linux it says no: what outlives a run is the user's service manager's child.
