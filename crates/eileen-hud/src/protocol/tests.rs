@@ -105,6 +105,7 @@ fn every_input() -> Vec<HudInput> {
             key: "hud.corner".to_owned(),
             value: Personal::new(json!("top_left")),
         },
+        HudInput::ConsentOwnVoice { ticked: true },
         HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true },
         HudInput::StartAnyway(job),
         HudInput::Fix { error: 2 },

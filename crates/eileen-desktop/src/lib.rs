@@ -9,8 +9,8 @@
 //! - The tool handlers and their `ToolSpec`s, the target categories from
 //!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
 //!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
-//!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
-//!   those rules set ([`tiers`]).
+//!   word list with its localized forms ([`send_like`]), per-app grants, the per-call tier
+//!   those rules set ([`tiers`]), and the host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), element indexing, set-of-mark
 //!   drawing, the app-name scorer, the insertion ladder's decisions, the capture-to-screen
 //!   mapping and its line ([`mapping`]), and when `Show` may bring a window forward with the line
@@ -50,14 +50,15 @@
 //! - Fast command: `cargo xtask test -p eileen-desktop`.
 //! - Layers: neutral unit tests on Linux against the platform fakes, and desktop tests in the
 //!   `desktop` group under `desktop.lock`, on windows the test created.
-//! - Fuzzing: `key_chord` calls `fuzz_entry::key_chord`; `it::fuzz_corpus` replays its seeds
-//!   in `fuzz/corpus/key_chord/` on every OS.
+//! - Fuzzing: `key_chord` and `address_bar` call the `fuzz_entry` functions of their names;
+//!   `it::fuzz_corpus` replays their seeds in `fuzz/corpus/<target>/` on every OS.
 //! - A bug here starts as a click that landed somewhere it should not have.
 //!
 //! # Traps
 //!
-//! - A browser page's category comes from its address bar's host; its title counts only when
-//!   the host is unknown, because any page can put a site's name in its title.
+//! - A browser page's category comes from its address bar's host, and from its title only when
+//!   the host is on no listed site: any page can put a site's name in its title, which only
+//!   makes its input stricter, and an edit left in the bar must not hide the site.
 //! - Desktop tests touch only windows the test created (owned fixtures such as `testpad`).
 //! - A hotkey the chord grammar cannot read is not refused by chord
 //!   ([`keys::KeyPolicy::unreadable`] lists it). That is safe only while the settings check
@@ -74,6 +75,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod categories;
 pub mod cli;
 #[doc(hidden)]

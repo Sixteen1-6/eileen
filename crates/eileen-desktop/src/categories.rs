@@ -7,15 +7,17 @@
 //! process names with or without `.exe`; an entry with `titles` also needs the window's whole
 //! title to be one of them. The first matching entry gives the category.
 //!
-//! A browser window's category is its page's: the host from the address bar when it could be
-//! read, matched against each `[[site]]`'s hosts and their subdomains; only when the host is
-//! unknown or empty, the names the page put in its title. A title is split into segments at the
+//! A browser window's category is its page's: the site whose hosts, or their subdomains, hold
+//! the host from the address bar; when the host is unknown or on no listed site, the site the
+//! page names in its title. A title is split into segments at the
 //! separators sites and browsers use (` - `, ` | `, ` / `, ` · `, ` • ` and the dashes), an
 //! unread count such as `(3) ` or `• `, and Edge's ` and 3 more pages` for a window of several
 //! tabs, are dropped from each, and the rightmost segment that names a site
 //! wins, so the browser's own name at the end never matches and an e-mail subject earlier in a
 //! Gmail title does not either. A page of no listed site is [`Category::Browser`]. A title can
-//! name a site the page is not on, which only makes the page's input stricter, never looser.
+//! name a site the page is not on, which only makes the page's input stricter, never looser. It
+//! counts beside a known host because an edit the user leaves in the address bar reads as a host
+//! too: Chromium and Firefox keep it after the bar loses focus, and the page is still the site.
 //!
 //! The Settings app's window is always titled "Settings", so its security pages are found by the
 //! headings of the page's breadcrumb, which the caller reads over UI Automation: a page below a
@@ -276,20 +278,25 @@ impl AppCategories {
             .any(|heading| self.settings.security_pages.contains(&heading.trim().to_lowercase()))
     }
 
-    /// A browser page's site category, by host when the host is known, else by title.
+    /// A browser page's site category: by host when the host is on a listed site, else by
+    /// title.
     fn site_category(&self, window: &WindowFacts<'_>) -> Option<Category> {
         let host =
             window.url_host.map(|host| host.trim().trim_end_matches('.').to_ascii_lowercase());
-        if let Some(host) = host.filter(|host| !host.is_empty()) {
-            return self
-                .sites
+        let by_host = host.filter(|host| !host.is_empty()).and_then(|host| {
+            self.sites
                 .iter()
                 .find(|site| site.hosts.iter().any(|listed| covers(listed, &host)))
-                .map(|site| site.category);
-        }
-        segments(window.title).into_iter().rev().find_map(|segment| {
-            let segment = drop_decorations(segment).to_lowercase();
-            self.sites.iter().find(|site| site.titles.contains(&segment)).map(|site| site.category)
+                .map(|site| site.category)
+        });
+        by_host.or_else(|| {
+            segments(window.title).into_iter().rev().find_map(|segment| {
+                let segment = drop_decorations(segment).to_lowercase();
+                self.sites
+                    .iter()
+                    .find(|site| site.titles.contains(&segment))
+                    .map(|site| site.category)
+            })
         })
     }
 }

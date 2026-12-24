@@ -4,9 +4,10 @@
 //!
 //! Wire: core to HUD `{"v":1,"state":{...}}` per line ([`HudStateLine`]); HUD to core
 //! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
-//! [`MAX_LINE_BYTES`] per line. `physical` is false when the click arrived with no Raw Input
-//! device handle; the core ignores non-physical approvals, mute changes, draft and line
-//! approvals, "start it anyway" and first-run consent.
+//! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
+//! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
+//! changes, heard lines (`RunHeardLine`), draft and line approvals, "start it anyway" and
+//! first-run consent. Emptying the consent box only takes consent back, so it always counts.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -46,7 +47,8 @@ pub struct HudInputLine {
     pub v: u16,
     /// What was clicked or typed.
     pub input: HudInput,
-    /// Whether the click came with a Raw Input device handle.
+    /// Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;
+    /// always false on Linux.
     pub physical: bool,
 }
 
@@ -435,7 +437,8 @@ pub struct Credit {
 pub struct FirstRunView {
     /// The choices on offer.
     pub choices: Vec<FirstRunChoice>,
-    /// Whether the own-voice consent box is ticked.
+    /// Whether the own-voice consent box is ticked. The core holds the one tick, set by
+    /// [`HudInput::ConsentOwnVoice`] or by "yes, use my voice".
     pub consent_own_voice: bool,
     /// Progress, percent.
     pub progress_pct: Option<u8>,
@@ -533,11 +536,19 @@ pub enum HudInput {
         /// The value the user chose or typed, which may name a person or a path.
         value: Personal<Value>,
     },
+    /// Tick the first run's own-voice consent box, or empty it. Only a tick needs the `physical`
+    /// flag: taking consent back is no harder than giving it, also where no click has the flag.
+    ConsentOwnVoice {
+        /// The value the user asked for, not a flip, so a line sent twice changes nothing more.
+        ticked: bool,
+    },
     /// A first-run choice.
     FirstRun {
         /// The choice.
         choice: FirstRunChoice,
-        /// Whether the own-voice consent box is ticked.
+        /// The own-voice consent box as the user saw it when choosing, false when none showed. It
+        /// is consent only when the core's own tick agrees, so a choice that crosses a change of
+        /// the box records nobody.
         consent_own_voice: bool,
     },
     /// Admit a queued job.
