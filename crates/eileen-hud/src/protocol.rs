@@ -196,8 +196,8 @@ pub fn encode_state(state: &HudState) -> Result<Vec<u8>, LineError> {
 }
 
 /// Writes an input as one HUD-to-core line, ending in `\n`. `physical` says whether the click
-/// came with a Raw Input device handle; the core ignores the inputs that need one when it is
-/// false.
+/// passed the check of BUILD.md section 2.9 for the user's own hand; the core ignores the inputs
+/// that need it when it is false.
 ///
 /// # Errors
 ///

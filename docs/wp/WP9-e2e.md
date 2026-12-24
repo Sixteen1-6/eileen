@@ -70,9 +70,28 @@ The first piece of the evaluation framework (BUILD.md section 4.9, decision D87,
 - Judging one skill takes at least seven different requests, and more when several are judged at
   once (`cases_needed`). B8's three pairs can show a direction and never a proof.
 
-Read first, at the commits the module doc names: Pi, Harbor, tau2-bench and Inspect. Next: suites
-as files in `evals/`, the runner with a budget, and the report, against stand-in models. Then the
-first real run, which waits for the owner's word because it spends his Claude plan's included limits.
+Read first, at the commits the module doc names: Pi, Harbor, tau2-bench and Inspect. The first
+real run waits for the owner's word, because it spends his Claude plan's included limits.
+
+### 2026-12-23: a whole run, rehearsed (`wp9/eval-runner`)
+
+`cargo xtask eval --suite <file> --stand-in <file>` goes from a suite file to a report with no
+model. `--plan` stops after saying what the suite could spend and what it is too small to prove.
+
+- `eval::suite`: the skills, their cases, the repeats, the cost to judge by, what one run may use
+  and what the whole suite may. A suite whose worst case is over its budget is refused before
+  anything runs, so no estimate has to be trusted.
+- `eval::run`: every planned run, in order, through a `Driver`. It stops early when what is left
+  might not cover the next run, or after three broken runs in a row, which is what a usage limit
+  looks like. Runs it never reached are lost pairs, so a suite cut short proves less, not more.
+- `eval::standin`: the only driver so far, scripted answers from a file. The report says at its top
+  that such a run says nothing about Eileen.
+- `eval::report`: one table in plain words, then every pair that did not count and why.
+
+Left for later: the driver that runs a real Eileen on a scenario (WP1's scenario replay and its
+expectation matcher are still stubs, and slice S1 has to pass), `EvalResult` lines in the contracts,
+cells other than a skill on and off, and the first suites in `evals/`, which
+need scenarios to name.
 
 ## Surprises
 
