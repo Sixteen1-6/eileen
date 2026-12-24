@@ -177,21 +177,33 @@ fn the_file_is_gone_before_the_pipe_s_name_is_free_and_its_token_is_never_logged
     assert!(!named_to_the_end.load(Ordering::Relaxed), "the next run could have written it");
 }
 
-/// Opening a named pipe waits for its other end, which a run that ends must not do.
+/// Opening a named pipe waits for its other end, and a file of this length would need more memory
+/// than there is; neither may keep a run from ending. Both systems keep such a file without room
+/// for it on the disk.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
-async fn a_named_pipe_in_the_file_s_place_does_not_hold_the_end() {
+async fn nothing_in_the_file_s_place_holds_the_end() {
     use std::time::Duration;
 
     use eileen_supervisor::{ChildSpec, spawn};
     use tokio::time::timeout;
 
-    let run = Run::new("fifo");
-    let (door, _) = announced(&run, &Arc::new(Redactor::new()));
-    fs::remove_file(run.file()).unwrap();
-    let mkfifo = ChildSpec::new("test.mkfifo", "/usr/bin/mkfifo").args([run.file()]);
-    assert!(spawn(&mkfifo).unwrap().wait().await.unwrap().success());
-    let ended = eileen_rt::task::spawn_blocking("test.end", move || drop(door));
-    timeout(Duration::from_secs(20), ended).await.expect("a hang").unwrap();
-    assert!(run.file().exists(), "it is not this run's");
+    const HANG: Duration = Duration::from_secs(20);
+
+    let run = Run::new("place");
+    for instead in ["a named pipe", "a file without an end"] {
+        let (door, _) = announced(&run, &Arc::new(Redactor::new()));
+        fs::remove_file(run.file()).unwrap();
+        if instead == "a named pipe" {
+            let mkfifo = ChildSpec::new("test.mkfifo", "/usr/bin/mkfifo").args([run.file()]);
+            let mut mkfifo = spawn(&mkfifo).unwrap();
+            assert!(timeout(HANG, mkfifo.wait()).await.unwrap().unwrap().success());
+        } else {
+            fs::File::create(run.file()).unwrap().set_len(1 << 43).unwrap();
+        }
+        let ended = eileen_rt::task::spawn_blocking("test.end", move || drop(door));
+        timeout(HANG, ended).await.unwrap_or_else(|_| panic!("{instead} holds it")).unwrap();
+        assert!(run.file().exists(), "{instead} is not this run's");
+        fs::remove_file(run.file()).unwrap();
+    }
 }

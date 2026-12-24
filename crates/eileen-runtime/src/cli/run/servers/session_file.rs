@@ -22,16 +22,15 @@
 //! end without a look, so a server whose files another has written over halts at once to keep
 //! them. Here the file is read first, and another run's stays.
 
-use std::fs::{self, File};
+use std::fs;
 use std::future::Future;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::tools::{SESSION_FILE_FORMAT, SESSION_FILE_MAX_BYTES, SessionFile};
-use eileen_supervisor::ipc::{IpcError, write_user_only};
+use eileen_supervisor::ipc::{IpcError, read_at_most, write_user_only};
 use eileen_trace::Redactor;
 use eileen_trace::redact::LiteralGuard;
 
@@ -113,14 +112,9 @@ impl Drop for Written {
     }
 }
 
-/// The token that the session file at `path` holds, if it is one this build can read.
+/// The token that the session file at `path` holds, if it is one this build can read. Whatever is
+/// in its place does not hold the run at its end.
 fn token_in(path: &Path) -> Option<SessionToken> {
-    // Opening a named pipe or a device can wait for ever, so nothing but a file is opened.
-    if !fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let file = File::open(path).ok()?;
-    file.take(SESSION_FILE_MAX_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    let bytes = read_at_most(path, SESSION_FILE_MAX_BYTES).ok()?;
     SessionFile::read(&bytes).ok().map(|file| file.token)
 }
