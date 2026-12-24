@@ -123,6 +123,8 @@ pub struct Settled {
 #[derive(Debug)]
 struct Record {
     start: StartAgent,
+    /// Where it works, by its own word once it gave it.
+    folder: Untrusted<String>,
     state: AgentState,
     since: WallTime,
     journal: Journal,
@@ -348,6 +350,7 @@ impl Agents {
 impl Record {
     fn new(start: StartAgent, now: WallTime) -> Self {
         Self {
+            folder: Untrusted::new(start.folder.clone()),
             start,
             state: AgentState::Starting,
             since: now,
@@ -377,7 +380,7 @@ impl Record {
             id: self.start.agent,
             route,
             label: Untrusted::new(self.start.label.clone()),
-            folder: Untrusted::new(self.start.folder.clone()),
+            folder: self.folder.clone(),
             state: self.state,
             since: Some(self.since),
             question: self.open.keys().next().copied(),
@@ -419,7 +422,12 @@ impl Record {
                 }
             }
             // Its first task went with the start, so it works from the moment it is ready.
-            AgentEvent::Started { .. } => self.state = AgentState::Working,
+            AgentEvent::Started { folder, .. } => {
+                self.state = AgentState::Working;
+                if let Some(folder) = folder {
+                    self.folder = listed(folder);
+                }
+            }
             AgentEvent::Asked { .. } => self.state = AgentState::Waiting,
             AgentEvent::TurnEnded { .. } => {
                 // One told meanwhile is next, so it is not idle yet.
@@ -467,6 +475,17 @@ fn shown(offer: &RouteOffer) -> RouteOffer {
         Untrusted::new(version.get(..end).unwrap_or_default().to_owned())
     });
     RouteOffer { route: offer.route, version }
+}
+
+/// A folder as a list gives it: within what a start may name. A path that had to be changed for it
+/// names no folder, so nothing is started in another one by mistake.
+fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
+    let mut path = folder.get().replace(char::is_control, "\u{fffd}");
+    if path.len() > MAX_LABEL_BYTES {
+        path.truncate(path.floor_char_boundary(MAX_LABEL_BYTES - '…'.len_utf8()));
+        path.push('…');
+    }
+    Untrusted::new(path)
 }
 
 fn fits(text: &str, limit: usize) -> Result<(), Refusal> {
