@@ -11,6 +11,7 @@
 //! Provisional: WP5 pins this module (BUILD.md section 3.3).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,17 +42,39 @@ pub struct DesktopWindows {
     pub include_minimized: bool,
 }
 
-/// `desktop_tree`: a window's UI Automation tree. Tier 0.
+/// `desktop_tree`: an outline of a window's UI Automation tree, or with `snapshot_id` more of one
+/// that was read before. An element without a name that does nothing is not listed, but a `query`
+/// for its control type finds it. Tier 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopTree {
     /// The window.
     pub hwnd: i64,
-    /// Only elements matching this text.
+    /// Only elements whose name, automation id or control type holds this text.
     pub query: Option<String>,
-    /// How deep, 12 by default.
+    /// How many levels below the window or `subtree`, 12 by default.
     pub max_depth: Option<u8>,
     /// How many elements, 250 by default.
     pub max_elements: Option<u16>,
+    /// Answer from this earlier read of the window, not from a new one.
+    pub snapshot_id: Option<SnapshotId>,
+    /// Only the element with this index in the snapshot, and what is under it.
+    pub subtree: Option<u32>,
+    /// Which part of a long answer from the snapshot, 1 by default.
+    pub page: Option<u16>,
+}
+
+/// One read of a window, which element indexes belong to. Only the session it was given to can use
+/// it, until its job ends or it has read four more windows.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct SnapshotId(pub u32);
+
+impl fmt::Display for SnapshotId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// `desktop_screenshot`. Tier 0.
@@ -281,43 +304,54 @@ pub struct DesktopLaunchApp {
     pub wait_main_window_ms: Option<u32>,
 }
 
-/// `desktop_wait_for`: at most 30,000 ms. Tier 0.
+/// `desktop_wait_for`: until the first of its conditions holds, at most 30,000 ms. Tier 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopWaitFor {
-    /// What to wait for.
-    pub condition: WaitCondition,
+    /// What to wait for: 1 to 4 conditions. The first that holds ends the wait, so name what may
+    /// go wrong too, such as the window of an error. Those about elements name one window.
+    pub conditions: Vec<WaitCondition>,
     /// How long, ms.
     pub timeout_ms: u32,
 }
 
-/// What `desktop_wait_for` waits for.
+/// What `desktop_wait_for` waits for. One that holds already ends the wait at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitCondition {
-    /// A window of this process opens.
+    /// A window of this process is open.
     WindowOpen {
         /// The process name.
         process: String,
         /// Text its title contains.
+        #[schemars(extend("x-eileen-match" = true))]
         title_contains: Option<String>,
     },
-    /// A window closes.
+    /// A window has closed.
     WindowClosed {
         /// The window.
         hwnd: i64,
     },
-    /// An element appears.
-    Element {
-        /// The window.
-        hwnd: i64,
-        /// The element.
-        selector: Selector,
-    },
-    /// A window becomes the foreground window.
+    /// An element is in a window.
+    Element(ElementQuery),
+    /// An element is not in a window, or not any more.
+    ElementGone(ElementQuery),
+    /// A window is the foreground window.
     Foreground {
         /// The window.
         hwnd: i64,
     },
+}
+
+/// An element of a window by `query`, by `selector`, or by both when both are given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ElementQuery {
+    /// The window.
+    pub hwnd: i64,
+    /// Text that its name, automation id or control type holds.
+    #[schemars(extend("x-eileen-match" = true))]
+    pub query: Option<String>,
+    /// The element as a step recorded it.
+    pub selector: Option<Selector>,
 }
 
 /// `desktop_selection`. Tier 0.
@@ -411,6 +445,7 @@ pub(super) fn inputs(out: &mut BTreeMap<&'static str, ToolInput>) {
 pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopWindows>();
     r.add::<DesktopTree>();
+    r.add::<SnapshotId>();
     r.add::<DesktopScreenshot>();
     r.add::<ShotTarget>();
     r.add::<DesktopClickElement>();
@@ -428,6 +463,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopLaunchApp>();
     r.add::<DesktopWaitFor>();
     r.add::<WaitCondition>();
+    r.add::<ElementQuery>();
     r.add::<DesktopSelection>();
     r.add::<DesktopInsertText>();
     r.add::<InsertTarget>();

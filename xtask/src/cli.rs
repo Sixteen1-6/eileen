@@ -20,10 +20,11 @@ commands:
   insta      cargo insta test --unreferenced reject; --review is cargo-insta's
   ci         what the pull request lane runs, then the CI-only steps it skipped
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
-  sim        the simulator's pull request seeds, or the eileen-sim arguments given
+  sim        the simulator's pull request seeds, the eileen-sim arguments given, or random
+             seeds for --minutes
   eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
   lint-repo  the fast repository checks (BUILD.md section 4b.3)
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30, 31)
   setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
              fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
@@ -68,6 +69,11 @@ cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--b
   --list       print the targets whose entry reads its input, one per line (no slot)
   --touched    print those of them the commits since --base touch (no slot)
   --base       for --touched, the commit they are counted from (default origin/main)
+
+cargo xtask sim --minutes <n> [--profile <name>]...
+  --minutes    how long each profile has a processor, 1 to 300: it runs random seeds that long;
+               a run takes every slot and runs as many seeds at once as it has compile jobs
+  --profile    run only this profile, and any other named so (default: all of them)
 
 cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
@@ -148,6 +154,8 @@ pub(crate) enum Command {
     PrePush(PrePushOptions),
     /// The simulator, through the guard.
     Sim(SimOptions),
+    /// Random seeds of the simulator for a while.
+    Seeds(SeedOptions),
     /// An evaluation suite, through the guard.
     Eval(SimOptions),
     /// The toolchain, the prebuilt tools and the hooks.
@@ -201,9 +209,9 @@ pub(crate) enum FuzzCommand {
     },
 }
 
-/// The longest `cargo xtask fuzz` runs a target, in minutes: the targets that run at once still
-/// fit GitHub's six hours for a job, with time to build.
-pub(crate) const MAX_FUZZ_MINUTES: u32 = 300;
+/// The most `--minutes` takes. GitHub ends a job after six hours, which leaves a fuzz run of
+/// that length an hour to build in.
+pub(crate) const MAX_MINUTES: u32 = 300;
 
 /// Options of `cargo xtask pr-meta`.
 #[derive(Debug, PartialEq, Eq)]
@@ -288,6 +296,17 @@ pub(crate) struct SimOptions {
     pub(crate) args: Vec<String>,
 }
 
+/// Options of `cargo xtask sim --minutes <n>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeedOptions {
+    /// The guard's options, which always take every slot.
+    pub(crate) guard: GuardOptions,
+    /// How long each profile has a processor, in minutes.
+    pub(crate) minutes: u32,
+    /// The profiles, or none for all of them.
+    pub(crate) profiles: Vec<String>,
+}
+
 /// The forms of `cargo xtask slots`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotsCommand {
@@ -352,6 +371,9 @@ where
         "pre-push" => parse_pre_push(rest).map(Command::PrePush),
         "sim" => {
             let (guard, args) = split_guard(rest)?;
+            if args.iter().any(|arg| arg == "--minutes" || arg.starts_with("--minutes=")) {
+                return parse_seeds(guard, args).map(Command::Seeds);
+            }
             Ok(Command::Sim(SimOptions { guard, args }))
         }
         "eval" => {
@@ -494,6 +516,31 @@ fn parse_pre_push(rest: Vec<String>) -> Result<PrePushOptions, String> {
     Ok(PrePushOptions { guard, base: parse_base("pre-push", args)? })
 }
 
+fn parse_seeds(guard: GuardOptions, args: Vec<String>) -> Result<SeedOptions, String> {
+    let (mut minutes, mut profiles) = (None, Vec::new());
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag.as_str() {
+            "--minutes" if minutes.is_some() => {
+                return Err("`--minutes` is given twice".to_owned());
+            }
+            "--minutes" => minutes = Some(run_minutes(&value_of(&flag, inline, &mut args)?)?),
+            "--profile" => {
+                let name = value_of(&flag, inline, &mut args)?;
+                if profiles.contains(&name) {
+                    return Err(format!("profile `{name}` is given twice"));
+                }
+                profiles.push(name);
+            }
+            _ => return Err(format!("sim takes only `--profile` with `--minutes`, not `{flag}`")),
+        }
+    }
+    let minutes = minutes.ok_or("sim needs `--minutes` for random seeds")?;
+    // A run keeps every processor busy, as a soak does.
+    Ok(SeedOptions { guard: GuardOptions { exclusive: true, ..guard }, minutes, profiles })
+}
+
 fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
     let (guard, args) = split_guard(rest)?;
     let (mut targets, mut minutes, mut base) = (Vec::new(), None, None);
@@ -506,12 +553,7 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
         match flag.as_str() {
             "--minutes" => {
                 twice(minutes.is_some())?;
-                let value = value_of(&flag, inline, &mut args)?;
-                let n = number(&flag, &value)?;
-                if !(1..=MAX_FUZZ_MINUTES).contains(&n) {
-                    return Err(format!("`--minutes` takes 1 to {MAX_FUZZ_MINUTES}, not {n}"));
-                }
-                minutes = Some(n);
+                minutes = Some(run_minutes(&value_of(&flag, inline, &mut args)?)?);
             }
             "--base" => {
                 twice(base.is_some())?;
@@ -633,6 +675,15 @@ fn value_of(
 
 fn number(flag: &str, value: &str) -> Result<u32, String> {
     value.parse().map_err(|_| format!("`{flag}` needs a whole number, not `{value}`"))
+}
+
+/// The value of a run's `--minutes`.
+fn run_minutes(value: &str) -> Result<u32, String> {
+    let n = number("--minutes", value)?;
+    if !(1..=MAX_MINUTES).contains(&n) {
+        return Err(format!("`--minutes` takes 1 to {MAX_MINUTES}, not {n}"));
+    }
+    Ok(n)
 }
 
 fn minutes(flag: &str, value: &str) -> Result<Duration, String> {

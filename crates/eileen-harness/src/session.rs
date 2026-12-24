@@ -24,6 +24,8 @@
 //!   brain's environment leaves out (section 2.12).
 //! - Vendor memory and file checkpointing are off in every session (D77), through the
 //!   environment and the settings file both.
+//! - Only Eileen speaks to a session: `crossSessionInbound` refuses the messages of the user's
+//!   other Claude sessions, which the CLI gives a session under `dontAsk` as a turn of its own.
 //! - No path the harness generates or passes lies under a `.claude` folder, and every path it
 //!   passes is absolute, so nothing resolves against the worker's working folder, a repository
 //!   Eileen does not trust, or through a search of `PATH`.
@@ -473,6 +475,7 @@ fn settings(spec: &SessionSpec) -> Value {
         hooks.insert(event.to_owned(), hook(&format!("{base}/{path}"), BUS_HOOK_TIMEOUT_S, false));
     }
     json!({
+        "crossSessionInbound": "refuse",
         "disableSkillShellExecution": true,
         "fileCheckpointingEnabled": false,
         "hooks": hooks,

@@ -128,8 +128,21 @@ enum State {
     Up {
         ciphers: Box<Ciphers>,
         message: Vec<u8>,
+        signs: Signs,
     },
     Ended,
+}
+
+/// The signs of life each way. Records come in order and none can be left out, so both ends count
+/// the same signs without numbering them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Signs {
+    /// How many this end gave.
+    given: u64,
+    /// How many of those the other end said that it heard.
+    confirmed: u64,
+    /// How many of the other end's came.
+    heard: u64,
 }
 
 struct Dialing {
@@ -180,6 +193,7 @@ enum Kind {
     Part,
     Last,
     Close,
+    Sign,
 }
 
 impl Kind {
@@ -190,6 +204,7 @@ impl Kind {
             Self::Part => 3,
             Self::Last => 4,
             Self::Close => 5,
+            Self::Sign => 6,
         }
     }
 
@@ -200,6 +215,7 @@ impl Kind {
             3 => Some(Self::Part),
             4 => Some(Self::Last),
             5 => Some(Self::Close),
+            6 => Some(Self::Sign),
             _ => None,
         }
     }
@@ -248,8 +264,8 @@ impl Line {
         (Self::new(purpose, state, now), hello)
     }
 
-    /// Answers a pairing hello with the offer [`super::Desk::take`] gave. Write
-    /// [`Hello::answer`] first.
+    /// Answers a pairing hello with the offer [`super::Desk::offer`] gave. Write
+    /// [`Hello::answer`] first, and [`Offer::claim`] it once the line gives [`Event::Found`].
     pub fn accept_pairing(
         keys: &MachineKeys,
         hello: &Hello,
@@ -258,11 +274,11 @@ impl Line {
         now: Duration,
     ) -> Result<Self, LinkError> {
         accepts(hello, Purpose::Pair)?;
-        let key = offer.code.key();
+        let key = offer.code().key();
         let (ephemeral, _) = fresh.split();
         let pattern = Pattern::Pair(&key);
         let noise = noise::handshake(&pattern, false, keys, ephemeral, &hello.prologue())?;
-        let shaking = Shaking { noise, expected: offer.expected, awaited: Awaited::PairFirst };
+        let shaking = Shaking { noise, expected: offer.expected(), awaited: Awaited::PairFirst };
         Ok(Self::new(Purpose::Pair, State::Shaking(Box::new(shaking)), now))
     }
 
@@ -372,6 +388,34 @@ impl Line {
         }
         let sent = sent.and_then(|()| ciphers.seal(Kind::Last, rest, out));
         self.sent(sent)
+    }
+
+    /// Appends a sign of life. It also says how many of the other end's signs came, so that the
+    /// other end learns how old what comes from it is by the time it is here ([`Line::confirmed`]).
+    pub fn sign(&mut self, out: &mut Vec<u8>) -> Result<(), SendError> {
+        let State::Up { ciphers, signs, .. } = &mut self.state else {
+            return Err(SendError::NotUp);
+        };
+        signs.given = signs.given.saturating_add(1);
+        let sent = ciphers.seal(Kind::Sign, &signs.heard.to_be_bytes(), out);
+        self.sent(sent)
+    }
+
+    /// How many of this end's signs the other end said that it heard.
+    #[must_use]
+    pub const fn confirmed(&self) -> u64 {
+        if let State::Up { signs, .. } = &self.state { signs.confirmed } else { 0 }
+    }
+
+    /// How many records of the other end's have opened. Bytes that merely came prove nothing:
+    /// anybody on the path can send some.
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        if let State::Up { ciphers, .. } = &self.state {
+            ciphers.noise.receiving_nonce()
+        } else {
+            0
+        }
     }
 
     /// Ends the line on purpose. What is appended to `out` tells the other end, when there is a
@@ -510,14 +554,28 @@ impl Line {
                         self.end();
                         Ok(Some(Event::Closed))
                     }
-                    Kind::Approval | Kind::Close | Kind::Proof | Kind::Part | Kind::Last => {
+                    Kind::Approval
+                    | Kind::Close
+                    | Kind::Proof
+                    | Kind::Part
+                    | Kind::Last
+                    | Kind::Sign => {
                         Err(LinkError::Protocol("a record that has no place in a pairing"))
                     }
                 }
             }
-            State::Up { mut ciphers, message } => {
+            State::Up { mut ciphers, mut message, mut signs } => {
                 let (kind, data) = ciphers.open(frame)?;
-                self.record(ciphers, message, kind, &data)
+                let event = if kind == Kind::Sign {
+                    signs.hear(&data)?;
+                    None
+                } else {
+                    take(&mut message, kind, &data)?
+                };
+                if event != Some(Event::Closed) {
+                    self.state = State::Up { ciphers, message, signs };
+                }
+                Ok(event)
             }
             State::Greeting(_) | State::Ended => Err(LinkError::Ended),
         }
@@ -557,7 +615,8 @@ impl Line {
         match self.purpose {
             Purpose::Link => {
                 self.deadline = None;
-                self.state = State::Up { ciphers, message: Vec::new() };
+                let (message, signs) = (Vec::new(), Signs::default());
+                self.state = State::Up { ciphers, message, signs };
                 Ok(Event::Up(machine))
             }
             Purpose::Pair => {
@@ -570,35 +629,36 @@ impl Line {
             }
         }
     }
+}
 
-    /// A record on a line that is up.
-    fn record(
-        &mut self,
-        ciphers: Box<Ciphers>,
-        mut message: Vec<u8>,
-        kind: Kind,
-        data: &[u8],
-    ) -> Result<Option<Event>, LinkError> {
-        let whole = match kind {
-            Kind::Part if data.len() == PART_BYTES => false,
-            Kind::Last => true,
-            Kind::Close if data.is_empty() && message.is_empty() => {
-                self.end();
-                return Ok(Some(Event::Closed));
-            }
-            Kind::Part | Kind::Close | Kind::Proof | Kind::Approval => {
-                return Err(LinkError::Protocol("a record that has no place in a message"));
-            }
-        };
-        if message.len() + data.len() > MAX_MESSAGE_BYTES {
-            return Err(LinkError::TooLarge);
-        }
-        message.extend_from_slice(data);
-        let (message, event) =
-            if whole { (Vec::new(), Some(Event::Message(message))) } else { (message, None) };
-        self.state = State::Up { ciphers, message };
-        Ok(event)
+impl Signs {
+    /// Takes the other end's next sign, which says how many of this end's it heard.
+    fn hear(&mut self, data: &[u8]) -> Result<(), LinkError> {
+        let confirmed = data.try_into().map(u64::from_be_bytes).ok();
+        self.confirmed = confirmed
+            .filter(|confirmed| (self.confirmed..=self.given).contains(confirmed))
+            .ok_or(LinkError::Protocol("a sign that makes no sense"))?;
+        self.heard = self.heard.saturating_add(1);
+        Ok(())
     }
+}
+
+/// Takes one more record of `message` on a line that is up. After [`Event::Closed`] the line has
+/// ended.
+fn take(message: &mut Vec<u8>, kind: Kind, data: &[u8]) -> Result<Option<Event>, LinkError> {
+    let whole = match kind {
+        Kind::Part if data.len() == PART_BYTES => false,
+        Kind::Last => true,
+        Kind::Close if data.is_empty() && message.is_empty() => return Ok(Some(Event::Closed)),
+        Kind::Part | Kind::Close | Kind::Proof | Kind::Approval | Kind::Sign => {
+            return Err(LinkError::Protocol("a record that has no place in a message"));
+        }
+    };
+    if message.len() + data.len() > MAX_MESSAGE_BYTES {
+        return Err(LinkError::TooLarge);
+    }
+    message.extend_from_slice(data);
+    Ok(whole.then(|| Event::Message(std::mem::take(message))))
 }
 
 impl std::fmt::Debug for Line {

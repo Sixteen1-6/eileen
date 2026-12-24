@@ -18,12 +18,14 @@ mod tests {
     mod fuzz;
     #[cfg(unix)]
     mod lanes;
+    mod long;
     #[cfg(unix)]
     mod macos;
     mod mergify;
     mod native;
     mod pending;
     mod public_docs;
+    mod simulator;
     mod zizmor;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");

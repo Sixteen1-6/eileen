@@ -97,7 +97,7 @@ fn session_question() -> HudPanel {
 }
 
 /// Every text panel, under a heading.
-fn all() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
     vec![
         ("markdown", markdown()),
         ("learned", learned()),
@@ -144,7 +144,7 @@ fn a_text_panel_takes_only_close() {
             state.panel = Some(panel.clone());
             let frame = lay(&state, &DESKTOP);
             let inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-            assert_eq!(inputs, [HudInput::ToggleMute, HudInput::DismissPanel], "{name}");
+            assert_eq!(inputs, [HudInput::Mute, HudInput::DismissPanel], "{name}");
         }
     }
 }
