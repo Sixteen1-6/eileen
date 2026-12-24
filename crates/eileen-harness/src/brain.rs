@@ -115,6 +115,7 @@ impl Turn {
         match line {
             Line::Control(_)
             | Line::Compacted(_)
+            | Line::CallFailed(_)
             | Line::Unknown { .. }
             | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
@@ -192,21 +193,13 @@ impl Active {
             }
         }
         let Some(turn) = &mut self.turn else { return Ok(None) };
-        if turn.awaiting_init {
-            // A CLI with no sign-in says so in a message before its failed `result`. Words alone
-            // do nothing, so they are passed over, and do not put off the turn's deadline.
-            if let Line::Assistant(blocks) = &line
-                && !blocks.is_empty()
-                && blocks.iter().all(|block| matches!(block, Block::Text(_) | Block::Narration(_)))
-            {
-                return Ok(None);
-            }
-            if matches!(
+        if turn.awaiting_init
+            && matches!(
                 line,
                 Line::TextDelta(_) | Line::Assistant(_) | Line::Result(_) | Line::Malformed { .. }
-            ) {
-                return Err(DriverError::MissingInit);
-            }
+            )
+        {
+            return Err(DriverError::MissingInit);
         }
         let begins = turn.awaiting_init;
         turn.progress(&line, self.tool_timeout);
@@ -646,10 +639,10 @@ pub(crate) mod tests {
         });
     }
 
-    /// A CLI with no sign-in may write no init for the turn, and says so in a message before its
-    /// failed `result`, which alone is believed (section 3.3.8).
-    #[tokio::test(start_paused = true)]
-    async fn before_its_init_a_turn_passes_over_a_message_of_words_alone() {
+    /// Only the failed `result` of a CLI with no sign-in may come before the turn's init, and it
+    /// says why the brain ends (section 3.3.8).
+    #[tokio::test]
+    async fn before_its_init_a_turn_takes_nothing_of_the_models() {
         let read = |line: String| parse(line.as_bytes(), &Redactor::new());
         let message = |block: &str| {
             read(format!(
@@ -668,14 +661,9 @@ pub(crate) mod tests {
         };
         let session = WorkerSessionId::from_parts(1, 1);
         let mut active = active(Doing::default(), session, ClaudeSession::new());
-        let turn = Turn::new(TurnId::from_parts(1, 1));
-        let until = turn.until;
-        active.turn = Some(turn);
-        advance(Duration::from_secs(20)).await;
-        assert!(matches!(active.on_line(message(words)), Ok(None)), "the core hears nothing");
-        let waits = active.turn.as_ref().map(|turn| turn.until);
-        assert_eq!(waits, Some(until), "nor does it put off the turn's deadline");
+        active.turn = Some(Turn::new(TurnId::from_parts(1, 1)));
         for (line, why) in [
+            (message(words), DriverError::MissingInit),
             // Thoughts alone, which the parser drops: the model has begun.
             (message(""), DriverError::MissingInit),
             (message(call), DriverError::MissingInit),
