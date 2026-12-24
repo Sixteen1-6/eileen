@@ -813,7 +813,7 @@ impl Brain {
             return;
         };
         if instance.dying {
-            // It waits in the process's queue, and the exit already due ends it, as in the harness.
+            // It waits for the process, and the exit already due ends it, as in the harness.
             return;
         }
         let mut reply =

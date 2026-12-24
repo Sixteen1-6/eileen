@@ -46,9 +46,11 @@
 //!   (`disallowed-methods` bans `Command::new`; check 14).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
-//!   Each turn needs an init listing only `eileen`. After an interrupt one replacement may
-//!   wait behind the old result. The 30 s silence deadline survives dropped reads and pauses
-//!   for outstanding Eileen tools (`eileen-stub-harness::it::brain`).
+//!   Each turn needs an init listing only `eileen`, and takes an interrupt only from then on. One
+//!   turn runs at a time, an interrupted one until its own `result`, and of the questions the
+//!   core sends meanwhile only the newest is asked. The 30 s silence deadline survives dropped
+//!   reads and pauses for outstanding Eileen tools (`eileen-stub-harness::it::brain` and
+//!   `it::component_brain`).
 //! - A brain's `Exited` says why it is gone (`BrainExit`, section 3.3.8): the core's order, or the
 //!   error that ended it or kept it from starting, which is logged once every time.
 //!   `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one has to
@@ -87,7 +89,8 @@
 //!   cancelled or its process ends. From an interrupt on, a brain has no origin until every
 //!   turn sent before it has ended, so a call left over from an interrupted turn is refused
 //!   until then, and after that by its own id where the CLI sent one that the brain's driver
-//!   read (`doing::tests`, `eileen-stub-harness::it::component` and `it::component_brain`).
+//!   read (`doing::tests`, `component::brains::tests`, `eileen-stub-harness::it::component` and
+//!   `it::component_brain`).
 //! - A session's endpoints are opened before each spawn with the role `shim_role` gives and the
 //!   grounds `session::session_grounds` builds from the same rules as its files, into a copy of
 //!   its spec; a refused `open` spawns and closes nothing, and `close` follows every
