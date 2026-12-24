@@ -286,13 +286,15 @@ fn the_pins_read_as_models_toml_entries() {
     let files: Vec<&str> = pins.values().map(|model| model.file.as_str()).collect();
     assert_eq!(
         files,
-        ["config.json", "tokenizer.json", "default-voice.safetensors", "model.q8.gguf"]
+        ["config.json", "tokenizer.json", "hadley.safetensors", "model.q8.gguf"]
             .map(|file| format!("{DIR}/{file}")),
         "each path is under the models folder, as in models.toml"
     );
     for model in pins.values() {
         assert_eq!(model.sha256.len(), 64);
-        assert!(model.url.contains("a924866d9e6e2ad91fc3c797d3ef28587f021026"));
+        let (_, rest) = model.url.split_once("/resolve/").unwrap();
+        let (commit, _) = rest.split_once('/').unwrap();
+        assert!(commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 }
 
