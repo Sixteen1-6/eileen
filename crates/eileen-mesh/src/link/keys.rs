@@ -91,7 +91,7 @@ impl MachineKeys {
     }
 
     /// A copy for a dialer to hold until the listener answers.
-    pub(crate) const fn copy(&self) -> Self {
+    pub(super) const fn copy(&self) -> Self {
         Self { secret: self.secret, public: self.public }
     }
 

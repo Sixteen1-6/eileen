@@ -181,17 +181,6 @@ impl Roster {
         self.paired.iter().find(|peer| peer.has(key))
     }
 
-    /// A second one, to change and save before it takes this one's place.
-    pub(crate) fn copy(&self) -> Self {
-        Self {
-            machine: self.machine.clone(),
-            keys: self.keys.copy(),
-            secret: self.secret.clone(),
-            others: self.others.clone(),
-            paired: self.paired.clone(),
-        }
-    }
-
     /// Pins the key a pairing gave ([`crate::link::Event::Paired`]). `home` is where to dial it
     /// when this computer joined it and takes its orders, and `None` when it joined this one.
     /// Pairing again with a computer that is here changes both and keeps its id.

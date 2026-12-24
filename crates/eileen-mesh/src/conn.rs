@@ -395,6 +395,12 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         })
     }
 
+    /// Whether a request or an event would be taken now. When it is not, [`Conn::next`] makes room.
+    #[must_use]
+    pub const fn has_room(&self) -> bool {
+        self.room().is_ok()
+    }
+
     /// Whether there is room for one more message.
     const fn room(&self) -> Result<(), ConnError> {
         if self.line.ended() {

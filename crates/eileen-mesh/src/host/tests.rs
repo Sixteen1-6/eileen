@@ -1,0 +1,337 @@
+use std::collections::BTreeMap;
+
+use eileen_contracts::ids::{Untrusted, WallTime};
+use eileen_contracts::jobs::Route;
+use eileen_contracts::mesh::{
+    AgentPage, AgentState, AnswerAgent, OneAgent, QuestionPart, ReadAgent, TellAgent,
+};
+use eileen_stdx::clock::ManualClock;
+use serde::Serialize;
+use tokio::io::{DuplexStream, duplex};
+use tokio::time::{Instant, sleep};
+
+use super::*;
+use crate::agents::SERVES;
+use crate::conn::{Accepted, accept, dial};
+use crate::link::Fresh;
+use crate::node::{About, MachineId};
+use crate::roster::Roster;
+
+/// Plays a session by its task's first word.
+struct Player;
+
+impl SessionStarter for Player {
+    fn offers(&self) -> Vec<RouteOffer> {
+        vec![RouteOffer { route: Route::CLAUDE, version: None }]
+    }
+
+    fn run(&self, start: StartAgent, mut session: Session) -> Running {
+        assert_ne!(start.task, "refuse", "a starter that panics");
+        Box::pin(async move {
+            session.report(AgentEvent::Started { model: None });
+            match start.task.as_str() {
+                "panic" => panic!("a session that panics"),
+                "leave" => return AgentEnd::SignIn,
+                "hang" => std::future::pending().await,
+                "flood" => {
+                    for _ in 0..MAX_NEWS.get() * 2 {
+                        session.report(said("x"));
+                    }
+                }
+                "ask" => {
+                    let parts = vec![QuestionPart {
+                        text: Untrusted::new("which?".into()),
+                        choices: vec![],
+                    }];
+                    let question = session.ask(parts).unwrap();
+                    let answered = session.next().await;
+                    assert_eq!(answered, Some(Told::Answer(question, vec!["blue".into()])));
+                    session.report(said("blue it is"));
+                }
+                _ => {}
+            }
+            while let Some(told) = session.next().await {
+                match told {
+                    Told::Message(_, text) => session.report(said(&text)),
+                    Told::Interrupt => session.report(AgentEvent::TurnEnded {
+                        failed: false,
+                        summary: Untrusted::new(String::new()),
+                    }),
+                    Told::Answer(..) => {}
+                }
+            }
+            // Not what is recorded: it was told to end.
+            AgentEnd::Exited
+        })
+    }
+}
+
+fn said(text: &str) -> AgentEvent {
+    AgentEvent::Said { text: Untrusted::new(text.to_owned()) }
+}
+
+fn host() -> Host {
+    Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(5))))
+}
+
+fn id(number: u128) -> AgentId {
+    AgentId::from_parts(1, number)
+}
+
+fn body(request: &impl Serialize) -> Body {
+    serde_json::to_value(request).unwrap().as_object().unwrap().clone()
+}
+
+fn start(number: u128, task: &str) -> Body {
+    body(&StartAgent {
+        agent: id(number),
+        route: Route::CLAUDE,
+        label: "fixer".to_owned(),
+        folder: "~/work".to_owned(),
+        model: None,
+        task: task.to_owned(),
+    })
+}
+
+fn tell(number: u128, input: u128, text: &str) -> Body {
+    let input = AgentInputId::from_parts(1, input);
+    body(&TellAgent { agent: id(number), input, text: text.to_owned() })
+}
+
+fn one(number: u128) -> Body {
+    body(&OneAgent { agent: id(number) })
+}
+
+fn page(host: &Host, number: u128) -> AgentPage {
+    let read = body(&ReadAgent { agent: id(number), after: 0, limit: 256 });
+    serde_json::from_value(Value::Object(host.ask(name::READ, read).unwrap())).unwrap()
+}
+
+fn events(host: &Host, number: u128) -> Vec<AgentEvent> {
+    page(host, number).entries.into_iter().map(|entry| entry.event).collect()
+}
+
+/// Lets every task run as far as it can.
+async fn settle() {
+    sleep(Duration::from_millis(1)).await;
+}
+
+const fn ended(reason: AgentEnd) -> AgentEvent {
+    AgentEvent::Ended { reason }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_starts_is_told_and_stops() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    // The same start again starts nothing, and a message before it is ready waits for it.
+    host.ask(name::START, start(1, "work")).unwrap();
+    host.ask(name::TELL, tell(1, 1, "more")).unwrap();
+    settle().await;
+    let page = page(&host, 1);
+    assert_eq!(page.agent.state, AgentState::Working);
+    assert_eq!(page.entries[0].at, WallTime(5), "the host's clock");
+    assert_eq!(events(&host, 1)[2..], [AgentEvent::Started { model: None }, said("more")]);
+
+    host.ask(name::INTERRUPT, one(1)).unwrap();
+    settle().await;
+    assert!(matches!(events(&host, 1).last(), Some(AgentEvent::TurnEnded { .. })));
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_reaches_the_session_under_the_number_it_was_given() {
+    let host = host();
+    host.ask(name::START, start(1, "ask")).unwrap();
+    settle().await;
+    let asked = page(&host, 1);
+    assert_eq!(asked.agent.state, AgentState::Waiting);
+    let answer =
+        AnswerAgent { agent: id(1), question: asked.agent.last, answers: vec!["blue".to_owned()] };
+    host.ask(name::ANSWER, body(&answer)).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&said("blue it is")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_agent_ends_once_however_its_session_does() {
+    let host = host();
+    let ends = [
+        ("leave", AgentEnd::SignIn),
+        ("panic", AgentEnd::Exited),
+        ("refuse", AgentEnd::Exited),
+        ("hang", AgentEnd::Stopped),
+    ];
+    for (number, (task, reason)) in (1..).zip(ends) {
+        host.ask(name::START, start(number, task)).unwrap();
+        settle().await;
+        if task == "hang" {
+            let asked = Instant::now();
+            host.ask(name::STOP, one(number)).unwrap();
+            host.ask(name::STOP, one(number)).unwrap();
+            host.0.ended.notified().await;
+            assert_eq!(asked.elapsed(), STOP_DEADLINE);
+        }
+        let events = events(&host, number);
+        let ends = events.iter().filter(|event| matches!(event, AgentEvent::Ended { .. }));
+        assert_eq!((ends.count(), events.last()), (1, Some(&ended(reason))), "{task}");
+    }
+    assert!(host.book().live.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_takes_no_orders_is_ended() {
+    let host = host();
+    host.ask(name::START, start(1, "hang")).unwrap();
+    for input in 0..=MAX_ORDERS.get() {
+        host.ask(name::TELL, tell(1, input as u128, "still there?")).unwrap();
+    }
+    sleep(STOP_DEADLINE * 2).await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Exited)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_cannot_record_what_is_the_hosts_to_say() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    settle().await;
+    let before = page(&host, 1).agent.last;
+    let (_, told) = channel::bounded("test", MAX_ORDERS);
+    let session = Session { host: host.clone(), agent: id(1), told };
+    let settled = AgentEvent::Settled { question: 1, answered: true };
+    let told = AgentEvent::Told { input: None, text: Untrusted::new("x".to_owned()) };
+    for event in [ended(AgentEnd::Stopped), settled, told] {
+        session.report(event);
+    }
+    assert_eq!(page(&host, 1).agent.last, before);
+    session.report(said("x"));
+    assert_eq!(page(&host, 1).agent.last, before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
+    let host = host();
+    host.close().await;
+    let host = self::host();
+    for (number, task) in [(1, "work"), (2, "hang")] {
+        host.ask(name::START, start(number, task)).unwrap();
+    }
+    settle().await;
+    let closing = Instant::now();
+    host.close().await;
+    assert_eq!(closing.elapsed(), STOP_DEADLINE);
+    assert_eq!(host.ask(name::START, start(3, "work")).unwrap_err().code, BUSY);
+    host.book().closed = false;
+    for number in [1, 2] {
+        assert_eq!(events(&host, number).last(), Some(&ended(AgentEnd::NodeClosed)), "{number}");
+    }
+}
+
+fn about() -> About {
+    About {
+        machine: MachineId::from_random([0; 16]),
+        release: "0.1.0".to_owned(),
+        can: BTreeMap::new(),
+        serves: SERVES,
+        expects: None,
+    }
+}
+
+/// The asking computer's end of a connection, and the host's.
+async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    let roster = |seed: u8| Roster::new([seed; 16], [seed; 32]).unwrap();
+    let (mut asks, mut runs) = (roster(1), roster(2));
+    asks.pair(runs.keys().public(), "runs", None).unwrap();
+    runs.pair(asks.keys().public(), "asks", Some("asks:4848")).unwrap();
+    let (near, far) = duplex(room);
+    let (near, far) = tokio::join!(
+        dial(near, &asks, runs.keys().public(), about(), Fresh::new([3; 33])),
+        accept(far, &runs, about(), || None, Fresh::new([4; 33])),
+    );
+    let Accepted::Linked(far) = far.unwrap() else { panic!("it asked to link") };
+    (near.unwrap(), *far)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_starts_an_agent_and_hears_what_it_does_until_it_leaves() {
+    let host = host();
+    let (mut home, mut here) = linked(1 << 16).await;
+    let asks = async {
+        let asked = home.ask(name::START, &start(1, "work")).unwrap();
+        let mut heard = Vec::new();
+        let mut answered = false;
+        while heard.len() < 2 || !answered {
+            match home.next().await.unwrap() {
+                Heard::Answer { id, answer } => {
+                    assert_eq!(id, asked);
+                    answer.unwrap();
+                    answered = true;
+                }
+                Heard::Event { name, with } => {
+                    assert_eq!(name, name::ENTRY);
+                    let news: AgentNews = serde_json::from_value(Value::Object(with)).unwrap();
+                    assert_eq!(news.agent, id(1));
+                    heard.push(news.entry);
+                }
+                Heard::Greeted(_) | Heard::Ask { .. } | Heard::Expired(_) => panic!("not said"),
+            }
+        }
+        home.close().await;
+        heard
+    };
+    let (end, heard) = tokio::join!(host.talk(&mut here, true), asks);
+    assert_eq!(end, End::Closed);
+    let page = page(&host, 1);
+    assert_eq!(heard, page.entries, "the same entries, in order");
+    assert_eq!(page.agent.state, AgentState::Working, "it works on after the home left");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_no_home_gets_no_orders_done_and_hears_nothing() {
+    let host = host();
+    host.ask(name::START, start(1, "work")).unwrap();
+    let (mut other, mut here) = linked(1 << 16).await;
+    let asks = async {
+        for (asked, with) in
+            [(name::LIST, Body::new()), (name::START, start(2, "work")), (name::STOP, one(1))]
+        {
+            let id = other.ask(asked, &with).unwrap();
+            let Heard::Answer { id: answered, answer } = other.next().await.unwrap() else {
+                panic!("an entry reached it")
+            };
+            assert_eq!((answered, answer.unwrap_err().code.as_str()), (id, NOT_ALLOWED));
+        }
+        host.ask(name::TELL, tell(1, 1, "secret")).unwrap();
+        tokio::select! {
+            heard = other.next() => panic!("{heard:?}"),
+            () = sleep(Duration::from_secs(5)) => {}
+        }
+        other.close().await;
+    };
+    assert_eq!(tokio::join!(host.talk(&mut here, false), asks).0, End::Closed);
+    assert_eq!(host.book().agents.running(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_falls_behind_is_cut_off_and_reads_the_rest() {
+    let host = host();
+    let (mut home, mut here) = linked(256).await;
+    let talk = async {
+        let end = host.talk(&mut here, true).await;
+        drop(here);
+        end
+    };
+    let asks = async {
+        settle().await;
+        host.ask(name::START, start(1, "flood")).unwrap();
+        loop {
+            if let Err(end) = home.next().await {
+                break end;
+            }
+        }
+    };
+    assert_eq!(tokio::join!(talk, asks), (End::Cut, End::Cut));
+    assert_eq!(page(&host, 1).agent.last, 2 + 2 * MAX_NEWS.get() as u64, "nothing was lost here");
+}

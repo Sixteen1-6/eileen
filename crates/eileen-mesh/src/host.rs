@@ -1,0 +1,328 @@
+//! A computer that runs agents for the computer it joined (BUILD.md section 6.13, stage S2).
+//! [`Host`] keeps the book of them ([`Agents`]), starts and drives their sessions, and serves
+//! every connection given to [`Host::talk`].
+//!
+//! - **Any AI plugs in** as a [`SessionStarter`]: one future for each agent. Nothing here names a
+//!   vendor, and this crate does not depend on the harness (decision D96).
+//! - **Only a home gives orders.** A paired computer that is not this one's home is refused
+//!   ([`NOT_ALLOWED`]), whatever it asks.
+//! - **An agent outlives the connection.** Its sessions do not know that computers come and go;
+//!   whoever returns reads on from the last entry it has.
+//! - **Every agent that starts ends once**, also when its session panics or does not stop when
+//!   asked: then its future is dropped after [`STOP_DEADLINE`].
+//!
+//! # Prior art
+//!
+//! Paseo's agent manager (bc15df2), where a provider hands over a session object with a method for
+//! each act. Different here: a session is one future, so dropping it is enough to end it, and
+//! nothing of it can be left running that the book calls ended.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use eileen_contracts::ids::{AgentId, AgentInputId};
+use eileen_contracts::mesh::{
+    AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
+};
+use eileen_rt::channel::{self, Receiver, Sender};
+use eileen_stdx::clock::Clock;
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Notify, broadcast, oneshot};
+use tokio::time::timeout;
+
+use crate::agents::{Agents, Order};
+use crate::conn::{Conn, End};
+use crate::node::{BUSY, Body, Heard, Refusal};
+
+/// Refused: the asking computer is not one this computer takes orders from.
+pub const NOT_ALLOWED: &str = "not_allowed";
+/// How long a session may take to end once it was told to.
+pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
+/// The most orders that wait for one session. One that leaves this many is stuck, and is ended.
+pub const MAX_ORDERS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
+/// The most entries that wait for a slow connection before it is cut.
+const MAX_NEWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+
+/// One agent at work. It ends with why the agent is gone, and dropping it ends the agent's program
+/// at once.
+pub type Running = Pin<Box<dyn Future<Output = AgentEnd> + Send>>;
+
+/// What starts agents on this computer. `eileen-cli` makes one over `eileen-harness`.
+pub trait SessionStarter: Send + Sync {
+    /// The routes that can start now.
+    fn offers(&self) -> Vec<RouteOffer>;
+
+    /// Runs one agent from its first task to its end. It reports [`AgentEvent::Started`] once the
+    /// program is ready, and ends when [`Session::next`] gives nothing more.
+    fn run(&self, start: StartAgent, session: Session) -> Running;
+}
+
+/// What a session is told while it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Told {
+    /// One more message.
+    Message(AgentInputId, String),
+    /// The answers to the question [`Session::ask`] gave this number.
+    Answer(u64, Vec<String>),
+    /// End the turn, and stay.
+    Interrupt,
+}
+
+/// A session's line to its host.
+#[derive(Debug)]
+pub struct Session {
+    host: Host,
+    agent: AgentId,
+    told: Receiver<Told>,
+}
+
+impl Session {
+    /// The next thing the agent is told. `None` when it must end.
+    pub async fn next(&mut self) -> Option<Told> {
+        self.told.recv().await
+    }
+
+    /// Reports what the agent did. The host itself records what the agent was told, which questions
+    /// were answered and that it ended, so those are passed over here.
+    pub fn report(&self, event: AgentEvent) {
+        let hosts_own = matches!(
+            event,
+            AgentEvent::Told { .. }
+                | AgentEvent::Ended { .. }
+                | AgentEvent::Settled { answered: true, .. }
+        );
+        if !hosts_own {
+            self.host.record(self.agent, event);
+        }
+    }
+
+    /// Asks the person something, and gives the number its answer comes under
+    /// ([`Told::Answer`]). `None` when the agent has ended.
+    #[must_use]
+    pub fn ask(&self, parts: Vec<QuestionPart>) -> Option<u64> {
+        self.host.record(self.agent, AgentEvent::Asked { parts })
+    }
+}
+
+/// A session that runs, as the host holds it. Dropping `told` tells it to end.
+struct Live {
+    told: Sender<Told>,
+    stop: oneshot::Sender<AgentEnd>,
+}
+
+#[derive(Default)]
+struct Book {
+    agents: Agents,
+    live: BTreeMap<AgentId, Live>,
+    closed: bool,
+}
+
+struct Shared {
+    starter: Box<dyn SessionStarter>,
+    clock: Arc<dyn Clock>,
+    book: Mutex<Book>,
+    news: broadcast::Sender<AgentNews>,
+    /// Told each time an agent ends.
+    ended: Notify,
+}
+
+/// The agents this computer runs. A clone is the same host.
+#[derive(Clone)]
+pub struct Host(Arc<Shared>);
+
+impl fmt::Debug for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Host").field("running", &self.book().agents.running()).finish()
+    }
+}
+
+impl Host {
+    /// A host with no agents.
+    #[must_use]
+    pub fn new(starter: Box<dyn SessionStarter>, clock: Arc<dyn Clock>) -> Self {
+        let (news, _) = channel::broadcast(MAX_NEWS);
+        let book = Mutex::default();
+        Self(Arc::new(Shared { starter, clock, book, news, ended: Notify::new() }))
+    }
+
+    /// Serves one connection until it ends. `home` is [`crate::roster::Paired::home`] of the
+    /// computer at its other end.
+    ///
+    /// A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
+    /// see the last entries missing. It dials again and reads on from the last it has.
+    pub async fn talk<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
+        let mut news = self.0.news.subscribe();
+        loop {
+            let heard = tokio::select! {
+                heard = conn.next() => heard,
+                news = news.recv(), if home && conn.has_room() => {
+                    match news.map(serde_json::to_value) {
+                        Ok(Ok(Value::Object(news))) if conn.tell(name::ENTRY, &news).is_ok() => {
+                            continue;
+                        }
+                        Ok(_) | Err(RecvError::Lagged(_) | RecvError::Closed) => return End::Cut,
+                    }
+                }
+            };
+            match heard {
+                Ok(Heard::Ask { id, name, with }) => {
+                    let answer = if home {
+                        self.ask(&name, with)
+                    } else {
+                        Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
+                    };
+                    // A connection that has ended says so when it is next listened to.
+                    _ = conn.answer(id, answer);
+                }
+                // This computer asks nothing here, and no event tells it to do anything.
+                Ok(
+                    Heard::Greeted(_)
+                    | Heard::Answer { .. }
+                    | Heard::Event { .. }
+                    | Heard::Expired(_),
+                ) => {}
+                Err(end) => return end,
+            }
+        }
+    }
+
+    /// Settles one request, and does what it orders.
+    pub fn ask(&self, asked: &str, with: Body) -> Result<Body, Refusal> {
+        let offers = self.0.starter.offers();
+        let mut book = self.book();
+        if book.closed {
+            return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
+        }
+        let settled = book.agents.ask(asked, with, &offers, self.0.clock.wall())?;
+        let subject = settled.order.as_ref().map(Order::agent);
+        // Told and carried out under the one lock, so that both happen in the order they are
+        // numbered in.
+        if let Some(agent) = subject {
+            self.tell(agent, settled.news);
+        }
+        match settled.order {
+            Some(Order::Start(start)) => self.start(&mut book, start),
+            Some(Order::Tell(tell)) => {
+                pass(&mut book, tell.agent, Told::Message(tell.input, tell.text));
+            }
+            Some(Order::Answer(answer)) => {
+                let told = Told::Answer(answer.question, answer.answers);
+                pass(&mut book, answer.agent, told);
+            }
+            Some(Order::Interrupt(agent)) => pass(&mut book, agent, Told::Interrupt),
+            Some(Order::Stop(agent)) => stop(&mut book, agent, AgentEnd::Stopped),
+            None => {}
+        }
+        drop(book);
+        Ok(settled.answer)
+    }
+
+    /// Ends every agent and starts no more. It takes at most a little over [`STOP_DEADLINE`].
+    /// Keep serving the connections meanwhile, so that the homes hear of it.
+    pub async fn close(&self) {
+        let running: Vec<_> = {
+            let mut book = self.book();
+            book.closed = true;
+            book.live.keys().copied().collect()
+        };
+        for agent in running {
+            stop(&mut self.book(), agent, AgentEnd::NodeClosed);
+        }
+        loop {
+            // Made before the look, so an end between the two is not missed.
+            let ended = self.0.ended.notified();
+            if self.book().agents.running() == 0 {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    fn start(&self, book: &mut Book, start: StartAgent) {
+        let agent = start.agent;
+        let (told, orders) = channel::bounded("mesh.session", MAX_ORDERS);
+        let (stop, stopped) = oneshot::channel();
+        book.live.insert(agent, Live { told, stop });
+        let session = Session { host: self.clone(), agent, told: orders };
+        let host = self.clone();
+        eileen_rt::task::spawn("mesh.session", async move {
+            let mut ending = Ending { host, agent, reason: AgentEnd::Exited };
+            // Made here, so that a starter that panics is an agent that ended.
+            let mut running = ending.host.0.starter.run(start, session);
+            ending.reason = tokio::select! {
+                // A session that ends at once when it is told to still ended for that reason.
+                biased;
+                Ok(reason) = stopped => {
+                    // Its own word for why does not count: it was told to.
+                    _ = timeout(STOP_DEADLINE, &mut running).await;
+                    reason
+                }
+                reason = &mut running => reason,
+            };
+            // Gone before the book says so.
+            drop(running);
+        });
+    }
+
+    fn record(&self, agent: AgentId, event: AgentEvent) -> Option<u64> {
+        let mut book = self.book();
+        let entries = book.agents.record(agent, event, self.0.clock.wall());
+        let last = entries.last().map(|entry| entry.seq);
+        self.tell(agent, entries);
+        drop(book);
+        last
+    }
+
+    /// Tells every connected home. Call it with the book locked.
+    fn tell(&self, agent: AgentId, entries: Vec<AgentEntry>) {
+        for entry in entries {
+            // Nobody may be connected.
+            let _unheard = self.0.news.send(AgentNews { agent, entry });
+        }
+    }
+
+    fn book(&self) -> MutexGuard<'_, Book> {
+        self.0.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Passes an order on. One that is already ending takes no more.
+fn pass(book: &mut Book, agent: AgentId, told: Told) {
+    let stuck = book.live.get(&agent).is_some_and(|live| live.told.try_send(told).is_err());
+    if stuck {
+        stop(book, agent, AgentEnd::Exited);
+    }
+}
+
+/// Tells a session to end. Its task then records why.
+fn stop(book: &mut Book, agent: AgentId, reason: AgentEnd) {
+    if let Some(Live { told, stop }) = book.live.remove(&agent) {
+        // First the reason, since a session that sees its orders end may be gone at once.
+        _ = stop.send(reason);
+        drop(told);
+    }
+}
+
+/// Records an agent's end when its task is over, however that came.
+struct Ending {
+    host: Host,
+    agent: AgentId,
+    reason: AgentEnd,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.host.book().live.remove(&self.agent);
+        self.host.record(self.agent, AgentEvent::Ended { reason: self.reason });
+        self.host.0.ended.notify_waiters();
+    }
+}

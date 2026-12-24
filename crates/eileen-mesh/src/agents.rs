@@ -87,6 +87,19 @@ pub enum Order {
     Stop(AgentId),
 }
 
+impl Order {
+    /// The agent it is for.
+    #[must_use]
+    pub const fn agent(&self) -> AgentId {
+        match self {
+            Self::Start(start) => start.agent,
+            Self::Tell(tell) => tell.agent,
+            Self::Answer(answer) => answer.agent,
+            Self::Interrupt(agent) | Self::Stop(agent) => *agent,
+        }
+    }
+}
+
 /// What a request came to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settled {
