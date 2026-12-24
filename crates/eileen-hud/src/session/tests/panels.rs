@@ -8,8 +8,9 @@ use eileen_contracts::record::BlobRef;
 use eileen_contracts::schema::catalogue;
 use serde_json::{Value, json};
 
-use super::{DESKTOP, click, confirm, find, not_for_eileen, reply, show, showing};
-use crate::session::{MIN_SETTLE, Session, same_panel};
+use super::{DESKTOP, Session, click, confirm, find, not_for_eileen, reply, show, showing};
+use crate::session::{MIN_SETTLE, same_panel};
+use crate::text::FixedWidth;
 
 #[test]
 fn close_stays_settled_while_its_panel_is_the_one_the_user_saw() {
@@ -28,7 +29,7 @@ fn close_stays_settled_while_its_panel_is_the_one_the_user_saw() {
 
     // In a bottom corner the panel grows upwards, and Close moves with each line of a reply.
     let mut reads = String::from("- One file");
-    let mut session = Session::new(DESKTOP, MIN_SETTLE);
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     let mut places = BTreeSet::new();
     for ms in (0..1_000).step_by(100) {
         let mut grown = reply(&reads);
