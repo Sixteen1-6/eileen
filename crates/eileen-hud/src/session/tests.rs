@@ -104,6 +104,11 @@ fn confirm(id: u64, question: &str) -> HudState {
     with(HudPanel::Confirm { image: None, question: question.to_owned(), options, id })
 }
 
+fn error(id: u64, fix: &str) -> HudState {
+    let (sentence, fix_label) = ("Resolve is not running.".to_owned(), Some(fix.to_owned()));
+    with(HudPanel::Error { id, sentence, fix_label })
+}
+
 fn reply(text: &str) -> HudState {
     with(HudPanel::Markdown(Untrusted::new(text.to_owned())))
 }
@@ -259,6 +264,7 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
             HudInput::ApproveSkillLine { skill: skill(), line: 1 },
             false,
         ),
+        (error(1, "Open Resolve"), HudInput::Fix { error: 1 }, false),
         (took_over(1), HudInput::ContinueDesktopJobs, false),
     ] {
         for drawn in [false, true] {
@@ -524,6 +530,7 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
         ),
         (first.clone(), confirm(1, "Which file?"), confirm(1, "Delete which file?")),
         (first, sheet(["face", "hand"]), sheet(["hand", "face"])),
+        (HudInput::Fix { error: 1 }, error(1, "Open Resolve"), error(1, "Close Resolve")),
         (HudInput::ContinueDesktopJobs, took_over(1), took_over(2)),
         (
             HudInput::RunHeardLine { turn: TurnId::from_parts(1, 1) },

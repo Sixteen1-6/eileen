@@ -349,6 +349,8 @@ pub enum HudPanel {
     },
     /// A user error.
     Error {
+        /// The error's id, which the Fix button sends back as `HudInput::Fix`.
+        id: u64,
         /// The sentence.
         sentence: String,
         /// The fix's button label.
