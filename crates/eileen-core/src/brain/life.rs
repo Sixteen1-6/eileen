@@ -6,11 +6,12 @@
 //! minute after its `Ready`. So a CLI that exits at once, missing or broken, is retried a few
 //! times a minute, never in a tight loop.
 //!
-//! The exit says why (`BrainExit`). The bus gets the reason as a `UserError`, unless it had the
-//! same one since the primary was last ready, so a brain that never gets ready is reported once
-//! and not at each retry, and a new cause is reported again. A question the exit ends is answered
-//! with the reason every time (`Core::brain_event`). An exit the core ordered is no error; the
-//! primary is started again after it as after any other, so nothing leaves Eileen without a brain.
+//! The exit says why (`BrainExit`). The bus gets the reason as a `UserError`, unless it is the
+//! last one the bus had since the primary was ready, so a brain that never gets ready is reported
+//! once and not at each retry, and a new cause is reported again. A question the exit ends is
+//! answered with the reason every time (`Core::brain_event`). An exit the core ordered is no
+//! error; the primary is started again after it as after any other, so nothing leaves Eileen
+//! without a brain.
 //!
 //! A turn sent while the primary is down starts it at once instead of waiting for the step,
 //! since someone is waiting for the answer; the harness holds the turn until the process is

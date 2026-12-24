@@ -361,9 +361,10 @@ fn a_brain_not_ready_by_its_deadline_took_too_long() {
     assert_eq!(faults(&logs), [DriverError::ReadyDeadline { secs: 1 }.to_string()]);
 }
 
-/// A turn as a signed-out CLI answers it (`docs/research/2026-10-subscription-harnesses.md`,
-/// lesson 2): `text` in a message of its own and again in a failed `result`, and the process
-/// stays up. Without `init_first` it writes no init for that turn.
+/// A turn as a signed-out CLI answers it: `text` in a failed `result`, as recorded
+/// (`docs/research/2026-10-subscription-harnesses.md`, lesson 2), after a message of its own, as
+/// projects that drive the CLI read it (`docs/wp/WP3-harness.md`, `wp3/brain-exit-reasons`), and
+/// the process stays up. Without `init_first` it writes no init for that turn.
 fn signed_out(init_first: bool, text: &str) -> String {
     let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
     let message = event(json!({

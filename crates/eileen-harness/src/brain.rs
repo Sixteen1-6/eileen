@@ -193,6 +193,7 @@ impl Active {
             // A CLI with no sign-in says so in a message before its failed `result`. Words alone
             // do nothing, so they are passed over, and do not put off the turn's deadline.
             if let Line::Assistant(blocks) = &line
+                && !blocks.is_empty()
                 && blocks.iter().all(|block| matches!(block, Block::Text(_) | Block::Narration(_)))
             {
                 return Ok(None);
@@ -655,6 +656,8 @@ pub(crate) mod tests {
         let waits = active.turn.as_ref().map(|turn| turn.until);
         assert_eq!(waits, Some(until), "nor does it put off the turn's deadline");
         for (line, why) in [
+            // Thoughts alone, which the parser drops: the model has begun.
+            (message(""), DriverError::MissingInit),
             (message(call), DriverError::MissingInit),
             (message(&format!("{words},{call}")), DriverError::MissingInit),
             (message(&format!("{words},{skill}")), DriverError::MissingInit),

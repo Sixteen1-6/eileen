@@ -850,8 +850,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     voice assistant on the same CLI: the one that `ethanplusai` publishes on GitHub (commit
     16e37bd8: `brain.py`, `server.py` and `preflight.py`). For what a signed-out CLI writes:
     claude-code-chat (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and
-    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`), both
-    the shape that lesson 2 of `docs/research/2026-10-subscription-harnesses.md` records.
+    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`): both
+    have a message of its own before the failed `result`, which is all that lesson 2 of
+    `docs/research/2026-10-subscription-harnesses.md` records.
   - **Taken.** One closed list of causes beside the exit code, an ordered stop kept apart from the
     failures (systemd), and its own words and way out for each cause (Zed).
   - **Better than.** That voice assistant names an expired sign-in only, says of anything else that
@@ -872,7 +873,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     And a question that the user goes on with before the process's first init is still apologised
     for: the CLI offers no interrupt until then, so the turn that takes the first one's place finds
     it running and is refused (`TurnInProgress`). The simulator's brain takes that interrupt, so it
-    cannot show it.
+    cannot show it; that brain also ends only with `Ordered` or `Other`, and no invariant says yet
+    that a question sent to the brain must end. A worker is still ended at a message of words alone
+    before its init, so the failed `result` that says its sign-in is missing is not read then. And
+    section 2.5's rule on output before an init does not name the brain's exception yet: that is an
+    amendment to the plan.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
