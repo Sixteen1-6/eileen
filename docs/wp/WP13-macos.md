@@ -297,19 +297,24 @@ connection is (`ipc/macos/tcp.rs`):
     the parents: the other way round, a run could be passed in the walk, end, and have its mark taken
     away before the marks are read.
   - **Which marks go.** Those of another boot. That of a run that has ended, once nothing it started
-    lives: when every process of its coalition is shown to be outside it, and the kernel's own
-    count of the coalition says that none was missed. A list of processes alone can miss one, since
-    macOS cuts it to the number of processes counted before it. And that of a run that has ended
-    while an earlier one of the same coalition stays, since whoever is outside the earlier one is
-    outside this one too. One run at a time takes marks away, under a lock that none waits for:
-    two at once could each drop a mark that the other relied on.
+    lives: when the processes shown to be in its coalition and outside it are as many as the kernel
+    counts there after them. A list of processes alone can miss one, since macOS cuts it to the
+    number of processes counted before it. And that of a run that has ended while an earlier one of
+    the same coalition stays, since whoever is outside the earlier one is outside this one too. One
+    run at a time takes marks away, under a lock that none waits for: two at once could each drop a
+    mark that the other relied on.
   - **At the end.** `ipc::end_run` lets the process start no more children, and takes its mark away
     if nothing it started lives. Without it every run that ends in order would leave a mark, and
-    refuse the background processes that the user starts later from the same terminal.
+    refuse the background processes that the user starts later from the same terminal. The mark
+    still stays until the next run starts when another run is at the marks just then, or when
+    several processes of the coalition start and end at every moment: the kernel counts one until
+    it is torn down, some time after its number can no longer be read.
   - **Measured** on 27.2.1 (26B8132, arm64), in a debug build: 0.07 ms for a whole check with one or
-    two marks and 0.24 ms with 250; 1.4 ms for one look at a coalition among 1331 processes, 256 of
-    300 of which stood on a machine at work, and a run looks up to eight times. A folder that
-    four threads change all the time never left out a file that stayed, in 110,000 readings.
+    two marks and 0.24 ms with 250; 1.9 ms for a first look at a coalition of 235 among 1320
+    processes and half a millisecond for each later one, up to 32. With nothing left that showed
+    600 times of 600, and as often while one process after another started in the coalition, 750 a
+    second; with six such streams at once, 82 times of 600. A folder that four threads change all
+    the time never left out a file that stayed, in 110,000 readings.
   - **Tried with a real crash**, once, by hand: `eileen run`, with the scripted stand-in for `claude`
     and no sound device, was killed. A later process that began a run through this library refused
     what the session had left behind and what that started since, and let in the shell and a process

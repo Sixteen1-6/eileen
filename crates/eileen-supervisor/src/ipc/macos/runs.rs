@@ -38,6 +38,10 @@
 //! could be the run's. Until then a process of the same coalition that started after that run and
 //! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
 //!
+//! A mark that may go can stay a while: when another run is at them, and when several processes of
+//! the coalition start and end at every moment, as in a large build. The kernel counts one until it
+//! is torn down, some time after its number can no longer be read.
+//!
 //! # Prior art
 //!
 //! Chromium's process singleton (`process_singleton_posix.cc`, b184f317) has a mark that is a name
@@ -69,8 +73,9 @@ const FORM: &str = "1";
 const MOST: usize = 256;
 
 /// How often a coalition is looked through for what a run left, each time because one of its
-/// processes started or ended meanwhile. Four in five looks at one with 200 processes stand.
-const LOOKS: usize = 8;
+/// processes started or ended meanwhile. The looks after the first take half a millisecond each.
+/// While one process after another started in it, 750 a second, these always sufficed.
+const LOOKS: usize = 32;
 
 /// The name of `run`'s mark, in the boot that has the id `boot`.
 fn name(boot: &str, run: Run) -> String {
@@ -252,12 +257,13 @@ pub(super) fn has_ended(kernel: &impl Kernel, run: Run) -> bool {
 
 /// Whether nothing that `run` started lives, for a run that starts nothing more.
 pub(super) fn left_nothing(kernel: &impl Kernel, run: Run) -> bool {
-    let mut outside = BTreeMap::new();
-    (0..LOOKS).any(|_| finds_nothing(kernel, run, &mut outside).unwrap_or(false))
+    let mut judged = BTreeMap::new();
+    (0..LOOKS).any(|_| finds_nothing(kernel, run, &mut judged).unwrap_or(false))
 }
 
-/// One look at the processes of `run`'s coalition: whether as many of them as live are shown to be
-/// outside the run. `outside` holds those shown so far, by their ids with their numbers.
+/// One look at every process: whether as many of `run`'s coalition as live are shown to be outside
+/// the run. `judged` holds what [`shown_outside`] said of each id, asked once, so a later look is
+/// short. Where another process has the id since, the one it was asked about has ended.
 ///
 /// The kernel's count is read after them, so each that lives after it did as the kernel counted.
 /// When they are as many as it says, no other lived then, and all that starts later is theirs or
@@ -265,27 +271,25 @@ pub(super) fn left_nothing(kernel: &impl Kernel, run: Run) -> bool {
 fn finds_nothing(
     kernel: &impl Kernel,
     run: Run,
-    outside: &mut BTreeMap<u32, u64>,
+    judged: &mut BTreeMap<u32, Option<u64>>,
 ) -> io::Result<bool> {
     for pid in kernel.pids()? {
-        // The one question that settles most of them, asked first.
-        if kernel.coalition(pid).ok() != Some(run.coalition) {
-            continue;
-        }
-        let Ok(peer) = kernel.kin(pid) else { continue };
-        if outside.get(&pid) == Some(&peer.unique) {
-            continue;
-        }
-        // The id may be another process's by now, in another coalition.
-        let line = Line::of(kernel, pid, peer, run.number);
-        if line.coalition == Some(run.coalition) && line.place(run, &[]) == Place::Outside {
-            outside.insert(pid, peer.unique);
-        }
+        judged.entry(pid).or_insert_with(|| shown_outside(kernel, run, pid));
     }
     let (had, ended) = kernel.had_and_ended(run.coalition)?;
-    let lives =
-        |&(&pid, &number): &(&u32, &u64)| kernel.kin(pid).is_ok_and(|now| now.unique == number);
-    Ok(u64::try_from(outside.iter().filter(lives).count()).ok() == had.checked_sub(ended))
+    let outside = judged.iter().filter_map(|(&pid, &number)| Some((pid, number?)));
+    let live =
+        outside.filter(|&(pid, number)| kernel.kin(pid).is_ok_and(|now| now.unique == number));
+    Ok(u64::try_from(live.count()).ok() == had.checked_sub(ended))
+}
+
+/// The number of the process with the id `pid`, when it is in `run`'s coalition and shown to be
+/// outside the run.
+fn shown_outside(kernel: &impl Kernel, run: Run, pid: u32) -> Option<u64> {
+    let peer = kernel.kin(pid).ok()?;
+    let line = Line::of(kernel, pid, peer, run.number);
+    let outside = line.place(run, &[]) == Place::Outside;
+    (outside && line.coalition == Some(run.coalition)).then_some(peer.unique)
 }
 
 #[cfg(test)]
@@ -398,7 +402,7 @@ mod tests {
             },
         ];
         for (at, change) in changes.into_iter().enumerate() {
-            for (answers, unlisted) in (0..40).flat_map(|n| [(n, None), (n, Some(601))]) {
+            for (answers, unlisted) in (0..60).flat_map(|n| [(n, None), (n, Some(601))]) {
                 let (mut table, run) = crashed();
                 table.unlisted = unlisted;
                 let table = Changing::new(table, answers, change);
