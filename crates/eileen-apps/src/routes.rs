@@ -11,9 +11,9 @@
 //!
 //! The registry's search matches any part of a server's name and sorts what it finds by name, so
 //! most of what it has for `resolve` are "resolvers". A lookup reads page after page, keeps the
-//! entries that name the app, at most 30, and puts the best first ([`Search`]). The worker judges
-//! them, and Eileen vouches for none. A page over 256 KB is refused before parsing, one malformed
-//! entry drops alone, and each text field is cut to 300 characters.
+//! entries that name the app, at most 30 and at most 5 from one publisher, and puts the best first
+//! ([`Search`]). The worker judges them, and Eileen vouches for none. A page over 256 KB is refused
+//! before parsing, one malformed entry drops alone, and each text field is cut to 300 characters.
 //!
 //! Each page is asked for by the OS's own curl through the supervisor, with fixed arguments and
 //! 10 s for the whole lookup ([`PageQuery`]), and each app's lookup is kept for a day

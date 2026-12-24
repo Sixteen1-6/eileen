@@ -219,25 +219,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
     0](https://github.com/curl/curl/issues/17554): Eileen passes no `--retry`. From
     `eileen_speech::setup`, the OS's curl by its full path and an environment of eleven named
     variables, so that no token of the user's reaches curl.
-  - **Better here.** Those clients give what matches, in the order it came. Eileen says which
-    entries are about the app: the maker's come first, then those whose title or description
-    names it, those it could install before the rest, and an entry that has the word only inside
-    another word is left out. mcpm waits without a deadline and shows an old copy, or an empty list, when a
-    download fails, and ToolHive an old copy. Eileen has 10 s for all pages together, says why a
-    query failed, and says when a lookup was cut short, which it does not keep. It uses no lookup
-    older than a day, because a server found to be malware is deleted from the registry.
+  - **Better here.** Those clients give what matches, in the order it came. Eileen keeps an entry
+    only when its title, its description or its own name names the app, the maker's too, since
+    Microsoft's server for passwords is not about Word. The maker's come first, then those whose
+    text names the app, and among those the ones it could install. mcpm waits without a deadline
+    and shows an old copy, or an empty list, when a download fails, and ToolHive an old copy.
+    Eileen has 10 s for all pages together, says why a query failed, and does not keep a lookup
+    that was cut short. It uses none older than a day, because a server found to be malware is
+    deleted from the registry.
   - **The order is not a vouch.** Anyone can write "DaVinci Resolve" in a title. Only
-    `from_app_vendor` says who the maker is, and nothing can push in front of it.
-  - **Names of apps.** `resolve` and `word` are everyday words, so for the apps in
-    `app-vendors.toml` a description has to say more than the key ("Microsoft Word", or "Word
-    (.docx)"). An app that is not in the file goes by its key's words.
+    `from_app_vendor` says who the maker is, nothing can push in front of the maker's servers,
+    and one publisher gets at most 5 of the 30 places, so nobody can fill the list alone.
+  - **Names of apps.** `resolve` and `word` are everyday words, so `app-vendors.toml` says what a
+    description calls these apps: "DaVinci Resolve", and "Microsoft Word" or "Word (.docx)". The
+    maker's own text may use the key alone. An app that is not in the file goes by its key's words.
   - **The day** is the calendar's, since the monotonic clock stands still while a Mac or a Linux
     laptop sleeps. After a clock was set back, a lookup's age is unknown, and it is not used.
   - **Limits.** Ten pages are 1,000 servers. `code`, `github` and `git` have more, `github` because
     every GitHub user's namespace has it, so the right server may be missed. A key of one or two
-    characters finds nothing. Servers that fit equally well keep the registry's order, by name,
-    because the registry counts no installs or stars. The apps index's own names, once this crate
-    has them, would tell more than the key of an app that is not in the file.
+    characters finds nothing. An entry of more than 256 KB would make its page unreadable, and a
+    lookup that meets one ends there; the largest of the 1,450 read had 10 KB. Servers that fit
+    equally well keep the registry's order, by name, because the registry counts no installs or
+    stars. The app index's own names, once this crate has them, would tell more than the key of an
+    app that is not in the file.
 
 ## Outcome
 
