@@ -40,7 +40,7 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
     let mut seen = Err(MeshError::NoAnswer);
     loop {
         match timeout_at(ends, look(backend, machine, agent)).await {
-            Ok(Ok(agent)) if needs_somebody(agent.state) => return Ok(agent),
+            Ok(Ok(agent)) if needs_somebody(&agent) => return Ok(agent),
             Ok(Err(error)) if !error.may_pass() => return Err(error),
             Ok(now) => seen = now,
             Err(_) => return seen,
