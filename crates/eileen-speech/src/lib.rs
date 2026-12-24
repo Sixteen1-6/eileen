@@ -34,8 +34,7 @@
 //! - On Linux x64 `onnx::library` opens ONNX Runtime by its full path (beside this binary; a debug
 //!   build may name another), and only 1.28.2's commit. Acceptance 9's check at start comes later.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
-//! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
-//!   WP4 acceptance 11 for the native libraries).
+//! - No GPL component in a release build (owner answer 12; check 13, WP4 acceptance 11 for libs).
 //! - `turn::Turn` counts silence in the source's audio; one vote per pause ends a turn early only
 //!   when the partial is whole and ends on a word that is no continuation cue; 120 s end any turn.
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer

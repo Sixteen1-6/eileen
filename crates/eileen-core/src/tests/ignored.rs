@@ -48,12 +48,6 @@ fn ignored(effects: &[Effect]) -> bool {
         .any(|e| matches!(e, BusEvent::TurnRouted { route: TurnRoute::Ignored, .. }))
 }
 
-/// The turn and words the HUD shows greyed.
-fn greyed(h: &Harness) -> Option<(TurnId, &str)> {
-    let line = h.hud.as_ref()?.heard.as_ref()?;
-    (line.addressed == Some(false)).then(|| (line.turn, line.text.get().as_str()))
-}
-
 fn exited() -> Input {
     Input::Brain(BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(1) })
 }
@@ -153,7 +147,7 @@ fn an_ignored_turn_is_never_spoken_shown_or_known_and_its_words_are_greyed() {
             assert!(spoken(&effects).is_empty(), "{reply:?} {split}: {effects:?}");
             assert!(heard(&effects).is_empty(), "{reply:?} {split}: {effects:?}");
             assert!(ignored(&effects), "{reply:?} {split}: {effects:?}");
-            assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?} {split}");
+            assert_eq!(h.greyed(), Some((turn, "and streams")), "{reply:?} {split}");
             assert_eq!(h.hud_line(), None, "{reply:?} {split}");
             assert!(h.hud.as_ref().unwrap().panel.is_none(), "{reply:?} {split}");
         }
@@ -178,7 +172,7 @@ fn the_marker_counts_the_moment_it_is_complete() {
         }
         assert!(ignored(&effects), "{deltas:?}: {effects:?}");
         assert!(heard(&effects).is_empty() && spoken(&effects).is_empty(), "{effects:?}");
-        assert_eq!(greyed(&h), Some((turn, "and streams")), "{deltas:?}");
+        assert_eq!(h.greyed(), Some((turn, "and streams")), "{deltas:?}");
         let effects = h.step(dispatch(turn));
         assert!(tool_reply(&effects).unwrap().0, "{deltas:?}, refused: {effects:?}");
     }
@@ -203,7 +197,7 @@ fn a_reply_cut_off_inside_the_marker_is_ignored() {
             let (turn, effects) = replied(&mut h, reply, true, end);
             assert!(ignored(&effects) && heard(&effects).is_empty(), "{reply:?}: {effects:?}");
             assert!(spoken(&effects).is_empty(), "{reply:?}: {effects:?}");
-            assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?}");
+            assert_eq!(h.greyed(), Some((turn, "and streams")), "{reply:?}");
         }
     }
 
@@ -211,7 +205,7 @@ fn a_reply_cut_off_inside_the_marker_is_ignored() {
     let mut h = talking();
     let (_, effects) = replied(&mut h, "They feed rivers.\n---hud---\n# A\n---ign", true, done);
     assert_eq!(heard(&effects), ["and streams"]);
-    assert!(!ignored(&effects) && greyed(&h).is_none(), "{effects:?}");
+    assert!(!ignored(&effects) && h.greyed().is_none(), "{effects:?}");
 }
 
 /// Punctuation, an empty screen part and the text after a Markdown rule say nothing, and neither
@@ -250,7 +244,7 @@ fn an_unsure_turn_with_no_answer_is_not_ignored_and_its_words_are_greyed() {
                     }
                 });
                 assert_eq!(reasons.collect::<Vec<_>>(), ["no_answer"], "{reply:?} {which}");
-                assert_eq!(greyed(&h), Some((turn, "and streams")), "{reply:?} {which}");
+                assert_eq!(h.greyed(), Some((turn, "and streams")), "{reply:?} {which}");
                 assert!(h.hud.as_ref().unwrap().panel.is_none(), "{reply:?} {which}");
             }
         }
@@ -266,7 +260,7 @@ fn an_unsure_turn_whose_request_was_refused_shows_its_words_greyed() {
     assert!(tool_reply(&effects).unwrap().0, "there is no job: {effects:?}");
     effects.extend(h.step(done(turn)));
     assert!(heard(&effects).is_empty() && !ignored(&effects), "{effects:?}");
-    assert_eq!(greyed(&h), Some((turn, "and streams")));
+    assert_eq!(h.greyed(), Some((turn, "and streams")));
     let click = UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true };
     assert!(brain_turn(&h.step(Input::User(click))).is_some(), "a click runs them");
 }
@@ -294,7 +288,7 @@ fn a_turn_that_acted_can_not_be_ignored_after() {
         assert_eq!(heard(&effects), ["and streams"]);
         let mut effects = h.step(delta(turn, "---ignore---\nOn it."));
         effects.extend(h.step(done(turn)));
-        assert!(!ignored(&effects) && greyed(&h).is_none(), "{effects:?}");
+        assert!(!ignored(&effects) && h.greyed().is_none(), "{effects:?}");
         assert_eq!(spoken(&effects)[0].1, ["On it."], "the marker is skipped");
     }
 }
@@ -314,7 +308,7 @@ fn a_turn_that_acted_is_not_asked_again_with_the_next_words() {
             effects.extend(h.step(done(turn)));
             let unsure = !mark.is_empty();
             assert_eq!(spoken(&effects).is_empty(), unsure, "{first}: {effects:?}");
-            assert_eq!(greyed(&h), unsure.then_some((turn, next)), "{first}");
+            assert_eq!(h.greyed(), unsure.then_some((turn, next)), "{first}");
         }
     }
 }
@@ -327,7 +321,7 @@ fn an_ignored_turn_that_fails_gets_no_apology() {
     h.step(delta(turn, "---ignore---\n"));
     let effects = h.step(failed(turn));
     assert!(spoken(&effects).is_empty(), "{effects:?}");
-    assert!(greyed(&h).is_some());
+    assert!(h.greyed().is_some());
 }
 
 #[test]
@@ -336,7 +330,7 @@ fn a_sure_turn_can_not_be_ignored() {
         let mut h = talking();
         let turn = brain_turn(&h.step(typed("tell me about streams"))).unwrap().0;
         let effects = streamed(&mut h, turn, reply, split, done);
-        assert!(!ignored(&effects) && greyed(&h).is_none(), "{reply:?}: {effects:?}");
+        assert!(!ignored(&effects) && h.greyed().is_none(), "{reply:?}: {effects:?}");
         let clauses = spoken(&effects).into_iter().flat_map(|(_, clauses)| clauses);
         clauses.collect::<Vec<_>>().join(" ")
     };
@@ -413,7 +407,7 @@ fn an_unsure_turn_is_answered_once_its_first_sentence_is_over() {
     assert_eq!(spoken(&effects)[0].1, ["Streams feed rivers."]);
     let effects = h.step(delta(turn, " start small."));
     assert!(heard(&effects).is_empty(), "known once");
-    assert!(!ignored(&h.step(done(turn))) && greyed(&h).is_none());
+    assert!(!ignored(&h.step(done(turn))) && h.greyed().is_none());
 
     // A shorter reply is spoken when it ends, and one for the screen shows at once.
     let mut h = talking();
@@ -441,7 +435,7 @@ fn a_marker_after_the_answer_began_stops_the_speech() {
     let effects = h.step(delta(turn, "---ignore---\n"));
     assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "{effects:?}");
     assert!(!ignored(&effects), "its words are on the bus: {effects:?}");
-    assert_eq!(greyed(&h), Some((turn, "and streams")));
+    assert_eq!(h.greyed(), Some((turn, "and streams")));
     let effects = h.step(delta(turn, "More. And more."));
     assert!(spoken(&effects).is_empty(), "{effects:?}");
 }
@@ -553,7 +547,7 @@ fn an_unsure_turn_a_command_drops_shows_its_words_greyed() {
         h.step(delta(turn, "Streams feed rivers."));
         let effects = h.say(command);
         no_answer(&effects, turn);
-        assert_eq!(greyed(&h), Some((turn, "and streams")), "{command}");
+        assert_eq!(h.greyed(), Some((turn, "and streams")), "{command}");
         assert!(h.step(delta(turn, " They start small.")).is_empty(), "{command}: it is over");
     }
 
@@ -572,14 +566,14 @@ fn an_unsure_turn_a_command_drops_shows_its_words_greyed() {
         }
         let effects = h.say("go on");
         no_answer(&effects, turn);
-        assert_eq!(greyed(&h), Some((turn, "and streams")), "{sent}");
+        assert_eq!(h.greyed(), Some((turn, "and streams")), "{sent}");
     }
 
     // Words surely for Eileen are known already.
     let mut h = talking();
     ask_brain(&mut h, "Eileen, tell me about rivers");
     h.say("what time is it");
-    assert!(greyed(&h).is_none());
+    assert!(h.greyed().is_none());
 }
 
 /// A job's row is on disk, so it holds what `Heard` may, not the words that rode along.
@@ -617,7 +611,7 @@ fn merged_unsure_words_are_greyed_and_run_whole() {
     let turn = brain_turn(&h.say("and lakes")).unwrap().0;
     h.step(delta(turn, "---ignore---"));
     h.step(done(turn));
-    assert_eq!(greyed(&h), Some((turn, "and streams and lakes")));
+    assert_eq!(h.greyed(), Some((turn, "and streams and lakes")));
     let click = UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true };
     let message = brain_turn(&h.step(Input::User(click))).unwrap().1;
     assert!(message.contains("[heard] and streams and lakes"), "{message}");
@@ -636,7 +630,7 @@ fn long_greyed_words_are_cut_on_the_hud_and_a_click_runs_them_whole() {
     let mut h = talking_about(words.replace('"', "").leak());
     let turn = ask_brain(&mut h, &words);
     h.step(delta(turn, "---ignore---"));
-    let (_, shown) = greyed(&h).unwrap();
+    let (_, shown) = h.greyed().unwrap();
     assert!(words.starts_with(shown.strip_suffix(" ...").unwrap()), "{shown}");
     assert!(serde_json::to_string(shown).unwrap().len() <= 1_024 + 2, "with its quotes: {shown}");
     let click = UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true };
@@ -679,14 +673,14 @@ fn greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them() {
     assert_eq!(at.0, (h.now_ms + 30_000) * 1_000_000);
     h.wait(30_000);
     h.step(Input::Timer(timer));
-    assert!(greyed(&h).is_none(), "gone");
+    assert!(h.greyed().is_none(), "gone");
     assert!(h.step(click(turn)).is_empty(), "and forgotten");
 
     let mut h = talking();
     let (turn, _) = ignore(&mut h);
     assert!(h.step(click(TurnId::from_parts(9, 9))).is_empty(), "another line's click");
     assert!(h.step(clicked(turn, false)).is_empty(), "a click no mouse made");
-    assert_eq!(greyed(&h), Some((turn, "and streams")), "runs nothing and keeps the line");
+    assert_eq!(h.greyed(), Some((turn, "and streams")), "runs nothing and keeps the line");
     let effects = h.step(click(turn));
     let (again, message) = brain_turn(&effects).expect("asked again");
     assert_ne!(again, turn);
@@ -697,6 +691,6 @@ fn greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them() {
             .iter()
             .any(|e| matches!(e, BusEvent::TurnStarted { source: TurnSource::Hud, .. }))
     );
-    assert!(greyed(&h).is_none(), "no longer greyed");
+    assert!(h.greyed().is_none(), "no longer greyed");
     assert!(h.step(click(turn)).is_empty(), "a double click runs it once");
 }
