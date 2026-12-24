@@ -1133,12 +1133,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     "null"
                   ]
                 },
+                "id": {
+                  "description": "The error's id, which the Fix button sends back as `HudInput::Fix`.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "sentence": {
                   "description": "The sentence.",
                   "type": "string"
                 }
               },
               "required": [
+                "id",
                 "sentence"
               ],
               "type": "object"

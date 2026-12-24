@@ -69,6 +69,7 @@ fn kind(line: &Line) -> &'static str {
     match line {
         Line::Init(_) => "init",
         Line::Assistant(_) => "assistant",
+        Line::CallFailed(_) => "call failed",
         Line::ToolResults(_) => "tool results",
         Line::TextDelta(_) => "text delta",
         Line::Partial => "partial",
@@ -528,13 +529,22 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
         };
         assert_eq!(message.get(), text, "the vendor's message");
     }
-    let answer = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
-                         "result": "Failed to authenticate with the registry, so I stopped." });
-    let events = worker_events(parse_value(&answer));
-    assert!(
-        matches!(&events[..], [WorkerEvent::TurnDone { .. }]),
-        "an answer is no failure: {events:?}"
-    );
+    // The errors of a turn that failed otherwise can quote another program, which wants a sign-in
+    // of its own.
+    let answer = "Failed to authenticate with the registry, so I stopped.";
+    let quoted = "gh: You are not logged in to any host. Failed to authenticate.";
+    for (line, what) in [
+        (json!({ "is_error": false, "result": answer }), "an answer is no failure"),
+        (json!({ "is_error": true, "errors": [quoted] }), "a tool's words are not the CLI's"),
+    ] {
+        let mut line = line;
+        line["type"] = json!("result");
+        let events = worker_events(parse_value(&line));
+        let [WorkerEvent::TurnDone { summary, .. }] = &events[..] else {
+            panic!("{what}: {events:?}")
+        };
+        assert!([answer, quoted].contains(&summary.get().as_str()), "kept as the turn's end");
+    }
 }
 
 #[test]

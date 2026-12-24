@@ -79,17 +79,27 @@ const INNER: u32 = WIDTH - 2 * PAD;
 /// generous 0.6 em, so a text estimated to fit seldom needs the renderer to cut it.
 const CHAR_EM: (u32, u32) = (3, 5);
 
+/// Whether the state being drawn is the last thing the core said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It is.
+    Latest,
+    /// The core has said something since that the HUD could not read. The mic's row then says so
+    /// instead of a mic state, because "Muted" may no longer be true.
+    OutOfDate,
+}
+
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
 /// deadline between the core's updates.
 #[must_use]
-pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
+pub fn layout(state: &HudState, standing: Standing, screen: &Screen, now: WallTime) -> Frame {
     let scale = Scale::new(state.layout.scale_pct, screen);
     let (theme, opacity_pct) = if state.layout.high_contrast {
         (&HIGH_CONTRAST, OPACITY_RANGE.1)
     } else {
         (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
     };
-    let ctx = Ctx { scale, theme, now };
+    let ctx = Ctx { scale, theme, standing, now };
     let place = Place::new(state.layout.corner, screen, scale);
 
     // While the first run's lines render, the voice indicator would say what "getting ready"
@@ -140,11 +150,13 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     Frame { overlay, strip }
 }
 
-/// What every part needs: the scale, the colours and the HUD's clock.
+/// What every part needs: the scale, the colours, whether the state still holds and the HUD's
+/// clock.
 #[derive(Debug, Clone, Copy)]
 struct Ctx<'a> {
     scale: Scale,
     theme: &'a Theme,
+    standing: Standing,
     now: WallTime,
 }
 
