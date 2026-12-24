@@ -8,7 +8,7 @@ strip 16,16 320x48 opacity 90%
   fill 16,16 320x48 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #f2f2f2ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # TopRight on the desktop
@@ -17,7 +17,7 @@ strip 1584,16 320x48 opacity 90%
   fill 1584,16 320x48 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # BottomLeft on the desktop
@@ -26,7 +26,7 @@ strip 16,976 320x48 opacity 90%
   fill 16,976 320x48 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   icon 30,990 20x20 Mic #f2f2f2ff
-  hit 24,984 32x32 "toggle_mute"
+  hit 24,984 32x32 "mute"
   text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # BottomRight on the desktop
@@ -35,7 +35,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # BottomRight at 150% on the laptop at 150% DPI
@@ -44,7 +44,7 @@ strip 4044,1416 720x108 opacity 90%
   fill 4044,1416 720x108 r23 #18181ce6
   fill 4062,1434 72x72 r36 #3a3a44ff
   icon 4075,1447 45x45 Mic #f2f2f2ff
-  hit 4062,1434 72x72 "toggle_mute"
+  hit 4062,1434 72x72 "mute"
   text 4148,1434 598x72 32px bold #f2f2f2ff lines 1 "Listening"
 
 # TopLeft at 75% on the laptop
@@ -53,5 +53,5 @@ strip 1938,18 360x54 opacity 90%
   fill 1938,18 360x54 r11 #18181ce6
   fill 1947,27 36x36 r18 #3a3a44ff
   icon 1953,33 23x23 Mic #f2f2f2ff
-  hit 1947,27 36x36 "toggle_mute"
+  hit 1947,27 36x36 "mute"
   text 1990,27 299x36 16px bold #f2f2f2ff lines 1 "Listening"
