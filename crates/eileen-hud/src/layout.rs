@@ -3,27 +3,27 @@
 //!
 //! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
-//! nearest the corner (with a ring while the conversation window is open), the open approvals
-//! with Allow and Deny, the foreground lease, a "start it anyway" row per queued job, the open
-//! panel, what was heard, then the window a job works in. The rest stacks away from the strip on
-//! the overlay, nearest first, until the work area runs out: the indicators and the machine
-//! chip, who holds the input lock, what Eileen is saying, the jobs, then the suggestions. Sizes
-//! are written in device-independent pixels at 100 percent and scaled by the monitor's DPI and
-//! the user's `hud.scale` together.
+//! nearest the corner (with a ring while the conversation window is open), the first run's row
+//! while it shows, the open approvals with Allow and Deny, the foreground lease, a "start it
+//! anyway" row per queued job, the open panel, what was heard, then the window a job works in. The
+//! rest stacks away from the strip on the overlay, nearest first, until the work area runs out: the
+//! indicators and the machine chip, who holds the input lock, what Eileen is saying, the jobs, then
+//! the suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
+//! monitor's DPI and the user's `hud.scale` together.
 //!
 //! The layout has no fonts, so the height of a text that may wrap comes from an estimate of the
 //! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
 //! estimate let through.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. Not
-//! drawn yet, and built in later pull requests: the intent outline, the Back button and the
-//! first run.
+//! drawn yet, and built in later pull requests: the intent outline and the Back button.
 
+mod first_run;
 mod overlay;
 mod panel;
 mod strip;
 
-use eileen_contracts::hud::{Corner, HudState};
+use eileen_contracts::hud::{Corner, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
 use crate::draw::{Align, Frame, Item, Layer, Rect, Rgba, Text, Weight};
@@ -88,7 +88,17 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     let ctx = Ctx { scale, theme, now };
     let place = Place::new(state.layout.corner, screen, scale);
 
-    let room = place.room().saturating_sub(overlay::indicators_room(&state.indicators, ctx));
+    // While the first run's lines render, the voice indicator would say what "getting ready"
+    // prepares, so it stays off (BUILD.md section 2.8: never what is being prepared).
+    let getting_ready = state.first_run.as_ref().is_some_and(|view| view.progress_pct.is_some());
+    let hidden_voice;
+    let indicators = if getting_ready && state.indicators.rendering_voice {
+        hidden_voice = Indicators { rendering_voice: false, ..state.indicators.clone() };
+        &hidden_voice
+    } else {
+        &state.indicators
+    };
+    let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
     let rows = strip::rows(state, room, ctx);
     let strip_rect = place.strip(strip::height(&rows, ctx));
     let mut strip = Layer { bounds: strip_rect, opacity_pct, items: Vec::new() };
@@ -102,8 +112,8 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     };
     let mut stack = Stack::new(strip_rect.x, strip_rect.w, start, place.up, place.far, gap);
     let mut overlay_items = Vec::new();
-    overlay::indicators(&mut overlay_items, &mut stack, &state.indicators, ctx);
-    if let Some(chip) = &state.indicators.machine {
+    overlay::indicators(&mut overlay_items, &mut stack, indicators, ctx);
+    if let Some(chip) = &indicators.machine {
         overlay::machine_chip(&mut overlay_items, &mut stack, chip, ctx);
     }
     if let Some(holder) = &state.input_lock {
@@ -355,6 +365,24 @@ fn signed(length: u32) -> i32 {
 /// A rectangle's right edge, saturating.
 fn right(rect: &Rect) -> i32 {
     offset(rect.x, rect.w)
+}
+
+/// Rectangles stacked down a row, placed from a running total in device-independent pixels, so
+/// separately rounded parts never pass the row or close the gaps between them.
+struct Column<'a> {
+    top: i32,
+    dips: u32,
+    ctx: Ctx<'a>,
+}
+
+impl Column<'_> {
+    /// The next `h` device-independent pixels down the row; the caller sets `x` and `w`.
+    fn next(&mut self, h: u32) -> Rect {
+        let start = self.ctx.px(self.dips);
+        self.dips = self.dips.saturating_add(h);
+        let end = self.ctx.px(self.dips);
+        Rect { x: 0, y: offset(self.top, start), w: 0, h: end - start }
+    }
 }
 
 /// The width from `x` to `end`, or zero when `end` is not past `x`.

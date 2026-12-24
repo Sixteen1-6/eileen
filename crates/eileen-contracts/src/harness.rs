@@ -83,7 +83,35 @@ pub enum BrainEvent {
         instance: u32,
         /// Its exit code.
         code: Option<i32>,
+        /// Why it ended. A message from before reasons were sent gives [`BrainExit::Other`].
+        #[serde(default)]
+        reason: BrainExit,
     },
+}
+
+/// Why a brain process ended or could not start, without any vendor text or paths. A cause has a
+/// variant of its own only where the user is told, or can do, something else about it; the
+/// harness logs the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BrainExit {
+    /// The core ended it, with a stop, a recycle or a promotion. Nothing is wrong.
+    Ordered,
+    /// The route's CLI is not on this computer, or not where Eileen looks for it.
+    CliNotFound,
+    /// The CLI is older than the oldest Eileen can use safely, or gave no version that can be
+    /// read.
+    CliTooOld,
+    /// Nobody is signed in to the CLI, or its sign-in does not work.
+    SignedOut,
+    /// It was not ready within the init deadline, or fell silent during a turn.
+    TimedOut,
+    /// The settings name a route this version does not run, or a model name that stands for no
+    /// full id.
+    BadSetting,
+    /// None of the others: a crash, or a cause that only the log explains.
+    #[default]
+    Other,
 }
 
 /// To the brain driver; every command names a slot.
@@ -601,6 +629,7 @@ pub struct ResolvedModels {
 pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainSlot>();
     r.add::<BrainEvent>();
+    r.add::<BrainExit>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
     r.add::<WorkerRefusal>();

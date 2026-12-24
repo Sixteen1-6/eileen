@@ -96,7 +96,7 @@ impl BrainWatch {
 
 #[cfg(test)]
 mod tests {
-    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
     use eileen_contracts::ids::TurnId;
     use eileen_contracts::jobs::TurnAuthority;
 
@@ -104,7 +104,12 @@ mod tests {
     use crate::invariants::BACKOFF_MAX_MS;
 
     fn exited() -> BrainEvent {
-        BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(3) }
+        BrainEvent::Exited {
+            which: BrainSlot::Primary,
+            instance: 1,
+            code: Some(3),
+            reason: BrainExit::Other,
+        }
     }
 
     fn turn() -> BrainCmd {
