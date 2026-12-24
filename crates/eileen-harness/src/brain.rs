@@ -6,7 +6,7 @@ use std::future::{Future, ready};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::harness::{BrainEvent, BrainSlot, SessionSpec};
+use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot, SessionSpec};
 use eileen_contracts::ids::{TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{Route, Toolset};
 use eileen_contracts::speech::LanguageSupport;
@@ -225,7 +225,8 @@ impl ClaudeBrain {
         };
         if let Err(error) = started {
             let code = if let DriverError::EndedBeforeReady { code } = error { code } else { None };
-            self.pending = Some(BrainEvent::Exited { which, instance, code });
+            self.pending =
+                Some(BrainEvent::Exited { which, instance, code, reason: BrainExit::Other });
             return Err(error);
         }
         let tool_timeout_ms = mcp_tool_timeout_ms(self.cfg.hook_hold_s);
@@ -301,7 +302,12 @@ impl BrainBackend for ClaudeBrain {
                 Output::Exited { code } => {
                     let (which, instance) = (active.which, active.instance);
                     self.active = None;
-                    return Some(BrainEvent::Exited { which, instance, code });
+                    return Some(BrainEvent::Exited {
+                        which,
+                        instance,
+                        code,
+                        reason: BrainExit::Other,
+                    });
                 }
                 // A brain gives only its exit for a failed check (section 3.3.8).
                 Output::Refused(_) => {}

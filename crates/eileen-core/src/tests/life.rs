@@ -217,7 +217,12 @@ fn what_speech_had_not_synthesized_goes_to_the_hud_and_the_open_turn_is_dropped(
     let (speak, _) = spoken(&effects).remove(0);
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 900 }));
     let open = TurnId::from_parts(5, 5);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: open,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     let effects = h.step(exited());
     assert!(
         !events(&effects).iter().any(|e| matches!(e, BusEvent::SpeakingStopped { .. })),
@@ -356,10 +361,20 @@ fn a_kill_whose_exit_never_comes_restarts_at_10_s_after_a_4_s_step() {
 fn a_turn_open_when_speech_went_down_is_never_routed() {
     let (mut h, _) = up();
     let open = TurnId::from_parts(5, 5);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: open,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     h.step(exited());
     let late = [
-        Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }),
+        Input::Voice(VoiceEvent::SpeechStarted {
+            turn: open,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }),
         Input::Voice(end_of_turn(open, "Eileen, what time is it?")),
     ];
     for input in late {

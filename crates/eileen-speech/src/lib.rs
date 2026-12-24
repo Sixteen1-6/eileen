@@ -11,7 +11,7 @@
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `ort` on Windows and Linux x64 and `sherpa-onnx` on Windows (target tables).
+//!   them, on ONNX Runtime through `ort` (`onnx`), on Windows, macOS and Linux x64.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
 //!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
@@ -31,8 +31,8 @@
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - On Linux x64 `onnx::library` opens ONNX Runtime by its full path (beside this binary; a debug
-//!   build may name another), and only 1.28.2's commit. Acceptance 9's check at start comes later.
+//! - `onnx::library` opens ONNX Runtime once, by the full path beside this binary (a debug build
+//!   may name another), before any other `ort` call, and only 1.28.2's commit, naming the path.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
 //! - No GPL component in a release build (owner answer 12; check 13, WP4 acceptance 11 for libs).
 //! - `turn::Turn` counts silence in the source's audio; one vote per pause ends a turn early only
@@ -49,11 +49,11 @@
 //!
 //! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-audio-win` and `sherpa-onnx` under the Windows target table; `ort`
-//!   there and, as `load-dynamic`, which no build links or downloads, under Linux x64's.
+//!   `eileen-trace`; `ort`, which no build links or downloads, under the target table of Windows,
+//!   macOS and Linux x64; `eileen-audio-win` under the Windows one.
 //! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio` (tests aside), which it
-//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any
-//!   other `-win` or `-linux` crate, or on those three outside their target tables (check 15).
+//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on other
+//!   `-win` or `-linux` crates, or on `ort` or `eileen-audio-win` outside those tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
@@ -65,9 +65,8 @@
 //!
 //! # Traps
 //!
-//! - `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
-//!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
-//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
+//! - `ort`, called before `onnx::library`, looks for a library by itself (`System32` holds an older
+//!   `onnxruntime.dll`), and takes one that failed to open for open (`onnx::library`).
 //! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
@@ -77,7 +76,7 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The pipe's frame header, the model pins in `models.toml`, and the espeak-free build.
+//! - The pipe's frame header, the model pins in `models.toml`, and the pinned ONNX Runtime.
 
 #![forbid(unsafe_code)]
 
@@ -96,7 +95,7 @@ mod mel;
 mod models;
 mod nemo_mel;
 mod nemotron;
-#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 mod onnx;
 mod outbox;
 mod phonemes;

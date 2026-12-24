@@ -100,7 +100,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "consent_own_voice": {
-          "description": "Whether the own-voice consent box is ticked.",
+          "description": "Whether the own-voice consent box is ticked. The core holds the one tick, set by\n[`HudInput::ConsentOwnVoice`] or by \"yes, use my voice\".",
           "type": "boolean"
         },
         "progress_pct": {
@@ -405,6 +405,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "Tick the first run's own-voice consent box, or empty it. Only a tick needs the `physical`\nflag: taking consent back is no harder than giving it, also where no click has the flag.",
+          "properties": {
+            "consent_own_voice": {
+              "additionalProperties": false,
+              "properties": {
+                "ticked": {
+                  "description": "The value the user asked for, not a flip, so a line sent twice changes nothing more.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ticked"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "consent_own_voice"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A first-run choice.",
           "properties": {
             "first_run": {
@@ -415,7 +438,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "description": "The choice."
                 },
                 "consent_own_voice": {
-                  "description": "Whether the own-voice consent box is ticked.",
+                  "description": "The own-voice consent box as the user saw it when choosing, false when none showed. It\nis consent only when the core's own tick agrees, so a choice that crosses a change of\nthe box records nobody.",
                   "type": "boolean"
                 }
               },
@@ -508,7 +531,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "What was clicked or typed."
         },
         "physical": {
-          "description": "Whether the click came with a Raw Input device handle.",
+          "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;\nalways false on Linux.",
           "type": "boolean"
         },
         "v": {
@@ -1279,6 +1302,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/MicState",
           "description": "The microphone."
         },
+        "mute": {
+          "$ref": "#/$defs/MuteMark",
+          "default": {
+            "answers": null,
+            "epoch": 0
+          },
+          "description": "The mute's number and the last press taken."
+        },
         "panel": {
           "anyOf": [
             {
@@ -1603,6 +1634,52 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "MuteMark": {
+      "description": "The core's mute as a press can name it.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PressId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `UserInput::MutePress` the core has taken from the shell, whether or not it\nchanged the mute. Only the shell's presses: a HUD press, when there is one, gets its own\nfield, since the HUD is another process with its own numbering."
+        },
+        "epoch": {
+          "description": "How many times the core's mute has changed. Unique within one life of the core; it is\nkept in the snapshot's counters (`mute_epoch`), but a core resumed from a snapshot older\nthan its last change gives that change's number again, so the shell forgets what it saw\nwhen the core starts again. At `u64::MAX` it stays there and no press unmutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch"
+      ],
+      "type": "object"
+    },
+    "MuteSeen": {
+      "description": "What a press saw: the mute the tray had shown for `REACTION` and the number of that mute.",
+      "properties": {
+        "epoch": {
+          "description": "The `MuteMark::epoch` of that mute.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "muted": {
+          "description": "Whether the tray showed the core as muted.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted",
+        "epoch"
+      ],
+      "type": "object"
     },
     "SettingsPanel": {
       "description": "A settings proposal on the HUD.",

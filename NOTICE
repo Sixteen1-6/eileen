@@ -28,11 +28,6 @@ SpeakoFlow dictation-cleanup-rules
   copyright line and the MIT permission notice here.
   Source: docs/research/2026-10-dictation-and-voices.md.
 
-sherpa-onnx (k2-fsa), native library shipped beside the binaries
-  License: Apache-2.0. The upstream prebuilt archives bundle espeak-ng (GPL-3.0); release builds
-  ship WP4's build without espeak-ng and piper-phonemize (BUILD.md, "No GPL in the speech
-  build"). Until then only development builds use the upstream archive.
-
 sonora (WebRTC AEC3 echo cancellation in Rust), planned for WP4
   License: BSD-3-Clause.
 
