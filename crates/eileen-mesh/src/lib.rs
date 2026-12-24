@@ -82,6 +82,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agents;
+pub mod backend;
 pub mod conn;
 pub mod fuzz_entry;
 pub mod host;
