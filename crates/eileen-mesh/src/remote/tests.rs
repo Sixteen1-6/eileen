@@ -12,7 +12,7 @@ fn remote() -> (Remote, broadcast::Receiver<MeshEvent>) {
 
 /// A connection comes up, whose node has no agents and has just said so.
 fn link(remote: &Remote) {
-    remote.up();
+    remote.up(&RunId::from_random([1; 16]));
     let mut asked = None;
     remote.state().make(|_, _| {
         asked = Some(1);

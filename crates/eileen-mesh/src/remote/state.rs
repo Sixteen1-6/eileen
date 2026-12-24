@@ -1,13 +1,14 @@
 //! What is asked of another computer and not answered yet, and how far its agents were told, across
 //! every connection to it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
+use blake3::Hash;
 use eileen_contracts::ids::AgentId;
 use eileen_contracts::mesh::{AgentList, name};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::MAX_CARRIED;
@@ -15,10 +16,13 @@ use super::follow::Follow;
 use crate::agents::NO_AGENT;
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
-use crate::node::{AskError, BAD_REQUEST, Body, Heard, Refusal, TOO_LARGE};
+use crate::node::{AskError, BAD_REQUEST, Body, Heard, Refusal, RunId, TOO_LARGE};
 
 #[cfg(test)]
 mod tests;
+
+/// How many of the latest requests are remembered, of this run of the computer and of those before.
+const REMEMBERED: usize = 1024;
 
 /// How a request ends.
 pub(super) type Answer = Result<Body, MeshError>;
@@ -33,6 +37,19 @@ struct Order {
     open: bool,
     /// Whether it ever was, over any: the computer may have done it.
     made: bool,
+}
+
+impl Order {
+    /// Whether nothing comes of it, so that it can be made of any run.
+    fn reads(&self) -> bool {
+        matches!(self.name.as_str(), name::LIST | name::READ)
+    }
+
+    /// Tells it from every other.
+    fn hash(&self) -> Hash {
+        // Quoted, so that no two read the same.
+        blake3::hash(json!([self.name, self.with]).to_string().as_bytes())
+    }
 }
 
 /// What a request on its way is for.
@@ -61,18 +78,30 @@ pub(super) struct State {
     /// By the ids of this connection.
     open: BTreeMap<u64, Asked>,
     list: Listing,
+    /// The computer's run that the last connection was to.
+    run: Option<RunId>,
+    /// The latest it was asked to do.
+    asked: VecDeque<Hash>,
+    /// The latest that runs before it were, of which it knows nothing.
+    asked_before: VecDeque<Hash>,
 }
 
 impl State {
-    /// A new connection is there. What was on its way over the last one is to be made again, in its
-    /// order and before anything newer.
-    pub(super) fn up(&mut self) {
+    /// A new connection to `run` of the computer is there. What was on its way over the last one is
+    /// to be made again, in its order and before anything newer.
+    pub(super) fn up(&mut self, run: &RunId) -> Vec<Happened> {
         self.open.clear();
         self.list = Listing::Wanted;
         self.follow.again();
         for order in self.orders.values_mut() {
             order.open = false;
         }
+        if self.run.replace(run.clone()).is_none_or(|before| before == *run) {
+            return Vec::new();
+        }
+        self.asked_before.append(&mut self.asked);
+        keep_latest(&mut self.asked_before);
+        self.follow.start_over()
     }
 
     /// Takes a request, and gives its number. `None` when [`MAX_CARRIED`] wait already.
@@ -99,6 +128,9 @@ impl State {
 
     /// Makes what is wanted and not on its way, for as long as `ask` takes it: the list first, then
     /// the pages that are missing, then what people asked.
+    ///
+    /// What an earlier run may have done is not asked of this one, neither when it was on its way
+    /// nor when somebody asks the same again.
     pub(super) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
         if self.list == Listing::Wanted {
             let Ok(id) = ask(name::LIST, &Body::new()) else { return };
@@ -117,8 +149,17 @@ impl State {
         }
         self.drop_unwanted();
         while let Some((&number, order)) = self.orders.iter_mut().find(|(_, order)| !order.open) {
+            let hash = order.hash();
+            if self.asked_before.contains(&hash) {
+                self.settle(number, Err(MeshError::Restarted));
+                continue;
+            }
             match ask(&order.name, &order.with) {
                 Ok(id) => {
+                    if !order.made && !order.reads() {
+                        self.asked.push_back(hash);
+                        keep_latest(&mut self.asked);
+                    }
                     (order.open, order.made) = (true, true);
                     self.open.insert(id, Asked::Order(number));
                 }
@@ -191,6 +232,10 @@ impl State {
     fn drop_unwanted(&mut self) {
         self.orders.retain(|_, order| order.open || !order.asker.is_closed());
     }
+}
+
+fn keep_latest(requests: &mut VecDeque<Hash>) {
+    requests.drain(..requests.len().saturating_sub(REMEMBERED));
 }
 
 fn read<T: DeserializeOwned>(body: Body) -> Option<T> {

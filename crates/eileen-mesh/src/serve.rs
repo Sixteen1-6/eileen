@@ -42,8 +42,8 @@ pub async fn talk<S: AsyncRead + AsyncWrite>(
     host: Option<&Host>,
     remote: Option<&Remote>,
 ) -> End {
-    if let Some(remote) = remote {
-        remote.up();
+    if let (Some(remote), Some(peer)) = (remote, conn.peer()) {
+        remote.up(&peer.run);
     }
     let late = async {
         match host {

@@ -6,6 +6,10 @@
 //!   connection is lost before the answer or the answer is late, in its order and unchanged; each
 //!   is safe to repeat ([`crate::agents`]). It ends with an answer or an error: at once when the
 //!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest.
+//! - **Nothing is done twice.** A node remembers what it was asked only while it runs, so what one
+//!   run was asked to do is never asked of a later one. It ends as [`MeshError::Restarted`], also
+//!   when somebody asks the same again. The agents of the earlier run are gone
+//!   ([`Happened::Gone`]).
 //! - **Following has no gaps.** Every entry of an agent is told once, in the order of its number.
 //!   What a cut or a slow connection swallowed is read from the last number that is here, and what
 //!   the computer no longer has is told as [`Happened::Lost`].
@@ -44,7 +48,7 @@ use tokio::time::{Instant, sleep_until};
 use self::state::State;
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::Conn;
-use crate::node::{BUSY, Body, Heard, MachineId, Refusal};
+use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
 
 /// How long requests wait for a computer that is away, from when it was lost. No job is lost to a
 /// drop of up to this long (BUILD.md section 6.13).
@@ -131,10 +135,11 @@ impl Remote {
         }
     }
 
-    /// A connection to the computer is there.
-    pub(crate) fn up(&self) {
-        self.state().up();
+    /// A connection to `run` of the computer is there.
+    pub(crate) fn up(&self, run: &RunId) {
+        let happened = self.state().up(run);
         self.0.away.send_replace(None);
+        self.tell(happened);
     }
 
     /// The connection was lost.
@@ -155,14 +160,14 @@ impl Remote {
     /// Takes what the connection brought, and tells what happened.
     pub(crate) fn heard(&self, heard: Heard) {
         let happened = self.state().heard(heard);
-        for what in happened {
-            self.tell(what);
-        }
+        self.tell(happened);
     }
 
-    fn tell(&self, what: Happened) {
-        // Nobody may listen.
-        let _unheard = self.0.events.send(MeshEvent { machine: self.0.machine.clone(), what });
+    fn tell(&self, happened: Vec<Happened>) {
+        for what in happened {
+            // Nobody may listen.
+            let _unheard = self.0.events.send(MeshEvent { machine: self.0.machine.clone(), what });
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

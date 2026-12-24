@@ -5,7 +5,8 @@
 //! - **A backend is replaceable**, one computer at a time. Eileen's own nodes are one
 //!   ([`Carried`]), an `OpenHarness` daemon can be another. No type here is one vendor's own.
 //! - **A request is safe to make again.** The asker makes the ids, so after [`MeshError::NoAnswer`]
-//!   or a cut the same request again starts or tells nothing twice.
+//!   or a cut the same request again starts or tells nothing twice, not even when the computer's
+//!   Eileen started again meanwhile ([`MeshError::Restarted`]).
 //! - **Nothing here answers a permission request.** Those go to the owner's core.
 //! - All of an agent's words are another computer's, so they are untrusted.
 //! - **An event is a hint, never the truth.** One can be missed, so whoever waits looks at the
@@ -116,6 +117,10 @@ pub enum MeshError {
     /// It gave no answer in time. It may have done what it was asked: ask the same again.
     #[error("that computer gave no answer in time")]
     NoAnswer,
+    /// Its Eileen started again since it was asked this. It may have done it before, so it is not
+    /// asked again: whoever wants it done all the same makes a new request, with a new id.
+    #[error("that computer's Eileen started again; it may have done what it was asked")]
+    Restarted,
     /// It answered no.
     #[error(transparent)]
     Refused(#[from] Refusal),
@@ -131,7 +136,7 @@ impl MeshError {
         match self {
             Self::Away(_) | Self::NoAnswer => true,
             Self::Refused(refusal) => refusal.code == BUSY,
-            Self::NoMachine | Self::Unreadable => false,
+            Self::NoMachine | Self::Restarted | Self::Unreadable => false,
         }
     }
 }
@@ -208,7 +213,7 @@ pub trait Carry: Send + Sync {
     /// [`MeshBackend::machines`].
     fn machines(&self) -> Pending<'_, Vec<Machine>>;
     /// Makes the request `name` of a computer. When the connection is cut before the answer, it
-    /// is made again once the computer returns.
+    /// is made again once the computer returns, if its Eileen has run on.
     fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body>;
     /// [`MeshBackend::events`].
     fn events(&self) -> broadcast::Receiver<MeshEvent>;
