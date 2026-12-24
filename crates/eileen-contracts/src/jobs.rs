@@ -180,6 +180,8 @@ pub enum Toolset {
     Learn,
     /// The owner's own Claude sessions, through the plugin.
     Session,
+    /// The person's other computers, and the agents on them.
+    Mesh,
     /// Read-only developer tools for coding workers in an Eileen worktree.
     Dev,
 }
