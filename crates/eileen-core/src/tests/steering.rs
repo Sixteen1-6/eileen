@@ -25,6 +25,7 @@ pub(super) fn control(turn: TurnId, args: Value) -> Input {
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 
