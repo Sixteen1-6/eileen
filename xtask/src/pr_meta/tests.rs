@@ -1,5 +1,6 @@
 //! Fixture tests for `pr-meta` cover checks 7, 8, 19 and 30 (BUILD.md section 6.2, WP0
 //! acceptance 8 and 11) over an in-memory repository, plus runs against scratch git repositories.
+//! Check 31 has its own in `controls::tests`.
 
 use super::*;
 use crate::repo::mem::{MemRepo, ScratchGit};
@@ -523,6 +524,22 @@ fn deleting_a_populated_playbook_is_not_an_update() {
         Check::Playbook,
         "docs/DECISIONS.md",
     );
+}
+
+#[test]
+fn a_change_that_leaves_the_controls_page_untrue_fails_at_its_line() {
+    let repo = code_change().file("docs/HANDOFF-CONTROLS.md", "Moved to the wiki.\n");
+    let outcome = run_person(&body("feature", &format!("tests: {XTASK_TEST}")), &repo);
+    assert_fails_with(&outcome, Check::Controls, "marks no control as built");
+    let mut report = Vec::new();
+    render(&outcome, "body.md", "cargo xtask pr-meta", true, &mut report).expect("it is in memory");
+    let report = String::from_utf8(report).expect("the report is text");
+    for line in [
+        "check 31 failed at docs/HANDOFF-CONTROLS.md:1: ",
+        "::error file=docs/HANDOFF-CONTROLS.md,line=1,title=pr-meta check 31::",
+    ] {
+        assert!(report.contains(line), "`{line}` in {report}");
+    }
 }
 
 #[test]

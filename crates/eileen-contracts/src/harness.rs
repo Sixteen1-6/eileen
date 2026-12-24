@@ -118,7 +118,8 @@ pub enum BrainExit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BrainCmd {
-    /// Send a turn.
+    /// Send a turn. A slot answers only the newest, so this one takes the place of any it still
+    /// has. One that was not asked yet then gets no `TurnDone`.
     Turn {
         /// The slot.
         slot: BrainSlot,
@@ -129,7 +130,8 @@ pub enum BrainCmd {
         /// Whether the turn was addressed.
         authority: TurnAuthority,
     },
-    /// Interrupt the turn in progress.
+    /// Interrupt the turn in progress. One that was not asked yet is taken back instead, and gets
+    /// no `TurnDone`.
     Interrupt {
         /// The slot.
         slot: BrainSlot,

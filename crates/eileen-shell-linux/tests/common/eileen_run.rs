@@ -46,6 +46,7 @@ use eileen_core::{CoreConfig, CorePorts};
 use eileen_runtime::cli::{
     CliError, NoOrigins, OWNER_PIPE, Root, RunArgs, ServerParts, Wired, run, servers, sessions_pipe,
 };
+use eileen_runtime::dispatch::catalogue::core_tools;
 use eileen_runtime::driver::Limits;
 use eileen_shell_linux::{LinuxPlatform, ShellConfig, component};
 use eileen_supervisor::{Child, ChildSpec, spawn};
@@ -118,6 +119,7 @@ fn wire(root: &Root<'_>, ports: CorePorts) -> Result<Wired, CliError> {
         ServerParts {
             probe: platform.path_probe(),
             origins: Arc::new(NoOrigins),
+            tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
             owner_pipe: owner_pipe(test),
         },
     )?;

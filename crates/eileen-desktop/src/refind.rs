@@ -640,7 +640,7 @@ fn shortcut(name: &str) -> (&str, Option<Chord>) {
 /// stays (`Volume +`, `C#`, `-3`), because it can be all that tells two names apart, and so does
 /// a point, a comma or a colon before a digit (`1.5`, `4:3`). Where something between two digits
 /// goes, a space is left, so that `1, 2` is not `12`.
-fn fold(name: &str) -> String {
+pub(crate) fn fold(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut folded = String::with_capacity(name.len());
     let mut gap = false;

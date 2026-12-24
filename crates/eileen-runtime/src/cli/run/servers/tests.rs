@@ -7,6 +7,7 @@ use std::sync::Arc;
 use eileen_platform::FakePathProbe;
 
 use super::{NoOrigins, ServerParts};
+use crate::dispatch::catalogue::core_tools;
 
 #[cfg(target_os = "macos")]
 mod callers;
@@ -16,6 +17,7 @@ fn parts(owner_pipe: &str) -> ServerParts {
     ServerParts {
         probe: Arc::new(FakePathProbe::default()),
         origins: Arc::new(NoOrigins),
+        tools: core_tools().unwrap(),
         owner_pipe: owner_pipe.to_owned(),
     }
 }
@@ -59,7 +61,7 @@ mod os {
     use tokio::io::AsyncReadExt as _;
     use tokio::time::timeout;
 
-    use super::parts;
+    use super::{ServerParts, parts};
     use crate::cli::CliError;
     use crate::cli::run::servers::{make, sessions_pipe};
     use crate::cli::run::speech::speech;
@@ -102,8 +104,13 @@ mod os {
         }
         let session = SessionId::from_parts(1_790_000_000_000, u128::from(id()));
         let owner = format!("eileen-test-owner-{}", id());
-        let made = with_root(session, |root| make(root, parts(&owner))).unwrap();
+        // One of the core's two tools, as a run brings that serves its own.
+        let tools = parts(&owner).tools.split_off(1);
+        let its_own = ServerParts { tools, ..parts(&owner) };
+        let made = with_root(session, |root| make(root, its_own)).unwrap();
         let dispatcher = made.dispatcher.as_ref().expect("this OS has pipes");
+        let served = format!("{dispatcher:?}");
+        assert!(served.contains("tools: 1,"), "the tools the run brought, no others: {served}");
 
         let worker = WorkerSessionId::from_parts(1_790_000_000_001, 9);
         let (hook, shim) =

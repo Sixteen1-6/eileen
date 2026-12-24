@@ -37,7 +37,7 @@ use crate::announce::{self, Announcement, Outcome};
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
-use crate::worker::session_spec;
+use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
 
 /// Why a `jobs_dispatch` or `jobs_control` call that did not come from the brain's own shim,
@@ -502,7 +502,14 @@ impl Core {
         let job = self.admit(cx, job, Some(turn), &routed.reason, focus)?;
         let folder = folder.unwrap_or(session);
         self.spans.open_session(id, job.route);
-        let spec = session_spec(session, &job, folder);
+        let spec = session_spec(Worker {
+            session,
+            folder,
+            kind: job.spec.kind,
+            route: job.route,
+            model: &job.model,
+            trace: job_ctx(id),
+        });
         cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Start(Box::new(spec))));
         let kind = job.spec.kind;
         let said = told.clone().unwrap_or_default();
