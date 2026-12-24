@@ -19,6 +19,7 @@ use super::NOT_ALLOWED;
 use super::keep::{Contact, keep};
 use super::listen::listen;
 use super::net::{Listener, Network, Wire};
+use super::pair::Front;
 use crate::agents::SERVES;
 use crate::backend::{Carry, Machine, MeshError, MeshEvent, Pending, Reach};
 use crate::conn::{Conn, End};
@@ -76,6 +77,9 @@ pub enum NodeError {
     /// The change counts now, and is lost when this Eileen ends.
     #[error("this computer's Mesh file could not be written: {0}")]
     NotKept(#[source] io::Error),
+    /// The two computers are not paired.
+    #[error("the computers were not paired: {0}")]
+    NotPaired(#[from] End),
 }
 
 struct Shared {
@@ -90,6 +94,7 @@ struct Shared {
     events: broadcast::Sender<MeshEvent>,
     /// Held from a change of the roster until it is stored, so that the last one is stored last.
     changes: Arc<tokio::sync::Mutex<()>>,
+    front: Front,
     book: Mutex<Book>,
 }
 
@@ -127,8 +132,7 @@ impl Node {
     /// The node, and its half that runs once. Neither does anything yet.
     pub fn new(parts: Parts) -> Result<(Self, Service), NodeError> {
         let Parts { roster, keep, host, release, random, clock, network } = parts;
-        let mut run = [0; 16];
-        random(&mut run).map_err(NodeError::NoRandom)?;
+        let run = draw(&random).map_err(NodeError::NoRandom)?;
         let book = Book { roster: Arc::new(roster), known: BTreeMap::new(), running: false };
         let node = Self(Arc::new(Shared {
             run: RunId::from_random(run),
@@ -140,6 +144,7 @@ impl Node {
             network,
             events: channel::broadcast(MAX_EVENTS).0,
             changes: Arc::default(),
+            front: Front::default(),
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
@@ -182,7 +187,7 @@ impl Node {
         let turn = Arc::clone(&self.0.changes).lock_owned().await;
         let (made, bytes, left) = {
             let mut book = self.book();
-            let mut roster = Roster::read(&book.roster.write())?;
+            let mut roster = copy(&book.roster)?;
             let made = change(&mut roster)?;
             let bytes = roster.write();
             book.roster = Arc::new(roster);
@@ -290,6 +295,15 @@ impl Node {
         Arc::clone(&self.book().roster)
     }
 
+    /// The roster as it would be read, to try a change on.
+    pub(super) fn copy(&self) -> Result<Roster, RosterError> {
+        copy(&self.roster())
+    }
+
+    pub(super) fn front(&self) -> &Front {
+        &self.0.front
+    }
+
     pub(super) fn host(&self) -> &Host {
         &self.0.host
     }
@@ -314,10 +328,13 @@ impl Node {
         }
     }
 
+    pub(super) fn draw<const N: usize>(&self) -> io::Result<[u8; N]> {
+        draw(&self.0.random)
+    }
+
     /// What one connection needs from the generator. Without it there is no connection.
     pub(super) fn fresh(&self) -> Result<Fresh, End> {
-        let mut bytes = [0; KEY_BYTES + 1];
-        (self.0.random)(&mut bytes).map_err(|error| {
+        let bytes = self.draw::<{ KEY_BYTES + 1 }>().map_err(|error| {
             tracing::warn!(%error, "no random bytes, so no connection");
             LinkError::Crypto
         })?;
@@ -326,9 +343,7 @@ impl Node {
 
     /// Keeps computers that were cut off together from returning together, so any byte will do.
     pub(super) fn jitter(&self) -> u8 {
-        let mut byte = [0];
-        drop((self.0.random)(&mut byte));
-        let [byte] = byte;
+        let [byte] = self.draw().unwrap_or_default();
         byte
     }
 
@@ -350,6 +365,16 @@ impl Node {
     fn book(&self) -> MutexGuard<'_, Book> {
         self.0.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn draw<const N: usize>(random: &Random) -> io::Result<[u8; N]> {
+    let mut bytes = [0; N];
+    random(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn copy(roster: &Roster) -> Result<Roster, RosterError> {
+    Roster::read(&roster.write())
 }
 
 /// Why a computer cannot be reached that a later Eileen paired in a way of its own.

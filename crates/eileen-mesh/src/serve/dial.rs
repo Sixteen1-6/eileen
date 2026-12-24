@@ -1,7 +1,7 @@
 //! Dialling a home until it is there.
 
 use std::collections::BTreeMap;
-use std::future::pending;
+use std::future::{Future, pending};
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -85,17 +85,13 @@ impl<'a> Dial<'a> {
     /// The first way to `place` on which the home proves its key.
     async fn first(&self, place: &str) -> Result<Proved<Wire>, End> {
         let roster = self.node.roster();
-        let ways = timeout(OPEN_DEADLINE, self.node.network().ways(place));
         let mut tries = Several::new();
-        for (way, late) in
-            ways.await.unwrap_or_default().into_iter().take(MAX_WAYS).zip(staggered())
-        {
+        for opened in ways(self.node, place).await {
             let (keys, fresh) = (roster.keys(), self.node.fresh()?);
-            tries.push((), async move {
-                sleep(late).await;
-                let stream = timeout(OPEN_DEADLINE, way).await.unwrap_or(Err(End::Unreachable))?;
-                prove(stream, keys, self.contact.key(), fresh).await
-            });
+            tries.push(
+                (),
+                async move { prove(opened.await?, keys, self.contact.key(), fresh).await },
+            );
         }
         let mut ends = Vec::new();
         while let Some(tried) = tries.next().await {
@@ -116,8 +112,20 @@ impl<'a> Dial<'a> {
     }
 }
 
+/// What opens each way to `place`, one a little after the other.
+pub(super) async fn ways(
+    node: &Node,
+    place: &str,
+) -> impl Iterator<Item = impl Future<Output = Result<Wire, End>> + Send + use<>> + use<> {
+    let ways = timeout(OPEN_DEADLINE, node.network().ways(place)).await.unwrap_or_default();
+    ways.into_iter().take(MAX_WAYS).zip(staggered()).map(|(way, late)| async move {
+        sleep(late).await;
+        timeout(OPEN_DEADLINE, way).await.unwrap_or(Err(End::Unreachable))
+    })
+}
+
 /// The end to show of several: what somebody answered at one address says more than that nobody was
 /// at another.
-fn telling(ends: impl IntoIterator<Item = End>) -> End {
+pub(super) fn telling(ends: impl IntoIterator<Item = End>) -> End {
     ends.into_iter().find(|end| *end != End::Unreachable).unwrap_or(End::Unreachable)
 }

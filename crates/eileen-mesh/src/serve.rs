@@ -11,6 +11,9 @@
 //! - **Strangers wait outside.** Whoever connects has a few seconds to prove who it is, in one of
 //!   [`MAX_STRANGERS`] places. Once those are taken the newcomer gets the oldest of whoever holds
 //!   the most, so nobody can keep a paired computer out by connecting over and over.
+//! - **Pairing takes a code and a yes.** One computer shows a code ([`Node::invite`]), its person
+//!   types it on the other ([`Node::join`]), and says yes to the computer that came with it. The one
+//!   that showed the code is the other's home from then on.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
@@ -36,6 +39,7 @@ mod link;
 mod listen;
 mod net;
 mod node;
+mod pair;
 mod several;
 #[cfg(test)]
 mod tests;
@@ -45,6 +49,7 @@ use std::time::Duration;
 pub use self::listen::MAX_STRANGERS;
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
+pub use self::pair::{Guest, Invite};
 #[cfg(doc)]
 use crate::conn::End;
 
