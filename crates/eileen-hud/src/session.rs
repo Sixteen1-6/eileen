@@ -333,7 +333,8 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
     let (Some(last), Some(now)) = (last, now) else { return false };
     match (last, now) {
         (HudPanel::Markdown(last), HudPanel::Markdown(now)) => now.get().starts_with(last.get()),
-        (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
+        (HudPanel::Error { id: last, .. }, HudPanel::Error { id: now, .. })
+        | (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
         | (HudPanel::ContactSheet { id: last, .. }, HudPanel::ContactSheet { id: now, .. })
         | (HudPanel::SessionQuestion { id: last, .. }, HudPanel::SessionQuestion { id: now, .. }) => {
             last == now
@@ -347,7 +348,6 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
             HudPanel::RouteProposal { proposal: last, .. },
             HudPanel::RouteProposal { proposal: now, .. },
         ) => last == now,
-        (HudPanel::Error { .. }, HudPanel::Error { .. }) => last == now,
         _ => discriminant(last) == discriminant(now),
     }
 }
