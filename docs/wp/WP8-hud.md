@@ -157,6 +157,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   gaps below; a second one checks that everything the strip draws is an input the table answers
   for. Once `eileen-intent` holds the grammar, its tests can check that each phrase resolves to
   the same input.
+- The HUD process's logic without windows or pipes: `eileen_hud::session` reads the core's state
+  lines, keeps the frame to draw, lays it out again for the countdowns and on a new screen, offers
+  it until the windows have drawn it, and turns a click on the strip into an input line with its
+  `physical` flag, when the click counts (Decisions). A restarted HUD draws nothing until the core
+  sends its state, then the same frame as before: the HUD half of acceptance 1's restart, which
+  also needs the supervisor to start it again and the core to send its state. The `hud_line` fuzz
+  entry now also draws each state it accepts on three monitors and clicks every control. It checks
+  that everything stays inside its window and the work area, that no point has two things to click,
+  and that a settled control sends its own input.
 
 ## Surprises
 
@@ -227,6 +236,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   field in `HudState` to say a window was brought forward, so the layout cannot know when to
   draw it. `HudInput::Back` exists; an amendment that adds, for example, the shown window's
   label to the state lets the strip draw Back with it.
+
+- A click can cross a state on its way to the core: the core sends at most ten states a second
+  (BUILD.md section 2.9), so for a tenth of a second the HUD can show what the core has already
+  moved on from. An input that names what it acts on is safe, because the core ignores an id it no
+  longer has. `Answer`, `ApproveSkillLine`, `ApproveDraft`, `DismissPanel` and
+  `ContinueDesktopJobs` act on what is open when they arrive, so a panel that changed in that tenth
+  of a second takes a click meant for the one before it. The amendment that pins the `hud` module
+  should number the state lines and have each click bring the number of the one it was made on, so
+  the core can drop such a click.
 
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -309,6 +327,50 @@ is still open. The platform-neutral parts that need no window are built ahead of
     anything else about the mic (`eileen-core`'s `mic_state`); in every other state, also while
     speech loads or restarts, a click mutes. Nothing is captured while muted, so the accessibility
     table now says that the mute key alone, and no phrase, ends it.
+- A click counts only on what the user had time to see. One that allows, answers, starts, changes
+  or closes something needs a control that has been on screen in the same place, with the same
+  meaning, for half a second, or for the system's double-click time when that is longer, and no
+  other click within that time. Letting the mic listen again needs a "Muted" that has shown for a
+  second, and ends that mute only; any other click on the mic mutes.
+  - **Read.** Chromium's
+    [input_event_activation_protector.cc](https://github.com/chromium/chromium/blob/141.0.7390.122/ui/views/input_event_activation_protector.cc)
+    (BSD-3-Clause), Codex's
+    [activation_key_guard.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/activation_key_guard.rs)
+    (Apache-2.0), Handy's
+    [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
+    (MIT), and Eileen's own tray (`eileen_platform::shell_component`). Ideas only; no code was
+    copied.
+  - **The same.** Chromium drops a click that comes within the double-click time after a prompt
+    shows or its window moves, and one that follows another click within it, and it judges a click
+    by the event's own time. Codex holds back a key still pressed when a view opens. From Handy, an
+    answer goes to the notice the user saw, not to a newer one that took its place. From the tray,
+    what shows counts from when it was drawn, a drawing that failed is offered again and leaves
+    nothing that counts as seen, a mute that follows another is a new one, and a click that may not
+    unmute mutes.
+  - **Better here.** Chromium starts one wait for the whole prompt and holds back every button in
+    it. Here each control has its own: a countdown or a level meter starts nothing again, and a
+    button that moved or changed its meaning does. The meaning is more than the input a click
+    sends: an answer to a panel says only its id and a place in it, so new words in the panel make
+    it a new control, also before they are drawn. What only stops or takes something back (mute,
+    pause, emptying the consent box) is never held back, so clicking the mic again and again ends
+    with it muted. A program's clicks do not hold back the user's. The windows draw inside
+    `Session::draw`, so no newer state can come between the frame they drew and the one clicks are
+    judged by. Two tests play every order of three steps (states and lines the HUD cannot read,
+    drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
+    of five mutes and clicks on the mic (32,768) against the same rules written over the whole
+    history (`session::tests::every_order`).
+- A state line the HUD cannot read leaves the last state on the strip, and the mic's row says
+  "Display out of date" until a line it can read comes.
+  - **Read.** i3bar's
+    [child.c](https://github.com/i3/i3/blob/8a97b0feaf1aefc1a3a9828c29df8d540344f741/i3bar/src/child.c)
+    (BSD-3-Clause). Ideas only; no code was copied.
+  - **The same.** i3bar says on the bar itself that it could not read its input.
+  - **Better here.** i3bar puts the error in place of the whole status line. Here the open
+    questions stay, because the core still waits for their answers, and a click on one counts,
+    because it names its question. What may be wrong and dangerous goes: the mic can be on by the
+    time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
+    that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
+    read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
