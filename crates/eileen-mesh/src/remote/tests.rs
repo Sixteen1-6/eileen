@@ -2,6 +2,7 @@ use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{AgentEntry, AgentEvent, AgentList, AgentNews, name};
 use tokio::time::sleep;
 
+use super::state::SLEPT;
 use super::*;
 use crate::host::tests::body;
 use crate::node::BAD_REQUEST;
@@ -115,6 +116,35 @@ async fn a_request_that_a_connection_never_had_room_for_was_not_asked() {
     let (answer, took) = carried(&remote, "one").await;
     let Err(MeshError::Refused(refusal)) = answer else { panic!("{answer:?}") };
     assert_eq!((refusal.code.as_str(), took), (BUSY, CARRY_DEADLINE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_asked_before_a_sleep_is_not_made_after_it() {
+    let (remote, _events) = remote();
+    link(&remote);
+    let sleeps = async {
+        assert_eq!(made(&remote), ["one"]);
+        remote.away("it was cut");
+        sleep(SECOND).await;
+        remote.clock().sleep(3600 * SECOND);
+        link(&remote);
+        assert_eq!(made(&remote), Vec::<String>::new());
+    };
+    let later = async {
+        sleep(SECOND / 2).await;
+        carried(&remote, "two").await
+    };
+    let (one, two, ()) = tokio::join!(carried(&remote, "one"), later, sleeps);
+    assert_eq!(one, (Err(MeshError::NoAnswer), SECOND), "it may have been carried out");
+    assert_eq!(two, (Err(MeshError::Away(SLEPT.to_owned())), SECOND / 2));
+
+    let answers = async {
+        sleep(SECOND).await;
+        assert_eq!(made(&remote), ["three"], "what is asked now is made");
+        remote.heard(Heard::Answer { id: 10, answer: Ok(Body::new()) });
+    };
+    let (three, ()) = tokio::join!(carried(&remote, "three"), answers);
+    assert_eq!(three, (Ok(Body::new()), SECOND));
 }
 
 #[tokio::test(start_paused = true)]

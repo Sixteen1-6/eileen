@@ -5,7 +5,8 @@
 //! - **A request ends once.** It waits while the computer is away, and is made again when a
 //!   connection is lost before the answer or the answer is late, in its order and unchanged; each
 //!   is safe to repeat ([`crate::agents`]). It ends with an answer or an error: at once when the
-//!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest.
+//!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest. What
+//!   was asked before this computer slept for longer than that is not made after it.
 //! - **Nothing is done twice.** A node remembers what it was asked only while it runs, so what one
 //!   run was asked to do is never asked of a later one. It ends as [`MeshError::Restarted`], also
 //!   when somebody asks the same again. The agents of the earlier run are gone
@@ -48,6 +49,7 @@ use tokio::time::{Instant, sleep_until};
 use self::state::State;
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::Conn;
+use crate::elapsed::Elapsed;
 use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
 
 /// How long requests wait for a computer that is away, from when it was lost. No job is lost to a
@@ -69,6 +71,7 @@ struct Shared {
     machine: MachineId,
     events: broadcast::Sender<MeshEvent>,
     state: Mutex<State>,
+    clock: Mutex<Elapsed>,
     /// Told of each new request.
     asked: Notify,
     /// `None` while there is a connection.
@@ -95,6 +98,7 @@ impl Remote {
             machine,
             events,
             state: Mutex::default(),
+            clock: Mutex::new(Elapsed::start()),
             asked: Notify::new(),
             away: watch::Sender::new(Some(away)),
         }))
@@ -106,7 +110,8 @@ impl Remote {
         let latest = Instant::now() + CARRY_DEADLINE;
         let mut away = self.0.away.subscribe();
         let (asker, mut answer) = oneshot::channel();
-        let number = self.state().ask(name, with, asker).ok_or_else(busy)?;
+        let now = self.clock().now();
+        let number = self.state().ask(name, with, asker, now).ok_or_else(busy)?;
         self.0.asked.notify_one();
         loop {
             // Past already when it has been away for that long.
@@ -137,7 +142,8 @@ impl Remote {
 
     /// A connection to `run` of the computer is there.
     pub(crate) fn up(&self, run: &RunId) {
-        let happened = self.state().up(run);
+        let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
+        let happened = self.state().up(run, since);
         self.0.away.send_replace(None);
         self.tell(happened);
     }
@@ -172,6 +178,10 @@ impl Remote {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn clock(&self) -> MutexGuard<'_, Elapsed> {
+        self.0.clock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
