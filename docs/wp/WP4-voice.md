@@ -761,6 +761,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
   - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
     voice's thread; the pool's width holds for the life of the process.
+  - **The default voice** (`wp4/voice-hadley`, 2026-12-23) is Hadley, `voices/bXwrkHhURL1VFJdG`
+    in `gradium/phonon-voices` at revision 6eb68203 (Apache-2.0), which the owner took from
+    samples of all 42 English voices and may still change. The model's own `default-voice` is that
+    catalogue's Reuben, byte for byte. A models folder needs `hadley.safetensors` beside the rest.
 
 - `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
   runs on, with no voice behind them yet, so `eileen-speech` does what it did before.
