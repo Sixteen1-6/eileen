@@ -119,6 +119,22 @@ async fn a_request_that_a_connection_never_had_room_for_was_not_asked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_request_past_all_places_is_refused_at_once() {
+    let (remote, _events) = remote();
+    let waits: Vec<_> = (0..MAX_CARRIED)
+        .map(|_| {
+            let (asker, answer) = oneshot::channel();
+            remote.state().ask("one", Body::new(), asker, Duration::ZERO).unwrap();
+            answer
+        })
+        .collect();
+    let (answer, took) = carried(&remote, "one more").await;
+    let Err(MeshError::Refused(refusal)) = answer else { panic!("{answer:?}") };
+    assert_eq!((refusal.code.as_str(), took), (BUSY, Duration::ZERO));
+    drop(waits);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_computer_that_never_lists_its_agents_is_what_a_request_ends_with() {
     let (remote, _events) = remote();
     let silent = async {
@@ -135,6 +151,35 @@ async fn a_computer_that_never_lists_its_agents_is_what_a_request_ends_with() {
     };
     let unlisted = "it did not list its agents".to_owned();
     assert_eq!((answer, took), (Err(MeshError::Away(unlisted)), CARRY_DEADLINE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_outlives_a_cut_however_long_eileen_has_been_running() {
+    let (remote, _events) = remote();
+    link(&remote);
+    sleep(300 * SECOND).await;
+    let cut = async {
+        sleep(SECOND).await;
+        remote.away("it was cut");
+        sleep(10 * SECOND).await;
+        link(&remote);
+        assert_eq!(made(&remote), ["one"], "it was asked just now");
+        remote.heard(Heard::Answer { id: 10, answer: Ok(Body::new()) });
+    };
+    let (ended, ()) = tokio::join!(carried(&remote, "one"), cut);
+    assert_eq!(ended, (Ok(Body::new()), 11 * SECOND));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_cut_gives_a_request_no_more_time() {
+    let (remote, _events) = remote();
+    link(&remote);
+    let cut = async {
+        sleep(100 * SECOND).await;
+        remote.away("it was cut");
+    };
+    let (ended, ()) = tokio::join!(carried(&remote, "one"), cut);
+    assert_eq!(ended, (Err(MeshError::Away("it was cut".to_owned())), CARRY_DEADLINE));
 }
 
 #[tokio::test(start_paused = true)]

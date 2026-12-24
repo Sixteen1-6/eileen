@@ -257,17 +257,20 @@ async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice()
 
 #[tokio::test(start_paused = true)]
 async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_than_that() {
-    let host = host();
-    let (_home, mut here) = linked(256).await;
-    let closes = async {
-        settle().await;
-        host.ask(name::START, start(1, "burst")).unwrap();
-        settle().await;
-        host.close().await;
-        Instant::now()
-    };
-    let (end, since) = tokio::join!(talk(&mut here, Some(&host), None), closes);
-    assert_eq!((end, since.elapsed()), (End::HostClosed, LAST_NEWS_DEADLINE));
+    let takes_orders = Remote::new(MachineId::from_random([2; 16]), broadcast::channel(16).0);
+    for remote in [None, Some(&takes_orders)] {
+        let host = host();
+        let (_home, mut here) = linked(256).await;
+        let closes = async {
+            settle().await;
+            host.ask(name::START, start(1, "burst")).unwrap();
+            settle().await;
+            host.close().await;
+            Instant::now()
+        };
+        let (end, since) = tokio::join!(talk(&mut here, Some(&host), remote), closes);
+        assert_eq!((end, since.elapsed()), (End::HostClosed, LAST_NEWS_DEADLINE));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -309,18 +312,20 @@ async fn what_the_home_asks_is_settled_before_it_is_told_more() {
     let (mut home, mut here) = linked(1 << 16).await;
     let asks = async {
         settle().await;
-        let asked = home.ask(name::STOP, &one(1)).unwrap();
+        let asked: Vec<_> = (0..16).map(|_| home.ask(name::STOP, &one(1)).unwrap()).collect();
         tokio::select! {
             biased;
             heard = home.next() => panic!("{heard:?}"),
-            // It has left by now.
+            // They have left by now.
             () = ready(()) => {}
         }
         for input in 0..50 {
             host.ask(name::TELL, tell(1, input, "x")).unwrap();
         }
-        let first = home.next().await.unwrap();
-        assert!(matches!(first, Heard::Answer { id, .. } if id == asked), "{first:?}");
+        for asked in asked {
+            let next = home.next().await.unwrap();
+            assert!(matches!(next, Heard::Answer { id, .. } if id == asked), "{next:?}");
+        }
         home.close().await;
     };
     assert_eq!(tokio::join!(talk(&mut here, Some(&host), None), asks).0, End::Closed);
