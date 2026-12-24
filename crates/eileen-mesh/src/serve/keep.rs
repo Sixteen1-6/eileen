@@ -152,20 +152,22 @@ enum Next {
 /// Keeps the connection to a paired computer until `newer` closes, which brings the connections
 /// that the computer opened. A home is dialled. The newest connection is the one that counts.
 pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<Conn<Wire>>) {
+    let turn = tokio::sync::Mutex::new(());
+    let dials = |wait| Box::pin(dial(&node, &contact, &turn, wait));
     let mut link: Option<Link<Wire>> = None;
     let mut dialled = None;
     let mut redial = Redial::default();
     let mut up_at = Instant::now();
     loop {
         let now = Instant::now();
-        let mut look = link.as_ref().map_or(now, |link| link.heard_at() + DOUBT_AFTER);
-        if look > now {
+        let doubt = link.as_ref().map_or(now, |link| link.heard_at() + DOUBT_AFTER);
+        if doubt <= now {
+            dialled.get_or_insert_with(|| dials(Duration::ZERO));
+        } else if turn.try_lock().is_ok() {
             // The connection is well after all, and another would only take its place.
             dialled = None;
-        } else {
-            look = now + LOOK_EVERY;
-            dialled.get_or_insert_with(|| Box::pin(dial(&node, &contact, Duration::ZERO)));
         }
+        let look = if dialled.is_some() { now + LOOK_EVERY } else { doubt };
         let next = tokio::select! {
             biased;
             conn = newer.recv() => conn.map_or(Next::Leave, Next::Up),
@@ -206,7 +208,7 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, mut newer: Receiver<
                     redial.up();
                 }
                 let wait = redial.after(end, node.jitter());
-                dialled.get_or_insert_with(|| Box::pin(dial(&node, &contact, wait)));
+                dialled.get_or_insert_with(|| dials(wait));
             }
         }
     }

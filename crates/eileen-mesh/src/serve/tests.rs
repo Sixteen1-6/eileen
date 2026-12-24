@@ -175,3 +175,20 @@ async fn the_newest_connection_of_a_computer_ends_the_one_before() {
     assert!(timeout(SECOND, hears).await.is_err(), "the second one stays");
     assert_eq!(told(&mut events), [Happened::Up]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_returns_while_the_next_one_greets_does_not_cost_both() {
+    let wires = Wires::default();
+    let (home, _node) = connected(&wires).await;
+    // On the next one the node greets after 880 ms, and is greeted after 1100. It looks after 1000.
+    wires.delay(HOME, Duration::from_millis(220));
+    wires.all(HOME, Line::Held);
+    while wires.opened(HOME) == 1 {
+        sleep(Duration::from_millis(1)).await;
+    }
+    sleep(Duration::from_millis(950)).await;
+    wires.all(HOME, Line::Open);
+    sleep(100 * SECOND).await;
+    list(&home, &id(2)).await.unwrap();
+    assert_eq!(wires.opened(HOME), 2, "home had let go of the first one, and the second stays");
+}

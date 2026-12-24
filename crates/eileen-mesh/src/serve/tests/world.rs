@@ -149,13 +149,19 @@ impl Network for Reaches {
     }
 }
 
-/// Carries bytes both ways until the line is cut or an end closes it.
+/// Carries bytes both ways until the line is cut or both ends closed it. As with TCP, an end that
+/// is gone does not keep the other one from sending for a while.
 async fn wire(near: DuplexStream, far: DuplexStream, delay: Duration, line: watch::Receiver<Line>) {
     let ((near_read, near_write), (far_read, far_write)) = (split(near), split(far));
     let mut cut = line.clone();
+    let both = async {
+        tokio::join!(
+            one_way(near_read, far_write, delay, line.clone()),
+            one_way(far_read, near_write, delay, line),
+        )
+    };
     tokio::select! {
-        () = one_way(near_read, far_write, delay, line.clone()) => {}
-        () = one_way(far_read, near_write, delay, line) => {}
+        ((), ()) = both => {}
         cut = cut.wait_for(|line| *line == Line::Cut) => drop(cut.unwrap()),
     }
 }
@@ -168,9 +174,13 @@ async fn one_way(
 ) {
     let mut buffer = [0; 4096];
     loop {
-        let Ok(length @ 1..) = from.read(&mut buffer).await else { return };
+        let length = from.read(&mut buffer).await.unwrap_or(0);
         sleep(delay).await;
         drop(line.wait_for(|line| *line != Line::Held).await.unwrap());
+        if length == 0 {
+            drop(to.shutdown().await);
+            return;
+        }
         if to.write_all(&buffer[..length]).await.is_err() {
             return;
         }
