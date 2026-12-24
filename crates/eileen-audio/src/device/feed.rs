@@ -241,8 +241,8 @@ impl CaptureFeed {
     /// The same feed for a device whose samples come `delay` after they were heard, besides the
     /// buffer they are in.
     #[cfg_attr(
-        not(all(target_os = "macos", target_arch = "aarch64")),
-        expect(dead_code, reason = "only Core Audio reads a capture delay")
+        all(not(test), not(all(target_os = "macos", target_arch = "aarch64"))),
+        expect(dead_code, reason = "only Core Audio and the tests read a capture delay")
     )]
     pub(super) fn behind(self, delay: Duration) -> Self {
         Self { behind: delay, ..self }
