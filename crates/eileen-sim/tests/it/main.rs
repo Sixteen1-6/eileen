@@ -9,6 +9,8 @@ mod addressee;
 #[cfg(test)]
 mod barge_in;
 #[cfg(test)]
+mod calls;
+#[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
 mod jobs;

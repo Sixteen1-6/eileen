@@ -134,6 +134,7 @@ fn trim_keeps_what_it_promises(lines: &[RecordLine], data: &[u8]) -> Result<(), 
                 let later = |found: &dyn Fn(usize) -> bool| (at + 1..first).any(found);
                 let latest = match kind {
                     Some(SetupKind::Mute) => !later(&set_mute),
+                    Some(SetupKind::CallStamps) => true,
                     Some(kind) => !later(&|other| kinds.get(other) == Some(&Some(kind))),
                     None => false,
                 };
