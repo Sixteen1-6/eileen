@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::process::ExitCode;
 
 use super::{
     CARGO_FUZZ, REPORT, TAIL_LINES, Work, building, channel, clear, commit, fuzzable, installed,
-    log, prepare, report_on, run_args, targets, work,
+    log, prepare, report_on, run_args, targets, touched, work,
 };
-use crate::cli::GuardOptions;
+use crate::cli::{FuzzCommand, GuardOptions};
 use crate::lint_repo::FuzzEntry;
 use crate::repo::mem::ScratchGit;
 
@@ -126,6 +127,57 @@ fn the_list_is_the_repository_s_targets_that_read_their_input() {
     assert!(list.is_sorted(), "in name order: {list:?}");
     let entries = crate::lint_repo::fuzz_entries(&root).unwrap();
     assert!(targets(&entries, &list).is_ok(), "a run takes every one of them");
+}
+
+#[test]
+fn the_changes_since_a_commit_touch_the_targets_whose_code_they_edit() {
+    const LOCK: &str = "[[package]]\nname = \"a\"\nsource = \"registry\"\n";
+    let repo = scratch("fuzz-since");
+    repo.write("Cargo.lock", LOCK);
+    repo.write("Cargo.toml", "[workspace.dependencies]\nshared = { path = \"crates/shared\" }\n");
+    let fuzz = "one = { path = \"../crates/one\" }\ntwo = { path = \"../crates/two\" }\n";
+    repo.write("fuzz/Cargo.toml", &format!("[dependencies]\n{fuzz}"));
+    for (krate, dependencies) in [("one", "shared.workspace = true\n"), ("two", "")] {
+        let call = format!("{krate}::fuzz_entry::{krate}_line(data)");
+        let target = format!("fuzz_target!(|data: &[u8]| {call});\n");
+        repo.write(&format!("fuzz/fuzz_targets/{krate}_line.rs"), &target);
+        let manifest = format!("[dependencies]\n{dependencies}");
+        repo.write(&format!("crates/{krate}/Cargo.toml"), &manifest);
+        // `two` is a stub.
+        let input = if krate == "two" { "_data" } else { "data" };
+        let entry = format!("pub fn {krate}_line({input}: &[u8]) {{}}\n");
+        repo.write(&format!("crates/{krate}/src/fuzz_entry.rs"), &entry);
+        repo.write(&format!("crates/{krate}/src/lib.rs"), "");
+    }
+    repo.write("crates/shared/src/lib.rs", "");
+    repo.commit("base");
+    let changes = [
+        ("crates/two/src/lib.rs", "// changed\n", &["two_line"][..]),
+        ("crates/shared/src/lib.rs", "// changed\n", &["one_line"]),
+        ("docs/BUILD.md", "changed\n", &[]),
+        ("Cargo.lock", &format!("{LOCK}version = \"2.0.0\"\n"), &["one_line", "two_line"]),
+        ("Cargo.lock", &format!("{LOCK}[[package]]\nname = \"one\"\n"), &[]),
+    ];
+    for (at, (path, text, _)) in changes.iter().enumerate() {
+        repo.branch(&format!("change-{at}"));
+        repo.write(path, text);
+        repo.commit(path);
+        repo.checkout("main");
+    }
+    // What the base gains after a branch left it is not the branch's change.
+    repo.write("Cargo.lock", &format!("{LOCK}version = \"3.0.0\"\n"));
+    repo.commit("meanwhile");
+    for (at, (path, text, expected)) in changes.into_iter().enumerate() {
+        repo.checkout(&format!("change-{at}"));
+        assert_eq!(touched::since(repo.path(), "main"), Ok(names(expected)), "{path}: {text}");
+        let mut out = Vec::new();
+        let command = FuzzCommand::Touched { base: "main".to_owned() };
+        assert_eq!(super::main(repo.path(), &command, &mut out).unwrap(), ExitCode::SUCCESS);
+        let printed = if expected.contains(&"one_line") { "one_line\n" } else { "" };
+        assert_eq!(String::from_utf8(out).unwrap(), printed, "{path}: no stub to fuzz");
+    }
+    let unknown = touched::since(repo.path(), "no-such-commit").unwrap_err();
+    assert!(unknown.contains("`no-such-commit` is not a commit"), "{unknown}");
 }
 
 #[test]

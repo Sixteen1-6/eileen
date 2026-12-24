@@ -162,6 +162,20 @@ fn every_command_of_section_3_5_says_not_built_yet() {
         let Err(error) = run(cli) else { panic!("`eileen {line}` should not be built yet") };
         let message = error.to_string();
         assert!(message.contains("is not built yet"), "`eileen {line}` said: {message}");
+        if let ["mesh", form, ..] = args {
+            let named = format!("`eileen mesh {form}` is not");
+            assert!(message.starts_with(&named), "`eileen {line}` said: {message}");
+        }
+    }
+}
+
+#[test]
+fn a_computer_to_join_is_a_host_and_a_port_and_never_a_pairing_code() {
+    let join = |place: &str| Cli::try_parse_from(["eileen", "mesh", "join", place]).is_ok();
+    assert!(join("192.0.2.7:4070") && join("laptop.local:4070") && join("[2001:db8::7]:4070"));
+    let code = "ABCDE-FGHJK-MNPQR-STVWX";
+    for wrong in [code, "ABCDEFGHJKMNPQRSTVWX", "laptop", ":4070", "laptop:", "laptop:0"] {
+        assert!(!join(wrong), "{wrong}");
     }
 }
 

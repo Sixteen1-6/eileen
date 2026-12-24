@@ -523,7 +523,7 @@ fn mcp_tool_timeout_follows_the_hook_hold() {
             let files = session_files(&spec, &cfg, &host()).unwrap();
             assert_eq!(files.env.get("MCP_TOOL_TIMEOUT"), Some(expected), "{kind} at {hold} s");
             let idle = files.env.get("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT");
-            assert_eq!(idle, Some("0"), "{kind}: no second limit cuts a longer hold short");
+            assert_eq!(idle, Some("0"), "{kind}: no second limit of the CLI cuts a hold short");
         }
     }
     assert_eq!(HarnessConfig::default().hook_hold_s, 120, "approvals.hook_hold_s's default");

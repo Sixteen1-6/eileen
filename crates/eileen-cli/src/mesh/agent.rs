@@ -12,8 +12,8 @@
 //!   begun with, so another comes while the turn goes on ([`AGAIN_AFTER`]). After a few of them
 //!   the agent is ended, since a result that came later would be taken for the next message's.
 //! - **Nothing passes unchecked.** What the session asks before its first init waits for it, at
-//!   most [`HOLD`]. After that a tool passes only in a turn, and only as
-//!   [`eileen_core::worker_policy`] lets a worker of the core use it. The one more is `ask_user`,
+//!   most [`HOLD`]. After that a tool passes only in a turn, and only by the rule for the core's
+//!   own workers, [`eileen_core::worker_policy`]. The one free tool it is told of is `ask_user`,
 //!   which touches nothing.
 //! - **A question is open only while a call waits for it.** Its time, the turn's end, an interrupt
 //!   and a call the session gave up on close it for the home too. An answer that crosses with that
@@ -254,7 +254,7 @@ impl Agent {
         match heard {
             Heard::Did(event) => self.did(event, now, out),
             Heard::Hook(HookRequest::PreToolUse { request, tool_name, paths, .. }) => {
-                let passes = tool_name == ASK_USER_THERE || passes(self.kind, &tool_name, &paths);
+                let passes = passes(self.kind, &tool_name, &paths, &[ASK_USER]);
                 self.request(Request::Tool { request, passes }, now, out);
             }
             Heard::Hook(HookRequest::PermissionRequest { request, .. }) => {
