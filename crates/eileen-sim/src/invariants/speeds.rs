@@ -179,7 +179,8 @@ impl SpeedsWatch {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. } => {}
+            | VoiceEvent::Health { .. }
+            | VoiceEvent::MicElsewhereAt { .. } => {}
         }
     }
 
