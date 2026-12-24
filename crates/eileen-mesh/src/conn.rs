@@ -65,9 +65,11 @@ use crate::roster::{Paired, Roster};
 
 /// How often a node gives a sign of life.
 pub const SIGN_EVERY: Duration = Duration::from_secs(5);
-/// How long after it was last heard a node is in doubt: two of its signs are late. Whoever can
-/// dial it anew does so now, and keeps this connection until the new one is up.
-pub const DOUBT_AFTER: Duration = Duration::from_secs(12);
+/// How long after it was last heard a node is in doubt: its next sign is four seconds late. Whoever
+/// can dial it anew does so now, and keeps this connection until the new one is up. A link may take
+/// ten seconds to return once the network does (BUILD.md section 6.13), also when the network was
+/// gone for only a moment.
+pub const DOUBT_AFTER: Duration = Duration::from_secs(9);
 /// How long after it was last heard a node is given up.
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// How long a node's own signs may go without being confirmed: what a slow network may take for

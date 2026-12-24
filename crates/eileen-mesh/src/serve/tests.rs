@@ -92,7 +92,7 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
 async fn a_computer_is_there_again_soon_after_the_network() {
     let wires = Wires::default();
     let (home, _node) = connected(&wires).await;
-    for outage in [1, 7, 13, 20, 61, 300] {
+    for outage in (0..20).chain([61, 300]) {
         // What was open never returns: the network comes back with another address.
         wires.all(HOME, Line::Held);
         wires.dark(HOME, true);
@@ -103,8 +103,9 @@ async fn a_computer_is_there_again_soon_after_the_network() {
             sleep(Duration::from_millis(1)).await;
         }
         let took = back.elapsed();
-        assert!(took < DOUBT_AFTER.max(10 * SECOND), "after {outage} s it took {took:?}");
-        sleep(100 * SECOND).await;
+        assert!(took < 10 * SECOND, "after {outage} s it took {took:?}");
+        // Until another moment between two signs.
+        sleep(outage * SECOND / 3 + 100 * SECOND).await;
     }
 }
 
