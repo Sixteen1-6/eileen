@@ -49,6 +49,8 @@ impl World {
     /// core's utterance, and invariant 11's forgets the old core's answers and turns.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
+        // The core's own counter (`eileen_core`'s `mute` module), absent from older snapshots.
+        let epoch = snapshot.counters.get("mute_epoch").copied().unwrap_or(0);
         self.core = Core::new(self.config.clone(), ports(self.resolver.clone()), Some(snapshot));
         // The core's stream from its start, as `build` takes it: the seed's, one jump on.
         let mut core_rng = CoreRng::from_seed(self.seed);
@@ -68,7 +70,7 @@ impl World {
         self.hud = None;
         self.rows.restart();
         self.core_events_from = self.published.len();
-        self.sound.core_restarted(self.now_ms, muted);
+        self.sound.core_restarted(self.now_ms, muted, epoch);
         self.calls.core_restarted();
         self.speeds.core_restarted(muted);
         if self.facts.other_audio {

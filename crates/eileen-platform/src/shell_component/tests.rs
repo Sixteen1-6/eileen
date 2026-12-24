@@ -3,6 +3,7 @@
 
 mod orders;
 mod ports;
+mod presses;
 mod running;
 
 use std::slice;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
-use eileen_contracts::ids::SessionId;
+use eileen_contracts::ids::{PressId, SessionId};
 use eileen_contracts::ports::Backpressure;
 use ports::{Bell, Effects, Stop};
 
@@ -79,15 +80,34 @@ impl InputSink for Queue {
 /// A desk where the core said `mic`, the tray showed it, and nothing else came for a while.
 fn desk(core: &Arc<Core>, mic: MicState) -> Desk {
     let desk = Desk::new(Box::new(Queue(Arc::clone(core))));
-    desk.take(hud(mic));
-    desk.drew(Some(seq(&desk)));
+    tell(&desk, mic);
+    desk.drew(mark(&desk));
     desk.lapse(&mut desk.lock());
     desk
 }
 
 /// Which mute the desk has now, as a drawing of it would carry.
-fn seq(desk: &Desk) -> u64 {
-    desk.lock().mute_seq
+fn mark(desk: &Desk) -> Option<MuteSeen> {
+    desk.lock().mark
+}
+
+/// The core says `mic`, numbered as the core numbers it: one more when the mute changed.
+fn tell(desk: &Desk, mic: MicState) {
+    let muted = mic == MicState::Muted;
+    let epoch = mark(desk).map_or(0, |was| was.epoch + u64::from(was.muted != muted));
+    desk.take(said(mic, MuteMark { epoch, answers: None }));
+}
+
+/// The press numbered `press`, which saw the mute numbered `saw`, or nothing.
+fn mute_press(press: u64, saw: Option<u64>) -> UserInput {
+    let seen = saw.map(|epoch| MuteSeen { muted: true, epoch });
+    UserInput::MutePress { press: PressId(press), seen }
+}
+
+/// The number of the mute a press saw.
+fn seen_of(input: &UserInput) -> Option<u64> {
+    let UserInput::MutePress { seen, .. } = input else { panic!("not a press: {input:?}") };
+    seen.map(|seen| seen.epoch)
 }
 
 /// `body` as the core made it, `secs` after its start.
@@ -97,10 +117,15 @@ fn made_at(secs: u64, body: Effect) -> Envelope<Effect> {
 }
 
 fn hud(mic: MicState) -> Envelope<Effect> {
-    made_at(0, hud_body(mic))
+    said(mic, MuteMark::default())
 }
 
-fn hud_body(mic: MicState) -> Effect {
+/// A snapshot of `mic` and `mute`.
+fn said(mic: MicState, mute: MuteMark) -> Envelope<Effect> {
+    made_at(0, hud_body(mic, mute))
+}
+
+fn hud_body(mic: MicState, mute: MuteMark) -> Effect {
     let layout = HudLayout {
         corner: Corner::default(),
         scale_pct: 100,
@@ -112,7 +137,7 @@ fn hud_body(mic: MicState) -> Effect {
         v: 1,
         layout,
         mic,
-        mute: MuteMark::default(),
+        mute,
         conversation: None,
         heard: None,
         speaking: None,
@@ -300,7 +325,7 @@ impl Bench {
     }
 
     fn core_says(&mut self, mic: MicState) {
-        self.desk.take(hud(mic));
+        tell(&self.desk, mic);
         self.turn();
     }
 
@@ -336,12 +361,12 @@ impl Bench {
 }
 
 #[test]
-fn a_press_reaches_the_core_at_once_and_says_whether_it_was_physical() {
+fn a_press_reaches_the_core_at_once_and_says_what_the_tray_showed() {
     let core = Core::with_room(9);
     let desk = desk(&core, MicState::Muted);
-    desk.ask(UserInput::ToggleMute);
-    desk.ask(UserInput::SetMute(true));
-    assert_eq!(core.heard(), [UserInput::ToggleMute, UserInput::SetMute(true)]);
+    desk.ask(&UserInput::ToggleMute);
+    desk.ask(&UserInput::SetMute(true));
+    assert_eq!(core.heard(), [mute_press(0, Some(0)), UserInput::SetMute(true)]);
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "nothing waits");
 }
 
@@ -349,14 +374,14 @@ fn a_press_reaches_the_core_at_once_and_says_whether_it_was_physical() {
 fn a_press_the_full_queue_refuses_waits_and_is_offered_until_it_is_taken() {
     let core = Core::with_room(0);
     let desk = desk(&core, MicState::Muted);
-    desk.ask(UserInput::ToggleMute);
+    desk.ask(&UserInput::ToggleMute);
     assert_eq!(desk.lock().pause(), OFFER_AGAIN, "it waits, and not for long");
     desk.lapse(&mut desk.lock());
     assert_eq!(core.heard(), [], "refused again");
     core.make_room(9);
     desk.lapse(&mut desk.lock());
     desk.lapse(&mut desk.lock());
-    assert_eq!(core.heard(), [UserInput::ToggleMute], "once, and as it was asked");
+    assert_eq!(core.heard(), [mute_press(0, Some(0))], "once, and as it was made");
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "nothing waits any more");
 }
 
@@ -365,91 +390,91 @@ fn presses_that_wait_together_are_one_and_only_mute() {
     let core = Core::with_room(0);
     let desk = desk(&core, MicState::Muted);
     for _press in 0..3 {
-        desk.ask(UserInput::ToggleMute);
+        desk.ask(&UserInput::ToggleMute);
     }
     core.make_room(9);
     desk.lapse(&mut desk.lock());
     assert_eq!(core.heard(), [UserInput::SetMute(true)], "nobody saw an answer in between");
-    desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard().last(), Some(&UserInput::ToggleMute), "the next one toggles");
+    desk.ask(&UserInput::ToggleMute);
+    assert_eq!(core.heard().last(), Some(&mute_press(1, Some(0))), "the next one names the mute");
 }
 
 #[test]
-fn a_press_that_waits_while_the_core_unmutes_and_mutes_again_only_mutes() {
+fn a_press_that_waits_while_the_core_unmutes_and_mutes_again_names_the_mute_it_saw() {
     let core = Core::with_room(0);
     let desk = desk(&core, MicState::Muted);
-    desk.ask(UserInput::ToggleMute);
-    desk.take(hud(MicState::Listening));
-    desk.take(hud(MicState::Muted));
+    desk.ask(&UserInput::ToggleMute);
+    tell(&desk, MicState::Listening);
+    tell(&desk, MicState::Muted);
     core.make_room(9);
     desk.lapse(&mut desk.lock());
-    assert_eq!(core.heard(), [UserInput::SetMute(true)], "the tray never showed this mute");
+    assert_eq!(core.heard(), [mute_press(0, Some(0))], "the core, at mute 2, judges it and mutes");
+    assert_eq!(mark(&desk).map(|mark| mark.epoch), Some(2));
 }
 
 #[test]
-fn a_press_made_to_mute_never_opens_the_microphone() {
+fn a_press_made_to_mute_never_names_a_mute() {
     let core = Core::with_room(0);
     let desk = desk(&core, MicState::Listening);
-    desk.ask(UserInput::ToggleMute);
-    desk.take(hud(MicState::Muted));
+    desk.ask(&UserInput::ToggleMute);
+    tell(&desk, MicState::Muted);
     core.make_room(9);
     desk.lapse(&mut desk.lock());
-    assert_eq!(core.heard(), [UserInput::SetMute(true)], "another mute came before the press did");
-    desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "the tray has not shown it");
-    desk.drew(Some(seq(&desk)));
+    assert_eq!(core.heard(), [mute_press(0, None)], "it saw the microphone on, so the core mutes");
+    desk.ask(&UserInput::ToggleMute);
+    assert_eq!(core.heard().last(), Some(&mute_press(1, None)), "the tray has not shown it");
+    desk.drew(mark(&desk));
     desk.lapse(&mut desk.lock());
-    desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard().last(), Some(&UserInput::ToggleMute), "it has, for a second");
+    desk.ask(&UserInput::ToggleMute);
+    assert_eq!(core.heard().last(), Some(&mute_press(2, Some(1))), "it has, for a second");
     let starting = Desk::new(Box::new(Queue(Arc::clone(&core))));
-    starting.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard().last(), Some(&UserInput::SetMute(true)), "nobody knows yet");
+    starting.ask(&UserInput::ToggleMute);
+    assert_eq!(core.heard().last(), Some(&mute_press(0, None)), "nobody knows yet");
 }
 
 #[test]
-fn the_first_press_after_another_mute_only_mutes_until_there_was_time_to_see_it() {
+fn the_first_press_after_another_mute_names_none_until_there_was_time_to_see_it() {
     let core = Core::with_room(9);
     let desk = Desk::new(Box::new(Queue(Arc::clone(&core))));
     let press = || {
-        desk.ask(UserInput::ToggleMute);
-        core.heard().pop().unwrap()
+        desk.ask(&UserInput::ToggleMute);
+        seen_of(&core.heard().pop().unwrap())
     };
-    let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| desk.take(hud(mic)));
-    desk.take(hud(MicState::Muted));
-    desk.drew(Some(seq(&desk)));
+    let says = |mics: [MicState; 2]| mics.into_iter().for_each(|mic| tell(&desk, mic));
+    tell(&desk, MicState::Muted);
+    desk.drew(mark(&desk));
     assert_eq!(desk.lock().pause(), REACTION, "nobody here asked for it");
-    assert_eq!(press(), UserInput::SetMute(true), "they were reaching for the same");
-    assert_eq!(press(), UserInput::SetMute(true), "a press tells nothing of what they saw");
+    assert_eq!(press(), None, "they were reaching for the same");
+    assert_eq!(press(), None, "a press tells nothing of what they saw");
     desk.lapse(&mut desk.lock());
     assert_eq!(desk.lock().pause(), KEEP_EVERY, "they had the time");
-    assert_eq!(press(), UserInput::ToggleMute, "so this one means what the tray says");
+    assert_eq!(press(), Some(0), "so this one names the mute the tray shows");
     says([MicState::Listening, MicState::Muted]);
-    assert_eq!(press(), UserInput::SetMute(true), "each mute is news again");
-    desk.take(hud(MicState::Listening));
-    assert_eq!(press(), UserInput::SetMute(true), "their own mute");
-    desk.take(hud(MicState::Muted));
-    assert_eq!(press(), UserInput::SetMute(true), "waits for its drawing as well");
-    desk.drew(Some(seq(&desk)));
+    assert_eq!(press(), None, "each mute is news again");
+    tell(&desk, MicState::Listening);
+    assert_eq!(press(), None, "their own mute");
+    tell(&desk, MicState::Muted);
+    assert_eq!(press(), None, "waits for its drawing as well");
+    desk.drew(mark(&desk));
     desk.lapse(&mut desk.lock());
-    desk.take(hud(MicState::Muted));
-    assert_eq!(press(), UserInput::ToggleMute, "and a snapshot of the same mute keeps it");
-    // The first may have been on its way before the press, or after a mute that never showed.
+    tell(&desk, MicState::Muted);
+    assert_eq!(press(), Some(4), "and a snapshot of the same mute keeps it");
     says([MicState::Hearing { level_pct: 1 }, MicState::Muted]);
-    assert_eq!(press(), UserInput::SetMute(true), "either way this mute may be news");
+    assert_eq!(press(), None, "this mute is news");
 }
 
 #[test]
 fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
     let mut bench = Bench::new(controls(), Seen { refuse_tray: true, ..Seen::default() });
     let press = |bench: &Bench| {
-        bench.desk.ask(UserInput::ToggleMute);
-        bench.core.heard().pop().unwrap()
+        bench.desk.ask(&UserInput::ToggleMute);
+        seen_of(&bench.core.heard().pop().unwrap())
     };
     bench.core_says(MicState::Listening);
     bench.core_says(MicState::Muted);
     assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "the tray never said so");
     bench.desk.lapse(&mut bench.desk.lock());
-    assert_eq!(press(&bench), UserInput::SetMute(true), "a refused or late drawing is no second");
+    assert_eq!(press(&bench), None, "a refused or late drawing is no second");
     bench.draws();
     bench.seen.lock().unwrap().refuse_tray = false;
     bench.core_says(MicState::Listening);
@@ -457,10 +482,10 @@ fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
     assert_eq!(bench.desk.lock().pause(), REACTION, "counted from the drawing's answer");
     bench.desk.lapse(&mut bench.desk.lock());
     bench.a_pause_passes();
-    assert_eq!(press(&bench), UserInput::ToggleMute, "they saw it for a second, drawn again");
-    assert_eq!(press(&bench), UserInput::SetMute(true), "until the core answers, a press mutes");
-    bench.desk.take(hud(MicState::Listening));
-    bench.desk.take(hud(MicState::Muted));
+    assert_eq!(press(&bench), Some(3), "they saw it for a second, drawn again");
+    assert_eq!(press(&bench), Some(3), "a quick second names the mute the first has left");
+    tell(&bench.desk, MicState::Listening);
+    tell(&bench.desk, MicState::Muted);
     assert_eq!(bench.desk.lock().pause(), KEEP_EVERY, "a new mute is not shown until drawn");
     bench.turn();
     assert_eq!(bench.draws().len(), 4, "the icon was muted throughout, and is drawn for this mute");
@@ -471,55 +496,11 @@ fn the_second_starts_only_once_the_tray_has_shown_the_mute() {
 fn a_mute_nothing_vouched_for_leaves_the_user_unaware() {
     let core = Core::with_room(9);
     let desk = desk(&core, MicState::Listening);
-    desk.ask(UserInput::SetMute(true));
-    desk.take(hud(MicState::Muted));
-    desk.ask(UserInput::ToggleMute);
-    let forged = [UserInput::SetMute(true), UserInput::SetMute(true)];
-    assert_eq!(core.heard(), forged, "a program's mute does not make the next press unmute");
-}
-
-#[test]
-fn a_drawing_that_answers_after_an_unmute_shows_no_later_mute() {
-    let core = Core::with_room(9);
-    let desk = desk(&core, MicState::Listening);
-    desk.take(hud(MicState::Muted));
-    let drawn = seq(&desk);
-    desk.take(hud(MicState::Listening));
-    desk.drew(Some(drawn));
-    // Neither the unmute nor this mute is drawn: the taskbar refuses, or Explorer hangs.
-    desk.take(hud(MicState::Muted));
-    assert_eq!(desk.lock().pause(), KEEP_EVERY, "the tray drew the mute before the unmute");
-    desk.lapse(&mut desk.lock());
-    desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard(), [UserInput::SetMute(true)], "so this mute was never shown");
-}
-
-#[test]
-fn a_drawing_that_answers_after_an_unmute_and_a_mute_shows_neither_mute() {
-    let core = Core::with_room(9);
-    let desk = desk(&core, MicState::Listening);
-    desk.take(hud(MicState::Muted));
-    let first = seq(&desk);
-    desk.take(hud(MicState::Listening));
-    desk.take(hud(MicState::Muted));
-    desk.drew(Some(first));
-    assert_eq!(desk.lock().pause(), KEEP_EVERY, "the icon was red, but for the first");
-    desk.lapse(&mut desk.lock());
-    desk.ask(UserInput::ToggleMute);
-    assert_eq!(core.heard(), [UserInput::SetMute(true)], "that mute waits for its own drawing");
-}
-
-#[test]
-fn a_press_whose_mute_never_showed_tells_nothing_of_a_later_one() {
-    let core = Core::with_room(9);
-    let desk = desk(&core, MicState::Listening);
-    desk.ask(UserInput::ToggleMute);
-    // Undone within the driver's hold, or lost to a core that started again.
-    desk.take(hud(MicState::Listening));
-    desk.take(hud(MicState::Muted));
-    desk.ask(UserInput::ToggleMute);
-    let mutes = [UserInput::SetMute(true), UserInput::SetMute(true)];
-    assert_eq!(core.heard(), mutes, "the spoken mute after it is news to them");
+    desk.ask(&UserInput::SetMute(true));
+    tell(&desk, MicState::Muted);
+    desk.ask(&UserInput::ToggleMute);
+    let heard = [UserInput::SetMute(true), mute_press(0, None)];
+    assert_eq!(core.heard(), heard, "a program's mute does not let the next press unmute");
 }
 
 #[test]
@@ -565,7 +546,7 @@ fn the_tray_says_only_what_the_core_said() {
         };
         assert_eq!(draw.menu, [item], "the one thing the tray can do");
     }
-    bench.desk.ask(UserInput::ToggleMute);
+    bench.desk.ask(&UserInput::ToggleMute);
     assert!(!bench.turn(), "a click draws nothing: the core's answer does");
 }
 
@@ -575,12 +556,12 @@ fn only_a_changed_mute_is_drawn() {
     bench.core_says(MicState::Listening);
     bench.draws();
     for level_pct in 0..3 {
-        bench.desk.take(hud(MicState::Hearing { level_pct }));
+        tell(&bench.desk, MicState::Hearing { level_pct });
         assert!(!bench.turn(), "a level is not news");
     }
-    bench.desk.take(hud(MicState::Muted));
-    bench.desk.take(hud(MicState::Listening));
-    bench.desk.take(hud(MicState::Muted));
+    tell(&bench.desk, MicState::Muted);
+    tell(&bench.desk, MicState::Listening);
+    tell(&bench.desk, MicState::Muted);
     assert!(bench.turn(), "the mute is");
     assert_eq!(bench.draws().len(), 1, "a busy thread draws the last of several, once");
 }
@@ -640,8 +621,8 @@ fn a_tray_that_loses_the_icon_forgets_the_mute_it_showed() {
     bench.a_pause_passes();
     let missing = Mutes { hotkey: Way::MutesOnly, tray: Way::Missing(NO_TASKBAR) };
     assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(missing)));
-    bench.desk.ask(UserInput::ToggleMute);
-    assert_eq!(bench.core.heard(), [UserInput::SetMute(true)], "as the log says, it only mutes");
+    bench.desk.ask(&UserInput::ToggleMute);
+    assert_eq!(bench.core.heard(), [mute_press(0, None)], "as the log says, it only mutes");
 }
 
 #[test]
@@ -696,8 +677,8 @@ fn a_shell_that_ends_during_the_run_is_opened_again() {
     assert!(bench.keeper.host.is_none(), "dropped at once: two may not run");
     let neither = Mutes { hotkey: Way::Missing(GONE), tray: Way::Missing(GONE) };
     assert_eq!(bench.reports().last(), Some(&ShellReport::Mutes(neither)), "the hotkey went too");
-    bench.desk.ask(UserInput::ToggleMute);
-    assert_eq!(bench.core.heard(), [UserInput::SetMute(true)], "the icon is gone, so it mutes");
+    bench.desk.ask(&UserInput::ToggleMute);
+    assert_eq!(bench.core.heard(), [mute_press(0, None)], "the icon is gone, so it mutes");
     bench.draws();
     assert!(bench.turn(), "another is opened at once");
     assert_eq!(bench.tooltips(), ["Eileen: muted (ctrl+alt+m unmutes)"], "and has both");
