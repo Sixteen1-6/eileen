@@ -89,8 +89,8 @@ model. `--plan` stops after saying what the suite could spend and what it is too
 - `eval::report`: one table in plain words, then every pair that did not count and why.
 
 Left for later: the driver that runs a real Eileen on a scenario (WP1's scenario replay and its
-expectation matcher are still stubs, and slice S1 has to pass), `EvalResult` lines in the contracts
-once #169 has merged, cells other than a skill on and off, and the first suites in `evals/`, which
+expectation matcher are still stubs, and slice S1 has to pass), `EvalResult` lines in the contracts,
+cells other than a skill on and off, and the first suites in `evals/`, which
 need scenarios to name.
 
 ## Surprises

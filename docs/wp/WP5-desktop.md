@@ -109,10 +109,31 @@ Every pull request also meets the rules section 6.1 sets for every package.
   that every pixel lands inside the capture and maps back to itself (a rounded-up last row
   lands on the capture's last pixel). The testpad at 144 DPI, the rest of acceptance 8, needs
   the backend.
+- `eileen_desktop::refind` records an element by identity (process, window class, and the control
+  type, name and automation id of the element and of each ancestor) and finds it again in a fresh
+  tree. It records only an element that this identity singles out, so once the element is gone,
+  nothing that stood beside it is taken for it, unless that has come to read just as the element
+  did; a property test takes the recorded element out of random trees to check that. What an app's
+  next start, next document or next layout changes by itself is left out, so one step recorded in
+  two runs gives one selector: made-up window classes and automation ids, the document and the
+  version in a title, and containers that only lay out what they hold. A row without a name is
+  known by the text in it, and a window that only asks something by its question. After an app
+  update, the only element with the same control types, the same names, an app's own labels
+  however they are written (`Export…`, `Sign-in`), and every automation id that was recorded is
+  picked. A label with another word, number or sign hands off, and so do several candidates, an
+  element without a name and a tree a limit cut short.
 
 ## Surprises
 
-None yet.
+- `WindowInfo` does not say which window owns another. A dialog whose title ends in the app's
+  name (`Delete track - Studio`) is known for one by Win32's dialog class, by standing inside
+  another window in the tree, or by only asking something. One of another toolkit with fields or
+  lists of its own, read by itself, is taken for the app's window with another document open, and
+  only the step's postcondition tells them apart. An owner on `WindowInfo` would close this; it is
+  an amendment to the contracts, to propose with the backend.
+- `TreeLimits::default` (12 levels, 500 elements) cuts most pages and many windows short, and
+  `refind` neither records from nor finds in a tree cut short, because an unread element may look
+  the same. The backend's actions by selector need a read of the whole window, with a deadline.
 
 ## Decisions
 
@@ -130,6 +151,94 @@ None yet.
 - `Show` counts a call as another app using the microphone, the only call signal the desktop
   server has, and quiet hours do not keep a window back: they limit what Eileen says, which the
   core's speech rules decide.
+- Finding a recorded element again (`wp5/refind`), after reading how eight projects do it and
+  what the common toolkits make up:
+  - **Read.** Browser Use
+    ([replay in 0.13](https://github.com/browser-use/browser-use/blob/2cc71890e65056b67fdb29d98bb407749c15bb08/browser_use/agent/service.py#L3553-L3715),
+    MIT; its 1.0 dropped replay), Terminator
+    ([fallbacks](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator-mcp-agent/src/utils.rs#L2306),
+    MIT), Playwright
+    ([selector generator](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/selectorGenerator.ts#L146-L164),
+    Apache-2.0), finder
+    ([one match only](https://github.com/antonmedv/finder/blob/a8d83110d3d035e029c571b94965b629a10a469f/finder.ts#L102),
+    MIT), Healenium
+    ([score cap](https://github.com/healenium/healenium-web/blob/b3f7a9be4ca72e9716e75810ba28f9962f5e16b5/README.md#L40),
+    Apache-2.0), pywinauto
+    ([best match](https://github.com/pywinauto/pywinauto/blob/46b1b0ae8b6cc1a5cb066ada7f88e44677231a47/pywinauto/findbestmatch.py#L42),
+    BSD-3-Clause), NVDA
+    ([window classes](https://github.com/nvaccess/nvda/blob/546abb2e154f94c2fdba4d543a3896417cfe0646/source/NVDAObjects/window/__init__.py#L25),
+    GPL-2.0) and NOCA
+    ([its UI Automation provider](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/windows/semantic.py),
+    Apache-2.0), which ties an action to one reading of the screen and never finds an element
+    again. Ideas only; no code was copied. What toolkits make up is read from their own code:
+    Windows Forms
+    ([classes](https://github.com/dotnet/winforms/blob/1cd9c111ae51ed2bb51b6b594dc89d928d808495/src/System.Windows.Forms/System/Windows/Forms/NativeWindow.WindowClass.cs#L116),
+    [rows of a grid](https://github.com/dotnet/winforms/blob/1cd9c111ae51ed2bb51b6b594dc89d928d808495/src/System.Windows.Forms/System/Windows/Forms/Controls/DataGridView/DataGridViewRow.DataGridViewRowAccessibleObject.cs#L86-L103)),
+    WPF
+    ([classes](https://github.com/dotnet/wpf/blob/6bdc37ecaa75215588bf41ee80704df115756be8/src/Microsoft.DotNet.Wpf/src/Shared/MS/Win32/HwndWrapper.cs#L91),
+    [items](https://github.com/dotnet/wpf/blob/6bdc37ecaa75215588bf41ee80704df115756be8/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Automation/Peers/ItemAutomationPeer.cs#L522-L531)),
+    [Chromium](https://github.com/chromium/chromium/blob/82d80ef58c5649e3c0adce480df0e1e476d55c7e/ui/accessibility/platform/ax_platform_node_win.cc#L1560-L1566),
+    [Qt](https://github.com/qt/qtbase/blob/050113f5bd43d54304557bac3a007c944ac8468e/src/plugins/platforms/windows/qwindowswindowclassregistry.cpp#L39-L73),
+    [Avalonia](https://github.com/AvaloniaUI/Avalonia/blob/497d32974d2ec0e6589a48b29a18d324f5458c11/src/Windows/Avalonia.Win32/WindowImpl.cs#L1042),
+    [JUCE](https://github.com/juce-framework/JUCE/blob/2c30378c68f3a28774cb91b27bd2321992767d96/modules/juce_gui_basics/native/juce_Windowing_windows.cpp#L2137),
+    [JavaFX](https://github.com/openjdk/jfx/blob/702ab6ecd530b1b303f9661cef6ce5a2ec72ac40/modules/javafx.graphics/src/main/native-glass/win/BaseWnd.cpp#L88),
+    [React](https://github.com/facebook/react/blob/599f5cd016e136d27f191af4312be13d20284397/packages/react-reconciler/src/ReactFiberHooks.js#L3657)
+    and
+    [Closure](https://github.com/google/closure-library/blob/b312823ec5f84239ff1db7526f4a75cba0420a33/closure/goog/ui/idgenerator.js#L60);
+    MFC's names are in its
+    [technical note 70](https://learn.microsoft.com/cpp/mfc/tn070-mfc-window-class-names).
+  - **Taken.** From Playwright and finder: a selector is tried on the page it is taken from, and an
+    id that reads as made up is no identity. From NVDA: the part of a window class a toolkit makes
+    up is cut off before two are compared. From Browser Use: an exact match is tried before a
+    looser one. From Terminator: only containers with a name are recorded.
+  - **Better here.** Browser Use and Terminator act on the first hit of whichever way of looking
+    comes first (Browser Use tries the XPath before the name), and Healenium and pywinauto on the
+    best of anything over 0.6, so a look-alike is clicked with no warning. Playwright numbers
+    look-alikes when it records (`nth=2`), and the second row is another one tomorrow. Here an
+    element with a look-alike is not recorded, one candidate must have every piece of evidence,
+    several are a typed answer the caller must handle, and a tree cut short proves nothing.
+  - **Certain when it is recorded, or not recorded.** One match later proves little: with the
+    `Delete` of two rows alike, the one left tomorrow may be the other. So the check is made on the
+    tree the step is recorded from, and with the looser fit, because `Print…` would be taken for
+    a `Print` that is gone. A step that is refused goes to a worker each time, which costs a
+    model turn; a wrong press can cost a file.
+  - **The index decides nothing.** Section 2.10 keeps it "only as a hint", and the only thing it
+    could decide is which of several look-alikes is meant, which is what a changed list gets wrong.
+  - **A row and a question are known by what they say.** A page's list items have no name, WPF
+    calls a row its app did not name by its type (`Studio.Clip`) and a cell by the number of its
+    column, and Windows Forms calls its rows by their numbers (`Row 2`), so the name either is
+    missing or is every row's. Their text is what tells them apart; a Windows Forms grid shows
+    none, so nothing in it is recorded. The same holds for `Yes` in a message box titled with the
+    app's name or `Confirm`: the question says which one it is, and one that cannot be read whole
+    is not recorded. The rows of a list that a question shows are not part of it.
+  - **The threshold is the whole name.** Section 2.10 asks for "name similarity above a
+    threshold", and no percentage keeps look-alikes apart. By the share of character pairs two
+    names have in common, `Export` and `Export…` score 90, but `Subscribe` and `Subscribed` 94,
+    "Enable all notifications" and "Disable all notifications" 88, `Mute` and `Muted` 85,
+    `Volume +` and `Volume -` 83, and `Track 1` and `Track 2` 80. So two labels are the same when
+    only their case, spaces, punctuation or accelerator differ, or a shortcut in brackets that one
+    of them lacks, and a new wording goes to the worker. What people write must be equal, because
+    an update does not respell it: a row, a tab, a link, a text, a title and a question
+    (`foo_bar.py` is not `foo-bar.py`). A recorded automation id must still be there, because the
+    one `Delete` left may be the other, without its id.
+  - **What a run changes is no repair.** A selector with the window's whole title, a WPF window's
+    class or a page's counted ids matches nothing on the next document, start or load. Every use
+    would then count as a repair and start the skill one level down.
+  - **What stays open.** Four look-alikes are taken for the recorded element, and only the step
+    before it and its postcondition can catch them: one that came later and stands alone in its
+    place, such as the `Reset` of another settings page when no page has a name; one that was not
+    in the tree when the step was recorded, such as a row that a long list had not loaded; one
+    whose text has since become the same; and the only row of a list whose app gives all rows one
+    name. The other way round, some elements are refused or not found although they are the same,
+    which costs a model turn: in a window whose title does not name its app (`Downloads` in
+    Windows 10's Explorer, a site installed as an app); in a small window with a few buttons, whose
+    text and version count as a question's do; in a dialog titled with a file; in a row or a
+    question whose text changes (`2 min ago`); and a button in a list item that has no name or
+    text, as some toolbars on pages are built.
+  - A healed element is a new target for approvals and gets its tier from the element found. A
+    page's host is not part of a selector, so whoever runs a step in a browser checks it first.
+    When the backend lands, `Automation::find` should hand its candidates to these rules rather
+    than score them its own way.
 
 ## Outcome
 
