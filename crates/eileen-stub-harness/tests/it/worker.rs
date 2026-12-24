@@ -641,6 +641,80 @@ async fn a_lost_connection_at_the_second_init_refuses_before_narration() {
     assert_refused(&rest(&mut worker).await, WorkerRefusal::EileenNotConnected);
 }
 
+#[test]
+fn a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let old =
+        hold.replace(r#""claude_code_version":"2.1.304""#, r#""claude_code_version":"2.1.294""#);
+    assert_ne!(old, hold, "the script names the CLI it was recorded on");
+    let path = dir.join("old-cli.ndjson");
+    fs::write(&path, old).unwrap();
+    let (events, logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        rest(&mut worker).await
+    });
+    assert_refused(&events, WorkerRefusal::CliTooOld);
+    assert_eq!(refusals(&logs), [DriverError::CliTooOld.to_string()], "logged with its reason");
+}
+
+#[test]
+fn what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let failing = hold.replace(
+        r#""subtype":"init","#,
+        r#""subtype":"init","plugin_errors":[{"plugin":"eileen-learned","type":"not-found","message":"no /Users/someone/skills"}],"#,
+    );
+    let narration = r#"{"kind":"narration""#;
+    let compacted = r#"{"kind":"event","json":{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":155000}}}"#;
+    // The second turn's init repeats the first error and adds one.
+    let (first, second) = failing.rsplit_once(r#""plugin_errors":["#).unwrap();
+    let late = r#"{"plugin":"late","type":"not-found"}"#;
+    let failing = format!(r#"{first}"plugin_errors":[{late},{second}"#);
+    let path = dir.join("notices.ndjson");
+    let lines = failing.replacen(narration, &format!("{compacted}\n{narration}"), 1);
+    assert_ne!(lines, failing, "the compaction went in");
+    fs::write(&path, lines).unwrap();
+    let ((), logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Cancel).await.unwrap();
+        rest(&mut worker).await;
+    });
+    let failed = logs.events_named(names::WORKER_LOAD_FAILED);
+    let parts: Vec<_> = failed.iter().map(|event| &event.fields["part_name"]).collect();
+    assert_eq!(parts, ["eileen-learned", "late"], "each once, though the first came twice");
+    assert_eq!(failed[0].fields["error_type"], "not-found");
+    let compactions = logs.events_named(names::WORKER_COMPACTED);
+    assert_eq!(compactions.len(), 1);
+    assert_eq!(compactions[0].fields["trigger"], "auto");
+    assert_eq!(compactions[0].fields["pre_tokens"], 155_000);
+    assert!(!format!("{logs:?}").contains("someone"), "no message or path of the CLI's");
+}
+
+#[test]
+fn a_first_turn_without_an_init_that_can_be_checked_ends_the_session() {
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let unreadable =
+        hold.replace(r#""model":"claude-haiku-5-5","permissionMode""#, r#""permissionMode""#);
+    let renamed = hold.replacen(r#""subtype":"init""#, r#""subtype":"started""#, 1);
+    for script in [unreadable, renamed] {
+        assert_ne!(script, hold, "its inits changed");
+        let dir = Scratch::new();
+        let path = dir.join("no-init.ndjson");
+        fs::write(&path, script).unwrap();
+        let (events, logs) = with_logs(async {
+            let mut worker = started(&dir, path.to_str().unwrap()).await;
+            rest(&mut worker).await
+        });
+        assert!(matches!(events[..], [WorkerEvent::Exited { .. }]), "nothing of it: {events:?}");
+        assert_eq!(refusals(&logs), [DriverError::MissingInit.to_string()], "logged");
+    }
+}
+
 #[tokio::test]
 async fn a_tool_input_that_quotes_the_session_tokens_is_redacted() {
     let dir = Scratch::new();

@@ -63,9 +63,10 @@ pub(crate) const FRAMES: usize = SHIFT / SUBSAMPLING;
 /// The most tokens one encoder frame gives, the model's own setting (`max_symbols_per_step`).
 const MAX_SYMBOLS: usize = 10;
 
-/// The most tokens of a turn: at two a word, 500 words a minute for 120 s, the longest turn that
-/// `listen` has to allow. More is a model that has lost its way. So many of the longest tokens still fit the event that
-/// ends a turn, at most 256 KiB of JSON, where a quote takes two bytes.
+/// The most tokens of a turn: at two a word, 500 words a minute for 120 s, the longest a turn gets
+/// ([`LONGEST_MS`](crate::turn::LONGEST_MS)). More is a model that has lost its way. So many of the
+/// longest tokens still fit the event that ends a turn, at most 256 KiB of JSON, where a quote
+/// takes two bytes.
 const MAX_TOKENS: usize = 2_000;
 
 /// The longest token in bytes: `SentencePiece` makes pieces of at most 16 characters unless told

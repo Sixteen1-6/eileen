@@ -189,6 +189,11 @@ names! {
     /// unanswered, a kill whose exit was not seen. The fault is the driver's own text, never the
     /// CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
+    /// The CLI started a session without one of its plugins or MCP servers. The name and the
+    /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.
+    WORKER_LOAD_FAILED = "worker.load_failed", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "part", "part_name", "error_type"];
+    /// The CLI replaced a session's conversation so far with a summary.
+    WORKER_COMPACTED = "worker.compacted", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "trigger", "pre_tokens", "post_tokens"];
     /// A call to another process passed its deadline.
     DEADLINE_PASSED = "deadline.passed", Event, "all", parents: [Any], outlives: false, fields: ["call", "deadline_ms"];
     /// The driver dropped an effect no running component serves, logged once per family per
@@ -214,10 +219,25 @@ names! {
     /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
     /// speaks nothing.
     SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A part of the shell the run goes on without, and why: the `shell` itself, which did not
+    /// start, so there is no tray and no hotkey, logged again only for another reason while it is
+    /// tried again; or `toasts`, logged once until one is shown.
+    SHELL_UNSERVED = "shell.unserved", Event, "core", parents: [Any], outlives: false, fields: ["part", "reason"];
+    /// The ways the user has to mute and unmute besides speech, at start and after each change:
+    /// `ready`, or why not.
+    SHELL_MUTES = "shell.mutes", Event, "core", parents: [Any], outlives: false, fields: ["hotkey", "tray"];
     /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
     /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
-    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
-    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
+    /// One line per flag at start, one with `silent` (`microphone`) when a test has no recording,
+    /// and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "silent", "error"];
+    /// The run lacks a real device it would use: Eileen has none on this OS yet (`no_devices`),
+    /// or no microphone (`no_microphone`) or no speakers (`no_speakers`) here, or the run has no
+    /// speech process, so it opens neither (`no_speech`). Once at start.
+    SOUND_UNSERVED = "sound.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A run's real microphone and speakers, in words for the person at it: one line at start
+    /// without fields, then one each time the `device` stops working or works again.
+    SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
     /// A part of the harness's configuration could not be found at start (the shim or the
     /// `claude` executable), so a session's start refuses until it is.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];

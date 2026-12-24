@@ -1,6 +1,7 @@
 //! The real core behind the driver, with stand-in ports for speech startup and recording.
 
 mod recording;
+mod shell;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use std::time::Duration;
 use eileen_contracts::config::{Config, Proposal, SettingChange, SettingSpecView, ValidationError};
 use eileen_contracts::connectors::{AppCapability, ConnectorManifest, SidecarCmd, SidecarId};
 use eileen_contracts::core_io::{
-    ActivityEvent, Caller, Content, Effect, EffectFamily, Input, ShimRole, ToolCallRequest,
+    Caller, Content, Effect, EffectFamily, Input, ShimRole, ToolCallRequest,
 };
 use eileen_contracts::desktop::FieldCategory;
 use eileen_contracts::ids::{SkillId, ToolName, TurnId, Untrusted};
@@ -30,7 +31,9 @@ use tokio::time::timeout;
 
 use crate::dispatch::catalogue::core_tools;
 
-use super::{Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup};
+use super::{
+    Act, Driver, Limits, Probes, Shutdown, envelope, next_seen, nz, recorded, secs, setup,
+};
 
 /// The ports the core does not call while it starts the speech process and waits for it.
 struct Uncalled;
@@ -114,7 +117,7 @@ impl SkillEngine for Uncalled {
     }
 }
 
-fn ports() -> CorePorts {
+pub(super) fn ports() -> CorePorts {
     CorePorts {
         resolver: Box::new(Resolver::Unused),
         cleaner: Box::new(Uncalled),
@@ -128,10 +131,9 @@ async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
     let mut driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
     let lane = driver.record_inputs(nz(2));
     let (probes, mut seen) = Probes::new();
-    let (sidecars, sink) = probes.feeder("sidecars", &[EffectFamily::Sidecar]);
+    let sidecars = probes.boxed("sidecars", &[EffectFamily::Sidecar], Act::Serve);
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![sidecars], shutdown.clone()));
-    sink.await.unwrap().send(envelope(Input::Activity(ActivityEvent::PhysicalInput))).unwrap();
 
     // The core's first step starts the speech process and gives it 120 s to be ready.
     let (_, start) = next_seen(&mut seen).await.expect("the start");

@@ -609,8 +609,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   a toy network whose words are written into its mel frames. No real model has run in it:
   Nemotron's files wait for the owner's yes. Still to come: the three sessions on `ort`, which
   also have to check the graphs' own input shapes, and the word error rate of the whole recognizer.
-  `MAX_TOKENS` counts on a turn of at most 120 s, which `listen` does not enforce yet: it has to end
-  a longer one with `MaxLength` before the engine that uses this loop, or a long turn is lost.
+  `MAX_TOKENS` counts on a turn of at most 120 s, which `turn::Turn` holds it to since
+  `wp4/s1-speech-outbox`.
 
 - `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
   microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
@@ -651,6 +651,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Still to come.** The run that loads it, the `turn.detect` span, votes that keep up with a
     replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
+- `wp2/first-step` (WP2's, two of this package's files): the audio component takes a mute that
+  already waits for it before it opens the microphone, so a run that starts muted does not open it
+  until the user unmutes
+  (`it::speech_pipe::a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted`).
 
 - `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
   voice's threads will use, with no engine behind them yet, so the core sees what it saw before.
@@ -667,8 +671,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     are given and what they drive, `Decoder` and `Synth`, with the `Stop` that takes a clause back
     and the `Pieces` it answers through, which always have a place left for the clause's end.
   - **Listening.** `listen::Recognizer` answers with a `Partial`, which says whether it covers every
-    window heard, and with a `Final`, the words or the place they will come to. Until the outbox
-    part, an end whose words are not there goes out without them; no recognizer does that yet.
+    window heard, and with a `Final`, the words or the place they will come to. What happens to an
+    end whose words are not there is the outbox part's.
   - **Voice activity that keeps failing** now ends the connection: 30 windows in a row, about a
     second, that could not be scored. The next process hears what the core's ring still holds, so
     until then nothing may tell the core that such audio is done with. A replay can bring all of it
@@ -688,11 +692,41 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     tests in `listen::tests`, `stages::tests` and `silero::tests`. The stub's tests are unchanged
     but for a check, made as it compiles, that its script can move to another thread.
   - **Still to come.** The engines' threads themselves; the pipe leaving a replay unread while a
-    question asked on it is open (Smart Turn's decision below); `Listening::open_turn` naming the
-    oldest open turn over all sources, not the first source's (the outbox part), which matters once
-    the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
-    open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
-    before the 30th, under a second of audio, with the start of a sentence if one began just then.
+    question asked on it is open (Smart Turn's decision below). And a smaller hole: when voice
+    activity breaks while no turn is open, a `Pong` or the end of a turn already in its pause can
+    still free the windows that failed before the 30th, under a second of audio, with the start of a
+    sentence if one began just then.
+
+- `wp4/s1-speech-outbox` (the order of the listening events): a turn can now be over before its
+  words are there. `outbox::Outbox`, crate-private in `eileen-speech`, holds what cannot go yet.
+  - **The rules.** Nothing passes an end of its own source that waits for its words; other sources go
+    on. An event carries the number of the audio frame that caused it, so a late end frees only its
+    own turn's audio from the core's ring. A turn is open until its end is sent, and
+    `Listening::open_turn` names the oldest over all sources, by the frame its ID was minted at. A
+    break in capture takes back what is unsent of the turn it broke, and leaves the ends. At most
+    1,024 events wait; when more would, the oldest waiting end goes out without its words.
+  - **An end nobody answers.** When the place for the words closes empty, `outbox` asks the engines
+    whether they are well, after it saw it closed. If they are, the turn has no words and its end
+    says so. If not, the end stays and so does its turn's audio, for the next process.
+    `pipe::serve` asks the same before anything leaves, and ends the connection when an engine keeps
+    failing.
+  - **The turn.** `turn::Turn` is told whether the partial covers all the audio (`current`). The
+    words it has choose the silence cap either way, but a vote ends no turn before they are all
+    there. A turn ends at 120 s with `MaxLength`; the speech that goes on opens a new turn at its next
+    speech window, with no run of 8 to wait for, at the threshold of one who speaks, and with a
+    `REPLAYED` mark of its own.
+  - **Evidence.** `outbox::tests`; `stages::tests::core`, where the stages sit behind the real pipe
+    with `eileen-audio`'s component and ring and `eileen-core`'s turns at the other end, and both of
+    two commands are routed once and in order, with the first one's words up to 5 s late, the process
+    dying at any of 11 moments around them, or the recognizer gone, and where speech held behind a
+    late end through a call is routed to nobody; and new tests in `listen::tests`, `stages::tests` and
+    `turn::tests`. The test on the core's code is a unit test, since the stages are not public. It
+    needs `eileen-audio`, `eileen-core`, `eileen-config`, `eileen-dictation` and `eileen-skills` as
+    dev-dependencies, the last three only as ports the core asks for.
+  - **Not verified.** No recognizer answers late yet: the thread that will is `asr`'s part, and all
+    of the above counts on it being unfit before it drops the places it owes words to. The two live
+    streams a slow PC would send are only in unit tests; the core does not send a second one.
+
 - `wp4/s1-speech-phonon` (2026-12-23): Phonon 31M behind `Synth` (`phonon`), the owner's voice
   of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
   held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
@@ -731,6 +765,70 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
   - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
     voice's thread; the pool's width holds for the life of the process.
+
+- `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
+  runs on, with no voice behind them yet, so `eileen-speech` does what it did before.
+  - **Speaking.** `speaking::Speaking` takes `Speak`, `Cancel` and `Resume` on the connection's task
+    and owes the core an answer to every clause, in order: its sound, then `ClauseReady`, and a
+    `SpeakDone` after each `Speak`. Clauses are numbered on over the commands of one reply, as the
+    stub does (a test compares the two). At most 256 clauses wait; one more is ready at once with no
+    samples, and the core shows its words; a `Speak` none of whose clauses waits is done at once, so
+    each `SpeakDone` that waits comes after its own clauses. Sound goes in frames of at most 1 s, at
+    most 15 s ahead of playback, and only while there is room for it.
+  - **The end of a clause leaves with its `ClauseReady`**, 0.1 s or more of it, or silence when the
+    voice stopped short (decision below).
+  - **The thread.** `voice::Voice::start` runs any `Synth` on `eileen-voice`, one clause at a time.
+    The thread never waits for room, and a clause that is taken back is stopped and read to its end
+    before the next one goes. Dropping `Speaking` stops the clause and closes the queue, and
+    `VoiceThread::join_by` waits for the thread until a time that all engines' threads share.
+  - **A voice that does not work** costs its sound and nothing else. A run gets 6 times what its
+    length took on a quiet PC, between 10 and 20 s. One that takes longer is stopped, and until it
+    comes back each clause is only shown. After three failures in a row the voice is not asked any
+    more. `Speaking::fit` then ends the process so that the next one loads it again: after 10 s in
+    which nobody said anything and no answer was owed, and not before `repair_from`, which the run
+    sets.
+  - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises,
+    for an engine that runs its model once a run of ids with a hook on the stop as well as for one
+    that streams frames in short calls (Phonon's shape). A run is a call of the sink, not of the
+    beat. It checks about 24 kHz mono; the order of the runs, by where the sound's two longest
+    pauses fall (the clause's two sentence ends, one early and one late, each within a tenth of
+    the sound); that model calls go through the beat and no run reaches the sink before the first
+    or inside one (and, for an engine that keeps the limit, a call for each run at least); that a
+    stop as any call of the clause begins ends it within 0.75 s with nothing after it; words that
+    make no sound; and which run is called the last. The limit of a run in ids is checked only for
+    an engine that says it keeps it (`conformance::Ids::Kept`). It passes on the scripted voice and
+    on a streaming one (`scripted::Streamed`, Phonon's shape: short calls, no hook, model time on
+    the clock for each frame and for letting go), and names the broken promise for each of 22 ways
+    to break one on the scripted voice and 2 on the streaming one: letting go that takes a second,
+    and a last piece sent though the stop landed on the call that ended the stream. It cannot tell
+    a near rate (22.05 kHz passed on as 24 kHz) from the pace of speech, nor time a stop in the
+    middle of a long call, so a real voice calls it with its model and also asserts its model's
+    rate and times such a stop.
+  - **Phonon held to the suite.** `phonon::tests::owner_pc::the_real_model_keeps_every_promise_of_the_voice_suite`
+    runs it with the model when `EILEEN_PHONON_MODELS` names a models folder, and skips with a
+    note otherwise. On this Mac at two threads Phonon broke three rules at first. Two were its own
+    faults, fixed in `phonon.rs`: punctuation alone ("...", "?!", ",") came out as 1.1 to 3.4 s of
+    quiet breath, since `ptts` passes it to the model, so text with no letter or digit is now
+    silence; and the last piece went out though a stop came in the call that ended the stream. The
+    third was the rule: a stop had to end the clause within 0.3 s, a guess, and Phonon took up to
+    0.50 s (the call the stop finds waits for its decode, about 0.23 s for 16 frames, and dropping
+    the stream joins `ptts`'s workers after one more). `ptts` cannot break into either, decision
+    D101 accepts that wait, and playback pauses on barge-in whatever the voice's thread does, so
+    the stop only frees the thread for the next clause. The limit is now 0.75 s, the measured
+    worst and half again. `PAUSE_OFF` stays a tenth: Phonon's two longest pauses fell 1 and 74
+    thousandths from the sentence ends (the closing "All good." takes more than its share), the
+    same in five runs. The clause took 12 model calls for 8.0 s of sound, a pace of 17 characters
+    a second.
+  - **For the parts that follow.** The run starts the voice, gives `speak`, `cancel` and `resume`
+    their commands, joins `ready`, `pump` and `fit` with listening's, drops `Speaking`, and then
+    waits for the threads. `Speaking::fit` is told whether a turn is open or an event waits, and
+    remembers for how long that was not so.
+  - **Evidence.** `speaking::tests` (paused time, the thread played by hand),
+    `speaking::tests::connection` (a real thread that hangs behind a whole connection, which goes on
+    hearing the core for a minute) and `voice::tests`. Each rule above was broken on purpose and a
+    test failed.
+  - **Still to come.** The run that uses it, the first real voice, and remembering the last repair
+    beyond the process (open question below). No sound has been heard from it yet.
 
 - `wp4/s1-speech-asr-thread` (the recognizer's thread): `asr::Asr` runs one `decoder::Decoder`
   for every source on the thread `eileen-asr`, and `asr::Stream` is one source's
@@ -1669,6 +1767,76 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     again therefore waits until no turn was open and nothing was said for longer than the 2 s a
     write may take, or it swallows a turn that had just ended.
 
+- What Eileen says next, and when (`wp4/s1-speech-speaking`): paced by what is left to play, one
+  clause at a time, with the end of each clause tied to the word that it is ready.
+  - **Read.** LiveKit agents'
+    [stream_pacer.py](https://github.com/livekit/agents/blob/14f22c9bf4e2d02a7d96141126df797816d893f5/livekit-agents/livekit/agents/tts/stream_pacer.py),
+    `fallback_adapter.py` and `voice/room_io/_output.py` (Apache-2.0); Pipecat's
+    [base_output.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/transports/base_output.py)
+    and `services/kokoro/tts.py` (BSD-2-Clause); sherpa-onnx's
+    [offline-tts-kokoro-impl.h](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/offline-tts-kokoro-impl.h)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** What is left to play is reckoned from what was sent (LiveKit). The tail of a reply
+    is filled up with silence and leaves before the word that it is over (Pipecat). A long clause is
+    several runs of the model, and between two of them it can be dropped (sherpa-onnx). A voice that
+    failed is asked again later (LiveKit).
+  - **Better here.** LiveKit looks every 0.2 to 0.5 s whether more is needed; here the bell or the
+    exact time wakes the task, and a pause of playback is counted. Pipecat takes a silence of a fixed
+    length for the end of speech; here the core is told each clause's samples. In sherpa-onnx, text
+    that cannot be turned into sound gives an empty result without a word, and a run cannot be
+    stopped; here a failure is named, counted and shown, and a stop reaches into the run. LiveKit
+    gives up a request to a voice service after a time, which does not free a thread inside a local
+    model, and neither sherpa-onnx's Kokoro nor Pipecat's sets a limit, as read. Here the clause is
+    answered at the limit, the listening goes on, and the voice is used again if its run comes back.
+  - **Why the end is held back.** The core counts a `Drained` for the clauses it knows to be ready.
+    Tried on `Turns`: a clause whose sound had all played before its `ClauseReady` came kept the
+    floor after `SpeakDone`, until some later sound ran dry. A voice knows its last run only if it
+    is told, so when the clause ends on a run that was not marked last, 0.1 s of silence goes with
+    the word instead and is counted in its samples.
+  - **A late run is no broken voice.** A PC that slept or ran out of memory brings a run back after
+    its limit. So the voice is asked again then, and only three failures in a row give it up. A
+    voice that is not installed is an answer and counts as no failure: loading the engine again
+    would not find it.
+  - **Ending only in quiet.** The end of the process takes with it whatever was said and has not
+    left, also the end of a turn. So 10 s have to pass in which no turn was open, no event waited,
+    and nothing was said, owed or played, well over the 2 s a write may take.
+
+- The order of the listening events (`wp4/s1-speech-outbox`): one queue, held back source by source
+  behind an end that waits for its words.
+  - **Read.** futures-rs's
+    [futures_ordered.rs](https://github.com/rust-lang/futures-rs/blob/831a78e179bccc8792934550dc2797eec9c7d74b/futures-util/src/stream/futures_ordered.rs)
+    (MIT or Apache-2.0); LiveKit agents'
+    [audio_recognition.py](https://github.com/livekit/agents/blob/14f22c9bf4e2d02a7d96141126df797816d893f5/livekit-agents/livekit/agents/voice/audio_recognition.py)
+    (Apache-2.0); Pipecat's
+    [turn_analyzer_user_turn_stop_strategy.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/turns/user_stop/turn_analyzer_user_turn_stop_strategy.py)
+    and `user_turn_controller.py` (BSD-2-Clause); RealtimeSTT's
+    [transcription.py](https://github.com/KoljaB/RealtimeSTT/blob/0fc5ffbdbc70068e88009b69f536957b0efdb99d/RealtimeSTT/core/transcription.py)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Results go out in the order the work was given, not in the order it was done
+    (futures-rs). A turn that is over waits for its last words (Pipecat, LiveKit).
+  - **Better here.** As read, a final has no turn's number in LiveKit, Pipecat or RealtimeSTT.
+    LiveKit adds a late one to the turn that is then open, and Pipecat drops its conclusion when the
+    speaker goes on before the words came, so two quick commands become one or lose words. Here each
+    turn waits for its own words and the next one stands behind it. LiveKit and Pipecat also give up
+    after a time and act on the words so far, perhaps half a command. Here no clock decides: a
+    recognizer that hangs or is gone ends the process, and the next one hears the audio again.
+    futures-rs's queue and RealtimeSTT's have no maximum; this one has, and says what goes first.
+  - **The price.** A recognizer that hangs holds the ends back until the core gives the process up,
+    and the commands come after the restart. A full outbox gives one turn's words up. It takes
+    minutes of speech behind one end, longer than the 30 s a call into the recognizer may hang.
+  - **Source by source.** All sources share one recognizer's thread, which takes the microphone's
+    windows first. A second source gives a slow PC two live streams to decode, so both sources'
+    words come later, and the second's latest. One rule over all sources would make the microphone
+    wait for them.
+  - **120 s.** Two thirds of what the core's ring holds. A turn stays open until its end is sent, so
+    its start is there for the next process while its words come within about 60 s of its end. A
+    recognizer that hangs longer, or a second restart before they come, can lose its first seconds.
+  - **Late starts.** A `SpeechStarted` that leaves 8 frames (256 ms) or more after the frame that
+    caused it says `replayed`, as one from a frame the ring replays does. The core judges a call by
+    when a start arrives, so speech said during a call and held behind a late end until after it
+    would otherwise come as live speech and be routed without the name (acceptance 9). It is a
+    stopgap that also drops commands held behind a late end after a call; see the open questions.
+
 - The recognizer's thread (`wp4/s1-speech-asr-thread`): one queue that both ends can look into.
   - **Read.** Kyutai's Moshi server,
     [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs)
@@ -1711,15 +1879,33 @@ Open questions the speech series has raised, each proposed in its pull request:
   an amendment should add it, and section 4.2 could name `curl` as what fetches the models.
 - The Silero entry's revision. `v6.2` is a tag, which its owner can move. The SHA-256 makes a moved
   one fail, not pass, but a commit in the address would keep the download working.
+- When the voice was last loaded again (`wp4/s1-speech-speaking`). At most once an hour, but the
+  process that ends forgets it. Proposed: the run notes the time in the data folder, so a voice that
+  breaks in a process's first hour is repaired at once. Until then an hour counts from the start.
+- The rest of a clause whose voice fails in the middle (`wp4/s1-speech-speaking`). The core shows a
+  clause's words only when it had no samples, so the part that was not spoken is neither heard nor
+  shown. It is at most one clause. Proposed: a flag on `ClauseReady` that says it was cut short.
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
   section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
   section 6.6 should say so in an amendment.
 - The 5 s of silence above.
-- A turn's maximum length. `TurnEndReason::MaxLength` exists, but no section gives the limit,
-  so a voice that never pauses (or noise that voice activity scores as speech) keeps a turn
-  open until it stops, and each `Partial` repeats the whole growing text, up to the codec's
-  256 KiB event cap. The listening part ends turns only through `turn::Turn`; a limit, once the
-  plan names one, is one more check there.
+- A turn's maximum length: settled by amendment #739 (decision D98), which gives 120 s in BUILD.md
+  section 2.2 step 2 and in section 2.8's End of turn row.
+- Speech held through a call (`wp4/s1-speech-outbox`). The core marks a turn as heard during a call
+  by when its events arrive. With a late start marked `replayed`, call speech held behind a late end
+  stays private, but a command said just before the call whose words come after the call started is
+  dropped as call speech. The loss is wider: after any app takes the microphone, even briefly,
+  every turn whose start waits behind a late end or for room in the outbox is dropped too, a
+  command said after the call included (pinned in
+  `a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well`), until a turn the core
+  did not mark as call speech ends. Late ends are likely when the recognizer is slow or hangs:
+  this branch lets words come about 60 s after their end (the 120 s entry above). Privacy wins,
+  so the stopgap stays: a missed command is the smaller harm than call speech reaching the brain.
+  The real fix is in the core, and it is now needed before the first live run: the audio link
+  passes each event frame's number on, and a turn counts as heard during a call when its start's
+  frame is at or after the capture frame at which the microphone was taken. Until then the
+  contract's comment on `SpeechStarted.replayed` ("began in a replayed audio frame") should also
+  cover a start sent more than 250 ms after its frame, in an amendment.
 - The run that opens a turn. Section 2.2 mints the ID at the first onset and says nothing of a
   minimum, and the listening part waits for 8 speech windows (256 ms) so clicks open no turn. A
   short answer whose voice activity lasts under 256 ms ("no", "stop") is then never heard, and
@@ -1750,8 +1936,10 @@ Open questions the speech series has raised, each proposed in its pull request:
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.
 - A turn's audio when the core sends more than one source. The core's ring confirms through
   the frame an `EndOfTurn` carries, whichever source's turn ended, so a second source with a
-  turn open would lose the audio before that frame on a restart. Only the PC microphone is
-  sent today; per-source confirmation is the core's change once a second source arrives.
+  turn open would lose the audio before that frame on a restart. Nor do the core's turns tell
+  sources apart: a `SpeechStarted` of one retires the turn it was hearing from another, whose end
+  is then dropped. Only the PC microphone is sent today; both are the core's change once a second
+  source arrives.
 - Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
   assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 
