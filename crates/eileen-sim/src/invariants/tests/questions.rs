@@ -138,10 +138,10 @@ fn shows(line: Option<&str>, panel: Option<&str>) -> (TraceCtx, Effect) {
     (TraceCtx::default(), hud(line, panel))
 }
 
-/// The deep answer that turn `n` asked for is saved with `status`.
-fn deep_answer(n: u64, status: JobStatus) -> (TraceCtx, Effect) {
+/// The job of `kind` that turn `n` asked for is saved with `status`.
+fn job(kind: JobKind, n: u64, status: JobStatus) -> (TraceCtx, Effect) {
     let mut row = report();
-    row.spec.kind = JobKind::DeepAnswer;
+    row.spec.kind = kind;
     row.spec.authorized_by = turn(n);
     (TraceCtx::default(), saved(&row, status))
 }
@@ -250,15 +250,16 @@ fn a_question_is_taken_back_only_for_something_else() {
     let mut newer = vec![takes_back(1)];
     newer.extend(asks(2));
     let command = vec![takes_back(1), routed(2, TurnRoute::FastPath, "cancel")];
-    let own = vec![takes_back(1), deep_answer(1, JobStatus::Completed)];
+    let own = vec![takes_back(1), job(JobKind::DeepAnswer, 1, JobStatus::Completed)];
     for effects in [newer, command, own] {
         assert_eq!(History::asked().step(other(), effects), Ok(()));
     }
     for effects in [
         vec![takes_back(1)],
         vec![takes_back(1), shows(None, Some("Lakes"))],
-        vec![takes_back(1), deep_answer(1, JobStatus::Failed)],
-        vec![takes_back(1), deep_answer(2, JobStatus::Completed)],
+        vec![takes_back(1), job(JobKind::DeepAnswer, 1, JobStatus::Failed)],
+        vec![takes_back(1), job(JobKind::DeepAnswer, 2, JobStatus::Completed)],
+        vec![takes_back(1), job(JobKind::General, 1, JobStatus::Completed)],
     ] {
         broken(History::asked().step(other(), effects), "taken back from the brain for nothing");
     }
@@ -316,6 +317,10 @@ fn a_question_waits_no_longer_than_the_device_to_be_asked() {
     let mut late = waits();
     late.now_ms = 101;
     broken(late.step(other(), vec![]), "not asked by 101 ms");
+    let mut another = waits();
+    assert_eq!(another.step(other(), vec![sent(2)]), Ok(()), "that is no answer to this one");
+    another.now_ms = 101;
+    broken(another.step(other(), vec![]), "not asked by 101 ms");
     let mut stopped = waits();
     assert_eq!(stopped.step(other(), vec![routed(2, TurnRoute::FastPath, "stop")]), Ok(()));
     stopped.now_ms = 5_000;
