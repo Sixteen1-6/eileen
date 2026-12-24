@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::{
-    CARGO_FUZZ, REPORT, TAIL_LINES, Work, building, channel, clear, commit, fuzzable, installed,
-    log, prepare, report_on, run_args, targets, touched, work,
+    CARGO_FUZZ, REPORT, TAIL_LINES, Work, building, channel, clear, fuzzable, installed, log,
+    prepare, report_on, run_args, targets, touched, work,
 };
 use crate::cli::{FuzzCommand, GuardOptions};
 use crate::lint_repo::FuzzEntry;
@@ -220,7 +220,6 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
     let repo = scratch("fuzz-report");
     let all = names(&["good", "bad", "gone", "late"]);
     clear(repo.path(), &all).unwrap();
-    let workspace = repo.path().join("fuzz");
     // An input found again has the name it had, so it is the log that says what this run found.
     repo.write(&format!("fuzz/artifacts/bad/{FOUND}"), "found by this run");
     repo.write("fuzz/artifacts/good/crash-0102030405060708090a0b0c0d0e0f1011121314", "an old one");
@@ -235,7 +234,7 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
         all.into_iter().map(|name| (name, "demo".to_owned())).collect();
     let ended = BTreeMap::from([("bad", false), ("gone", false), ("good", true)]);
     let mut out = Vec::new();
-    report_on(&workspace, "`0123456789ab`", 10, &targets, &ended, &mut out).unwrap();
+    report_on(repo.path(), "`0123456789ab`".to_owned(), 10, &targets, &ended, &mut out).unwrap();
 
     let out = String::from_utf8(out).unwrap();
     let (tail, printed) = out.split_once("\nFuzzed ").unwrap();
@@ -243,23 +242,13 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
     assert!(tail.contains(&stack) && !tail.contains("pulse"), "only the log's end: {tail}");
     assert!(tail.contains("\n?[2Jby the input\n"), "which steers no terminal: {tail}");
     assert!(!tail.contains("DONE"), "a clean target's log is not printed: {tail}");
-    let written = std::fs::read_to_string(workspace.join(REPORT)).unwrap();
+    let written = std::fs::read_to_string(repo.path().join("fuzz").join(REPORT)).unwrap();
     assert_eq!(written, format!("Fuzzed {printed}"), "the report is printed and kept");
-    assert!(written.starts_with("Fuzzed 4 targets for 10 minutes each at `0123456789ab`"));
+    let began = "Fuzzed 4 targets for 10 minutes each at `0123456789ab` (the checkout changed to ";
+    assert!(written.starts_with(began), "another commit is there by now: {written}");
     assert!(written.contains("| `good` | clean | 500 | 7 |"), "{written}");
     assert!(written.contains(&format!("`bad` fails on `{FOUND}`")), "{written}");
     assert!(written.contains("echo Zm91bmQgYnkgdGhpcyBydW4= | base64 --decode"), "{written}");
     assert!(written.contains("\ncannot read fuzz/target/fuzz-logs/gone.log: "), "{written}");
     assert!(written.contains("| `late` | **not started** |"), "{written}");
-}
-
-#[test]
-fn the_report_names_the_commit_and_says_when_the_tree_has_more() {
-    let repo = scratch("fuzz-commit");
-    assert_eq!(commit(repo.path()), "an unknown commit", "nothing is committed yet");
-    repo.commit("base");
-    let clean = commit(repo.path());
-    assert!(clean.starts_with('`') && clean.ends_with('`') && clean.len() == 14, "{clean}");
-    repo.write("new.rs", "");
-    assert_eq!(commit(repo.path()), format!("{clean} with uncommitted changes"));
 }
