@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
-    HudWatch, Indicators, MicState,
+    HudWatch, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
@@ -13,6 +13,7 @@ use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 
 mod first_run;
+mod intent;
 mod machine;
 mod panels;
 mod parts;
@@ -124,6 +125,7 @@ fn state(corner: Corner) -> HudState {
             high_contrast: false,
         },
         mic: MicState::Listening,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,

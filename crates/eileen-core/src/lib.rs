@@ -17,6 +17,8 @@
 //!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
 //!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
+//! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
+//!   `Core::step` does not use yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
 //!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
@@ -97,6 +99,10 @@
 //!   keeps (invariant 12). A core restarted muted turns capture off on that step too, which the
 //!   runtime gives it before any component starts, so the new process's audio component takes
 //!   that mute before it opens the microphone (invariant 9).
+//! - A stop reaches every open handoff in its step. The driver is asked, its processes are ended
+//!   2 s later unless it was seen to stop, and 3 s after that the user is told unless they were
+//!   seen to go. Once the driver has its task, only looks at it that agree for half a second end
+//!   the handoff, never a deadline (invariant 17).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -180,6 +186,7 @@ mod clock;
 mod control;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod handoff;
 mod hud;
 mod job;
 mod life;
@@ -643,6 +650,9 @@ impl Core {
                 let muted = !self.turns.muted();
                 self.set_mute(cx, muted, false);
             }
+            // Until the core compares what the press saw with its own mute, every press mutes,
+            // which never opens the microphone.
+            UserInput::MutePress { .. } => self.set_mute(cx, true, false),
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),

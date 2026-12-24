@@ -62,7 +62,7 @@ fn numbers(entries: &[AgentEntry]) -> Vec<u64> {
 fn started() -> Agents {
     let mut agents = Agents::default();
     ask(&mut agents, name::START, &start(1)).unwrap();
-    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    agents.record(id(1), AgentEvent::Started { model: None, folder: None }, NOW);
     agents
 }
 
@@ -177,7 +177,7 @@ fn the_state_follows_what_the_session_does() {
     assert_eq!(state(&mut agents, 1), AgentState::Starting);
     ask(&mut agents, name::TELL, &tell(1, 1, "early")).unwrap();
     assert_eq!(state(&mut agents, 1), AgentState::Starting, "it is told once it is ready");
-    agents.record(id(1), AgentEvent::Started { model: None }, NOW);
+    agents.record(id(1), AgentEvent::Started { model: None, folder: None }, NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Working);
     agents.record(id(1), turn_ended(), NOW);
     assert_eq!(state(&mut agents, 1), AgentState::Working, "the early message is next");
@@ -192,15 +192,41 @@ fn the_state_follows_what_the_session_does() {
 }
 
 #[test]
+fn an_agent_that_is_being_ended_takes_no_more_words() {
+    // Because a home asked for it, and because this computer ends it by itself.
+    for asked_for in [true, false] {
+        let mut agents = started();
+        let question = agents.record(id(1), asked(1), NOW)[0].seq;
+        let one = OneAgent { agent: id(1) };
+        if asked_for {
+            let stop = ask(&mut agents, name::STOP, &one).unwrap();
+            assert_eq!(stop.order, Some(Order::Stop(id(1))));
+        } else {
+            agents.ends(id(1));
+        }
+        let answer = AnswerAgent { agent: id(1), question, answers: vec!["blue".to_owned()] };
+        assert_eq!(refused(&mut agents, name::ANSWER, &answer), ENDED);
+        for again in [name::STOP, name::INTERRUPT] {
+            assert_eq!(ask(&mut agents, again, &one).unwrap().order, None, "{again}");
+        }
+        let settles = AgentEvent::Settled { question, answered: false };
+        agents.record(id(1), settles, NOW);
+        assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, "one more thing")), ENDED);
+        assert_ne!(state(&mut agents, 1), AgentState::Ended, "it is not gone yet");
+        assert_eq!(numbers(&agents.record(id(1), GONE, NOW)), [question + 2], "nor told that");
+    }
+}
+
+#[test]
 fn stopping_and_interrupting_ask_nothing_of_an_agent_that_does_nothing() {
     let mut agents = started();
     let one = OneAgent { agent: id(1) };
     let order = |agents: &mut Agents, name| ask(agents, name, &one).unwrap().order;
     assert_eq!(order(&mut agents, name::INTERRUPT), Some(Order::Interrupt(id(1))));
-    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))));
-    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))), "until it is gone");
     agents.record(id(1), turn_ended(), NOW);
     assert_eq!(order(&mut agents, name::INTERRUPT), None);
+    assert_eq!(order(&mut agents, name::STOP), Some(Order::Stop(id(1))));
+    assert_eq!(order(&mut agents, name::STOP), None, "it ends already");
     agents.record(id(1), GONE, NOW);
     assert_eq!(order(&mut agents, name::STOP), None);
 }
@@ -264,13 +290,13 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
     assert_eq!(agents.record(id(1), said(""), NOW), [], "nothing was said");
 
     let used = |input: Value| AgentEvent::ToolUsed {
-        id: "t".repeat(9999),
-        tool: "Write".to_owned(),
+        id: Untrusted::new("t".repeat(9999)),
+        tool: Untrusted::new("Write".to_owned()),
         input: Untrusted::new(input),
     };
     let long = agents.record(id(1), used(json!({"text": "x".repeat(MAX_TEXT_BYTES)})), NOW);
     let AgentEvent::ToolUsed { id: tool_id, input, .. } = &long[0].event else { panic!() };
-    assert!(tool_id.len() < 1000);
+    assert!(tool_id.get().len() < 1000);
     assert_eq!(input.get().as_str().unwrap().len(), MAX_TEXT_BYTES, "its start, as text");
     let short = agents.record(id(1), used(json!({"text": "x"})), NOW);
     let AgentEvent::ToolUsed { input, .. } = &short[0].event else { panic!() };
@@ -306,7 +332,7 @@ fn a_tools_input_nested_deeper_than_a_reader_takes_becomes_text() {
     let mut agents = started();
     let nested = |levels| (0..levels).fold(json!("x"), |inner, _| json!({"in": [inner]}));
     let mut input = |value: &Value| {
-        let (id_, tool) = ("t".to_owned(), "Write".to_owned());
+        let [id_, tool] = ["t", "Write"].map(|text| Untrusted::new(text.to_owned()));
         let used = AgentEvent::ToolUsed { id: id_, tool, input: Untrusted::new(value.clone()) };
         let AgentEvent::ToolUsed { input, .. } = agents.record(id(1), used, NOW).remove(0).event
         else {
@@ -390,13 +416,38 @@ fn the_longest_list_of_agents_fits_in_a_message() {
     let mut agents = Agents::default();
     for number in 0..MAX_AGENTS as u128 {
         let long = "\"".repeat(MAX_LABEL_BYTES);
-        let start = StartAgent { label: long.clone(), folder: long, ..start(number) };
+        let start = StartAgent { label: long.clone(), folder: long.clone(), ..start(number) };
         ask(&mut agents, name::START, &start).unwrap();
+        let folder = Some(Untrusted::new(long.repeat(9)));
+        agents.record(id(number), AgentEvent::Started { model: None, folder }, NOW);
         agents.record(id(number), GONE, NOW);
     }
-    let list = ask(&mut agents, name::LIST, &json!({})).unwrap().answer;
+    // What a program prints when it is asked for its version may be anything.
+    let version = Some(Untrusted::new("\u{1}".repeat(100_000)));
+    let offers = vec![RouteOffer { route: Route::CLAUDE, version }; MAX_ROUTES * 2];
+    let list = agents.ask(name::LIST, Body::new(), &offers, NOW).unwrap().answer;
     assert_eq!(list["agents"].as_array().unwrap().len(), MAX_AGENTS);
+    assert_eq!(list["routes"].as_array().unwrap().len(), MAX_ROUTES);
     assert!(serde_json::to_vec(&list).unwrap().len() < MAX_MESSAGE_BYTES * 9 / 10);
+}
+
+#[test]
+fn an_agent_is_shown_in_the_folder_it_says_it_works_in() {
+    let shown = |told: Option<&str>| {
+        let mut agents = Agents::default();
+        ask(&mut agents, name::START, &start(1)).unwrap();
+        let folder = told.map(|path| Untrusted::new(path.to_owned()));
+        agents.record(id(1), AgentEvent::Started { model: None, folder }, NOW);
+        page(&mut agents, 1, 0, 1).agent.folder.get().clone()
+    };
+    assert_eq!(shown(None), start(1).folder, "the one it was asked for");
+    assert_eq!(shown(Some("/home/player/new")), "/home/player/new");
+    // A start in one of these must not find another folder than the agent's.
+    assert_eq!(shown(Some("/home/a\nb")), "/home/a\u{fffd}b");
+    let long = "/a".repeat(MAX_LABEL_BYTES / 2);
+    assert_eq!(shown(Some(&long)), long);
+    let cut = shown(Some(&(long + "/b")));
+    assert!(cut.ends_with('…') && cut.len() == MAX_LABEL_BYTES, "{cut}");
 }
 
 #[test]

@@ -12,8 +12,8 @@
 //!   begun with, so another comes while the turn goes on ([`AGAIN_AFTER`]). After a few of them
 //!   the agent is ended, since a result that came later would be taken for the next message's.
 //! - **Nothing passes unchecked.** What the session asks before its first init waits for it, at
-//!   most [`HOLD`]. After that a tool passes only in a turn, and only as
-//!   [`eileen_core::worker_policy`] lets a worker of the core use it. The one more is `ask_user`,
+//!   most [`HOLD`]. After that a tool passes only in a turn, and only by the rule for the core's
+//!   own workers, [`eileen_core::worker_policy`]. The one free tool it is told of is `ask_user`,
 //!   which touches nothing.
 //! - **A question is open only while a call waits for it.** Its time, the turn's end, an interrupt
 //!   and a call the session gave up on close it for the home too. An answer that crosses with that
@@ -156,6 +156,8 @@ pub struct Agent {
     session: WorkerSessionId,
     kind: JobKind,
     route: Route,
+    /// The whole path of the folder it works in.
+    folder: String,
     /// Its task, until the session is ready for it.
     task: Option<JobBinding>,
     /// Whether the session's first init came, which the harness has checked.
@@ -181,8 +183,15 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts the session of `spec`, which gets `task` once it is ready.
-    pub fn begin(spec: SessionSpec, job: JobId, task: String, out: &mut impl Out) -> Self {
+    /// Starts the session of `spec`, which gets `task` once it is ready. `folder` is the whole path
+    /// of the folder it works in.
+    pub fn begin(
+        spec: SessionSpec,
+        folder: String,
+        job: JobId,
+        task: String,
+        out: &mut impl Out,
+    ) -> Self {
         let task = JobBinding {
             job,
             kind: spec.kind,
@@ -196,6 +205,7 @@ impl Agent {
             session: spec.session,
             kind: spec.kind,
             route: spec.route,
+            folder,
             task: Some(task),
             checked: false,
             turn: Some(Turn::default()),
@@ -254,7 +264,7 @@ impl Agent {
         match heard {
             Heard::Did(event) => self.did(event, now, out),
             Heard::Hook(HookRequest::PreToolUse { request, tool_name, paths, .. }) => {
-                let passes = tool_name == ASK_USER_THERE || passes(self.kind, &tool_name, &paths);
+                let passes = passes(self.kind, &tool_name, &paths, &[ASK_USER]);
                 self.request(Request::Tool { request, passes }, now, out);
             }
             Heard::Hook(HookRequest::PermissionRequest { request, .. }) => {
@@ -341,6 +351,7 @@ impl Agent {
                 {
                     self.asking.insert(id.clone(), text.to_owned());
                 }
+                let [id, tool] = [id, tool].map(Untrusted::new);
                 out.report(AgentEvent::ToolUsed { id, tool, input });
             }
             WorkerEvent::ToolResult { tool_use_id: id, ok, observed: _ } => {
@@ -350,7 +361,7 @@ impl Agent {
                 {
                     self.close(number, WITHDRAWN, now, out);
                 }
-                out.report(AgentEvent::ToolDone { id, ok });
+                out.report(AgentEvent::ToolDone { id: Untrusted::new(id), ok });
             }
             WorkerEvent::TurnDone { is_error, summary, cost: _ } => {
                 self.turn_done(is_error, summary, now, out);
@@ -379,8 +390,8 @@ impl Agent {
     /// The first init came: the agent works, and what waited for it is settled.
     fn checked(&mut self, model: String, now: Duration, out: &mut impl Out) {
         self.checked = true;
-        // FIXME(#1011): with the whole path of its folder, once the event has a place for it.
-        out.report(AgentEvent::Started { model: Some(Untrusted::new(model)) });
+        let [model, folder] = [model, self.folder.clone()].map(|text| Some(Untrusted::new(text)));
+        out.report(AgentEvent::Started { model, folder });
         if self.turn.is_some_and(|turn| turn.interrupted.is_some()) {
             self.interrupt(out);
         }

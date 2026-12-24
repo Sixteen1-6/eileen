@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{
     ToolResult,
 };
 use eileen_contracts::harness::{BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd};
-use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState};
+use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState, MuteMark};
 use eileen_contracts::ids::{CallId, ConnectorId, SpeakId, ToolName, WorkerSessionId};
 use eileen_contracts::jobs::PlanUsage;
 use eileen_contracts::learn::LearnCmd;
@@ -31,6 +31,7 @@ pub(super) fn hud() -> HudState {
             high_contrast: false,
         },
         mic: MicState::Listening,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,

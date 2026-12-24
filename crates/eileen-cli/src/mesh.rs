@@ -2,7 +2,8 @@
 //! this module, and a form it has not built yet says so.
 //!
 //! A pairing code is never an argument. A shell keeps what was typed and any program may read
-//! another's arguments, so `pair` shows the code and `join` asks for it in the terminal.
+//! another's arguments, so `pair` shows the code and `join` asks for it in the terminal, and takes
+//! nothing but a `HOST:PORT` on the command line.
 
 pub mod agent;
 pub mod hub;
@@ -31,7 +32,8 @@ pub enum MeshCommand {
     Pair,
     /// Pair with the computer that shows a code. Asks for the code.
     Join {
-        /// Where that computer is reached, as `host:port`, when the code does not say.
+        /// Where that computer is reached, as `HOST:PORT`, when the code does not say.
+        #[arg(value_name = "HOST:PORT", value_parser = place)]
         place: Option<String>,
     },
     /// The computers paired with this one.
@@ -43,6 +45,17 @@ pub enum MeshCommand {
     },
     /// Give an agent Mesh's tools, as an MCP server over standard input and output.
     Mcp,
+}
+
+/// A `HOST:PORT` as it was typed. A pairing code is none.
+fn place(typed: &str) -> Result<String, &'static str> {
+    let port = typed.rsplit_once(':').filter(|(host, _)| !host.is_empty());
+    match port.map(|(_, port)| port.parse::<u16>()) {
+        Some(Ok(1..)) => Ok(typed.to_owned()),
+        Some(Ok(0) | Err(_)) | None => {
+            Err("give HOST:PORT, and type a pairing code only when you are asked for it")
+        }
+    }
 }
 
 /// Runs `eileen mesh <command>`.

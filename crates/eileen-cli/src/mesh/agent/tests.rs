@@ -104,7 +104,8 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let mut out = Notes::default();
-        let agent = Agent::begin(spec(), job(), "fix the test".to_owned(), &mut out);
+        let (folder, task) = ("/there/cwd".to_owned(), "fix the test".to_owned());
+        let agent = Agent::begin(spec(), folder, job(), task, &mut out);
         Self { agent, out, now: Duration::ZERO }
     }
 
@@ -271,7 +272,8 @@ fn asked(question: &str, number: u64) -> Act {
 }
 
 fn started() -> Act {
-    Act::Report(AgentEvent::Started { model: Some(words("a-model")) })
+    let [model, folder] = ["a-model", "/there/cwd"].map(|text| Some(words(text)));
+    Act::Report(AgentEvent::Started { model, folder })
 }
 
 #[test]
@@ -299,8 +301,8 @@ fn an_agent_gets_its_task_once_its_session_is_ready_and_tells_what_it_does() {
     bench.did(done(false, "It was a typo."));
     let expected = [
         said("Reading the test"),
-        Act::Report(AgentEvent::ToolUsed { id: id.clone(), tool: "Read".to_owned(), input }),
-        Act::Report(AgentEvent::ToolDone { id, ok: true }),
+        Act::Report(AgentEvent::ToolUsed { id: words(&id), tool: words("Read"), input }),
+        Act::Report(AgentEvent::ToolDone { id: words(&id), ok: true }),
         said("It was a typo."),
         turn_ended(false, "It was a typo."),
     ];
@@ -581,7 +583,7 @@ fn a_call_the_session_gave_up_on_closes_its_question() {
     bench.did(result("u3", false));
     bench.acts();
     bench.did(result("u1", false));
-    let gone = Act::Report(AgentEvent::ToolDone { id: "u1".to_owned(), ok: false });
+    let gone = Act::Report(AgentEvent::ToolDone { id: words("u1"), ok: false });
     assert_eq!(bench.acts(), [refused(1, WITHDRAWN), unanswered(1), gone]);
     bench.did(result("u2", true));
     bench.acts();
