@@ -7,7 +7,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "An agent, as its node sees it.",
       "properties": {
         "folder": {
-          "description": "The folder it works in.",
+          "description": "The folder it works in: the one asked for, until it says where it really works.",
           "type": "string",
           "x-eileen-text": "untrusted"
         },
@@ -111,6 +111,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "description": "Its program is ready.",
           "properties": {
+            "folder": {
+              "description": "The whole path of the folder it works in, once known.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
             "kind": {
               "const": "started",
               "type": "string"
@@ -183,7 +191,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "id": {
               "description": "The vendor's id for the use.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             },
             "input": {
               "description": "Its input, cut by the node.",
@@ -195,7 +204,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             "tool": {
               "description": "The tool.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             }
           },
           "required": [
@@ -211,7 +221,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "id": {
               "description": "The vendor's id for the use.",
-              "type": "string"
+              "type": "string",
+              "x-eileen-text": "untrusted"
             },
             "kind": {
               "const": "tool_done",
@@ -558,7 +569,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The new agent's id, made by the asker."
         },
         "folder": {
-          "description": "The folder it works in, on the node.",
+          "description": "The folder it works in, on the node, by its whole path; empty for a new one of its own. A\nnode refuses a folder that its own `jobs.folder` could not be (BUILD.md section 2.15).",
           "type": "string"
         },
         "label": {

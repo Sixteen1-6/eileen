@@ -1,26 +1,24 @@
-//! What the engines that run a model on ONNX Runtime themselves share (`silero`, `smart_turn`):
-//! the process's one environment, quiet threads and the check that a file is the graph expected.
-//! On Windows and Linux x64, the targets that have `ort` so far (BUILD.md section 4.1). Windows
-//! links ONNX Runtime; on Linux `library` opens it.
+//! ONNX Runtime, the one native library of Eileen's speech (BUILD.md section 4.1, decisions D98
+//! and D100), and what the engines that run a model on it share (`silero`, `smart_turn`): quiet
+//! threads and the check that a file is the graph expected. On Windows, macOS and Linux x64, the
+//! systems section 4.1 pins an archive for. Nothing links the library: `library` opens it, by its
+//! full path, before any other call of `ort`, and every way to a session here asks it first.
 
 use ort::session::builder::SessionBuilder;
 use ort::session::{Session, SessionOutputs};
 use ort::value::Outlet;
 
-use crate::models::Checked;
+use crate::models::{Checked, CheckedFile};
 
-#[cfg(target_os = "linux")]
 mod library;
 
 /// The commit the ONNX Runtime 1.28.2 that Eileen ships was built from, the one its tag v1.28.2
 /// points to, as the library's build text names it.
-#[cfg(any(test, target_os = "linux"))]
 const COMMIT: &str = "git-commit-id=33ca962";
 
 /// Why a model did not load.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LoadError {
-    #[cfg(target_os = "linux")]
     #[error(transparent)]
     Library(#[from] &'static library::LibraryError),
     #[error(transparent)]
@@ -28,8 +26,7 @@ pub(crate) enum LoadError {
 }
 
 /// Loads `model` to run on `threads` threads, and checks the names of its inputs and outputs. The
-/// first engine to start makes ONNX Runtime's environment for the whole process, so one that loads
-/// here has to come before any that runs through sherpa-onnx, which has no switch for telemetry.
+/// first call opens ONNX Runtime for the whole process ([`library::open`]).
 ///
 /// # Errors
 ///
@@ -40,13 +37,33 @@ pub(crate) fn session(
     inputs: &[&str],
     outputs: &[&str],
 ) -> Result<Session, LoadError> {
-    #[cfg(target_os = "linux")]
     library::open()?;
-    // ONNX Runtime can report use to its makers through Windows; Eileen reports nothing. It
-    // answers false when the environment was made before, by another engine or a reload.
-    #[cfg(windows)]
-    let _: bool = ort::init().with_telemetry(false).commit();
-    let session = quiet(threads)?.commit_from_memory(model.bytes())?;
+    expected(quiet(threads)?.commit_from_memory(model.bytes())?, inputs, outputs)
+}
+
+/// [`session`] for a model too large to be in memory twice: ONNX Runtime reads the file itself.
+///
+/// Its bytes are then not the ones that were hashed but those the path has a moment later. What
+/// that leaves open is written at [`CheckedFile`]. A graph may also keep its weights in files
+/// beside it, which ONNX Runtime opens by the names in the graph: each needs an entry in the model
+/// list, and a check, of its own.
+///
+/// # Errors
+///
+/// As [`session`].
+#[cfg_attr(not(test), expect(dead_code, reason = "the recognizer opens its networks by path"))]
+pub(crate) fn open_file(
+    model: &CheckedFile,
+    threads: usize,
+    inputs: &[&str],
+    outputs: &[&str],
+) -> Result<Session, LoadError> {
+    library::open()?;
+    expected(quiet(threads)?.commit_from_file(model.path())?, inputs, outputs)
+}
+
+/// The session, when its model takes `inputs` and gives `outputs`.
+fn expected(session: Session, inputs: &[&str], outputs: &[&str]) -> Result<Session, LoadError> {
     let takes: Vec<&str> = session.inputs().iter().map(Outlet::name).collect();
     let gives: Vec<&str> = session.outputs().iter().map(Outlet::name).collect();
     if takes != inputs || gives != outputs {
@@ -76,18 +93,13 @@ pub(crate) fn values<'a>(outputs: &'a SessionOutputs<'_>, name: &str) -> ort::Re
     Ok(output.try_extract_tensor::<f32>()?.1)
 }
 
-/// The model `name` of the list and its file on this PC, for a test that runs it. The file is in
-/// `models` of the folder `EILEEN_DATA_DIR` names, else of Windows' own data folder.
+/// The model `name` of the list and its file on this computer, for a test that runs it. The file
+/// is in `models` of the folder `EILEEN_DATA_DIR` names, else of Windows' own data folder.
 #[cfg(test)]
 pub(crate) fn on_this_pc(name: &str) -> (crate::models::Model, Checked) {
     use std::path::PathBuf;
 
-    #[cfg(target_os = "linux")]
     library::open().unwrap();
-    // On Windows, `System32` can hold an older ONNX Runtime, and the loader takes it when the
-    // shipped one is not beside this binary.
-    let build = ort::info();
-    assert!(build.contains(COMMIT), "the wrong ONNX Runtime: {build}");
     let data = std::env::var_os("EILEEN_DATA_DIR")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("eileen")))
@@ -96,3 +108,6 @@ pub(crate) fn on_this_pc(name: &str) -> (crate::models::Model, Checked) {
     let file = model.read(&data.join("models")).unwrap();
     (model, file)
 }
+
+#[cfg(test)]
+mod tests;

@@ -16,7 +16,6 @@ updates:
     ignore:
       - dependency-name: rmcp
       - dependency-name: agent-client-protocol
-      - dependency-name: sherpa-onnx
       - dependency-name: ort
 
   - package-ecosystem: github-actions

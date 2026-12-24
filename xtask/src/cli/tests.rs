@@ -207,6 +207,14 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         Ok(Command::Fuzz(FuzzCommand::Build(GuardOptions::default())))
     );
     assert_eq!(parse_strs(&["fuzz", "--list"]), Ok(Command::Fuzz(FuzzCommand::List)));
+    assert_eq!(
+        parse_strs(&["fuzz", "--touched"]),
+        Ok(Command::Fuzz(FuzzCommand::Touched { base: "origin/main".to_owned() }))
+    );
+    assert_eq!(
+        parse_strs(&["fuzz", "--touched", "--base", "abc123"]),
+        Ok(Command::Fuzz(FuzzCommand::Touched { base: "abc123".to_owned() }))
+    );
     for wrong in [
         &["fuzz"][..],
         &["fuzz", "sim", "--minutes", "0"],
@@ -216,10 +224,16 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "--build", "sim"],
         &["fuzz", "--build", "--list"],
         &["fuzz", "--build", "--build"],
+        &["fuzz", "--build", "--touched"],
+        &["fuzz", "--build", "--base", "abc"],
         &["fuzz", "--list", "sim"],
+        &["fuzz", "--list", "--base", "abc"],
         &["fuzz", "--list", "--exclusive"],
         &["fuzz", "--list=sim"],
         &["fuzz", "--list", "--minutes", "5"],
+        &["fuzz", "--touched", "--minutes", "5"],
+        &["fuzz", "--touched", "--exclusive"],
+        &["fuzz", "--touched", "sim"],
         &["fuzz", "sim", "--base", "abc"],
         &["fuzz", "../etc"],
         &["fuzz", "Sim"],

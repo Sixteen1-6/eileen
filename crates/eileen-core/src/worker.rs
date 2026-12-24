@@ -154,8 +154,11 @@ impl Core {
         let ctx = live.as_ref().map_or_else(TraceCtx::default, |(id, _)| job_ctx(*id));
         match request {
             HookRequest::PreToolUse { request, tool_name, paths, .. } => {
-                let ours =
-                    live.as_ref().is_some_and(|(_, live)| passes(live.kind, &tool_name, &paths));
+                // None of Eileen's own tools answers a worker yet.
+                let free: &[&str] = &[];
+                let ours = live
+                    .as_ref()
+                    .is_some_and(|(_, live)| passes(live.kind, &tool_name, &paths, free));
                 if let Some((job, live)) = live
                     && !live.initialized
                 {

@@ -13,12 +13,6 @@ process = "speech"
 owns = "WP4"
 unsafe = "forbid"
 
-# sherpa-onnx and ort are native libraries of BUILD.md section 4.1, declared from W0 so their
-# build failures show up before WP4 uses them. `silero` and `smart_turn` use ort, on Windows and
-# Linux x64.
-[package.metadata.cargo-machete]
-ignored = ["ort", "sherpa-onnx"]
-
 [[bin]]
 name = "eileen-speech"
 path = "src/main.rs"
@@ -50,16 +44,10 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+# ONNX Runtime, opened at run time by its full path and never linked (`onnx::library`), so no job
+# links or downloads it. BUILD.md section 4.1's one table, decisions D98 and D100.
+[target.'cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))'.dependencies]
 ort.workspace = true
-sherpa-onnx.workspace = true
-
-# Decision D100. `load-dynamic` opens ONNX Runtime at run time (`onnx::library`), so no Linux job
-# links or downloads it; beside it the workspace's `copy-dylibs` does nothing. Cargo turns the
-# feature on for this target alone, so Windows links as before until `wp4/s1-speech-native` moves
-# it to `load-dynamic` too and the two tables become section 4.1's one.
-[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
-ort = { workspace = true, features = ["load-dynamic"] }
 
 [dev-dependencies]
 # The core's end of the pipe: its ring of audio and its turns. The order of the listening events is

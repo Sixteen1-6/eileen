@@ -223,9 +223,17 @@ fn open_requests_are_bounded_each_way() {
     for again in [json!({"id": 1, "ask": "agent.start"}), json!({"id": 1, "ask": "nothing"})] {
         assert_eq!(hear(&mut two, &again), (Ok(None), vec![]), "an open id is not used twice");
     }
-    two.answer(1, Ok(Body::new())).unwrap();
+    let first = two.answer(1, Ok(Body::new())).unwrap();
     let (heard, _) = hear(&mut two, &json!({"id": 1000, "ask": "agent.start"}));
     assert!(matches!(heard, Ok(Some(Heard::Ask { id: 1000, .. }))), "there is room again");
+
+    // The other node still works on what expired here, so none of it makes room before its answer.
+    let late = T0 + ASK_DEADLINE;
+    assert_eq!(one.tick(late).unwrap().len(), MAX_OPEN);
+    assert_eq!(one.ask("agent.start", &Body::new(), late), Err(AskError::Full));
+    assert_eq!(one.receive(&first, &mut Vec::new()), Ok(None), "its answer comes too late");
+    one.ask("agent.start", &Body::new(), late).unwrap();
+    assert_eq!(one.ask("agent.start", &Body::new(), late), Err(AskError::Full));
 }
 
 #[test]
