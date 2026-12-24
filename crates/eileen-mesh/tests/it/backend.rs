@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 
 use self::suite::{Bench, Player, every_case};
-use super::jobs::node;
+use super::jobs::{Dials, node, two};
 use super::sim::{Draw, roster};
 
 #[path = "../conformance/backend.rs"]
@@ -116,5 +116,31 @@ async fn another_computer_over_tcp_conforms() {
         () = cases => {}
         () = serves.run(Some(Box::new(listener)), pending()) => panic!("the home ended"),
         () = works.run(None, pending()) => panic!("the other computer ended"),
+    }
+}
+
+/// The same two over a network that can be taken away.
+#[tokio::test(start_paused = true)]
+async fn another_computer_that_comes_and_goes_conforms() {
+    for seed in 0..10 {
+        let mut draw = Draw(seed);
+        let (one, two, net, listener) = two(&mut draw);
+        net.lock().unwrap().mend();
+        let machine = two.machine().clone();
+        let dials = || Box::new(Dials(Arc::clone(&net)));
+        let (home, serves) = node(one, host(), dials(), Draw(draw.next()));
+        let (_, works) = node(two, host(), dials(), Draw(draw.next()));
+        let mut events = home.events();
+        let backend = Carried(home);
+        let cases = async {
+            assert_eq!(events.recv().await.unwrap().what, Happened::Up);
+            let reach = |there| net.lock().unwrap().reach(there);
+            every_case(&Bench { backend: &backend, machine, reach: Some(&reach) }).await;
+        };
+        tokio::select! {
+            () = cases => {}
+            () = serves.run(Some(listener), pending()) => panic!("the home ended"),
+            () = works.run(None, pending()) => panic!("the other computer ended"),
+        }
     }
 }
