@@ -14,7 +14,7 @@ use eileen_audio::{
 use eileen_cli::wiring;
 use eileen_cli::wiring::sound::{self, Devices, Sound};
 use eileen_cli::wiring::speech::Speech;
-use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, EffectFamily, Input, UserInput};
+use eileen_contracts::core_io::{AudioCmd, Effect, EffectFamily, Input, UserInput};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, WallTime};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
 use eileen_runtime::cli::{RunArgs, Wired, run};
@@ -39,8 +39,8 @@ fn muted<T>(name: &str, run: impl FnOnce(&RunArgs) -> T) -> T {
     ran
 }
 
-/// Stands in for the audio component: wakes the core, keeps the first thing it is told, and
-/// ends the run.
+/// Stands in for the audio component: sends nothing, keeps the first thing it is told, and ends
+/// the run.
 struct FirstAudio(Arc<OnceLock<Effect>>);
 
 impl Component for FirstAudio {
@@ -57,8 +57,6 @@ impl Component for FirstAudio {
         mut ctx: ComponentCtx,
     ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
         Box::pin(async move {
-            let wakes = input(Input::Activity(ActivityEvent::MicInUseElsewhere(false)));
-            ctx.inputs.send(wakes).unwrap();
             let told = timeout(HANG, ctx.effects.recv()).await.expect("told nothing").unwrap();
             self.0.set(told.body).unwrap();
             Err(ComponentError { component: "first_audio", message: "told".to_owned() })

@@ -1336,6 +1336,51 @@ Every pull request also meets the rules section 6.1 sets for every package.
     there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
     failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
     `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+- `wp2/first-step`: the core takes its first step as soon as a run starts. The driver waited for
+  an input before it stepped the core, while the core starts the speech process, and turns capture
+  off for `--muted`, on its first step, whatever the input. So the models, which take 10 to 20 s to
+  load, began loading only when the brain reported `Ready` or something else sent an input, and a
+  muted run could capture until then. The new `driver::start` closes that.
+  - **The input.** `Timer(TimerId(0))`, which stands for the run's start until an amendment names
+    it (see the decision below). The contracts have no input for "the run has started" and
+    `Core::step` is the core's one way in (section 3.3.3). The core numbers its own timers from 1
+    and does nothing for one it does not know, and timers are the one family the driver makes
+    itself. An empty `Store` `Loaded`, a reading or a key press would each say something untrue. It
+    is `seq` 1 and recorded, so a strict replay takes the same first step (section 3.3.16).
+  - **The order.** The core steps before any component starts, and what it asks for is in their
+    queues before the first of them runs, so the audio component's queue starts with a resumed
+    mute (the core interrupts unfinished jobs first, whose effects go to other queues). Nothing
+    empties a queue yet, so each has room for all of the first step's effects, and never less
+    than `Limits::effects`, for the whole run.
+  - **Once.** A driver is used up by its run. A speech process that exits is told to restart by a
+    core that has taken its first step; a new core has a new driver. A run asked to stop before it
+    starts takes no step and starts nothing.
+  - **The microphone** (`eileen-audio`, WP4's file). The audio component opened it before it looked
+    at its first effect, so it now takes a mute that already waits first: a run that starts muted
+    does not open it until the user unmutes. This closes the gap WP1's file names under invariant
+    9 (a resumed core's microphone captured until an input came).
+  - **The simulator** is unchanged but for three comments. It steps the core itself, with the first
+    input a test or a seed gives, and the first step is the same whatever that input is; another
+    one ahead of it would move every seed for nothing.
+  - **Read** (ideas only; no code was copied): iced (commit 1778a675d3: `winit/src/lib.rs`), Bevy
+    (commit addd6a4822: `crates/bevy_app/src/main_schedule.rs`), Home Assistant (commit
+    c26a7bc568: `homeassistant/core.py`) and controller-runtime (commit 2d47743cb3:
+    `pkg/internal/controller/controller.go`).
+  - **Taken.** iced runs what its program's boot asks for before it takes the first event; Bevy
+    runs its startup schedules once, ahead of the first update; controller-runtime makes its queue
+    before what fills it, and starts once.
+  - **Better here.** Those first steps are code beside the loop, which no recording holds: here it
+    is an input like any other. What it asks for waits for the parts before they start, where Home
+    Assistant announces its start once its parts are up.
+  - **Tests.** `driver::tests::starting` (eight) in `eileen-runtime`,
+    `it::run::a_run_started_muted_first_tells_the_microphone_to_stop` in `eileen-cli`, whose
+    stand-in no longer wakes the core, and
+    `it::speech_pipe::a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted`
+    in `eileen-audio`. Tests that count steps count one more.
+  - **Not here.** An input that says "the run has started", which needs an amendment (decision
+    below). A scenario replayer synthesizes its timers and never takes them from a recording, so it
+    has to give its fresh core this first step itself.
+
 - `wp2/real-sound` (feature, a part of W1 order item 13, ahead of `wp2/s1-live`): a normal
   `eileen run` hears the default microphone and speaks through the default speakers.
   `eileen-cli`'s `wiring::sound` gives the audio component its ends after the routes' files are
@@ -1847,6 +1892,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     terminal is never wrapped, so on one of 80 columns or more every row starts with the
     view's own label. The cost is that a long summary or narration shows only its start;
     the store keeps the whole text.
+- `wp2/first-step`: the first input of every run is `Timer(TimerId(0))`, a number the core never
+  gives a timer of its own (`driver::tests::starting` holds it to that). `TimerId`'s comment says "a
+  timer the core set", so this stretches it. Proposed as an amendment: an `Input` variant for the
+  start of a run in section 3.3.3, or a sentence there that keeps number 0 for it, and in section
+  3.3.16 that a scenario's fresh core gets the same first step. Until then `TimerId(0)` stands for
+  the run's start, a reader of a recording must not take that first timer for one the core set,
+  and the driver's constant is the one place that names it.
 
 ## Outcome
 
