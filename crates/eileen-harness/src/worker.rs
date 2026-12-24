@@ -187,6 +187,7 @@ fn needs_init(line: &Line) -> bool {
         | Line::Malformed { .. } => true,
         Line::Result(result) => !result.is_error,
         Line::Init(_)
+        | Line::CallFailed(_)
         | Line::RateLimit(_)
         | Line::HookStarted(_)
         | Line::HookResponse(..)
@@ -233,6 +234,8 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
         WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
         WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
         WorkerRefusal::CliTooOld => DriverError::CliTooOld,
+        WorkerRefusal::Account(problem) => DriverError::Account(problem),
+        WorkerRefusal::TimedOut => DriverError::SilenceDeadline,
     }
 }
 

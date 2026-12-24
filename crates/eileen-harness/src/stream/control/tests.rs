@@ -79,6 +79,7 @@ fn summary(line: &Line) -> String {
         Line::Malformed { .. } => "malformed".to_owned(),
         other @ (Line::Init(_)
         | Line::Assistant(_)
+        | Line::CallFailed(_)
         | Line::ToolResults(_)
         | Line::TextDelta(_)
         | Line::Partial
