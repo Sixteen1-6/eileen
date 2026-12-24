@@ -45,6 +45,7 @@ use eileen_contracts::jobs::Tier;
 use crate::draw::{Frame, Rect};
 use crate::layout::{Screen, Standing, layout};
 use crate::protocol::{LineError, decode_state, encode_input};
+use crate::text::TextMeasure;
 
 /// The least time a control shows before a click on it can allow, answer or start something.
 pub const MIN_SETTLE: Duration = Duration::from_millis(500);
@@ -55,11 +56,13 @@ pub const UNMUTE_SETTLE: Duration = Duration::from_secs(1);
 
 /// The HUD process's state between events. What it is told happened "at" a time is on one clock,
 /// the time since the process started, which never goes back; the wall clock is only for the
-/// countdowns to a deadline.
+/// countdowns to a deadline. `T` is the engine that draws the frames' texts.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Session {
+pub struct Session<T> {
     /// The monitor the HUD is on.
     screen: Screen,
+    /// Asked how much room each text takes.
+    text: T,
     /// How long a control must have shown, and how far apart clicks must be.
     settle: Duration,
     /// The last state the core sent that the HUD could read.
@@ -109,14 +112,15 @@ pub enum Click {
     Refused(LineError),
 }
 
-impl Session {
+impl<T: TextMeasure> Session<T> {
     /// A HUD on `screen` with nothing to draw until the core sends a state. `double_click` is the
     /// system's double-click time (`GetDoubleClickTime` on Windows), which people who click more
-    /// slowly set higher.
+    /// slowly set higher. `text` is the engine that draws the frames.
     #[must_use]
-    pub fn new(screen: Screen, double_click: Duration) -> Self {
+    pub fn new(screen: Screen, double_click: Duration, text: T) -> Self {
         Self {
             screen,
+            text,
             settle: double_click.max(MIN_SETTLE),
             state: None,
             standing: Standing::Latest,
@@ -171,7 +175,7 @@ impl Session {
     /// Lays the state out again at `now`, for the countdowns.
     pub fn tick(&mut self, now: WallTime) {
         let Some(state) = &self.state else { return };
-        let frame = layout(state, self.standing, &self.screen, now);
+        let frame = layout(state, self.standing, &self.screen, now, &self.text);
         self.on_screen &= self.frame.as_ref() == Some(&frame);
         self.frame = Some(frame);
     }
@@ -333,7 +337,8 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
     let (Some(last), Some(now)) = (last, now) else { return false };
     match (last, now) {
         (HudPanel::Markdown(last), HudPanel::Markdown(now)) => now.get().starts_with(last.get()),
-        (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
+        (HudPanel::Error { id: last, .. }, HudPanel::Error { id: now, .. })
+        | (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
         | (HudPanel::ContactSheet { id: last, .. }, HudPanel::ContactSheet { id: now, .. })
         | (HudPanel::SessionQuestion { id: last, .. }, HudPanel::SessionQuestion { id: now, .. }) => {
             last == now
@@ -347,7 +352,6 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
             HudPanel::RouteProposal { proposal: last, .. },
             HudPanel::RouteProposal { proposal: now, .. },
         ) => last == now,
-        (HudPanel::Error { .. }, HudPanel::Error { .. }) => last == now,
         _ => discriminant(last) == discriminant(now),
     }
 }

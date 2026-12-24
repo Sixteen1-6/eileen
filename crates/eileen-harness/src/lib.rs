@@ -297,7 +297,7 @@ pub use brain::{
 pub use doing::Doing;
 use eileen_contracts::config::{ApprovalsConfig, McpConfig, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
-use eileen_contracts::harness::BrainExit;
+use eileen_contracts::harness::{AccountProblem, BrainExit};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
 use eileen_supervisor::ipc::Jobs;
@@ -489,6 +489,10 @@ pub enum DriverError {
     /// The CLI may stay up after one, so the brain is killed there (section 3.3.8).
     #[error("the CLI is not signed in, or its sign-in does not work")]
     SignedOut,
+    /// A turn showed that the vendor does not serve the account the CLI is signed in to, so the
+    /// session is killed there, as for a missing sign-in.
+    #[error("the vendor does not serve the account: {0:?}")]
+    Account(AccountProblem),
     /// A session token could not be registered with the redactor, so the session would log it
     /// in clear.
     #[error("a session token could not be registered with the redactor")]
@@ -521,8 +525,9 @@ pub enum DriverError {
     /// A write to the session's stdin did not finish within its deadline.
     #[error("a write to the session's stdin passed its deadline")]
     WriteDeadline,
-    /// A brain's turn gave nothing for as long as its silence may last (section 2.3).
-    #[error("the brain turn passed its silence deadline")]
+    /// A turn gave nothing for as long as its silence may last: a brain's (section 2.3), or the
+    /// first of a worker's job (section 3.3.8).
+    #[error("the turn passed its silence deadline")]
     SilenceDeadline,
 }
 
@@ -535,6 +540,7 @@ impl DriverError {
             }
             Self::CliTooOld => BrainExit::CliTooOld,
             Self::SignedOut => BrainExit::SignedOut,
+            Self::Account(problem) => BrainExit::Account(problem),
             Self::ReadyDeadline { .. } | Self::SilenceDeadline => BrainExit::TimedOut,
             Self::RouteUnavailable { .. } => BrainExit::BadSetting,
             Self::NotBrain

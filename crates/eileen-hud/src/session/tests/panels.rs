@@ -8,8 +8,9 @@ use eileen_contracts::record::BlobRef;
 use eileen_contracts::schema::catalogue;
 use serde_json::{Value, json};
 
-use super::{DESKTOP, click, confirm, find, not_for_eileen, reply, show, showing};
-use crate::session::{MIN_SETTLE, Session, same_panel};
+use super::{DESKTOP, Session, click, confirm, find, not_for_eileen, reply, show, showing};
+use crate::session::{MIN_SETTLE, same_panel};
+use crate::text::FixedWidth;
 
 #[test]
 fn close_stays_settled_while_its_panel_is_the_one_the_user_saw() {
@@ -28,7 +29,7 @@ fn close_stays_settled_while_its_panel_is_the_one_the_user_saw() {
 
     // In a bottom corner the panel grows upwards, and Close moves with each line of a reply.
     let mut reads = String::from("- One file");
-    let mut session = Session::new(DESKTOP, MIN_SETTLE);
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     let mut places = BTreeSet::new();
     for ms in (0..1_000).step_by(100) {
         let mut grown = reply(&reads);
@@ -83,7 +84,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
             "from_app_vendor": false, "verified": false, "package": null, "source_url": "",
             "note": note}})
     };
-    let error = |sentence: &str| json!({"error": {"sentence": sentence, "fix_label": null}});
+    let error = |id: u64, sentence: &str| json!({"error": {"id": id, "sentence": sentence, "fix_label": null}});
     let asks = |id: u64, question: &str| json!({"session_question": {"id": id, "repo": null, "question": question}});
     let about =
         |channel: &str| json!({"about": {"version": "0.1.0", "channel": channel, "credits": []}});
@@ -114,7 +115,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
             Some(route_proposal(other_route, "a")),
         ),
         (voices(&["a"]), voices(&["b"]), None),
-        (error("a"), error("a"), Some(error("b"))),
+        (error(1, "a"), error(1, "b"), Some(error(2, "a"))),
         (about("a"), about("b"), None),
         (asks(1, "a"), asks(1, "b"), Some(asks(2, "a"))),
         (machine("a"), machine("b"), None),

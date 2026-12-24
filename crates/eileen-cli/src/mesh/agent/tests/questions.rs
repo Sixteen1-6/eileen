@@ -126,6 +126,19 @@ fn a_question_closes_when_the_session_gives_up_on_its_use() {
     bench.acts();
     bench.call(4, ASK_USER, json!({"question": "Go on?"}));
     assert_eq!(bench.acts(), [refused(4, NOT_NOW)]);
+
+    // A CLI that has one id twice. Nothing it asked stays open behind the result.
+    let mut bench = Bench::working();
+    bench.hook(1, ASK_USER_THERE);
+    bench.ask(1, "Go on?");
+    bench.acts();
+    bench.call(1, ASK_USER, json!({"question": "Go on?"}));
+    assert_eq!(bench.acts(), [refused(1, NOT_NOW)], "both are one use");
+    bench.ask(1, "Go on?");
+    bench.acts();
+    bench.did(result(1, false));
+    let closed = |number| [refused(1, WITHDRAWN), unanswered(number)];
+    assert_eq!(bench.acts(), [&closed(1)[..], &closed(2), &[tells(1, false)]].concat());
 }
 
 #[test]
