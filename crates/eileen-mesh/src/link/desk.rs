@@ -51,14 +51,21 @@ pub struct Desk {
 
 impl Desk {
     /// Opens an offer at `now`, in place of any other. `expected` is the fingerprint the QR code
-    /// carried, when the code came from one.
+    /// carried, when the code came from one. Gives the offer too, which can be taken back alone:
+    /// claim it.
     ///
     /// While it is open, whoever can connect learns this machine's public key, which is what the
     /// other machine is to pin.
-    pub fn open(&mut self, code: PairingCode, expected: Option<Fingerprint>, now: Duration) {
+    pub fn open(
+        &mut self,
+        code: PairingCode,
+        expected: Option<Fingerprint>,
+        now: Duration,
+    ) -> Offer {
         self.withdraw();
-        let inner = Inner { code, expected, used: AtomicBool::new(false) };
-        self.offer = Some((Offer(Arc::new(inner)), now.saturating_add(CODE_LIFETIME)));
+        let offer = Offer(Arc::new(Inner { code, expected, used: AtomicBool::new(false) }));
+        self.offer = Some((offer.clone(), now.saturating_add(CODE_LIFETIME)));
+        offer
     }
 
     /// Withdraws the offer, if one is open, also from the connections that try it now.
