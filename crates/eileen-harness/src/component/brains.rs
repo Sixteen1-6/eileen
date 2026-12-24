@@ -592,11 +592,12 @@ impl Answering<'_> {
     }
 }
 
-/// Resolves once the slot is stopped while its process is not yet ready.
+/// Resolves once the slot is stopped while its process is not yet ready. A flag whose sender has
+/// gone is as good as set, as in `super::cancelled_while_starting`.
 async fn stopped_while_starting(stop: &mut watch::Receiver<bool>, ready: &AtomicBool) {
-    // A ready process's loop sees the same flag and stops it. The flag's sender goes only when
-    // the slot is dropped, after a shutdown's abort.
-    if !stop_set(stop).await || ready.load(Ordering::Acquire) {
+    let _set_or_gone = stop_set(stop).await;
+    // A ready process's loop sees the same flag and stops it.
+    if ready.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
     }
 }

@@ -959,6 +959,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
     snapshots of the settings.
 
+- `amend/gone-flag` (`type: amendment`): a session that was still starting could outlive the
+  component that started it. Found while a Mesh node, which can drop its component, was reviewed.
+  - Every session runs on a task of its own. When the component's task is dropped or aborted, and not
+    told to end, nobody aborts those tasks, and the sender of their cancel flags goes with it. A ready
+    session took a flag without a sender for a cancel. One that was still starting took it for an
+    ordinary shutdown, waited to be aborted, and its CLI ran on until the start's own deadline.
+  - Now it is a cancel there too, for a worker and for the brain.
+  - Tests:
+    `eileen-stub-harness::it::component::a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting`
+    and
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting`.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

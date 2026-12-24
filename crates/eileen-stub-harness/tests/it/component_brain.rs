@@ -499,6 +499,20 @@ async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints(
 }
 
 #[tokio::test]
+async fn a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting() {
+    let dir = Scratch::new();
+    let harness = Harness::playing(&dir, None, PENDING, LONG_START);
+    timeout(HANG, harness.endpoints.opened.notified()).await.expect("the brain never opened");
+    harness.run.abort();
+    let closed = async {
+        while harness.endpoints.calls() != ["open 1", "close 1"] {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, closed).await.expect("its process went on without the component");
+}
+
+#[tokio::test]
 async fn a_turn_waiting_for_a_brain_that_never_gets_ready_ends_with_the_exit_that_says_why() {
     // Its start takes too long: `eileen` stays pending, or its model's lookup never answers.
     for model in [MODEL, "fast"] {

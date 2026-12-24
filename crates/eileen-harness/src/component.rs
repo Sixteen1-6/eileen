@@ -350,11 +350,14 @@ async fn drive(
     }
 }
 
-/// Resolves once the session is cancelled while none of its processes is past `Ready`.
+/// Resolves once the session is cancelled while none of its processes is past `Ready`. A flag whose
+/// sender has gone is as good as set: the component's own task was dropped before it could abort
+/// this one, and nobody is left to cancel the session.
 async fn cancelled_while_starting(cancel: &mut watch::Receiver<bool>, ready: &AtomicBool) {
+    let _set_or_gone = cancel_set(cancel).await;
     // A ready process's loop sees the same flag first and ends the session, so this need not
-    // look again. The flag's sender goes only at shutdown, which aborts this task.
-    if !cancel_set(cancel).await || ready.load(Ordering::Acquire) {
+    // look again.
+    if ready.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
     }
 }

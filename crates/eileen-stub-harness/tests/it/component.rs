@@ -407,6 +407,19 @@ async fn a_cancel_while_the_session_starts_ends_it_at_once_and_closes_its_endpoi
     assert_eq!(harness.stop().await, both);
 }
 
+#[tokio::test]
+async fn a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting() {
+    let dir = Scratch::new();
+    let mut harness =
+        Harness::within(&dir, "driver-pending.ndjson", Endpoints::default(), LONG_START);
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    harness.opened().await;
+    harness.run.abort();
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None }, "no readiness first");
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "its process is gone, and its endpoints closed");
+}
+
 #[test]
 fn a_command_past_a_full_queue_cancels_the_session_rather_than_losing_it() {
     let dir = Scratch::new();
