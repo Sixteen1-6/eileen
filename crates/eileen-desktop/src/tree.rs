@@ -485,7 +485,7 @@ fn name(info: &ElementInfo) -> String {
 
 /// The first `longest` characters of a text from the screen, without what cannot be read: control
 /// and formatting characters, and the private-use characters apps draw icons with.
-fn clean(text: &str, longest: usize) -> String {
+pub(crate) fn clean(text: &str, longest: usize) -> String {
     let is_icon = |c: &char| matches!(u32::from(*c), 0xE000..=0xF8FF | 0xF_0000..=0x10_FFFF);
     let text = sanitize(text, longest);
     let shown: String = text.get().chars().filter(|c| !is_icon(c)).collect();

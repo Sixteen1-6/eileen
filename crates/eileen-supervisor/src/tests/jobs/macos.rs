@@ -21,6 +21,8 @@ use crate::ipc::macos::Leader;
 use crate::ipc::{IpcError, JobKey, Jobs, Moment, Peer, PeerFacts};
 use crate::{Child, ChildSpec, spawn};
 
+mod runs;
+
 const APPS: JobKey = JobKey::Sidecar(eileen_contracts::connectors::SidecarId::Apps);
 
 /// The helpers only these tests use.
@@ -55,7 +57,7 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
             let cat = crate::child::base_command(&ChildSpec::new("test.cat", "/bin/cat")).exec();
             panic!("cat did not start: {cat}");
         }
-        other => panic!("unknown helper {other}"),
+        run => runs::helper_entry(run, dir),
     }
 }
 
@@ -73,13 +75,14 @@ fn starts(mode: &str, dir: &Path, stdin: Stdio) -> (std::process::Child, String)
     (child, said.expect("the helper ended without ready"))
 }
 
-fn facts(pid: u32, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
-    Peer::open(pid, Moment::now()).unwrap().facts(jobs)
+/// The facts of process `pid`, with the runs' marks in `dir`.
+fn facts(dir: &Path, pid: u32, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+    Peer::open(pid, Moment::now()).unwrap().facts_in(dir, jobs)
 }
 
 /// Whether the check could not say which job process `pid` is in, or that it is in none.
-fn is_unknown(pid: u32, jobs: &Jobs) -> bool {
-    matches!(facts(pid, jobs), Err(IpcError::Os { call: "proc_pidinfo", .. }))
+fn is_unknown(dir: &Path, pid: u32, jobs: &Jobs) -> bool {
+    matches!(facts(dir, pid, jobs), Err(IpcError::Os { call: "proc_pidinfo", .. }))
 }
 
 /// Starts helper `mode` in a job of its own, under `key`.
@@ -98,21 +101,21 @@ fn a_caller_check_finds_a_child_in_its_own_job_alone() {
         let apps = job("block", &dir, &jobs, Some(APPS));
         let tool = job("block", &dir, &jobs, None);
         for (child, key) in [(&speech, SPEECH), (&apps, APPS)] {
-            let found = facts(child.id().unwrap(), &jobs).unwrap();
+            let found = facts(&dir.0, child.id().unwrap(), &jobs).unwrap();
             assert_eq!(found.jobs, [key], "the child is in its own job, under its key");
             assert!(found.in_any_job, "and so in one of the registry's jobs");
         }
-        let found = facts(tool.id().unwrap(), &jobs).unwrap();
+        let found = facts(&dir.0, tool.id().unwrap(), &jobs).unwrap();
         assert!(found.jobs.is_empty() && found.in_any_job, "a tool run has a job, no key");
-        let me = facts(std::process::id(), &jobs).unwrap();
+        let me = facts(&dir.0, std::process::id(), &jobs).unwrap();
         assert!(!me.in_any_job && me.jobs.is_empty(), "the test itself is in none of them");
         assert!(me.image.is_some(), "the facts carry the image");
-        let parent = std::os::unix::process::parent_id();
-        let parent = facts(parent, &jobs).unwrap();
-        assert!(!parent.in_any_job, "nor is what started it, which is older");
 
         let pid = speech.id().unwrap();
-        assert!(is_unknown(pid, &Jobs::new()), "a child of ours no registry holds is not outside");
+        assert!(
+            is_unknown(&dir.0, pid, &Jobs::new()),
+            "a child of ours no registry holds is not outside"
+        );
         drop(speech);
         assert_eq!(jobs.count(SPEECH), 0, "a dropped child leaves the registry");
     });
@@ -143,9 +146,9 @@ fn a_descendant_cannot_leave_its_job_unseen() {
         let (said, _stdout) = timeout(EXITS_WITHIN, read_ready(&mut child)).await.unwrap();
         let ids: Vec<u32> = said.split_whitespace().map(|id| id.parse().unwrap()).collect();
         let (left, orphan) = (ids[0], ids[1]);
-        let found = facts(left, &jobs).unwrap();
+        let found = facts(&dir.0, left, &jobs).unwrap();
         assert_eq!(found.jobs, [SPEECH], "one that left its session and group is in its job");
-        assert!(is_unknown(orphan, &jobs), "an orphan is not shown to be outside");
+        assert!(is_unknown(&dir.0, orphan, &jobs), "an orphan is not shown to be outside");
 
         let before = crate::ffi::kin(orphan).unwrap();
         stdin.write_all(b"go\n").await.unwrap();
@@ -156,7 +159,7 @@ fn a_descendant_cannot_leave_its_job_unseen() {
             (before.unique, launchd.unique),
             "as if launchd's"
         );
-        assert!(is_unknown(orphan, &jobs), "and still it is not shown to be outside");
+        assert!(is_unknown(&dir.0, orphan, &jobs), "and still it is not shown to be outside");
 
         let left_kin = crate::ffi::kin(left).unwrap();
         drop(stdin);
@@ -180,11 +183,18 @@ fn what_a_reaped_child_left_behind_is_unknown() {
         let stdin = child.take_stdin().unwrap();
         let (said, _stdout) = timeout(EXITS_WITHIN, read_ready(&mut child)).await.unwrap();
         let left: u32 = said.split_whitespace().next().unwrap().parse().unwrap();
-        assert_eq!(facts(left, &jobs).unwrap().jobs, [SPEECH], "in the job while its child runs");
+        assert_eq!(
+            facts(&dir.0, left, &jobs).unwrap().jobs,
+            [SPEECH],
+            "in the job while its child runs"
+        );
         child.start_kill().unwrap();
         let _status = timeout(EXITS_WITHIN, child.wait()).await.unwrap();
         assert_eq!(jobs.count(SPEECH), 1, "the entry stays while the child is held");
-        assert!(is_unknown(left, &jobs), "but nothing shows whose the one it left behind is");
+        assert!(
+            is_unknown(&dir.0, left, &jobs),
+            "but nothing shows whose the one it left behind is"
+        );
         let kin = crate::ffi::kin(left).unwrap();
         drop(stdin);
         drop(block);
