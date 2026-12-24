@@ -1375,8 +1375,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     it still prints only its new end; telling the two apart needs the line's owner in the HUD's
     state, a contract change.
   - **The brain.** A question for the brain gets one line when it is not ready: still starting at
-    the run's start, or starting again after the core said it stopped (the one error whose fix is
-    `eileen doctor claude`, since the contract has no kind of its own for it), until `BrainReady`.
+    the run's start, or starting again after the core said it stopped (`BrainStopped`, since
+    `wp3/brain-exit-reasons`; before, the one error whose fix is `eileen doctor claude`), until
+    `BrainReady`. The second promises the answer or why there is none, since a start that fails
+    again ends the question with the reason.
   - **Not her name, or not for her.** Greyed words of a turn the bus had routed (an unsure turn
     sent to the brain) are told as words she took as not meant for her, not as words without her
     name. Words the HUD cut are counted as `N+`.
@@ -1392,12 +1394,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Tests.** `console::tests::screen` (fifteen) and
     `cli::run::view::tests::a_part_that_shows_and_says_keeps_its_effects_and_the_console_tells_them_too`
     in `eileen-runtime`; `it::run::e2e` in `eileen-cli` reads the new lines around the talk.
-  - **Amendments it asks for.** Section 3.5's row still says that `--console` prints "what is
-    heard, what Eileen says and the jobs, one line each"; it should add what she is doing and that
-    an answer is printed whole. And `BrainEvent::Exited` carries only an exit code, so the core
-    cannot say why the brain stopped (no `claude`, signed out, not ready in time) and the console
-    sends the user to `eileen doctor claude`: a `reason` there, which `eileen-harness` knows and
-    now only logs, would let the sentence name it.
+  - **Amendments it asked for**, both in `amend/console` (#979). Section 3.5's row now says that
+    `--console` prints what she is doing or why she does not answer, and an answer and an error
+    whole. And `BrainEvent::Exited` carries a `reason`, since with an exit code alone the core
+    could not say why the brain stopped (no `claude`, signed out, not ready in time):
+    `wp3/brain-exit-reasons` fills it, and the error the console prints names it.
   - **Not here.** A microphone that gives no sound (no device, no permission) is in no state the
     core has, so "listening" is as much as the console knows. A run on an OS with no speech process
     says that speech loads, and after two minutes that it starts again. The console does not say

@@ -1,0 +1,186 @@
+# Fuzzing, for the workflows that call it (BUILD.md section 4.6). `long.yml` runs it on demand and
+# for the `fuzz-10m` label. `plan` picks the targets and splits them over the runners. Each runner
+# fuzzes four at once, one on each of its processors, and up to an hour's worth of them: building
+# the crates under them takes longer than most runs, so it is done once a runner and not once a
+# target. A runner's summary is the report `cargo xtask fuzz` writes: how much each target ran and,
+# for a failure, how to replay it. The inputs a failed runner found, its logs and its report are
+# kept as an artifact.
+#
+# It builds without a cache: a fuzzing key would take part of the 10 GB the lanes of every pull
+# request share, to save minutes of a run that takes an hour. Nor may it write one: `ref` can name
+# anybody's commit, and code that runs for `main` could leave something in a cache that `main` and
+# every pull request restore.
+name: fuzz
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit, branch or tag to fuzz (empty for the one the run is for)
+        type: string
+        default: ""
+      targets:
+        description: Target names separated by spaces, "every", or "touched" for a change's own
+        type: string
+        required: true
+      base:
+        description: The commit that the changes of "touched" are counted from
+        type: string
+        default: ""
+      minutes:
+        description: Minutes per target, 1 to 300
+        type: string
+        default: "10"
+
+permissions: {}
+
+cache-mode: none
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      parts: ${{ steps.plan.outputs.parts }}
+      timeout: ${{ steps.plan.outputs.timeout }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+          # `--touched` counts from the merge base with the base commit.
+          fetch-depth: 0
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Pick the targets and split them over the runners
+        id: plan
+        env:
+          TARGETS: ${{ inputs.targets }}
+          BASE: ${{ inputs.base }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          case "$MINUTES" in
+            [1-9] | [1-9][0-9] | [12][0-9][0-9] | 300) ;;
+            *)
+              echo "::error::The minutes are not a whole number from 1 to 300"
+              exit 1
+              ;;
+          esac
+          # xtask says what went wrong on its standard output, which `$(...)` would swallow.
+          xtask() {
+            local output code=0
+            output="$(cargo --locked xtask "$@")" || code=$?
+            if [ "$code" -eq 0 ]; then echo "$output"; else echo "$output" >&2; fi
+            return "$code"
+          }
+          every="$(xtask fuzz --list)"
+          case "$TARGETS" in
+            every) names="$every" ;;
+            touched) names="$(xtask fuzz --touched --base "$BASE")" ;;
+            *)
+              names="$(tr -s '[:space:]' '\n' <<< "$TARGETS" | sed '/^$/d' | sort --unique)"
+              unknown="$(grep --line-regexp --invert-match --fixed-strings --regexp="$every" \
+                <<< "$names" | paste -s -d ' ' -)" || true # grep fails when it prints nothing
+              if [ -n "$unknown" ]; then
+                echo "::error::Not in \`cargo xtask fuzz --list\`: $unknown"
+                exit 1
+              fi
+              ;;
+          esac
+          if [ -z "$names" ]; then
+            if [ "$TARGETS" != touched ]; then
+              echo "::error::Name at least one fuzz target"
+              exit 1
+            fi
+            echo "The change touches no fuzz target that reads its input, so nothing was fuzzed." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rounds=$((MINUTES < 60 ? 60 / MINUTES : 1))
+          parts="$(jq --raw-input --null-input --compact-output --argjson size $((4 * rounds)) '
+            [inputs | select(. != "")] as $names
+            | [range(0; $names | length; $size) as $at | $names[$at:$at + $size] | join(" ")]
+            | to_entries | map({part: (.key + 1), targets: .value})
+          ' <<< "$names")"
+          commit="$(git rev-parse HEAD)"
+          {
+            # Every runner fuzzes this commit, also when a branch moves on meanwhile.
+            echo "commit=$commit"
+            echo "parts=$parts"
+            # xtask stops a target 45 minutes after its time is up, and the last ones may start
+            # as late as that. The other 10 minutes are the job's setup.
+            echo "timeout=$((rounds * MINUTES + (rounds > 1 ? 100 : 55)))"
+          } >> "$GITHUB_OUTPUT"
+          echo "$MINUTES minutes for each target of $parts at $commit"
+
+  fuzz:
+    name: fuzz ${{ matrix.part }}
+    needs: plan
+    if: needs.plan.outputs.parts != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # GitHub runs 20 jobs of this account at once, and pull requests need most of them.
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+      - name: Install the toolchains and cargo-fuzz
+        uses: $/.github/actions/cargo-fuzz
+        timeout-minutes: 10
+      - name: Fuzz
+        id: fuzz
+        env:
+          TARGETS: ${{ matrix.targets }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          read -r -a targets <<< "$TARGETS"
+          # An input can print anything, and GitHub takes some lines of a log for commands.
+          token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "::stop-commands::$token"
+          code=0
+          cargo --locked xtask fuzz "${targets[@]}" --minutes "$MINUTES" || code=$?
+          echo "::$token::"
+          exit "$code"
+      - name: Put the report in the summary
+        if: always() && steps.fuzz.outcome != 'skipped'
+        env:
+          ARTIFACT: fuzz-${{ matrix.part }}
+        run: |
+          report=fuzz/target/fuzz-report.md
+          if [ -e "$report" ]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The run ended before its report. See this job's log and, for the targets that" \
+              "had started, their logs and failing inputs in the artifact \`$ARTIFACT\`." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the failing inputs, the logs and the report
+        if: always() && steps.fuzz.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.part }}
+          path: |
+            fuzz/artifacts/
+            fuzz/target/fuzz-logs/
+            fuzz/target/fuzz-report.md
+          if-no-files-found: ignore

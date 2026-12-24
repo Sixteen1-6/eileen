@@ -29,6 +29,7 @@ pub mod brain;
 pub mod desktop;
 pub mod dev;
 pub mod learn;
+pub mod mesh;
 pub mod session;
 pub mod worker;
 
@@ -299,17 +300,19 @@ pub fn input_schemas() -> BTreeMap<&'static str, ToolInput> {
     apps::inputs(&mut out);
     learn::inputs(&mut out);
     session::inputs(&mut out);
+    mesh::inputs(&mut out);
     dev::inputs(&mut out);
     out
 }
 
-/// The result schema of each op of the brain and desktop tools that has a result struct, by tool
-/// and op; the empty tag for a tool without ops, as in [`OpSpec::op`]. `apps` joins when its
+/// The result schema of each op of the brain, desktop and mesh tools that has a result struct, by
+/// tool and op; the empty tag for a tool without ops, as in [`OpSpec::op`]. `apps` joins when its
 /// module gives its table, before any of its tools is served.
 #[must_use]
 pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
     let mut out = brain::output_schemas();
     out.extend(desktop::output_schemas());
+    out.extend(mesh::output_schemas());
     out
 }
 
@@ -341,6 +344,7 @@ pub const fn toolset_members(toolset: Toolset) -> &'static [&'static str] {
         Toolset::Apps => APPS_TOOLS,
         Toolset::Learn => LEARN_TOOLS,
         Toolset::Session => SESSION_TOOLS,
+        Toolset::Mesh => MESH_TOOLS,
         Toolset::Dev => DEV_TOOLS,
     }
 }
@@ -437,6 +441,19 @@ const SESSION_TOOLS: &[&str] = &[
     "session_handoff",
     "session_ask",
     "session_skills",
+];
+
+/// The `mesh` toolset.
+const MESH_TOOLS: &[&str] = &[
+    "mesh_list",
+    "mesh_start",
+    "mesh_tell",
+    "mesh_answer",
+    "mesh_wait",
+    "mesh_recap",
+    "mesh_read",
+    "mesh_interrupt",
+    "mesh_stop",
 ];
 
 /// The `dev` toolset.

@@ -181,11 +181,7 @@ mod tests {
         let steps = paths_filter_steps(&ci);
         let names: Vec<&str> =
             steps.iter().flat_map(|s| s.filters.iter().map(|(name, _)| name.as_str())).collect();
-        assert_eq!(
-            names,
-            vec!["every_class", "mesh", "not_docs", "not_scenarios", "not_mesh"],
-            "{steps:#?}"
-        );
+        assert_eq!(names, vec!["every_class", "not_docs", "not_scenarios"], "{steps:#?}");
         assert!(
             steps.iter().all(|s| s.filters.iter().all(|(_, patterns)| !patterns.is_empty())),
             "every filter has patterns: {steps:#?}"
@@ -206,6 +202,7 @@ mod tests {
             "fuzz/Cargo.lock",
             "rust-toolchain.toml",
             "fuzz/rust-toolchain.toml",
+            "fuzz/fuzz_targets/hud_line.rs",
             ".cargo/config.toml",
             ".config/nextest.toml",
             ".github/PULL_REQUEST_TEMPLATE.md",
@@ -218,7 +215,7 @@ mod tests {
             "src/a.MD",
             "a.md/b.txt",
             "xtask/src/lib.rs",
-            "xtask/src/lint_repo/mesh_hosts.rs",
+            "xtask/src/lint_repo/fuzz.rs",
             "xtask/tidy/hosts.toml",
             "deny.toml",
             "other/deny.toml",
@@ -227,21 +224,11 @@ mod tests {
             "scenarios/README.md",
             "scenario.toml",
             "xscenarios/a.toml",
-            "mesh/cli/package.json",
-            "mesh/tui/Cargo.toml",
-            "mesh/README.md",
             "crates/eileen-mesh/src/lib.rs",
             ".github/workflows/ci.yml",
             ".github/workflows/pr-meta.yml",
         ];
         for path in singles {
-            let in_mesh = path.starts_with("mesh/");
-            assert_eq!(filter_hits(&steps, "not_mesh", &[path]), !in_mesh, "{path}");
-            assert_eq!(
-                filter_hits(&steps, "mesh", &[path]),
-                in_mesh || path == "deny.toml" || path.starts_with("xtask/"),
-                "{path}"
-            );
             assert_eq!(
                 selects_every_class(path),
                 filter_hits(&steps, "every_class", &[path]),
@@ -261,47 +248,40 @@ mod tests {
     }
 
     /// Feed the real filters into the workflow's Bash step. The event count can be larger
-    /// than the list of paths the API returned, even when every visible path is in Mesh.
+    /// than the list of paths the API returned, even when every visible path is docs.
     #[cfg(unix)]
     #[test]
-    fn ci_routes_mesh_and_rust_on_both_events() {
+    fn ci_routes_the_rust_lanes_on_both_events() {
         let ci = include_str!("../../../.github/workflows/ci.yml");
         let steps = paths_filter_steps(ci);
-        let scratch = crate::repo::mem::ScratchGit::new("mesh-plan");
-        let check = |event: &str, paths: &[&str], count: usize, expected: [&str; 3]| {
+        let scratch = crate::repo::mem::ScratchGit::new("ci-plan");
+        let check = |event: &str, paths: &[&str], count: usize, expected: &str| {
             scratch.write("outputs", "");
             let mut plan = crate::workflows::bash_step("plan", "id: classes", "");
             plan.current_dir(scratch.path());
             plan.env("EVENT_NAME", event).env("CHANGED_FILES", count.to_string());
-            for filter in ["every_class", "mesh", "not_mesh", "not_docs", "not_scenarios"] {
-                plan.env(
-                    filter.to_ascii_uppercase(),
-                    filter_hits(&steps, filter, paths).to_string(),
-                );
+            for filter in ["every_class", "not_docs", "not_scenarios"] {
+                // The filters run only on a pull request, so a push reads them as empty.
+                let hit = match event {
+                    "pull_request" => filter_hits(&steps, filter, paths).to_string(),
+                    _ => String::new(),
+                };
+                plan.env(filter.to_ascii_uppercase(), hit);
             }
             let output = plan.output().expect("run the plan step");
             assert!(output.status.success(), "plan failed: {output:?}");
             let lines = std::fs::read_to_string(scratch.path().join("outputs")).unwrap();
-            for expected in expected {
-                assert!(
-                    lines.lines().any(|line| line == expected),
-                    "{event} ({count}) {paths:?} expected {expected}, got {lines}"
-                );
-            }
+            assert!(
+                lines.lines().any(|line| line == expected),
+                "{event} ({count}) {paths:?} expected {expected}, got {lines}"
+            );
         };
-        let mesh_only = ["mesh=true", "mesh_only=true", "rust=false"];
-        let both = ["mesh=true", "mesh_only=false", "rust=true"];
-        let rust_only = ["mesh=false", "mesh_only=false", "rust=true"];
-        let neither = ["mesh=false", "mesh_only=false", "rust=false"];
         for event in ["pull_request", "push"] {
-            for path in ["mesh/cli/index.ts", "mesh/README.md", "mesh/tui/Cargo.toml"] {
-                check(event, &[path], 1, mesh_only);
-                check(event, &[path, "xtask/src/lib.rs"], 2, both);
-                check(event, &[path, "crates/eileen-core/src/lib.rs"], 2, both);
-            }
             for path in [
-                "deny.toml",
+                "crates/eileen-core/src/lib.rs",
+                "crates/eileen-mesh/src/lib.rs",
                 "xtask/src/lint_repo.rs",
+                "deny.toml",
                 "Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml",
@@ -310,18 +290,18 @@ mod tests {
                 ".github/workflows/ci.yml",
                 ".github/x.md",
             ] {
-                check(event, &[path], 1, both);
+                check(event, &[path], 1, "rust=true");
+                check(event, &["docs/guide.md", path], 2, "rust=true");
             }
-            check(event, &["crates/eileen-core/src/lib.rs"], 1, rust_only);
             for path in ["docs/guide.md", "scenarios/example/a.toml"] {
-                check(event, &[path], 1, if event == "push" { rust_only } else { neither });
+                let expected = if event == "push" { "rust=true" } else { "rust=false" };
+                check(event, &[path], 1, expected);
+                check(event, &[path], 2999, expected);
             }
         }
-        check("pull_request", &["mesh/a"], 2999, mesh_only);
-        check("push", &["mesh/a"], 3000, mesh_only);
-        for path in ["mesh/a", "mesh/README.md", "docs/x.md", "scenarios/x"] {
+        for path in ["docs/x.md", "scenarios/x"] {
             for count in [3000, 3001] {
-                check("pull_request", &[path], count, both);
+                check("pull_request", &[path], count, "rust=true");
             }
         }
     }

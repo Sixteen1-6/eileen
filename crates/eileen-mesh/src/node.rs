@@ -14,7 +14,8 @@
 //! - Every greeting offers a version and a capability that do not exist, so that a node which
 //!   would fail on something newer fails in our tests, not on a person's old computer.
 //! - A machine is a random [`MachineId`], not its key, so a key or its algorithm can change
-//!   without pairing again.
+//!   without pairing again. A [`RunId`] says whether it is still the same run of it, since one
+//!   that started anew has forgotten what it was asked.
 //!
 //! `node::tests` pins what version 1 writes, and what it makes of an earlier and a later release.
 //!
@@ -72,16 +73,14 @@ impl MachineId {
     /// The id of sixteen bytes from the OS's generator, drawn once when the machine is set up.
     #[must_use]
     pub fn from_random(bytes: [u8; 16]) -> Self {
-        Self(format!("{:032x}", u128::from_be_bytes(bytes)))
+        Self(drawn(bytes))
     }
 
     /// Reads an id. Its form is open, so that a later release can draw it another way: 1 to
     /// [`MAX_NAME_BYTES`] lowercase letters, digits and hyphens.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let known = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
-        let fits = (1..=MAX_NAME_BYTES).contains(&text.len()) && text.bytes().all(known);
-        fits.then(|| Self(text.to_owned()))
+        is_drawn(text).then(|| Self(text.to_owned()))
     }
 
     /// The id as it is stored and sent.
@@ -97,11 +96,50 @@ impl fmt::Display for MachineId {
     }
 }
 
+/// The random name of one run of a node, new each time it starts.
+///
+/// A node remembers what it was asked only while it runs. So a request that got no answer may be
+/// made again over a later connection only where the run is the same: another run would do it a
+/// second time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunId(String);
+
+impl RunId {
+    /// The id of sixteen bytes from the OS's generator, drawn once when the node starts.
+    #[must_use]
+    pub fn from_random(bytes: [u8; 16]) -> Self {
+        Self(drawn(bytes))
+    }
+
+    /// Reads an id of the same open form as [`MachineId::parse`]'s.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        is_drawn(text).then(|| Self(text.to_owned()))
+    }
+
+    /// The id as it is sent.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn drawn(bytes: [u8; 16]) -> String {
+    format!("{:032x}", u128::from_be_bytes(bytes))
+}
+
+fn is_drawn(text: &str) -> bool {
+    let known = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    (1..=MAX_NAME_BYTES).contains(&text.len()) && text.bytes().all(known)
+}
+
 /// What this node says of itself, and whom it expects.
 #[derive(Debug, Clone)]
 pub struct About {
     /// This machine.
     pub machine: MachineId,
+    /// This run of its node.
+    pub run: RunId,
     /// Eileen's release, for people to read. Nothing may be decided by it.
     pub release: String,
     /// What this node can do, each with its version.
@@ -118,6 +156,8 @@ pub struct About {
 pub struct Peer {
     /// The other machine.
     pub machine: MachineId,
+    /// This run of its node.
+    pub run: RunId,
     /// Its release, for people to read.
     pub release: String,
     /// The version both speak from here on.

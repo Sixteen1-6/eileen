@@ -12,6 +12,7 @@ use crate::desktop::{
 };
 use crate::ids::{Personal, Untrusted};
 use crate::schema::Registry;
+use crate::tools::desktop::SnapshotId;
 use crate::tools::tool_schema;
 
 mod result_windows;
@@ -58,7 +59,7 @@ pub struct WindowsOutput {
 pub struct IndexedElement {
     /// The index accepted by `desktop_click_element` and the text tools.
     pub index: u32,
-    /// The parent index, when included in the tree.
+    /// The index of the nearest element above it in the same result.
     pub parent: Option<u32>,
     /// The element and the window it belongs to.
     pub info: ElementInfo,
@@ -69,9 +70,14 @@ pub struct IndexedElement {
 /// What `desktop_tree` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TreeOutput {
-    /// Matching elements, parents before children.
+    /// The read the indexes belong to.
+    pub snapshot_id: SnapshotId,
+    /// The elements the outline lists, parents before children: with a query the matching ones and
+    /// those they are under.
     pub elements: Vec<IndexedElement>,
-    /// Whether a limit cut the tree short.
+    /// How many more elements the outline would list for this call.
+    pub left_out: u32,
+    /// Whether anything is missing: some are left out, or the read itself was cut short.
     pub truncated: bool,
 }
 
@@ -265,15 +271,22 @@ pub struct LaunchAppOutput {
     pub candidates: Vec<LaunchCandidate>,
 }
 
-/// The observation that satisfied a wait.
+/// What ended a wait.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitMatch {
-    /// A window opened or took the foreground.
+    /// A window is open or in the foreground.
     Window(#[serde(serialize_with = "result_windows::window")] WindowInfo),
-    /// A selector matched an element.
+    /// An element is in the window.
     Element(IndexedElement),
-    /// The requested window closed, so there is no live window to return.
+    /// An element is not in the window.
+    ElementGone {
+        /// The window.
+        hwnd: i64,
+        /// Whether it was there earlier in the wait. If not, it may be yet to appear.
+        was_there: bool,
+    },
+    /// The window closed, so there is no live window to return.
     WindowClosed {
         /// The handle that disappeared.
         hwnd: i64,
@@ -285,6 +298,14 @@ pub enum WaitMatch {
 pub struct WaitForOutput {
     /// The match, or `None` if the deadline passed.
     pub matched: Option<WaitMatch>,
+    /// Which of the call's conditions it is, counted from 0.
+    pub condition: Option<u8>,
+    /// The last read of the window whose elements the call named, for `desktop_tree`. A matched
+    /// element's index is one of it. `None` when the call named none or no read of it succeeded.
+    pub snapshot_id: Option<SnapshotId>,
+    /// Whether the window holds more than that read took, so that an element nobody found can be
+    /// there.
+    pub truncated: bool,
 }
 
 /// What `desktop_selection` returns.

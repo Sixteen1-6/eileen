@@ -470,14 +470,18 @@ fn speech_held_behind_a_late_end_through_a_call_goes_to_nobody() {
     run.pump();
     // The second command's start leaves long after its frame, so it is marked heard late, and the
     // core keeps call speech it hears late private. The first is lost to the call as well, since
-    // the core judges a call by when an event arrives, and so is a command said after the call
-    // whose start waits behind a late end (the next test; docs/wp/WP4-voice.md, open questions).
+    // it was still open for the core when the call began, and so is a command said after the
+    // call whose start waits behind a late end (the next test; docs/wp/WP4-voice.md, open
+    // questions). The core also judges a call by frame (decision D107), but these inputs carry
+    // no stamps of the call.
     assert_eq!(routed(with_a_call(&run.sent, call, after)), Vec::<String>::new());
 }
 
 #[test]
 fn a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well() {
-    // Today's cost of the stopgap above, pinned until the core judges a call by frame number. The
+    // Today's cost of the stopgap above, pinned until the late mark goes. The core judges a call
+    // by frame number now (decision D107), but the mark stays until the grab notice's latency is
+    // measured on each OS (docs/wp/WP1-core.md, `wp1/call-by-frame`). The
     // first command's words are late, an app takes the microphone and gives it back, and the
     // second is said after the call is over. Its start waits behind the first one's end, so it is
     // marked heard late. The core drops the first as call speech, still thinks late speech may

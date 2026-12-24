@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::process::ExitCode;
 
 use super::{
-    CARGO_FUZZ, REPORT, TAIL_LINES, Work, building, channel, clear, commit, fuzzable, installed,
-    log, prepare, report_on, run_args, targets, work,
+    CARGO_FUZZ, REPORT, TAIL_LINES, Work, building, channel, clear, fuzzable, installed, log,
+    prepare, report_on, run_args, targets, touched, work,
 };
-use crate::cli::GuardOptions;
+use crate::cli::{FuzzCommand, GuardOptions};
 use crate::lint_repo::FuzzEntry;
 use crate::repo::mem::ScratchGit;
 
@@ -19,6 +20,21 @@ fn scratch(label: &str) -> ScratchGit {
     repo.write("Cargo.lock", "version = 4\n");
     repo.write("fuzz/rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-x\"\n");
     repo
+}
+
+/// cargo-fuzz builds the manifest's bins, so the build would miss a target that is none of them.
+#[test]
+fn the_build_misses_no_target_file() {
+    let root = crate::repo_root();
+    let manifest = std::fs::read_to_string(root.join("fuzz/Cargo.toml")).unwrap();
+    let manifest: toml::Table = manifest.parse().unwrap();
+    let bins = manifest["bin"].as_array().unwrap().iter();
+    let mut bins: Vec<&str> = bins.map(|bin| bin["path"].as_str().unwrap()).collect();
+    bins.sort_unstable();
+    let targets = crate::lint_repo::fuzz_entries(&root).unwrap();
+    let files: Vec<String> =
+        targets.keys().map(|target| format!("fuzz_targets/{target}.rs")).collect();
+    assert_eq!(bins, files);
 }
 
 #[test]
@@ -55,12 +71,10 @@ fn cargo_fuzz_runs_in_the_fuzz_workspace_under_its_nightly() {
     assert!(toolchain.starts_with("nightly-"), "a nightly pinned by date: {toolchain}");
     assert_eq!(channel("[toolchain]\nprofile = \"minimal\"\n"), None);
 
-    let asked = GuardOptions::default();
-    let (options, step) = building(Path::new("/repo"), asked, &toolchain);
-    assert_eq!(options, GuardOptions { exclusive: true, ..asked }, "as every release build");
+    let step = building(Path::new("/repo"), &toolchain);
     let args: Vec<String> =
         step.invocation.args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    assert_eq!(args, ["fuzz", "build", "--target", super::host()]);
+    assert_eq!(args, ["fuzz", "build", "--dev", "--target", super::host()]);
     assert_eq!(step.invocation.cwd.as_deref(), Some(Path::new("/repo/fuzz")));
     assert_eq!(step.invocation.env, [("RUSTUP_TOOLCHAIN".into(), toolchain.into())]);
 }
@@ -129,6 +143,57 @@ fn the_list_is_the_repository_s_targets_that_read_their_input() {
 }
 
 #[test]
+fn the_changes_since_a_commit_touch_the_targets_whose_code_they_edit() {
+    const LOCK: &str = "[[package]]\nname = \"a\"\nsource = \"registry\"\n";
+    let repo = scratch("fuzz-since");
+    repo.write("Cargo.lock", LOCK);
+    repo.write("Cargo.toml", "[workspace.dependencies]\nshared = { path = \"crates/shared\" }\n");
+    let fuzz = "one = { path = \"../crates/one\" }\ntwo = { path = \"../crates/two\" }\n";
+    repo.write("fuzz/Cargo.toml", &format!("[dependencies]\n{fuzz}"));
+    for (krate, dependencies) in [("one", "shared.workspace = true\n"), ("two", "")] {
+        let call = format!("{krate}::fuzz_entry::{krate}_line(data)");
+        let target = format!("fuzz_target!(|data: &[u8]| {call});\n");
+        repo.write(&format!("fuzz/fuzz_targets/{krate}_line.rs"), &target);
+        let manifest = format!("[dependencies]\n{dependencies}");
+        repo.write(&format!("crates/{krate}/Cargo.toml"), &manifest);
+        // `two` is a stub.
+        let input = if krate == "two" { "_data" } else { "data" };
+        let entry = format!("pub fn {krate}_line({input}: &[u8]) {{}}\n");
+        repo.write(&format!("crates/{krate}/src/fuzz_entry.rs"), &entry);
+        repo.write(&format!("crates/{krate}/src/lib.rs"), "");
+    }
+    repo.write("crates/shared/src/lib.rs", "");
+    repo.commit("base");
+    let changes = [
+        ("crates/two/src/lib.rs", "// changed\n", &["two_line"][..]),
+        ("crates/shared/src/lib.rs", "// changed\n", &["one_line"]),
+        ("docs/BUILD.md", "changed\n", &[]),
+        ("Cargo.lock", &format!("{LOCK}version = \"2.0.0\"\n"), &["one_line", "two_line"]),
+        ("Cargo.lock", &format!("{LOCK}[[package]]\nname = \"one\"\n"), &[]),
+    ];
+    for (at, (path, text, _)) in changes.iter().enumerate() {
+        repo.branch(&format!("change-{at}"));
+        repo.write(path, text);
+        repo.commit(path);
+        repo.checkout("main");
+    }
+    // What the base gains after a branch left it is not the branch's change.
+    repo.write("Cargo.lock", &format!("{LOCK}version = \"3.0.0\"\n"));
+    repo.commit("meanwhile");
+    for (at, (path, text, expected)) in changes.into_iter().enumerate() {
+        repo.checkout(&format!("change-{at}"));
+        assert_eq!(touched::since(repo.path(), "main"), Ok(names(expected)), "{path}: {text}");
+        let mut out = Vec::new();
+        let command = FuzzCommand::Touched { base: "main".to_owned() };
+        assert_eq!(super::main(repo.path(), &command, &mut out).unwrap(), ExitCode::SUCCESS);
+        let printed = if expected.contains(&"one_line") { "one_line\n" } else { "" };
+        assert_eq!(String::from_utf8(out).unwrap(), printed, "{path}: no stub to fuzz");
+    }
+    let unknown = touched::since(repo.path(), "no-such-commit").unwrap_err();
+    assert!(unknown.contains("`no-such-commit` is not a commit"), "{unknown}");
+}
+
+#[test]
 fn a_run_starts_with_the_root_lockfile_and_no_earlier_report() {
     let repo = scratch("fuzz-prepare");
     let root = repo.path();
@@ -155,7 +220,6 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
     let repo = scratch("fuzz-report");
     let all = names(&["good", "bad", "gone", "late"]);
     clear(repo.path(), &all).unwrap();
-    let workspace = repo.path().join("fuzz");
     // An input found again has the name it had, so it is the log that says what this run found.
     repo.write(&format!("fuzz/artifacts/bad/{FOUND}"), "found by this run");
     repo.write("fuzz/artifacts/good/crash-0102030405060708090a0b0c0d0e0f1011121314", "an old one");
@@ -170,7 +234,7 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
         all.into_iter().map(|name| (name, "demo".to_owned())).collect();
     let ended = BTreeMap::from([("bad", false), ("gone", false), ("good", true)]);
     let mut out = Vec::new();
-    report_on(&workspace, "`0123456789ab`", 10, &targets, &ended, &mut out).unwrap();
+    report_on(repo.path(), "`0123456789ab`".to_owned(), 10, &targets, &ended, &mut out).unwrap();
 
     let out = String::from_utf8(out).unwrap();
     let (tail, printed) = out.split_once("\nFuzzed ").unwrap();
@@ -178,23 +242,13 @@ fn a_run_ends_with_the_failed_logs_and_the_report() {
     assert!(tail.contains(&stack) && !tail.contains("pulse"), "only the log's end: {tail}");
     assert!(tail.contains("\n?[2Jby the input\n"), "which steers no terminal: {tail}");
     assert!(!tail.contains("DONE"), "a clean target's log is not printed: {tail}");
-    let written = std::fs::read_to_string(workspace.join(REPORT)).unwrap();
+    let written = std::fs::read_to_string(repo.path().join("fuzz").join(REPORT)).unwrap();
     assert_eq!(written, format!("Fuzzed {printed}"), "the report is printed and kept");
-    assert!(written.starts_with("Fuzzed 4 targets for 10 minutes each at `0123456789ab`"));
+    let began = "Fuzzed 4 targets for 10 minutes each at `0123456789ab` (the checkout changed to ";
+    assert!(written.starts_with(began), "another commit is there by now: {written}");
     assert!(written.contains("| `good` | clean | 500 | 7 |"), "{written}");
     assert!(written.contains(&format!("`bad` fails on `{FOUND}`")), "{written}");
     assert!(written.contains("echo Zm91bmQgYnkgdGhpcyBydW4= | base64 --decode"), "{written}");
     assert!(written.contains("\ncannot read fuzz/target/fuzz-logs/gone.log: "), "{written}");
     assert!(written.contains("| `late` | **not started** |"), "{written}");
-}
-
-#[test]
-fn the_report_names_the_commit_and_says_when_the_tree_has_more() {
-    let repo = scratch("fuzz-commit");
-    assert_eq!(commit(repo.path()), "an unknown commit", "nothing is committed yet");
-    repo.commit("base");
-    let clean = commit(repo.path());
-    assert!(clean.starts_with('`') && clean.ends_with('`') && clean.len() == 14, "{clean}");
-    repo.write("new.rs", "");
-    assert_eq!(commit(repo.path()), format!("{clean} with uncommitted changes"));
 }

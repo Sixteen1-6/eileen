@@ -37,6 +37,12 @@
 //!   hangs, and is closed, not only silenced: the microphone is let go of on a mute, and one that
 //!   was still opening is not started, or is closed at once. A stop waits at most 50 ms for that
 //!   (`device::tests`).
+//! - A call's edge (`AudioCmd::MicElsewhere`) is answered with `VoiceEvent::MicElsewhereAt`,
+//!   stamped with the `seq` the next captured frame takes when the command arrives, even while a
+//!   write waits, and sent in the task that forwards the speech process's events, ahead of its
+//!   next input, so it reaches the core before every event caused by that frame or a later one. A
+//!   stamp the core's full queue refuses is sent again, never dropped (decision D107;
+//!   `tests/it/speech_pipe/calls.rs`).
 //! - A device that is lost, changed, failed, or quiet for a second is opened again with the same
 //!   callback: at once, then after 0.25 s, doubling to 4 s, for as long as the stream is wanted.
 //!   Opens that gave nothing no longer count once a device works. Every call into cpal, a Linux

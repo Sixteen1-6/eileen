@@ -10,11 +10,12 @@
 use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 
-use super::{Leader, Moment, lineage, os, started};
+use super::lineage::{Darwin, Run, leader_of, still};
+use super::{Leader, Moment, cache_dir, os, runs, started};
 use crate::ffi::{self, Kin};
 use crate::ipc::{IpcError, JobKey, Jobs, PeerFacts};
 
@@ -52,12 +53,7 @@ impl Peer {
 
     /// [`IpcError::PeerGone`] unless the process pinned still runs the program it ran then.
     fn still(&self) -> Result<(), IpcError> {
-        let gone = |source| IpcError::PeerGone { pid: self.pid, source };
-        if ffi::kin(self.pid).map_err(gone)? == self.kin {
-            return Ok(());
-        }
-        let why = "the process ended or ran another program while it was checked";
-        Err(gone(io::Error::new(io::ErrorKind::NotFound, why)))
+        still(&Darwin, self.pid, self.kin)
     }
 
     /// The path of the file it runs, when that file is still at the path: `None` for a path
@@ -79,13 +75,24 @@ impl Peer {
         Ok(if named { path.into_string().ok() } else { None })
     }
 
-    /// Its image and the key of the registry's job it descends from. The registry is read
-    /// before the process's parents, so a child that enters meanwhile is unknown, not outside.
+    /// Its image and the key of the registry's job it descends from.
     pub(in crate::ipc) fn facts(&self, jobs: &Jobs) -> Result<PeerFacts, IpcError> {
+        self.facts_in(cache_dir(), jobs)
+    }
+
+    /// [`Peer::facts`] with the runs' marks in `cache_dir`. The registry is read before the
+    /// process's parents, so a child that enters meanwhile is unknown, not outside.
+    pub(in crate::ipc) fn facts_in(
+        &self,
+        cache_dir: Result<PathBuf, IpcError>,
+        jobs: &Jobs,
+    ) -> Result<PeerFacts, IpcError> {
         let image = self.image()?;
         let entries: Vec<(Option<JobKey>, Leader)> = jobs.snapshot();
         let leaders: Vec<Leader> = entries.iter().map(|&(_key, leader)| leader).collect();
-        let found = lineage::leader_of(self.pid, self.kin, &leaders)?;
+        let us = Run::this()?;
+        let marked = || runs::marked(&cache_dir?, us);
+        let found = leader_of(&Darwin, us, &leaders, marked, self.pid, self.kin)?;
         let jobs = entries.into_iter().filter(|&(_key, leader)| Some(leader) == found);
         Ok(PeerFacts {
             image,

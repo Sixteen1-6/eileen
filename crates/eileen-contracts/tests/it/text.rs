@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eileen_contracts::core_io::{Input, ToolResult};
 use eileen_contracts::desktop::DesktopState;
 use eileen_contracts::schema::catalogue;
-use eileen_contracts::tools::desktop;
+use eileen_contracts::tools::{desktop, mesh};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -119,8 +119,8 @@ fn walk(schema: &Value, path: &str, found: &mut BTreeSet<String>, refs: &mut Vec
     }
 }
 
-/// `ToolResult.output` is an opaque `Untrusted<Value>`, so also start at each desktop result
-/// to check the types the server uses before it serializes that value.
+/// `ToolResult.output` is an opaque `Untrusted<Value>`, so also start at each desktop and Mesh
+/// result to check the types the server uses before it serializes that value.
 fn free_text_paths() -> BTreeSet<String> {
     let definitions: BTreeMap<_, _> = catalogue().modules.into_values().flatten().collect();
     let mut queue = vec![
@@ -129,7 +129,7 @@ fn free_text_paths() -> BTreeSet<String> {
         DesktopState::schema_name().into_owned(),
     ];
     let mut found = BTreeSet::new();
-    for ops in desktop::output_schemas().into_values() {
+    for ops in desktop::output_schemas().into_values().chain(mesh::output_schemas().into_values()) {
         for output in ops.into_values() {
             queue.push(output["title"].as_str().unwrap().to_owned());
         }

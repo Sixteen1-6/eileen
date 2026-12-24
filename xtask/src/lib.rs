@@ -8,9 +8,9 @@
 //!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
-//!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
-//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6;
-//!   and `fuzz`, which runs cargo-fuzz and says how to replay what it finds.
+//!   `xtask/tidy/*.toml`) and `pr-meta` (checks 7, 8, 30, 31 and the fix half of 19), with the
+//!   path classes of section 4.6; and `fuzz`, which runs cargo-fuzz and says how to replay what it
+//!   finds.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
@@ -32,8 +32,9 @@
 //! - Every `ci.yml` job that runs Rust tests runs on after a failure and keeps the pending
 //!   snapshots it leaves in its artifact, never in the tree; `hygiene` rejects a committed one
 //!   (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
-//! - Mesh runs its package, license and host checks once imported. At the PR file limit, CI runs
-//!   both Mesh and Rust (tests in `workflows::tests::mesh` and `pr_meta::classes::tests`).
+//! - At the PR file limit, CI runs the Rust lanes whatever paths it was given, and `all-green`
+//!   rejects a failed or cancelled job (tests in `workflows::tests::lanes` and
+//!   `pr_meta::classes::tests`).
 //! - `logic-linux` and `windows-clippy` lint every target, then libraries and binaries as they ship
 //!   (`workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
 //! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
@@ -54,8 +55,7 @@
 //! - Fast command: `cargo xtask test -p xtask` (xtask itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
-//!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
-//! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
+//!   On Unix, the workflow fixtures run the shell steps with Bash and `jq`.
 //! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
@@ -89,18 +89,11 @@ mod lint_repo;
 mod machine;
 mod pr_meta;
 mod repo;
+mod report;
 mod sha256;
+mod sim;
 mod tidy;
 mod workflows;
-
-/// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
-#[doc(hidden)]
-pub mod fuzz_entry {
-    /// Check the Mesh host scanner's handling of arbitrary bytes and literal authorities.
-    pub fn mesh_hosts(data: &[u8]) -> Result<(), &'static str> {
-        crate::lint_repo::mesh_hosts::fuzz(data)
-    }
-}
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -153,11 +146,12 @@ where
             Ok(ExitCode::SUCCESS)
         }
         Ok(cli::Command::PrMeta(options)) => pr_meta::main(&options, out),
-        Ok(cli::Command::LintRepo(check)) => lint_repo::main(&repo_root(), check.as_deref(), out),
+        Ok(cli::Command::LintRepo) => lint_repo::main(&repo_root(), out),
         Ok(cli::Command::Cargo(command)) => cargo_run::cargo(&command, out),
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
         Ok(cli::Command::Sim(options)) => cargo_run::sim(&options, out),
+        Ok(cli::Command::Seeds(options)) => sim::main(&repo_root(), &options, out),
         Ok(cli::Command::Eval(options)) => cargo_run::eval(&options, out),
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),

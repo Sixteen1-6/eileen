@@ -21,11 +21,13 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
-//! - [`lifecycle`]: the job registry `Core::step` keeps, pure and cloneable: the job states and
-//!   the one legal graph of steps between them, names, slugs and fan-out ordinals given at
-//!   accept, the approval deadline, which job a request names (names, ordinals, kind and route
-//!   words, pronouns), the focus job, a restart, and a coding job's checkout (in place behind
-//!   a snapshot ref, or in a worktree), which the core does not send yet.
+//! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
+//!   `Core::step` does not use yet.
+//! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
+//!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
+//!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
+//!   focus job, a restart, and a coding job's checkout, which the core does not send yet. And
+//!   [`worker_policy`], pure: what a worker may do, here and on a Mesh node (section 6.13).
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
 //!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
@@ -60,7 +62,10 @@
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
-//!   begins with the name is addressed, and its transcript stays off the bus. Replies go to
+//!   begins with the name is addressed, and its transcript stays off the bus. A turn is call
+//!   speech when the capture frames it was heard in meet a call the audio component stamped
+//!   (`call_frames`, decision D107), or when its start or end arrives while another app holds
+//!   the microphone; either rule saying "call" wins. Replies go to
 //!   the HUD during calls, on mute and when speech is down. The Markdown after a reply's
 //!   `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a time.
 //! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
@@ -101,6 +106,10 @@
 //!   keeps (invariant 12). A core restarted muted turns capture off on that step too, which the
 //!   runtime gives it before any component starts, so the new process's audio component takes
 //!   that mute before it opens the microphone (invariant 9).
+//! - A stop reaches every open handoff in its step. The driver is asked, its processes are ended
+//!   2 s later unless it was seen to stop, and 3 s after that the user is told unless they were
+//!   seen to go. Once the driver has its task, only looks at it that agree for half a second end
+//!   the handoff, never a deadline (invariant 17).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -120,10 +129,10 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-core`.
 //! - Layers: unit tests per module with a scripted resolver (`tests`), exhaustive turn-taking
-//!   (`eileen-sim::it::turn::exhaustive`), the simulator's slice and barge-in tests (`it::slice`,
-//!   `it::barge_in`), seeds and regressions, and scenario replay. The job registry is checked
-//!   against a proptest-state-machine reference model on random command sequences
-//!   (`tests/it/job_model.rs`).
+//!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`), the
+//!   simulator's slice and barge-in tests (`it::slice`, `it::barge_in`), seeds and regressions,
+//!   and scenario replay. The job registry is checked against a proptest-state-machine reference
+//!   model on random command sequences (`tests/it/job_model.rs`).
 //! - A bug here starts as a failing simulator seed or a scenario whose expectation broke.
 //!
 //! # Traps
@@ -179,11 +188,13 @@ mod addressee;
 mod announce;
 mod app_task;
 mod brain;
+pub mod call_frames;
 mod clauses;
 mod clock;
 mod control;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod handoff;
 mod hud;
 mod job;
 mod life;
@@ -196,6 +207,7 @@ mod speech;
 pub mod turn;
 mod user_error;
 mod worker;
+pub mod worker_policy;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -220,6 +232,7 @@ pub use crate::clock::{LocalOffset, LocalTime};
 use crate::addressee::Window;
 use crate::announce::Queue;
 use crate::brain::Brain;
+use crate::call_frames::CallFrames;
 use crate::hud::Hud;
 use crate::job::Jobs;
 use crate::life::SpeechLife;
@@ -406,6 +419,8 @@ pub struct Core {
     partial: Option<(TurnId, String)>,
     /// The speech ring can replay unconfirmed call audio under new turn IDs.
     replay_may_include_call: bool,
+    /// The capture frames calls held the microphone in, and the open turn's start frame.
+    calls: CallFrames,
     current: Option<Current>,
     after_stop: Option<AfterStop>,
     last_spoken: Option<LastSpoken>,
@@ -462,6 +477,7 @@ impl Core {
             window: Window::resumed(resumed.conversation_until),
             partial: None,
             replay_may_include_call: false,
+            calls: CallFrames::default(),
             current: None,
             after_stop: None,
             last_spoken: None,
@@ -564,13 +580,21 @@ impl Core {
         &self.turns
     }
 
-    /// Repeated starts after a pause belong to the same turn. A new ID supersedes it.
-    fn hear(&mut self, turn: TurnId, replayed: bool) {
+    /// Repeated starts after a pause belong to the same turn. A new ID supersedes it. `frame`
+    /// is the start's, or `None` for a turn first seen by a later event because its start was
+    /// lost.
+    fn hear(&mut self, turn: TurnId, replayed: bool, frame: Option<u64>) {
         if self.turns.hearing() != Some(turn) {
             self.retire_hearing();
         }
         self.turns.speech_started(turn);
-        if replayed && self.replay_may_include_call {
+        if let Some(frame) = frame {
+            self.calls.started(turn, frame);
+        }
+        // A start already in a call is marked now, so its partial words are never kept for a
+        // barge-in decided before its end comes (decision D107).
+        let in_a_call = frame.is_some_and(|frame| self.calls.during_call(frame, frame));
+        if in_a_call || (replayed && self.replay_may_include_call) {
             self.turns.mark_call_overlap();
             self.partial = None;
         }
@@ -591,20 +615,31 @@ impl Core {
             | VoiceEvent::Partial { turn, .. }
             | VoiceEvent::SpeechEnded { turn }
                 if self.handled.contains(turn) => {}
-            VoiceEvent::SpeechStarted { turn, replayed, .. } => self.hear(turn, replayed),
+            VoiceEvent::SpeechStarted { turn, replayed, frame, .. } => {
+                self.hear(turn, replayed, Some(frame));
+            }
             // The audio link can lose a start. Retain just the ID of speech observed
             // during a call, even if the next event is a fresh start for the same turn.
             VoiceEvent::Partial { turn, .. } | VoiceEvent::SpeechEnded { turn }
                 if self.turns.mic_in_use_elsewhere() =>
             {
-                self.hear(turn, false);
+                self.hear(turn, false, None);
             }
             VoiceEvent::Partial { turn, text, .. } => {
                 if self.turns.hearing() == Some(turn) && !self.turns.heard_during_call(turn) {
                     self.partial = Some((turn, text.into_inner()));
                 }
             }
-            VoiceEvent::EndOfTurn { turn, text, .. } => self.end_of_turn(cx, turn, text.get()),
+            VoiceEvent::EndOfTurn { turn, text, frame, .. } => {
+                // By its frames, whenever its events came (decision D107); the rule by arrival
+                // stays beside it, either saying "call" winning.
+                if self.turns.hearing() == Some(turn) && self.calls.ended(turn, frame) {
+                    self.turns.mark_call_overlap();
+                }
+                self.end_of_turn(cx, turn, text.get());
+            }
+            VoiceEvent::MicElsewhereAt { held: true, frame } => self.calls.taken(frame),
+            VoiceEvent::MicElsewhereAt { held: false, frame } => self.calls.released(frame),
             VoiceEvent::Calibration(calibration) => self.config.calibration = calibration,
             VoiceEvent::BargeInWindow { speak, window, .. } => {
                 let mut out = Vec::new();
@@ -625,8 +660,7 @@ impl Core {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. }
-            | VoiceEvent::MicElsewhereAt { .. } => {}
+            | VoiceEvent::Health { .. } => {}
         }
     }
 

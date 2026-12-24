@@ -128,6 +128,45 @@ Every pull request also meets the rules section 6.1 sets for every package.
   when it is written as a browser writes a loaded web page's address, so a focused bar, a search, a
   page of another scheme and a user name in front give nothing. The `address_bar` fuzz target and
   its seeds guard both. Taking the readings, the rest of acceptance 13, needs the backend.
+- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads, kept
+  current by its changes, and served by `desktop_state` from memory. A field it cannot vouch for is
+  listed in `degraded` with its last value kept: every field until its first value, a field the
+  backend reports lost, and one that newer facts contradict. One rule decides which: when two facts
+  disagree, the older one lapses, and a read is as old as its beginning, so a slow one never undoes
+  a change that came meanwhile. `Show`'s conditions come from the cache, so a degraded presentation
+  or microphone state keeps a window back. Two property tests compare it with random desktops: what
+  the cache vouches for is what the desktop shows, however reads and changes overlap, and one read
+  of each field makes good whatever the hooks missed. Acceptance 2's timings need the backend.
+- `eileen_desktop::unsaved` says what a window's app reports about unsaved work, and from that the
+  tier of closing it. Windows 11's Notepad says it in the name of each tab, the classic one in its
+  title, and File Explorer's folder windows, Settings, Calculator and the Store hold no documents.
+  Every other window is silent and is asked about first. A window that Eileen set text in is asked
+  about too, until its app is seen to take note of the text, which is the part of acceptance 1 that
+  the app's own prompt can miss. Leaving that mark and reading the tabs need the backend.
+- `eileen_desktop::placement` numbers the monitors left to right, and from the top where one stands
+  above another, whatever order the system lists them in. A monitor that is nudged or goes to sleep
+  leaves the numbers as they are. It finds the monitor a window is on (the one its frame overlaps
+  most, else the nearest) and gives the rectangle `desktop_window` `Snap` puts a window in: a side
+  or a quarter of a monitor's work area, at half its width or height unless the call names another
+  share, with opposite zones tiling exactly; or the centre, as large to the eye as the window was
+  on its own monitor. A window that refuses the size is put where it stays on its screen. Moving
+  the window, with its invisible borders, needs the backend.
+- `eileen_desktop::tree` answers `desktop_tree` with an outline of the window, a line for each
+  element, that never passes the tool's budget of 6,000 tokens. What does not fit is counted at the
+  element it is under, and a call with the `snapshot_id` gets it: by `subtree`, by `query` or by
+  `page`. `eileen_desktop::snapshots` keeps the reads those calls answer from, four for each caller
+  and known to no other, until its job ends. A property test writes random windows with hostile
+  names and checks that every answer fits, that no name passes for a line, and that the pages list
+  each element that can be acted on. Reading a live window within acceptance 2's numbers needs the
+  backend.
+- `eileen_desktop::wait` judges what `desktop_wait_for` waits for: a window that is open, closed or
+  in front, and an element that is there or gone, up to four of them at once, of which the first
+  that holds ends the wait. Windows are judged from the changes the platform reports, without a
+  look at the screen. For an element it says when to read the window: at once, then further and
+  further apart, sooner after a change to the window, and once more when the time is up. A property
+  test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
+  to itself and finds what is there when the time is up. Reading the window and the handler need the
+  backend.
 
 ## Surprises
 
@@ -284,6 +323,187 @@ Every pull request also meets the rules section 6.1 sets for every package.
     so an edit left in the bar can be told from the page's address, and the last host kept.
   - For `url_vouched`: compare hosts without a leading `www.` and a trailing point, because the bar
     hides the first and a link can add the second.
+- The `DesktopState` cache (`wp5/state`), after reading how three projects keep a copy of something
+  that reports its changes:
+  - **Read.** Kubernetes' client-go
+    ([reflector](https://github.com/kubernetes/client-go/blob/cd977426cd2cf215e1437a2976dbba3e62e8ed29/tools/cache/reflector.go#L676-L781),
+    [replacing a list](https://github.com/kubernetes/client-go/blob/cd977426cd2cf215e1437a2976dbba3e62e8ed29/tools/cache/the_real_fifo.go#L587-L661),
+    Apache-2.0) and two tiling window managers for Windows that follow the same window events as
+    Eileen: GlazeWM
+    ([windows that closed without an event](https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/wm_state.rs#L659-L681),
+    GPL-3.0) and komorebi
+    ([the same, looked for every 20 ms](https://github.com/LGUG2Z/komorebi/blob/72aa4c97ade72b802a008bdba4bf59cca04df665/komorebi/src/reaper.rs#L172-L211),
+    its own licence, so read only). Ideas only; no code was copied.
+  - **Taken.** From client-go: a list is as old as the moment its read began, what was reported
+    later wins, and a gap in the reports is closed by a new full read. From the window managers:
+    a crashed app closes its windows without an event, so the events alone never keep a list true.
+  - **Better here.** The window managers act on whatever their state says. Here every field says
+    whether it is vouched for, and what depends on it (`Show`, an approval) does not act on a
+    guess. Kubernetes numbers its versions; Windows does not, so the cache gives every read and
+    change a place in one order, and one rule settles every disagreement: the older fact lapses.
+  - **When a full read is refused.** A window that opened, closed or moved while the windows were
+    read leaves nobody knowing the order of all of them, so the caller reads again. A window that
+    was only renamed keeps its newer title, so a page that renames its window all the time cannot
+    hold a full read up.
+  - **The focus lapses with the foreground.** A browser that comes forward sends no focus event, so
+    a focus known from the last window would be served as current. That holds too when nothing had
+    the focus there.
+  - For the backend: report a foreground window that the list leaves out (the taskbar, the desktop)
+    as none, and a menu's or drop-down's elements by the window that opened it. Begin the read of
+    the foreground before the read of the focus. Before serving, check each listed handle with
+    `IsWindow`, which asks the app nothing, and report the ones that are gone as closed. Read the
+    focus on demand while a `Chrome_WidgetWin_1` window is in front, because no event says that it
+    moved inside the window.
+- What closing a window could lose (`wp5/unsaved`), after reading how others close windows and mark
+  them:
+  - **Read.** terminator
+    ([closing a window](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator/src/platforms/windows/element.rs#L1959),
+    MIT) closes it, then tries Alt+F4, then ends the process, and never asks what the window holds.
+    PowerToys' FancyZones
+    ([a mark on another app's window](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/FancyZonesWindowProperties.cpp#L20-L59),
+    MIT) keeps what it knows of a window in a property of that window. UI Automation's proxy for an
+    edit field
+    ([setting its text](https://github.com/dotnet/wpf/blob/6bdc37ecaa75215588bf41ee80704df115756be8/src/Microsoft.DotNet.Wpf/src/UIAutomation/UIAutomationClientSideProviders/MS/Internal/AutomationProxies/WindowsEditBox.cs#L297),
+    MIT) sends `WM_SETTEXT`, which clears the field's modified flag
+    ([as Wine has it](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/user32/edit.c#L3971),
+    LGPL-2.1). Ideas only; no code was copied.
+  - **Taken.** FancyZones' mark on the window itself. It lasts as long as the window and outlives a
+    restart of the server, so there is no list of edited windows to keep, to cap or to lose. A
+    Notepad tab can be dragged out into a window of its own, so the mark passes on to every window
+    that opens in the process of a marked one.
+  - **Better here.** Windows 11's Notepad names each tab `Untitled. Unmodified.`
+    ([a dump of its elements](https://github.com/pywinauto/pywinauto/issues/1405)), so "close
+    Notepad" needs no question when every tab is saved. The mark comes off when the app is seen to
+    take note of the text, so "write this, save it, close it" needs none either.
+  - **Windows without documents.** Section 3.3.9 has `Close` at tier 1 when the app reports nothing
+    unsaved. A folder window, Settings, Calculator and the Store have nothing to report on, and are
+    read as reporting nothing unsaved.
+  - **What stays open.** `. Modified.` is taken from `. Unmodified.`, and only English is known:
+    check both on the owner's PC, and add the words of other languages as they are seen. Check
+    there too whether tabs that are scrolled out of sight are in the elements that are read. If not,
+    only Notepad's own prompt stands before a close that loses one of them. Office can say through
+    its object model whether a document is saved, which is `eileen-apps`' to ask.
+  - For the backend: mark the window before `SetValue`, never after, and do not set the text when
+    the mark cannot be made. After setting the text of a window of class `Edit`, send it
+    `EM_SETMODIFY`, so that the app's own prompt comes too.
+- Monitor numbers and snapped windows (`wp5/placement`), after reading how three window tools do it:
+  - **Read.** PowerToys' FancyZones
+    ([the order of monitors](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/util.cpp#L44-L134),
+    [placing a window](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/fancyzones/FancyZonesLib/WindowUtils.cpp#L213-L275),
+    MIT), Rectangle
+    ([a window that refuses its size](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/WindowMover/WindowMover.swift),
+    MIT) and Talon's community commands
+    ([snapping by voice](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/windows_and_tabs/window_snap.py),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From FancyZones, that how two monitors overlap decides their order and not their
+    edges alone, so a laptop below a monitor comes second wherever it is centred.
+    From Rectangle, that a window with a fixed size or a large smallest size keeps to the edge its
+    zone is on. Without that, a wide app snapped to the right half hangs off the screen.
+  - **Better here.** A monitor counts as above or below another when a tenth of the narrower one is.
+    In FancyZones one pixel is enough, so a nudge can swap two numbers where monitors meet at a
+    corner. Numbers stay while a monitor sleeps, where Talon and FancyZones count only the screens
+    that are on. A window keeps its size to the eye on a monitor of another DPI, where
+    Talon keeps its pixels or its share of the screen.
+  - **"Matched by device path across reboots"** (section 2.6) needs nothing on disk: the same
+    monitors in the same places get the same numbers again. Numbers remembered on disk would leave
+    a gap for good once a monitor is sold.
+  - For the backend: give each monitor's interface path (`\\?\DISPLAY#...`) as its device path,
+    because Windows can give a short name such as `\\.\DISPLAY1` to another monitor. The example on
+    `Monitor.device_path` in the contracts shows the short name, to correct with the amendment.
+    Restore a maximized window before placing it. Place it twice when it crosses to
+    a monitor of another DPI, as FancyZones does, because the app sizes itself again on the way.
+    Read the frame back, and move the window to what `align` gives when it differs.
+- The outline of a window (`wp5/tree`), after reading how six projects show a window or a code base
+  to a model:
+  - **Read.** NVIDIA's NOCA
+    ([its folded outline](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/core/semantic.py#L901-L978),
+    Apache-2.0), Chrome DevTools MCP
+    ([its page snapshot](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/formatters/SnapshotFormatter.ts),
+    Apache-2.0), Playwright MCP
+    ([a line for each element](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/isomorphic/ariaSnapshotRenderer.ts#L27-L83),
+    Apache-2.0), Windows-MCP
+    ([its element budget](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/tree/budget.py),
+    MIT), Peekaboo
+    ([its kept snapshots](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/Support/InMemorySnapshotManager.swift),
+    MIT) and aider
+    ([its map of a repository](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L629-L706),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From Playwright and Chrome DevTools MCP, one short line for each element with the
+    number an action names it by; from the second also that a text which only repeats the name it
+    stands in is left out. From NOCA, that the read is kept and the rest of it is given on request.
+    From aider, that the text is counted as it will be sent, with a search for the longest part that
+    fits.
+  - **Better here.** NOCA lists up to 200 elements by a score, and of equals the first in reading
+    order, so one long list of files can take them all. Windows-MCP stops at the 500th element it
+    walks to. Here every ten elements side by side count as one level, so a list of 1,000 mails
+    leaves room for the message beside it. What is left out is counted where it is, not only in one
+    sum. The budget holds for the text, so long names cannot break it. An element and what it holds
+    stand together whatever order the platform read them in, a large empty element without a name,
+    where an app draws on its own, has a line with its place, and a query finds a name as it is
+    written or as `refind` compares names.
+  - **Text for the model, JSON for recipes.** A File Explorer window of 485 elements was measured
+    with the plan's count: the 250 elements listed by default take 3,776 tokens as an outline and
+    31,202 as the JSON of `TreeOutput`, and 6,000 tokens hold 412 elements as an outline and 51 as
+    JSON. So `ToolResult.content` is the outline and `ToolResult.output` the JSON. The contracts say
+    that a model sees `output` as JSON, to correct with the amendment.
+  - **A read goes deeper than the answer.** `max_depth` counts the levels listed, without the
+    nameless containers in between. What a read costs is the number of its elements, and a web page
+    starts about ten levels down, so each read goes 64 levels deep and takes at least 500 elements.
+  - **What stays open.** `ElementInfo` has no value and no state (checked, open, greyed out, in
+    focus), so neither has the outline. When a read stops at 2,000 elements, the rest is out of
+    reach until the platform can read a part of a window. Tune the budget from traces.
+  - For the backend: list the `Value` and `RangeValue` patterns only when the value can be set,
+    because a link and a cell of a list have a `Value` that cannot. Read a window without holding
+    the lock on `Snapshots`, draw its first id at random, and call `forget_job` when a job ends.
+    A kept read has the `ObservedSource` of the call that made it, and a follow-up call carries it
+    too (section 3.3.9, "Result budgets").
+- Waiting for something on the screen (`wp5/wait`), after reading how seven projects wait:
+  - **Read.** Playwright MCP
+    ([a text that comes or goes](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/playwright-core/src/tools/backend/wait.ts),
+    Apache-2.0), Chrome DevTools MCP
+    ([one of several texts](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/tools/snapshot.ts#L51-L100),
+    Apache-2.0), Windows-MCP
+    ([its loop](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/tools/input.py#L548-L630),
+    MIT), terminator
+    ([its loop](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator-mcp-agent/src/server.rs#L5786-L6070),
+    MIT), Peekaboo
+    ([its loop](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BElementLookup.swift#L201-L236),
+    MIT), FlaUI
+    ([`Retry`](https://github.com/FlaUI/FlaUI/blob/fd7cc64ab01908a0ae4cc7d05e704caa34f98d16/src/FlaUI.Core/Tools/Retry.cs),
+    MIT) and pywinauto
+    ([`wait_not`](https://github.com/pywinauto/pywinauto/blob/46b1b0ae8b6cc1a5cb066ada7f88e44677231a47/pywinauto/base_application.py#L403),
+    BSD-3-Clause). Ideas only; no code was copied.
+  - **Taken.** From Playwright and Chrome DevTools MCP, that a call may name more than one thing and
+    the first ends it, and that something can also be waited for to go. From Playwright, gaps that
+    grow. From Windows-MCP, a last look when the time is up.
+  - **Better here.** The five that read other apps' windows look again every 90 to 250 ms for as
+    long as they wait. An app answers on the thread that draws its window, so that slows down the
+    work that is waited for. In 30 seconds without a change this reads the window 34 times, where a
+    gap of 100 ms makes up to 300, and a change to the window's title or focus still brings a read
+    at once. A condition about a window needs none. No call of the others can name both a window and
+    an element, so a wait for a finished export sits out its whole time while the window of an error
+    is on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
+    that was there has to stay away for 100 ms, because a window can be empty for a moment while it
+    is drawn anew, and one that never was gets 500 ms to appear. The answer says which it was. A
+    window on another virtual desktop is cloaked like one that was started ahead of time, so it is
+    found when the time is up, and the answer shows that it is cloaked.
+  - **The contract.** `DesktopWaitFor` has `conditions` in the place of `condition`, an element is
+    named by `query`, as in `desktop_tree`, or by the `selector` of a recorded step, and
+    `ElementGone` is new. The answer says which condition held and gives the `snapshot_id` of the
+    last read, so the next call can act on the element or look at the rest without another read.
+    `truncated` says that the read did not take the whole window, so that nobody takes an element it
+    lacks for one that is not there.
+    `title_contains` and `query` are only compared with what the app shows, so their schemas mark
+    them match-only (section 2.10 item 9), and a recorded step keeps them.
+  - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
+    cannot be for a button to become usable. A structure-changed event for the window that is
+    waited on would replace most of the reads.
+  - For the backend: before the first check, ask the system whether each window the call names is
+    there, and report a missing one as closed. Keep the last tree in `Snapshots`, and give the
+    outline of what matched as the text of the answer. Read with
+    `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
+    something is gone. A Chromium window shows only its frame until its page has been asked for, so
+    mark such a read `truncated`.
 
 ## Outcome
 

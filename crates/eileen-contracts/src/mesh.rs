@@ -10,7 +10,9 @@
 //!
 //! - **Asking twice is asking once.** The asker makes the ids: [`StartAgent::agent`] and
 //!   [`TellAgent::input`]. After a lost connection it asks again with the same id, and the node
-//!   answers as it did the first time without starting or telling twice.
+//!   answers as it did the first time without starting or telling twice. A node that started
+//!   anew remembers nothing, and its greeting names another run: what got no answer is not asked
+//!   again there.
 //! - **Nothing is missed.** A node numbers each agent's entries from 1. It sends every new one as
 //!   the event [`name::ENTRY`]; whoever finds a gap, or comes back after a cut, reads from the
 //!   last number it has ([`ReadAgent`]). An agent's id is never used again, so its numbers never
@@ -84,7 +86,8 @@ pub struct StartAgent {
     pub route: Route,
     /// What people call it.
     pub label: String,
-    /// The folder it works in, on the node.
+    /// The folder it works in, on the node, by its whole path; empty for a new one of its own. A
+    /// node refuses a folder that its own `jobs.folder` could not be (BUILD.md section 2.15).
     pub folder: String,
     /// The model name or id; `None` for the route's own default.
     pub model: Option<String>,
@@ -126,7 +129,7 @@ pub struct OneAgent {
 pub struct ReadAgent {
     /// The agent.
     pub agent: AgentId,
-    /// The last number the reader has; 0 for none.
+    /// The last number the reader has; 0 for none, and [`u64::MAX`] for the agent alone.
     pub after: u64,
     /// The most entries wanted, up to [`MAX_ENTRIES`].
     pub limit: u16,
@@ -137,10 +140,10 @@ pub struct ReadAgent {
 pub struct AgentPage {
     /// The agent as it is now. There is more to read while its `last` is past this page's.
     pub agent: Agent,
-    /// The first number the node still has. When it is past the one the reader wanted next, the
-    /// entries between them are gone.
+    /// The first number from which on the node has every entry. When it is past the one the reader
+    /// wanted next, the entries between them are gone, except for questions that are still open.
     pub first_kept: u64,
-    /// The entries.
+    /// The entries, such an open question first.
     pub entries: Vec<AgentEntry>,
 }
 
@@ -153,10 +156,15 @@ pub struct Agent {
     pub route: Route,
     /// What people call it.
     pub label: Untrusted<String>,
-    /// The folder it works in.
+    /// The folder it works in: the one asked for, until it says where it really works.
     pub folder: Untrusted<String>,
     /// What it is doing.
     pub state: AgentState,
+    /// Since when, by the node's own clock.
+    pub since: Option<WallTime>,
+    /// The number of the entry that asks its open question, the oldest one's if it has several;
+    /// `None` when it asks nothing.
+    pub question: Option<u64>,
     /// The number of its newest entry; 0 for none.
     pub last: u64,
 }
@@ -208,6 +216,8 @@ pub enum AgentEvent {
     Started {
         /// The model it resolved to, once known.
         model: Option<Untrusted<String>>,
+        /// The whole path of the folder it works in, once known.
+        folder: Option<Untrusted<String>>,
     },
     /// It was given a message.
     Told {
@@ -224,16 +234,16 @@ pub enum AgentEvent {
     /// It used a tool.
     ToolUsed {
         /// The vendor's id for the use.
-        id: String,
+        id: Untrusted<String>,
         /// The tool.
-        tool: String,
+        tool: Untrusted<String>,
         /// Its input, cut by the node.
         input: Untrusted<Value>,
     },
     /// A tool finished.
     ToolDone {
         /// The vendor's id for the use.
-        id: String,
+        id: Untrusted<String>,
         /// Whether it succeeded.
         ok: bool,
     },
@@ -340,6 +350,16 @@ mod tests {
         });
         let start: StartAgent = from_value(start).unwrap();
         assert_eq!((start.route.to_string().as_str(), start.model), ("some-new-ai", None));
+    }
+
+    #[test]
+    fn an_agent_of_a_node_that_tells_less_is_still_read() {
+        let agent = json!({
+            "id": AgentId::from_parts(1, 2), "route": "claude", "label": "x", "folder": "",
+            "state": "waiting", "last": 9,
+        });
+        let agent: Agent = from_value(agent).unwrap();
+        assert_eq!((agent.since, agent.question, agent.last), (None, None, 9));
     }
 
     #[test]
