@@ -359,6 +359,9 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
     // The harness is a library of the core, so this process is the core.
     env.set(CORE_PID, std::process::id().to_string());
     env.set("MCP_TOOL_TIMEOUT", mcp_tool_timeout_ms(cfg.hook_hold_s).to_string());
+    // From 2.1.203 on the CLI also ends a call that was silent for 30 minutes. A call held for the
+    // user is silent for as long as it is held, so the timeout above stays the only limit.
+    env.set("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0".to_owned());
     // The span of the spawn is the session's own: the low 64 bits of its ULID.
     let span = u64::try_from(spec.session.ulid().0 & u128::from(u64::MAX)).unwrap_or(u64::MAX);
     if let Some(traceparent) = spec.trace.traceparent(span) {

@@ -19,6 +19,7 @@ use eileen_core::LocalOffset;
 use eileen_core::{CoreConfig, LocalTime};
 use eileen_harness::{BrainModel, BrainSetup, Doing};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
+use eileen_runtime::dispatch::catalogue::core_tools;
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::Jobs;
@@ -114,6 +115,13 @@ const COMMANDS: &[&[&str]] = &[
     &["claude", "install"],
     &["claude", "uninstall"],
     &["claude", "update-window"],
+    &["mesh", "serve"],
+    &["mesh", "pair"],
+    &["mesh", "join"],
+    &["mesh", "join", "192.0.2.7:4070"],
+    &["mesh", "list"],
+    &["mesh", "forget", "laptop"],
+    &["mesh", "mcp"],
     &["mcp-probe"],
     &["bench"],
 ];
@@ -217,8 +225,9 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
 
     // The servers themselves are made by the runtime's tests, over pipes of their own.
     with_root(|root| {
-        let (parts, _doing) = wiring::server_parts(root, &platform);
+        let (parts, _doing) = wiring::server_parts(root, &platform).unwrap();
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
+        assert_eq!(parts.tools, core_tools().unwrap(), "the tools the core answers, all of them");
     });
 }
 
