@@ -80,7 +80,7 @@ fn voices() -> HudPanel {
     }
 }
 
-fn all() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
     vec![
         ("confirm with an image", confirm(true, 3)),
         ("confirm without one", confirm(false, 2)),
