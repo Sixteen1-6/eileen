@@ -1,6 +1,8 @@
 //! Processes as a test draws them, in place of the kernel's: [`Table`] holds them by id, and
-//! forks, runs programs and exits as the kernel does.
+//! forks, runs programs and exits as the kernel does. In one that [`Changes`] any of that can happen
+//! between two answers.
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
 
@@ -33,10 +35,17 @@ pub(super) struct Table {
     pub(super) counts: BTreeMap<u64, (u64, u64)>,
     /// The runs whose marks are left.
     pub(super) marks: Vec<Run>,
+    /// A process that is missing from the list of them all.
+    pub(super) unlisted: Option<u32>,
+    /// A process that the kernel does not describe.
+    pub(super) untold: Option<u32>,
 }
 
 impl Kernel for Table {
     fn kin(&self, pid: u32) -> io::Result<Kin> {
+        if self.untold == Some(pid) {
+            return Err(Errno::PERM.into());
+        }
         self.process(pid).map(|process| process.kin)
     }
 
@@ -49,11 +58,66 @@ impl Kernel for Table {
     }
 
     fn pids(&self) -> io::Result<Vec<u32>> {
-        Ok(self.processes.keys().copied().collect())
+        Ok(self.processes.keys().copied().filter(|&pid| self.unlisted != Some(pid)).collect())
     }
 
     fn had_and_ended(&self, coalition: u64) -> io::Result<(u64, u64)> {
         Ok(self.counts.get(&coalition).copied().unwrap_or_default())
+    }
+}
+
+/// A table in which something can happen before each answer.
+pub(super) trait Changes {
+    /// What `asks` finds in the table, once that has happened.
+    fn answers<T>(&self, asks: impl FnOnce(&Table) -> T) -> T;
+}
+
+impl<C: Changes> Kernel for C {
+    fn kin(&self, pid: u32) -> io::Result<Kin> {
+        self.answers(|table| table.kin(pid))
+    }
+
+    fn parent(&self, pid: u32) -> io::Result<u32> {
+        self.answers(|table| table.parent(pid))
+    }
+
+    fn coalition(&self, pid: u32) -> io::Result<u64> {
+        self.answers(|table| table.coalition(pid))
+    }
+
+    fn pids(&self) -> io::Result<Vec<u32>> {
+        self.answers(Kernel::pids)
+    }
+
+    fn had_and_ended(&self, coalition: u64) -> io::Result<(u64, u64)> {
+        self.answers(|table| table.had_and_ended(coalition))
+    }
+}
+
+/// A table in which `change` happens once, after `left` answers.
+pub(super) struct Changing<F> {
+    table: RefCell<Table>,
+    left: Cell<usize>,
+    change: Cell<Option<F>>,
+}
+
+impl<F: FnOnce(&mut Table)> Changing<F> {
+    pub(super) const fn new(table: Table, left: usize, change: F) -> Self {
+        Self { table: RefCell::new(table), left: Cell::new(left), change: Cell::new(Some(change)) }
+    }
+}
+
+impl<F: FnOnce(&mut Table)> Changes for Changing<F> {
+    fn answers<T>(&self, asks: impl FnOnce(&Table) -> T) -> T {
+        match self.left.get().checked_sub(1) {
+            Some(left) => self.left.set(left),
+            None => {
+                if let Some(change) = self.change.take() {
+                    change(&mut self.table.borrow_mut());
+                }
+            }
+        }
+        asks(&self.table.borrow())
     }
 }
 
@@ -67,6 +131,8 @@ impl Table {
             next: 100,
             counts: BTreeMap::from([(1, (1, 0))]),
             marks: Vec::new(),
+            unlisted: None,
+            untold: None,
         }
     }
 

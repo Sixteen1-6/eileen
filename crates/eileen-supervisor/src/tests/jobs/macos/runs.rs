@@ -224,6 +224,8 @@ fn a_mark_that_cannot_be_read_and_a_folder_that_cannot_be_trusted_refuse_a_calle
         File::create(folder(&dir.0).join(format!("another {file}"))).unwrap();
     }
     assert!(refused("readdir"), "more files than are read");
+    adopt_orphans_in(&dir.0).unwrap();
+    assert!(!refused("readdir"), "a run that starts clears what is no mark");
 
     let mode =
         |mode| fs::set_permissions(folder(&dir.0), fs::Permissions::from_mode(mode)).unwrap();
@@ -268,6 +270,8 @@ fn only_marks_that_nothing_needs_are_taken_away_and_by_one_run_at_a_time() {
     flock(&another, FlockOperation::LockExclusive).unwrap();
     adopt_orphans_in(&dir.0).unwrap();
     assert_eq!(marks(&dir.0), all, "another run is at it, and this one does not wait");
+    end_run_in(&dir.0);
+    assert_eq!(marks(&dir.0), all, "nor does it take its own away as it ends");
     drop(another);
     adopt_orphans_in(&dir.0).unwrap();
     let mut left = stay.to_vec();

@@ -271,3 +271,30 @@ fn the_session_id_carries_the_wall_clock_and_the_random_bits() {
     assert_ne!(mint_session(&At(1_790_000_000_123_456), 43), id, "the random bits tell two apart");
     assert_eq!(mint_session(&At(-5_000), 7), SessionId::from_parts(0, 7), "before 1970 reads as 0");
 }
+
+/// On macOS a run that has left no mark takes nobody from outside, and one that is over starts no
+/// child. What each does is the supervisor's to test (`tests::jobs::macos::runs` there).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_run_leaves_its_mark_before_its_wiring_and_is_over_when_it_returns() {
+    use eileen_supervisor::ipc::{IpcError, Moment, Peer};
+
+    let data_dir = std::env::temp_dir().join(format!("e-run-mark-{}", std::process::id()));
+    let args = RunArgs { data_dir: Some(data_dir.clone()), ..RunArgs::default() };
+    let refused = CliError::NotBuilt { command: "what this test does not start" };
+    let ended = super::run(&args, |_args, root| {
+        let parent = Peer::open(std::os::unix::process::parent_id(), Moment::now()).unwrap();
+        let facts = parent.facts(root.jobs);
+        // Another run may have started this test, for all this one can say. That is no failure.
+        let unmarked = matches!(facts, Err(IpcError::Os { call: "openat" | "readdir", .. }));
+        assert!(!unmarked, "the marks are read, and this run's is among them: {facts:?}");
+        Err(refused.clone())
+    });
+    let _best_effort = std::fs::remove_dir_all(data_dir);
+    assert_eq!(ended.unwrap_err(), refused);
+
+    let runtime = eileen_rt::runtime::build("test", None, 1).unwrap();
+    let late = eileen_supervisor::ChildSpec::new("test.late", "/usr/bin/true");
+    let started = runtime.block_on(async { eileen_supervisor::spawn(&late).map(drop) });
+    assert!(started.is_err(), "a child that starts now would be in no mark");
+}

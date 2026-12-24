@@ -1,12 +1,12 @@
 //! The mark each run of Eileen leaves on macOS, by which every other run tells what it started from
 //! the user's own processes ([`super::lineage`]).
 //!
-//! macOS ends no child with its parent, and keeps nothing of a process that has ended. So a run
-//! says which process it is itself, before it starts its first child: in an empty file, whose name
-//! holds the id of this boot (`kern.bootsessionuuid`), the number of the name's form, and the
-//! run's process id, number and coalition. The file is in a folder of its own beside the sockets,
-//! checked as theirs is. Each run makes one file, at once or not at all, and writes to no other's,
-//! so there is nothing to parse, to lock or to lose.
+//! macOS ends no child with its parent, and keeps nothing of a process that has ended. So each run
+//! says which process it is before it starts its first child: in an empty file whose name holds the
+//! id of this boot (`kern.bootsessionuuid`), the number of the name's form, and the run's process
+//! id, number and coalition. The file is in a folder of its own beside the sockets, checked as
+//! theirs is. A name is there or it is not, so no mark is found half written, and each run makes
+//! only its own, so none is lost to another's.
 //!
 //! A caller check reads the marks anew, so a run that started later counts too, and then the
 //! caller's parents, so a run whose mark was gone by then cannot be one of them. No caller from
@@ -36,15 +36,13 @@
 //! A run that ends in order starts no child from then on and takes its own mark away by the second
 //! rule. After a crash the mark stays until the next run starts, and as long as anything lives that
 //! could be the run's. Until then a process of the same coalition that started after that run and
-//! has lost its parent, as a `tmux` server from the same terminal, is refused with what the run left.
+//! has lost its parent, as a `tmux` server from the same terminal, is refused with what it left.
 //!
 //! # Prior art
 //!
-//! Chromium's process singleton (`chrome/browser/process_singleton_posix.cc`, b184f317) keeps its
-//! mark in a name too, but tells a dead owner by its process id and its program's name, which
-//! another process can have; GitHub's Actions runner (`src/Runner.Worker/JobExtension.cs`, cf65f3ec)
-//! finds what a job left by a variable in its environment, which a process can clear. The kernel's
-//! number and chain of parents are neither given twice nor shed.
+//! Chromium's process singleton (`process_singleton_posix.cc`, b184f317) has a mark that is a name
+//! too. Better here: no process can get its number, as it can an id and a program's name, or shed
+//! its parents, as it can the variable GitHub's runner looks for (`JobExtension.cs`, cf65f3ec).
 
 use std::collections::BTreeSet;
 use std::io;
@@ -272,11 +270,8 @@ fn finds_nothing(kernel: &impl Kernel, run: Run) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
-    use super::super::table::{CORE, LAUNCHD, OURS, THEIRS, Table};
-    use super::{IpcError, Kernel, Place, Run, io, name, run, spent};
-    use crate::ffi::Kin;
+    use super::super::table::{CORE, Changing, LAUNCHD, OURS, THEIRS, Table};
+    use super::{IpcError, Place, Run, name, run, spent};
 
     const BOOT: &str = "01234567-89AB-CDEF-0123-456789ABCDEF";
 
@@ -363,54 +358,28 @@ mod tests {
         assert_eq!(spent(&table, vec![elsewhere, second]), [], "one of another coalition does not");
     }
 
-    /// A table whose list of processes misses one, or in which something happens after it.
-    struct Listed<F: Fn(&mut Table)> {
-        table: RefCell<Table>,
-        missing: Option<u32>,
-        then: F,
-    }
+    #[test]
+    fn what_a_look_missed_keeps_the_mark() {
+        let (mut table, run) = crashed();
+        table.unlisted = Some(601);
+        assert_eq!(spent(&table, vec![run]), [], "601 is counted, and not in the list");
 
-    impl<F: Fn(&mut Table)> Kernel for Listed<F> {
-        fn kin(&self, pid: u32) -> io::Result<Kin> {
-            self.table.borrow().kin(pid)
-        }
-
-        fn parent(&self, pid: u32) -> io::Result<u32> {
-            self.table.borrow().parent(pid)
-        }
-
-        fn coalition(&self, pid: u32) -> io::Result<u64> {
-            self.table.borrow().coalition(pid)
-        }
-
-        fn pids(&self) -> io::Result<Vec<u32>> {
-            let mut pids = self.table.borrow().pids()?;
-            pids.retain(|&pid| Some(pid) != self.missing);
-            (self.then)(&mut self.table.borrow_mut());
-            Ok(pids)
-        }
-
-        fn had_and_ended(&self, coalition: u64) -> io::Result<(u64, u64)> {
-            self.table.borrow().had_and_ended(coalition)
-        }
+        // Once the list was read, 601 leaves a child behind, and another process gets its id.
+        let (table, run) = crashed();
+        let hands_over = |table: &mut Table| {
+            table.forks(601, 602);
+            table.exits(601);
+            table.forks(420, 601);
+        };
+        let table = Changing::new(table, 3, hands_over);
+        assert_eq!(spent(&table, vec![run]), [], "as many as before, and one of them not seen");
     }
 
     #[test]
-    fn what_a_look_missed_keeps_the_mark() {
-        let (table, run) = crashed();
-        let half_made = Listed { table: RefCell::new(table), missing: Some(601), then: |_| {} };
-        assert_eq!(spent(&half_made, vec![run]), [], "601 is counted, and not in the list");
-
-        // 601 leaves a child behind, and another process has its id when it is read.
-        let (table, run) = crashed();
-        let hands_over = |table: &mut Table| {
-            if table.kin(602).is_err() {
-                table.forks(601, 602);
-                table.exits(601);
-                table.forks(420, 601);
-            }
-        };
-        let reused = Listed { table: RefCell::new(table), missing: None, then: hands_over };
-        assert_eq!(spent(&reused, vec![run]), [], "as many as before, and one of them not seen");
+    fn a_run_whose_process_cannot_be_read_counts_as_living() {
+        let (mut table, first) = crashed();
+        let second = table.marks(CORE);
+        table.untold = Some(CORE);
+        assert_eq!(spent(&table, vec![first, second]), [], "the first one's mark stays for 601");
     }
 }

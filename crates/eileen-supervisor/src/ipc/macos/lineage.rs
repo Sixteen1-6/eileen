@@ -205,8 +205,8 @@ pub(super) fn place(
     let oldest = marked.iter().fold(us.number, |oldest, run| oldest.min(run.number));
     let line = Line::of(kernel, pid, peer, oldest);
     let place = line.place(us, leaders);
-    let mut others = marked.iter().filter(|&&run| run != us);
-    if place == Place::Outside && !others.all(|&run| line.place(run, &[]) == Place::Outside) {
+    let outside = |&run: &Run| line.place(run, &[]) == Place::Outside;
+    if place == Place::Outside && !marked.iter().all(outside) {
         return Place::OfAnotherRun;
     }
     place
@@ -274,7 +274,7 @@ impl Kin {
 
 #[cfg(test)]
 mod tests {
-    use super::super::table::{CORE, LAUNCHD, OURS, THEIRS, Table};
+    use super::super::table::{CORE, Changes as _, Changing, LAUNCHD, OURS, THEIRS, Table};
     use super::{IpcError, Kernel as _, Place, Run, leader_of, place};
 
     #[test]
@@ -382,6 +382,32 @@ mod tests {
         assert_eq!(table.place(431, &[]), Place::OfAnotherRun, "that run may have started it");
         table.execs(801);
         assert_eq!(table.place(802, &[]), Place::OfAnotherRun, "nor is a broken chain outside");
+    }
+
+    /// The second of two earlier runs ends at any moment of a check of what it started, and its
+    /// mark goes at once, since the mark of the first, which left 701 behind, stays.
+    #[test]
+    fn a_run_that_ends_during_a_check_hides_nothing_it_started() {
+        for answers in 0..12 {
+            let mut table = Table::booted();
+            table.starts(700, LAUNCHD, OURS);
+            table.marks(700);
+            table.forks(700, 701);
+            table.exits(700);
+            table.starts(710, LAUNCHD, OURS);
+            let second = table.marks(710);
+            table.forks(710, 711);
+            table.starts(CORE, LAUNCHD, OURS);
+            let (us, peer) = (table.marks(CORE), table.kin(711).unwrap());
+            let ends = |table: &mut Table| {
+                table.exits(710);
+                table.marks.retain(|&run| run != second);
+            };
+            let table = Changing::new(table, answers, ends);
+            let marked = || Ok(table.answers(|table| table.marks.clone()));
+            let found = leader_of(&table, us, &[], marked, 711, peer);
+            assert!(found.is_err(), "it ends after {answers} answers: {found:?}");
+        }
     }
 
     #[test]

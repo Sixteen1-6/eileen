@@ -159,8 +159,8 @@ fn until_ended(
     let rng = CoreRng::from_seed(u64::try_from(random_bits()? >> 64).unwrap_or_default());
     let jobs = Jobs::new();
     // Before the wiring, which can start the first child, and inside the runtime, whose task then
-    // reaps the orphans on Linux. There and on macOS no caller from outside the run's jobs is let in
-    // without it.
+    // reaps the orphans on Linux. There and on macOS no caller from outside the run's jobs is let
+    // in without it.
     runtime
         .block_on(async { adopt_orphans() })
         .map_err(|error| CliError::Wiring(format!("keeping track of what it starts: {error}")))?;

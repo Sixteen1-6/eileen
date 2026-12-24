@@ -625,7 +625,7 @@ impl Peer {
     /// On macOS a job is its child and what descends from it, and a process that can be shown
     /// neither in a job nor outside every one is [`IpcError::Os`] (`proc_pidinfo`), as is one that
     /// another run of Eileen started, or may have. So is any process outside but this one itself
-    /// when the marks of the runs cannot all be read, or this run has left none ([`adopt_orphans`]).
+    /// when this run has left no mark ([`adopt_orphans`]) or the runs' marks cannot all be read.
     #[cfg_attr(
         not(any(windows, target_os = "linux", target_os = "macos")),
         expect(
@@ -724,13 +724,15 @@ pub(crate) fn end_run_in(cache_dir: &Path) {
     sys::ends_in(cache_dir);
 }
 
-/// Whether this OS keeps what another run of Eileen started from passing for the user's own: whether
-/// a caller check that takes only a process outside every job refuses it. True on Windows and macOS.
-/// Elsewhere a door that is for the user's own processes stays shut.
+/// Whether this OS keeps what another run of Eileen started from passing for the user's own, that
+/// is, whether a caller check that takes only a process outside every job refuses it. True on
+/// Windows and macOS. Elsewhere a door that is for the user's own processes stays shut.
 ///
-/// - On Windows nothing that an earlier run started is left to ask: each run's Job Objects end with
-///   it. The check cannot tell what a second run beside this one started, so only one can run at a
-///   time: each holds the one name of the owner's pipe from its start to its end.
+/// - On Windows what an earlier run started ended with that run's Job Objects, but for what it let
+///   out of them on purpose: the guard, an app opened for the user. What a run beside this one
+///   started is not refused. Only the one name of the owner's pipe, which a run holds from its
+///   start to its end, keeps a second from running, so two that serve it under different names are
+///   not kept apart.
 /// - On macOS [`Peer::facts`] refuses it, whether that run lives or not, once both runs have called
 ///   [`adopt_orphans`]. It cannot for a run of an Eileen from before there were marks, nor once a
 ///   process of the user's has taken the run's mark away.
