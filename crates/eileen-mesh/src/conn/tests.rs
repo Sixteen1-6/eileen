@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::link::{Desk, HANDSHAKE_DEADLINE, MAGIC};
-use crate::node::{GREETING_DEADLINE, MachineId, NOT_SUPPORTED};
+use crate::node::{GREETING_DEADLINE, MachineId, NOT_SUPPORTED, RunId};
 
 const SERVES: &[&str] = &["agent.start"];
 const SECOND: Duration = Duration::from_secs(1);
@@ -29,6 +29,7 @@ fn paired() -> (Roster, Roster) {
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::from([("agents".to_owned(), 1)]),
         serves: SERVES,
@@ -46,8 +47,8 @@ fn code() -> PairingCode {
 
 fn offer() -> Option<Offer> {
     let mut desk = Desk::default();
-    desk.open(code(), None, Duration::ZERO).unwrap();
-    desk.take(Duration::ZERO)
+    desk.open(code(), None, Duration::ZERO);
+    desk.offer(Duration::ZERO)
 }
 
 fn body(name: &str) -> Body {
@@ -209,6 +210,32 @@ async fn whoever_is_not_accepted_learns_only_that() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_a_computer_that_holds_the_code_uses_it_up() {
+    let (one, two) = (roster(1), roster(2));
+    let mut desk = Desk::default();
+    desk.open(code(), None, Duration::ZERO);
+    let accepts = |far| accept(far, &two, about(), || desk.offer(Duration::ZERO), fresh(4));
+    let version = LinkError::NoCommonVersion;
+    for (hello, end) in [([3, 1, 1, 1], End::Cut), ([3, 1, 1, 9], End::Link(version))] {
+        let (mut stranger, far) = duplex(4096);
+        stranger.write_all(&[MAGIC.as_slice(), &hello].concat()).await.unwrap();
+        drop(stranger);
+        assert_eq!(accepts(far).await.unwrap_err(), end, "it asks to pair and says no more");
+    }
+    let tries = async |typed| {
+        let (near, far) = duplex(4096);
+        let dials = dial_pairing(near, one.keys(), typed, None, fresh(3));
+        tokio::join!(dials, accepts(far)).1.err()
+    };
+    let wrong = tries(PairingCode::from_random([8; 20])).await;
+    assert_eq!(wrong, Some(End::Link(LinkError::WrongCode)));
+    // Two that hold it at the same moment, and one after them.
+    let both = tokio::join!(tries(code()), tries(code()));
+    assert!(matches!(both, (None, Some(End::NoOffer)) | (Some(End::NoOffer), None)), "{both:?}");
+    assert_eq!(tries(code()).await, Some(End::NoOffer));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_known_key_with_another_machines_id_does_not_get_to_talk() {
     let (mut one, two) = paired();
     one.met(two.keys().public(), &MachineId::from_random([9; 16])).unwrap();
@@ -227,6 +254,7 @@ async fn a_quiet_connection_stays_up_and_a_silent_one_ends() {
         () = hour => {}
     }
     assert_eq!(quiet.elapsed(), 3600 * SECOND);
+    assert!(near.heard_at().elapsed() <= SIGN_EVERY, "{:?}", near.heard_at().elapsed());
 
     // The other computer sleeps: the connection is there, and nobody moves it.
     let id = near.ask("agent.start", &Body::new()).unwrap();
@@ -235,9 +263,133 @@ async fn a_quiet_connection_stays_up_and_a_silent_one_ends() {
     let id = near.ask("agent.start", &Body::new()).unwrap();
     assert_eq!(near.next().await, Err(End::Silent));
     let waited = silent.elapsed();
-    assert!(waited <= SILENT_AFTER && waited + ALIVE_EVERY >= SILENT_AFTER, "{waited:?}");
+    assert!(waited <= SILENT_AFTER && waited + SIGN_EVERY >= SILENT_AFTER, "{waited:?}");
+    assert_eq!(near.heard_at().elapsed(), SILENT_AFTER);
     assert_eq!(near.unanswered(), [id], "the caller knows what it cannot count on");
     drop(far);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bytes_that_are_no_record_are_no_sign_of_life() {
+    let (mut near, mut far) = linked(4096).await;
+    // The other computer is gone. Somebody on the path sends the header of the largest record,
+    // and then a byte now and then.
+    let started = Instant::now();
+    let path = async {
+        near.pipe.write_raw(&[0x40, 0x00]).await.unwrap();
+        loop {
+            tokio::time::sleep(SECOND).await;
+            near.pipe.write_raw(&[0]).await.unwrap();
+        }
+    };
+    let end = tokio::select! { end = far.next() => end, () = path => unreachable!() };
+    assert_eq!((end, started.elapsed()), (Err(End::Silent), SILENT_AFTER));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_is_heard_and_confirms_nothing_is_given_up() {
+    let (mut near, mut far) = linked(4096).await;
+    let started = Instant::now();
+    let deaf = async {
+        loop {
+            tokio::time::sleep(SIGN_EVERY).await;
+            let mut out = Vec::new();
+            near.line.sign(&mut out).unwrap();
+            near.pipe.write_raw(&out).await.unwrap();
+        }
+    };
+    let end = tokio::select! { end = far.next() => end, () = deaf => unreachable!() };
+    assert_eq!(end, Err(End::Held));
+    let after = started.elapsed();
+    assert!((HELD_AFTER..=HELD_AFTER + SIGN_EVERY).contains(&after), "{after:?}");
+}
+
+/// Reads one frame of the link as it is on the wire.
+async fn frame(from: &mut ReadHalf<DuplexStream>) -> Vec<u8> {
+    let mut frame = vec![0; 2];
+    from.read_exact(&mut frame).await.unwrap();
+    let length = usize::from(u16::from_be_bytes([frame[0], frame[1]]));
+    frame.resize(2 + length, 0);
+    from.read_exact(&mut frame[2..]).await.unwrap();
+    frame
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_on_the_path_can_hold_an_order_back_for_long() {
+    let (one, two) = paired();
+    let ((near, here), (there, far)) = (duplex(1 << 20), duplex(1 << 20));
+    let ((mut from_near, mut to_near), (mut from_far, mut to_far)) = (split(here), split(there));
+    let started = Instant::now();
+    // What the node says passes at once. After ten seconds, what the home says is handed on one
+    // record at a time, often enough that the node always hears something.
+    let path = async {
+        let back = tokio::io::copy(&mut from_far, &mut to_near);
+        let out = async {
+            let mut hello = [0; 11];
+            from_near.read_exact(&mut hello).await.unwrap();
+            to_far.write_all(&hello).await.unwrap();
+            loop {
+                let frame = frame(&mut from_near).await;
+                if started.elapsed() > 10 * SECOND {
+                    tokio::time::sleep(20 * SECOND).await;
+                }
+                if to_far.write_all(&frame).await.is_err() {
+                    // The node has given up. The home does not learn it from here.
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        tokio::join!(back, out).1
+    };
+    let home = async {
+        let mut conn = dial(near, &one, two.keys().public(), about(), fresh(3)).await.unwrap();
+        let mut every = tokio::time::interval(SECOND);
+        loop {
+            tokio::select! {
+                heard = conn.next() => if let Err(end) = heard { break end },
+                now = every.tick() => {
+                    let second = (now - started).as_secs().to_string();
+                    conn.tell("agent.said", &body(&second)).unwrap();
+                }
+            }
+        }
+    };
+    let node = async {
+        let accepted = accept(far, &two, about(), offer, fresh(4)).await;
+        let Ok(Accepted::Linked(mut conn)) = accepted else { panic!("no link") };
+        let mut latest = Duration::ZERO;
+        loop {
+            match conn.next().await {
+                Ok(Heard::Event { with, .. }) => {
+                    let said: u64 = with["name"].as_str().unwrap().parse().unwrap();
+                    latest = latest.max(started.elapsed() - Duration::from_secs(said));
+                }
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, latest),
+            }
+        }
+    };
+    let ends = async { tokio::join!(home, node) };
+    let (home, (node, latest)) =
+        tokio::select! { ends = ends => ends, () = path => unreachable!() };
+    assert_eq!(node, End::Held);
+    assert!(matches!(home, End::Held | End::Silent), "{home:?}");
+    assert!(latest > 20 * SECOND, "some of it came late: {latest:?}");
+    assert!(latest <= HELD_AFTER + SIGN_EVERY, "{latest:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_slept_takes_no_order_from_before() {
+    // Set right by less than it takes to be asleep, slept for less than a silence, and for long.
+    for (time, takes) in [(5 * SECOND, true), (20 * SECOND, true), (3600 * SECOND, false)] {
+        let (mut near, mut far) = linked(4096).await;
+        let id = near.ask("agent.start", &body("claude")).unwrap();
+        near.pipe.flush().await.unwrap();
+        far.pipe.sleep(time);
+        let ask = Heard::Ask { id, name: "agent.start".to_owned(), with: body("claude") };
+        let expected = if takes { Ok(ask) } else { Err(End::Silent) };
+        assert_eq!(far.next().await, expected, "{time:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -280,7 +432,7 @@ async fn what_waits_to_be_sent_is_bounded() {
     while near.tell("file", &large).is_ok() {
         sent += 1;
     }
-    assert_eq!(sent, 5, "up to the limit and one more");
+    assert_eq!(sent, 2, "up to the limit and one more");
     assert_eq!(near.ask("agent.start", &Body::new()), Err(ConnError::Busy));
 }
 
@@ -418,6 +570,18 @@ async fn strangers_are_let_go_in_time() {
         assert_eq!(end, End::Link(LinkError::Late), "{sent:?}");
         assert_eq!(started.elapsed(), HANDSHAKE_DEADLINE, "{sent:?}");
     }
+    // A hello at the last moment gets no more time for what comes after it.
+    let (mut near, far) = duplex(4096);
+    let started = Instant::now();
+    let slow = async {
+        tokio::time::sleep(HANDSHAKE_DEADLINE - SECOND).await;
+        near.write_all(&[MAGIC.as_slice(), &[3, 2, 1, 1]].concat()).await.unwrap();
+        std::future::pending::<()>().await;
+    };
+    let accepts = accept(far, &two, about(), offer, fresh(4));
+    let end = tokio::select! { end = accepts => end.unwrap_err(), () = slow => unreachable!() };
+    assert_eq!((end, started.elapsed()), (End::Link(LinkError::Late), HANDSHAKE_DEADLINE));
+
     let (mut near, far) = duplex(4096);
     near.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
     let end = accept(far, &two, about(), offer, fresh(4)).await.unwrap_err();

@@ -14,13 +14,14 @@ use crate::conn::{Accepted, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
-use crate::node::{About, MachineId};
+use crate::node::{About, MachineId, RunId};
 use crate::remote::AWAY_DEADLINE;
 use crate::roster::Roster;
 
 fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
+        run: RunId::from_random([5; 16]),
         release: "0.1.0".to_owned(),
         can: BTreeMap::new(),
         serves: SERVES,
