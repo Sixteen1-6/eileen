@@ -83,7 +83,7 @@ async fn a_request_that_may_have_been_carried_out_says_so_when_it_ends() {
         // The connection comes and goes, and each time takes the request with it.
         for _ in 0..20 {
             sleep(5 * SECOND).await;
-            _ = made(&remote);
+            drop(made(&remote));
             remote.away("it was cut");
             sleep(5 * SECOND).await;
             link(&remote);

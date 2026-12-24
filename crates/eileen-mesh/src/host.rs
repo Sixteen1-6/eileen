@@ -150,8 +150,10 @@ impl Host {
         Self(Arc::new(Shared { starter, clock, book, news, ended: Notify::new() }))
     }
 
-    /// What the agents do from now on. A receiver that falls [`MAX_NEWS`] entries behind is told so.
-    pub(crate) fn news(&self) -> broadcast::Receiver<AgentNews> {
+    /// What the agents do from now on. A receiver that falls behind misses the oldest, and is told
+    /// so.
+    #[must_use]
+    pub fn news(&self) -> broadcast::Receiver<AgentNews> {
         self.0.news.subscribe()
     }
 

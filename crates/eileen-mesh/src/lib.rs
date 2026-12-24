@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
 //! ([`link`]), what their nodes say over it ([`node`]), the agents a node runs ([`host`]), what
-//! their home asks and hears of them ([`remote`]), and the client of an `OpenHarness` daemon, one
-//! backend Mesh may drive ([`ws`], [`wire`], [`ops`], [`session`]). `eileen mesh` is to come.
+//! their home asks and hears of them ([`remote`]), what everything above talks to ([`backend`]),
+//! and the client of an `OpenHarness` daemon ([`session`]). The tools and `eileen mesh` are to come.
 //!
 //! # Owns
 //!
@@ -58,8 +58,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
-//! - Layers: unit tests shaped as upstream builds its frames, every byte prefix of each seed of
-//!   both targets, and `it::fuzz_corpus` on every OS. `it::sim` runs whole nodes on a bad network.
+//! - Layers: unit tests; every byte prefix of each fuzz seed (`it::fuzz_corpus`); two computers on
+//!   a bad network (`it::sim`); every [`backend::MeshBackend`] passes `tests/conformance`.
 //!
 //! # Traps
 //!

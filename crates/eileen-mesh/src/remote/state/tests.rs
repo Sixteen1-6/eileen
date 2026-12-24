@@ -55,6 +55,8 @@ impl Kept {
             label: Untrusted::new("fixer".to_owned()),
             folder: Untrusted::new("~/work".to_owned()),
             state: if self.ended { AgentState::Ended } else { AgentState::Working },
+            since: None,
+            question: None,
             last: self.last,
         }
     }
