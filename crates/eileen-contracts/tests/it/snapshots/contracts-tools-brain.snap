@@ -302,7 +302,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       "type": "null"
                     }
                   ],
-                  "description": "The route."
+                  "description": "The route. v0.1 runs claude only."
                 }
               },
               "type": "object"
@@ -481,7 +481,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "The route; leave it out to let policy decide."
+          "description": "The route; leave it out to let policy decide. v0.1 runs claude only."
         },
         "skill": {
           "anyOf": [
@@ -1197,7 +1197,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                           "type": "null"
                         }
                       ],
-                      "description": "The route."
+                      "description": "The route. v0.1 runs claude only."
                     }
                   },
                   "type": "object"
@@ -1296,7 +1296,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "Route": {
-          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
           "examples": [
             "claude",
             "codex",
@@ -1430,7 +1430,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "Route": {
-          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another. v0.1 runs claude only.",
+          "description": "Which vendor harness or model family does the work, by an open name: claude, codex, grok, deepseek, local or another.",
           "examples": [
             "claude",
             "codex",
@@ -1515,7 +1515,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "The route; leave it out to let policy decide."
+          "description": "The route; leave it out to let policy decide. v0.1 runs claude only."
         },
         "skill": {
           "anyOf": [
