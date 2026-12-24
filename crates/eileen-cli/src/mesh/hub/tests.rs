@@ -398,6 +398,28 @@ fn a_component_that_ends_by_itself_ends_the_run_with_its_name_and_the_log_says_h
     assert_eq!(logged(broken(|| panic!("it broke"))), says("panicked"));
 }
 
+/// The hub's own task ends without a result only when this file has a fault. Here a component does
+/// it, by a panic where only its future is guarded.
+#[tokio::test(start_paused = true)]
+async fn a_hub_whose_own_task_fails_says_so_and_ends_the_components_in_order() {
+    let (tidied, tidy) = oneshot::channel();
+    let orderly = part("servers", SERVERS, |ctx| async move {
+        ctx.shutdown.wait().await;
+        tidied.send(()).unwrap();
+        Ok(())
+    });
+    let faulty =
+        Part { name: "faulty", accepts: HARNESS, does: Box::new(|_| panic!("a fault on purpose")) };
+    let hub = Hub::new(vec![orderly, Box::new(faulty)], None).unwrap();
+    let mut line = soon(hub.lines().open(session(1), ctx(1))).await.unwrap();
+    let shutdown = Shutdown::new();
+    let ended = soon(hub.run(folder(), run_id(), shutdown.clone())).await;
+    assert_eq!(ended, Err(HubError::Ended("hub")));
+    assert!(shutdown.is_triggered(), "the node's other parts end too");
+    assert_eq!(soon(line.next()).await, None);
+    soon(tidy).await.unwrap();
+}
+
 #[test]
 fn a_component_that_does_not_end_is_aborted_and_no_agent_waits_for_it() {
     let ((), log) = logged(async {

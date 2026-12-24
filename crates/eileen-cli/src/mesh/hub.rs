@@ -128,7 +128,9 @@ impl Hub {
 
     /// Runs the components until `shutdown`, which it triggers itself when one of them ends and when
     /// this is dropped. Then it closes every line, tells every component to end, and aborts one that
-    /// takes too long. For a run that is dropped, a task of its own does that.
+    /// takes too long. For a run that is dropped, a task of its own does that, which takes up to
+    /// 6 s and ends with the runtime. So a process that is about to end triggers the shutdown and
+    /// awaits this.
     ///
     /// # Errors
     ///
