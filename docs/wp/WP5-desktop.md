@@ -128,6 +128,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   when it is written as a browser writes a loaded web page's address, so a focused bar, a search, a
   page of another scheme and a user name in front give nothing. The `address_bar` fuzz target and
   its seeds guard both. Taking the readings, the rest of acceptance 13, needs the backend.
+- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads, kept
+  current by its changes, and served by `desktop_state` from memory. A field it cannot vouch for is
+  listed in `degraded` with its last value kept: every field until its first value, a field the
+  backend reports lost, and one that newer facts contradict. One rule decides which: when two facts
+  disagree, the older one lapses, and a read is as old as its beginning, so a slow one never undoes
+  a change that came meanwhile. `Show`'s conditions come from the cache, so a degraded presentation
+  or microphone state keeps a window back. Two property tests compare it with random desktops: what
+  the cache vouches for is what the desktop shows, however reads and changes overlap, and one read
+  of each field makes good whatever the hooks missed. Acceptance 2's timings need the backend.
 
 ## Surprises
 
@@ -284,6 +293,37 @@ Every pull request also meets the rules section 6.1 sets for every package.
     so an edit left in the bar can be told from the page's address, and the last host kept.
   - For `url_vouched`: compare hosts without a leading `www.` and a trailing point, because the bar
     hides the first and a link can add the second.
+- The `DesktopState` cache (`wp5/state`), after reading how three projects keep a copy of something
+  that reports its changes:
+  - **Read.** Kubernetes' client-go
+    ([reflector](https://github.com/kubernetes/client-go/blob/cd977426cd2cf215e1437a2976dbba3e62e8ed29/tools/cache/reflector.go#L676-L781),
+    [replacing a list](https://github.com/kubernetes/client-go/blob/cd977426cd2cf215e1437a2976dbba3e62e8ed29/tools/cache/the_real_fifo.go#L587-L661),
+    Apache-2.0) and two tiling window managers for Windows that follow the same window events as
+    Eileen: GlazeWM
+    ([windows that closed without an event](https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/wm_state.rs#L659-L681),
+    GPL-3.0) and komorebi
+    ([the same, looked for every 20 ms](https://github.com/LGUG2Z/komorebi/blob/72aa4c97ade72b802a008bdba4bf59cca04df665/komorebi/src/reaper.rs#L172-L211),
+    its own licence, so read only). Ideas only; no code was copied.
+  - **Taken.** From client-go: a list is as old as the moment its read began, what was reported
+    later wins, and a gap in the reports is closed by a new full read. From the window managers:
+    a crashed app closes its windows without an event, so the events alone never keep a list true.
+  - **Better here.** The window managers act on whatever their state says. Here every field says
+    whether it is vouched for, and what depends on it (`Show`, an approval) does not act on a
+    guess. Kubernetes numbers its versions; Windows does not, so the cache gives every read and
+    change a place in one order, and one rule settles every disagreement: the older fact lapses.
+  - **When a full read is refused.** A window that opened, closed or moved while the windows were
+    read leaves nobody knowing the order of all of them, so the caller reads again. A window that
+    was only renamed keeps its newer title, so a page that renames its window all the time cannot
+    hold a full read up.
+  - **The focus lapses with the foreground.** A browser that comes forward sends no focus event, so
+    a focus known from the last window would be served as current. That holds too when nothing had
+    the focus there.
+  - For the backend: report a foreground window that the list leaves out (the taskbar, the desktop)
+    as none, and a menu's or drop-down's elements by the window that opened it. Begin the read of
+    the foreground before the read of the focus. Before serving, check each listed handle with
+    `IsWindow`, which asks the app nothing, and report the ones that are gone as closed. Read the
+    focus on demand while a `Chrome_WidgetWin_1` window is in front, because no event says that it
+    moved inside the window.
 
 ## Outcome
 
