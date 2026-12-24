@@ -4,7 +4,8 @@
 //! out of the tree and in the run's artifact, every changed one from a single run, that clippy
 //! lints the configuration that ships as well as every target, and check 11's configuration: the
 //! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
-//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! warnings; and that ONNX Runtime is opened and never linked, and is there where tests open it.
+//! The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
 //! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
 //! that drops or changes one of these steps fails the pull request that makes it.
 
@@ -19,6 +20,7 @@ mod tests {
     mod mergify;
     #[cfg(unix)]
     mod mesh;
+    mod native;
     mod pending;
     mod public_docs;
     mod zizmor;
