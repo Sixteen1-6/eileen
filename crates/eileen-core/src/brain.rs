@@ -5,8 +5,11 @@
 //! aloud, because of a call, mute, a speech outage or the speech process making no clause
 //! of it, is shown on the HUD from there to its end (section 6.3); a reply muted while Eileen
 //! speaks it goes on there from what the user had not heard. A primary process that exits is
-//! started again after a backoff step, or at once for the next turn (`life`), and the turn it left
-//! with nothing said is told why it exited.
+//! started again after a backoff step, or at once for the next turn (`life`).
+//!
+//! No turn for Eileen ends in silence. One that ends with nothing said or shown is told what the
+//! brain did for it, such as the job it started, and otherwise why it failed or that there is no
+//! answer.
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -34,10 +37,13 @@ mod unsure;
 
 use self::unsure::Addressee;
 
-/// What Eileen says when a brain turn fails before she said anything, and no reason is known.
+/// What Eileen says when a brain turn ends before she said anything, and no reason is known.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
 /// The least time between two changes a streaming reply makes to the HUD's panel, ns.
 const PANEL_EVERY_NS: u64 = 100_000_000;
+/// The most things the brain did in a turn that Eileen keeps to say. More would be long to listen
+/// to, and a job she says nothing about here is still announced when it ends.
+const DID_MAX: usize = 8;
 
 /// The brain as the core sees it.
 #[derive(Debug, Default)]
@@ -78,6 +84,8 @@ pub(crate) struct Live {
     /// The job just announced when the user spoke, even if the brain answers later.
     announced: Option<JobId>,
     cutter: Cutter,
+    /// What the brain did in the turn, each in the sentence Eileen says if it says nothing itself.
+    did: Vec<String>,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
     /// The reply was stopped: nothing more of it is spoken or shown.
@@ -129,6 +137,13 @@ impl Brain {
     /// A slow `jobs_control` call still belongs to the turn's follow-up window.
     pub(crate) fn live_announced(&self) -> Option<JobId> {
         self.live.as_ref().and_then(|live| live.announced)
+    }
+
+    /// The core did what the brain asked for in the turn in flight, and `said` tells the user so.
+    pub(crate) fn did(&mut self, said: Option<String>) {
+        if let Some(live) = self.live.as_mut().filter(|live| live.did.len() < DID_MAX) {
+            live.did.extend(said);
+        }
     }
 }
 
@@ -218,6 +233,7 @@ impl Core {
             depth,
             announced,
             cutter: Cutter::default(),
+            did: Vec::new(),
             speak: None,
             silenced: false,
             on_hud: false,
@@ -363,10 +379,8 @@ impl Core {
         true
     }
 
-    /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not
-    /// for Eileen, which gets no apology either. A turn that `failed` with nothing said gets those
-    /// words, and a turn surely for Eileen that was only told `---ignore---`, unless it acted, gets
-    /// the apology.
+    /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not for
+    /// Eileen. With nothing said or shown, she says what the turn came to ([`Self::unanswered`]).
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<&'static str>) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
         if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
@@ -376,18 +390,31 @@ impl Core {
         }
         self.unsure_unanswered(cx);
         self.timers.cancel(cx, TimerKind::Panel);
-        let (answered, refused) = self.brain.live.as_ref().map_or((false, false), |live| {
-            let idle = live.addressee == (Addressee::Sure { acted: false });
-            (live.speak.is_some() || live.on_hud || live.on_panel, idle && live.cutter.ignored())
-        });
-        if let Some(words) = failed.or_else(|| refused.then_some(NO_ANSWER))
-            && !answered
-        {
-            self.reply(cx, vec![words.to_owned()], true);
+        let words = self.unanswered(failed);
+        if !words.is_empty() {
+            self.reply(cx, words, true);
         }
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
+    }
+
+    /// What Eileen says for the turn in flight as it ends, when nothing of it was said or shown:
+    /// what the brain did for it, or else why it `failed`, or that she has no answer. A model can
+    /// end a turn with no text, most often after a tool's result, and the user would hear nothing.
+    /// What was done comes before why the turn failed, since that asks the user to ask again, which
+    /// would do it twice; the next question tells the reason. A turn that nobody knows was for
+    /// Eileen gets only a reason: its words are greyed instead.
+    fn unanswered(&self, failed: Option<&'static str>) -> Vec<String> {
+        let Some(live) = self.brain.live.as_ref() else { return Vec::new() };
+        if live.speak.is_some() || live.on_hud || live.on_panel {
+            return Vec::new();
+        }
+        if !live.did.is_empty() {
+            return live.did.clone();
+        }
+        let sure = !matches!(live.addressee, Addressee::Unsure { .. });
+        failed.or(sure.then_some(NO_ANSWER)).map(str::to_owned).into_iter().collect()
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's

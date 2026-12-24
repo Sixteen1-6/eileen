@@ -24,7 +24,7 @@ use eileen_contracts::ids::{JobId, MonoTime, TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, JobSpec, TurnSource};
 use eileen_contracts::tools::brain::{JobAction, JobRef, JobsControl};
 
-use crate::job::{FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut, refusal, text_result};
+use crate::job::{Done, FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut, refusal, text_result};
 use crate::lifecycle::{KEPT, Pick};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
@@ -97,7 +97,7 @@ impl Core {
         &mut self,
         cx: &mut Cx<'_>,
         request: &ToolCallRequest,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let turn = self.acting_turn(request, "Only something the user asked can change a job.")?;
         let args: JobsControl = serde_json::from_value(request.args.get().clone())
             .map_err(|_| refusal("That job request was not valid."))?;
@@ -117,12 +117,12 @@ impl Core {
                 self.brain_acts(cx);
                 let said = self.cancel_named(cx, id, by);
                 let said = said.map_or_else(|| format!("Cancelled {name}."), str::to_owned);
-                Ok(text_result(said, false, None))
+                Ok(Done::saying(said))
             }
             JobAction::Focus => {
                 self.brain_acts(cx);
                 self.focus(cx, id);
-                Ok(text_result(format!("Following {name} now."), false, None))
+                Ok(Done::saying(format!("Following {name} now.")))
             }
             JobAction::Steer { text } => self.steer(cx, id, &text),
             JobAction::Reroute { route, model, depth } => {
@@ -154,7 +154,7 @@ impl Core {
     /// words recorded on each worker told. A worker that already owes `STEERS_OWED` turns is
     /// told nothing: the brain hears why when no worker was told, and which workers are still
     /// catching up when only some were. The job takes the focus.
-    fn steer(&mut self, cx: &mut Cx<'_>, id: JobId, text: &str) -> Result<ToolResult, ToolResult> {
+    fn steer(&mut self, cx: &mut Cx<'_>, id: JobId, text: &str) -> Result<Done, ToolResult> {
         let text = cut(text.trim(), TASK_CHARS);
         if text.is_empty() {
             return Err(refusal(SAY_WHAT));
@@ -210,7 +210,7 @@ impl Core {
             [one] => format!("Told {name}; {one} is still catching up."),
             many => format!("Told {name}; {} are still catching up.", spoken_list(many)),
         };
-        Ok(text_result(said, false, None))
+        Ok(Done::saying(said))
     }
 
     /// Reroutes the job `id`: the old worker's session ends, then a new job starts with its
@@ -232,7 +232,7 @@ impl Core {
         by: CancelSource,
         id: JobId,
         ask: Ask,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let (Some(old), Some(live)) =
             (self.jobs.registry.get(id).cloned(), self.jobs.live.get(&id).cloned())
         else {
@@ -271,8 +271,7 @@ impl Core {
         let job = started.ok_or_else(|| {
             text_result(format!("I couldn't move {}, so it has stopped.", old.name), true, None)
         })?;
-        let text = format!("Moved {} to the {} model.", job.name, job.model);
-        Ok(text_result(text, false, None))
+        Ok(Done::saying(format!("Moved {} to the {} model.", job.name, job.model)))
     }
 
     /// A "cancel" on the fast path, with the words naming the job or none, recorded as `by`,

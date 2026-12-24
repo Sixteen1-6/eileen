@@ -197,6 +197,20 @@ pub(crate) fn refusal(text: &str) -> ToolResult {
     text_result(text.to_owned(), true, None)
 }
 
+/// A request of the brain's that was done.
+pub(crate) struct Done {
+    result: ToolResult,
+    /// What Eileen says about it if the brain says nothing; `None` for what the user is not told.
+    said: Option<String>,
+}
+
+impl Done {
+    /// Its result is the sentence itself.
+    pub(crate) fn saying(said: String) -> Self {
+        Self { result: text_result(said.clone(), false, None), said: Some(said) }
+    }
+}
+
 /// Whether the brain may dispatch a job of `kind`: the core's own kinds (act, app task,
 /// librarian, replay) and the reserved one are not dispatched.
 const fn dispatchable(kind: JobKind) -> bool {
@@ -240,7 +254,7 @@ impl NewWorker {
 
 /// The result of a dispatch that accepted `jobs`, the first being the one job or the fan-out's
 /// parent: a sentence, and the structured output with the ack the brain says.
-fn started(jobs: &[Job]) -> Option<ToolResult> {
+fn started(jobs: &[Job]) -> Option<Done> {
     let first = jobs.first()?;
     let ack = if first.spec.fanout > 1 {
         let count = lifecycle::ORDINALS.get(usize::from(first.spec.fanout).saturating_sub(1));
@@ -259,10 +273,11 @@ fn started(jobs: &[Job]) -> Option<ToolResult> {
                 queued: false,
             })
             .collect(),
-        ack,
+        ack: ack.clone(),
     };
     let text = format!("Started {} ({}).", first.name, first.id);
-    Some(text_result(text, false, serde_json::to_value(output).ok()))
+    let result = text_result(text, false, serde_json::to_value(output).ok());
+    Some(Done { result, said: (!first.spec.anticipated).then_some(ack) })
 }
 
 /// A new job's row, `queued` and not yet the focus.
@@ -319,7 +334,11 @@ impl Core {
             tool => Err(text_result(format!("{tool} is not available yet."), true, None)),
         };
         let result = match outcome {
-            Ok(result) | Err(result) => result,
+            Ok(Done { result, said }) => {
+                self.brain.did(said);
+                result
+            }
+            Err(result) => result,
         };
         let reply_ctx = TraceCtx { turn, job: None, call: Some(call) };
         let caller: Caller = request.caller;
@@ -371,7 +390,7 @@ impl Core {
         cx: &mut Cx<'_>,
         request: &ToolCallRequest,
         call: CallId,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let turn =
             self.acting_turn(request, "A job can only start from something the user asked.")?;
         let args: JobsDispatch = serde_json::from_value(request.args.get().clone())
@@ -449,9 +468,9 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        let done = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
         self.jobs.follow_up_available &= !args.anticipated;
-        Ok(result)
+        Ok(done)
     }
 
     /// A fan-out: its parent, which takes the focus, then one child per worker, each with its

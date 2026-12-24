@@ -1,0 +1,161 @@
+//! A turn for Eileen that the brain ends with nothing said, through `Core::step` (BUILD.md section
+//! 2.3): she says what the brain did for it, or that she has no answer, and never nothing.
+
+use eileen_contracts::core_io::{Effect, Input, UserInput};
+use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot};
+use eileen_contracts::ids::TurnId;
+use eileen_contracts::jobs::Cost;
+use serde_json::{Value, json};
+
+use super::jobs::{BRAIN, addressed, dispatch, dispatch_from, tool_reply};
+use super::steering::{control, job_args, start};
+use super::{Harness, ask_brain, brain_turn, delta, done, spoken, typed};
+
+const SORRY: &str = "Sorry, I could not get an answer to that.";
+
+/// The turn ends with an error of the CLI's.
+fn failed(turn: TurnId) -> Input {
+    Input::Brain(BrainEvent::TurnDone {
+        instance: 1,
+        turn,
+        cost: Cost::default(),
+        context_tokens: 0,
+        is_error: true,
+    })
+}
+
+/// The brain's process ends under the turn, and it is known why.
+fn signed_out(_: TurnId) -> Input {
+    Input::Brain(BrainEvent::Exited {
+        which: BrainSlot::Primary,
+        instance: 1,
+        code: Some(1),
+        reason: BrainExit::SignedOut,
+    })
+}
+
+/// Every end of a turn: it is done, it fails, or its process exits.
+const ENDS: [fn(TurnId) -> Input; 3] = [done, failed, signed_out];
+
+/// The clauses a step began to speak.
+fn said(effects: &[Effect]) -> Vec<String> {
+    spoken(effects).into_iter().flat_map(|(_, clauses)| clauses).collect()
+}
+
+/// A core with one job, "the river report", that a worker runs.
+fn with_a_job() -> Harness {
+    let mut h = Harness::new();
+    start(&mut h, "research", "the river report");
+    h
+}
+
+/// What the brain can do to that job, or for a new one, and what Eileen says about it.
+fn actions() -> Vec<(fn(TurnId, Value) -> Input, Value, &'static str)> {
+    let job = |action: Value| json!({ "job": { "name": "river report" }, "action": action });
+    let new: fn(TurnId, Value) -> Input =
+        |turn, args| dispatch_from(BRAIN, addressed(turn), args);
+    let mut agents = job_args("coding", "flaky tests");
+    agents["fanout"] = json!(3);
+    vec![
+        (new, job_args("general", "the hello file"), "Starting the hello file."),
+        (new, agents, "Starting three Claude workers on flaky tests."),
+        (control, job(json!("focus")), "Following the river report now."),
+        (control, job(json!("cancel")), "Cancelled the river report."),
+        (control, job(json!({ "steer": { "text": "add maps" } })), "Told the river report."),
+        (
+            control,
+            job(json!({ "reroute": { "depth": "deep" } })),
+            "Moved the river report to the strong model.",
+        ),
+    ]
+}
+
+#[test]
+fn a_turn_that_ends_with_nothing_said_gets_the_apology() {
+    // Nothing at all, white space, and a screen part with nothing in it.
+    for reply in ["", " \n\n", "---hud---", "---hud---\n \n", "---ignore---"] {
+        for aloud in [true, false] {
+            let mut h = Harness::new();
+            let words = "Eileen, what is a river";
+            let asked = if aloud { h.say(words) } else { h.step(typed(words)) };
+            let turn = brain_turn(&asked).expect("routed to the brain").0;
+            assert!(said(&h.step(delta(turn, reply))).is_empty(), "{reply:?}");
+            assert_eq!(said(&h.step(done(turn))), [SORRY], "{reply:?}");
+            assert!(h.step(delta(turn, "Water that flows.")).is_empty(), "the turn is over");
+        }
+    }
+}
+
+#[test]
+fn what_the_brain_did_is_said_when_it_says_nothing_about_it() {
+    for (call, args, sentence) in actions() {
+        for (which, end) in ENDS.into_iter().enumerate() {
+            let mut h = with_a_job();
+            let turn = ask_brain(&mut h, "Eileen, do something about the river report");
+            let effects = h.step(call(turn, args.clone()));
+            assert!(!tool_reply(&effects).unwrap().0, "{sentence}: accepted: {effects:?}");
+            assert!(said(&effects).is_empty(), "{sentence}: the brain may still say so");
+            assert_eq!(said(&h.step(end(turn))), [sentence], "end {which}");
+        }
+    }
+}
+
+#[test]
+fn all_the_brain_did_in_a_turn_is_said_up_to_a_maximum() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, make the notes");
+    for name in ["one", "two"] {
+        let args = job_args("general", &format!("note {name}"));
+        assert!(!tool_reply(&h.step(dispatch_from(BRAIN, addressed(turn), args))).unwrap().0);
+    }
+    assert_eq!(said(&h.step(done(turn))), ["Starting note one.", "Starting note two."]);
+
+    let mut h = with_a_job();
+    let turn = ask_brain(&mut h, "Eileen, follow it");
+    for _ in 0..20 {
+        let args = json!({ "job": { "name": "river report" }, "action": "focus" });
+        assert!(!tool_reply(&h.step(control(turn, args))).unwrap().0);
+    }
+    assert_eq!(said(&h.step(done(turn))).len(), 8, "no more than she keeps");
+}
+
+#[test]
+fn a_brain_that_speaks_for_itself_is_not_repeated() {
+    for before in [true, false] {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, make the hello file");
+        let mut effects = Vec::new();
+        if before {
+            effects.extend(h.step(delta(turn, "On it. ")));
+        }
+        effects.extend(h.step(dispatch(turn)));
+        if !before {
+            effects.extend(h.step(delta(turn, "On it. ")));
+        }
+        effects.extend(h.step(done(turn)));
+        assert_eq!(said(&effects), ["On it."], "said before: {before}");
+    }
+}
+
+#[test]
+fn a_request_that_was_refused_is_no_answer() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, cancel the river report");
+    let args = json!({ "job": { "name": "river report" }, "action": "cancel" });
+    assert!(tool_reply(&h.step(control(turn, args))).unwrap().0, "there is no job");
+    assert_eq!(said(&h.step(done(turn))), [SORRY]);
+}
+
+#[test]
+fn a_turn_that_ends_with_nothing_said_while_she_is_muted_shows_it() {
+    let mut h = Harness::new();
+    h.step(Input::User(UserInput::SetMute(true)));
+    for (acts, line) in [(false, SORRY), (true, "Starting the hello file.")] {
+        let turn = brain_turn(&h.step(typed("make the hello file"))).unwrap().0;
+        if acts {
+            h.step(dispatch(turn));
+        }
+        assert!(said(&h.step(done(turn))).is_empty(), "nothing is spoken");
+        assert_eq!(h.hud_line(), Some(line));
+    }
+}

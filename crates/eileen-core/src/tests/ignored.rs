@@ -372,13 +372,14 @@ fn a_sure_turn_can_not_be_ignored() {
         assert_eq!(say("\u{1f44d}\n", split), "\u{1f44d}", "no marker: the HUD can show it");
     }
 
-    // The brain's own job is an answer: nothing failed.
+    // The brain's own job is an answer: nothing failed, and she says what she started.
     let mut h = talking();
     let turn = ask_brain(&mut h, "Eileen, make the hello file");
     h.step(dispatch(turn));
     h.step(delta(turn, "---ignore---"));
     let effects = h.step(done(turn));
-    assert!(spoken(&effects).is_empty(), "{effects:?}");
+    let (_, clauses) = spoken(&effects).remove(0);
+    assert_eq!(clauses, ["Starting the hello file."], "{effects:?}");
 }
 
 #[test]
