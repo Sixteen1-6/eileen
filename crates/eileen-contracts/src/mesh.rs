@@ -137,10 +137,10 @@ pub struct ReadAgent {
 pub struct AgentPage {
     /// The agent as it is now. There is more to read while its `last` is past this page's.
     pub agent: Agent,
-    /// The first number the node still has. When it is past the one the reader wanted next, the
-    /// entries between them are gone.
+    /// The first number from which on the node has every entry. When it is past the one the reader
+    /// wanted next, the entries between them are gone, except for questions that are still open.
     pub first_kept: u64,
-    /// The entries.
+    /// The entries, such an open question first.
     pub entries: Vec<AgentEntry>,
 }
 

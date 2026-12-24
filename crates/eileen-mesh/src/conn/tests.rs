@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::future::ready;
 
 use serde_json::json;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex, split};
+use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::TcpListener;
 use tokio::time::Instant;
 
@@ -57,7 +58,14 @@ type Ends = (Result<Conn<DuplexStream>, End>, Result<Accepted<DuplexStream>, End
 
 /// Computer 1 dials computer 2 over a pipe that holds `room` bytes.
 async fn connect(one: &Roster, two: &Roster, room: usize) -> Ends {
-    let (near, far) = duplex(room);
+    connect_over(duplex(room), one, two).await
+}
+
+async fn connect_over(
+    (near, far): (DuplexStream, DuplexStream),
+    one: &Roster,
+    two: &Roster,
+) -> Ends {
     tokio::join!(
         dial(near, one, two.keys().public(), about(), fresh(3)),
         accept(far, two, about(), offer, fresh(4)),
@@ -65,11 +73,37 @@ async fn connect(one: &Roster, two: &Roster, room: usize) -> Ends {
 }
 
 async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    linked_over(duplex(room)).await
+}
+
+async fn linked_over(
+    ends: (DuplexStream, DuplexStream),
+) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
     let (one, two) = paired();
-    match connect(&one, &two, room).await {
+    match connect_over(ends, &one, &two).await {
         (Ok(near), Ok(Accepted::Linked(far))) => (near, *far),
         ends => panic!("no link: {ends:?}"),
     }
+}
+
+/// The two ends of a connection that carries `rate` bytes a second each way.
+pub(crate) fn slow(rate: u32) -> (DuplexStream, DuplexStream) {
+    let ((near, here), (there, far)) = (duplex(4096), duplex(4096));
+    let ((from_near, to_near), (from_far, to_far)) = (split(here), split(there));
+    eileen_rt::task::spawn("test.slow", carry(from_near, to_far, rate));
+    eileen_rt::task::spawn("test.slow", carry(from_far, to_near, rate));
+    (near, far)
+}
+
+async fn carry(mut from: ReadHalf<DuplexStream>, mut to: WriteHalf<DuplexStream>, rate: u32) {
+    let mut buffer = [0; 4096];
+    while let Ok(length @ 1..) = from.read(&mut buffer).await {
+        tokio::time::sleep(SECOND * u32::try_from(length).unwrap() / rate).await;
+        if to.write_all(&buffer[..length]).await.is_err() {
+            break;
+        }
+    }
+    drop(to.shutdown().await);
 }
 
 #[tokio::test]
@@ -310,12 +344,38 @@ async fn a_node_that_asks_as_much_as_it_may_gets_every_answer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_connection_cuts_off_nobody_who_keeps_the_rules() {
+    // So slow that the last answers of a full round come after their requests expired.
+    let (mut near, mut far) = linked_over(slow(64 * 1024)).await;
+    let page = body(&"x".repeat(32 * 1024));
+    let asks = async {
+        let (started, mut expired) = (Instant::now(), 0);
+        while started.elapsed() < 90 * SECOND {
+            while near.ask("agent.start", &Body::new()).is_ok() {}
+            match near.next().await {
+                Ok(Heard::Expired(_)) => expired += 1,
+                Ok(Heard::Answer { answer: Ok(_), .. }) => {}
+                heard => panic!("{heard:?}"),
+            }
+        }
+        expired
+    };
+    let expired = tokio::select! {
+        end = serve(&mut far, Ok(page)) => panic!("{end}"),
+        expired = asks => expired,
+    };
+    assert!(expired > 0, "it was fast enough");
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_comes_with_a_goodbye_is_heard_before_it() {
     let (mut near, mut far) = linked(1 << 16).await;
     let id = near.ask("agent.start", &Body::new()).unwrap();
     let asked = tokio::select! { heard = far.next() => heard, _ = near.next() => unreachable!() };
     assert!(matches!(asked, Ok(Heard::Ask { .. })));
     far.tell("agent.said", &body("one")).unwrap();
+    // A newer release may ask what this one does not serve, and nobody waits for that answer.
+    far.ask("hologram.show", &Body::new()).unwrap();
     far.tell("agent.said", &body("two")).unwrap();
     far.answer(id, Ok(body("done"))).unwrap();
     far.close().await;

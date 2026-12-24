@@ -13,7 +13,8 @@ use tokio::io::{DuplexStream, duplex};
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::agents::SERVES;
+use crate::agents::{ENDED, SERVES};
+use crate::conn::tests::slow;
 use crate::conn::{Accepted, MAX_UNSENT, accept, dial};
 use crate::link::Fresh;
 use crate::node::{About, MachineId};
@@ -36,6 +37,10 @@ impl SessionStarter for Player {
             session.report(AgentEvent::Started { model: None });
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
+                "stopped as it leaves" => {
+                    drop(session.host.ask(name::STOP, one(1)).unwrap());
+                    return AgentEnd::Exited;
+                }
                 "leave" => return AgentEnd::SignIn,
                 "hang" => std::future::pending().await,
                 "flood" => {
@@ -237,8 +242,29 @@ async fn a_session_that_takes_no_orders_is_ended() {
     for input in 0..=MAX_ORDERS.get() {
         host.ask(name::TELL, tell(1, input as u128, "still there?")).unwrap();
     }
+    let refused = host.ask(name::TELL, tell(1, 1000, "still there?")).unwrap_err();
+    assert_eq!(refused.code, ENDED, "it is being ended");
     sleep(STOP_DEADLINE * 2).await;
     assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Exited)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_stopped_before_it_began_is_never_started() {
+    let host = host();
+    // Its starter would panic, which would be another end.
+    host.ask(name::START, start(1, "refuse")).unwrap();
+    host.ask(name::STOP, one(1)).unwrap();
+    settle().await;
+    let task = AgentEvent::Told { input: None, text: Untrusted::new("refuse".to_owned()) };
+    assert_eq!(events(&host, 1), [task, ended(AgentEnd::Stopped)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_was_stopped_as_it_left_was_stopped() {
+    let host = host();
+    host.ask(name::START, start(1, "stopped as it leaves")).unwrap();
+    settle().await;
+    assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -331,11 +357,16 @@ fn about() -> About {
 
 /// The asking computer's end of a connection, and the host's.
 async fn linked(room: usize) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
+    linked_over(duplex(room)).await
+}
+
+async fn linked_over(
+    (near, far): (DuplexStream, DuplexStream),
+) -> (Conn<DuplexStream>, Conn<DuplexStream>) {
     let roster = |seed: u8| Roster::new([seed; 16], [seed; 32]).unwrap();
     let (mut asks, mut runs) = (roster(1), roster(2));
     asks.pair(runs.keys().public(), "runs", None).unwrap();
     runs.pair(asks.keys().public(), "asks", Some("asks:4848")).unwrap();
-    let (near, far) = duplex(room);
     let (near, far) = tokio::join!(
         dial(near, &asks, runs.keys().public(), about(), Fresh::new([3; 33])),
         accept(far, &runs, about(), || None, Fresh::new([4; 33])),
@@ -483,6 +514,52 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
         let (_other, mut here) = linked(1 << 16).await;
         assert_eq!(host.talk(&mut here, home).await, End::HostClosed, "{home}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes() {
+    let host = host();
+    let (mut home, mut here) = linked_over(slow(2 * 1024 * 1024)).await;
+    let serves = async {
+        let end = host.talk(&mut here, true).await;
+        here.close().await;
+        end
+    };
+    let closes = async {
+        settle().await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        settle().await;
+        host.close().await;
+    };
+    let hears = async {
+        let mut last = None;
+        loop {
+            match home.next().await {
+                Ok(Heard::Event { with, .. }) => last = Some(with),
+                Ok(heard) => panic!("{heard:?}"),
+                Err(end) => break (end, last.unwrap()),
+            }
+        }
+    };
+    let (end, (), (heard_end, last)) = tokio::join!(serves, closes, hears);
+    assert_eq!((end, heard_end), (End::HostClosed, End::Closed), "a goodbye, not a cut");
+    let last: AgentNews = serde_json::from_value(Value::Object(last)).unwrap();
+    assert_eq!(last.entry.event, ended(AgentEnd::NodeClosed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_than_that() {
+    let host = host();
+    let (_home, mut here) = linked(256).await;
+    let closes = async {
+        settle().await;
+        host.ask(name::START, start(1, "burst")).unwrap();
+        settle().await;
+        host.close().await;
+        Instant::now()
+    };
+    let (end, closed) = tokio::join!(host.talk(&mut here, true), closes);
+    assert_eq!((end, closed.elapsed()), (End::HostClosed, LAST_NEWS_DEADLINE));
 }
 
 #[tokio::test(start_paused = true)]
