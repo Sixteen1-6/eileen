@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
 //! ([`link`]), the envelope their nodes speak in ([`node`]), the node that runs agents ([`agents`],
-//! [`host`]), what everything above talks to ([`backend`]), and the client of an `OpenHarness`
-//! daemon ([`ws`], [`wire`], [`ops`], [`session`]). The tools and `eileen mesh` are to come.
+//! [`host`]), what everything above talks to ([`backend`]), the tools over that ([`tools`]), and the
+//! client of an `OpenHarness` daemon ([`ws`], [`wire`], [`ops`], [`session`]). Next: `eileen mesh`.
 //!
 //! # Owns
 //!
@@ -93,5 +93,6 @@ pub mod ops;
 pub mod redial;
 pub mod roster;
 pub mod session;
+pub mod tools;
 pub mod wire;
 pub mod ws;

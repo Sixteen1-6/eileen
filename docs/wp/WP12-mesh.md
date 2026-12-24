@@ -84,6 +84,8 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
+| Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent | a start whose answer was lost is made again by the same call, and starts no second agent |
+| Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts` | an agent is started, told more, interrupted and stopped by tools of their own | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next |
 
 ## What nodes say to each other
 
@@ -141,6 +143,25 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   answers any more.
 
 `crates/eileen-mesh/tests/conformance/backend.rs` holds every backend to this.
+
+## The tools, as built
+
+`eileen_mesh::tools` answers the `mesh_*` calls of a person's own Claude, over any `MeshBackend`. Six
+of the nine are built: `mesh_list`, `mesh_start`, `mesh_tell`, `mesh_answer`, `mesh_interrupt` and
+`mesh_stop`. What the plan left open:
+
+- **An answer fits its tool's budget whatever a computer sent.** Room is counted as the budget counts it,
+  per character of the JSON, and shared out: a short text stays whole, and a long one keeps its start and
+  its end. A computer with hundreds of agents leaves the others their room, and says how many it left out.
+- **An error says what to do next.** A model reads it as it reads an answer, so it names the computer, says
+  what was done and what was not, and which call helps.
+- **A call without an answer is made again by the same words.** The tools keep what it asked for, for five
+  minutes, with the ids it was asked with, so a node knows it again. A call that was answered is not kept:
+  three equal starts make three agents.
+- **An agent stays on the computer it was first found on.** Another one that says it has that agent is not
+  believed, and when two say so of an agent that is new to the tools, neither is asked anything.
+- **One silent computer costs little.** A look at all of them ends after ten seconds, and the answers of
+  the others are given.
 
 ## Not covered
 

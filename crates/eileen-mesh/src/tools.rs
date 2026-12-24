@@ -1,0 +1,368 @@
+//! The `mesh_*` tools (BUILD.md sections 3.3.9 and 6.13), with which the person's own Claude runs
+//! agents on their other computers. [`MeshTools::call`] answers one call over any [`MeshBackend`],
+//! and [`specs`] says what a model reads of each. Here are the six that list, start and steer
+//! agents. The three that say what an agent did, `mesh_wait`, `mesh_recap` and `mesh_read`, are to
+//! come.
+//!
+//! - **An answer fits its tool's budget**, whatever another computer sent ([`fit`]). What is cut
+//!   or left out is said, with what to call for the rest.
+//! - **A call that got no answer is made again as it was.** Its caller sees no id it could repeat,
+//!   so the tools keep the request, and nothing starts or is told twice ([`again`]).
+//! - **A computer is named, an agent is not.** The person's word for a computer is enough when it
+//!   means one. An agent is its id alone, and stays on the computer it was first found on.
+//! - Every call ends within the time its spec declares, whatever another computer does.
+//! - No tool answers a permission request. Those go to the owner's core.
+//!
+//! # Prior art
+//!
+//! Read on 2026-12-24: Codex's tools for its own sub-agents (1c48bf8, `multi_agents_v2`) and
+//! Paseo's MCP tools (bc15df2, `paseo-tools.ts`).
+//!
+//! - Taken: starting returns at once and waiting is a call of its own (both); an interrupt keeps
+//!   the agent (Codex).
+//! - Better here: an answer keeps to its budget however much there is to tell and says what it left
+//!   out, and a start whose answer was lost is made again without a second agent.
+
+mod again;
+mod find;
+mod fit;
+mod list;
+mod spec;
+#[cfg(test)]
+mod tests;
+mod together;
+mod trouble;
+
+use std::fmt;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use eileen_contracts::core_io::{Content, Rung, ToolResult};
+use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted};
+use eileen_contracts::mesh::{Agent, AgentList, AnswerAgent, StartAgent, TellAgent};
+use eileen_contracts::tools::mesh::{
+    MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshTell,
+};
+use eileen_stdx::clock::Clock;
+use eileen_stdx::rng::CoreRng;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::time::{Instant, timeout_at};
+
+use self::again::Unanswered;
+use self::find::{Known, Machines};
+use self::fit::halves;
+use self::list::{Listed, Rooms, shown};
+pub use self::spec::{CONNECTOR, SpecError, specs};
+use self::together::{Asked, all};
+use self::trouble::{Of, Trouble};
+use crate::backend::{Machine, MeshBackend, MeshError, Pending, Reach};
+use crate::node::MachineId;
+
+/// The longest a call waits for other computers. Its spec declares a little more.
+const CALL: Duration = Duration::from_secs(47);
+/// How long a look at every computer takes at most, so that one that keeps silent leaves time for
+/// what is to be asked of another.
+const LISTS: Duration = Duration::from_secs(10);
+/// How long `mesh_interrupt` and `mesh_stop` wait for the end once they were heard: a node ends an
+/// agent that does not end by itself after 10 s.
+const END: Duration = Duration::from_secs(12);
+
+/// The tools over the person's other computers. One is shared by all sessions that call them.
+pub struct MeshTools {
+    backend: Arc<dyn MeshBackend>,
+    clock: Arc<dyn Clock>,
+    memory: Mutex<Memory>,
+    starts: Unanswered<(MachineId, MeshStart), StartAgent>,
+    messages: Unanswered<MeshTell, TellAgent>,
+}
+
+struct Memory {
+    random: CoreRng,
+    known: Known,
+}
+
+impl fmt::Debug for MeshTools {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MeshTools").finish_non_exhaustive()
+    }
+}
+
+impl MeshTools {
+    /// The tools over `backend`. `random` makes the ids of agents and messages, so it is seeded
+    /// from the OS's generator.
+    #[must_use]
+    pub fn new(backend: Arc<dyn MeshBackend>, clock: Arc<dyn Clock>, random: CoreRng) -> Self {
+        let memory = Mutex::new(Memory { random, known: Known::default() });
+        Self {
+            backend,
+            clock,
+            memory,
+            starts: Unanswered::default(),
+            messages: Unanswered::default(),
+        }
+    }
+
+    /// Answers one call. Dropping it gives up the wait for the answer, not what was asked.
+    pub async fn call(&self, tool: &str, args: &Untrusted<Value>) -> ToolResult {
+        let (began, args) = (Instant::now(), args.get());
+        let by = began + CALL;
+        let answer = match tool {
+            "mesh_list" => run(args, |args| self.list(args, by)).await,
+            "mesh_start" => run(args, |args| self.start(args, by)).await,
+            "mesh_tell" => run(args, |args| self.tell(args, by)).await,
+            "mesh_answer" => run(args, |args| self.answer(args, by)).await,
+            "mesh_interrupt" => run(args, |args| self.interrupt(args, by)).await,
+            "mesh_stop" => run(args, |args| self.stop(args, by)).await,
+            _ => Err(Trouble::NoTool),
+        };
+        let duration_ms = u32::try_from(began.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let (text, output) = match answer {
+            Ok((text, output)) => (text, Some(Untrusted::new(output))),
+            Err(trouble) => (trouble.to_string(), None),
+        };
+        ToolResult {
+            content: vec![Content::Text(Untrusted::new(text))],
+            is_error: output.is_none(),
+            verification: None,
+            output,
+            duration_ms,
+            rung: Some(Rung::AppApi),
+        }
+    }
+
+    async fn list(&self, args: MeshList, by: Instant) -> Result<MeshListOutput, Trouble> {
+        let machines = self.machines(by).await?;
+        let wanted = match &args.machine {
+            Some(asked) => vec![machines.called(asked)?],
+            None if machines.0.is_empty() => return Err(Trouble::NonePaired),
+            None => machines.0.iter().collect(),
+        };
+        let lists = self.lists(wanted, by).await;
+        Ok(list::list(&machines, lists, self.clock.wall(), halves(spec::LIST)))
+    }
+
+    async fn start(&self, args: MeshStart, by: Instant) -> Result<MeshAgent, Trouble> {
+        let machines = self.machines(by).await?;
+        let machine = machines.named(&args.machine)?.clone();
+        let asked = (machine.clone(), args);
+        let start = match self.starts.take(&asked) {
+            Some(start) => start,
+            None => self.new_start(&machines, &machine, &asked.1, by).await?,
+        };
+        let agent = start.agent;
+        let open = self.starts.open(asked, start.clone());
+        let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
+        let answer = self.agent(&machines, &machine, Of::Start, answer)?;
+        self.memory().known.learn(agent, &machine);
+        Ok(answer)
+    }
+
+    async fn new_start(
+        &self,
+        machines: &Machines,
+        machine: &MachineId,
+        args: &MeshStart,
+        by: Instant,
+    ) -> Result<StartAgent, Trouble> {
+        let route = if let Some(route) = args.route {
+            route
+        } else {
+            let list = ask(soon(by, LISTS), self.backend.agents(machine)).await;
+            let list = list.map_err(|error| machines.trouble(machine, Of::Look, error))?;
+            let first = list.routes.first().map(|offer| offer.route);
+            first.ok_or_else(|| Trouble::NoRoutes(machines.name_of(machine)))?
+        };
+        let MeshStart { name, folder, model, task, .. } = args.clone();
+        Ok(StartAgent {
+            agent: self.new_id(AgentId::from_parts),
+            route,
+            label: name,
+            folder: folder.unwrap_or_default(),
+            model,
+            task,
+        })
+    }
+
+    async fn tell(&self, args: MeshTell, by: Instant) -> Result<MeshAgent, Trouble> {
+        let agent = args.agent;
+        let (machines, machine) = self.on(agent, by).await?;
+        let tell = self.messages.take(&args).unwrap_or_else(|| {
+            let input = self.new_id(AgentInputId::from_parts);
+            TellAgent { agent, input, text: args.text.clone() }
+        });
+        let open = self.messages.open(args, tell.clone());
+        let answer = open.answered(ask(by, self.backend.tell(&machine, tell)).await);
+        self.agent(&machines, &machine, Of::Tell, answer)
+    }
+
+    async fn answer(&self, args: MeshAnswer, by: Instant) -> Result<MeshAgent, Trouble> {
+        let MeshAnswer { agent, question, answers } = args;
+        let (machines, machine) = self.on(agent, by).await?;
+        let answer = AnswerAgent { agent, question, answers };
+        let answer = ask(by, self.backend.answer(&machine, answer)).await;
+        self.agent(&machines, &machine, Of::Order, answer)
+    }
+
+    async fn interrupt(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
+        let MeshOne { agent } = args;
+        let (machines, machine) = self.on(agent, by).await?;
+        let answer = ask(by, self.backend.interrupt(&machine, agent)).await;
+        let answer = self.over(&machine, answer, by).await;
+        self.agent(&machines, &machine, Of::Order, answer)
+    }
+
+    async fn stop(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
+        let MeshOne { agent } = args;
+        let (machines, machine) = self.on(agent, by).await?;
+        let answer = ask(by, self.backend.stop(&machine, agent)).await;
+        let answer = self.over(&machine, answer, by).await;
+        self.agent(&machines, &machine, Of::Order, answer)
+    }
+
+    /// Waits until what was told to end has ended, the turn or the agent. When that takes too long
+    /// or cannot be seen, the agent is given as it was last.
+    async fn over(
+        &self,
+        machine: &MachineId,
+        answer: Result<Agent, MeshError>,
+        by: Instant,
+    ) -> Result<Agent, MeshError> {
+        let agent = answer?;
+        let within = by.saturating_duration_since(Instant::now()).min(END);
+        Ok(self.backend.wait(machine, agent.id, within).await.unwrap_or(agent))
+    }
+
+    /// The answer of a tool that gives one agent.
+    fn agent(
+        &self,
+        machines: &Machines,
+        machine: &MachineId,
+        of: Of,
+        answer: Result<Agent, MeshError>,
+    ) -> Result<MeshAgent, Trouble> {
+        let agent = answer.map_err(|error| machines.trouble(machine, of, error))?;
+        Ok(shown(machines, machine, &agent, self.clock.wall(), Rooms::ONE))
+    }
+
+    async fn machines(&self, by: Instant) -> Result<Machines, Trouble> {
+        let machines = ask(by, self.backend.machines()).await;
+        machines.map(Machines).map_err(|_| Trouble::NoMachines)
+    }
+
+    /// What each of `machines` that can be reached has.
+    async fn lists<'a>(
+        &self,
+        machines: Vec<&'a Machine>,
+        by: Instant,
+    ) -> Vec<(&'a Machine, Listed)> {
+        let by = soon(by, LISTS);
+        let mut asked: Vec<Asked<'_, _>> = Vec::new();
+        for one in machines {
+            let up = matches!(one.reach, Reach::Up { .. });
+            let list = one.id.as_ref().filter(|_| up).map(|id| self.backend.agents(id));
+            asked.push(Box::pin(async move {
+                let Some(list) = list else { return (one, None) };
+                (one, Some(ask(by, list).await))
+            }));
+        }
+        all(asked).await
+    }
+
+    /// The paired computers, and the one `agent` is on.
+    async fn on(&self, agent: AgentId, by: Instant) -> Result<(Machines, MachineId), Trouble> {
+        let machines = self.machines(by).await?;
+        let found = self.find(&machines, &[agent], by).await?;
+        match found.on.into_iter().next() {
+            Some((_, machine)) => Ok((machines, machine)),
+            None => Err(Trouble::NoAgent { agent, unasked: found.unasked }),
+        }
+    }
+
+    /// Where `agents` are, as far as that can be found out now.
+    async fn find(
+        &self,
+        machines: &Machines,
+        agents: &[AgentId],
+        by: Instant,
+    ) -> Result<Found, Trouble> {
+        let mut found = Found::default();
+        for &agent in agents {
+            let known = self.memory().known.of(agent);
+            match known {
+                Some(machine) => found.on.push((agent, machine)),
+                None => found.nowhere.push(agent),
+            }
+        }
+        if found.nowhere.is_empty() {
+            return Ok(found);
+        }
+        let lists = self.lists(machines.0.iter().collect(), by).await;
+        for agent in std::mem::take(&mut found.nowhere) {
+            let has = |list: &AgentList| list.agents.iter().any(|one| one.id == agent);
+            let on: Vec<_> = lists
+                .iter()
+                .filter(|(_, list)| matches!(list, Some(Ok(list)) if has(list)))
+                .filter_map(|(one, _)| one.id.as_ref())
+                .collect();
+            match on.as_slice() {
+                [] => found.nowhere.push(agent),
+                [machine] => {
+                    self.memory().known.learn(agent, machine);
+                    found.on.push((agent, (*machine).clone()));
+                }
+                [..] => return Err(Trouble::TwoHaveIt(agent)),
+            }
+        }
+        let unasked = lists.iter().filter(|(_, list)| !matches!(list, Some(Ok(_))));
+        // One that was never linked was given no agent.
+        let unasked = unasked.filter_map(|(one, _)| one.id.as_ref());
+        found.unasked = unasked.map(|id| machines.name_of(id)).collect();
+        Ok(found)
+    }
+
+    fn new_id<T>(&self, from_parts: fn(u64, u128) -> T) -> T {
+        let ms = u64::try_from(self.clock.wall().0 / 1_000).unwrap_or(0);
+        let random = &mut self.memory().random;
+        let random = u128::from(random.next_u64()) << 64 | u128::from(random.next_u64());
+        from_parts(ms, random)
+    }
+
+    fn memory(&self) -> MutexGuard<'_, Memory> {
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Where some agents are.
+#[derive(Debug, Default)]
+struct Found {
+    on: Vec<(AgentId, MachineId)>,
+    /// On no computer that could be asked.
+    nowhere: Vec<AgentId>,
+    /// The names of the computers that could not.
+    unasked: Vec<String>,
+}
+
+/// Reads the arguments, does the work, and gives the answer as the model and as a recipe read it.
+async fn run<A: DeserializeOwned, T: Serialize, F: Future<Output = Result<T, Trouble>>>(
+    args: &Value,
+    work: impl FnOnce(A) -> F,
+) -> Result<(String, Value), Trouble> {
+    let args = A::deserialize(args).map_err(|error| Trouble::Arguments(error.to_string()))?;
+    let answer = work(args).await?;
+    let output = serde_json::to_value(&answer).map_err(|_| Trouble::Unwritten)?;
+    let text = serde_json::to_string(&answer).map_err(|_| Trouble::Unwritten)?;
+    Ok((text, output))
+}
+
+/// `by`, or `within` from now if that is sooner.
+fn soon(by: Instant, within: Duration) -> Instant {
+    by.min(Instant::now() + within)
+}
+
+/// What a request comes to by a time.
+async fn ask<T>(by: Instant, asked: Pending<'_, T>) -> Result<T, MeshError> {
+    timeout_at(by, asked).await.unwrap_or(Err(MeshError::NoAnswer))
+}

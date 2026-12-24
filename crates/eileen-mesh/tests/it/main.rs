@@ -6,3 +6,5 @@ mod backend;
 mod fuzz_corpus;
 #[cfg(test)]
 mod sim;
+#[cfg(test)]
+mod tools;
