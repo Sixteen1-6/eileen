@@ -141,7 +141,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 ## The checks
 
 CI's `all-green` must pass. `cargo xtask lint-repo` runs the fast repository checks; each failure
-names its check and the fix. BUILD.md section 4b.3 lists all thirty.
+names its check and the fix. BUILD.md section 4b.3 lists them all.
 
 ## Changing guidance files
 
