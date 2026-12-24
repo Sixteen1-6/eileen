@@ -132,7 +132,7 @@ The guards in BUILD.md section 4.9 answer these: a protected environment the own
 
 ## 6. Open questions
 
-1. How the owner revokes a `claude setup-token` token early was not in the pages read; WP9 confirms the steps before the live lane first runs and records them in `docs/EVAL.md`.
+1. How the owner revokes a `claude setup-token` token early was not in the pages read. No longer needed (update of 2026-12-24).
 2. Whether a DeepSeek judge reaches the agreement bar with the owner's labels is unknown until the gold set exists.
 3. Windows Agent Arena's VM may not fit a hosted runner's time and disk limits; phase C measures it before committing to a nightly.
 4. Hosted runners have no audio device, so the live voice suite runs on WAV input and capture there, and the owner's PC runs the strict audio cases.
@@ -145,6 +145,16 @@ What a second pass changed, before the first line of the framework was built. Wh
 - **Skills are judged against no skill.** In [SkillsBench](https://arxiv.org/html/2602.12670v4), skills that people curated raised the pass rate from 33.9 to 50.5 percent, skills that agents wrote scored 8.1 to 11.5 points below no skill, and gains fell past three skills [primary]. Pi's [`packages/evals`](https://github.com/badlogic/pi-mono/tree/cd51c3b9780b3e400516f9a58305b7760997929d/packages/evals) runs the same case with and without its documentation, in pairs, plans every run before the first, and keeps a missing measurement missing [primary]. It reports the plain difference with no test, and at its default of one repeat always runs the arm without documentation first. Eileen adds the test and alternates over cases as well as repeats [inferred].
 - **An error is not a fail.** Harbor keeps a table of which errors leave a valid score ([`error_policy.py`](https://github.com/laude-institute/harbor/blob/40e942491c849dadf9316b6e8ea66e7735ab33ad/src/harbor/models/trial/error_policy.py)): an agent's own timeout does, a rate limit does not [primary]. tau2-bench leaves infrastructure errors out of pass^k ([`agent_metrics.py`](https://github.com/sierra-research/tau2-bench/blob/9daa383b5fe51615248e320759c86a9e100ba5fa/src/tau2/metrics/agent_metrics.py)) [primary].
 - **External benchmarks moved.** Harbor accepts a subscription token, tau3-bench replaced tau2-bench, and [MacArena](https://research.macpaw.com/projects/macarena) is the macOS suite this report lacked [primary].
+
+## Update, 2026-12-24
+
+The owner chose to run live evaluations on his own computers, so section 4's token in CI is not built (decision D88). How such a run is paid for, from the vendor's pages:
+
+- `claude -p` with a plan's sign-in draws on the plan's limits. A separate credit for it, announced for June 2026, is paused ([Agent SDK with a plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)) [primary].
+- Usage credits take over once an included limit (five-hour or weekly) is fully used, at pay-as-you-go prices, until the monthly spend limit or the balance is reached. The page names no way to use them first ([usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)) [primary].
+- With `ANTHROPIC_API_KEY` set, `claude -p` always uses the key instead of the plan ([authentication](https://code.claude.com/docs/en/authentication)) [primary]. Eileen's sessions never get that variable.
+- `total_cost_usd` in the CLI's output is an estimate made by the CLI, and no documented field says whether the plan or the credits paid ([headless](https://code.claude.com/docs/en/headless)) [primary].
+- The vendor's [legal page](https://code.claude.com/docs/en/legal-and-compliance) describes plan sign-ins as for ordinary use of Claude Code and does not mention test runs either way [primary]. Runs stay small, one at a time and started by the owner.
 
 ## Sources
 
