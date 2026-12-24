@@ -37,8 +37,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eileen_contracts::core_io::Input;
 use eileen_contracts::harness::{
-    BrainCmd, BrainEvent, BrainSlot, Effort, EnvPolicy, HookEndpoint, SessionSpec, SessionToken,
-    ShimEndpoint,
+    BrainCmd, BrainEvent, BrainExit, BrainSlot, Effort, EnvPolicy, HookEndpoint, SessionSpec,
+    SessionToken, ShimEndpoint,
 };
 use eileen_contracts::ids::{
     Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime, WorkerSessionId,
@@ -181,7 +181,8 @@ impl Brains {
         };
         let Some(model) = model else {
             fault("no fallback brain differs from the primary, so none starts");
-            let exited = BrainEvent::Exited { which: slot, instance, code: None };
+            let exited =
+                BrainEvent::Exited { which: slot, instance, code: None, reason: BrainExit::Other };
             self.refuse(exited, TraceCtx::default());
             return;
         };
@@ -329,7 +330,8 @@ async fn run(shared: Shared, process: Process) {
             shared.out.deliver(failed(turn, instance), ctx).await;
         }
     }
-    let exited = BrainEvent::Exited { which: *which.borrow(), instance, code };
+    let exited =
+        BrainEvent::Exited { which: *which.borrow(), instance, code, reason: BrainExit::Other };
     shared.out.deliver(exited, TraceCtx::default()).await;
 }
 
