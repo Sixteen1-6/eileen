@@ -357,7 +357,7 @@ async fn an_answer_about_another_agent_is_no_answer() {
             backend.start(&machine, start).await,
             backend.tell(&machine, TellAgent { agent, input, text: String::new() }).await,
             backend.answer(&machine, AnswerAgent { agent, question: 1, answers: vec![] }).await,
-            backend.interrupt(&machine, agent).await,
+            backend.interrupt(&machine, InterruptAgent { agent, input }).await,
             backend.stop(&machine, agent).await,
         ];
         for answer in answers {

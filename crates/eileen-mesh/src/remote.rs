@@ -16,9 +16,8 @@
 //!   the computer no longer has is told as [`Happened::Lost`].
 //! - **It starts with a list.** Agents that are there when this computer first asks are followed
 //!   from now on, and any it finds later from their first entry.
-//! - An interrupt is made again like the rest, so in the rare case that the first was carried out
-//!   just before the cut, it ends one turn too many. The other way round an agent would go on with
-//!   what somebody wanted to end.
+//! - **An interrupt ends one turn.** It has an id, as a message has, so one that is made again ends
+//!   nothing that the agent was given after it.
 //!
 //! # Prior art
 //!
