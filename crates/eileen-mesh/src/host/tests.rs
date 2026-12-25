@@ -90,12 +90,7 @@ impl SessionStarter for Player {
                     assert_eq!(answered, Some(Told::Answer(question, vec!["blue".into()])));
                     session.report(said("blue it is"));
                 }
-                "want" => wants(&mut session, want(&[WantNeed::Yes])).await,
-                "want the mode" => wants(&mut session, want(&[WantNeed::Bypass])).await,
-                "want to repeat" => {
-                    let same = want(&[WantNeed::Yes]);
-                    wants(&mut session, Want { covers: WantCovers::SameCall, ..same }).await;
-                }
+                task if task.starts_with("want") => wants(&mut session, task).await,
                 "wonder" => {
                     let text = Untrusted::new("which?".into());
                     session.ask(vec![QuestionPart { text, choices: vec![] }]).unwrap();
@@ -119,9 +114,11 @@ impl SessionStarter for Player {
     }
 }
 
-/// Wants something, and says what came of it.
-async fn wants(session: &mut Session, want: Want) {
-    let number = match session.want(want) {
+/// Wants what the task says, and says what came of it.
+async fn wants(session: &mut Session, task: &str) {
+    let need = if task == "want the mode" { WantNeed::Bypass } else { WantNeed::Yes };
+    let covers = if task == "want to repeat" { WantCovers::SameCall } else { WantCovers::ThisCall };
+    let number = match session.want(Want { covers, ..want(&[need]) }) {
         Ok(number) => number,
         Err(why) => return session.report(said(&why.to_string())),
     };
