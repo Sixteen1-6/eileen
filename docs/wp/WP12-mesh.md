@@ -180,10 +180,6 @@ requests' types go there, by amendment. The envelope stays here, since only this
   an answer may. With eight pages and a megabyte, as it was first built, that happened at 40 KiB already
   when twelve agents had written while the home was away, and a quarter of an hour later it had less than a
   fifth of their entries.
-  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
-  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
-  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
-  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
