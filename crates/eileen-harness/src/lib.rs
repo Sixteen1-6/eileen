@@ -267,14 +267,14 @@
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
 //!   (`eileen` not connected, a memory folder, a version too old, no sign-in, an account on hold,
 //!   another permission mode, say), with Eileen's session id and the driver's reason. `worker.fault`
-//!   (warn) covers every other
-//!   start failure, failed writes, a turn gone silent, a call to the model that the CLI gave up
-//!   on (with its cause, by a name the vendor lists), a control reply that matched nothing
-//!   or carried an error, requests left unanswered until the next turn, a request for a permission
-//!   mode left unanswered past its deadline, a turn begun outside the bypass, a kill whose exit was
-//!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
-//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither
-//!   carries CLI text or a path
+//!   (warn) covers every other start failure, failed writes, a turn gone silent, a call to the
+//!   model that the CLI gave up on (with its cause, by a name the vendor lists), a control reply
+//!   that matched nothing or carried an error, requests left unanswered until the next turn, a
+//!   request for a permission mode left unanswered past its deadline, a turn begun outside the
+//!   bypass, tools that [`tools`] does not have (by their number), a kill whose exit was not seen,
+//!   a recycle's failed cancel, a start that ended before any spawn (a worker's or a brain
+//!   instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries
+//!   CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
