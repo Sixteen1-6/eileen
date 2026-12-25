@@ -1269,6 +1269,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eileen-hud-mac"
+version = "0.0.0"
+dependencies = [
+ "eileen-contracts",
+ "eileen-platform",
+]
+
+[[package]]
 name = "eileen-hud-win"
 version = "0.0.0"
 dependencies = [
