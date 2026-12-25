@@ -1,13 +1,13 @@
 //! One paired computer: what this node knows of it, and the task that keeps the connection to it.
 
 use std::future::pending;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_rt::channel::Receiver;
 use eileen_rt::task::spawn;
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::Node;
@@ -39,7 +39,7 @@ pub(super) struct Contact {
     places: Vec<String>,
     events: broadcast::Sender<MeshEvent>,
     met: OnceLock<Met>,
-    reach: Mutex<Reach>,
+    reach: std::sync::Mutex<Reach>,
 }
 
 /// What is known of a computer once it has greeted.
@@ -61,7 +61,7 @@ impl Contact {
             places: paired.reach().to_vec(),
             events,
             met: OnceLock::new(),
-            reach: Mutex::new(Reach::Away { since: None, why: None }),
+            reach: std::sync::Mutex::new(Reach::Away { since: None, why: None }),
         }
     }
 
@@ -174,10 +174,11 @@ enum Next {
 /// that the computer opened. A fault in this program costs a connection and [`PAUSE`], and not the
 /// computer: nobody else would begin again.
 pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn<Wire>>) {
-    let newer = Arc::new(tokio::sync::Mutex::new(newer));
+    let newer = Arc::new(Mutex::new(newer));
     loop {
+        let connections = Arc::clone(&newer).lock_owned();
+        let keeps = keep_until(node.clone(), Arc::clone(&contact), connections.await);
         // A task of its own, since that ends alone when it panics, and the log says so.
-        let keeps = keep_until(node.clone(), Arc::clone(&contact), Arc::clone(&newer));
         if spawn("mesh.connection", keeps).await.is_ok() {
             return;
         }
@@ -193,10 +194,9 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn
 async fn keep_until(
     node: Node,
     contact: Arc<Contact>,
-    newer: Arc<tokio::sync::Mutex<Receiver<Conn<Wire>>>>,
+    mut newer: OwnedMutexGuard<Receiver<Conn<Wire>>>,
 ) {
-    let mut newer = newer.lock().await;
-    let turn = tokio::sync::Mutex::new(());
+    let turn = Mutex::new(());
     let dials = |wait| Box::pin(dial(&node, &contact, &turn, wait));
     let mut link: Option<Link<Wire>> = None;
     let mut dialled = None;
@@ -282,7 +282,7 @@ mod tests {
     /// Somebody who hears an event, and sees whether the state could change at that moment.
     struct Looks {
         contact: Contact,
-        held: Mutex<Vec<bool>>,
+        held: std::sync::Mutex<Vec<bool>>,
     }
 
     impl Wake for Looks {
@@ -301,16 +301,16 @@ mod tests {
         let (events, mut heard) = channel::broadcast(NonZeroUsize::MIN);
         let contact = Contact::new(key, &roster.paired()[0], events);
         contact.is(other.machine());
-        let looks = Arc::new(Looks { contact, held: Mutex::default() });
+        let looks = Arc::new(Looks { contact, held: std::sync::Mutex::default() });
         let waker = Waker::from(Arc::clone(&looks));
-        let mut hears = |changes: &dyn Fn(&Contact)| {
+        let mut told_of = |changes: &dyn Fn(&Contact)| {
             let mut next = pin!(heard.recv());
             assert!(next.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
             changes(&looks.contact);
             assert!(next.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
         };
-        hears(&|contact| contact.up("0.1.0".to_owned(), WallTime(1)));
-        hears(&|contact| contact.leave(WallTime(2)));
+        told_of(&|contact| contact.up("0.1.0".to_owned(), WallTime(1)));
+        told_of(&|contact| contact.leave(WallTime(2)));
         assert_eq!(*looks.held.lock().unwrap(), [true, true]);
     }
 }
