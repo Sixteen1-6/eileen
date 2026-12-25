@@ -292,7 +292,7 @@ impl Carry for Net {
             let one = one.ok_or(MeshError::NoMachine)?;
             one.asked.lock().unwrap().push((name.to_owned(), with.clone()));
             let only = one.only.lock().unwrap().filter(|(of, _)| *of == name);
-            let way = only.map_or(*one.way.lock().unwrap(), |(_, way)| way);
+            let way = only.map_or_else(|| *one.way.lock().unwrap(), |(_, way)| way);
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
                 Way::Forgotten => return Err(MeshError::NoMachine),

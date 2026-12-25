@@ -312,8 +312,9 @@ fn a_tool_says_whether_it_changes_anything_and_whether_an_agent_wrote_what_it_gi
         assert_eq!(op.idempotent, again, "whether a recipe may make {name:?} again");
         // The answer of each holds the name and the folder that an agent goes by.
         assert_eq!(op.observes, ObservesRule::Fixed(ObservedSource::Web), "{name:?}");
-        let waits = name.as_str() == "mesh_wait";
-        assert_eq!(timeout_ms > 60_000, waits, "many clients give up on {name:?} then");
+        // Many clients give up on a call after 60 s. A wait has 14 s more than it may last.
+        let most = if name.as_str() == "mesh_wait" { 1_514_000 } else { 50_000 };
+        assert_eq!(timeout_ms, most, "{name:?}");
     }
 }
 
@@ -324,7 +325,7 @@ fn reads_back<T: DeserializeOwned + Serialize>(output: &Value) -> T {
 }
 
 /// What must hold of any answer of a tool, beside its size and the most time it may take.
-fn holds_together(tool: &str, args: &Value, took: Duration, output: &Value) {
+fn holds_together(tool: &str, args: &Value, passed: Duration, output: &Value) {
     match tool {
         "mesh_list" => drop(reads_back::<MeshListOutput>(output)),
         "mesh_recap" => {
@@ -336,13 +337,13 @@ fn holds_together(tool: &str, args: &Value, took: Duration, output: &Value) {
             assert!(!read.cut || read.entries.len() == 1, "{read:?}");
             let last = read.entries.last().map(|entry| entry.entry);
             assert!(read.next.is_none() || read.next == last, "{read:?}");
-            let most = args["limit"].as_u64().map_or(usize::MAX, |most| most.max(1) as usize);
-            assert!(read.entries.len() <= most, "{args}: {read:?}");
+            let most = args["limit"].as_u64().map_or(u64::MAX, |most| most.max(1));
+            assert!(read.entries.len() as u64 <= most, "{args}: {read:?}");
         }
         "mesh_wait" => {
             let MeshWaitOutput { ready, working, away, lost } = reads_back(output);
             let tells = !ready.is_empty() || !lost.is_empty();
-            assert!(tells || took >= Duration::from_secs(20), "{took:?} with nothing to tell");
+            assert!(tells || passed >= Duration::from_secs(20), "{passed:?} with nothing to tell");
             let ready = ready.iter().map(|one| one.agent.agent);
             let mut told: Vec<_> = ready.chain(working.iter().map(|one| one.agent)).collect();
             told.extend(away.iter().map(|one| one.agent).chain(lost));
@@ -391,15 +392,15 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
             };
             let asked = Instant::now();
             let result = tools.call(name.as_str(), &Untrusted::new(args.clone())).await;
-            let took = asked.elapsed();
+            let passed = asked.elapsed();
             let most = if name.as_str() == "mesh_wait" { 20_000 + RECAPS_MS } else { *timeout_ms };
-            assert!(took <= Duration::from_millis(most.into()), "{name:?}: {took:?}");
+            assert!(passed <= Duration::from_millis(most.into()), "{name:?}: {passed:?}");
             let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
             assert!(budget.holds(&result.content), "{name:?} {seed}: {}", text.get());
             let Some(output) = result.output else { continue };
             let read: Value = serde_json::from_str(text.get()).unwrap();
             assert_eq!(read, *output.get());
-            holds_together(name.as_str(), &args, took, output.get());
+            holds_together(name.as_str(), &args, passed, output.get());
             answered += 1;
         }
     }

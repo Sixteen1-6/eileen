@@ -59,7 +59,8 @@ impl Script {
 
     fn page(&self, read: &ReadAgent) -> AgentPage {
         let last = self.last.fetch_add(self.writes, Ordering::Relaxed);
-        let to = last.min(read.after.saturating_add(self.holds.unwrap_or(read.limit.into())));
+        let holds = self.holds.unwrap_or_else(|| read.limit.into());
+        let to = last.min(read.after.saturating_add(holds));
         let entries = (read.after.saturating_add(1)..=to).map(|seq| self.entry(seq)).collect();
         AgentPage { agent: agent(read.agent, self.question, last), first_kept: 1, entries }
     }

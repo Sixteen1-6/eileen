@@ -89,7 +89,7 @@ impl Story {
     /// The number its entries start after.
     pub(super) fn starts_after(&self) -> u64 {
         let first = self.entries.first().map(|entry| entry.seq.saturating_sub(1));
-        first.unwrap_or(self.after.min(self.agent.last))
+        first.unwrap_or_else(|| self.after.min(self.agent.last))
     }
 
     /// The recap, within `most`. `agent` is this agent as the tools show it.
@@ -173,7 +173,7 @@ impl Story {
 /// Whether `entries` say, with those `before` them, which tools failed and how the last turn went.
 pub(super) fn is_explained(entries: &[AgentEntry], before: &[AgentEntry]) -> bool {
     let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
-    let turn = Gist::of(entries).failed.or(Gist::of(before).failed);
+    let turn = Gist::of(entries).failed.or_else(|| Gist::of(before).failed);
     turn.is_some() && late_failures(entries).is_subset(&begun)
 }
 
