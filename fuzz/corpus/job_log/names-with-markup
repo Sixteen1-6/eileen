@@ -1,0 +1,8 @@
+##[group]Run echo `@octocat` [a](https://example.com)
+[36;1mecho `@octocat` [a](https://example.com)[0m
+[36;1mcargo nextest run[0m
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+##[endgroup]
+ Nextest run ID bc74 with nextest profile: ci
+        FAIL [   0.1s] (1/9) demo `@octocat` #12 <img>
+##[error]The operation was canceled.
