@@ -5,8 +5,8 @@ use std::future::pending;
 use std::io;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Barrier, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -46,6 +46,48 @@ pub(super) enum Line {
     Cut,
 }
 
+/// What becomes of one message on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fault {
+    /// It is lost, and both ends see a cut.
+    Cut,
+    /// It arrives, and then both ends see a cut.
+    CutAfter,
+    /// It is lost with all that follows it, and nobody is told.
+    Silence,
+    /// It arrives this much later, and so does all that follows it.
+    Late(Duration),
+    /// A bit of it changes.
+    Damage,
+    /// It arrives twice.
+    Twice,
+}
+
+/// A fault that comes to one message of a connection. Those of both ways are counted, and the end
+/// of what comes one way is a message too.
+pub(super) struct Strike {
+    fault: Fault,
+    /// How many messages come before that one.
+    before: AtomicUsize,
+    when: OnceLock<Instant>,
+}
+
+impl Strike {
+    /// The fault, if this message is the one that it comes to.
+    fn comes(&self) -> Option<Fault> {
+        let comes = self.before.fetch_sub(1, Ordering::Relaxed) == 0;
+        comes.then(|| {
+            self.when.set(Instant::now()).unwrap();
+            self.fault
+        })
+    }
+
+    /// When it came, if it has.
+    pub(super) fn when(&self) -> Option<Instant> {
+        self.when.get().copied()
+    }
+}
+
 type Arrival = io::Result<(Wire, IpAddr)>;
 
 #[derive(Default)]
@@ -55,6 +97,8 @@ struct Place {
     dark: bool,
     /// How long bytes take each way.
     delay: Duration,
+    /// What comes to the next connection that is opened to it.
+    strike: Option<Arc<Strike>>,
     /// Every connection that was opened to it.
     lines: Vec<watch::Sender<Line>>,
 }
@@ -94,6 +138,15 @@ impl Wires {
         self.places().entry(place.to_owned()).or_default().delay = delay;
     }
 
+    /// `fault` comes to a message of the next connection to `place`, when `before` others have.
+    pub(super) fn strike(&self, place: &str, before: usize, fault: Fault) -> Arc<Strike> {
+        let strike = Strike { fault, before: AtomicUsize::new(before), when: OnceLock::new() };
+        let strike = Arc::new(strike);
+        let mut places = self.places();
+        places.entry(place.to_owned()).or_default().strike = Some(Arc::clone(&strike));
+        strike
+    }
+
     /// How many connections were opened to `place`.
     pub(super) fn opened(&self, place: &str) -> usize {
         self.places().get(place).map_or(0, |place| place.lines.len())
@@ -112,11 +165,11 @@ impl Wires {
         let (dark, arrival) = {
             let mut places = self.places();
             let place = places.entry(place.to_owned()).or_default();
-            let (line, state) = watch::channel(Line::Open);
             let door = place.door.clone().filter(|door| !door.is_closed());
             if !place.dark && door.is_some() {
-                place.lines.push(line);
-                spawn("test.wire", wire(inner_near, inner_far, place.delay, state));
+                let (line, strike) = (watch::Sender::new(Line::Open), place.strike.take());
+                place.lines.push(line.clone());
+                spawn("test.wire", wire(inner_near, inner_far, place.delay, line, strike));
             }
             let dark = place.dark;
             drop(places);
@@ -185,13 +238,19 @@ impl Network for Reaches {
 
 /// Carries bytes both ways until the line is cut or both ends closed it. As with TCP, an end that
 /// is gone does not keep the other one from sending for a while.
-async fn wire(near: DuplexStream, far: DuplexStream, delay: Duration, line: watch::Receiver<Line>) {
+async fn wire(
+    near: DuplexStream,
+    far: DuplexStream,
+    delay: Duration,
+    line: watch::Sender<Line>,
+    strike: Option<Arc<Strike>>,
+) {
     let ((near_read, near_write), (far_read, far_write)) = (split(near), split(far));
-    let mut cut = line.clone();
+    let (mut cut, strike) = (line.subscribe(), strike.as_deref());
     let both = async {
         tokio::join!(
-            one_way(near_read, far_write, delay, line.clone()),
-            one_way(far_read, near_write, delay, line),
+            one_way(near_read, far_write, delay, &line, strike),
+            one_way(far_read, near_write, delay, &line, strike),
         )
     };
     tokio::select! {
@@ -204,18 +263,43 @@ async fn one_way(
     mut from: ReadHalf<DuplexStream>,
     mut to: WriteHalf<DuplexStream>,
     delay: Duration,
-    mut line: watch::Receiver<Line>,
+    line: &watch::Sender<Line>,
+    strike: Option<&Strike>,
 ) {
-    let mut buffer = [0; 4096];
+    let (mut buffer, mut state) = ([0; 4096], line.subscribe());
     loop {
         let length = from.read(&mut buffer).await.unwrap_or(0);
         sleep(delay).await;
-        drop(line.wait_for(|line| *line != Line::Held).await.unwrap());
-        if length == 0 {
+        drop(state.wait_for(|line| *line != Line::Held).await.unwrap());
+        let message = &mut buffer[..length];
+        match strike.and_then(Strike::comes) {
+            None => {}
+            Some(Fault::Cut) => {
+                line.send_replace(Line::Cut);
+                return pending().await;
+            }
+            Some(Fault::CutAfter) => {
+                drop(to.write_all(message).await);
+                line.send_replace(Line::Cut);
+                return pending().await;
+            }
+            Some(Fault::Silence) => {
+                line.send_replace(Line::Held);
+                return pending().await;
+            }
+            Some(Fault::Late(time)) => {
+                line.send_replace(Line::Held);
+                sleep(time).await;
+                line.send_replace(Line::Open);
+            }
+            Some(Fault::Damage) => message.iter_mut().rev().take(1).for_each(|byte| *byte ^= 1),
+            Some(Fault::Twice) => drop(to.write_all(message).await),
+        }
+        if message.is_empty() {
             drop(to.shutdown().await);
             return;
         }
-        if to.write_all(&buffer[..length]).await.is_err() {
+        if to.write_all(message).await.is_err() {
             return;
         }
     }

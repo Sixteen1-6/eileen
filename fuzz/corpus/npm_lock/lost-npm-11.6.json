@@ -1,0 +1,26 @@
+{
+  "name": "files",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@example/files-mcp": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/@example/files-mcp/-/files-mcp-1.0.0.tgz",
+      "integrity": "sha512-pm805VQSeNrbS1CNNp8wdRnAwbHWyffcvWtSgd1g+jPo0/QVP+SIPBwNnbXw1xGUQANefTKrTYDLjhm4jjuU6w==",
+      "bin": {
+        "files-mcp": "dist/index.js"
+      },
+      "optionalDependencies": {
+        "gone": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp/node_modules/gone": {
+      "optional": true
+    }
+  }
+}

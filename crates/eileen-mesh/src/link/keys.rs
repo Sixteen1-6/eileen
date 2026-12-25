@@ -1,5 +1,18 @@
-//! What a machine is to another: its key pair, the fingerprint a person compares, and the
-//! one-use code that pairs two machines.
+//! What a machine is to another: its key pair and its fingerprint, the one-use code that pairs two
+//! machines, and the value that both people compare then.
+//!
+//! # What two people compare
+//!
+//! Somebody who saw the code can sit between two machines and pair with each. If each of the two
+//! showed the fingerprint of the machine it met, both would show the same one, that stranger's. So
+//! both show one value of the two keys at the ends of their link ([`Comparison`]). It is the same
+//! on both only if nobody sits between them, and that is all a person has to look for.
+//!
+//! It is as long as a fingerprint because a stranger can search beforehand. A machine keeps its
+//! key for good and tells it to whoever connects while a code is on show, so it is no secret. The
+//! stranger needs one key of their own towards each of the two, and can try many until the two
+//! values agree. With 125 bits that takes about 2^62 keys for each side. With 32 bits it would take
+//! 2^16, and a computer makes those in seconds.
 
 use std::fmt;
 
@@ -15,11 +28,14 @@ pub const KEY_BYTES: usize = 32;
 pub const CODE_CHARS: usize = 20;
 /// The characters of a fingerprint, five bits each: 125 bits.
 pub const FINGERPRINT_CHARS: usize = 25;
+/// The characters of a comparison, five bits each: 125 bits. The module says why no fewer.
+const COMPARISON_CHARS: usize = 25;
 
 /// Crockford's base32: no I, L, O or U, so a code read aloud or typed has one spelling.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CONTEXT: &str = "eileen mesh 2026-12-23 pairing code to pre-shared key";
 const FINGERPRINT_CONTEXT: &str = "eileen mesh 2026-12-23 machine key fingerprint";
+const COMPARISON_CONTEXT: &str = "eileen mesh 2026-12-24 comparison of two machine keys";
 
 /// A machine's public key: what the other machines pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,7 +54,8 @@ impl PublicKey {
         &self.0
     }
 
-    /// The fingerprint a person compares and a QR code carries.
+    /// The fingerprint a QR code carries and a list of machines shows. Two people who pair their
+    /// machines compare a [`Comparison`] instead.
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint(symbols(blake3::derive_key(FINGERPRINT_CONTEXT, &self.0)))
@@ -65,6 +82,34 @@ impl fmt::Display for Fingerprint {
 impl fmt::Debug for Fingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Fingerprint({self})")
+    }
+}
+
+/// What both people compare when two machines pair: one value of both keys. Each says yes only if
+/// the other machine shows the same.
+///
+/// It is hashed under a label of its own, so it is nobody's fingerprint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Comparison([u8; COMPARISON_CHARS]);
+
+impl Comparison {
+    /// What the machines with these two keys show, whichever of the two it is.
+    #[must_use]
+    pub fn of(one: PublicKey, other: PublicKey) -> Self {
+        let keys = [one.min(other).0, one.max(other).0];
+        Self(symbols(blake3::derive_key(COMPARISON_CONTEXT, keys.as_flattened())))
+    }
+}
+
+impl fmt::Display for Comparison {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&grouped(&self.0))
+    }
+}
+
+impl fmt::Debug for Comparison {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Comparison({self})")
     }
 }
 
