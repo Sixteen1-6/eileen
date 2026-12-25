@@ -68,6 +68,8 @@ enum Step {
     Hear,
     /// Time passes, in seconds.
     Wait(u32),
+    /// The home turns the bypass mode on, or off again.
+    Mode,
     /// The agent has to end.
     End,
 }
@@ -90,6 +92,7 @@ fn step() -> impl Strategy<Value = Step> {
         5 => (0_usize..4).prop_map(Step::Answer),
         6 => permit(),
         4 => Just(Step::Interrupt),
+        3 => Just(Step::Mode),
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
             4 => Just(Step::Stray),
@@ -150,6 +153,14 @@ struct World {
     mute: bool,
     /// Its CLI may read a shell line in its own way.
     old: bool,
+    /// Its CLI is in its own bypass, and whether it still asks about each line there by itself.
+    in_bypass: bool,
+    strict: bool,
+    /// How often its model was told of the bypass mode, what it was told beside each use, and what
+    /// it read last: the number of that, and whether the mode is on.
+    told: usize,
+    beside: BTreeMap<u64, (usize, bool)>,
+    knows: (usize, bool),
     /// The uses its turn waits for, and whether each is one of `ask_user`.
     uses: BTreeMap<u64, bool>,
     /// The turn that each use belongs to.
@@ -196,8 +207,10 @@ struct World {
     ends: BTreeMap<u64, PermitEnd>,
     allowed: BTreeSet<u64>,
     lasting: BTreeSet<u64>,
-    /// Whether it knows the bypass mode.
+    /// Whether it knows the bypass mode, whether that is on, and whether the agent has heard so.
     knows_mode: bool,
+    mode: bool,
+    heard_mode: bool,
     /// What the home said and the agent has not read.
     orders: VecDeque<Told>,
     messages: Vec<String>,
@@ -210,8 +223,16 @@ struct World {
 
 impl Out for World {
     fn effect(&mut self, effect: Effect) {
+        if let Effect::Hook(_, HookReply::PreToolUse { request, decision }) = &effect {
+            self.hears_beside(*request, decision);
+        }
         match read(effect) {
-            Act::Command(WorkerCmd::Start(_)) => {}
+            Act::Command(WorkerCmd::Start(spec)) => self.in_bypass = spec.bypass,
+            Act::Command(WorkerCmd::SetBypass { on }) => {
+                assert_ne!(self.in_bypass, on, "it is told of a change");
+                self.in_bypass = on;
+                self.written.push_back(WorkerEvent::Bypass { on });
+            }
             Act::Command(WorkerCmd::Bind(task)) => self.line(task.task),
             Act::Command(WorkerCmd::Prompt { text }) => self.line(text),
             Act::Command(WorkerCmd::Interrupt) => {
@@ -234,6 +255,8 @@ impl Out for World {
                     let args = json!({ "question": format!("Shall I do {}?", number % 2) });
                     self.calls.insert(call_id(number), number);
                     self.flight.push_back(call(number, ASK_USER, args));
+                } else if passes && self.asks_by_itself(number) {
+                    self.asks_about(number);
                 } else {
                     self.result(number, passes);
                 }
@@ -245,9 +268,7 @@ impl Out for World {
                 assert!(!self.is_free(line), "{line:?} needs no yes");
                 // It asks for nothing that it gave up on meanwhile.
                 if self.uses.contains_key(&number) {
-                    let asks = asks_for(number, "Bash", &input(number, line));
-                    self.calls.insert(call_id(number), number);
-                    self.flight.push_back(call(number, APPROVE, asks));
+                    self.asks_about(number);
                 }
             }
             Act::Reply(call, text, answered) if self.is_for_a_permission(call) => {
@@ -269,10 +290,7 @@ impl Out for World {
                 self.result(number, answered);
             }
             Act::Command(
-                WorkerCmd::SetBypass { .. }
-                | WorkerCmd::Recycle
-                | WorkerCmd::RemoveWorktree
-                | WorkerCmd::RestoreSnapshot { .. },
+                WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. },
             )
             | Act::Report(_)
             | Act::Ask(..)
@@ -305,8 +323,9 @@ impl Out for World {
         assert!(self.wanted.insert(number), "a use asks once");
         let shown: Vec<_> = want.shows.iter().map(|part| part.text.get().as_str()).collect();
         assert_eq!(shown, [self.ran[&number], &says(number)], "what is shown is what may run");
-        let says_so = want.why.iter().any(|why| why.rule.get() == "has_read");
-        assert_eq!(says_so, self.judged[&number], "whoever says yes has to know what it read");
+        let says = |rule| want.why.iter().any(|why| why.rule.get() == rule);
+        let has_read = self.judged[&number] && !says("cli_asks");
+        assert_eq!(says("has_read"), has_read, "whoever says yes has to know what it read");
         if want.needs.contains(&WantNeed::Bypass) && !self.knows_mode {
             return Err(CannotAsk::NoBypass);
         }
@@ -320,6 +339,11 @@ impl Out for World {
         let news = self.book.record(AGENT, AgentEvent::Permitted { request, how }, WallTime(0));
         self.see(&news);
         !news.is_empty()
+    }
+
+    fn covered(&mut self) -> Covered {
+        self.heard_mode = self.mode;
+        if self.mode { Covered::UntilOff } else { Covered::No }
     }
 }
 
@@ -356,10 +380,16 @@ impl World {
                 self.withdrawn.push(number);
             }
             Err(why) => {
+                // Its home does not hear of this one.
+                if why.starts_with("Too many") {
+                    self.wanted.insert(number);
+                }
                 // What the agent hears is what the home has of it.
                 let end = self.ends.get(&number);
                 assert_ne!(end, Some(&PermitEnd::Allowed), "somebody said yes: {why}");
-                let late = why.starts_with("The person did not answer in time");
+                let late = ["The person did not answer in time", "The bypass mode allows"]
+                    .iter()
+                    .any(|words| why.starts_with(words));
                 assert!(!late || end == Some(&PermitEnd::Expired), "{end:?}: {why}");
             }
         }
@@ -379,8 +409,36 @@ impl World {
         !self.written.is_empty() || (begins && !self.shown && !self.mute && !self.gone)
     }
 
+    /// What these `words` for the model say of the bypass mode, if anything.
+    fn news(&mut self, words: &str) -> Option<(usize, bool)> {
+        let on = words.contains("has turned on the bypass mode");
+        let over = words.contains("the bypass mode is over");
+        assert!(!(on && over), "{words}");
+        self.told += usize::from(on || over);
+        (on || over).then_some((self.told, on))
+    }
+
+    /// What the model is to read beside its use `number` of a tool.
+    fn hears_beside(&mut self, number: u64, decision: &HookDecision) {
+        let (HookDecision::Tell { words }
+        | HookDecision::Ask { words: Some(words), .. }
+        | HookDecision::Deny { reason: words }) = decision
+        else {
+            return;
+        };
+        let Some(news) = self.news(words) else { return };
+        if self.uses.contains_key(&number) {
+            self.beside.insert(number, news);
+        } else {
+            // The session gave up on this one meanwhile, which the agent cannot know.
+            self.knows = news;
+        }
+    }
+
     fn line(&mut self, text: String) {
         assert!(self.ready && !self.in_turn && self.lines.is_empty(), "one turn at a time");
+        self.knows = self.news(&text).unwrap_or(self.knows);
+        assert_eq!(self.knows.1, self.heard_mode, "its model knows what holds");
         self.turns.push(text.clone());
         self.lines.push_back(text);
     }
@@ -424,6 +482,7 @@ impl World {
         self.in_turn = false;
         self.interrupted = false;
         self.uses.clear();
+        self.beside.clear();
     }
 
     /// It asks about a use of a tool in its turn: `line` in its shell, or `tool`.
@@ -446,6 +505,21 @@ impl World {
             };
             self.flight.push_back(Heard::Hook(hook));
         }
+    }
+
+    /// Whether the CLI asks for a permission for its use `number` that Eileen lets run.
+    fn asks_by_itself(&self, number: u64) -> bool {
+        self.in_bypass
+            && self.strict
+            && self.ran.contains_key(&number)
+            && self.uses.contains_key(&number)
+    }
+
+    /// The CLI asks for a permission for its use `number`, a line in its shell.
+    fn asks_about(&mut self, number: u64) {
+        let asks = asks_for(number, "Bash", &input(number, self.ran[&number]));
+        self.calls.insert(call_id(number), number);
+        self.flight.push_back(call(number, APPROVE, asks));
     }
 
     /// A tool runs in its turn, and nobody asked about it.
@@ -471,6 +545,9 @@ impl World {
     /// A use is over, if its turn still waits for it.
     fn result(&mut self, number: u64, ok: bool) {
         if self.uses.remove(&number).is_some() {
+            // In a turn that was interrupted, the model may never read it.
+            let news = self.beside.remove(&number).filter(|_| !self.interrupted);
+            self.knows = self.knows.max(news.unwrap_or_default());
             self.written.push_back(result(number, ok));
         }
     }
@@ -573,10 +650,13 @@ proptest! {
         begun in prop::bool::weighted(0.8),
         deaf in prop::bool::weighted(0.1),
         mute in prop::bool::weighted(0.05),
-        knows_mode in prop::bool::ANY,
+        (knows_mode, mode, strict) in (prop::bool::ANY, prop::bool::ANY, prop::bool::ANY),
         old in prop::bool::weighted(0.2),
     ) {
-        let mut run = Run::new(World { deaf, mute, old, knows_mode, ..World::default() });
+        let mode = mode && knows_mode;
+        let world = World { deaf, mute, old, strict, knows_mode, mode, ..World::default() };
+        let mut run = Run::new(world);
+        let under = run.world.in_bypass;
         if begun {
             // It is at work on its task, so that more of the steps are about what comes then.
             for step in [Step::Go, Step::Read, Step::Go, Step::Go, Step::Read] {
@@ -607,6 +687,8 @@ proptest! {
             return Ok(());
         }
         prop_assert_eq!(world.state(), AgentState::Idle);
+        prop_assert_eq!(world.knows.1, world.mode, "the model knows whether the mode is on");
+        prop_assert_eq!(world.in_bypass, world.mode && under, "and so does the CLI");
         prop_assert_eq!(world.ended, world.messages.len(), "one end for each message");
         prop_assert_eq!(world.turns.len(), world.messages.len(), "one turn for each message");
         for (turn, message) in world.turns.iter().zip(&world.messages) {

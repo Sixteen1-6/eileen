@@ -304,6 +304,11 @@ impl Node {
     /// What the CLI is told before it uses a tool, by the hook that the session's settings have it
     /// ask: `ask`, `deny`, or `none` when nothing is in the way.
     async fn decides(&self, tool: &str, input: &Value, used: &str) -> String {
+        self.hooks(tool, input, used).await.0
+    }
+
+    /// The same, and what the model reads of it beside the tool's result, or an empty text.
+    async fn hooks(&self, tool: &str, input: &Value, used: &str) -> (String, String) {
         let mut hook = self.file(SETTINGS_FILE)["hooks"]["PreToolUse"][0]["hooks"][0].take();
         let headers = std::mem::take(hook["headers"].as_object_mut().unwrap());
         let line = |(name, value): (&String, &Value)| {
@@ -323,12 +328,12 @@ impl Node {
         let answer = said.lines().find_map(|line| line.strip_prefix("answer "));
         let answer = answer.unwrap_or_else(|| panic!("no answer: {said}"));
         let answer: Value = serde_json::from_str(answer).unwrap();
-        if answer == json!({}) {
-            return "none".to_owned();
-        }
-        let decides = answer["hookSpecificOutput"]["permissionDecision"].as_str().unwrap();
-        assert!(["ask", "deny"].contains(&decides), "never an allow: {answer}");
-        decides.to_owned()
+        let [decides, words] = ["permissionDecision", "additionalContext"]
+            .map(|field| answer["hookSpecificOutput"][field].as_str());
+        assert_eq!(answer == json!({}), decides.or(words).is_none(), "{answer}");
+        let decides = decides.unwrap_or("none");
+        assert!(["ask", "deny", "none"].contains(&decides), "never an allow: {answer}");
+        (decides.to_owned(), words.unwrap_or_default().to_owned())
     }
 
     /// Closes it, which leaves no process of an agent.

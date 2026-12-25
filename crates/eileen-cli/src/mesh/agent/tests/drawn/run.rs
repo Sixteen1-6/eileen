@@ -83,6 +83,12 @@ impl Run {
                 let interrupt = InterruptAgent { agent: AGENT, input };
                 self.world.order(name::INTERRUPT, to_value(interrupt).unwrap());
             }
+            Step::Mode => self.world.mode = self.world.knows_mode && !self.world.mode,
+            // The host says this first, whatever else waits.
+            Step::Hear if self.world.mode != self.world.heard_mode => {
+                let covered = self.world.covered();
+                self.agent.told(Told::Mode(covered), self.now, &mut self.world);
+            }
             Step::Hear => {
                 if let Some(told) = self.world.orders.pop_front() {
                     let stops = matches!(told, Told::Interrupt) && self.agent.turn.is_some();
@@ -103,18 +109,26 @@ impl Run {
         let Some((request, (want, number))) = self.world.wants.iter().cycle().nth(which) else {
             return;
         };
-        let number = *number;
+        let (request, number) = (*request, *number);
         let by = if want.needs.contains(&WantNeed::Bypass) { PermitBy::Bypass } else { by };
+        if by == PermitBy::Bypass && self.world.mode && answer != PermitAnswer::Deny {
+            // Nothing shows the mode to this book, so it takes no yes by it.
+            let event = AgentEvent::Permitted { request, how: PermitEnd::Allowed };
+            let news = self.world.book.record(AGENT, event, WallTime(0));
+            self.world.see(&news);
+            self.world.allowed.insert(number);
+            let allowed = Some(WantCovers::ThisCall);
+            self.world.orders.push_back(Told::Permit { request, allowed, by, words: None });
+            return;
+        }
         let may_last = want.covers == WantCovers::SameCall && by == PermitBy::Person;
         let lasts = answer == PermitAnswer::AllowSame;
         let answer = if lasts && !may_last { PermitAnswer::AllowOnce } else { answer };
         let shown = digest(want).unwrap();
-        let permit =
-            PermitAgent { agent: AGENT, request: *request, shown, answer, by, words: None };
-        // FIXME(BUILD.md 3.3.18, rule 5): it counts while the mode is shown here.
+        let permit = PermitAgent { agent: AGENT, request, shown, answer, by, words: None };
         let counts = answer == PermitAnswer::Deny || by != PermitBy::Bypass;
         let ordered = self.world.order(name::PERMIT, to_value(permit).unwrap());
-        assert_eq!(ordered, counts, "it was open");
+        assert_eq!(ordered, counts, "it was open, and nobody can say yes by a mode that is off");
         if !counts {
             return;
         }
@@ -212,7 +226,8 @@ impl Run {
         let steps =
             [Step::Hear, Step::Go, Step::Arrive, Step::Read, Step::Wait(50_000), Step::Done];
         for step in steps.into_iter().cycle().take(3000) {
-            let idle = self.agent.turn.is_none() && self.world.orders.is_empty();
+            let has_heard = self.world.mode == self.world.heard_mode;
+            let idle = self.agent.turn.is_none() && self.world.orders.is_empty() && has_heard;
             let rests = self.is_over() || (idle && self.agent.ending.is_none() && !self.world.gone);
             if rests && self.world.flight.is_empty() {
                 break;

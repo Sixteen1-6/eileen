@@ -9,6 +9,7 @@ use super::*;
 use crate::mesh::question::LONGEST_WAIT;
 
 mod drawn;
+mod mode;
 mod permits;
 mod questions;
 mod uses;
@@ -40,10 +41,14 @@ struct Notes {
     nobody: bool,
     /// Why nobody can be asked for a permission, if so.
     cannot: Option<CannotAsk>,
+    /// Whether the bypass mode covers it; `None` for no.
+    mode: Option<Covered>,
     /// Whether the home has answered its requests, and the agent has yet to hear so.
     answered: bool,
     /// Why the last use that did not run did not.
     why: String,
+    /// What the model reads beside the result of the last use that was not refused, if anything.
+    beside: Option<String>,
     /// How long the last answered call took, in milliseconds.
     took: u32,
 }
@@ -53,10 +58,15 @@ impl Out for Notes {
         if let Effect::ToolReply { result, .. } = &effect {
             self.took = result.duration_ms;
         }
-        if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect
-            && let HookDecision::Ask { reason } | HookDecision::Deny { reason } = decision
-        {
-            self.why.clone_from(reason);
+        if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect {
+            if let HookDecision::Ask { reason, .. } | HookDecision::Deny { reason } = decision {
+                self.why.clone_from(reason);
+            }
+            self.beside = match decision {
+                HookDecision::Tell { words } => Some(words.clone()),
+                HookDecision::Ask { words, .. } => words.clone(),
+                HookDecision::None | HookDecision::Deny { .. } => None,
+            };
         }
         self.acts.push(read(effect));
     }
@@ -87,6 +97,10 @@ impl Out for Notes {
         self.acts.push(Act::GivesUp(request, how));
         !self.answered
     }
+
+    fn covered(&mut self) -> Covered {
+        self.mode.unwrap_or(Covered::No)
+    }
 }
 
 fn read(effect: Effect) -> Act {
@@ -99,7 +113,7 @@ fn read(effect: Effect) -> Act {
         Effect::Hook(ws, HookReply::PreToolUse { request, decision }) => {
             assert_eq!(ws, session());
             match decision {
-                HookDecision::None => Act::Hook(request, true),
+                HookDecision::None | HookDecision::Tell { .. } => Act::Hook(request, true),
                 HookDecision::Ask { .. } => Act::Asks(request),
                 HookDecision::Deny { .. } => Act::Hook(request, false),
             }
@@ -140,22 +154,23 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        Self::of(begin())
+        Self::of(begin(), None)
     }
 
-    fn of(begin: Begin) -> Self {
-        let mut out = Notes::default();
+    /// One that the bypass mode has covered from its start.
+    fn of(begin: Begin, mode: Option<Covered>) -> Self {
+        let mut out = Notes { mode, ..Notes::default() };
         let agent = Agent::begin(begin, &mut out);
         Self { agent, out, now: Duration::ZERO }
     }
 
     /// An agent whose first turn is under way, and what it did until then forgotten.
     fn working() -> Self {
-        Self::working_on(begin())
+        Self::working_on(begin(), None)
     }
 
-    fn working_on(begin: Begin) -> Self {
-        let mut bench = Self::of(begin);
+    fn working_on(begin: Begin, mode: Option<Covered>) -> Self {
+        let mut bench = Self::of(begin, mode);
         bench.did(WorkerEvent::Ready { pid: 1 });
         bench.did(init());
         bench.acts();

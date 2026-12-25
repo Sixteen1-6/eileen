@@ -13,14 +13,25 @@ use crate::mesh::agent::permits::{MAX_AGAIN, MAX_ASKS};
 /// How long the person has.
 const ANSWER_WITHIN: Duration = Duration::from_mins(30);
 /// How long the bypass mode has.
-const MODE_WITHIN: Duration = Duration::from_secs(20);
+pub(super) const MODE_WITHIN: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_nanos(1);
 
 /// A line that needs a yes, since Eileen does not know its program.
-const UNKNOWN: &str = "frobnicate all";
+pub(super) const UNKNOWN: &str = "frobnicate all";
 
-const GO_ON: &str = "Do not try the same in another way. Go on without it, or ask with ask_user what \
+pub(super) const GO_ON: &str = "Do not try the same in another way. Go on without it, or ask with ask_user what \
                      to do instead.";
+
+/// What the agent hears of a call with too many reasons.
+pub(super) const SPLIT: &str = "This needs a person's yes and does too many things at once for a \
+                                person to judge, so nobody was asked. Split it into several calls.";
+
+/// The input of a line that sends so many files away. Eileen gives a reason for each of them when
+/// nothing says where the paths of a line lead, as on a node today.
+pub(super) fn sends(files: usize) -> Value {
+    let files: Vec<_> = (0..files).map(|file| format!("-T f{file}")).collect();
+    json!({ "command": format!("curl {} https://example.com/", files.join(" ")) })
+}
 
 /// The session is about to run the shell line in `input`. All its paths are the agent's own.
 pub(super) fn shell_use(number: u64, input: Value) -> HookRequest {
@@ -46,20 +57,20 @@ pub(super) fn permission(reply: &str) -> Result<Value, String> {
 }
 
 impl Bench {
-    fn uses(&mut self, hook: HookRequest) {
+    pub(super) fn uses(&mut self, hook: HookRequest) {
         self.agent.heard(Heard::Hook(hook), self.now, &mut self.out);
     }
 
-    fn runs(&mut self, number: u64, line: &str) {
+    pub(super) fn runs(&mut self, number: u64, line: &str) {
         self.uses(shell_use(number, json!({ "command": line })));
     }
 
-    fn approve(&mut self, number: u64, line: &str) {
+    pub(super) fn approve(&mut self, number: u64, line: &str) {
         self.call(number, APPROVE, asks_for(number, "Bash", &json!({ "command": line })));
     }
 
     /// The session wants to run `line` and has to wait. Gives what the person reads.
-    fn wants(&mut self, number: u64, line: &str) -> Want {
+    pub(super) fn wants(&mut self, number: u64, line: &str) -> Want {
         self.runs(number, line);
         assert_eq!(self.acts(), [Act::Asks(number)], "{line}");
         self.approve(number, line);
@@ -68,7 +79,7 @@ impl Bench {
         want.clone()
     }
 
-    fn permit(&mut self, request: u64, allowed: Option<WantCovers>, by: PermitBy) {
+    pub(super) fn permit(&mut self, request: u64, allowed: Option<WantCovers>, by: PermitBy) {
         self.told(Told::Permit { request, allowed, by, words: None });
     }
 
@@ -86,14 +97,14 @@ impl Bench {
     }
 
     /// The answer to the CLI's call `number`, when that is all that happened.
-    fn answer(&mut self, number: u64) -> Result<Value, String> {
+    pub(super) fn answer(&mut self, number: u64) -> Result<Value, String> {
         let acts = self.acts();
         let [Act::Reply(call, reply, true)] = acts.as_slice() else { panic!("{acts:?}") };
         assert_eq!(*call, call_id(number));
         permission(reply)
     }
 
-    fn denial(&mut self, number: u64) -> String {
+    pub(super) fn denial(&mut self, number: u64) -> String {
         self.answer(number).expect_err("it was not allowed")
     }
 }
@@ -423,11 +434,6 @@ fn a_yes_that_was_to_last_ends_once_the_agent_may_have_read_what_is_not_its_own(
 /// One that is left out may be the one that matters.
 #[test]
 fn a_person_reads_every_reason_or_nobody_is_asked() {
-    // As a node has it that cannot say yet where the paths of a line lead.
-    let sends = |files: usize| {
-        let files: Vec<_> = (0..files).map(|file| format!("-T f{file}")).collect();
-        json!({ "command": format!("curl {} https://example.com/", files.join(" ")) })
-    };
     let mut bench = Bench::working();
     // Its folder, the address and that it uses the network are reasons too.
     let most = MAX_WANT_ITEMS - 3;
@@ -443,9 +449,7 @@ fn a_person_reads_every_reason_or_nobody_is_asked() {
 
     bench.uses(use_of(2, "Bash", sends(most + 1), vec![]));
     assert_eq!(bench.acts(), [Act::Hook(2, false)]);
-    let split = "This needs a person's yes and does too many things at once for a person to judge, \
-                 so nobody was asked. Split it into several calls.";
-    assert_eq!(bench.out.why, split);
+    assert_eq!(bench.out.why, SPLIT);
     // Smaller pieces would not help one that no yes allows, so that hears why.
     let line = sends(MAX_WANT_ITEMS)["command"].as_str().unwrap().replace("curl", "sudo curl");
     bench.uses(use_of(3, "Bash", json!({ "command": line }), vec![]));
@@ -494,7 +498,7 @@ fn a_build_that_does_more_by_now_asks_again() {
 
 #[test]
 fn every_shell_line_asks_where_the_cli_may_read_it_in_its_own_way() {
-    let mut bench = Bench::working_on(Begin { reads_lines: true, ..begin() });
+    let mut bench = Bench::working_on(Begin { reads_lines: true, ..begin() }, None);
     let want = bench.wants(1, "ls");
     let why = "The claude CLI on the agent's computer may be older than 2.1.333, and then it may \
                read this line in its own way. Update it there to be asked less.";

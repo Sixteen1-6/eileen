@@ -198,13 +198,12 @@ fn many(count: usize) -> Vec<Reason> {
 fn asks(
     length: usize,
     reasons: Vec<Reason>,
-    itself: bool,
-    has_read: bool,
+    [itself, has_read, under_mode]: [bool; 3],
 ) -> Result<Want, &'static str> {
     let input = json!({ "command": "x".repeat(length) });
     let (tier, by_hand) = (Tier::Consequential, false);
     let verdict = &Verdict { tier, by_hand, private_read: false, reasons };
-    want("Bash", &input, "/there", Known { verdict, itself, has_read })
+    want("Bash", &input, "/there", Known { verdict, itself, has_read, under_mode })
 }
 
 #[test]
@@ -212,20 +211,34 @@ fn a_request_has_all_reasons_or_nobody_is_asked() {
     // That the CLI may read the line itself is one of them, and that the agent has read something.
     for (itself, has_read) in [(false, false), (true, false), (false, true), (true, true)] {
         let most = MAX_WANT_ITEMS - usize::from(itself) - usize::from(has_read);
-        let all = asks(1, many(most), itself, has_read).unwrap().why;
+        let all = asks(1, many(most), [itself, has_read, false]).unwrap().why;
         let about: Vec<_> = all.iter().filter_map(|why| why.about.as_ref()).collect();
         assert_eq!((all.len(), about.len()), (MAX_WANT_ITEMS, most));
         assert_eq!(about.last(), Some(&&text(&format!("tool{most}"))));
-        assert_eq!(asks(1, many(most + 1), itself, has_read), Err(TOO_MUCH));
+        assert_eq!(asks(1, many(most + 1), [itself, has_read, false]), Err(TOO_MUCH));
     }
+}
+
+/// Nobody judges by its reasons there. Some are missing, so no person may see it after the mode.
+#[test]
+fn in_the_bypass_mode_a_call_can_have_more_reasons_and_is_for_the_mode_alone() {
+    let asks = |count| {
+        let want = asks(1, many(count), [false, false, true]).unwrap();
+        (want.why.len(), want.needs, want.waits_s)
+    };
+    let most = MAX_WANT_ITEMS;
+    assert_eq!(asks(most), (most, vec![WantNeed::Yes], ANSWER_WITHIN_S));
+    assert_eq!(asks(most + 1), (most, vec![WantNeed::Bypass], MODE_WITHIN_S));
 }
 
 #[test]
 fn a_request_holds_as_much_as_the_contract_takes() {
     let around = r#"Bash{"command":""}"#.len();
     let most = MAX_WANT_BYTES - around;
-    assert!(asks(most, many(1), false, false).is_ok());
-    assert_eq!(asks(most + 1, many(1), false, false), Err(TOO_LONG));
+    for under_mode in [false, true] {
+        assert!(asks(most, many(1), [false, false, under_mode]).is_ok());
+        assert_eq!(asks(most + 1, many(1), [false, false, under_mode]), Err(TOO_LONG));
+    }
 }
 
 /// What a reason is about is quoted, so that it is no sentence of Eileen's.
