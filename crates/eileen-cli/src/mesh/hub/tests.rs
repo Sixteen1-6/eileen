@@ -97,19 +97,19 @@ const SERVERS: &[EffectFamily] = &[EffectFamily::Hook, EffectFamily::ToolReply];
 const CALLS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 /// A hub that runs, and what its two components were given.
-struct Bench {
-    lines: Lines,
+pub(in crate::mesh) struct Bench {
+    pub(in crate::mesh) lines: Lines,
     /// Both components send to the same place.
     inputs: Box<dyn InputSink>,
-    harness: Box<dyn EffectSource>,
-    servers: Box<dyn EffectSource>,
+    pub(in crate::mesh) harness: Box<dyn EffectSource>,
+    pub(in crate::mesh) servers: Box<dyn EffectSource>,
     calls: Receiver<OwnersCall>,
-    shutdown: Shutdown,
+    pub(in crate::mesh) shutdown: Shutdown,
     run: JoinHandle<Result<(), HubError>>,
 }
 
 impl Bench {
-    async fn new() -> Self {
+    pub(in crate::mesh) async fn new() -> Self {
         let (harness, harness_given) = held("harness", HARNESS);
         let (servers, servers_given) = held("servers", SERVERS);
         let (sender, calls) = channel::bounded("test.calls", CALLS);
@@ -127,7 +127,7 @@ impl Bench {
     }
 
     /// Sends an input as a component does.
-    fn sends(&self, body: Input) -> Result<(), Backpressure> {
+    pub(in crate::mesh) fn sends(&self, body: Input) -> Result<(), Backpressure> {
         self.inputs.send(input(Some(call_id()), body))
     }
 }
@@ -144,12 +144,12 @@ fn run(hub: Hub, shutdown: &Shutdown) -> JoinHandle<Result<(), HubError>> {
 }
 
 /// Waits for what has to come without any time passing.
-async fn soon<T>(what: impl Future<Output = T>) -> T {
+pub(in crate::mesh) async fn soon<T>(what: impl Future<Output = T>) -> T {
     timeout(Duration::from_millis(1), what).await.expect("this comes at once")
 }
 
 /// The next effect a component is given, and what it came with.
-async fn next(effects: &mut Box<dyn EffectSource>) -> (TraceCtx, Effect) {
+pub(in crate::mesh) async fn next(effects: &mut Box<dyn EffectSource>) -> (TraceCtx, Effect) {
     let envelope = soon(effects.recv()).await.unwrap();
     (envelope.ctx, envelope.body)
 }
@@ -170,7 +170,7 @@ fn ctx(number: u128) -> TraceCtx {
     TraceCtx { job: Some(JobId::from_parts(1, number)), ..TraceCtx::default() }
 }
 
-fn call_id() -> CallId {
+pub(in crate::mesh) fn call_id() -> CallId {
     CallId::from_parts(1, 7)
 }
 
@@ -186,11 +186,11 @@ fn hook(number: u128) -> Input {
     Input::Hook(session(number), HookRequest::SubagentStop)
 }
 
-const fn shim(role: ShimRole) -> Caller {
+pub(in crate::mesh) const fn shim(role: ShimRole) -> Caller {
     Caller::Shim { connection: 3, role }
 }
 
-fn call(caller: Caller) -> ToolCallRequest {
+pub(in crate::mesh) fn call(caller: Caller) -> ToolCallRequest {
     ToolCallRequest {
         caller,
         origin: CallOrigin::Session,

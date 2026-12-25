@@ -28,6 +28,8 @@ eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
+# Declares the tool an agent here asks its home with.
+eileen-mcp.workspace = true
 # What tells an agent here what its home says, and the numbers its questions go under.
 eileen-mesh.workspace = true
 eileen-record.workspace = true
