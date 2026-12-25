@@ -221,7 +221,7 @@ fn sim_runs_random_seeds_for_minutes_and_else_passes_its_arguments_on() {
 }
 
 #[test]
-fn fuzz_runs_targets_builds_or_lists_them() {
+fn fuzz_runs_or_prunes_targets_builds_or_lists_them() {
     let run = parse_strs(&["fuzz", "sim", "hud_line", "--minutes=30", "--wait-max", "5"]);
     let Ok(Command::Fuzz(FuzzCommand::Run { guard, targets, minutes })) = run else {
         panic!("a run: {run:?}");
@@ -236,6 +236,12 @@ fn fuzz_runs_targets_builds_or_lists_them() {
             minutes: 10
         }))
     );
+    let prune = parse_strs(&["fuzz", "--prune", "sim", "hud_line", "--wait-max", "5"]);
+    let Ok(Command::Fuzz(FuzzCommand::Prune { guard, targets })) = prune else {
+        panic!("a prune: {prune:?}");
+    };
+    assert_eq!(targets, ["sim", "hud_line"]);
+    assert_eq!(guard.wait_max, Duration::from_secs(300));
     assert_eq!(
         parse_strs(&["fuzz", "--build"]),
         Ok(Command::Fuzz(FuzzCommand::Build(GuardOptions::default())))
@@ -255,6 +261,11 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "sim", "--minutes", "301"],
         &["fuzz", "sim", "--minutes", "ten"],
         &["fuzz", "sim", "--minutes", "5", "--minutes", "6"],
+        &["fuzz", "--prune"],
+        &["fuzz", "--prune=sim"],
+        &["fuzz", "--prune", "sim", "--minutes", "5"],
+        &["fuzz", "--prune", "sim", "--base", "abc"],
+        &["fuzz", "--prune", "--list"],
         &["fuzz", "--build", "sim"],
         &["fuzz", "--build", "--list"],
         &["fuzz", "--build", "--build"],

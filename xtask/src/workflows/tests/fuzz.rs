@@ -22,12 +22,13 @@ fn each_part_keeps_what_a_failed_run_leaves() {
     }
 
     let steps = steps(&job);
-    let keep = &steps[position(&steps, &["uses: actions/upload-artifact@"])];
+    let keep = ["uses: actions/upload-artifact@", "\nname: fuzz-${{ matrix.part }}\n"];
+    let keep = &steps[position(&steps, &keep)];
     let (logs, report) = (crate::fuzz::LOGS, crate::fuzz::REPORT);
     for path in ["artifacts/", &format!("{logs}/"), report] {
         assert!(keep.contains(&format!("\nfuzz/{path}\n")), "{path} is kept: {keep}");
     }
-    assert!(keep.contains("if: always() && steps.fuzz.outcome != 'success'"), "{keep}");
+    assert!(keep.contains("\nif: ${{ !success() }}\n"), "{keep}");
 }
 
 /// Both jobs that need cargo-fuzz and its nightly install them the same way, before they use them.
@@ -73,6 +74,7 @@ fn the_jobs_pass_on_what_they_are_given() {
     let (plan, fuzz) = (job(FUZZ, "plan").join("\n"), job(FUZZ, "fuzz").join("\n"));
     for (job, line) in [
         (&plan, "commit: ${{ steps.plan.outputs.commit }}"),
+        (&plan, "corpus: ${{ steps.corpus.outputs.corpus }}"),
         (&plan, "parts: ${{ steps.plan.outputs.parts }}"),
         (&plan, "timeout: ${{ steps.plan.outputs.timeout }}"),
         (&plan, "fetch-depth: 0"),
@@ -106,6 +108,17 @@ fn every_runner_checks_out_the_commit_the_plan_names() {
 /// output.
 #[cfg(unix)]
 fn plan(targets: &str, base: &str, minutes: &str) -> (Option<i32>, String, String) {
+    plan_with(targets, base, minutes, 0)
+}
+
+/// The same for a run that ends with so many minutes for a prune.
+#[cfg(unix)]
+fn plan_with(
+    targets: &str,
+    base: &str,
+    minutes: &str,
+    prune: u32,
+) -> (Option<i32>, String, String) {
     const CARGO: &str = "cargo() {
   case \"$*\" in
     '--locked xtask fuzz --list') printf 't%02d\\n' $(seq 39) ;;
@@ -123,6 +136,7 @@ fn plan(targets: &str, base: &str, minutes: &str) -> (Option<i32>, String, Strin
         .env("TARGETS", targets)
         .env("BASE", base)
         .env("MINUTES", minutes)
+        .env("PRUNE_MINUTES", prune.to_string())
         .output()
         .unwrap();
     let read = |name| std::fs::read_to_string(scratch.path().join(name)).unwrap_or_default();
@@ -134,26 +148,27 @@ fn plan(targets: &str, base: &str, minutes: &str) -> (Option<i32>, String, Strin
 #[cfg(unix)]
 #[test]
 fn an_hour_of_targets_goes_to_each_runner() {
-    // The targets, the minutes, how many targets go to each runner, and how many rounds of four
-    // at once it may have to run.
+    // The targets, the minutes, those for a prune, how many targets go to each runner, and how many
+    // rounds of four at once it may have to run.
     let cases = [
-        ("every", "10", vec![24, 15], 6),
-        ("every", "60", vec![4, 4, 4, 4, 4, 4, 4, 4, 4, 3], 1),
-        ("every", "45", vec![4, 4, 4, 4, 4, 4, 4, 4, 4, 3], 1),
-        ("every", "30", vec![8, 8, 8, 8, 7], 2),
-        ("every", "1", vec![39], 60),
-        ("t02  t01\nt02", "300", vec![2], 1),
-        ("touched", "10", vec![2], 6),
+        ("every", "10", 15, vec![24, 15], 6),
+        ("every", "60", 15, vec![4, 4, 4, 4, 4, 4, 4, 4, 4, 3], 1),
+        ("every", "45", 0, vec![4, 4, 4, 4, 4, 4, 4, 4, 4, 3], 1),
+        ("every", "30", 0, vec![8, 8, 8, 8, 7], 2),
+        ("every", "1", 0, vec![39], 60),
+        ("t02  t01\nt02", "300", 0, vec![2], 1),
+        ("touched", "10", 0, vec![2], 6),
     ];
-    for (targets, minutes, sizes, rounds) in cases {
-        let (code, outputs, said) = plan(targets, "abc123", minutes);
+    for (targets, minutes, prune, sizes, rounds) in cases {
+        let (code, outputs, said) = plan_with(targets, "abc123", minutes, prune);
         assert_eq!(code, Some(0), "{targets} for {minutes}: {said}");
         let output = |name: &str| outputs.lines().find_map(|line| line.strip_prefix(name)).unwrap();
         // A target may end as late as xtask lets it, and the last round start as late as that.
         let late = crate::fuzz::BUILD_MINUTES * if rounds > 1 { 2 } else { 1 };
         let xtask = rounds * minutes.parse::<u32>().unwrap() + late;
         let limit: u32 = output("timeout=").parse().unwrap();
-        assert_eq!(limit, xtask + 10, "{targets} for {minutes}: xtask ends first, with a report");
+        let ends = xtask + prune + 10;
+        assert_eq!(limit, ends, "{targets} for {minutes}: xtask ends first, with a report");
         assert!(limit < 360, "GitHub stops a job after six hours");
         let commit = output("commit=");
         assert!(commit.len() == 40 && said.contains(commit), "{outputs}");
