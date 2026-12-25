@@ -92,20 +92,23 @@ fn weight(event: &AgentEvent) -> usize {
     serde_json::to_vec(event).map_or(MAX_TEXT_BYTES, |json| json.len())
 }
 
-/// The event within the limits of the contract. Words are kept whole, in several entries; the
-/// rest is cut.
+/// The event within the limits of the contract. What an agent says is kept whole, in several
+/// entries; the rest is cut, and says so.
 fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
     match event {
         AgentEvent::Said { text } => parts(text.get())
             .map(|text| AgentEvent::Said { text: Untrusted::new(text.to_owned()) })
             .collect(),
-        AgentEvent::Told { input, text } => vec![AgentEvent::Told { input, text: cut(&text) }],
+        AgentEvent::Told { input, text } => {
+            vec![AgentEvent::Told { input, text: cut(text.get(), MAX_TEXT_BYTES) }]
+        }
         AgentEvent::Started { model, folder } => {
+            let cut = |text: &Untrusted<String>| cut(text.get(), MAX_TEXT_BYTES);
             let [model, folder] = [model, folder].map(|text| text.as_ref().map(cut));
             vec![AgentEvent::Started { model, folder }]
         }
         AgentEvent::TurnEnded { failed, summary } => {
-            vec![AgentEvent::TurnEnded { failed, summary: cut(&summary) }]
+            vec![AgentEvent::TurnEnded { failed, summary: cut(summary.get(), MAX_TEXT_BYTES) }]
         }
         AgentEvent::ToolUsed { id, tool, input } => vec![AgentEvent::ToolUsed {
             id: cut_id(&id),
@@ -116,9 +119,9 @@ fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
         AgentEvent::Asked { parts } => {
             let mut left = PAGE_BYTES;
             let mut cut = |text: &Untrusted<String>| {
-                let text = head(text.get(), MAX_TEXT_BYTES.min(left));
-                left = left.saturating_sub(text.len());
-                Untrusted::new(text.to_owned())
+                let text = cut(text.get(), MAX_TEXT_BYTES.min(left));
+                left = left.saturating_sub(text.get().len());
+                text
             };
             let part = |part: &QuestionPart| QuestionPart {
                 text: cut(&part.text),
@@ -145,8 +148,23 @@ fn head(text: &str, limit: usize) -> &str {
     text.get(..text.floor_char_boundary(limit)).unwrap_or_default()
 }
 
-fn cut(text: &Untrusted<String>) -> Untrusted<String> {
-    Untrusted::new(head(text.get(), MAX_TEXT_BYTES).to_owned())
+/// `text` within `limit` bytes. Of a longer one its start and its end, which says what a report
+/// came to, and between them how much is left out, so that nobody takes that for all of it.
+fn cut(text: &str, limit: usize) -> Untrusted<String> {
+    if text.len() <= limit {
+        return Untrusted::new(text.to_owned());
+    }
+    let mark = |left_out| format!(" [... {left_out} characters left out ...] ");
+    let all = text.chars().count();
+    // No mark is longer than the one that says that all is left out.
+    let Some(rest) = limit.checked_sub(mark(all).len()) else {
+        return Untrusted::new("…".to_owned());
+    };
+    let start = head(text, rest.div_ceil(2));
+    let end = text.ceil_char_boundary(text.len().saturating_sub(rest / 2));
+    let end = text.get(end..).unwrap_or_default();
+    let kept = start.chars().count() + end.chars().count();
+    Untrusted::new(format!("{start}{}{end}", mark(all.saturating_sub(kept))))
 }
 
 fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
@@ -155,7 +173,7 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
 
 /// A tool's input as it is. When it is too long, its long texts are cut, so that the short ones
 /// still say what the tool was used on. When that is not enough, or it is nested too deeply, it is
-/// the start of its JSON text.
+/// its JSON text, cut like any other.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
     let text = input.get().to_string();
     if fits_in(input.get(), MAX_NESTING) {
@@ -169,7 +187,7 @@ fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
             }
         }
     }
-    Untrusted::new(Value::String(head(&text, MAX_TEXT_BYTES).to_owned()))
+    Untrusted::new(Value::String(cut(&text, MAX_TEXT_BYTES).into_inner()))
 }
 
 /// `value` with the start of each text that is longer than `most`, and a mark that it is cut.

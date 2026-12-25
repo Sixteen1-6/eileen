@@ -421,7 +421,30 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
 }
 
 #[test]
-fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
+fn a_text_that_a_node_cuts_keeps_its_start_and_its_end_and_says_so() {
+    let kept = |text: &str| {
+        let text = Untrusted::new(text.to_owned());
+        let ended = AgentEvent::TurnEnded { failed: false, summary: text.clone() };
+        let kept = started().record(id(1), ended, NOW).remove(0).event;
+        let AgentEvent::TurnEnded { summary, .. } = kept else { panic!("{kept:?}") };
+        let told = started().record(id(1), AgentEvent::Told { input: None, text }, NOW).remove(0);
+        assert_eq!(told.event, AgentEvent::Told { input: None, text: summary.clone() });
+        summary.into_inner()
+    };
+    let whole = "é".repeat(MAX_TEXT_BYTES / 2);
+    assert_eq!(kept(&whole), whole);
+    let report = format!("I begin. {whole} It works.");
+    let cut = kept(&report);
+    assert!((MAX_TEXT_BYTES - 5..=MAX_TEXT_BYTES).contains(&cut.len()), "{}", cut.len());
+    let (start, rest) = cut.split_once(" [... ").unwrap();
+    let (left_out, end) = rest.split_once(" characters left out ...] ").unwrap();
+    assert!(start.starts_with("I begin. é") && end.ends_with("é It works."));
+    let shown = start.chars().count() + end.chars().count();
+    assert_eq!(shown + left_out.parse::<usize>().unwrap(), report.chars().count());
+}
+
+#[test]
+fn a_long_question_is_cut_so_that_a_message_can_carry_it() {
     let mut agents = started();
     let part = |text: String, choices| QuestionPart {
         text: Untrusted::new(text.clone()),
@@ -433,6 +456,7 @@ fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
     let AgentEvent::Asked { parts } = entry.event else { panic!() };
     assert_eq!((parts.len(), parts[0].choices.len()), (16, 16));
     assert_eq!(parts[0].text.get().len(), MAX_TEXT_BYTES, "the first is whole");
+    assert_eq!(parts[15].choices[15].get(), "…", "there is no room for the last");
 
     let usual = AgentEvent::Asked { parts: vec![part("x".repeat(1000), 4); 4] };
     assert_eq!(agents.record(id(1), usual.clone(), NOW)[0].event, usual);
@@ -476,8 +500,10 @@ fn a_tools_long_input_still_says_what_the_tool_was_used_on() {
     );
 
     let numbers = json!(vec![1_000_000; 4000]);
-    let start = numbers.to_string().get(..MAX_TEXT_BYTES).unwrap().to_owned();
-    assert_eq!(kept_input(numbers), start, "its text, when no text in it is long");
+    let text = numbers.to_string();
+    let Value::String(kept) = kept_input(numbers) else { panic!("its text") };
+    let (start, _) = kept.split_once(" [... ").expect("a mark that it is cut");
+    assert!(text.starts_with(start), "when no text in it is long: {start}");
 }
 
 #[test]
