@@ -21,13 +21,11 @@ fn want(bytes: [usize; 7]) -> Want {
 
 /// A want with so many items in each of its lists.
 fn lists(shows: usize, needs: usize, why: usize) -> Want {
-    let want = want([1; 7]);
-    Want {
-        shows: want.shows.repeat(shows),
-        needs: want.needs.repeat(needs),
-        why: want.why.repeat(why),
-        ..want
-    }
+    let mut want = want([1; 7]);
+    want.shows = vec![want.shows.remove(0); shows];
+    want.needs = vec![WantNeed::Yes; needs];
+    want.why = vec![want.why.remove(0); why];
+    want
 }
 
 /// Whether an entry keeps `want`. What it does not keep whole, it does not keep at all.
