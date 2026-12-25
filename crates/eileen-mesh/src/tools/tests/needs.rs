@@ -55,7 +55,7 @@ fn what_an_agent_wants_is_told_in_a_line_with_the_first_reason() {
 #[test]
 fn what_an_agent_wants_keeps_to_its_room() {
     let mut long = wants(&"\"word\" ".repeat(9_000), &"because ".repeat(900));
-    let AgentEvent::Wants(it) = &mut long.event else { unreachable!() };
+    let AgentEvent::Wants(it) = &mut long.event else { panic!("it wants something") };
     it.tool = words(&"tool".repeat(300));
     for most in [WANT_ROOM, WANT_ROOM_AMONG_MANY] {
         let shown = want(&long, NOW, most).unwrap();
@@ -85,7 +85,7 @@ async fn what_a_caller_was_told_is_news_again_after_a_while() {
         assert_eq!((heard.of(id(1)), heard.until(id(1))), (knows, Some(until)), "{want}");
     }
     assert_eq!((heard.of(id(2)), heard.until(id(2))), (0, None));
-    advance(KNOWN_FOR - Duration::from_millis(1)).await;
+    advance(KNOWN_FOR.saturating_sub(Duration::from_millis(1))).await;
     assert_eq!(heard.of(id(1)), 9);
     advance(Duration::from_millis(1)).await;
     assert_eq!((heard.of(id(1)), heard.until(id(1))), (0, None));
@@ -192,10 +192,13 @@ impl Clock for Runs {
     }
 }
 
+/// An agent as it is when it is looked at.
+type Plays = fn(&Look) -> Is;
+
 /// A computer with agents.
 struct Desk {
     clock: Runs,
-    agents: Vec<(fn(&Look) -> Is, AtomicU64)>,
+    agents: Vec<(Plays, AtomicU64)>,
     /// What they are called and say.
     says: String,
     /// From when on it lists them no more.
@@ -206,7 +209,7 @@ struct Desk {
 }
 
 impl Desk {
-    fn of(agents: &[fn(&Look) -> Is]) -> Self {
+    fn of(agents: &[Plays]) -> Self {
         Self {
             clock: Runs { began: Instant::now(), ahead: 0 },
             agents: agents.iter().map(|plays| (*plays, AtomicU64::new(0))).collect(),
@@ -295,7 +298,7 @@ struct Home {
 }
 
 impl Home {
-    fn new(agents: &[fn(&Look) -> Is]) -> Self {
+    fn new(agents: &[Plays]) -> Self {
         Self::beside(Desk::of(agents))
     }
 
@@ -486,8 +489,7 @@ async fn whatever_sixteen_agents_want_or_did_fits_one_answer() {
     const ALL: [u128; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     for says in ["\"", "\u{1b}", "\u{1f642}", "word "] {
         for wanting in [0, 1, 8, 15, 16] {
-            let waits: fn(&Look) -> Is = waits;
-            let mut agents = vec![waits; wanting];
+            let mut agents: Vec<Plays> = vec![waits; wanting];
             agents.resize(16, rests);
             let desk = Desk { says: says.repeat(4_000 / says.len()), ..Desk::of(&agents) };
             let home = Home::beside(desk);
@@ -495,8 +497,8 @@ async fn whatever_sixteen_agents_want_or_did_fits_one_answer() {
             let told = home.waited(&ALL, 45).await;
             let room = written(&told);
             assert!(room <= halves(spec::WAIT), "{wanting} want {says:?}: {room}");
-            let wants = told.needs_permission.iter().filter(|need| need.wants.is_some()).count();
-            assert_eq!((wants, told.ready.len()), (wanting, 16 - wanting));
+            let named = told.needs_permission.iter().filter(|need| need.wants.is_some()).count();
+            assert_eq!((named, told.ready.len()), (wanting, 16 - wanting));
         }
     }
 }

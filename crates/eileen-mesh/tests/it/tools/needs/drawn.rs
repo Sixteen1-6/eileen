@@ -67,10 +67,10 @@ impl SessionStarter for Wanter {
                 }
                 while let Some((&first, &until)) = open.iter().min_by_key(|(_, until)| **until) {
                     let over = match timeout_at(until, session.next()).await {
-                        Ok(told) => permitted(&told),
+                        Ok(told) => permitted(told.as_ref()),
                         Err(_) if session.give_up(first, PermitEnd::Expired) => first,
                         // Its answer came first.
-                        Err(_) => permitted(&session.next().await),
+                        Err(_) => permitted(session.next().await.as_ref()),
                     };
                     open.remove(&over).unwrap();
                     all.lock().unwrap().get_mut(&(agent, over)).unwrap().until = Instant::now();
@@ -85,7 +85,7 @@ impl SessionStarter for Wanter {
 }
 
 /// The number of the want that this answers.
-fn permitted(told: &Option<Told>) -> u64 {
+fn permitted(told: Option<&Told>) -> u64 {
     let Some(Told::Permit { request, .. }) = told else { panic!("{told:?}") };
     *request
 }

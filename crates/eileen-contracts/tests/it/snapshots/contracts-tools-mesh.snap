@@ -261,7 +261,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "What it wants to do. `None` when that could not be read in time."
+          "description": "What it wants to do. `None` when that could not be read, and it is told once it can be."
         }
       },
       "required": [
@@ -692,7 +692,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "needs_permission": {
-          "description": "Those that have begun to wait for the person's permission. Only the person gives it, in\nEileen, so the caller tells them and waits on. Each is here once for what it wants, and from\nthen on among those that work.",
+          "description": "Those that wait for the person's permission. Only the person gives it, in Eileen, so the\ncaller tells them and waits on. What an agent wants is told once, and again after a while if\nit still waits; in between it is among those that work. Of several things one agent wants,\nthe oldest is told first.",
           "items": {
             "$ref": "#/$defs/MeshNeed"
           },
@@ -745,7 +745,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "x-eileen-text": "untrusted"
         },
         "waits_another_s": {
-          "description": "For how many more seconds it waits. Without an answer until then it goes on without.",
+          "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2505,7 +2505,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "x-eileen-text": "untrusted"
               },
               "waits_another_s": {
-                "description": "For how many more seconds it waits. Without an answer until then it goes on without.",
+                "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
                 "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
@@ -3212,7 +3212,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     "type": "null"
                   }
                 ],
-                "description": "What it wants to do. `None` when that could not be read in time."
+                "description": "What it wants to do. `None` when that could not be read, and it is told once it can be."
               }
             },
             "required": [
@@ -3448,7 +3448,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "x-eileen-text": "untrusted"
               },
               "waits_another_s": {
-                "description": "For how many more seconds it waits. Without an answer until then it goes on without.",
+                "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
                 "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
@@ -3523,7 +3523,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "array"
           },
           "needs_permission": {
-            "description": "Those that have begun to wait for the person's permission. Only the person gives it, in\nEileen, so the caller tells them and waits on. Each is here once for what it wants, and from\nthen on among those that work.",
+            "description": "Those that wait for the person's permission. Only the person gives it, in Eileen, so the\ncaller tells them and waits on. What an agent wants is told once, and again after a while if\nit still waits; in between it is among those that work. Of several things one agent wants,\nthe oldest is told first.",
             "items": {
               "$ref": "#/$defs/MeshNeed"
             },

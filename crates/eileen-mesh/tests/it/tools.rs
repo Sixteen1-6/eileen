@@ -82,6 +82,17 @@ impl SessionStarter for Player {
     }
 }
 
+/// Wants a permission for each of these at once, as a CLI does that runs tools side by side.
+async fn both(commands: &str, session: &mut Session) -> Option<String> {
+    for command in commands.split(' ') {
+        session.want(wants(command, 600)).unwrap();
+    }
+    for _ in commands.split(' ') {
+        session.next().await?;
+    }
+    Some(format!("did {commands}"))
+}
+
 /// One turn. Gives its last words, or nothing when the agent is to end.
 async fn turn(
     words: &str,
@@ -133,16 +144,7 @@ async fn turn(
             };
             Some(allowed.map_or_else(|| "may not".to_owned(), |_| format!("did {command}")))
         }
-        // Wants a permission for each of these at once, as a CLI does that runs tools side by side.
-        "both" => {
-            for command in rest.split(' ') {
-                session.want(wants(command, 600)).unwrap();
-            }
-            for _ in rest.split(' ') {
-                session.next().await?;
-            }
-            Some(format!("did {rest}"))
-        }
+        "both" => both(rest, session).await,
         "use" => {
             for (id, tool, input) in [
                 ("a", "Read", json!({"file_path": "notes.md"})),
