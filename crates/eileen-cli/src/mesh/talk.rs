@@ -3,7 +3,9 @@
 //! - **An answer comes after its question.** What was typed before is thrown away, so nobody says
 //!   yes to a computer they have not seen yet, nor no with an Enter too many. A line that was begun
 //!   before goes too, which the terminal still holds (`tty`).
-//! - **An empty line is a no**, and so is the end of the input.
+//! - **An empty line is an answer**, and each question says what it means. Whoever presses Esc and
+//!   then Enter has typed one too, since a key that is no text is no part of a line.
+//! - **There is no answer** once nobody can type one any more.
 //! - **Whoever asks while other things go on**, as `eileen mesh serve` does, shows the question with
 //!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was typed,
 //!   so the first rule holds there too, also when the terminal stood still for a while and took no
@@ -15,7 +17,7 @@ mod tty;
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, BufRead, IsTerminal as _, Stdout, Write};
+use std::io::{self, BufRead, IsTerminal, Stdout, Write};
 use std::num::NonZeroUsize;
 
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
@@ -44,7 +46,7 @@ impl Typed {
     /// A line that was typed just now.
     #[must_use]
     pub fn now(line: &str) -> Self {
-        Self { line: line.trim().to_owned(), at: Instant::now() }
+        Self { line: line.to_owned(), at: Instant::now() }
     }
 }
 
@@ -64,7 +66,12 @@ pub struct Talk<W: Write> {
 /// can make a terminal.
 #[must_use]
 pub fn is_somebody_there() -> bool {
-    io::stdin().is_terminal() && io::stdout().is_terminal()
+    are_terminals(&io::stdin(), &io::stdout())
+}
+
+/// Whether somebody can type at the one end and read at the other.
+fn are_terminals(typed: &impl IsTerminal, shown: &impl IsTerminal) -> bool {
+    typed.is_terminal() && shown.is_terminal()
 }
 
 impl Talk<Stdout> {
@@ -172,21 +179,23 @@ impl<W: Write> Talk<W> {
         Ok(Instant::now())
     }
 
-    /// Asks a question and waits for the answer, which is `None` for no.
+    /// Asks a question and waits for the answer, which may be an empty line. It is `None` once
+    /// nobody can type one.
     ///
     /// # Errors
     ///
     /// When the question cannot be written.
     pub async fn ask(&mut self, question: &str) -> Result<Option<String>, MeshError> {
-        while self.typed.try_recv().is_ok() {}
         write!(self.shown, "{question} ").and_then(|()| self.shown.flush()).map_err(cannot(USE))?;
         self.settles()?;
+        // Only now, since lines were still read while the terminal stood still and showed nothing.
+        while self.typed.try_recv().is_ok() {}
         let answer = self.typed.recv().await.map(|typed| typed.line);
         if answer.is_none() {
             // The cursor still stands behind the question.
             writeln!(self.shown).map_err(cannot(USE))?;
         }
-        Ok(answer.filter(|answer| !answer.is_empty()))
+        Ok(answer)
     }
 
     /// Waits until all of it is on the screen, and throws away a line that was begun before.
@@ -201,18 +210,23 @@ impl<W: Write> Drop for Talk<W> {
     }
 }
 
-/// Passes on each line of `input`, without the space around it, until that ends.
+/// Passes on the text of each line of `input` until that ends.
 fn read_lines(mut input: impl BufRead, lines: &Sender<Typed>) {
     let mut line = Vec::new();
     while matches!(input.read_until(b'\n', &mut line), Ok(1..)) {
-        // A key that is no text must not end the talk, and is no answer to anything.
-        let typed = Typed::now(&String::from_utf8_lossy(&line));
         // Once there is no room, nobody has asked for anything for a long time.
-        if let Err(TrySendError::Closed(_)) = lines.try_send(typed) {
+        if let Err(TrySendError::Closed(_)) = lines.try_send(Typed::now(&text(&line))) {
             return;
         }
         line.clear();
     }
+}
+
+/// The text of a typed line, without the space around it. A key that is no text must not end the
+/// talk, and is no answer to anything.
+fn text(line: &[u8]) -> String {
+    let line = String::from_utf8_lossy(line);
+    line.chars().filter(|key| !key.is_control()).collect::<String>().trim().to_owned()
 }
 
 #[cfg(test)]
@@ -246,14 +260,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_line_and_the_end_of_the_input_are_a_no() {
+    async fn an_empty_line_is_an_answer_and_the_end_of_the_input_is_none() {
         let (lines, mut talk) = talk();
         let types = async {
             tokio::task::yield_now().await;
             lines.try_send(Typed::now("")).unwrap();
         };
         let (answer, ()) = tokio::join!(talk.ask("Name:"), types);
-        assert_eq!(answer.unwrap(), None);
+        assert_eq!(answer.unwrap().as_deref(), Some(""));
         drop(lines);
         assert_eq!(talk.ask("Name:").await.unwrap(), None);
         talk.say("Turned away.").unwrap();
@@ -264,10 +278,9 @@ mod tests {
     async fn lines_come_as_they_are_typed_until_nobody_can() {
         let (lines, mut talk) = talk();
         assert!(talk.hears());
-        let typed = Typed::now(" yes\n");
+        let typed = Typed::now("yes");
         lines.try_send(typed.clone()).unwrap();
         drop(lines);
-        assert_eq!(typed.line, "yes");
         assert_eq!(talk.typed().await, Some(typed));
         assert_eq!(talk.typed().await, None);
         assert!(!talk.hears());
@@ -343,6 +356,35 @@ mod tests {
         assert_eq!(Talk::nobody(Vec::new()).columns(), None);
     }
 
+    /// A terminal that somebody had stopped. They typed `yes` before it went on and showed the
+    /// question.
+    #[derive(Debug)]
+    struct StoodStill(Sender<Typed>);
+
+    impl Tty for StoodStill {
+        fn columns(&self) -> Option<usize> {
+            None
+        }
+
+        fn settles(&self) -> io::Result<()> {
+            self.0.try_send(Typed::now("yes")).unwrap();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_typed_while_the_terminal_stood_still_answers_nothing() {
+        let (lines, talk) = talk();
+        let mut talk = talk.at(Box::new(StoodStill(lines.clone())));
+        let asks = talk.ask("Do both show the same?");
+        let types = async {
+            tokio::task::yield_now().await;
+            lines.try_send(Typed::now("no")).unwrap();
+        };
+        let (answer, ()) = tokio::join!(asks, types);
+        assert_eq!(answer.unwrap().as_deref(), Some("no"));
+    }
+
     #[test]
     fn whoever_leaves_gives_the_window_its_title_back() {
         let kept = Kept::default();
@@ -375,5 +417,18 @@ mod tests {
         read_lines(&b"x\n".repeat(3 * MAX_TYPED.get())[..], &lines);
         drop(typed);
         read_lines(&b"x\ny\n"[..], &lines);
+    }
+
+    #[test]
+    fn a_key_that_is_no_text_is_no_part_of_a_line() {
+        for (typed, line) in [
+            (&b"\x1b\n"[..], ""),
+            (b"\x1b \x07\n", ""),
+            (b"Kim's laptop\x07\r\n", "Kim's laptop"),
+            // The space goes that stood beside such a key too.
+            (b"\x01 yes \x7f\n", "yes"),
+        ] {
+            assert_eq!(text(typed), line, "{typed:?}");
+        }
     }
 }

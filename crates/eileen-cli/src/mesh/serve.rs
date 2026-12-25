@@ -10,8 +10,8 @@
 //!   ([`Process`]).
 //! - **What a crashed node leaves.** On Windows and Linux its agents end with it. On macOS their
 //!   input closes, and Claude ends after the turn it is on.
-//! - **What a person sees** is who is paired, where this computer is reached, and who comes and
-//!   goes. The rest is in the logs.
+//! - **What a person sees** is who is paired, where this computer is reached and where it looks for
+//!   its home, and who comes and goes (`news`). The rest is in the logs.
 //! - **It asks the person** what the agents that this computer started elsewhere want a permission
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
 //!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
@@ -19,6 +19,10 @@
 //!   can also allow everything for a while (section 2.20).
 //! - **What that let through stays on record** for 30 days in Mesh's folder ([`Record`]). Each start
 //!   and each day removes what is older, also where nobody can be asked.
+//! - **A terminal that stands still holds up nothing.** It has a thread of its own
+//!   (`asks::terminal`), and the end does not wait for that one for long.
+
+mod news;
 
 use std::convert::Infallible;
 use std::fmt;
@@ -32,7 +36,7 @@ use std::time::Duration;
 
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::ports::ShutdownSignal as _;
-use eileen_mesh::backend::{Carried, Carry as _, Happened, MeshEvent};
+use eileen_mesh::backend::{Carried, Carry as _};
 use eileen_mesh::host::Host;
 use eileen_mesh::roster::Paired;
 use eileen_mesh::serve::{Listener, Node, Parts, Permits, Service, Tcp};
@@ -48,6 +52,7 @@ use eileen_supervisor::ipc::refuses_what_other_runs_started;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
+use self::news::News;
 use super::asks::name;
 use super::asks::terminal::{self, Keeps, Record};
 use super::door::{self, MAX_WAITING};
@@ -134,7 +139,8 @@ impl Served {
         }
         let gives_orders = roster.paired().iter().any(|one| !one.home());
         // First, since a port is what most often is taken.
-        let listener = if gives_orders { Some(listen(at)?) } else { None };
+        let listener =
+            if gives_orders { Some(listen(at, MeshError::TheirPortTaken)?) } else { None };
         let opens = gives_orders && refuses_what_other_runs_started();
         let (calls, taken) = channel::bounded("mesh.calls", MAX_WAITING);
         let tools = tools::specs().map_err(|error| CliError::Wiring(error.to_string()))?;
@@ -169,7 +175,7 @@ impl Served {
     pub async fn run<W: Write + Send + 'static>(
         self,
         shutdown: Shutdown,
-        mut talk: Talk<W>,
+        talk: Talk<W>,
         person: Option<Person>,
     ) -> Result<(), MeshError> {
         let Self { hub, data_dir, folder, clock, session, node, service, listener, door, at } =
@@ -183,8 +189,6 @@ impl Served {
             let keeps = Keeps { record, clock, ids: Arc::new(OsIds) };
             terminal::asks(node.clone(), permits, person, keeps)
         });
-        // Nobody can read it when it cannot be written.
-        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &told)));
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -197,9 +201,10 @@ impl Served {
             }
         };
         // From here on, so that whoever comes first is told too.
-        let (events, comes) = (node.events(), node.clone());
-        let says = move |event: &MeshEvent| who_comes(&comes, event);
-        let terminal = terminal::starts(talk, asks.into_iter().collect(), events, says, over);
+        let mut news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens, &told));
+        let says = async move || news.next().await;
+        let sides = asks.into_iter().collect();
+        let terminal = terminal::starts(talk, sides, node.events(), says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -302,6 +307,11 @@ fn paired(node: &Node) -> Vec<Paired> {
     node.paired().into_iter().map(|(paired, _)| paired).collect()
 }
 
+/// Where this computer looks for a home.
+fn places(home: &Paired) -> String {
+    home.reach().join(" or ")
+}
+
 /// What a person reads first. `asks` says what comes of an agent that needs their yes.
 fn greeting(paired: &[Paired], place: &str, opens: bool, asks: &str) -> String {
     let called = |home: bool| {
@@ -312,6 +322,10 @@ fn greeting(paired: &[Paired], place: &str, opens: bool, asks: &str) -> String {
     let mut lines = vec!["Mesh runs until you press Ctrl+C or close this window.".to_owned()];
     if !homes.is_empty() {
         lines.push(format!("Agents started from {homes} run here, with your own access."));
+        for home in paired.iter().filter(|one| one.home()) {
+            let (home, places) = (name(home.label()), places(home));
+            lines.push(format!("This computer looks for {home} at {places}."));
+        }
     }
     if !others.is_empty() {
         lines.push(format!("This computer is reached at {place} by {others}."));
@@ -323,18 +337,6 @@ fn greeting(paired: &[Paired], place: &str, opens: bool, asks: &str) -> String {
         lines.push(asks.to_owned());
     }
     lines.join("\n")
-}
-
-/// Who came or went, if `event` is that.
-fn who_comes(node: &Node, event: &MeshEvent) -> Option<String> {
-    let how = match event.what {
-        Happened::Up => "is connected",
-        Happened::Away => "is away",
-        Happened::News(_) | Happened::Lost { .. } | Happened::Gone { .. } => return None,
-    };
-    let paired = paired(node);
-    let one = paired.iter().find(|one| one.machine() == Some(&event.machine))?;
-    Some(format!("{} {how}.", name(one.label())))
 }
 
 #[cfg(test)]
@@ -399,7 +401,7 @@ mod tests {
         assert_eq!(folder.names(), names[2..]);
     }
 
-    fn node(
+    pub(super) fn node(
         roster: Roster,
         starter: impl SessionStarter + 'static,
         network: impl Network + 'static,
@@ -461,7 +463,8 @@ mod tests {
         assert_eq!(
             joined,
             "Mesh runs until you press Ctrl+C or close this window.\n\
-             Agents started from desk run here, with your own access."
+             Agents started from desk run here, with your own access.\n\
+             This computer looks for desk at 192.0.2.7:46370."
         );
         roster.pair(key(2), "laptop", None).unwrap();
         roster.pair(key(3), "Kim's tower", None).unwrap();

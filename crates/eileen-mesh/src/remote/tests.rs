@@ -1,11 +1,17 @@
-use eileen_contracts::ids::{AgentId, WallTime};
-use eileen_contracts::mesh::{AgentEntry, AgentEvent, AgentList, AgentNews, name};
+use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
+use eileen_contracts::jobs::Route;
+use eileen_contracts::mesh::{
+    AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, AgentState, PermitAnswer, PermitBy,
+    WantNeed, name,
+};
 use tokio::time::sleep;
 
 use super::state::SLEPT;
 use super::*;
+use crate::agents::{NO_MODE, NOT_SHOWN};
 use crate::host::tests::body;
-use crate::node::BAD_REQUEST;
+use crate::node::{BAD_REQUEST, TOO_LARGE};
+use crate::permit::tests::{permit, want};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -258,4 +264,54 @@ async fn the_agents_of_an_earlier_run_are_told_as_gone() {
         assert_eq!(events.try_recv().unwrap(), MeshEvent { machine, what });
     }
     assert!(events.try_recv().is_err(), "nothing else happened");
+}
+
+/// The entry that says so may be lost, and then only an answer shows it.
+#[tokio::test(start_paused = true)]
+async fn what_an_agent_wants_no_more_is_not_open_here_once_somebody_answers_it() {
+    let agent = Agent {
+        id: AgentId::from_parts(1, 1),
+        route: Route::CLAUDE,
+        label: Untrusted::new("fixer".to_owned()),
+        folder: Untrusted::new("~/work".to_owned()),
+        state: AgentState::Waiting,
+        since: None,
+        question: None,
+        wants: Some(1),
+        home: None,
+        last: 1,
+    };
+    let list = AgentList { routes: Vec::new(), agents: vec![agent.clone()] };
+    let wants = AgentEvent::Wants(want(&[WantNeed::Yes]));
+    let entries = vec![AgentEntry { seq: 1, at: WallTime(5), event: wants }];
+    let page = AgentPage { agent: agent.clone(), entries, first_kept: 1 };
+    let refused = |code| Err(Refusal::new(code, ""));
+    let taken = Ok(body(&Agent { wants: None, ..agent }));
+    for (answer, open) in [
+        (taken, 0),
+        (refused(ENDED), 0),
+        (refused(NO_AGENT), 0),
+        (refused(NOT_OPEN), 0),
+        (refused(NOT_YOURS), 0),
+        // The yes did not count, and the agent waits still.
+        (refused(NOT_SHOWN), 1),
+        (refused(NO_MODE), 1),
+        (refused(TOO_LARGE), 1),
+        (refused(BAD_REQUEST), 1),
+    ] {
+        let (remote, _events) = remote();
+        remote.up(&run(1));
+        assert_eq!(made(&remote), [name::LIST]);
+        remote.heard(Heard::Answer { id: 10, answer: Ok(body(&list)) });
+        assert_eq!(made(&remote), [name::READ]);
+        remote.heard(Heard::Answer { id: 10, answer: Ok(body(&page)) });
+        assert_eq!(remote.wants().len(), 1);
+        let yes = permit(&want(&[WantNeed::Yes]), PermitAnswer::AllowOnce, PermitBy::Person);
+        let hears = async {
+            assert_eq!(made(&remote), [name::PERMIT]);
+            remote.heard(Heard::Answer { id: 10, answer: answer.clone() });
+        };
+        let (given, ()) = tokio::join!(remote.permit(PermitAgent { request: 1, ..yes }), hears);
+        assert_eq!((given.is_ok(), remote.wants().len()), (answer.is_ok(), open), "{answer:?}");
+    }
 }

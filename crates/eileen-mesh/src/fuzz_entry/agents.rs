@@ -208,12 +208,8 @@ impl Book {
         }
         let needs = |need| want.needs.contains(&need);
         let (yes, finger) = (needs(WantNeed::Yes), needs(WantNeed::Finger));
-        let enough = match (permit.by, needs(WantNeed::Bypass)) {
-            (PermitBy::Person, false) => yes || finger,
-            (PermitBy::Bypass, false) => yes && !finger,
-            (PermitBy::Bypass, true) => true,
-            (PermitBy::Person, true) | (PermitBy::Rule | PermitBy::Other, _) => false,
-        };
+        // The bypass mode allows nothing where nobody sees that it is on.
+        let enough = permit.by == PermitBy::Person && !needs(WantNeed::Bypass) && (yes || finger);
         let whole = permit::digest(want).is_some_and(|digest| digest == permit.shown);
         let offered = match permit.answer {
             PermitAnswer::AllowOnce => true,

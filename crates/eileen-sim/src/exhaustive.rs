@@ -395,7 +395,7 @@ impl Search {
 }
 
 /// A [`Hasher`] over [`TraceHash`], so state keys are the same on every OS and in every build.
-struct Fnv(TraceHash);
+pub(crate) struct Fnv(pub(crate) TraceHash);
 
 impl Hasher for Fnv {
     fn finish(&self) -> u64 {

@@ -8,8 +8,9 @@
 //!   id it could repeat, so for five minutes, and while this Eileen runs, the tools keep what a
 //!   start, a message or an interrupt asked for. A computer does nothing twice for one id, and what
 //!   was asked before its Eileen started again is not asked of the next one.
-//! - **An end that was not seen is not passed off as one** (`ends`). `mesh_interrupt` and
-//!   `mesh_stop` say so beside the agent, and the same interrupt then asks about the same turn.
+//! - **What the agent alone would not show stands beside it** (`ends`): that an end was not seen,
+//!   and the same interrupt then asks about the same turn, or that a start or a message counted as
+//!   one with a call before it.
 //! - **A computer is named, an agent is not** (`find`). The person's word for a computer is enough
 //!   when it means one. An agent is its id alone, and stays on the computer it was started on, or
 //!   was found on when all of them could be asked.
@@ -64,7 +65,7 @@ use eileen_contracts::mesh::{
 };
 use eileen_contracts::tools::mesh::{
     MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshRead, MeshReadOutput, MeshRecap,
-    MeshRecapArgs, MeshStart, MeshState, MeshTell,
+    MeshRecapArgs, MeshStart, MeshTell,
 };
 use eileen_stdx::clock::Clock;
 use eileen_stdx::ids::Ids;
@@ -74,7 +75,7 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
 use self::again::Unanswered;
-use self::ends::{End, Interrupt, beside};
+use self::ends::{End, Interrupt, as_one, beside};
 use self::find::{Known, Machines};
 use self::fit::halves;
 use self::list::{Listed, Rooms, brief, shown};
@@ -137,8 +138,8 @@ impl MeshTools {
         let mut words = None;
         let answer = match tool {
             "mesh_list" => run(args, |args| self.list(args, by)).await,
-            "mesh_start" => run(args, |args| self.start(args, by)).await,
-            "mesh_tell" => run(args, |args| self.tell(args, by)).await,
+            "mesh_start" => run(args, |args| self.start(args, by, &mut words)).await,
+            "mesh_tell" => run(args, |args| self.tell(args, by, &mut words)).await,
             "mesh_answer" => run(args, |args| self.answer(args, by)).await,
             "mesh_wait" => run(args, |args| self.wait(args)).await,
             "mesh_recap" => run(args, |args| self.recap(args, by)).await,
@@ -178,7 +179,12 @@ impl MeshTools {
         Ok(list::list(&machines, &self.known(), lists, self.clock.wall(), halves(spec::LIST)))
     }
 
-    async fn start(&self, args: MeshStart, by: Instant) -> Result<MeshAgent, Trouble> {
+    async fn start(
+        &self,
+        args: MeshStart,
+        by: Instant,
+        words: &mut Option<String>,
+    ) -> Result<MeshAgent, Trouble> {
         args::some("task", &args.task)?;
         let machines = self.machines(by).await?;
         let machine = machines.named(&args.machine)?.clone();
@@ -195,13 +201,12 @@ impl MeshTools {
         // It is there or nowhere, also when nobody hears whether it was started.
         self.known().learn(agent, &machine);
         let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
-        let answer = self.agent(&machines, &machine, Of::Start { again }, answer)?;
         // It may have done all of its work. Another one that starts by itself would do it twice, and
         // an ended agent for an answer reads as if none could be started.
-        if again && answer.state == MeshState::Ended {
-            return Err(Trouble::EndedSince { agent, machine: answer.machine });
+        if again && matches!(&answer, Ok(one) if one.state == AgentState::Ended) {
+            return Err(Trouble::EndedSince { agent, machine: machines.name_of(&machine) });
         }
-        Ok(answer)
+        self.agent(&machines, &machine, Of::Start { again }, answer, words)
     }
 
     async fn new_start(
@@ -230,7 +235,12 @@ impl MeshTools {
         })
     }
 
-    async fn tell(&self, args: MeshTell, by: Instant) -> Result<MeshAgent, Trouble> {
+    async fn tell(
+        &self,
+        args: MeshTell,
+        by: Instant,
+        words: &mut Option<String>,
+    ) -> Result<MeshAgent, Trouble> {
         args::some("text", &args.text)?;
         let agent = args.agent;
         let (machines, machine) = self.on(agent, by).await?;
@@ -241,7 +251,7 @@ impl MeshTools {
         });
         let (tell, of) = (open.request.clone(), Of::Tell { again: open.again });
         let answer = open.answered(ask(by, self.backend.tell(&machine, tell)).await);
-        self.agent(&machines, &machine, of, answer)
+        self.agent(&machines, &machine, of, answer, words)
     }
 
     async fn answer(&self, args: MeshAnswer, by: Instant) -> Result<MeshAgent, Trouble> {
@@ -249,7 +259,7 @@ impl MeshTools {
         let (machines, machine) = self.on(agent, by).await?;
         let answer = AnswerAgent { agent, question, answers };
         let answer = ask(by, self.backend.answer(&machine, answer)).await;
-        self.agent(&machines, &machine, Of::Answer, answer)
+        self.agent(&machines, &machine, Of::Answer, answer, &mut None)
     }
 
     async fn recap(&self, args: MeshRecapArgs, by: Instant) -> Result<MeshRecap, Trouble> {
@@ -354,21 +364,27 @@ impl MeshTools {
         let (agent, end) = over.map_err(|error| machines.trouble(machine, of, error))?;
         *words = beside(&machines.name_of(machine), of, agent.state, &end);
         if words.is_none() {
-            return self.agent(machines, machine, of, Ok(agent));
+            return self.agent(machines, machine, of, Ok(agent), words);
         }
         Ok(brief(machines, machine, &agent, self.clock.wall()))
     }
 
-    /// The answer of a tool that gives one agent.
+    /// The answer of a tool that gives one agent, and the words beside it.
     fn agent(
         &self,
         machines: &Machines,
         machine: &MachineId,
         of: Of,
         answer: Result<Agent, MeshError>,
+        words: &mut Option<String>,
     ) -> Result<MeshAgent, Trouble> {
         let agent = answer.map_err(|error| machines.trouble(machine, of, error))?;
-        Ok(shown(machines, machine, &agent, self.clock.wall(), Rooms::ONE))
+        *words = as_one(of);
+        let now = self.clock.wall();
+        if words.is_some() {
+            return Ok(brief(machines, machine, &agent, now));
+        }
+        Ok(shown(machines, machine, &agent, now, Rooms::ONE))
     }
 
     async fn machines(&self, by: Instant) -> Result<Machines, Trouble> {

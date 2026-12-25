@@ -100,13 +100,14 @@ pub(in crate::mesh) fn asks<W: Write>(
     Box::new(Asking::new(Elsewhere { node, permits }, person, keeps))
 }
 
-/// Shows in `talk` what `says` makes of each event and what the `sides` have to show, until `over`.
+/// Shows in `talk` what `says` gives, whose first lines come at once, and what the `sides` have to
+/// show, until `over`. Those are looked at after these lines and after each of the `events` too.
 /// Dropping what this gives stops nothing.
 pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
     talk: Talk<W>,
     sides: Sides<W>,
     events: broadcast::Receiver<MeshEvent>,
-    says: impl Fn(&MeshEvent) -> Option<String> + Send + 'static,
+    says: impl AsyncFnMut() -> String + Send + 'static,
     over: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     spawn_blocking("mesh.terminal", move || {
@@ -118,10 +119,13 @@ async fn runs<W: Write>(
     mut talk: Talk<W>,
     mut sides: Sides<W>,
     mut events: broadcast::Receiver<MeshEvent>,
-    says: impl Fn(&MeshEvent) -> Option<String>,
+    mut says: impl AsyncFnMut() -> String,
     over: impl Future<Output = ()>,
 ) {
     let (mut over, mut listens) = (pin!(over), true);
+    let first = says().await;
+    // Nobody can read it when it cannot be written.
+    drop(talk.say(&first));
     // What was there before this program started.
     shows(&mut sides, &mut talk);
     loop {
@@ -138,13 +142,8 @@ async fn runs<W: Write>(
                     side.leaves(&mut talk);
                 }
             },
-            line = next(&mut events, &says) => {
-                if let Some(line) = line {
-                    // Nobody can read it when it cannot be written.
-                    drop(talk.say(&line));
-                }
-                shows(&mut sides, &mut talk);
-            }
+            lines = says() => drop(talk.say(&lines)),
+            () = happens(&mut events) => shows(&mut sides, &mut talk),
             // All of them, so that none waits for one that always has something new.
             () = news(&mut sides) => shows(&mut sides, &mut talk),
         }
@@ -187,15 +186,11 @@ async fn news<W: Write>(sides: &mut Sides<W>) {
     .await;
 }
 
-/// What the next event says to a person, if anything.
-async fn next(
-    events: &mut broadcast::Receiver<MeshEvent>,
-    says: &impl Fn(&MeshEvent) -> Option<String>,
-) -> Option<String> {
+/// Waits until something has happened on the other computers.
+async fn happens(events: &mut broadcast::Receiver<MeshEvent>) {
     match events.recv().await {
-        Ok(event) => says(&event),
-        // So much happened that some of it was missed.
-        Err(RecvError::Lagged(_)) => None,
+        // Whatever was missed is there to see as well.
+        Ok(_) | Err(RecvError::Lagged(_)) => {}
         Err(RecvError::Closed) => pending().await,
     }
 }

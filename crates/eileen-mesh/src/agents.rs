@@ -107,8 +107,7 @@ pub const NOT_YOURS: &str = "not_yours";
 /// Refused: the yes is not for all that the agent wants. The Eileen that shows it may be older, and
 /// left out what it does not know.
 pub const NOT_SHOWN: &str = "not_shown";
-/// Refused: the yes is one by the bypass mode, which that agent's home does not have on for it, as
-/// far as this computer shows it.
+/// Refused: the yes is one by the bypass mode, which this computer does not show for that agent.
 pub const NO_MODE: &str = "no_mode";
 
 /// An agent, and what whoever started it calls it.
@@ -247,6 +246,9 @@ impl Agents {
             }),
             name::ANSWER => read(with.clone()).is_ok_and(|answer: AnswerAgent| {
                 record.answered.iter().any(|(question, _)| *question == answer.question)
+            }),
+            name::PERMIT => read(with.clone()).is_ok_and(|permit: PermitAgent| {
+                record.answered.iter().any(|(request, _)| *request == permit.request)
             }),
             name::INTERRUPT => read(with.clone())
                 .is_ok_and(|asked: InterruptAgent| record.interrupted.contains(&asked.input)),
@@ -575,6 +577,12 @@ impl Record {
         self.open.values().filter(|open| is_want(open) == wants).count()
     }
 
+    /// What it does once nothing is open any more or a turn is over. One told meanwhile is next, so
+    /// it is not idle yet.
+    const fn goes_on(&self) -> AgentState {
+        if self.owed == 0 { AgentState::Idle } else { AgentState::Working }
+    }
+
     /// Takes a want, or a question, off what is open, and says whether it was there.
     fn close(&mut self, number: u64, wants: bool) -> bool {
         self.open.get(&number).is_some_and(|open| is_want(open) == wants)
@@ -610,7 +618,7 @@ impl Record {
             AgentEvent::Settled { question, .. } if !self.close(*question, false) => return news,
             AgentEvent::Permitted { request, .. } if !self.close(*request, true) => return news,
             AgentEvent::Settled { .. } | AgentEvent::Permitted { .. } if self.open.is_empty() => {
-                self.state = AgentState::Working;
+                self.state = self.goes_on();
             }
             AgentEvent::Told { .. } => {
                 self.owed = self.owed.saturating_add(1);
@@ -627,9 +635,8 @@ impl Record {
             }
             AgentEvent::Asked { .. } | AgentEvent::Wants(_) => self.state = AgentState::Waiting,
             AgentEvent::TurnEnded { .. } => {
-                // One told meanwhile is next, so it is not idle yet.
                 self.owed = self.owed.saturating_sub(1);
-                self.state = if self.owed == 0 { AgentState::Idle } else { AgentState::Working };
+                self.state = self.goes_on();
             }
             AgentEvent::Ended { .. } => self.state = AgentState::Ended,
             AgentEvent::Settled { .. }
