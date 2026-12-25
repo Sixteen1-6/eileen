@@ -1,8 +1,8 @@
 //! An outside agent's job (BUILD.md section 2.19, "One agent, one job" and "No call outlasts its
 //! client"): what becomes of each of its calls, from its arrival to its answer.
 //!
-//! A call is the job's from the moment it comes, before the core knows what it acts on, so that its
-//! time runs. An agent's client waits only so long for an answer and then
+//! A call is the job's from the moment it comes, before the core knows what it acts on, so that a
+//! stop finds it and its time runs. An agent's client waits only so long for an answer and then
 //! often calls again, so a call and what it asked for are two things. An [`Errand`] is one thing
 //! the agent asked for. It outlives the call that brought it: when a call has to be answered
 //! before its errand is done, the same call made again finds the errand and goes on from there.
@@ -282,7 +282,7 @@ impl Cx<'_> {
         }
     }
 
-    /// The agent's key ended before the errand was over. What was decided
+    /// The tools closed, or the agent's key ended, before the errand was over. What was decided
     /// or done already stays, so that the agent can still be told, and so does the end of what ran
     /// with no call waiting: who comes for the result would otherwise start it anew.
     fn close(&mut self, errand: &Errand, agent: Route, why: Refusal) -> Option<Stage> {
@@ -605,6 +605,12 @@ impl Job {
             cx.tick(errand, errand.due(&self.arrivals, cx.waits), agent)
         });
         asked && !self.asking()
+    }
+
+    /// Whether the agent has a call running, or called within [`Waits::at_work`].
+    pub(super) fn at_work(&self, now: MonoTime, waits: &Waits) -> bool {
+        now <= after(self.last_call, waits.at_work)
+            || self.errands.iter().any(|e| matches!(e.stage, Stage::Running { .. }))
     }
 
     /// When the next thing is due: of a call or an errand, or, with none open, the end of the job.

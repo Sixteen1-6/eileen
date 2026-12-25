@@ -112,14 +112,14 @@ arrange your windows, and it sees your windows' titles and the sites open in the
 maker. Reading the screen, clicking and typing take a second yes.
 
 - **What it does with Eileen's tools** is to be checked, asked about and recorded as Eileen's own
-  actions are.
+  actions are. When you allow everything for a while, that covers this agent only if you name it.
 - **What it does by its own means**, such as its own commands and file changes, Eileen neither sees
   nor stops.
-- **"Stop" is to reach it as well**, in two steps. Eileen closes its tools to every agent that used
-  them in the last ten minutes, at once. Then it tells the agent itself, as you would: it presses Stop
-  in its window or writes "stop" in its chat. A plain "stop" tells only an agent that used the tools
-  in the last minute and, while something else is playing, only if you also say Eileen's name. "Stop
-  Codex" always does both.
+- **"Stop" is to reach it as well**, in two steps. Eileen closes its tools at once to every agent
+  that called for one in the last ten minutes, a call it refused included. Then it tells the agent
+  itself, as you would: it presses Stop in its window or writes "stop" in its chat. A plain "stop"
+  tells only an agent that has a call running or made one in the last minute and, while something
+  else is playing, only if you also say Eileen's name. "Stop Codex" always does both.
 - **It may still go on.** Eileen never types in a terminal, so an agent there learns of the stop only
   when its next call is refused. Eileen never ends the agent's program, and tells you when it could
   not reach it.
@@ -187,11 +187,16 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
 - **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17. The rules for who
-  is let in and what waits for your yes are written and tested, but nothing in Eileen uses them yet
-  (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
+  is let in, what waits for your yes and what a stop does are written and tested, but nothing in
+  Eileen uses them yet (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
   `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`,
-  `eileen-core::guest::tests::calls::a_consequential_action_is_asked_about_each_time`). Not there
-  yet: `scenarios/guest`.
+  `eileen-core::guest::tests::calls::a_consequential_action_is_asked_about_each_time`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_the_agents_whose_job_is_open`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_an_agent_of_which_every_call_was_refused`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_a_call_that_the_core_is_still_finding_out_about`,
+  `eileen-core::guest::tests::stop::a_stop_that_names_no_agent_tells_those_at_work`,
+  `eileen-core::it::one_stop::one_stop_reaches_a_screen_driver_and_an_outside_agent_in_its_step`).
+  Not there yet: `scenarios/guest`.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
   Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.
