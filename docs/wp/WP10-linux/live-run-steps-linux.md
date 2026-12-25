@@ -43,7 +43,7 @@ Empty until somebody takes the steps. The times are milliseconds, as the log lin
 |---|---|---|---|---|---|---|---|
 | 8, the fast path | | | | | | | |
 | 9, the brain's answer | | | | | | | |
-| 10, the story | | | | | | | |
+| 10, the long answer | | | | | | | |
 | 10, "stop" over it | | no line | | | | | |
 | 11, mute and unmute by the key | | no line | | | | | |
 | 12, mute by the tray | | no line | | | | | |
@@ -73,7 +73,9 @@ Under WSL2 with Ubuntu 24.04, on debug programs built from `wp10/answer-times`:
 - On Ubuntu 26.04: the whole of steps 2 to 4, step 6 with `arecord`, `aplay` and Eileen's voice, and
   the recognizer and the voice in a run. They have run under WSL2, but for `arecord` and `aplay`
   ([real-speech-record.md](real-speech-record.md)).
-- The brain or a job through the real `claude` on Linux.
+- The brain or a job through the real `claude` on Linux. So nobody knows yet that the real model's
+  answer in step 10 is spoken long enough to interrupt: its prompt asks for at most two spoken
+  sentences and puts a long answer on the screen. The scripted `claude` cannot show which it does.
 - The key and the tray since `wp10/mute-press-linux`. Both muted, and the key unmuted, on a laptop
   with Ubuntu 26.04.1 LTS, GNOME Shell 50.1 and kernel 7.0.0-56-generic on 2026-12-24, as WP10's
   maintainer reports.
