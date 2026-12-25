@@ -124,9 +124,8 @@ impl Generator {
         self.turn
     }
 
-    /// The core restarted, and the speech process that heard the user went with it: the open turn
-    /// is never heard of again, and what the user says next is a turn of its own.
-    pub const fn core_restarted(&mut self) {
+    /// The open turn is over: what the user says next is a turn of its own.
+    pub const fn end_turn(&mut self) {
         self.turn = None;
         self.spoke = false;
         self.over = None;
@@ -244,9 +243,7 @@ impl Generator {
                 VoiceEvent::SpeechEnded { turn }
             }
             _ => {
-                self.turn = None;
-                self.spoke = false;
-                self.over = None;
+                self.end_turn();
                 VoiceEvent::EndOfTurn {
                     turn,
                     text: phrase(bytes)?,

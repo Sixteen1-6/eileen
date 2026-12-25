@@ -192,7 +192,8 @@ pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunRe
         }
         if world.core_restarts() != restarts {
             restarts = world.core_restarts();
-            generator.core_restarted();
+            // The speech process that heard the open turn went with the old core.
+            generator.end_turn();
         }
     }
     report_of(&world, None, failure)
