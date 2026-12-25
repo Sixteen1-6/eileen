@@ -11,11 +11,12 @@
 //! a user who set whatever could make a difference (`ZSH_SET_UP`, `BASH_SET_UP`). Some folders are
 //! links, and a `..` after one goes by the text in the first set-up and by the disk in the second.
 //!
-//! Left out are the options that only make a line fail or end early (`no_clobber`, `err_exit`,
-//! `csh_junkie_quotes`); zsh's `extended_glob`, for which `HEAD^` is a pattern: the CLI runs
-//! `setopt NO_EXTENDED_GLOB` before each line (read off the command line of a shell that 2.1.351
-//! had started on a Mac); and an encoding other than UTF-8 and `C`, which no worker has, since in
-//! one such as `zh_CN.eucCN` a Mac's bash takes the quote after a character for a part of it. Not
+//! Left out are the options that only make a line fail or end early (`no_clobber`, `err_exit`, and
+//! `csh_junkie_quotes` as long as no line with a backslash before a line break is read); zsh's
+//! `extended_glob`, for which `HEAD^` is a pattern: the CLI runs `setopt NO_EXTENDED_GLOB` before
+//! each line (read off the command line of a shell that 2.1.351 had started on a Mac); and an
+//! encoding other than UTF-8 and `C`: in one such as `zh_CN.eucCN` a Mac's bash takes the quote
+//! after a character for a part of it, and section 2.12 gives a worker's shell none of those. Not
 //! compared is which stream goes to a file, which nobody is told.
 //!
 //! Nothing here can do harm. The environment holds a `PATH` that names an empty folder and nothing

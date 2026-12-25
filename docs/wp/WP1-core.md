@@ -680,19 +680,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
   runs them on Linux.
   Left out are the options that only make a line fail or end early; zsh's `extended_glob`, for
   which `HEAD^` is a pattern: the CLI turns it off before each line; and an encoding such as
-  `zh_CN.eucCN`, in which a Mac's bash takes the quote after a character for a part of it: a
-  worker's environment holds none (`amend/worker-locale`). A second test tries all the
-  commands that a shell says are its own, in some twenty shapes each: in no line that is read does
-  one run what a word of it holds, or move the shell, but `cd`. A third holds what a shell makes of
-  the lines that are left out.
+  `zh_CN.eucCN`, in which a Mac's bash takes the quote after a character for a part of it: section
+  2.12 gives a worker's shell none. A second test asks each shell for the commands of its own. All
+  but `cd`, `echo`, `false`, `printf`, `pwd`, `test` and `true` are unclear with any words, and in
+  no line that is read does one of the last six run what a word of it holds, set a variable or move
+  the shell. A third holds what a shell makes of the lines that are left out.
   What they, the shells' manuals and a review took out of the language: `~` after `=` or `:` (bash
   expands it, zsh does not); `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between
   under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x`
   (zsh can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash
-  opens a connection); a line break after a backslash in double quotes (zsh's `csh_junkie_quotes`),
-  and there a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
-  `...` (a global alias of Oh My Zsh); `pushd`, `eval` and the shells' other commands that move them;
-  a `$` in a word of `printf`, `test` and the others that work out what a word holds; and a commit
+  opens a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in
+  double ones a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
+  `...` (a global alias of Oh My Zsh); `pushd`, `eval`, `hash` and all but seven of the shells' own
+  commands; `printf` with anything but words to print, and `test` with more than one question about
+  a file or a text, since zsh works a number out as a sum (`printf %d 'PATH=1'` sets `PATH`) and
+  `printf %n PATH` sets one in every shell; and a commit
   message in a here document that holds a parenthesis, a quote, `$` or a backslash, since bash 3.2
   ends the `$(` at the first `)` and runs what follows it. `cd src`, which `CDPATH` can lead
   elsewhere, has a reason of its own and a reading that takes it for `cd ./src`, so that whoever

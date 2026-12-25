@@ -86,7 +86,7 @@ fn quoted(line: &Line) -> String {
     text
 }
 
-/// `word` in single quotes, and the single quotes in it in double ones.
+/// `word` in single quotes, and the single quotes and backslashes in it in double ones.
 fn quote(word: &Word) -> String {
     let mut quoted = String::new();
     let mut rest = word.text.as_str();
@@ -101,12 +101,13 @@ fn quote(word: &Word) -> String {
         quoted.push_str("''");
     }
     while !rest.is_empty() {
-        let is_quote = rest.starts_with('\'');
-        let end = rest.find(|c: char| (c == '\'') != is_quote).unwrap_or(rest.len());
+        let is_special = |c: char| matches!(c, '\'' | '\\');
+        let special = rest.starts_with(is_special);
+        let end = rest.find(|c| is_special(c) != special).unwrap_or(rest.len());
         let (piece, left) = rest.split_at(end);
-        let mark = if is_quote { '"' } else { '\'' };
+        let mark = if special { '"' } else { '\'' };
         quoted.push(mark);
-        quoted.push_str(piece);
+        quoted += &piece.replace('\\', "\\\\");
         quoted.push(mark);
         rest = left;
     }
