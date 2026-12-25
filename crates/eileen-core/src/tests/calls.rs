@@ -108,7 +108,8 @@ fn a_call_starting_while_a_stop_report_is_owed_answers_the_waiting_request_on_th
 fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_release() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. "))).remove(0);
+    h.step(done(turn));
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
     h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     h.step(microphone(true));

@@ -795,6 +795,12 @@ impl Turns {
     pub const fn take_rest(&mut self) -> Option<String> {
         self.rest.take()
     }
+
+    /// A newer reply began on the HUD: "go on" is about that one now, as it is when Eileen starts to
+    /// speak.
+    pub fn forget_rest(&mut self) {
+        self.rest = None;
+    }
 }
 
 #[cfg(test)]

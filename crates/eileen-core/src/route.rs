@@ -317,11 +317,11 @@ impl Core {
         if refused.is_some() {
             return;
         }
-        // "Go on" replaces the reply in flight only when it has something to play instead: the rest
-        // of one that was stopped. Otherwise it urges that reply on, and the brain finishes it.
+        // "Go on" replaces the reply in flight only when it has something to play instead.
+        // Otherwise it urges that reply on, and the brain finishes it.
         let keeps_reply = match fast {
             Fast::Unmute => true,
-            Fast::GoOn => !self.turns.waiting_for_stop() && self.turns.rest().is_none(),
+            Fast::GoOn => !self.has_rest_to_play(routed.during_call),
             Fast::Mute | Fast::Stop | Fast::Cancel(_) | Fast::WhatTime => false,
         };
         if !keeps_reply {
@@ -337,6 +337,7 @@ impl Core {
                     self.cancel_spoken(cx, routed.turn, by, job.as_ref());
                 }
             }
+            Fast::GoOn if keeps_reply => self.resolve_barge_in(cx, Verdict::Resume),
             Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {
                 self.stop_speaking(cx, true);
@@ -365,13 +366,18 @@ impl Core {
         self.send_brain_turn(cx, routed, depth);
     }
 
-    /// "Go on": a paused barge-in resumes from the paused sample; after a stop, the part the
-    /// user did not hear is spoken again. Asked during a call, the part goes to the HUD even
-    /// when the stop report arrives after the call has ended.
+    /// Whether "go on" has something to play in place of the reply in flight: what the user did not
+    /// hear of a reply that was stopped. Once the reply in flight has begun that is its own, cut by
+    /// a mute or a call, and on the HUD with the rest of it while Eileen cannot speak.
+    fn has_rest_to_play(&self, during_call: bool) -> bool {
+        let on_hud = self.brain.reply_begun() && (during_call || !self.can_speak());
+        !on_hud && (self.turns.waiting_for_stop() || self.turns.rest().is_some())
+    }
+
+    /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
+    /// the part goes to the HUD even when the stop report arrives after the call has ended.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
-        if self.turns.barge_in() {
-            self.resolve_barge_in(cx, Verdict::Resume);
-        } else if self.turns.waiting_for_stop() {
+        if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
         } else if let Some(rest) = self.turns.take_rest() {
             if during_call {

@@ -3,13 +3,15 @@
 //! deadline), and "go on" after a stop.
 
 use eileen_contracts::bus::BusEvent;
-use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainCmd, BrainSlot};
 use eileen_contracts::ids::{Personal, SpeakId, TurnId};
 use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
-use super::{Harness, ask_brain, brain_turn, cli, delta, end_of_turn, events, spoken, timer_set};
+use super::{
+    Harness, ask_brain, brain_turn, cli, delta, end_of_turn, events, spoken, timer_set, typed,
+};
 use crate::CoreConfig;
 
 /// A streamed reply with its first 30 characters ready to play.
@@ -157,6 +159,49 @@ fn go_on_after_a_stop_plays_the_rest_instead_of_a_newer_answer() {
     assert!(brain_turn(&effects).is_none(), "the question is dropped: {effects:?}");
     assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest);
     assert_eq!(h.core.turns().thinking(), None, "nothing is being thought out");
+}
+
+/// An answer that began on the HUD, on the line while Eileen is muted or with its screen part alone,
+/// ends what was left of an older one, just as an answer that she begins to speak does.
+#[test]
+fn go_on_plays_no_rest_older_than_the_answer_on_the_hud() {
+    for (muted, answer) in [(true, "Lakes hold water. "), (false, "---hud---\nLakes hold water.\n")]
+    {
+        let (mut h, speak) = answering();
+        h.say("stop");
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+        h.step(Input::User(UserInput::SetMute(muted)));
+        let turn = brain_turn(&h.step(typed("what about lakes?"))).unwrap().0;
+        h.step(delta(turn, answer));
+        let effects = h.step(typed("go on"));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{muted}: {effects:?}");
+        assert!(spoken(&effects).is_empty(), "{muted}: nothing older is said: {effects:?}");
+        assert_eq!(h.core.turns().rest(), None, "{muted}");
+    }
+}
+
+/// What a mute or a call cut from the answer in flight is on the HUD, with the rest of that answer
+/// after it. "Go on" adds nothing there, before the device has reported the stop or after.
+#[test]
+fn go_on_lets_an_answer_that_was_cut_finish_on_the_hud() {
+    let mute = Input::User(UserInput::SetMute(true));
+    let call = Input::Activity(ActivityEvent::MicInUseElsewhere(true));
+    for silence in [mute, call] {
+        let (mut h, speak) = answering();
+        let turn = h.core.turns().thinking().unwrap();
+        h.step(silence);
+        for step in [
+            typed("go on"),
+            Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }),
+            typed("go on"),
+        ] {
+            let effects = h.step(step);
+            assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{effects:?}");
+        }
+        assert_eq!(h.hud_line(), Some("water to the sea."));
+        h.step(delta(turn, "shape valleys. "));
+        assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
+    }
 }
 
 /// The user urges Eileen on while her answer is still streaming: with her words paused, and with

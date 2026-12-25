@@ -328,7 +328,8 @@ fn a_question_is_taken_back_only_for_something_else() {
 }
 
 /// "Go on" plays the rest of a reply that was stopped, at once or when the device has reported
-/// where. With nothing to play it changes nothing, and neither do "unmute" and a refused command.
+/// where. With nothing to play it changes nothing, nor does it with an answer on the HUD already,
+/// where the rest would only take its place. Neither do "unmute" and a refused command.
 #[test]
 fn a_command_that_changes_nothing_takes_no_questions_place() {
     let command = |reason: &str| vec![routed(2, TurnRoute::FastPath, reason), takes_back(1)];
@@ -336,10 +337,24 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
         let taken_back = History::asked().step(&other(), command(reason));
         broken(taken_back, "taken back from the brain for nothing");
     }
-    for played in [says(2), shows(Some("Lakes"), None)] {
-        let mut effects = command("go_on");
-        effects.push(played);
-        assert_eq!(History::asked().step(&other(), effects), Ok(()), "the rest takes its place");
+    for (first, begun) in [
+        (vec![], false),
+        (vec![routed(1, TurnRoute::Ignored, "not_for_eileen")], false),
+        (vec![says(1)], true),
+        (vec![shows(Some("Rivers"), None)], true),
+    ] {
+        for (rest, aloud) in [(says(2), true), (shows(Some("Lakes"), None), false)] {
+            let mut history = History::asked();
+            assert_eq!(history.step(&answers(turn(1)), first.clone()), Ok(()));
+            let mut effects = command("go_on");
+            effects.push(rest);
+            let taken_back = history.step(&other(), effects);
+            if aloud || !begun {
+                assert_eq!(taken_back, Ok(()), "the rest takes its place after {first:?}");
+            } else {
+                broken(taken_back, "taken back from the brain for nothing");
+            }
+        }
     }
     let mut effects = command("unmute");
     effects.push(says(2));

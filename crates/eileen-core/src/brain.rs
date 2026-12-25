@@ -140,6 +140,11 @@ impl Brain {
         self.live.as_ref().is_none_or(|live| !live.silenced)
     }
 
+    /// Whether any of the reply in flight was said or shown.
+    pub(crate) fn reply_begun(&self) -> bool {
+        self.live.as_ref().is_some_and(Live::begun)
+    }
+
     /// The user's words the turn in flight may pass on with an override: those for Eileen.
     pub(crate) fn live_words(&self) -> Option<&str> {
         self.live.as_ref()?.known.as_deref()
@@ -471,7 +476,11 @@ impl Core {
             self.timers.set(cx, TimerKind::Panel, due);
             return;
         }
+        let begun = live.begun();
         let Some(text) = live.cutter.screen(all) else { return };
+        if !begun {
+            self.turns.forget_rest();
+        }
         live.panel_at = Some(now);
         live.panel_changed |= self.hud.show_reply_part(live.turn, text);
         if first {
@@ -499,6 +508,9 @@ impl Core {
             if live.on_hud {
                 self.hud.append(owner, &text);
             } else {
+                if !live.begun() {
+                    self.turns.forget_rest();
+                }
                 live.on_hud = true;
                 self.hud.show(owner, &text);
             }

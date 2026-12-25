@@ -17,7 +17,9 @@
 //!   letter or a digit in it, since the voice is silent on the rest. A job it started or changed is
 //!   no answer in itself: whoever asked for it still wants to hear so.
 //! - It is taken back only for something else: a newer question, a command that does something, or
-//!   its own deep answer, when that came before its reply.
+//!   its own deep answer, when that came before its reply. "Go on" does something when it plays what
+//!   was left of a reply that was stopped: aloud, or on the HUD's line as long as no answer to the
+//!   question has begun.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
 //! the harness's own deadline. A core that restarts lets its question go, with its brain. Only the
@@ -52,6 +54,8 @@ struct Asked {
     instance: u32,
     /// Whether the user was told something for it.
     told: bool,
+    /// Whether any of the answer to it was said or shown.
+    begun: bool,
 }
 
 impl Asked {
@@ -90,11 +94,13 @@ struct Step {
     /// A question was sent.
     sent: bool,
     /// The question that was taken back.
-    taken_back: Option<TurnId>,
+    taken_back: Option<Asked>,
     /// A newer question came, or a command that does something, which may take its place.
     replaced: bool,
     /// "Go on" came, which does something if there is a rest to play.
     goes_on: bool,
+    /// The HUD shows an answer that it did not show before.
+    shown: bool,
     /// The question whose deep answer landed, which may take its place too.
     deep_answer_to: Option<TurnId>,
 }
@@ -175,7 +181,7 @@ impl QuestionWatch {
             }
             Effect::Emit(BusEvent::TurnRouted { .. }) => self.told(turn),
             Effect::Emit(BusEvent::Speaking { text, .. }) if says_something(text) => {
-                self.told(turn);
+                self.begun(turn);
                 self.step.replaced |= self.step.goes_on;
             }
             Effect::Emit(BusEvent::SpeakingStopped { .. }) => self.stopping = false,
@@ -184,18 +190,18 @@ impl QuestionWatch {
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, .. }) => {
                 self.routed = self.routed.filter(|(routed, _)| routed != turn);
                 let instance = primary.unwrap_or(NOBODY);
-                self.asked = Some(Asked { turn: *turn, instance, told: false });
+                self.asked = Some(Asked { turn: *turn, instance, told: false, begun: false });
                 self.step.sent = true;
             }
             Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }) => {
-                self.step.taken_back = self.asked.take().map(|asked| asked.turn);
+                self.step.taken_back = self.asked.take();
             }
             Effect::Hud(state) => {
                 if shows_an_answer(state, self.hud.as_ref()) {
+                    self.step.shown = true;
                     if self.step.answering {
-                        self.told(self.asked.or(self.step.ended).map(|asked| asked.turn));
+                        self.begun(self.asked.or(self.step.ended).map(|asked| asked.turn));
                     }
-                    self.step.replaced |= self.step.goes_on;
                 }
                 self.hud = Some((**state).clone());
             }
@@ -231,6 +237,14 @@ impl QuestionWatch {
         }
     }
 
+    /// Some of the answer to `turn` was said or shown.
+    fn begun(&mut self, turn: Option<TurnId>) {
+        self.told(turn);
+        if let Some(asked) = self.asked.as_mut().filter(|asked| turn == Some(asked.turn)) {
+            asked.begun = true;
+        }
+    }
+
     /// Invariant 18 after the step at `now_ms`: `waiting` lists the turns whose `brain.turn` span
     /// is open, and `due` holds what the simulated parts have still to send.
     pub(crate) fn check(
@@ -254,8 +268,12 @@ impl QuestionWatch {
         {
             return fail(format!("{turn} was taken for the brain and nothing said so"));
         }
-        let replaced = |turn: &TurnId| step.replaced || step.deep_answer_to == Some(*turn);
-        if let Some(turn) = step.taken_back.filter(|turn| !replaced(turn)) {
+        let replaced = |asked: &Asked| {
+            step.replaced
+                || step.deep_answer_to == Some(asked.turn)
+                || (step.goes_on && step.shown && !asked.begun)
+        };
+        if let Some(Asked { turn, .. }) = step.taken_back.filter(|asked| !replaced(asked)) {
             return fail(format!("{turn} was taken back from the brain for nothing else"));
         }
         let asked = self.asked.map(|asked| asked.turn.to_string());

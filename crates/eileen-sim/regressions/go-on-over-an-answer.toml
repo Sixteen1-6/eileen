@@ -1,0 +1,15 @@
+profile = "media-playing"
+seed = "18446744073709551614"
+found_at_commit = "375ea5c"
+inputs = [
+    '{"seq":1,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":2,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"Eileen, tell me about rivers"}}}}',
+    '{"seq":3,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDNBYG5VCECTPQ8DB7SWG8","text":"Here is a short answer, "}}}}',
+    '{"seq":4,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"stop"}}}}',
+    '{"seq":5,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":true}}}',
+    '{"seq":6,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"tell me about lakes"}}}}',
+    '{"seq":7,"mono":3915000000,"at":1767225603915000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDND0NVNEJE8FNHGFJBH1A","text":"Here is a short answer, "}}}}',
+    '{"seq":8,"mono":3915000000,"at":1767225603915000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"go on"}}}}',
+]
+faults = []
+invariant = "questions_to_the_brain_end"
