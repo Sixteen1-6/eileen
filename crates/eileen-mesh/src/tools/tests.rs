@@ -1,6 +1,7 @@
 //! The tools over a backend that answers anything, and what they are made of.
 
 mod again;
+mod ends;
 mod find;
 mod fit;
 mod list;
@@ -359,7 +360,7 @@ fn holds_together(tool: &str, args: &Value, passed: Duration, output: &Value) {
 #[tokio::test(start_paused = true)]
 async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
     let specs = specs().unwrap();
-    let mut answered = 0;
+    let (mut answered, mut said_beside) = (0, 0);
     for seed in 0..40 {
         let backend = Arc::new(Anything::new(seed));
         let clock = Arc::new(ManualClock::new(WallTime(1 << 49)));
@@ -395,8 +396,16 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
             let passed = asked.elapsed();
             let most = if name.as_str() == "mesh_wait" { 20_000 + RECAPS_MS } else { *timeout_ms };
             assert!(passed <= Duration::from_millis(most.into()), "{name:?}: {passed:?}");
-            let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
+            let (Content::Text(text), beside) = result.content.split_first().unwrap() else {
+                panic!("{result:?}")
+            };
             assert!(budget.holds(&result.content), "{name:?} {seed}: {}", text.get());
+            let ends = ["mesh_interrupt", "mesh_stop"].contains(&name.as_str());
+            assert!(beside.is_empty() || ends && !result.is_error, "{name:?}: {result:?}");
+            said_beside += beside.len();
+            let all = format!("{:?}", result.content);
+            let again = ["call before", "one before"].iter().any(|words| all.contains(words));
+            assert!(!again, "{name:?} is called once here: {all}");
             let Some(output) = result.output else { continue };
             let read: Value = serde_json::from_str(text.get()).unwrap();
             assert_eq!(read, *output.get());
@@ -405,4 +414,5 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
         }
     }
     assert!(answered > 120, "too few calls come to an answer: {answered}");
+    assert!(said_beside > 10, "too few ends go unseen: {said_beside}");
 }

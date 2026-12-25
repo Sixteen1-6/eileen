@@ -6,7 +6,7 @@ use std::slice::from_ref;
 use super::*;
 
 /// Lets the second computer say that it has an agent of the first.
-async fn claim(world: &World, agent: &Value) {
+pub(super) async fn claim(world: &World, agent: &Value) {
     let agent: AgentId = serde_json::from_value(agent.clone()).unwrap();
     let (route, laptop) = (Route::CLAUDE, MachineId::from_random([1; 16]));
     let [label, folder, task] = ["claimed", "", "two"].map(str::to_owned);
@@ -20,17 +20,26 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
     let agent = world.start("Laptop", "one").await;
     // Another Eileen, which started nothing.
     let after = world.another();
+    let tell = async |text: &str| {
+        let asked = Instant::now();
+        let told = after.call("mesh_tell", json!({"agent": agent, "text": text})).await.unwrap();
+        assert_eq!(told["machine"], "Laptop");
+        asked.elapsed()
+    };
     after.net.set(0, Way::Silent);
-    let asked = Instant::now();
-    let told = after.call("mesh_tell", json!({"agent": agent, "text": "two"})).await.unwrap();
-    assert_eq!(told["machine"], "Laptop");
-    assert_eq!(asked.elapsed(), SECOND * 10, "one that keeps silent does not take all the time");
-    let asked = Instant::now();
-    after.call("mesh_stop", json!({"agent": agent})).await.unwrap();
-    assert_eq!(asked.elapsed(), Duration::ZERO, "it is known now where the agent is");
+    let takes = tell("two").await;
+    assert_eq!(takes, SECOND * 10, "one that keeps silent does not take all the time");
+    assert_eq!(tell("three").await, SECOND * 10, "it may have the agent too, so it is asked again");
+    after.net.set(0, Way::There);
+    tell("four").await;
+    after.net.set(0, Way::Silent);
+    assert_eq!(tell("five").await, Duration::ZERO, "it is known now where the agent is");
 
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
-    assert!(lost.contains("It may be on one that could not: \"Desk\"."), "{lost}");
+    // The list shows a silent one as up, so to wait until it is up would be no advice.
+    let next = "It may be on one that could not: \"Desk\". mesh_list shows why. Call again when it \
+                can be asked.";
+    assert!(lost.ends_with(next), "{lost}");
     after.net.set(0, Way::There);
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
     assert!(lost.starts_with("No computer has the agent") && !lost.contains("Desk"), "{lost}");
@@ -53,26 +62,46 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn of_two_calls_that_look_for_an_agent_at_once_both_ask_one_computer() {
+async fn what_another_call_found_meanwhile_counts_for_a_look_that_found_nothing() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "one").await;
-    claim(&world, &agent).await;
     let after = world.another();
     let tell = |text: &str| after.call("mesh_tell", json!({"agent": agent, "text": text}));
-    // The first look sees it on Desk alone, and the second on Laptop alone.
-    after.net.set(1, Way::Silent);
+    // Desk answers the first look. The second begins before that one is over, and gets no answer.
+    after.net.set(0, Way::Late(2));
     let second = async {
         sleep(SECOND).await;
         after.net.set(0, Way::Silent);
-        after.net.set(1, Way::There);
-        let ((), told) = tokio::join!(
-            async {
-                sleep(SECOND).await;
-                after.net.set(0, Way::There);
-            },
-            tell("three")
-        );
-        told
+        let there = async {
+            sleep(SECOND / 2).await;
+            after.net.set(0, Way::There);
+        };
+        tokio::join!(tell("three"), there).0
+    };
+    let (first, second) = tokio::join!(tell("two"), second);
+    assert_eq!([first, second].map(|told| told.unwrap()["machine"].clone()), ["Desk", "Desk"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_two_calls_that_look_for_an_agent_at_once_both_ask_one_computer() {
+    let world = World::new(&["Desk", "Laptop"]);
+    let agent = world.start("Desk", "one").await;
+    let after = world.another();
+    let tell = |text: &str| after.call("mesh_tell", json!({"agent": agent, "text": text}));
+    // The first look sees it on Desk alone. The second begins before that one is over, ends after
+    // it, and sees the agent on Laptop alone.
+    after.net.set(0, Way::Late(2));
+    let second = async {
+        sleep(SECOND).await;
+        claim(&after, &agent).await;
+        after.net.set(0, Way::Restarted);
+        after.net.set(1, Way::Late(2));
+        let there = async {
+            sleep(SECOND / 2).await;
+            after.net.set(0, Way::There);
+            after.net.set(1, Way::There);
+        };
+        tokio::join!(tell("three"), there).0
     };
     let (first, second) = tokio::join!(tell("two"), second);
     for told in [first, second] {
@@ -225,6 +254,7 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
     let world = World::new(&["Desk"]);
     let agent = world.start("Desk", "one").await;
     let start = json!({"machine": "Desk", "route": "gemini", "name": "a", "task": "b"});
+    let many: Vec<_> = (1..=17).map(|number| AgentId::from_parts(1, number)).collect();
     for (tool, args, says) in [
         ("mesh_start", json!({"machine": "Desk", "name": "a"}), "missing field `task`"),
         ("mesh_start", start, "mesh_list shows what it can start"),
@@ -233,7 +263,8 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
         ("mesh_tell", json!({"agent": "Desk", "text": "a"}), "\"Desk\" is not the id of an agent"),
         ("mesh_stop", json!({"agent": 7}), "mesh_list shows each agent with its id"),
         ("mesh_wait", json!({"agents": [agent, "Desk"]}), "\"Desk\" is not the id of an agent"),
-        ("mesh_wait", json!({"agents": []}), "name 1 to 16 agents"),
+        ("mesh_wait", json!({"agents": []}), "waits for 1 to 16 agents"),
+        ("mesh_wait", json!({"agents": many}), "waits for 1 to 16 agents"),
         ("mesh_wait", json!({"agents": vec![nobody(); 3], "within_s": -1}), "invalid value"),
         ("mesh_answer", json!({"agent": agent, "question": 1, "answers": ["a"]}), "mesh_recap"),
     ] {

@@ -3,9 +3,10 @@
 //! words for Eileen's.
 
 use eileen_contracts::ids::AgentId;
+use eileen_contracts::tools::mesh::WAIT_MOST_AGENTS;
 use thiserror::Error;
 
-use super::fit::name;
+use super::fit;
 use crate::agents::{CONFLICT, ENDED, NO_AGENT, NO_ROUTE, NOT_OPEN, WAITING};
 use crate::backend::MeshError;
 use crate::node::{BAD_REQUEST, BUSY, NOT_SUPPORTED, Refusal, TOO_LARGE};
@@ -24,10 +25,12 @@ pub(super) enum Trouble {
     NoTool,
     #[error("This tool does not take {}. It takes {}.", listed(.given), .takes.join(", "))]
     Unknown { given: Vec<String>, takes: &'static [&'static str] },
-    #[error("The arguments are not what this tool takes: {}.", name(.0, WORDS_ROOM))]
+    #[error("The arguments are not what this tool takes: {}.", said(.0))]
     Arguments(String),
     #[error("{} is not the id of an agent. mesh_list shows each agent with its id.", quoted(.0))]
     NotAnAgent(String),
+    #[error("mesh_wait waits for 1 to {WAIT_MOST_AGENTS} agents at once. Name so many.")]
+    HowMany,
     #[error("The {0} is empty, so there is nothing to give an agent.")]
     Empty(&'static str),
     #[error("The answer could not be written.")]
@@ -56,10 +59,18 @@ pub(super) enum Trouble {
     #[error("{}", lost(*.agent, .unasked))]
     NoAgent { agent: AgentId, unasked: Vec<String> },
     #[error(
-        "Two computers say that they have the agent {0}, so nothing was asked of either. Tell the \
-         person: one of them says what is not so."
+        "Two computers say that they have the agent {agent}, {} and {}, so nothing was asked of \
+         either. Tell the person: one of them says what is not so.",
+        quoted(&.on.0),
+        quoted(&.on.1)
     )]
-    TwoHaveIt(AgentId),
+    TwoHaveIt { agent: AgentId, on: (String, String) },
+    #[error(
+        "The call before this one started the agent {agent} on {}, and it has ended since. \
+         mesh_recap shows what it did. Call again to start another.",
+        quoted(.machine)
+    )]
+    EndedSince { agent: AgentId, machine: String },
     #[error("{}", came_of(.machine, *.of, .error))]
     Asked { machine: String, of: Of, error: MeshError },
 }
@@ -106,12 +117,14 @@ impl Of {
             Self::Start { .. } => Some((
                 "started the agent",
                 "Eileen remembers this call for five minutes: make it again word for word, and no \
-                 second one starts. Later, look in mesh_list first.",
+                 second one starts. For a second one, give it another name. Later, look in \
+                 mesh_list first.",
             )),
             Self::Tell { .. } => Some((
                 "given the agent the message",
                 "Eileen remembers this call for five minutes: make it again word for word, and the \
-                 agent hears it once. Later, look in mesh_recap first.",
+                 agent hears it once. To say it twice, word it otherwise. Later, look in mesh_recap \
+                 first.",
             )),
             Self::Answer => Some((
                 "given the agent the answer",
@@ -165,7 +178,9 @@ fn came_of(machine: &str, of: Of, error: &MeshError) -> String {
             } else {
                 advice(code, of).to_owned()
             };
-            let refused = format!("{machine} refused, in its words: {}.", said(text));
+            // This Eileen refuses one too, while too many wait for that computer.
+            let refused =
+                format!("The request to {machine} was refused, in these words: {}.", said(text));
             if next.is_empty() { refused } else { format!("{refused} {next}") }
         }
         MeshError::Unreadable => {
@@ -205,7 +220,7 @@ fn lost(agent: AgentId, unasked: &[String]) -> String {
     let unasked = listed(unasked);
     format!(
         "No computer that could be asked has the agent {agent}. It may be on one that could not: \
-         {unasked}. Call again once mesh_list shows it up."
+         {unasked}. mesh_list shows why. Call again when it can be asked."
     )
 }
 
@@ -217,18 +232,18 @@ fn one_of(ids: &[String]) -> String {
     }
 }
 
-/// A name in quotes, with nothing in it that a terminal would act on.
-fn quoted(words: &str) -> String {
-    name(&format!("{words:?}"), NAME_ROOM)
+/// A name [in quotes](fit::quoted).
+pub(super) fn quoted(name: &str) -> String {
+    fit::quoted(name, NAME_ROOM)
 }
 
 /// Several names, each [in quotes](quoted).
-pub(super) fn listed(names: &[String]) -> String {
+fn listed(names: &[String]) -> String {
     let names: Vec<_> = names.iter().map(|name| quoted(name)).collect();
-    name(&names.join(", "), NAMES_ROOM)
+    fit::several(&names, NAMES_ROOM)
 }
 
-/// What another computer says.
-fn said(words: &str) -> String {
-    name(&format!("{words:?}"), WORDS_ROOM)
+/// What another computer says, or what a reader says of arguments and quotes from them.
+pub(super) fn said(words: &str) -> String {
+    fit::quoted(words, WORDS_ROOM)
 }
