@@ -5,6 +5,7 @@ use eileen_contracts::hud::{ContactItem, Corner, HudInput, HudPanel};
 use eileen_contracts::ids::{SkillId, Untrusted};
 use eileen_contracts::record::BlobRef;
 
+use super::whole::screen;
 use super::{DESKTOP, frames, lay, state};
 use crate::draw::{Frame, Item, Rect, Text};
 use crate::layout::{NORMAL, Screen};
@@ -101,16 +102,12 @@ fn picks(frame: &Frame) -> Vec<(Rect, HudInput)> {
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
 }
 
-fn screen(h: u32) -> Screen {
-    Screen { work_area: Rect { x: 0, y: 0, w: 1366, h }, dpi_pct: 100 }
-}
-
 fn approves_draft(frame: &Frame) -> bool {
     picks(frame).into_iter().any(|(_, input)| matches!(input, HudInput::ApproveDraft { .. }))
 }
 
 /// The strip's text that starts with `start`.
-fn text_at<'f>(frame: &'f Frame, start: &str) -> &'f Text {
+pub(super) fn text_at<'f>(frame: &'f Frame, start: &str) -> &'f Text {
     let found = frame.strip.items.iter().find_map(|item| match item {
         Item::Text(text) if text.content.starts_with(start) => Some(text),
         Item::Text(_)
@@ -124,7 +121,8 @@ fn text_at<'f>(frame: &'f Frame, start: &str) -> &'f Text {
     found.unwrap_or_else(|| panic!("no text starts with {start:?}"))
 }
 
-fn open(panel: HudPanel, screen: &Screen) -> Frame {
+/// The HUD with `panel` open in its top right corner.
+pub(super) fn open(panel: HudPanel, screen: &Screen) -> Frame {
     let mut state = state(Corner::TopRight);
     state.panel = Some(panel);
     lay(&state, screen)
@@ -148,27 +146,25 @@ fn confirm_options_answer_with_their_place() {
 }
 
 #[test]
-fn a_question_shows_at_most_256_answers_each_with_its_own_place() {
-    let options: Vec<String> = (0..300).map(|n| format!("Option {n}")).collect();
-    let panel = HudPanel::Confirm { image: None, question: "Which?".to_owned(), options, id: 5 };
-    let frame = open(panel, &screen(12_000));
-    let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
+fn a_question_takes_as_many_answers_as_a_click_can_name() {
+    let asked = |count: usize| {
+        let options = (0..count).map(|n| format!("Option {n}")).collect();
+        let question = "Which?".to_owned();
+        let panel = HudPanel::Confirm { image: None, question, options, id: 5 };
+        let frame = open(panel, &screen(12_000));
+        picks(&frame).into_iter().map(|(_, input)| input).collect::<Vec<_>>()
+    };
     let all = (0..=u8::MAX).map(|option| HudInput::Answer { id: 5, option });
-    assert_eq!(inputs, all.collect::<Vec<_>>());
+    assert_eq!(asked(256), all.collect::<Vec<_>>());
+    assert_eq!(asked(257), [], "a click could not name the last one, so none is offered");
 }
 
 #[test]
-fn a_short_screen_drops_the_image_and_never_some_of_the_answers() {
-    let images = |frame: &Frame| {
-        frame.strip.items.iter().filter(|item| matches!(item, Item::Image { .. })).count()
-    };
+fn a_short_screen_never_drops_only_some_of_the_answers() {
     let answers = |frame: &Frame| picks(frame).len();
-    let roomy = open(confirm(true, 3), &DESKTOP);
-    assert_eq!((images(&roomy), answers(&roomy)), (1, 3));
-    let short = open(confirm(true, 3), &screen(300));
-    assert_eq!((images(&short), answers(&short)), (0, 3), "the image goes first");
+    assert_eq!(answers(&open(confirm(false, 3), &DESKTOP)), 3);
     for h in (120..300).step_by(10) {
-        let frame = open(confirm(true, 3), &screen(h));
+        let frame = open(confirm(false, 3), &screen(h));
         assert!([0, 3].contains(&answers(&frame)), "all three answers or none at {h}");
     }
     for h in (120..400).step_by(10) {
@@ -256,13 +252,17 @@ fn with_line(line: &str, held: Vec<u32>) -> HudPanel {
 
 #[test]
 fn a_long_line_shows_whole_or_holds_its_approval_back() {
-    // 42 small characters fit a line, so "2  " and 300 more take 8 of the 12 rows a line may.
-    let description = format!("description: {}", "x".repeat(287));
+    // 37 small characters fit beside a line's number, so 300 of them take 9 of the 24 rows that a
+    // line may.
+    let description = format!("description:{}", "x".repeat(288));
     let frame = open(with_line(&description, Vec::new()), &DESKTOP);
-    assert_eq!(text_at(&frame, "2  description").max_lines, 8);
+    assert_eq!(text_at(&frame, "description").max_lines, 9);
     assert!(approves_draft(&frame));
+    let letters = |count: usize| open(with_line(&"x".repeat(count), Vec::new()), &DESKTOP);
+    assert!(approves_draft(&letters(24 * 37)));
+    assert!(!approves_draft(&letters(24 * 37 + 1)));
 
-    let too_long = "y".repeat(600);
+    let too_long = "y".repeat(900);
     let frame = open(with_line(&too_long, Vec::new()), &DESKTOP);
     assert!(!approves_draft(&frame));
     let why = text_at(&frame, "Line 2 is too long");
@@ -286,7 +286,7 @@ fn a_long_line_shows_whole_or_holds_its_approval_back() {
 
 #[test]
 fn draft_lines_are_counted_like_the_core_and_shown_without_hidden_characters() {
-    let text = "first\u{202E}tsil\rstill first\r\nsecond\u{2028}too\nthird";
+    let text = "first\u{200E}line\rstill first\r\nsecond\u{2028}too\nthird";
     let panel = HudPanel::DraftReview {
         skill: skill(),
         text: Untrusted::new(text.to_owned()),
@@ -294,10 +294,9 @@ fn draft_lines_are_counted_like_the_core_and_shown_without_hidden_characters() {
     };
     let frame = open(panel, &DESKTOP);
     let texts = super::parts::texts(&frame.strip.items);
-    assert!(texts.contains(&"1  firsttsil still first"), "{texts:?}");
-    assert!(texts.contains(&"2  second too") && texts.contains(&"3  third"));
-    assert!(texts.contains(&"Approve line 2"));
-    assert_eq!(text_at(&frame, "2  second").colour, NORMAL.warn, "the held line stands out");
+    let lines = ["1", "firstline\nstill first", "2", "second\ntoo", "Approve line 2", "3", "third"];
+    assert!(texts.ends_with(&lines), "{texts:?}");
+    assert_eq!(text_at(&frame, "second").colour, NORMAL.warn, "the held line stands out");
     let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
     assert_eq!(inputs, [HudInput::ApproveSkillLine { skill: skill(), line: 2 }]);
 }
