@@ -1,5 +1,5 @@
-//! The Objective-C runtime: a class, a method's name, a message to an object, a reference to one, and
-//! the pool that the system leaves its own in.
+//! The Objective-C runtime: a class, a method's name, a message to an object, a reference to one,
+//! the pool that the system leaves its own in, and a class of the HUD's own.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::NonNull;
@@ -8,6 +8,10 @@ use std::ptr::NonNull;
 pub(super) type Object = *mut c_void;
 /// A `SEL`.
 pub(super) type Selector = *mut c_void;
+/// An `IMP`.
+type Code = unsafe extern "C" fn();
+/// A method that takes one object.
+type OfOne = unsafe extern "C" fn(Object, Selector, Object);
 
 // `AppKit`'s classes are found by name.
 #[link(name = "AppKit", kind = "framework")]
@@ -23,6 +27,9 @@ unsafe extern "C" {
     fn objc_autoreleasePoolPop(pool: *mut c_void);
     fn objc_retain(object: Object) -> Object;
     fn objc_release(object: Object);
+    fn objc_allocateClassPair(parent: Object, name: *const c_char, extra: usize) -> Object;
+    fn class_addMethod(class: Object, name: Selector, code: Code, types: *const c_char) -> u8;
+    fn objc_registerClassPair(class: Object);
     pub(super) fn objc_msgSend();
 }
 
@@ -57,6 +64,38 @@ pub(super) fn class(name: &CStr) -> Option<Object> {
 pub(super) fn method(name: &CStr) -> Selector {
     // SAFETY: a C string, which the runtime copies.
     unsafe { sel_registerName(name.as_ptr()) }
+}
+
+/// A method of a class that the HUD makes.
+pub(super) struct Method {
+    name: &'static CStr,
+    code: Code,
+    /// What it gives and takes, as the compiler's `@encode` writes it.
+    types: &'static CStr,
+}
+
+impl Method {
+    pub(super) fn of_one(name: &'static CStr, code: OfOne) -> Self {
+        // SAFETY: a function pointer either way, called with what `types` says it takes.
+        let code = unsafe { std::mem::transmute::<OfOne, Code>(code) };
+        Self { name, code, types: c"v@:@" }
+    }
+}
+
+/// A new kind of `NSObject` with these methods, or `None` when there is a class of that name.
+pub(super) fn new_class(name: &CStr, methods: &[Method]) -> Option<Object> {
+    // SAFETY: a class and a C string, which the runtime copies. Null says that the name is taken.
+    let new = unsafe { objc_allocateClassPair(class(c"NSObject")?, name.as_ptr(), 0) };
+    if new.is_null() {
+        return None;
+    }
+    for Method { name, code, types } in methods {
+        // SAFETY: a class that is not registered yet, and code that takes what its types say.
+        let _added = unsafe { class_addMethod(new, method(name), *code, types.as_ptr()) };
+    }
+    // SAFETY: the class allocated above, once.
+    unsafe { objc_registerClassPair(new) };
+    Some(new)
 }
 
 /// One reference to an object, given back when this goes.
