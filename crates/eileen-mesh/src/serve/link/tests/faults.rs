@@ -271,10 +271,10 @@ async fn a_computer_that_is_being_read_gives_its_own_orders_in_time() {
             sleep(10 * SECOND).await;
         }
     };
-    let (mut far, mut near) = linked_over(slow(20 * 1024)).await;
+    let (far, near) = linked_over(slow(20 * 1024)).await;
     tokio::select! {
-        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
-        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
+        (end, _) = talk(near, Some(&ours), Some(&them)) => panic!("{end}"),
+        (end, _) = talk(far, Some(&theirs), Some(&us)) => panic!("{end}"),
         () = orders => {}
     }
     let read = std::iter::from_fn(|| told.try_recv().ok());
