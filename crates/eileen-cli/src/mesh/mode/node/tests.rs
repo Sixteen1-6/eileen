@@ -279,8 +279,13 @@ async fn a_terminal_shows_it_with_its_title_and_takes_off() {
     let mut person = Reader::default();
     let talk = Talk::new(typed, person.screen.clone());
     let talk = talk.titled(|name| (name == "TERM").then(|| "xterm".into()));
-    let ends = async { drop(ended.await) };
-    let runs = starts(talk, vec![Box::new(board)], news, |_| None, ends);
+    let mut first = Some("Mesh runs.".to_owned());
+    let says = async move || match first.take() {
+        Some(first) => first,
+        None => pending().await,
+    };
+    let runs = starts(talk, vec![Box::new(board)], news, says, async { drop(ended.await) });
+    person.until("Mesh runs.\n").await;
     homes.say(vec![on(1, None)]);
     let shown = person.until("Type `off` to end it.\n").await;
     assert!(shown.starts_with("The bypass mode is on for the agents from desk"), "{shown}");

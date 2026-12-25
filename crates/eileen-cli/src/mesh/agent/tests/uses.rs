@@ -93,7 +93,7 @@ fn an_agent_works_on_after_each_result_that_it_may_have() {
     let befores: [(&str, Before); 7] = [
         ("it needs no yes", |bench| bench.hook(1, "Write")),
         ("the hook's answer had words beside it", |bench| {
-            bench.told(Told::Mode(Covered::UntilOff));
+            bench.mode(Covered::UntilOff);
             bench.hook(1, "Write");
             assert!(bench.out.beside.is_some(), "it hears of the mode");
         }),

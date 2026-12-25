@@ -25,7 +25,7 @@ impl Bench {
     }
 
     /// The home says so of the mode, and so it is when the agent looks.
-    fn mode(&mut self, covered: Covered) {
+    pub(super) fn mode(&mut self, covered: Covered) {
         self.out.mode = Some(covered);
         self.told(Told::Mode(covered));
     }

@@ -4,6 +4,7 @@
 //! allows for a while holds there until it ends, and only where a terminal shows it.
 
 use std::future::pending;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc;
 
