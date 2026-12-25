@@ -3632,13 +3632,15 @@ below).
     npm linked under a named prefix or nvm off Eileen's `PATH`, one install more that the brain
     answer and the Claude job can start from, in scratch layouts and not with the real CLI,
     `eileen-harness::locate::unix::tests`, eighteen tests, and
-    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`) and
+    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`),
     `wp10/worker-path-linux` (a coding job's `PATH` ends with the toolchain folders it lacks, which
     a run started at sign-in can, in scratch home folders and not with the real CLI,
     `eileen-harness::locate::toolchains::tests`, eight tests,
     `eileen-harness::session::tests::worker_path::off_windows_a_coding_session_gets_missing_toolchain_folders_last`
-    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`), none of which
-    makes the slice pass.
+    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`) and
+    `wp10/run-job-linux` (a job asked for by voice in the real `eileen` writes its file and is
+    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -4733,18 +4735,19 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (Decisions to record, its choice 7) makes the same ask with lists of its own, after nono's
     Linux groups, for the owner to settle with it. Built by `wp10/path-places-linux` in
     `paths/wide/linux.rs`, with both lists, WP10's choice, open to the owner's word.
-43. **No test reaches the dispatcher through the harness** (WP3, WP2). The stub CLI that the
-    harness's integration tests start in place of `claude` "ignores other arguments"
-    (`crates/eileen-stub-harness/src/lib.rs:8`), `--mcp-config` among them, so it never starts
-    the `eileen-shim` a session's MCP config names. Since the owner's #729,
+43. **No test on Windows or macOS reaches the dispatcher through the harness** (WP3, WP2; closed on
+    Linux since `wp10/run-job-linux`). The stub CLI that the harness's integration tests start in
+    place of `claude` "ignores other arguments" (`crates/eileen-stub-harness/src/lib.rs:8`),
+    `--mcp-config` among them, so it never starts the `eileen-shim` a session's MCP config names.
+    Since the owner's #729,
     `eileen run --stub-harness` runs over that stub (`crates/eileen-cli/src/wiring/routes/stub.rs`),
     and a test holds slice S1's conversation through it on Windows and Linux
     (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`),
-    but its script calls no tool and runs no worker's job. So on neither OS does a test follow a
-    session from the harness through its shim to the dispatcher
+    but its script calls no tool and runs no worker's job. So until `wp10/run-job-linux`
+    no test on any OS followed a session from the harness through its shim to the dispatcher
     #641 makes: the shim's own test serves the pipe itself, standing in for both the core and
     the CLI (`eileen-shim::it::core`), and #671's tests check the registry's entry, not a call
-    through it. On Linux that chain rests on a measurement (the CLI starts the shim in the
+    through it. On Linux that chain rested until then on a measurement (the CLI starts the shim in the
     CLI's own session; Measured, and not yet verified), one link below the leader of its job, which
     #801's job by parents holds, as #463's by session did. Asked of WP3: the stub starts each stdio
     server its `--mcp-config` names, as the CLI does, when a script asks for it; of WP2: a test of
@@ -4754,7 +4757,10 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which `wp10/run-hook-admission` tests on
     Linux as the run's servers make it (the paragraph before point 29); its doc still says every
     check off Windows is `Unsupported` (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the
-    line the #441 and #442 item above and that paragraph ask WP2 to update.
+    line the #441 and #442 item above and that paragraph ask WP2 to update. The Linux test
+    of `wp10/run-job-linux` uses the tools itself beside the stub
+    ([run-job-linux.md](WP10-linux/run-job-linux.md)). What is asked of WP3 and WP2 stands for the
+    other OSes.
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
