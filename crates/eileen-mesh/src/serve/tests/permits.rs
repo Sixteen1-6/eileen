@@ -9,7 +9,7 @@ use eileen_contracts::mesh::{
 use super::world::roster;
 use super::*;
 use crate::agents::NOT_OPEN;
-use crate::host::tests::{body, events, id as agent, one, said};
+use crate::host::tests::{body, events, id as agent, one, said, tell};
 use crate::permit::tests::{permit, want};
 
 /// The home of [`paired`], which answers what its agents want.
@@ -50,20 +50,21 @@ async fn two_homes(wires: &Wires) -> [(Computer, Option<Permits>); 3] {
     [(desk, Some(desk_permits)), (laptop, Some(laptop_permits)), (node, None)]
 }
 
-/// The first request that is open, once there is one.
-async fn asked(permits: &mut Permits) -> Request {
+/// The first request that is open, once there is one: a look after each event misses none.
+async fn asked(home: &Computer, permits: &Permits) -> Request {
+    let mut events = home.node.events();
     loop {
         if let Some(request) = permits.open().into_iter().next() {
             return request;
         }
-        permits.changed().await;
+        events.recv().await.unwrap();
     }
 }
 
 /// Starts agent 1 for `home`, which then wants something.
-async fn wants(home: &Computer, permits: &mut Permits) -> Request {
+async fn wants(home: &Computer, permits: &Permits) -> Request {
     home.node.carry(&id(2), name::START, start(1, "want")).await.unwrap();
-    asked(permits).await
+    asked(home, permits).await
 }
 
 /// How often each agent's wants were settled there, and what the agent says of it.
@@ -77,8 +78,8 @@ fn heard(node: &Computer) -> (usize, Vec<AgentEvent>) {
 #[tokio::test(start_paused = true)]
 async fn what_an_agent_there_wants_is_shown_and_answered_here() {
     let wires = Wires::default();
-    let (home, node, mut permits) = answers(&wires).await;
-    let request = wants(&home, &mut permits).await;
+    let (home, node, permits) = answers(&wires).await;
+    let request = wants(&home, &permits).await;
     let number = page(&node.host, 1).agent.wants.unwrap();
     let shown = Request {
         machine: id(2),
@@ -138,9 +139,9 @@ async fn an_agent_waits_for_nobody_where_nobody_answers() {
 async fn a_computer_answers_only_the_agents_that_it_started() {
     let wires = Wires::default();
     let [(desk, desk_permits), (_laptop, laptop_permits), (node, _)] = two_homes(&wires).await;
-    let (mut desk_permits, laptop_permits) = (desk_permits.unwrap(), laptop_permits.unwrap());
+    let (desk_permits, laptop_permits) = (desk_permits.unwrap(), laptop_permits.unwrap());
 
-    let request = wants(&desk, &mut desk_permits).await;
+    let request = wants(&desk, &desk_permits).await;
     settle().await;
     assert_eq!(laptop_permits.open(), [], "it hears of it, and it is not its to answer");
     let yes =
@@ -231,8 +232,8 @@ async fn an_agent_is_known_also_when_nobody_waited_for_its_start() {
 #[tokio::test(start_paused = true)]
 async fn what_a_tool_can_send_permits_nothing() {
     let wires = Wires::default();
-    let (home, node, mut permits) = answers(&wires).await;
-    let request = wants(&home, &mut permits).await;
+    let (home, node, permits) = answers(&wires).await;
+    let request = wants(&home, &permits).await;
     let yes = permit(&request.want, PermitAnswer::AllowOnce, PermitBy::Person);
     let yes = PermitAgent { agent: request.agent, request: request.number, ..yes };
     let sent = home.node.carry(&id(2), name::PERMIT, body(&yes)).await;
@@ -245,14 +246,14 @@ async fn what_a_tool_can_send_permits_nothing() {
 #[tokio::test(start_paused = true)]
 async fn what_was_open_is_found_when_eileen_starts_again_here() {
     let wires = Wires::default();
-    let (desk, node, mut permits) = answers(&wires).await;
-    let request = wants(&desk, &mut permits).await;
+    let (desk, node, permits) = answers(&wires).await;
+    let request = wants(&desk, &permits).await;
     let roster = desk.disk.last();
     drop(permits);
     desk.crash(&wires);
-    let (_desk, mut permits) = home(roster, &wires, false);
+    let (desk, permits) = home(roster, &wires, false);
     assert_eq!(permits.open(), []);
-    let found = timeout(30 * SECOND, asked(&mut permits)).await.unwrap();
+    let found = timeout(30 * SECOND, asked(&desk, &permits)).await.unwrap();
     assert_eq!(found, request);
     permits.settle(&found, PermitAnswer::AllowOnce, PermitBy::Person, None).await.unwrap();
     settle().await;
@@ -266,8 +267,8 @@ async fn an_answer_counts_once_wherever_the_connection_is_lost() {
     for before in 0..12 {
         for fault in [world::Fault::Cut, world::Fault::CutAfter] {
             let wires = Wires::default();
-            let (home, node, mut permits) = answers(&wires).await;
-            let request = wants(&home, &mut permits).await;
+            let (home, node, permits) = answers(&wires).await;
+            let request = wants(&home, &permits).await;
             let strike = wires.strike(HOME, before, fault);
             wires.all(HOME, Line::Cut);
             let given = permits
@@ -290,8 +291,8 @@ async fn an_answer_counts_once_wherever_the_connection_is_lost() {
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_computer_that_is_away_can_be_given_again() {
     let wires = Wires::default();
-    let (home, node, mut permits) = answers(&wires).await;
-    let request = wants(&home, &mut permits).await;
+    let (home, node, permits) = answers(&wires).await;
+    let request = wants(&home, &permits).await;
     wires.dark(HOME, true);
     wires.all(HOME, Line::Cut);
     let given = permits.settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, None).await;
@@ -304,19 +305,37 @@ async fn an_answer_to_a_computer_that_is_away_can_be_given_again() {
     assert!(events(&node.host, 1).contains(&denied));
 }
 
+/// It goes on, and nobody is left who could say yes or no.
 #[tokio::test(start_paused = true)]
-async fn whoever_answers_is_woken_when_something_else_is_open() {
+async fn an_agent_whose_home_was_forgotten_waits_for_nobody() {
     let wires = Wires::default();
-    let (home, _node, mut permits) = answers(&wires).await;
-    // That it came is one, and nothing follows.
-    permits.changed().await;
-    assert!(timeout(100 * SECOND, permits.changed()).await.is_err());
-    home.node.carry(&id(2), name::START, start(2, "work")).await.unwrap();
-    let quiet = timeout(100 * SECOND, permits.changed()).await;
-    assert!(quiet.is_err(), "an agent that wants nothing wakes nobody");
-    let request = wants(&home, &mut permits).await;
-    home.node.carry(&id(2), name::STOP, body(&json!({ "agent": request.agent }))).await.unwrap();
-    while !permits.open().is_empty() {
-        permits.changed().await;
+    let (home, node, _permits) = answers(&wires).await;
+    home.node.carry(&id(2), name::START, start(1, "work")).await.unwrap();
+    settle().await;
+    node.node.forget(key(1)).await.unwrap();
+    node.host.ask(name::TELL, tell(1, 1, "want")).unwrap();
+    settle().await;
+    let (_, said) = heard(&node);
+    let [AgentEvent::Said { text }] = said.as_slice() else { panic!("{said:?}") };
+    assert!(text.get().contains("nobody can"), "{text:?}");
+}
+
+/// Whoever shows what is open looks again after each event of the node.
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_forgotten_is_an_event_also_when_it_was_away() {
+    for away in [false, true] {
+        let wires = Wires::default();
+        let (home, _node, permits) = answers(&wires).await;
+        let request = wants(&home, &permits).await;
+        if away {
+            wires.dark(HOME, true);
+            wires.all(HOME, Line::Cut);
+            settle().await;
+        }
+        assert_eq!(permits.open(), [request], "away: {away}");
+        let mut events = home.node.events();
+        home.node.forget(key(2)).await.unwrap();
+        assert_eq!(told(&mut events), [Happened::Away], "away: {away}");
+        assert_eq!(permits.open(), [], "away: {away}");
     }
 }

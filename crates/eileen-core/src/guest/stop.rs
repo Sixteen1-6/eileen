@@ -162,4 +162,9 @@ impl Tellings {
     pub(super) fn next_deadline(&self) -> Option<MonoTime> {
         self.0.values().map(|telling| telling.due).min()
     }
+
+    /// Every instant they hold.
+    pub(super) fn instants(&mut self) -> impl Iterator<Item = &mut MonoTime> {
+        self.0.values_mut().map(|telling| &mut telling.due)
+    }
 }

@@ -1,12 +1,11 @@
-//! An agent on one node, and the person at the terminal of `eileen mesh serve` on the node that
-//! started it, or on its own. Both nodes are as they run, joined in memory, and so is all that
-//! `Served` does. So this shows that whatever opens a request has the terminal look, that an answer
-//! gets to the agent as it was given, and that what the person allows for a while holds there until
-//! it ends, and only where a terminal shows it.
+//! `eileen mesh serve` on one node, and another node that comes to it. Both are as they run, joined
+//! in memory, and so is all that `Served` does. So this also shows that whatever opens a request has
+//! the terminal look, that an answer gets to the agent as it was given, and that what the person
+//! allows for a while holds there until it ends, and only where a terminal shows it.
 
 use std::future::pending;
-use std::io;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::mpsc;
 
 use eileen_contracts::core_io::EffectFamily;
 use eileen_contracts::ids::{AgentId, BypassId};
@@ -15,6 +14,7 @@ use eileen_contracts::mesh::{
     AgentEnd, AgentEvent, Bypass, BypassCovers, BypassEnds, PermitBy, RouteOffer, StartAgent, Want,
     WantCovers, name,
 };
+use eileen_mesh::backend::Happened;
 use eileen_mesh::host::{Covered, Running, Session, SessionStarter, Told};
 use eileen_mesh::node::MachineId;
 use eileen_mesh::serve::{Later, Network, Shows, Way, Wire};
@@ -24,11 +24,11 @@ use eileen_rt::task::spawn;
 use serde_json::{Value, to_value};
 use tokio::io::duplex;
 use tokio::task::{JoinHandle, yield_now};
-use tokio::time::Instant;
+use tokio::time::{Instant, advance, pause, sleep};
 
 use super::*;
 use crate::mesh::asks::terminal::tests::{Folder, NOW, ROOM, Reader, run};
-use crate::mesh::hub::tests::quiet;
+use crate::mesh::hub::tests::{part, quiet};
 use crate::mesh::talk::Typed;
 
 /// Longer than any wait here, where the clock runs, and shorter than whoever runs the tests waits.
@@ -92,7 +92,7 @@ impl SessionStarter for Hears {
     }
 }
 
-/// The one way from the agent's computer to the other.
+/// The one way from a computer to its home.
 struct Cable(Sender<Wire>);
 
 impl Network for Cable {
@@ -127,28 +127,32 @@ impl Listener for Socket {
 const NOTHING: &[EffectFamily] =
     &[EffectFamily::Worker, EffectFamily::Hook, EffectFamily::ToolReply];
 
-/// `eileen mesh serve` over this node, which takes what comes through `socket` if it gives orders.
-fn served(node: Node, service: Service, socket: Option<Receiver<Wire>>, folder: &Folder) -> Served {
+/// `eileen mesh serve` over this node, which takes what comes through `socket`.
+fn served(node: Node, service: Service, socket: Receiver<Wire>, folder: &Folder) -> Served {
     let hub = Hub::new(vec![quiet("quiet", NOTHING)], None).unwrap();
     let (data_dir, session) = (PathBuf::new(), SessionId::from_parts(1, 1));
     // One that stands still, or the record could begin another day meanwhile.
     let (folder, clock) = (folder.0.clone(), Arc::new(ManualClock::new(NOW)));
     let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 46370);
-    let listener = socket.map(|socket| -> Box<dyn Listener> { Box::new(Socket(socket)) });
+    let listener: Option<Box<dyn Listener>> = Some(Box::new(Socket(socket)));
     Served { hub, data_dir, folder, clock, session, node, service, listener, door: None, at }
 }
 
-/// Two computers that are paired: desk, which gives the orders, and studio.
-fn paired() -> [Roster; 2] {
+/// A desk that gives the orders, a studio that takes them and runs its agents with this, and what
+/// goes from one to the other.
+fn desk_and_studio(
+    starter: impl SessionStarter + 'static,
+) -> ((Node, Service), (Node, Service), Receiver<Wire>) {
     let [mut desk, mut studio] =
         [1, 2].map(|number| Roster::new([number; 16], [number; 32]).unwrap());
     studio.pair(desk.keys().public(), "desk", Some("desk:46370")).unwrap();
     desk.pair(studio.keys().public(), "studio", None).unwrap();
-    [desk, studio]
+    let (cable, socket) = channel::bounded("test.cable", ROOM);
+    (node(desk, Nobody, Nobody), node(studio, starter, Cable(cable)), socket)
 }
 
-/// Has `desk` start an agent on `there`.
-async fn starts(desk: &Node, there: &MachineId) {
+/// Has `desk` start an agent on the computer that takes its orders, and gives that computer.
+async fn starts(desk: &Node) -> MachineId {
     let start = StartAgent {
         agent: AgentId::from_parts(1, 1),
         route: Route::CLAUDE,
@@ -158,7 +162,9 @@ async fn starts(desk: &Node, there: &MachineId) {
         task: "Fix the login.".to_owned(),
     };
     let Ok(Value::Object(start)) = to_value(start) else { panic!("a request is an object") };
-    desk.carry(there, name::START, start).await.unwrap();
+    let there = desk.paired()[0].0.machine().unwrap().clone();
+    desk.carry(&there, name::START, start).await.unwrap();
+    there
 }
 
 /// The person's computer, called desk, and the other one, called studio, with an agent that desk
@@ -178,12 +184,8 @@ struct Two {
 
 impl Two {
     async fn new() -> Self {
-        let [desk, studio] = paired();
-        let there = studio.machine().clone();
-        let (cable, socket) = channel::bounded("test.cable", ROOM);
         let (tells, heard) = channel::bounded("test.heard", ROOM);
-        let (desk, desks) = node(desk, Nobody, Nobody);
-        let (studio, studios) = node(studio, Wants(tells), Cable(cable));
+        let ((desk, desks), (studio, studios), socket) = desk_and_studio(Wants(tells));
         let studios = spawn("test.studio", studios.run(None, pending()));
 
         let (mut person, asked, folder) = (Reader::default(), Asked::new(), Folder::new());
@@ -191,14 +193,14 @@ impl Two {
         asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let talk = Talk::new(typed, person.screen.clone());
-        let desks = served(desk.clone(), desks, Some(socket), &folder);
+        let desks = served(desk.clone(), desks, socket, &folder);
         let (shutdown, system) = (Shutdown::new(), asked.person());
         let runs = desks.run(shutdown.clone(), talk, Some(system));
         let desks = spawn("test.desk", async { runs.await.unwrap() });
 
         read(&mut person, ASKED_HERE).await;
         read(&mut person, "studio is connected.").await;
-        starts(&desk, &there).await;
+        starts(&desk).await;
         let runs = [desks, studios];
         Self { person, keys, heard, folder, studio, runs, shutdown, _asked: asked }
     }
@@ -319,23 +321,22 @@ async fn whoever_sits_at_a_computer_sees_the_bypass_mode_there_and_ends_it() {
     let ends = BypassEnds::After { seconds: 3_600 };
     let mode = || vec![Bypass { id, covers: BypassCovers::All, ends }];
     for is_seen in [true, false] {
-        let [desk, studio] = paired();
-        let there = studio.machine().clone();
-        let (cable, socket) = channel::bounded("test.cable", ROOM);
         let (tells, mut heard) = channel::bounded("test.heard", ROOM);
-        let (desk, desks) = node(desk, Nobody, Nobody);
+        let ((desk, desks), (studio, studios), socket) = desk_and_studio(Hears(tells));
         let permits = desk.permits(true).unwrap();
         let desks = spawn("test.desk", desks.run(Some(Box::new(Socket(socket))), pending()));
-        let (studio, studios) = node(studio, Hears(tells), Cable(cable));
         let (mut person, folder) = (Reader::default(), Folder::new());
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let talk = Talk::new(typed, person.screen.clone());
         let talk = if is_seen { talk.seen() } else { talk };
-        let (studios, shutdown) = (served(studio, studios, None, &folder), Shutdown::new());
+        // It only joined another, so nobody comes to it.
+        let (_, nobody) = channel::bounded("test.cable", ROOM);
+        let studios = Served { listener: None, ..served(studio, studios, nobody, &folder) };
+        let shutdown = Shutdown::new();
         let studios = spawn("test.studio", studios.run(shutdown.clone(), talk, None));
 
         read(&mut person, "desk is connected.").await;
-        starts(&desk, &there).await;
+        let there = starts(&desk).await;
         permits.mode(&there, mode());
         if is_seen {
             let begins = "The bypass mode is on for the agents from desk, for 1 hour from now.";
@@ -363,4 +364,86 @@ async fn until_it_says(permits: &Permits, there: &MachineId, id: BypassId, says:
         }
     };
     timeout(HANG, said).await.unwrap();
+}
+
+/// A terminal that somebody stopped with Ctrl+S: it takes nothing until the test is over.
+struct Stopped(mpsc::Receiver<()>);
+
+impl Write for Stopped {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        // Long after the test would have failed.
+        _ = self.0.recv_timeout(3 * HANG);
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_that_stands_still_holds_up_neither_the_node_nor_its_end() {
+    let ((desk, desks), (studio, studios), socket) = desk_and_studio(Nobody);
+    let mut events = studio.events();
+    let studios = spawn("test.studio", studios.run(None, pending()));
+    let (_holds, stands_still) = mpsc::sync_channel(0);
+    let shutdown = Shutdown::new();
+    let talk = Talk::nobody(Stopped(stands_still));
+    let folder = Folder::new();
+    let runs = served(desk, desks, socket, &folder).run(shutdown.clone(), talk, None);
+    let desk = spawn("test.desk", runs);
+    let came = timeout(HANG, events.recv()).await.expect("nobody came").unwrap();
+    assert_eq!(came.what, Happened::Up);
+
+    // While a thread stands still, a clock that was stopped goes on only by hand.
+    pause();
+    shutdown.trigger();
+    let stops = Instant::now();
+    while !desk.is_finished() {
+        assert!(stops.elapsed() < 2 * TERMINAL_ENDS, "the end waits for the terminal");
+        advance(Duration::from_millis(50)).await;
+    }
+    assert!(stops.elapsed() >= TERMINAL_ENDS, "a line on its way has time to get there");
+    desk.await.unwrap().unwrap();
+    studios.abort();
+}
+
+/// The clock stands still while the terminal's thread runs, so a wait for that one never ends.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_fails_does_not_wait_for_a_terminal_that_nobody_told_to_stop() {
+    let ((desk, desks), _studio, socket) = desk_and_studio(Nobody);
+    let hub = Hub::new(vec![part("ends", NOTHING, |_| async { Ok(()) })], None).unwrap();
+    let starts = Instant::now();
+    let folder = Folder::new();
+    let fails = Served { hub, ..served(desk, desks, socket, &folder) };
+    let fails = fails.run(Shutdown::new(), Talk::nobody(io::sink()), None);
+    assert!(timeout(HANG, fails).await.expect("a hang").is_err());
+    assert!(starts.elapsed() < TERMINAL_ENDS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_person_reads_who_comes_and_goes_and_of_no_home_that_was_there() {
+    let ((_desk, desks), (studio, studios), socket) = desk_and_studio(Nobody);
+    let news = || News::new(&studio, "Hello.".to_owned());
+    let (mut news, mut late) = (news(), news());
+    assert_eq!((news.next().await, late.next().await), ("Hello.".to_owned(), "Hello.".to_owned()));
+    let stop = Shutdown::new();
+    let studios = spawn("test.studio", studios.run(None, pending()));
+    let ends = stop.clone();
+    let listener: Box<dyn Listener> = Box::new(Socket(socket));
+    let desks = spawn("test.desk", async move { desks.run(Some(listener), ends.wait()).await });
+    let mut comes = studio.events();
+    timeout(HANG, comes.recv()).await.expect("it did not come").unwrap();
+    // The terminal stood still until long after the look for the homes was due.
+    sleep(Duration::from_mins(1)).await;
+    let next = timeout(HANG, news.next()).await;
+    assert_eq!(next.as_deref(), Ok("desk is connected."));
+    assert!(timeout(HANG, news.next()).await.is_err(), "nothing else happened");
+    stop.trigger();
+    desks.await.unwrap();
+    let next = timeout(HANG, news.next()).await;
+    assert_eq!(next.as_deref(), Ok("desk is away."));
+    // And who reads only now does not read that it never came.
+    assert_eq!(late.next().await, "desk is connected.");
+    studios.abort();
 }

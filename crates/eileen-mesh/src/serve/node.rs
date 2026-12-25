@@ -194,7 +194,7 @@ impl Node {
     #[must_use]
     pub fn permits(&self, bypass: bool) -> Option<Permits> {
         self.0.answers.set(bypass).ok()?;
-        Some(Permits::new(self.clone(), self.0.events.subscribe()))
+        Some(Permits::new(self.clone()))
     }
 
     /// What shows the person here where a home has turned on the bypass mode for its agents on this
@@ -274,7 +274,7 @@ impl Node {
         let mut left = Vec::new();
         for (_, Known { contact, keeper }) in known.extract_if(.., |key, known| !stays(key, known))
         {
-            contact.leave(self.now());
+            contact.forget(self.now());
             left.extend(keeper.map(|keeper| keeper.task));
         }
         let homes = || paired.values().filter(|one| one.home()).filter_map(|one| one.machine());

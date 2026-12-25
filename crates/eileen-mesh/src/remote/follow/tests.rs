@@ -52,6 +52,7 @@ fn one_that_was_just_started_is_known_by_its_name() {
     follow.list(&[]);
     follow.is(&one);
     assert_eq!(follow.running(), [(id(1), Who::of(&one))]);
+    assert!(follow.knows(id(1)) && !follow.knows(id(2)), "the bypass mode can be on for it");
     assert_eq!(follow.next(), None, "its first entry is on its way");
     let first = news(1, 1, AgentEvent::Started { model: None, folder: None });
     assert_eq!(follow.news(first.clone()), Some(Happened::News(first)));

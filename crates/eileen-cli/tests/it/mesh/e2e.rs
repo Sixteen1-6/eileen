@@ -9,7 +9,7 @@
 use std::env::{current_exe, var, var_os};
 use std::fs;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
 use eileen_cli::mesh::MeshError;
@@ -213,6 +213,10 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     desk.until("laptop is connected.").await;
     let shown = laptop.until("desk is connected.").await;
     assert!(shown.contains("Agents started from desk run here"), "{shown}");
+    assert!(shown.contains(&format!("This computer looks for desk at {at}.")), "{shown}");
+    // Nobody gives orders from the computer that joined, so there is nothing to find it by.
+    let door = |name: &str| Folder::of(&place.0.join(name)).unwrap().session_file();
+    assert!(door("desk").exists() && !door("laptop").exists());
 
     let mut claude = Claude::start(&place.0).await;
     let tools = claude.asks("tools/list", json!({})).await["tools"].take();
@@ -245,8 +249,7 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     laptop.stops().await;
     desk.until("laptop is away.").await;
     desk.stops().await;
-    let file = Folder::of(&place.0.join("desk")).unwrap().session_file();
-    assert!(cfg!(windows) || !file.exists(), "nobody looks for an Eileen that ended");
+    assert!(cfg!(windows) || !door("desk").exists(), "nobody looks for an Eileen that ended");
 }
 
 /// What `eileen mesh` with `args` prints, in `place`, and whether it ended well.
@@ -283,4 +286,20 @@ async fn a_form_that_cannot_go_on_says_what_to_do() {
         let (well, shown) = runs(&place.0, args).await;
         assert!(!well && shown.contains(says), "{args:?}: {shown}");
     }
+}
+
+/// Its computers go on dialling the port at which they paired, so another one alone does not help.
+#[tokio::test]
+async fn a_home_whose_port_is_taken_says_what_to_do_about_its_computers() {
+    let place = Place::new();
+    let at = {
+        let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
+        pair(&desk, &laptop, "laptop").await
+    };
+    let _another_program = TcpListener::bind(at).unwrap();
+    let (well, shown) = runs(&place.0, &["serve", "--listen", &at.to_string()]).await;
+    assert!(!well && shown.contains(&format!("uses port {} already.", at.port())), "{shown}");
+    let says = "Or choose another port with `--listen ADDRESS:PORT` in both `eileen mesh pair` and \
+                `eileen mesh serve`, and pair your other computers once more";
+    assert!(shown.contains("End that program.") && shown.contains(says), "{shown}");
 }

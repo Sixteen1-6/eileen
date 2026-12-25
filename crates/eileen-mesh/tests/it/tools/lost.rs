@@ -33,6 +33,37 @@ async fn a_lost_call_is_kept_until_its_caller_knows_what_came_of_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_answer_that_counts_for_a_lost_call_too_says_so() {
+    let world = World::new(&["Desk"]);
+    let agent = world.start("Desk", "work").await;
+    // The longest an agent can be named, since the words need some of the room.
+    let long = json!({
+        "machine": "Desk", "route": "claude", "name": "n".repeat(1_000), "task": "one",
+        "folder": "\\".repeat(1_000),
+    });
+    let tell = json!({"agent": agent, "text": "continue"});
+    for (tool, args, once) in [
+        ("mesh_start", long, "both mean this agent. The next equal call starts another."),
+        ("mesh_tell", tell, "the agent gets the message once. The next equal call gives it again."),
+    ] {
+        // Its caller gave up, so nobody ever saw its error.
+        world.net.set(0, Way::Mute);
+        let given_up = timeout(SECOND, world.call(tool, args.clone())).await;
+        assert!(given_up.is_err());
+        world.net.set(0, Way::There);
+        let (_, beside) = world.hear(tool, args.clone()).await.unwrap();
+        let words = format!(
+            "An equal call was made shortly before this one and had no answer, so the two count as \
+             one: {once}"
+        );
+        assert_eq!(beside, Some(words));
+        let (_, beside) = world.hear(tool, args).await.unwrap();
+        assert_eq!(beside, None, "{tool}: this one is new");
+    }
+    assert_eq!(world.count().await, [3], "work, and two of the three starts");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_call_that_its_computer_never_took_did_nothing_and_does_not_say_otherwise() {
     let world = World::new(&["Desk"]);
     for way in [Way::Away, Way::Busy] {

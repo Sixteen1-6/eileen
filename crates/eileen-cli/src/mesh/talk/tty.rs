@@ -5,7 +5,8 @@
 //! - **Only what is on the screen was asked.** A terminal that was stopped with Ctrl+S takes some
 //!   thousand characters all the same and shows none of them. So the question is written first, and
 //!   what was typed goes once the terminal has shown it.
-//! - **None of it is there on Windows yet**, where nobody is asked for an agent (`wiring::person`).
+//! - **None of it is there on Windows yet**, where a line that was begun before a question stays a
+//!   part of its answer. Nobody is asked for an agent there (`wiring::person`).
 //!
 //! # Prior art
 //!
@@ -80,11 +81,14 @@ pub(in crate::mesh) const fn may_read() -> bool {
 mod tests {
     use std::fs::File;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::fd::BorrowedFd;
+    use std::sync::Mutex;
 
     use rustix::fs::{Mode, OFlags, open};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{Winsize, tcsetwinsize};
 
+    use super::super::are_terminals;
     use super::*;
 
     /// A terminal of the test's own, from both sides: the person's and a program's.
@@ -133,11 +137,44 @@ mod tests {
         assert_eq!(tty.columns(), Some(50));
     }
 
+    /// An end of a terminal that notes when it is used.
+    #[derive(Debug)]
+    struct Noted<'a> {
+        name: &'static str,
+        end: &'a File,
+        used: &'a Mutex<Vec<&'static str>>,
+    }
+
+    impl AsFd for Noted<'_> {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.used.lock().unwrap().push(self.name);
+            self.end.as_fd()
+        }
+    }
+
+    #[test]
+    fn what_was_typed_goes_only_once_the_question_is_on_the_screen() {
+        let (_person, program) = terminal();
+        let used = Mutex::default();
+        let end = |name| Noted { name, end: &program, used: &used };
+        Ends { typed: end("typed"), shown: end("shown") }.settles().unwrap();
+        assert_eq!(*used.lock().unwrap(), ["shown", "typed"]);
+    }
+
     #[test]
     fn what_is_no_terminal_does_not_settle() {
         let nothing = File::open("/dev/null").unwrap();
         let tty = ends(&nothing);
         assert!(tty.settles().is_err());
         assert_eq!(tty.columns(), None);
+    }
+
+    #[test]
+    fn somebody_is_there_only_where_both_ends_are_a_terminal() {
+        let (_person, program) = terminal();
+        let nothing = File::open("/dev/null").unwrap();
+        assert!(are_terminals(&program, &program));
+        assert!(!are_terminals(&nothing, &program), "a program types the answers");
+        assert!(!are_terminals(&program, &nothing), "nobody reads the questions");
     }
 }

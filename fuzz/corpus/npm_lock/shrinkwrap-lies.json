@@ -15,6 +15,10 @@
       "hasShrinkwrap": true,
       "bin": {
         "files-mcp": "server/index.js"
+      },
+      "dependencies": {
+        "fsevents": "^2.3.3",
+        "ws": "^8.18.0"
       }
     },
     "node_modules/@example/files-mcp/node_modules/fsevents": {
