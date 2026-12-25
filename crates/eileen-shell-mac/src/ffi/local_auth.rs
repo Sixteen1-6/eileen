@@ -611,7 +611,8 @@ mod tests {
         context.end();
         assert!(only(&heard).is_err(), "nobody was asked");
         context.end();
-        assert!(context.can_start().is_err(), "it is of no more use");
+        let look = context.can_start();
+        assert!(matches!(look, Err(Fault::Check(-9 | -10))), "it is of no more use: {look:?}");
         let (told, heard) = sync_channel(1);
         context.start(&words(), tells(told));
         assert_eq!(only(&heard), INVALID_CONTEXT, "nor when it is asked");

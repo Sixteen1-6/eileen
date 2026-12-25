@@ -11,7 +11,7 @@ use eileen_contracts::ids::WallTime;
 use eileen_platform::{
     CheckAnswer, CheckBy, CheckQuestion, CheckWords, Deadline, PersonCheck, PlatformError,
 };
-use eileen_stdx::clock::{self, ManualClock};
+use eileen_stdx::clock::{self, Clock as _, ManualClock};
 use eileen_stdx::thread::spawn_named;
 
 use super::{
@@ -24,7 +24,8 @@ const MINUTE: Deadline = Deadline::after(Duration::from_secs(60));
 const MOMENT: Deadline = Deadline::after(Duration::from_millis(1));
 /// Longer than any step of a test takes.
 const SOON: Duration = Duration::from_secs(10);
-
+/// Longer than nextest lets a test run, so a wait that nobody ends early fails.
+const FOR_EVER: Duration = Duration::from_mins(5);
 /// As good as none.
 const INSTANT: Duration = Duration::from_millis(1);
 
@@ -480,7 +481,7 @@ fn a_service_that_hangs_holds_nobody_and_brings_up_no_window_later() {
     stage.clock.advance(MOMENT.budget());
     drop(hangs);
     for place in [&check.desk.open, &check.desk.look] {
-        assert!(place.take(SOON).is_some(), "free as soon as the service is back");
+        assert!(place.take(FOR_EVER).is_some(), "free as soon as the service is back");
     }
     let made = stage.script().made.len();
     assert_eq!(made, 2, "a thread for each place, however often it was asked");
@@ -496,12 +497,38 @@ fn a_window_that_does_not_close_holds_nobody_and_keeps_the_place() {
     assert_eq!(question(&check, CheckBy::Person).ask(MOMENT), TOO_LATE, "its time is over");
     assert_eq!(next.ask(MINUTE), Ok(CheckAnswer::Busy), "its window may still be there");
     drop(hangs);
-    assert!(check.desk.open.take(SOON).is_some(), "free as soon as it has closed");
+    assert!(check.desk.open.take(FOR_EVER).is_some(), "free as soon as it has closed");
     assert_eq!(next.ask(MINUTE), Ok(CheckAnswer::Allowed), "its turn has come");
+}
+
+/// Or whoever has it would find the place taken at times when they ask the next.
+#[test]
+fn an_answer_is_out_only_once_the_place_is_free() {
+    let patience = Patience { calls: Duration::from_millis(100), reply: INSTANT };
+    let (check, stage, seen) = play_with(patience, [Does::Says(YES)]);
+    let closes = stage.ending.lock().unwrap();
+    let passed = question(&check, CheckBy::Person);
+    let asking = spawn_named("asks", move || passed.ask(MOMENT)).unwrap();
+    seen.recv_timeout(SOON).unwrap();
+    let place = check.desk.open.lock();
+    drop(closes);
+    assert_eq!(asking.join().unwrap(), TOO_LATE, "the yes is there, and the place is not free");
+    drop(place);
+    assert!(check.desk.open.take(FOR_EVER).is_some(), "now it is");
 }
 
 #[test]
 fn a_look_waits_for_the_one_before_it() {
+    let a_while = Duration::from_millis(50);
+    let (check, ..) = play_with(Patience { calls: a_while, reply: INSTANT }, []);
+    let _before = check.desk.look.take(Duration::ZERO).unwrap();
+    let clock = clock::system();
+    let began = clock.mono();
+    let late = PlatformError::DeadlineExceeded { call: "can_ask" };
+    assert_eq!(check.can_ask(), Err(late), "the one before it goes on");
+    let waited = Duration::from_nanos(clock.mono().0 - began.0);
+    assert!(waited > a_while / 2, "it gave up after {waited:?}");
+
     let (check, ..) = play([]);
     let before = check.desk.look.take(Duration::ZERO).unwrap();
     let (go, gone) = sync_channel(0);
