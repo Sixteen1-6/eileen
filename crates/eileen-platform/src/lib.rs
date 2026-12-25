@@ -8,8 +8,8 @@
 //!   [`Subscription`], ...). Among them [`PathProbe`], every OS read of the runtime's path
 //!   classification (decision D86), with the two rules about a path's form that every probe
 //!   applies before it reads anything, in Windows' and Linux's forms ([`PathForm`]); Windows'
-//!   are also [`path_fully_qualified`] and [`path_allow_listed`]. And [`PersonCheck`], a yes
-//!   that only the person can give, for one question at a time (decision D108).
+//!   are also [`path_fully_qualified`] and [`path_allow_listed`]. And [`PersonCheck`], the
+//!   system's own check of the person, for one question at a time (decision D108).
 //! - The fakes beside each trait, under `cfg(any(test, feature = "fake"))`. The fake
 //!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
@@ -134,9 +134,9 @@ pub use paths::FakePathProbe;
 pub use paths::{
     FileHandler, FinalPath, PathForm, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
 };
+pub use person_check::{CheckAnswer, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck};
 #[cfg(any(test, feature = "fake"))]
-pub use person_check::FakePersonCheck;
-pub use person_check::{CheckAnswer, CheckQuestion, CheckWords, PersonCheck};
+pub use person_check::{FakePerson, FakePersonCheck};
 pub use secrecy::SecretString;
 #[cfg(any(test, feature = "fake"))]
 pub use secrets::FakeSecretStore;

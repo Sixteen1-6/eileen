@@ -25,7 +25,7 @@ on the owner's Mac" need a test with the signed processes that will use them.
 
 The [platform contracts](BUILD.md#34-platform-traits) already specify the platform UUID.
 The [connector type](../crates/eileen-contracts/src/connectors.rs) includes `Platform::MacOs`.
-The [platform crate](../crates/eileen-platform/src/lib.rs) has 16 of the 18 planned traits.
+The [platform crate](../crates/eileen-platform/src/lib.rs) has the 19 planned traits.
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
 WP13 adds five crates, each gated by `#![cfg(all(target_os = "macos", target_arch = "aarch64"))]`.
@@ -97,7 +97,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `MachineIdentity` | `eileen-shell-mac` | Read the [platform UUID][uuid] (`IOPlatformUUID`) through IOKit. Return `None` when there is no usable ID. Only the neutral [machine hash](../crates/eileen-platform/src/machine.rs) combines it with the salt and random install ID. Never persist or log the raw UUID. |
 | `MachineProbe` | `eileen-shell-mac` | [sysctlbyname][cpu] for CPU classes, memory and OS build, Mach tick deltas for load, IOKit for power, Metal for the GPU, `statfs` for the data volume and Core Graphics for displays. Watch power and display changes. |
 | `SecretStore` | `eileen-shell-mac` | Security framework [Keychain Services][keychain] for Eileen's own named items. Distinguish a missing item from a denied read. Vendor sign-ins stay with the user. |
-| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication: an [LAContext][la] with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password. A new context for each question, kept until its reply, because a used one lets the next question pass unasked. `invalidate` closes the window. Ask `canEvaluatePolicy` first, and never inside a reply. |
+| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication: an [LAContext][la] with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password. A new context for each question, kept until its reply, because a used one lets the next question pass unasked. `invalidate` closes the window. Ask `canEvaluatePolicy` first, and never inside a reply. The window puts `"Eileen" is trying to` before the words. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
 | `Grounding` | `eileen-desktop-mac` | AppKit screens, NSWorkspace focus and the [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for windows, hit tests, selection, focus and changes. Check for other microphone users through Core Audio. |
@@ -163,7 +163,8 @@ keep the old binding and offer another. Retain only dictation key presses and re
 and the physical match needed for a protected action. Never store typed keys or positions.
 The menu can mute and can never approve. Require evidence of a real device for unmute,
 approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs.
-`PersonCheck` needs no such evidence: the system itself takes the finger or the password.
+`PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
+type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
 [BUILD.md section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server).
 
@@ -394,6 +395,10 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   event posting rights, and lock detection and locking through public session APIs are
   **to verify on the owner's Mac**. Test real and injected events separately. Keep
   unattended runs off if the session cannot be checked and locked reliably.
+- **The check of the person.** How much of a long sentence the window shows, whether a program can
+  type into its password field, what a second program's window does while one is open and which of
+  the two a finger answers, and what the reply says when the screen locks are **to verify on the
+  owner's Mac**. If a program can type there, ask for the finger alone where a sensor is in reach.
 - **Audio and displays.** Tap coverage after changing outputs, distinguishing other
   microphone users from Eileen, indicator timing, presentation detection, matching
   Accessibility windows to capture targets and converting points to physical pixels

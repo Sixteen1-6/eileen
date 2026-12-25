@@ -85,14 +85,17 @@ Read in their code on 2026-12-23.
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | robius-authentication (`crates/authentication/src/sys`, [f5dec09](https://github.com/project-robius/robius/tree/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys), read on 2026-12-24) | `apple.rs`, `windows/mod.rs`, `linux/mod.rs` | Touch ID, Windows Hello and polkit behind one trait (decision D108); a new context for each question on macOS, since a used one lets the next pass unasked | a question can be taken back and has a deadline; its words are refused when a person could not read them whole |
+| polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
-| Codex (`codex-rs/utils/cli`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/cli/src/shared_options.rs), read on 2026-12-24) | `shared_options.rs` | everything allowed is a choice of its own, with a name nobody picks by accident (decision D109) | theirs is a flag at a session's start; Eileen's mode has an end, and off holds from the next call of every session |
-| Gemini CLI (`packages/core/src/policy`, [6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/policy), read on 2026-12-24) | `policies/yolo.toml`, `config.ts` | a question to the person stays a question when all is allowed | it ends by itself, it is always seen, and what it let through is on record |
-| Zed (`crates/agent`, [51241d4](https://github.com/zed-industries/zed/blob/51241d4560e98778bbf56a645655652b45993e96/crates/agent/src/tool_permissions.rs), read on 2026-12-24) | `tool_permissions.rs` | deleting the root or the home folder is held back even when all is allowed | it asks for one more finger instead of refusing, and reads a variable it does not know as empty |
+| Codex (`codex-rs/utils/cli`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/cli/src/shared_options.rs), read on 2026-12-24) | `shared_options.rs` | everything allowed is a choice of its own, with a name nobody picks by accident (decision D109) | theirs, a flag at a session's start or Full Access in `/permissions`, has no end; Eileen's mode has one, and off holds from the next call of every session |
+| Gemini CLI (`packages/core/src/policy`, [6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/policy), read on 2026-12-24) | `policies/yolo.toml`, `config.ts` | a question to the person stays a question when all is allowed | it ends after an hour unless the person says otherwise, it is always seen, and what it let through is on record |
+| Zed (`crates/agent`, [51241d4](https://github.com/zed-industries/zed/blob/51241d4560e98778bbf56a645655652b45993e96/crates/agent/src/tool_permissions.rs), read on 2026-12-24) | `tool_permissions.rs` | deleting the root or the home folder is held back even when all is allowed | it asks for one more finger instead of refusing, and reads a variable as its value and as empty |
 | Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionMode.ts`, `permissionHandler.ts` | nothing: any message from the phone can set its bypass, and choosing the default mode later does not end it | only the system's check turns it on, and off holds from the next call |
-| browser-use (`browser_use/repl`, [68dd14f](https://github.com/browser-use/browser-use/tree/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl), read on 2026-12-24) | `session.py`, `worker.py` | a password by its name, tied to a site, never shown to the model | the value goes to the process that types and to no other |
+| browser-use (`browser_use/repl`, [68dd14f](https://github.com/browser-use/browser-use/tree/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl), read on 2026-12-24) | `session.py`, `worker.py` | a password by its name, tied to a site if wanted, taken out of the text the model reads | there, code that the model writes runs in the process that holds the value and can read it; here the value goes to the process that types and to no other |
 | Skyvern (`skyvern/forge/sdk/workflow`, [689a01a](https://github.com/Skyvern-AI/skyvern/blob/689a01adb40399a9b9552e5198ac11a9858aab5d/skyvern/forge/sdk/workflow/context_manager.py), read on 2026-12-24) | `context_manager.py` | the value takes the name's place at the last moment | the same, for a command too, through its own askpass program |
+| Playwright MCP ([5c51bcf](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts), read on 2026-12-24) | `config.d.ts` | it says that hiding secrets from the model is a convenience and not a security feature | the same is said here of the whole mode: a rule and not a wall |
+| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
 
@@ -133,6 +136,29 @@ requests' types go there, by amendment. The envelope stays here, since only this
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home hears how, and only then do the connections say
   goodbye.
+
+## Claude on a node, as built
+
+`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
+
+- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
+  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
+  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
+  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
+  turn counts as that message's.
+- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
+  another follows every 10 s while the turn goes on, and after six the agent is ended.
+- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
+  that it does not keep a place of the node's for nothing.
+- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
+  before the call does, and only the turn that let a use through can open its question. So a call that an
+  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
+  An answer that crosses with the end of its question comes to the agent with its next message.
+- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
+- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
+  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 
 ## The backend trait, as built
 

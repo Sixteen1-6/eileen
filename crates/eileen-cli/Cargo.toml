@@ -28,6 +28,8 @@ eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
+# What tells an agent here what its home says, and the numbers its questions go under.
+eileen-mesh.workspace = true
 eileen-record.workspace = true
 eileen-replay.workspace = true
 eileen-runtime.workspace = true
@@ -51,12 +53,16 @@ eileen-shell-win.workspace = true
 eileen-shell-linux.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+# macOS' question for the microphone, asked when a person starts a run at a terminal, not muted.
+eileen-audio-mac.workspace = true
 eileen-shell-mac.workspace = true
 
 [dev-dependencies]
 eileen-platform = { workspace = true, features = ["fake"] }
 eileen-rt.workspace = true
 eileen-trace = { workspace = true, features = ["testing"] }
+# Draws what an agent's session and its home do, in any order.
+proptest.workspace = true
 # The speech transport's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
 
