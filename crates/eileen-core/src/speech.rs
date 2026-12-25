@@ -278,7 +278,9 @@ impl Core {
             self.silence_to_hud();
         }
         let mut out = Vec::new();
-        self.turns.change_mute(muted, during_call, &mut out);
+        if self.turns.change_mute(muted, during_call, &mut out) {
+            self.mute_epoch = self.mute_epoch.next();
+        }
         self.apply(cx, out);
     }
 

@@ -2,7 +2,8 @@
 source: crates/eileen-hud/src/access.rs
 expression: table
 ---
-"toggle_mute": say "mute", or press Mute
+"mute": say "mute", or press Mute
+{"unmute":{"epoch":7}}: press Mute
 {"approve":"appr_00000000060000000000000002"}: say "the approval's action word", or press Approve
 {"deny":"appr_00000000060000000000000002"}: say "no", or press Deny
 {"cancel_job":"job_00000000050000000000000001"}: say "cancel <job>"

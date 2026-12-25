@@ -159,6 +159,37 @@ Every pull request also meets the rules section 6.1 sets for every package.
   names and checks that every answer fits, that no name passes for a line, and that the pages list
   each element that can be acted on. Reading a live window within acceptance 2's numbers needs the
   backend.
+- `eileen_desktop::wait` judges what `desktop_wait_for` waits for: a window that is open, closed or
+  in front, and an element that is there or gone, up to four of them at once, of which the first
+  that holds ends the wait. Windows are judged from the changes the platform reports, without a
+  look at the screen. For an element it says when to read the window: at once, then further and
+  further apart, sooner after a change to the window, and once more when the time is up. A property
+  test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
+  to itself and finds what is there when the time is up. Reading the window and the handler need the
+  backend.
+- `eileen_desktop::intent` says where input is about to land and names it (`Click "Send"`, `Type 42
+  characters into "Subject"`) for the HUD to show, and runs the wait in which the user can stop it.
+  A window the user cannot see shows nothing and does not wait, and what is typed never shows.
+  Speech that begins during the wait holds the action until the core has said whether it was meant
+  for Eileen. After a cancel it gives the elements that "no, the other one" can mean. Sending the
+  event, the core's messages and the action itself need the backend.
+- `eileen_desktop::guard` says right before each input event whether it may still be sent: the
+  window is the one the call names and stands where it stood, takes input at all, has nothing of
+  another window over the point, is in front when the event goes by the input queue, and what the
+  event would reach needs no more than was allowed. A property test compares it with those rules.
+  Reading the desktop needs the backend.
+- `eileen_desktop::lease` lends a job the screen for a phase of work: it asks the user, or says so
+  and counts down when they are away, waits until their hands are off after a yes, pauses at their
+  first own input until they say "continue", ends when the time is up, after ten minutes at most,
+  and gives the window and the cursor back. A property test checks that no event goes within 3 s of
+  the user's own input, without their leave, or for longer than the job said. Reading the hands, the
+  questions to the user and the input itself need the backend and the core.
+- `eileen_desktop::selection` gives `desktop_selection` its answer: the marked text, or the text on
+  the clipboard when nothing is marked and the call allows it. It says when the selection may hold
+  more than the answer, keeps the line breaks of Word and Outlook, gives nothing of a password
+  field, a private window or copied data that asks to be left alone, and covers secrets before the
+  cut. A property test checks that the clipboard is opened only when it is allowed and needed.
+  Reading both needs the backend.
 
 ## Surprises
 
@@ -449,6 +480,202 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the lock on `Snapshots`, draw its first id at random, and call `forget_job` when a job ends.
     A kept read has the `ObservedSource` of the call that made it, and a follow-up call carries it
     too (section 3.3.9, "Result budgets").
+- Waiting for something on the screen (`wp5/wait`), after reading how seven projects wait:
+  - **Read.** Playwright MCP
+    ([a text that comes or goes](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/playwright-core/src/tools/backend/wait.ts),
+    Apache-2.0), Chrome DevTools MCP
+    ([one of several texts](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/tools/snapshot.ts#L51-L100),
+    Apache-2.0), Windows-MCP
+    ([its loop](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/tools/input.py#L548-L630),
+    MIT), terminator
+    ([its loop](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator-mcp-agent/src/server.rs#L5786-L6070),
+    MIT), Peekaboo
+    ([its loop](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BElementLookup.swift#L201-L236),
+    MIT), FlaUI
+    ([`Retry`](https://github.com/FlaUI/FlaUI/blob/fd7cc64ab01908a0ae4cc7d05e704caa34f98d16/src/FlaUI.Core/Tools/Retry.cs),
+    MIT) and pywinauto
+    ([`wait_not`](https://github.com/pywinauto/pywinauto/blob/46b1b0ae8b6cc1a5cb066ada7f88e44677231a47/pywinauto/base_application.py#L403),
+    BSD-3-Clause). Ideas only; no code was copied.
+  - **Taken.** From Playwright and Chrome DevTools MCP, that a call may name more than one thing and
+    the first ends it, and that something can also be waited for to go. From Playwright, gaps that
+    grow. From Windows-MCP, a last look when the time is up.
+  - **Better here.** The five that read other apps' windows look again every 90 to 250 ms for as
+    long as they wait. An app answers on the thread that draws its window, so that slows down the
+    work that is waited for. In 30 seconds without a change this reads the window 34 times, where a
+    gap of 100 ms makes up to 300, and a change to the window's title or focus still brings a read
+    at once. A condition about a window needs none. No call of the others can name both a window and
+    an element, so a wait for a finished export sits out its whole time while the window of an error
+    is on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
+    that was there has to stay away for 100 ms, because a window can be empty for a moment while it
+    is drawn anew, and one that never was gets 500 ms to appear. The answer says which it was. A
+    window on another virtual desktop is cloaked like one that was started ahead of time, so it is
+    found when the time is up, and the answer shows that it is cloaked.
+  - **The contract.** `DesktopWaitFor` has `conditions` in the place of `condition`, an element is
+    named by `query`, as in `desktop_tree`, or by the `selector` of a recorded step, and
+    `ElementGone` is new. The answer says which condition held and gives the `snapshot_id` of the
+    last read, so the next call can act on the element or look at the rest without another read.
+    `truncated` says that the read did not take the whole window, so that nobody takes an element it
+    lacks for one that is not there.
+    `title_contains` and `query` are only compared with what the app shows, so their schemas mark
+    them match-only (section 2.10 item 9), and a recorded step keeps them.
+  - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
+    cannot be for a button to become usable. A structure-changed event for the window that is
+    waited on would replace most of the reads.
+  - For the backend: before the first check, ask the system whether each window the call names is
+    there, and report a missing one as closed. Keep the last tree in `Snapshots`, and give the
+    outline of what matched as the text of the answer. Read with
+    `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
+    something is gone. A Chromium window shows only its frame until its page has been asked for, so
+    mark such a read `truncated`.
+- What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
+  - **Read.** cua
+    ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
+    MIT), terminator
+    ([a frame before an action](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator/src/element.rs#L1351-L1400),
+    MIT), Microsoft's UFO
+    ([an outline for a second](https://github.com/microsoft/UFO/blob/eae3c0a8d168c47cb10df0652e293e092eda1078/config/ufo/system.yaml#L18-L22),
+    off by default, MIT), Peekaboo
+    ([an effect after a click](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BOperations.swift#L343-L360),
+    MIT), Windows-MCP
+    ([a ripple at a click](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_overlay.py#L686-L693),
+    MIT) and browser-use
+    ([a box after an action](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L1-L10),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From terminator, a frame with words on it before the action. From cua, that an
+    action waits for what shows only while the user can see it.
+  - **Better here.** Three of them show an action once it has happened. terminator draws its frame,
+    with the element's type on it, and acts at once. cua waits until its cursor has arrived, but the
+    cursor does not say what comes. Here the label names the action and its target before it
+    happens, the action waits, and the user can stop it.
+  - **A word begun in time counts.** Section 2.6 lets a stop word cancel during the wait of 400 ms.
+    But a word is recognized only after it was said, and the core takes up to 600 ms to decide
+    whether speech was meant for Eileen (section 2.8), so most stop words would come too late. So
+    speech that begins during the wait holds the action, for a second after the wait at most. When
+    the core has not judged every turn by then, the action does not happen. The amendment adds this.
+  - **Which windows the user can see.** One wholly behind the window in front counts as unseen, so
+    a job in the background neither waits nor draws over the user's work. Only the window in front
+    counts as hiding another: a see-through overlay over the whole screen would otherwise end every
+    wait. A target partly behind it is named with its app.
+  - **"No, the other one"** is first an element of the same type and name, such as the "Delete" of
+    the next row, then one beside it. The saved order was that of the tree.
+  - **What stays open.** Every action waits, also the second one on the same field. A click on a
+    point says only which app it lands in, until the backend gives the element at the point.
+  - For the backend: a message with which the core holds an action and lets it go, by turn. Hold
+    from the start when someone is speaking already. When the window has to come to the front
+    first, ask for the intent after that. Send the event again while the action is held, so that
+    the outline stays. Keep the outline off the screenshots a model reads, as Windows-MCP
+    (`WDA_EXCLUDEFROMCAPTURE`) and browser-use do.
+- The checks right before input (`wp5/guard`), after reading how three projects check a click:
+  - **Read.** NVIDIA's NOCA
+    ([its checks before a click](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/services/visual_preflight.py#L34-L46),
+    [the window at a point](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/windows/native.py#L978-L1005),
+    Apache-2.0), Playwright
+    ([what a click would hit](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1044-L1110),
+    [and again when it arrives](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1160-L1215),
+    Apache-2.0) and Wine
+    ([on the owner of a menu](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/win32u/menu.c#L3383-L3387),
+    LGPL, for the facts of Windows only). No code was copied.
+  - **Taken.** From NOCA, that a window has to stand where it stood when the click was chosen. From
+    Playwright, checking again at the event itself and naming what is in the way.
+  - **Better here.** NOCA wants the very window under the point, so an open menu, a drop-down list
+    or a dialog of the app counts as in the way. Here a window that belongs to the named one is
+    its own, through all its owners: a list in a dialog belongs to the dialog too. Neither project
+    looks at who owns the window, so a click could press a yes in the program that asks for it.
+  - **A click on a window that nobody looked at** is a guess, and is refused. The server keeps, for
+    each caller, the frame that a window had in the last screenshot or outline it read.
+  - **A dialog that a click opened** is in front, not the window that the call names. The mouse may
+    go on in it, because the point says where the input lands. Keys may not: text meant for a
+    document would press the buttons of the question that popped up.
+  - **More than was allowed.** The tier is judged again with what has the focus, or is under the
+    point, right before the event. A call that was let through as safe typing is not sent into a
+    password field, or into a chat, where Enter sends.
+  - **The core's own stop** of an outside agent (section 2.19) is the one event that reaches the
+    Claude app or a private window. It goes through UI Automation and never reaches Eileen.
+  - **What stays open.** Between the check and the event the desktop can still change, for a
+    millisecond or so.
+  - For the backend: test that `WindowFromPoint` passes through the outline of the visible intent,
+    which lies right over the point. `SendInput` says nothing when Windows drops the input for an
+    app that runs as administrator, so read back what it did. A window that hangs is replaced by one
+    of another process, which is refused as closed or in the way.
+- Borrowing the screen (`wp5/lease`), after reading how two projects share it with the user:
+  - **Read.** Windows-MCP
+    ([who has the desktop](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control.py#L340-L395),
+    [its question](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_consent.py#L14-L22),
+    [the keys it holds](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_ledger.py#L52-L78),
+    MIT) and cua
+    ([when a user is busy](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/user_activity.rs#L33-L62),
+    [when it gives the front back](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-windows/src/focus.rs#L83-L128),
+    MIT). terminator, UFO, Peekaboo and browser-use do not look at what the user does. Ideas only;
+    no code was copied.
+  - **Taken.** From Windows-MCP, that the hand which clicked "Allow" does not take the screen back,
+    and that someone who said no, or did not answer while working, is not asked again. From cua,
+    that someone who types is busy for 3 s after a key, that a button which is held counts, and
+    that the front goes back only from the window that the action brought there.
+  - **Better here.** Windows-MCP acts while the hand still leaves the mouse, for a second. Here
+    nothing is sent until the hands have been off for 3 s, and each touch starts that again. cua
+    waits 8 s and then has the agent try again; here a job asks once and then waits. After a
+    takeover both leave it to the agent to start over; here "continue" goes on with the time that
+    was left, also when the user clicks it or says it before their hands are off.
+  - **A job cannot go around the takeover.** One that gives up its paused lease and asks for a new
+    one gets none until the user speaks to it. Nothing is moved after a takeover, not even the
+    cursor that the plan puts back: one that jumps under a hand on the mouse drags, or takes the
+    second click of two elsewhere.
+  - **Someone may be there without touching anything.** The plan has Eileen announce after 5 s
+    without input. While the user presents, records or watches something in full screen, it asks
+    instead. The amendment adds this, the two rules above, that a "no" holds until the user speaks
+    to the job again, and the ten minutes.
+  - **In a call** the end of a lease makes no sound either: the plan lets nothing be said then.
+  - **What stays open.** The slightest touch of the mouse takes over, as the plan has it. If desks
+    that shake turn out to stop jobs, Windows-MCP's answer is a distance that the mouse has to
+    travel. The HUD shows the countdown and the time that is left alike.
+  - For the backend: call `poll` when the time that it gave has come, and for every report of Raw
+    Input. `eileen_platform` has no way yet to say that a key or a button is held. Bring the job's
+    window to the front once `poll` says go, and note that with `used`. Leave out the reports of a
+    mouse that did not move, which some receivers send all the time. The Japanese and Korean input
+    keys send no release, so they never count as held. At a pause, let go of every key and button
+    that Eileen itself pressed. Bring a window back only while no menu is open, and only if its
+    handle still belongs to the same process.
+- The selection and the clipboard (`wp5/selection`), after reading how five projects read them:
+  - **Read.** selection-hook
+    ([the marks of objects](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L33-L75),
+    [no document range](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L351-L418),
+    [the parents](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L482-L520),
+    [one open for all reads](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L842-L870),
+    MIT), Handy
+    ([the marks on its own text](https://github.com/cjpais/Handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/paste_tx/windows.rs#L369-L377),
+    [when it restores](https://github.com/cjpais/Handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/paste_tx/mod.rs#L1-L33),
+    MIT), Maccy
+    ([the marks on macOS](https://github.com/p0deje/Maccy/blob/4f63376667ef8f104f3e211d615551b1983df0ef/Maccy/Extensions/NSPasteboard.PasteboardType+Types.swift#L9-L13),
+    MIT), Ditto
+    ([what it leaves alone](https://github.com/sabrogden/Ditto/blob/a80fd3536bc407cac8cce43b5682022282ace983/src/Clip.cpp#L363-L415),
+    GPL) and NVDA
+    ([the marks in Word's text](https://github.com/nvaccess/nvda/blob/546abb2e154f94c2fdba4d543a3896417cfe0646/source/NVDAObjects/UIA/wordDocument.py#L588-L597),
+    GPL). Ideas only; no code was copied.
+  - **Taken.** From selection-hook, that a text loses the marks of its pictures, with the line that
+    held only a picture. From Handy, that a program marks what it puts on the clipboard itself, so
+    no list of our own clipboard states is needed. From Maccy, the marks of macOS. KDE has one too.
+    From NVDA, that HTML mails in Outlook break their lines with a vertical tab, which `sanitize`
+    would drop with the words on both sides run together, and that Word ends a cell with U+0007.
+  - **Better here.** All of them hand over a part of what is selected without a word: a long text
+    is cut, a picture or a table is gone. The answer says when the selection may hold more
+    (`SelectionOutput.partial`), because a model that rewrites what it got, and puts that in the
+    place of the selection, would delete the rest.
+  - **What counts as private.** The plan names three formats. `CanUploadToCloudClipboard` with a 0
+    counts too, since the text would leave this computer for a model, and so do the marks of macOS
+    and KDE. A permission that cannot be read is not given. The amendment adds these.
+  - **No numbers are compared.** Nobody can change the clipboard while it is open, so a read in one
+    open is one state. The clipboard's number does go up during such a read when Excel or Word
+    hands over what it had only promised, so a comparison would refuse their text.
+  - **What stays open.** The user may copy something else between "what I just copied" and the
+    read. The core would have to note the clipboard's number with the words.
+  - For the backend: ask only for `GetSelection`. The range of a whole document froze Chromium for
+    about 30 s, and holds everything, not what is marked. When the element with the focus has no
+    selection, ask its parents, ten at most: in Chromium a part of a page can have the focus while
+    the document has the selection. Join several ranges with line breaks. When a long text is cut,
+    keep 4,000 characters after `sanitize`, or nobody sees that it was cut. Mark the text of a paste
+    with the three formats of Windows, and put the user's own data back with the marks it had. The
+    server asks `Grounding::selection` for the marked text only, and reads the clipboard itself, so
+    that the rules here hold on every system.
 
 ## Outcome
 

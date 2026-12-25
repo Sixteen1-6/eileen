@@ -113,11 +113,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
   lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
   knows, a scenario share's preview with its redaction count, a job's changes, a settings
   proposal, an error with its fix, the about panel with each credit's licence and attribution,
-  and a question from the user's own Claude session. Their only control is Close; each says how
-  to answer by voice where it asks something. Acceptance 10 stays open: the about panel is cut
-  like any panel on a short work area, so listing every credit of `NOTICE` and `models.toml`
-  needs a way to page through it, and the test against `NOTICE` comes with the credits'
-  generator.
+  and a question from the user's own Claude session. Their only control is Close, apart from an
+  error's Fix button (below); each says how to answer by voice where it asks something.
+  Acceptance 10 stays open: the about panel is cut like any panel on a short work area, so
+  listing every credit of `NOTICE` and `models.toml` needs a way to page through it, and the
+  test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
   picker. Options and images answer with `Answer` and their place; a question's options and a
@@ -131,8 +131,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   cannot change what the user approves. A route proposal shows the registry's fields, a
   publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
   as not checked, and says to answer "add that server"; the voice picker says what to say for
-  each voice. Images are a new draw item, `Item::Image`, by blob reference. The text estimate
-  now counts East Asian wide characters and emoji as two.
+  each voice. Images are a new draw item, `Item::Image`, by blob reference.
 - The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
   something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
   sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
@@ -157,6 +156,22 @@ is still open. The platform-neutral parts that need no window are built ahead of
   gaps below; a second one checks that everything the strip draws is an input the table answers
   for. Once `eileen-intent` holds the grammar, its tests can check that each phrase resolves to
   the same input.
+- The HUD process's logic without windows or pipes: `eileen_hud::session` reads the core's state
+  lines, keeps the frame to draw, lays it out again for the countdowns and on a new screen, offers
+  it until the windows have drawn it, and turns a click on the strip into an input line with its
+  `physical` flag, when the click counts (Decisions). A restarted HUD draws nothing until the core
+  sends its state, then the same frame as before: the HUD half of acceptance 1's restart, which
+  also needs the supervisor to start it again and the core to send its state. The `hud_line` fuzz
+  entry now also draws each state it accepts on three monitors and clicks every control. It checks
+  that everything stays inside its window and the work area, that no point has two things to click,
+  and that a settled control sends its own input.
+- An error's Fix button (toward acceptance 9): `HudPanel::Error` has the error's `id`, and the
+  panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
+  when the label shows nothing) that sends `HudInput::Fix` with that id. The phrase comes first, so
+  a short work area that cuts the button still says how to run the fix.
+- The question the layout asks the engine that draws the text, how many lines a text takes
+  (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
+  The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
 
 ## Surprises
 
@@ -173,13 +188,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
   leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over. The HUD sends
   the `physical` flag with every input either way; whether the core should require it for that
-  one is for the owner.
+  one is for the owner. The other way round, a click that asks for mute can only stop the
+  microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
+  The HUD's mic button would then mute on Linux too, where no click counts as physical.
 
-- `HudPanel::Error` carries no error id, so its Fix button cannot send `HudInput::Fix { error }`
-  (acceptance 9: "an error's Fix button runs its fix"). Until an amendment adds the id, the
-  panel says `Say "fix it" to <label>`. The same holds for a settings proposal: `HudInput` has no
-  way to answer a `ProposalId` by click, so the panel says "Say yes to apply it.", and a Claude
-  session's question has no option to click, so it says "Answer by voice."
+- `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
+  says "Say yes to apply it.", and a Claude session's question has no option to click, so it
+  says "Answer by voice."
 
 - `HudInput::Answer` says it answers route proposals too, but its id is a `u64` and
   `HudPanel::RouteProposal` carries a `RouteProposalId`, so the panel says to answer "add that
@@ -226,12 +241,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
   draw it. `HudInput::Back` exists; an amendment that adds, for example, the shown window's
   label to the state lets the strip draw Back with it.
 
+- A click can cross a state on its way to the core: the core sends at most ten states a second
+  (BUILD.md section 2.9), so for a tenth of a second the HUD can show what the core has already
+  moved on from. An input that names what it acts on is safe, because the core ignores an id it no
+  longer has. `Answer`, `ApproveSkillLine`, `ApproveDraft`, `DismissPanel` and
+  `ContinueDesktopJobs` act on what is open when they arrive, so a panel that changed in that tenth
+  of a second takes a click meant for the one before it. The amendment that pins the `hud` module
+  should number the state lines and have each click bring the number of the one it was made on, so
+  the core can drop such a click.
+
 - A draft held whole that is taller than the work area, or has a line longer than 12 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
   same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
-  comes before it. "The whole draft shows" also rests on the layout's generous text estimate;
-  the renderer should report a text it had to trim in a draft panel, so the HUD can hold the
-  button back even when the estimate was wrong.
+  comes before it.
 
 ## Decisions
 
@@ -287,6 +309,82 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Later.** AccessKit gives each control a name and the actions it takes, and reports them to
     the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
     phrases are then the controls' names.
+- The mic button asks to mute (`HudInput::Mute`) or to end the mute it shows (`HudInput::Unmute`,
+  with that mute's number), and never flips the mic. BUILD.md section 3.3.6 gains the two in place
+  of `ToggleMute` with the amendment that pins the `hud` module.
+  - **Read.** BUILD.md section 2.9's rule for the tray and the mute key, whose press names the mute
+    it saw, and i3status-rust's sound block, which does it both ways: its
+    [PulseAudio driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/pulseaudio.rs)
+    sends the opposite of what the bar showed and its
+    [ALSA driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/alsa.rs)
+    sends a flip (GPL-3.0). Ideas only; no code was copied.
+  - **The same.** Like the PulseAudio driver, the click carries the opposite of what the button
+    showed. Like a press of the mute key, it names the mute it saw, `MuteMark::epoch`, and the core
+    decides whether that one still holds.
+  - **Better here.** Someone who says "mute", sees nothing yet and clicks the mic would have
+    opened it again with a flip: the core takes the spoken mute first, then the click. A click on
+    the PulseAudio driver's bar opens it too when it was opened and muted again since the bar was
+    drawn. Here a mute sent late or twice changes nothing more, and an unmute ends one mute only,
+    once. The button lets the mic listen only when it shows "Muted", which the core reports before
+    anything else about the mic (`eileen-core`'s `mic_state`); in every other state, also while
+    speech loads or restarts, a click mutes. Nothing is captured while muted, so the accessibility
+    table now says that the mute key alone, and no phrase, ends it.
+- A click counts only on what the user had time to see. One that allows, answers, starts, changes
+  or closes something needs a control that has been on screen in the same place, with the same
+  meaning, for half a second, or for the system's double-click time when that is longer, and no
+  other click within that time. Letting the mic listen again needs a "Muted" that has shown for a
+  second, and ends that mute only; any other click on the mic mutes.
+  - **Read.** Chromium's
+    [input_event_activation_protector.cc](https://github.com/chromium/chromium/blob/141.0.7390.122/ui/views/input_event_activation_protector.cc)
+    (BSD-3-Clause), Codex's
+    [activation_key_guard.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/activation_key_guard.rs)
+    (Apache-2.0), Handy's
+    [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
+    (MIT), and Eileen's own tray (`eileen_platform::shell_component`). Ideas only; no code was
+    copied.
+  - **The same.** Chromium drops a click that comes within the double-click time after a prompt
+    shows or its window moves, and one that follows another click within it, and it judges a click
+    by the event's own time. Codex holds back a key still pressed when a view opens. From Handy, an
+    answer goes to the notice the user saw, not to a newer one that took its place. From the tray,
+    what shows counts from when it was drawn, a drawing that failed is offered again and leaves
+    nothing that counts as seen, a mute that follows another is a new one, and a click that may not
+    unmute mutes.
+  - **Better here.** Chromium starts one wait for the whole prompt and holds back every button in
+    it. Here each control has its own: a countdown or a level meter starts nothing again, and a
+    button that moved or changed its meaning does. The meaning is more than the input a click
+    sends: an answer to a panel says only its id and a place in it, so new words in the panel make
+    it a new control, also before they are drawn. What only stops or takes something back (mute,
+    pause, emptying the consent box) is never held back, so clicking the mic again and again ends
+    with it muted. A program's clicks do not hold back the user's. The windows draw inside
+    `Session::draw`, so no newer state can come between the frame they drew and the one clicks are
+    judged by. Two tests play every order of three steps (states and lines the HUD cannot read,
+    drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
+    of five mutes and clicks on the mic (32,768) against the same rules written over the whole
+    history (`session::tests::every_order`).
+- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
+  amendment that pins the `hud` module.
+  - **Read.** Handy's
+    [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
+    and
+    [notices.ts](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/lib/notices.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** What the user answers names the error they saw, so a newer one that took its
+    place is left alone.
+  - **Better here.** Handy names a notice by its kind, so a second failure of the same kind is
+    dismissed unseen; an id tells the two apart, for Close as well (`eileen_hud::session`). Handy's
+    notices explain what to do. Here one click, or "fix it", does it.
+- A state line the HUD cannot read leaves the last state on the strip, and the mic's row says
+  "Display out of date" until a line it can read comes.
+  - **Read.** i3bar's
+    [child.c](https://github.com/i3/i3/blob/8a97b0feaf1aefc1a3a9828c29df8d540344f741/i3bar/src/child.c)
+    (BSD-3-Clause). Ideas only; no code was copied.
+  - **The same.** i3bar says on the bar itself that it could not read its input.
+  - **Better here.** i3bar puts the error in place of the whole status line. Here the open
+    questions stay, because the core still waits for their answers, and a click on one counts,
+    because it names its question. What may be wrong and dangerous goes: the mic can be on by the
+    time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
+    that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
+    read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
@@ -315,15 +413,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
     the box looked, because a click can land on a frame the core has already moved on from (Codex
     guards its prompts against the same); only when both agree is it consent.
 
-- Text is placed in a box with a line limit, and the renderer fits it there with an ellipsis, so
-  the platform-neutral layout needs no font metrics and its snapshots match on every OS. It is
-  drawn from the box's left edge and centred vertically.
-- Without font metrics, a text that may wrap gets its line count from an estimate of 0.6 em
-  per character (`CHAR_EM` in the layout), worked out in device-independent pixels so it does
-  not change with the scale; the renderer still fits and cuts. Live heard words drop their
-  start, not their end, past two estimated lines; a final line keeps its start, so a greyed
-  line shows what a click would run. East Asian wide characters and emoji count as two, so
-  their lines are not estimated at half their width.
+- The layout asks the engine that draws the text how many lines each text that may wrap takes, at
+  the width, size and weight it is then drawn with (`eileen_hud::text::TextMeasure`), and gives it
+  that many, up to a limit of its own. The snapshots match on every OS because the tests ask a
+  stand-in.
+  - **Read.** gpui's
+    [platform.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/platform.rs)
+    (`PlatformTextSystem` and `NoopTextSystem`) and
+    [elements/text.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/elements/text.rs)
+    (Apache-2.0), iced's
+    [paragraph.rs](https://github.com/iced-rs/iced/blob/1778a675d3183f40c2e7cc2ab3234fe03cdba734/core/src/text/paragraph.rs)
+    (MIT) and Slint's
+    [renderer.rs](https://github.com/slint-ui/slint/blob/8c40384bcc9f3cec75527040cb06e3df2b9c6503/internal/core/renderer.rs)
+    (GPL-3.0 or Slint's own licences); for words that stream in, Chromium's
+    [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
+    (BSD-3-Clause) and LiveCaptions'
+    [line-gen.c](https://github.com/abb128/LiveCaptions/blob/93734270e69a9d5d8a349075604477681c308dfa/src/line-gen.c)
+    (GPL-3.0). Ideas only; no code was copied.
+  - **The same.** In all three toolkits a layout without fonts asks whatever draws the text, and
+    gpui's tests ask an engine whose characters are 0.6 em wide, as here. Live words show their
+    last two lines, as both caption windows do, so a new word joins the last line and the ones
+    before it hold still; words that are final show their first, which is what a click would run.
+  - **Better here.** gpui measures a text it cannot lay out as empty, and nothing says so. Here no
+    answer is an answer: the text gets the most room it may have and does not count as shown
+    whole, which "Approve the draft" waits for
+    (`a_text_that_cannot_be_laid_out_does_not_fit_its_room`). A text keeps the width, size and
+    weight it was measured with until it is drawn, so no box can be counted for one text and
+    drawn for another (`a_text_is_drawn_with_the_width_size_and_weight_it_was_measured_with`), and
+    no answer can push anything out of its place
+    (`whatever_the_engine_answers_everything_stays_in_place`).
+  - **Later.** The engine that answers is the surface that draws, so the question moves to
+    `eileen_platform::HudSurface` with the amendment that gives that trait this crate's draw list.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs), then the heard words, which change as they stream, then the
   thumbnail. Streaming words therefore never move a button under the pointer, and controls

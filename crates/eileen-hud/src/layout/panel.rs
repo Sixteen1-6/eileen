@@ -5,7 +5,7 @@
 //! the title and Close show whenever they and that line fit. The text of a block may be
 //! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
-//! Every panel is drawn: the machine panel ([`machine`]), the panels made of text alone
+//! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
 //! ([`text`]) and the panels that ask for a pick or an approval ([`pick`]).
 
 mod machine;
@@ -18,9 +18,10 @@ use eileen_contracts::hud::{HudInput, HudJob, HudPanel};
 use eileen_contracts::record::BlobRef;
 
 use super::strip::{CONTROL, CONTROL_WIDTH, button};
+use super::words::{BODY, FINE, READ, Words};
 use super::{
-    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, lines_for, lines_needed, offset,
-    right, shown, signed, span, text,
+    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, blank, bold, offset, right, shown,
+    signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
@@ -50,13 +51,11 @@ pub(super) struct Panel {
 pub(super) enum Block {
     /// A section heading.
     Heading(String),
-    /// Body text in up to `lines` lines.
-    Body { content: String, lines: u8 },
-    /// Small text in up to `lines` lines.
-    Line { content: String, tone: Tone, lines: u8 },
-    /// A row of a list: a bold head, a detail of up to `detail_lines` small lines across the
-    /// panel below it, and an optional button under the detail.
-    Entry { head: String, detail: String, detail_lines: u8, tone: Tone, button: Option<Button> },
+    /// Body text or small text across the panel.
+    Text { words: Words, tone: Tone },
+    /// A row of a list: a bold head, a detail in small text across the panel below it, and an
+    /// optional button under the detail.
+    Entry { head: String, detail: Words, tone: Tone, button: Option<Button> },
     /// An image across the panel.
     Image(BlobRef),
     /// A button at the panel's left edge, or across the panel when its width is 0.
@@ -93,18 +92,10 @@ impl fmt::Debug for Block {
         let chars = |text: &str| text.chars().count();
         match self {
             Self::Heading(content) => write!(f, "Heading(chars: {})", chars(content)),
-            Self::Body { content, lines } => {
-                write!(f, "Body(chars: {}, lines: {lines})", chars(content))
+            Self::Text { words, tone } => write!(f, "Text({words:?}, {tone:?})"),
+            Self::Entry { head, detail, tone, button } => {
+                write!(f, "Entry(chars: {}, {detail:?}, {tone:?}, {button:?})", chars(head))
             }
-            Self::Line { content, tone, lines } => {
-                write!(f, "Line(chars: {}, {tone:?}, lines: {lines})", chars(content))
-            }
-            Self::Entry { head, detail, detail_lines, tone, button } => write!(
-                f,
-                "Entry(chars: {} + {}, {tone:?}, lines: {detail_lines}, {button:?})",
-                chars(head),
-                chars(detail)
-            ),
             Self::Image(_) => write!(f, "Image"),
             Self::Button(button) => write!(f, "Button({button:?})"),
             Self::Choices(buttons) => write!(f, "Choices({buttons:?})"),
@@ -146,33 +137,31 @@ pub(super) enum Tone {
 }
 
 impl Block {
-    /// A body text, its lines estimated, at most `max`.
-    fn body(content: String, max: u8) -> Self {
-        let lines = lines_for(&content, INNER, TEXT, max);
-        Self::Body { content, lines }
+    /// A body text on at most `most` lines.
+    fn body(content: &str, most: u8, ctx: Ctx<'_>) -> Self {
+        let words = Words::new(content, ctx.inner(), BODY, most, ctx);
+        Self::Text { words, tone: Tone::Plain }
     }
 
-    /// A small text, its lines estimated, at most `max`.
-    fn line(content: String, tone: Tone, max: u8) -> Self {
-        let lines = lines_for(&content, INNER, SMALL, max);
-        Self::Line { content, tone, lines }
+    /// A small text on at most `most` lines.
+    fn line(content: &str, tone: Tone, most: u8, ctx: Ctx<'_>) -> Self {
+        Self::Text { words: Words::new(content, ctx.inner(), FINE, most, ctx), tone }
     }
 
-    /// A list row whose detail takes up to [`DETAIL_LINES`] estimated lines across the panel.
-    fn entry(head: String, detail: String, tone: Tone, button: Option<Button>) -> Self {
-        let detail_lines = lines_for(&detail, INNER, SMALL, DETAIL_LINES);
-        Self::Entry { head, detail, detail_lines, tone, button }
+    /// A list row whose detail takes at most [`DETAIL_LINES`] lines.
+    fn entry(head: String, detail: &str, tone: Tone, button: Option<Button>, ctx: Ctx<'_>) -> Self {
+        let detail = Words::new(detail, ctx.inner(), FINE, DETAIL_LINES, ctx);
+        Self::Entry { head, detail, tone, button }
     }
 
     /// The block's height in device-independent pixels.
     fn height(&self) -> u32 {
         match self {
             Self::Heading(_) => SMALL_LINE,
-            Self::Body { lines, .. } => LINE * u32::from(*lines),
-            Self::Line { lines, .. } => SMALL_LINE * u32::from(*lines),
-            Self::Entry { detail_lines, button, .. } => {
+            Self::Text { words, .. } => words.height(),
+            Self::Entry { detail, button, .. } => {
                 let control = if button.is_some() { GAP + CONTROL } else { 0 };
-                LINE + SMALL_LINE * u32::from(*detail_lines) + control
+                LINE + detail.height() + control
             }
             Self::Image(_) => IMAGE,
             Self::Button(_) => CONTROL,
@@ -192,7 +181,7 @@ impl Panel {
     /// The panel in at most `room` device-independent pixels: every block that fits, then a line
     /// counting the rows left out (headings are not rows, and a heading is never left last).
     /// `None` when not even the title and that line fit.
-    fn fit(mut self, room: u32) -> Option<Self> {
+    fn fit(mut self, room: u32, ctx: Ctx<'_>) -> Option<Self> {
         if self.height() <= room {
             return Some(self);
         }
@@ -219,7 +208,8 @@ impl Panel {
         let hidden = rows(self.blocks.get(kept..).unwrap_or_default());
         self.blocks.truncate(kept);
         let noun = if hidden == 1 { "row" } else { "rows" };
-        self.blocks.push(Block::line(format!("{hidden} more {noun} did not fit"), Tone::Dim, 1));
+        let left_out = format!("{hidden} more {noun} did not fit");
+        self.blocks.push(Block::line(&left_out, Tone::Dim, 1, ctx));
         Some(self)
     }
 
@@ -236,31 +226,35 @@ impl Panel {
 /// `room` with its image is drawn without it, so the question and its answers stay.
 pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) -> Option<Panel> {
     let panel = match panel {
-        HudPanel::Machine(view) => machine::panel(view, ctx.now),
-        HudPanel::Markdown(source) => text::markdown(source.get()),
-        HudPanel::Learned { lines } => text::learned(lines),
-        HudPanel::Facts { lines } => text::facts(lines),
+        HudPanel::Machine(view) => machine::panel(view, ctx),
+        HudPanel::Markdown(source) => text::markdown(source.get(), ctx),
+        HudPanel::Learned { lines } => text::learned(lines, ctx),
+        HudPanel::Facts { lines } => text::facts(lines, ctx),
         HudPanel::ScenarioPreview { files, redactions } => {
-            text::scenario_preview(files, *redactions)
+            text::scenario_preview(files, *redactions, ctx)
         }
-        HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs),
-        HudPanel::Settings(settings) => text::settings(settings),
-        HudPanel::Error { sentence, fix_label } => text::error(sentence, fix_label.as_deref()),
-        HudPanel::About { version, channel, credits } => text::about(version, channel, credits),
+        HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs, ctx),
+        HudPanel::Settings(settings) => text::settings(settings, ctx),
+        HudPanel::Error { id, sentence, fix_label } => {
+            text::error(*id, sentence, fix_label.as_deref(), ctx)
+        }
+        HudPanel::About { version, channel, credits } => {
+            text::about(version, channel, credits, ctx)
+        }
         HudPanel::SessionQuestion { repo, question, .. } => {
-            text::session_question(repo.as_ref(), question.get())
+            text::session_question(repo.as_ref(), question.get(), ctx)
         }
         HudPanel::Confirm { image, question, options, id } => {
-            let whole = pick::confirm(image.as_ref(), question, options, *id);
+            let whole = pick::confirm(image.as_ref(), question, options, *id, ctx);
             if image.is_some() && whole.height() > room {
-                pick::confirm(None, question, options, *id)
+                pick::confirm(None, question, options, *id, ctx)
             } else {
                 whole
             }
         }
-        HudPanel::ContactSheet { items, id } => pick::contact_sheet(items, *id),
+        HudPanel::ContactSheet { items, id } => pick::contact_sheet(items, *id, ctx),
         HudPanel::DraftReview { skill, text, held_lines } => {
-            pick::draft_review(skill, text.get(), held_lines)
+            pick::draft_review(skill, text.get(), held_lines, ctx)
         }
         HudPanel::RouteProposal {
             app,
@@ -272,19 +266,22 @@ pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) 
             source_url,
             note,
             ..
-        } => pick::route_proposal(&pick::Route {
-            app,
-            server: server.get(),
-            publisher: publisher.as_deref(),
-            from_app_vendor: *from_app_vendor,
-            verified: *verified,
-            package: package.as_ref().map(|package| package.get().as_str()),
-            source_url: source_url.get(),
-            note: note.get(),
-        }),
-        HudPanel::VoicePicker { voices, .. } => pick::voice_picker(voices),
+        } => {
+            let route = pick::Route {
+                app,
+                server: server.get(),
+                publisher: publisher.as_deref(),
+                from_app_vendor: *from_app_vendor,
+                verified: *verified,
+                package: package.as_ref().map(|package| package.get().as_str()),
+                source_url: source_url.get(),
+                note: note.get(),
+            };
+            pick::route_proposal(&route, ctx)
+        }
+        HudPanel::VoicePicker { voices, .. } => pick::voice_picker(voices, ctx),
     };
-    panel.fit(room)
+    panel.fit(room, ctx)
 }
 
 /// Draws the panel in `row`. Each block's top and height come from the running total in
@@ -313,14 +310,8 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
         Block::Heading(content) => {
             items.push(bold(rect, content.clone(), ctx.px(SMALL), theme.dim));
         }
-        Block::Body { content, lines } => {
-            items.push(text(rect, content.clone(), ctx.px(TEXT), theme.text, *lines));
-        }
-        Block::Line { content, tone, lines } => {
-            let colour = colour(*tone, ctx);
-            items.push(text(rect, content.clone(), ctx.px(SMALL), colour, *lines));
-        }
-        Block::Entry { head, detail, detail_lines, tone, button: control } => {
+        Block::Text { words, tone } => items.push(words.draw(rect, colour(*tone, ctx))),
+        Block::Entry { head, detail, tone, button: control } => {
             let bottom = offset(rect.y, rect.h);
             // The control sits on the row's bottom edge, so separately rounded parts never pass
             // the row, and the head and detail take what is left above it.
@@ -342,7 +333,7 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             items.push(bold(head_box, head.clone(), ctx.px(TEXT), colour(*tone, ctx)));
             let detail_y = offset(rect.y, head_h);
             let detail_box = Rect { y: detail_y, h: span(detail_y, words_end), ..rect };
-            items.push(text(detail_box, detail.clone(), ctx.px(SMALL), theme.dim, *detail_lines));
+            items.push(detail.draw(detail_box, theme.dim));
         }
         Block::Image(blob) => items.push(Item::Image { rect, blob: blob.clone() }),
         Block::Button(control) => {
@@ -383,7 +374,7 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
                     });
                     let label_y = offset(band.y, image_h);
                     let label = Rect { y: label_y, h: band.h - image_h, ..column };
-                    items.push(text(label, cell.label.clone(), ctx.px(SMALL), theme.text, 1));
+                    items.push(text(label, cell.label.clone(), ctx.px(SMALL), theme.text));
                     items.push(Item::Hit { rect: column, input: cell.input.clone() });
                 }
             }

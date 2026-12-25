@@ -134,9 +134,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and where it was never switched on one silent `hello` ends the call. `resolve::project` then
   asks which project and which timeline, each once. Wiring it to the process check and the bridge,
   and measuring it on the owner's PC, are still open.
+- 2026-12-24: the bridge's line protocol (acceptance 1 and 6, in part). `resolve::bridge` keeps the
+  requests and gives them to the script one at a time, and says when one has ended, whether Resolve
+  may have done it, and when the script is stuck. `resolve::bridge::methods` holds the first five
+  methods: `hello` and those that find the project and the timeline. A property test starts, stops
+  and jams the bridge at random, `resolve_reply` now fuzzes how its lines and results are read, and
+  `it::resolve` plays whole requests through the gate, the lines and the question which project,
+  with a made-up Resolve at the other end. The script, starting it through the supervisor and the
+  tool handlers are still open.
+- 2026-12-24: the bridge's methods that read and edit a timeline (acceptance 1 and 6, in part), 15
+  of them, in `timeline` and `clip` under `resolve::bridge::methods`. Each request about a clip
+  gives the clip's id, and a grade the colour version that it is for. A change counts only when the
+  result shows it, and where Resolve can show nothing the result is empty. `it::resolve` also
+  undoes a grade on its own clip after the playhead has moved on, and grades again without touching
+  the version that the user had. The methods about renders are still open.
 - 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
-  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281 and `resolve_settings` over
-  20,192,403, no failure.
+  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281, `resolve_settings` over
+  20,192,403 and `resolve_reply` over 4,426,934, no failure.
 
 ## Surprises
 
@@ -435,6 +449,130 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Studio](https://digitalproduction.com/2026/09/08/resolve-21-1-adds-mcp-and-finally-gets-presets/),
     and the two servers read here reach the free one through a script that the user starts from
     Resolve's own menu.
+- The Resolve bridge's line protocol (`wp6/resolve-bridge-protocol`), after reading how five programs
+  talk to a script beside Resolve, and how the Language Server Protocol's types tie a result to its
+  request:
+  - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
+    (`resolve_bridge.py`, `resolve_lua_bridge.lua`, `verified_write.py`, `project_switch.py` and
+    `api_truth.py`), [davinci-resolve-ai-bridge-mcp
+    1.15.1](https://www.npmjs.com/package/davinci-resolve-ai-bridge-mcp/v/1.15.1) (`rpc.lua`),
+    [resolve-mcp 0.1.0](https://www.npmjs.com/package/resolve-mcp/v/0.1.0) (all MIT),
+    [@prestyj/editor 0.8.69](https://www.npmjs.com/package/@prestyj/editor/v/0.8.69) (AGPL-3.0),
+    [@motionharness/bridge-davinci
+    0.4.1](https://www.npmjs.com/package/@motionharness/bridge-davinci/v/0.4.1) (GPL-3.0) and
+    [lsp-types 0.97.0](https://docs.rs/crate/lsp-types/0.97.0/source/src/request.rs) (MIT). Ideas
+    only; no code was copied.
+  - **Taken.** From davinci-resolve-mcp: a request runs at most once, and not at all when its time
+    was up before its turn, and a change counts once Resolve shows it. From @prestyj/editor, a first
+    line that says the script is up. From lsp-types, a type for each request that names the type of
+    its result.
+  - **Better here: Eileen knows whether an ended request may have run.** resolve-mcp and
+    @prestyj/editor write every request at once and count its time from then. One that ends behind
+    a slow one still waits in the script's input and runs later, after its caller was told that it
+    failed, and both throw that late answer away. Here one request is on its way at a time and the
+    others wait in Eileen, which costs nothing, since the script does them one by one anyway. A
+    request that ends while it waits was never sent, so nothing happened. One that ends on its way
+    may still be carried out: it is not sent again, and its late answer is passed on for the
+    journal, which has to undo it.
+  - **The first line**, `{"ready":1}`, comes before the script asks for Resolve, and gives the
+    version of the protocol. So the 5 s of a `hello` do not include a start, which took up to 9 s.
+  - **A bridge is stuck** when it gives no first line in 20 s, or no answer for 30 s after a
+    request's time was up. It is stopped then. What waits goes to the next one, and what was on its
+    way is not sent again.
+  - **The script passes on what Resolve says** and works nothing out, so that what can go wrong is
+    here, where it is tested. Resolve's own no is the exception: when a change gets False or nil
+    from Resolve, the script answers with the error `refused`, and never with a result. That error
+    says that nothing has changed. So the script first takes back what it did before the no, such
+    as a composition that was imported and then could not be renamed, and answers `other` when it
+    cannot. A list may come as `{}`, which is how Lua writes an empty one.
+  - **Other than section 2.7 says**, which an amendment is to change: the first line, errors with a
+    code, and one request at a time.
+  - **For the script**, from what davinci-resolve-mcp's users measured:
+    - It flushes each line, writes a request's id back as a number, and NaN and infinity as null.
+    - A change of timeline during a render can hang the render, and closing the project hangs all
+      later ones, so `set_timeline` and `load_project` answer `rendering`.
+    - `load_project` saves the open project first and answers `unsaved` when Resolve does not. The
+      project behind the Project Manager was never saved, and `SaveProject` cannot save it, or does
+      not even return. So one without a timeline, clip or bin is left as it is.
+    - A list can lag behind a change. When one does not show, the script looks again after 0.1 s and
+      0.4 s.
+    - One empty answer of `GetCurrentProject` can be a failed read. So the script asks twice, and
+      then for the database: without one it answers `no_answer`, and not `no_project`.
+  - **Limits.** The times are first choices, but for the start and `hello`. Nothing here has met a
+    real `fuscript` yet.
+- What the requests about a timeline ask, and what their results have to show
+  (`wp6/resolve-bridge-methods`), after reading how the most complete of the servers for Resolve
+  does each of them:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`verified_write.py`,
+    `frame_math.py`, `page_lock.py`, how `server.py` applies a grade, `drx-generator.js`, and
+    `api_truth.py`, its list of what Resolve was measured to do), [pydavinci
+    0.2.3](https://pypi.org/project/pydavinci/0.2.3/) (`timelineitem.py`; both MIT) and [pybmd
+    2026.7.0](https://pypi.org/project/pybmd/2026.7.0/) (`timeline.py`; LGPL-3.0). Ideas only; no
+    code was copied.
+  - **Taken.** A clip goes by its `GetUniqueId`. A timeline with drop-frame timecode may say so in
+    its rate ("29.97 DF"), in a setting or in its start timecode, and the setting means nothing at
+    a rate such as 24. The labels of a clip's nodes are read before and after a grade. What Resolve
+    cannot show is not called confirmed.
+  - **Better here: an edit names its clip.** "The clip under the playhead" is another clip once the
+    user has moved on. By the time an edit is undone an hour later it surely is, and loading
+    "Version 1" would then change the wrong one. In davinci-resolve-mcp the id is a choice, and a
+    request without one goes to a place in a track, which shifts when a transition is added.
+    pydavinci has no id at all. Here every request about a clip has to give the id that
+    `current_item` read.
+  - **Better here: a grade names its version.** `ApplyGradeFromDRX` takes the place of the whole
+    grade of whichever version is current. Once the user has gone back to their own, by hand or
+    with an undo, the next grade would replace that, with no way back. So a grade goes only to a
+    version that Eileen added for it, and the script refuses when another one is current.
+  - **Better here: a grade has a name that shows.** Resolve says yes without saying where a grade
+    went. One user of 21.1.1 found it in the graph of the clip's colour group, where no version
+    takes it back. davinci-resolve-mcp compares how many nodes there are, their labels and their
+    LUTs, which shows nothing when the new grade has the same nodes as the old one. Here the node
+    carries the version's name as its label, and the clip has to show that label, which it did not
+    have before.
+  - **Better here: a name that was there before proves nothing.** davinci-resolve-mcp counts a
+    clip's compositions after an import, and grades on when the version it was to add is there and
+    current already. Going back would then undo nothing. Here the replies to `add_version`,
+    `import_fusion_comp` and `apply_drx` say what was there before, and the new name must not be in
+    it.
+  - **Resolve's yes is all there is** for `load_fusion_comp`: no call shows which composition is in
+    use. Its result is empty, and `false` in its place is no success. What a grade or a composition
+    does to the picture shows in a still only, and whoever asked for the still looks whether its
+    file is there.
+  - **Other than section 2.7 says**, for the same amendment: the clip's id; the version of a grade;
+    no `export_stills`, since one `export_still` after another does the same, "stop" ends it
+    between two of them, and each has its own 10 s; and `fusion_comps` names the current
+    composition only when there is just one, as Resolve cannot say which of several it is. So the
+    recipe for a sharper face has to look for the new name in `/names`, and not in `/current`. The
+    undo of an import knows which composition to go back to only when there was one before, and
+    otherwise the import is asked about first. A second `apply_drx` takes the place of the first,
+    where section 2.10 says that it adds a node.
+  - **For the contract.** `LoadVersion`, `LoadFusionComp` and `DeleteFusionComp` need the clip's id
+    to undo an edit, and `timeline_info` a page and a playhead that may be missing: Resolve 21 has
+    a page that Eileen does not know, and the Media and Fusion pages give no playhead.
+  - **For the undo of a grade.** It first asks for `versions`. When another version than Eileen's
+    is current by then, the user has moved on, and loading the one before would undo that instead.
+  - **For the script**, from what davinci-resolve-mcp's users measured:
+    - It looks for a clip in the current timeline first and then in the project's others, since the
+      user may have opened another by the time an edit is undone. For an edit there it opens the
+      clip's timeline and then goes back, or answers `rendering`. From 21.2.2 on,
+      `GetItemsByUniqueIds` finds a clip in one call. Before, the script goes through the tracks.
+    - `AddVersion` and `ApplyGradeFromDRX` do nothing on the Edit page and answer False, so it
+      opens the Color page and then goes back.
+    - A change of page while Resolve plays hung every later call. So it reads the playhead twice,
+      0.2 s apart, and answers `playing` when it moves.
+    - `ExportCurrentFrameAsStill` gives False on the Fairlight and Deliver pages. The playhead is
+      read before and after a still.
+    - `add_version` and `import_fusion_comp` answer `refused` when the clip has that name already,
+      and `add_version` also when the current version is a remote one, since going back to it by
+      name would load a local one.
+    - `apply_drx` answers `refused` for a clip in a colour group, until it is measured where a
+      grade goes then.
+  - **Limits.** A grade takes the place of the clip's own, so a clip that has one would come out
+    sharper and without its look. Resolve cannot say whether a node has a grade in it. So this
+    route is for a clip that the user says has none, and a composition, which leaves the grade
+    alone, comes first. Whether a clip's id survives closing the project is to be measured on the
+    owner's PC.
 
 ## Outcome
 

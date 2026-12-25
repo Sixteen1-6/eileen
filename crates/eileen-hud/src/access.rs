@@ -16,6 +16,8 @@ pub enum Reach {
     Say(&'static str),
     /// By saying a phrase, or by pressing a hotkey.
     SayOrPress(&'static str, Hotkey),
+    /// By pressing a hotkey alone.
+    Press(Hotkey),
     /// Neither yet. docs/wp/WP8-hud.md names each gap under Surprises.
     Gap,
 }
@@ -38,7 +40,9 @@ pub enum Hotkey {
 #[must_use]
 pub const fn reach(input: &HudInput) -> Option<Reach> {
     let reach = match input {
-        HudInput::ToggleMute => Reach::SayOrPress("mute", Hotkey::Mute),
+        HudInput::Mute => Reach::SayOrPress("mute", Hotkey::Mute),
+        // Nothing is captured while muted, so no phrase can end it.
+        HudInput::Unmute { .. } => Reach::Press(Hotkey::Mute),
         // Tier 2 by voice needs the approval's action word in the voice window; an approval
         // shown only on the HUD (it runs code, other audio plays) takes the hotkey.
         HudInput::Approve(_) => Reach::SayOrPress("the approval's action word", Hotkey::Approve),
@@ -105,6 +109,7 @@ mod tests {
                 Some(Reach::SayOrPress(phrase, hotkey)) => {
                     format!("say \"{phrase}\", or press {hotkey:?}")
                 }
+                Some(Reach::Press(hotkey)) => format!("press {hotkey:?}"),
                 Some(Reach::Gap) => "no way yet".to_owned(),
                 None => "no click sends it".to_owned(),
             };

@@ -8,11 +8,11 @@
 //! a field added later is an `Option` or has a default, an unknown field is passed over, and an
 //! event or a state an older release has never heard of reads as `Other`.
 //!
-//! - **Asking twice is asking once.** The asker makes the ids: [`StartAgent::agent`] and
-//!   [`TellAgent::input`]. After a lost connection it asks again with the same id, and the node
-//!   answers as it did the first time without starting or telling twice. A node that started
-//!   anew remembers nothing, and its greeting names another run: what got no answer is not asked
-//!   again there.
+//! - **Asking twice is asking once.** The asker makes the ids: [`StartAgent::agent`],
+//!   [`TellAgent::input`] and [`InterruptAgent::input`]. After a lost connection it asks again
+//!   with the same id, and the node answers as it did the first time without starting, telling or
+//!   interrupting twice. A node that started anew remembers nothing, and its greeting names
+//!   another run: what got no answer is not asked again there.
 //! - **Nothing is missed.** A node numbers each agent's entries from 1. It sends every new one as
 //!   the event [`name::ENTRY`]; whoever finds a gap, or comes back after a cut, reads from the
 //!   last number it has ([`ReadAgent`]). An agent's id is never used again, so its numbers never
@@ -51,7 +51,7 @@ pub mod name {
     pub const ANSWER: &str = "agent.answer";
     /// [`super::ReadAgent`], answered with [`super::AgentPage`].
     pub const READ: &str = "agent.read";
-    /// [`super::OneAgent`], answered with [`super::Agent`]. Ends the turn, not the agent.
+    /// [`super::InterruptAgent`], answered with [`super::Agent`]. Ends the turn, not the agent.
     pub const INTERRUPT: &str = "agent.interrupt";
     /// [`super::OneAgent`], answered with [`super::Agent`]. Ends the agent.
     pub const STOP: &str = "agent.stop";
@@ -115,6 +115,16 @@ pub struct AnswerAgent {
     pub question: u64,
     /// One answer to each of its parts, in order: a choice's words, or the person's own.
     pub answers: Vec<String>,
+}
+
+/// Ends what an agent is doing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InterruptAgent {
+    /// The agent.
+    pub agent: AgentId,
+    /// This interrupt's id, made by the asker as for a message. Without one, an interrupt asked
+    /// again would end the work that the agent was given after it.
+    pub input: AgentInputId,
 }
 
 /// Names one agent.
@@ -310,6 +320,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<StartAgent>();
     r.add::<TellAgent>();
     r.add::<AnswerAgent>();
+    r.add::<InterruptAgent>();
     r.add::<OneAgent>();
     r.add::<ReadAgent>();
     r.add::<AgentPage>();

@@ -66,6 +66,7 @@ fn busy_state() -> HudState {
         lease: None,
         watch: None,
         panel: Some(HudPanel::Error {
+            id: 3,
             sentence: "The speech models are missing.".to_owned(),
             fix_label: Some("Download them".to_owned()),
         }),
@@ -86,7 +87,7 @@ fn busy_state() -> HudState {
 
 /// A valid input line padded with JSON whitespace to exactly `len` body bytes.
 fn padded_input(len: usize) -> Vec<u8> {
-    let mut line = br#"{"v":1,"input":"toggle_mute","physical":true"#.to_vec();
+    let mut line = br#"{"v":1,"input":"back","physical":true"#.to_vec();
     line.resize(len - 1, b' ');
     line.push(b'}');
     line
@@ -134,7 +135,7 @@ fn the_limit_counts_the_body_without_its_line_ending() {
 
 #[test]
 fn a_line_break_inside_the_body_is_refused() {
-    let line = b"{\"v\":1,\n\"input\":\"toggle_mute\",\"physical\":true}\n";
+    let line = b"{\"v\":1,\n\"input\":\"back\",\"physical\":true}\n";
     assert_eq!(decode_input(line), Err(LineError::NotOneLine { at: 7 }));
     let state = encode_state(&busy_state()).unwrap();
     let split = [&state[..10], b"\n", &state[10..]].concat();
@@ -158,7 +159,7 @@ fn a_refusal_never_quotes_the_line() {
     let cases: [(&[u8], JsonFault); 5] = [
         (br#"{"v":1,"input":"call_my_mother","physical":true}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"fix":{"error":1,"mother":2}},"physical":true}"#, JsonFault::Shape),
-        (br#"{"v":1,"input":"toggle_mute"}"#, JsonFault::Shape),
+        (br#"{"v":1,"input":"back"}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"drop_file":{"path":"mother"#, JsonFault::Truncated),
         (b"{\"v\":1,\"input\":\"mother\xff\",\"physical\":true}", JsonFault::Syntax),
     ];

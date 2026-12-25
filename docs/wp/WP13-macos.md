@@ -254,23 +254,30 @@ connection is (`ipc/macos/tcp.rs`):
   child's job.
 - **Outside must be shown too.** A caller is outside when it, or a process its chain reaches, is
   older than the core, or when it is in another coalition than the core: launchd starts each app
-  in its own, and only launchd and programs Apple entitles can start one in another. Everything
-  else is unknown, and refused in every row of the
+  in its own, and only launchd and programs Apple entitles can start one in another. It must be
+  outside every other run of Eileen in the same way ("What another run started" below).
+  Everything else is unknown, and refused in every row of the
   [caller table](../MACOS.md#6-testing-on-macos).
 - **Measured** on 27.2.1 (26B8132, arm64) over 1203 processes: 1196 chains reached launchd whole,
   the longest of 8 links, and the 7 broken ones were crash reporters that orphan themselves. A
   child changed its session, its process group and its responsible process at will, so none of
   those can name a job. The audit session is the whole login's, and a coalition of its own takes
   Apple's entitlement.
-- **What a descendant can still do.** Alone, while its core lives, it can only become unknown, by
-  orphaning itself. If it outlives that core, the next one takes it, and all it starts later, for
-  a process of the user's own ("Left open: a survivor of an earlier core" below). It can ask a
-  program outside the job to start something for it: launchd (`launchctl`, `open`), a terminal, a
-  `tmux` or `ssh` server already running. What that starts is outside. Job Objects have the same
-  limit with the Task Scheduler and WMI.
-- **What it costs.** A background process that started after the core and whose parent has
-  exited is refused where Windows accepts it, and before macOS 15.4 the kernel does not record the
-  parent's version, so there only a registered child itself is in its job and a session's shim is refused.
+- **What a descendant can still do.** Alone it can only become unknown, by orphaning itself, while
+  its core lives and after. It can ask a program outside the job to start something for it:
+  launchd (`launchctl`, `open`), a terminal, a `tmux` or `ssh` server already running. What that
+  starts is outside. Job Objects have the same limit with the Task Scheduler and WMI. And it can
+  take away the mark its run left, a file of the user's own; a file it adds there can refuse every
+  caller from outside until the next boot, but lets none in.
+- **What it costs.** A background process is refused, where Windows accepts it, when its parent has
+  exited, as a `tmux` server's has, or lives but has run another program since, as after
+  `foo & exec bar`. So is all that starts under it, such as every shell and every Claude Code inside
+  that `tmux`. This holds for one that started in the same coalition after this core, or after
+  another whose mark is still there, earlier or later than this one. One that started while a core
+  ran keeps that core's mark there itself, so it is refused however often Eileen restarts. The
+  coalition is a terminal's for an Eileen started from one, and an Eileen that is an app of its own
+  shares its coalition with nothing else. Before macOS 15.4 the kernel does not record the parent's
+  version, so there only a registered child itself is in its job and a session's shim is refused.
 - **Left by a crash.** A server that is killed leaves its socket and lock file, both empty. The
   next server of that name replaces them, but a session's name never comes back, so they add up
   in the cache folder. A sweep at the start of a run, taking each name's lock first, is still to
@@ -282,13 +289,55 @@ connection is (`ipc/macos/tcp.rs`):
 - **More rules no test fails without**, found the same way: the IPv4 flag of a socket's record, the
   addresses beside the ports in the loopback match, and the kill of a child that could not be
   entered in its job.
-- **Left open: a survivor of an earlier core**, for the watchdog's part. It is older than the new
-  core, so it reads as outside every job, and a crash leaves such processes behind. The rule: save
-  each core's own unique number and coalition with the boot id, and ask the same `place` of every
-  earlier core of this boot, with no leaders. A caller is outside only if it is outside for all of
-  them. Saved leaders would not help, since an orphan's chain is already broken, and asking for a
-  whole chain to launchd would refuse everything under a `tmux` server older than the core. Until
-  then nothing may write the owner's token file, which `cli/run/servers.rs` lists.
+- **What another run started** is refused (`ipc/macos/runs.rs`). A crash leaves processes behind
+  that are older than the next core, and a second Eileen, as a Mesh node beside `eileen run`, starts
+  some that no registry of the first holds. So each run says which process it is before its first
+  child, with an empty file made by `ipc::adopt_orphans`:
+  `eileen/runs.d/<boot>.<form>.<process id>.<number>.<coalition>`. A check reads the names and walks
+  the caller's parents once, and the caller is outside only if that chain shows it outside this run
+  and outside each of those. Saving the leaders of a run's jobs would not help, since an orphan's
+  chain is broken already, and asking for a whole chain to launchd would refuse everything under a
+  `tmux` server older than the core.
+  - **Refused with no sure answer.** A mark that cannot be read, a folder that is not the user's
+    alone, more than 256 files, and no mark of this run's own among them. The marks are read before
+    the parents: the other way round, a run could be passed in the walk, end, and have its mark taken
+    away before the marks are read. And the caller must still live after them: a mark goes with the
+    last process its run left, which may have been the caller.
+  - **Which marks go.** Those of another boot. That of a run that has ended, once nothing it started
+    lives: when the processes shown to be in its coalition and outside it are as many as the kernel
+    counts there after them. A list of processes alone can miss one, since macOS cuts it to the
+    number of processes counted before it. And that of a run that has ended while an earlier one of
+    the same coalition stays, since whoever is outside the earlier one is outside this one too. One
+    run at a time takes marks away, under a lock that a run that starts does not wait for: two at
+    once could each drop a mark that the other relied on.
+  - **At the end.** `ipc::end_run` lets the process start no more children, and takes its mark away
+    if nothing it started lives. Without it every run that ends in order would leave a mark, and
+    refuse the background processes that the user starts later from the same terminal. It tries for
+    up to half a second, since another run can be at the marks, and since the kernel counts a
+    process until it is torn down, some time after its number can no longer be read: while some of
+    the coalition end at every moment, nothing can be shown. If they do all that time, the mark
+    stays until the next run starts, and for longer if a background process of the user's has
+    started in the same coalition meanwhile. Behind a child whose start hangs it first waits for
+    its turn, as every start does, for up to 2 s.
+  - **Measured** on 27.2.1 (26B8132, arm64), in a debug build: 0.07 ms for a whole check with one or
+    two marks and 0.24 ms with 250; 1.9 ms for a first look at a coalition of 235 among 1320
+    processes and half a millisecond for each later one, up to 32. With nothing left that showed
+    600 times of 600, and as often while one process after another started in the coalition, 750 a
+    second; with six such streams at once, 82 times of 600. Of 24 runs that ended amid the tests of
+    two crates, each took its mark away, the slowest after 284 ms. The kernel's count was never below
+    the processes that lived after it, in 121,000 readings, 40,000 of them amid 6,000 forks and
+    execs a second. A folder that four threads change all the time never left out a file that
+    stayed, in 110,000 readings.
+  - **Tried with a real crash**, by hand: `eileen run`, with the scripted stand-in for `claude`
+    and no sound device, was killed. A later process that began a run through this library refused
+    what the session had left behind and what that started since, and let in the shell and a process
+    started after the crashed run. A later `eileen run` kept the mark and took away its own as it
+    stopped, and the mark went once all that was left had ended. Not tried: a survivor that calls the
+    owner's pipe, whose token nothing writes yet, and a real session of a vendor's CLI. The tests use
+    a helper in place of each run.
+  - **On other systems.** `ipc::refuses_what_other_runs_started` says yes on Windows too, whose Job
+    Objects end with their run. It tells two runs at once apart by nothing but the one name of the
+    owner's pipe. On Linux it says no: what outlives a run is the user's service manager's child.
 - **The watchdog of [MACOS.md section 5](../MACOS.md#5-processes-ipc-and-security-on-macos)** is
   not built, and nothing here stands in its way. It kills by process group, whose id the core
   knows from the same spawn that enters the registry. The numbers can also tell it that an id
@@ -296,13 +345,17 @@ connection is (`ipc/macos/tcp.rs`):
   live. An orphan that left the group stays the open case of invariant 8.
 
 The test `each_server_takes_a_caller_only_from_its_own_place` runs the caller table over the real
-dispatcher sockets and the hook endpoint, with real processes in each place.
+dispatcher sockets and the hook endpoint, with real processes in each place. A property test
+(`ipc/macos/drawn.rs`) draws processes that fork, run other programs, exit and come back under the
+same ids, and runs that begin, crash and end, also between two answers of the kernel: no process that
+a run started is ever outside to any run, and one whose whole chain meets no run always is.
 
 Prior art, all read in code: Tailscale's `safesocket` (3b4da244) and `peercred` (35a0c7bd),
-Watchman's listener (3549ded8), Chromium's named channel and process requirement (af0fe44f), VS
-Code's `ipc.net.ts` (7c72ad73), Zed (424843ec), Santa's process tree (5d9cfbfb) and XNU itself
-(xnu-12377.121.6, ac9718fb). Taken: the audit token in place of the process id alone (Chromium,
-Santa), the connect that tells a stale socket (Tailscale), the chain of parents (Santa). Better
+Watchman's listener (3549ded8), Chromium's named channel and process requirement (af0fe44f) and its
+process singleton (b184f317), VS Code's `ipc.net.ts` (7c72ad73), Zed (424843ec), GitHub's Actions
+runner (cf65f3ec), Santa's process tree (5d9cfbfb) and XNU itself (xnu-12377.121.6, ac9718fb).
+Taken: the audit token in place of the process id alone (Chromium, Santa), the connect that tells
+a stale socket (Tailscale), the chain of parents (Santa), a mark that is a name (Chromium). Better
 here: a link is proven by numbers that are never reused and by the version the parent had at the
 fork, where Santa's first scan trusts the parent id and so reads an orphan as launchd's child;
 the lock closes the race Tailscale's own comment admits, the token's version is kept with the

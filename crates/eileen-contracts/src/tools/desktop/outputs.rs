@@ -271,15 +271,22 @@ pub struct LaunchAppOutput {
     pub candidates: Vec<LaunchCandidate>,
 }
 
-/// The observation that satisfied a wait.
+/// What ended a wait.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitMatch {
-    /// A window opened or took the foreground.
+    /// A window is open or in the foreground.
     Window(#[serde(serialize_with = "result_windows::window")] WindowInfo),
-    /// A selector matched an element.
+    /// An element is in the window.
     Element(IndexedElement),
-    /// The requested window closed, so there is no live window to return.
+    /// An element is not in the window.
+    ElementGone {
+        /// The window.
+        hwnd: i64,
+        /// Whether it was there earlier in the wait. If not, it may be yet to appear.
+        was_there: bool,
+    },
+    /// The window closed, so there is no live window to return.
     WindowClosed {
         /// The handle that disappeared.
         hwnd: i64,
@@ -291,6 +298,14 @@ pub enum WaitMatch {
 pub struct WaitForOutput {
     /// The match, or `None` if the deadline passed.
     pub matched: Option<WaitMatch>,
+    /// Which of the call's conditions it is, counted from 0.
+    pub condition: Option<u8>,
+    /// The last read of the window whose elements the call named, for `desktop_tree`. A matched
+    /// element's index is one of it. `None` when the call named none or no read of it succeeded.
+    pub snapshot_id: Option<SnapshotId>,
+    /// Whether the window holds more than that read took, so that an element nobody found can be
+    /// there.
+    pub truncated: bool,
 }
 
 /// What `desktop_selection` returns.
@@ -298,6 +313,10 @@ pub struct WaitForOutput {
 pub struct SelectionOutput {
     /// The text and its source, if anything was selected.
     pub selection: Option<Selection>,
+    /// Whether the selection may hold more than this text: what comes after it, or something that
+    /// is no text, such as a picture or a table. To put a new text in its place would delete that.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 /// What `desktop_insert_text` returns. Dictation records the length and category only.
