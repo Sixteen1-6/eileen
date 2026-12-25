@@ -674,13 +674,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
   alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer in two
   set-ups, the shell's own and that of a user who set whatever changes how a line is read or where
-  `cd` leads: the options, `CDPATH`, two of zsh's global aliases, and an encoding in which a
-  character can swallow the backslash after it. Some folders are links. The words, the order, the
-  folders and the files have to be the ones the reader said. On this Mac about 7,600 different
-  lines agreed in bash 3.2.57 and about 8,500 in zsh 5.9, in both set-ups; bash 5.3 runs them on
-  Linux.
-  Left out are the options that only make a line fail or end early, and zsh's `extended_glob`, for
-  which `HEAD^` is a pattern: the CLI turns it off before each line. A second test tries all the
+  `cd` leads: the options, `CDPATH` and two of zsh's global aliases. Some folders are links. The
+  words, the order, the folders and the files have to be the ones the reader said. On this Mac about
+  7,600 different lines agreed in bash 3.2.57 and about 8,500 in zsh 5.9, in both set-ups; bash 5.3
+  runs them on Linux.
+  Left out are the options that only make a line fail or end early; zsh's `extended_glob`, for
+  which `HEAD^` is a pattern: the CLI turns it off before each line; and an encoding such as
+  `zh_CN.eucCN`, in which a Mac's bash takes the quote after a character for a part of it: a
+  worker's environment holds none (`amend/worker-locale`). A second test tries all the
   commands that a shell says are its own, in some twenty shapes each: in no line that is read does
   one run what a word of it holds, or move the shell, but `cd`. A third holds what a shell makes of
   the lines that are left out.

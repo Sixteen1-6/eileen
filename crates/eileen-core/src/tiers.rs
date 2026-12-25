@@ -281,7 +281,7 @@ impl Why {
 
 impl Verdict {
     /// What the agent is told to write instead, when that settles every reason there is. Whoever
-    /// answers the call refuses it with these words and asks nobody.
+    /// would ask the user refuses the call with these words instead.
     #[must_use]
     pub fn rewrite(&self) -> Option<&'static str> {
         let mut rewrites = self.reasons.iter().map(|reason| reason.why.rewrite());

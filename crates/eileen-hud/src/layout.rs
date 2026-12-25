@@ -5,11 +5,11 @@
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
 //! nearest the corner (with a ring while the conversation window is open), the first run's row
 //! while it shows, the open approvals with Allow and Deny, the foreground lease, a "start it
-//! anyway" row per queued job, the open panel, what was heard, then the window a job works in. The
-//! rest stacks away from the strip on the overlay, nearest first, until the work area runs out: the
-//! indicators and the machine chip, who holds the input lock, what Eileen is saying, the jobs, then
-//! the suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
-//! monitor's DPI and the user's `hud.scale` together.
+//! anyway" row per queued job, the open panel, Back and "Save a test", what was heard, then the
+//! window a job works in. The rest stacks away from the strip on the overlay, nearest first, until
+//! the work area runs out: the indicators and the machine chip, who holds the input lock, what
+//! Eileen is saying, the jobs, then the suggestions. Sizes are written in device-independent pixels
+//! at 100 percent and scaled by the monitor's DPI and the user's `hud.scale` together.
 //!
 //! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
@@ -22,8 +22,7 @@
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
-//! grows to hold it. The Back button after a `Show` is not drawn: the state does not say when a
-//! window was shown.
+//! grows to hold it.
 
 mod first_run;
 mod intent;
