@@ -29,8 +29,8 @@
 //!   focus job, a restart, and a coding job's checkout, which the core does not send yet. And
 //!   [`worker_policy`], pure: what a worker may do, here and on a Mesh node (section 6.13).
 //! - [`guest`]: the agents outside Eileen that the user connected (section 2.19), pure and
-//!   cloneable: the key and the level of each, and what becomes of its calls. So far one that needs
-//!   the user's yes is refused, and a stop is to follow. `Core::step` does not use it yet.
+//!   cloneable: the key and the level of each, what becomes of its calls, and what the user is asked
+//!   about them. A stop is to follow, and `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
 //!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
