@@ -5,11 +5,14 @@
 //! - **The code is typed, never passed on.** A shell keeps what was typed and other programs read a
 //!   program's arguments, so the command to run on the other computer is shown without the code,
 //!   and that one asks for it.
-//! - **Each yes is a name.** On both computers the person sees the fingerprint of the other one,
-//!   to compare with what that one shows as its own, and goes on by calling it something, which
-//!   nobody does without reading the question.
+//! - **Each yes is a name.** Both computers show one value made of both keys
+//!   ([`Candidate::comparison`]). If it is the same on both, the person goes on by calling the
+//!   other one something, which nobody does without reading the question.
 //! - **Whoever joins is told what that allows** before the code is asked for (BUILD.md section
 //!   6.13).
+//! - **Being told to stop is a no**, unless both people have said yes by then. The other computer
+//!   may count the two as paired from there on, so this one finishes the pairing first
+//!   ([`Node::settled`]).
 //! - Nobody else is dialled meanwhile, and no agent runs: that is `eileen mesh serve`'s.
 //!
 //! # Prior art
@@ -21,26 +24,35 @@
 //! - Better here: both put the code into that command (croc calls it insecure and offers a variable
 //!   in its place). And both compare the two computers only when asked to, by a yes or no.
 
+mod words;
+
+use std::future::{Future, ready};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eileen_contracts::mesh::{AgentEnd, RouteOffer, StartAgent};
 use eileen_contracts::ports::ShutdownSignal as _;
 use eileen_mesh::conn::End;
 use eileen_mesh::host::{Host, Running, Session, SessionStarter};
 use eileen_mesh::link::{PairingCode, PublicKey};
-use eileen_mesh::roster::Paired;
-use eileen_mesh::serve::{Later, Listener, Network, Node, NodeError, Parts, Service, Tcp, Way};
+use eileen_mesh::roster::{Paired, Roster};
+use eileen_mesh::serve::{
+    Candidate, Later, Listener, Network, Node, NodeError, Parts, Service, Tcp, Way,
+};
 use eileen_runtime::cli::Process;
 use eileen_stdx::clock::Clock;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
+use self::words::{
+    ALLOWS, CODE, FINISHES, NAME, NOTHING, OTHER_TOO, PLACE, Side, Stage, TAKEN, TAKEN_BACK,
+    WRONG_CODE, invites,
+};
 use super::folder::{Folder, Held, draw};
 use super::talk::{Talk, is_somebody_there};
-use super::{MeshError, RELEASE, USUAL, cannot};
+use super::{MeshError, RELEASE, cannot};
 
 /// `eileen mesh pair`.
 pub(super) fn pair(at: SocketAddr) -> Result<(), MeshError> {
@@ -51,16 +63,13 @@ pub(super) fn pair(at: SocketAddr) -> Result<(), MeshError> {
     somebody("eileen mesh pair")?;
     let held = Folder::usual()?.hold()?;
     Process::scope(held.folder().path(), |process| {
-        let (node, listener) = process.enter(|root| {
-            let node = only_pairs(&held, root.clock, Box::new(Nobody))?;
-            Ok::<_, MeshError>((node, listen(at)?))
+        let (pairing, service, listener) = process.enter(|root| {
+            let (pairing, service) = Pairing::new(&held, root.clock, Box::new(Nobody))?;
+            Ok::<_, MeshError>((pairing, service, listen(at)?))
         })?;
         process.run("pairing", |shutdown| async move {
             let mut talk = Talk::here()?;
-            tokio::select! {
-                paired = shows_a_code(node, listener, at, &mut talk) => paired,
-                () = shutdown.wait() => Ok(()),
-            }
+            pairing.shows_a_code(service, (listener, at), &mut talk, shutdown.wait()).await
         })
     })
 }
@@ -70,44 +79,19 @@ pub(super) fn join(place: Option<String>) -> Result<(), MeshError> {
     somebody("eileen mesh join")?;
     let held = Folder::usual()?.hold()?;
     Process::scope(held.folder().path(), |process| {
-        let (node, _) = process.enter(|root| {
+        let (pairing, _) = process.enter(|root| {
             let tcp = Box::new(Tcp::default());
-            only_pairs(&held, root.clock, tcp)
+            Pairing::new(&held, root.clock, tcp)
         })?;
         process.run("pairing", |shutdown| async move {
             let mut talk = Talk::here()?;
-            tokio::select! {
-                joined = asks_for_a_code(&node, place, &mut talk) => joined,
-                () = shutdown.wait() => Ok(()),
-            }
+            pairing.asks_for_a_code(place, &mut talk, shutdown.wait()).await
         })
     })
 }
 
 fn somebody(command: &'static str) -> Result<(), MeshError> {
     if is_somebody_there() { Ok(()) } else { Err(MeshError::NobodyThere(command)) }
-}
-
-/// This computer's node while it only pairs.
-///
-/// # Errors
-///
-/// When what is kept about this computer cannot be used.
-pub fn only_pairs(
-    held: &Held,
-    clock: &Arc<dyn Clock>,
-    network: Box<dyn Network>,
-) -> Result<(Node, Service), MeshError> {
-    let clock = Arc::clone(clock);
-    Ok(Node::new(Parts {
-        roster: held.roster()?,
-        keep: held.keep(),
-        host: Host::new(Box::new(Nobody), Arc::clone(&clock)),
-        release: RELEASE.to_owned(),
-        random: Box::new(draw),
-        clock,
-        network,
-    })?)
 }
 
 /// Runs no agent, and reaches no computer.
@@ -168,68 +152,222 @@ fn address() -> Option<IpAddr> {
     (!own.is_loopback() && !own.is_unspecified()).then_some(own)
 }
 
-/// Shows a code, and lets in the computer it is typed on once the person calls it something. The
-/// `listener` listens `at` this address.
-///
-/// # Errors
-///
-/// When nobody came in time, or the two did not pair.
-pub async fn shows_a_code<W: Write + Send>(
-    (node, service): (Node, Service),
-    listener: Box<dyn Listener>,
-    at: SocketAddr,
-    talk: &mut Talk<W>,
-) -> Result<(), MeshError> {
-    let over = Notify::new();
-    let lets_in = async {
-        let done = lets_in(&node, at, talk).await;
-        over.notify_one();
-        done
-    };
-    let (done, ()) = tokio::join!(lets_in, service.run(Some(listener), over.notified()));
-    done
+/// One pairing, from this computer's side.
+#[derive(Debug)]
+pub struct Pairing<'a> {
+    held: &'a Held,
+    /// Who was paired before.
+    before: Roster,
+    /// Does nothing but pair.
+    node: Node,
+    /// How far the person here came.
+    stage: Mutex<Stage>,
 }
 
-async fn lets_in<W: Write + Send>(
-    node: &Node,
-    at: SocketAddr,
-    talk: &mut Talk<W>,
-) -> Result<(), MeshError> {
-    let (invite, place) = (node.invite(None)?, reached_at(at));
-    talk.say(&format!(
-        "On the other computer, run\n\n    eileen mesh join {place}\n\nand type this code there \
-         within a minute. It is good for one computer.\n\n    {}\n\nThis computer's fingerprint \
-         is\n\n    {}\n\nIf this computer asks whether eileen may take connections from others, \
-         allow it.\n",
-        invite.code().text(),
-        node.fingerprint()
-    ))?;
-    let guest = invite.guest().await.ok_or(MeshError::NobodyCame)?;
-    talk.say(&format!(
-        "A computer has the code. Its fingerprint is\n\n    {}\n\nLet it in only if the other \
-         computer shows the same one. Give it a name to let it in, or press only Enter to turn it \
-         away.",
-        guest.key().fingerprint()
-    ))?;
-    let others = others(node, guest.key());
-    let mut refused = false;
-    let answer = async {
-        let name = names(&others, talk).await;
-        refused = !matches!(name, Ok(Some(_)));
-        name.ok().flatten()
-    };
-    let settled = guest.settle(answer).await;
-    if refused {
-        return talk.say("It was turned away. Nothing changed.");
+impl<'a> Pairing<'a> {
+    /// One of the computer whose folder is `held`, and what runs while it shows a code.
+    ///
+    /// # Errors
+    ///
+    /// When what is kept about this computer cannot be used.
+    pub fn new(
+        held: &'a Held,
+        clock: &Arc<dyn Clock>,
+        network: Box<dyn Network>,
+    ) -> Result<(Self, Service), MeshError> {
+        let clock = Arc::clone(clock);
+        let (node, service) = Node::new(Parts {
+            roster: held.roster()?,
+            keep: held.keep(),
+            host: Host::new(Box::new(Nobody), Arc::clone(&clock)),
+            release: RELEASE.to_owned(),
+            random: Box::new(draw),
+            clock,
+            network,
+        })?;
+        let (before, stage) = (held.roster()?, Mutex::default());
+        Ok((Self { held, before, node, stage }, service))
     }
-    let paired = settled?;
-    // The other computer remembers where it reached this one.
-    let here = if at == USUAL { String::new() } else { format!(" --listen {at}") };
-    talk.say(&format!(
-        "{} is paired with this computer. Now run `eileen mesh serve{here}` here and `eileen mesh \
-         serve` there, and leave both running.",
-        paired.label()
-    ))
+
+    /// Shows a code, and lets in the computer it is typed on once the person calls it something.
+    /// The `listener` listens `at` this address. It is over at `stop` too.
+    ///
+    /// # Errors
+    ///
+    /// When nobody came in time, or the two did not pair.
+    pub async fn shows_a_code<W: Write + Send>(
+        &self,
+        service: Service,
+        (listener, at): (Box<dyn Listener>, SocketAddr),
+        talk: &mut Talk<W>,
+        stop: impl Future<Output = ()>,
+    ) -> Result<(), MeshError> {
+        let shows = async {
+            let over = Notify::new();
+            let lets_in = async {
+                let done = self.lets_in(at, talk).await;
+                over.notify_one();
+                done
+            };
+            tokio::join!(lets_in, service.run(Some(listener), over.notified())).0
+        };
+        tokio::select! {
+            biased;
+            done = shows => return done,
+            () = stop => {}
+        }
+        self.stopped(Side::Home(at), talk).await
+    }
+
+    /// Asks for the code that the computer at `place` shows, and joins that one. It is over at
+    /// `stop` too.
+    ///
+    /// # Errors
+    ///
+    /// When the two did not pair.
+    pub async fn asks_for_a_code<W: Write + Send>(
+        &self,
+        place: Option<String>,
+        talk: &mut Talk<W>,
+        stop: impl Future<Output = ()>,
+    ) -> Result<(), MeshError> {
+        tokio::select! {
+            biased;
+            done = self.joins(place, talk) => return done,
+            () = stop => {}
+        }
+        self.stopped(Side::Other, talk).await
+    }
+
+    async fn lets_in<W: Write + Send>(
+        &self,
+        at: SocketAddr,
+        talk: &mut Talk<W>,
+    ) -> Result<(), MeshError> {
+        let invite = self.node.invite(None)?;
+        talk.say(&invites(&reached_at(at), &invite.code().text()))?;
+        let guest = invite.guest().await.ok_or(MeshError::NobodyCame)?;
+        let answer = self.asks(Side::Home(at), guest.candidate(), talk);
+        let ended = guest.settle(answer).await;
+        self.over(Side::Home(at), ended, talk)
+    }
+
+    async fn joins<W: Write + Send>(
+        &self,
+        place: Option<String>,
+        talk: &mut Talk<W>,
+    ) -> Result<(), MeshError> {
+        talk.say(ALLOWS)?;
+        let place = match place {
+            Some(place) => place,
+            None => match talk.ask(PLACE).await? {
+                Some(typed) => typed,
+                None => return talk.say(NOTHING),
+            },
+        };
+        let ended = loop {
+            let Some(typed) = talk.ask(CODE).await? else { return talk.say(NOTHING) };
+            let code = match PairingCode::parse(&typed) {
+                Ok(code) => code,
+                Err(why) => {
+                    talk.say(&format!("That is no code: {why}."))?;
+                    continue;
+                }
+            };
+            let talks = &mut *talk;
+            let asks = move |candidate| self.asks(Side::Other, candidate, talks);
+            match self.node.join(&place, &code, None, asks).await {
+                Err(NodeError::NotPaired(End::TurnedAway)) if self.stage() == Stage::Before => {
+                    talk.say(WRONG_CODE)?;
+                }
+                ended => break ended,
+            }
+        };
+        self.over(Side::Other, ended, talk)
+    }
+
+    /// Asks the person here for a name for the computer they met, which is their yes to it.
+    async fn asks<W: Write + Send>(
+        &self,
+        side: Side,
+        candidate: Candidate,
+        talk: &mut Talk<W>,
+    ) -> Option<String> {
+        self.comes_to(Stage::Asked);
+        let name = self.names(side, candidate, talk).await;
+        // What cannot be shown or read is a no.
+        let name = name.ok().flatten();
+        self.comes_to(if name.is_some() { Stage::Yes } else { Stage::No });
+        name
+    }
+
+    /// What the person calls it, which is no other computer's name. `None` when they refuse it.
+    async fn names<W: Write + Send>(
+        &self,
+        side: Side,
+        candidate: Candidate,
+        talk: &mut Talk<W>,
+    ) -> Result<Option<String>, MeshError> {
+        let others = others(&self.node, candidate.key());
+        talk.say(&side.question(candidate.comparison()))?;
+        loop {
+            let Some(name) = talk.ask(NAME).await? else { return Ok(None) };
+            if !others.iter().any(|one| one.label().to_lowercase() == name.to_lowercase()) {
+                talk.say(OTHER_TOO)?;
+                return Ok(Some(name));
+            }
+            talk.say(TAKEN)?;
+        }
+    }
+
+    /// Says how it `ended`.
+    fn over<W: Write>(
+        &self,
+        side: Side,
+        ended: Result<Paired, NodeError>,
+        talk: &mut Talk<W>,
+    ) -> Result<(), MeshError> {
+        match ended {
+            Err(_) if self.stage() == Stage::No => talk.say(side.refused()),
+            Ok(paired) => talk.say(&side.paired(paired.label())),
+            Err(NodeError::NotPaired(end)) => {
+                Err(MeshError::NotPaired { end, said: side.ended(self.stage(), end) })
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The program was told to stop. That took the question away, and with it a yes that the other
+    /// person had not met with theirs. One that they had is finished first.
+    async fn stopped<W: Write>(&self, side: Side, talk: &mut Talk<W>) -> Result<(), MeshError> {
+        let both = tokio::select! {
+            biased;
+            () = self.node.settled() => false,
+            () = ready(()) => true,
+        };
+        if both {
+            // The terminal may be gone, which is a stop too. This is finished all the same.
+            drop(talk.say(FINISHES));
+            self.node.settled().await;
+        }
+        // The node also has a pairing that could not be stored, so the file says what came of it.
+        let said = match added(&self.before, &self.held.roster()?) {
+            Some(label) => format!("You both had said yes. {}", side.paired(&label)),
+            None if both => side.unsure(),
+            None if self.stage() == Stage::Yes => TAKEN_BACK.to_owned(),
+            None => NOTHING.to_owned(),
+        };
+        drop(talk.say(&format!("\n{said}")));
+        Ok(())
+    }
+
+    fn stage(&self) -> Stage {
+        *self.stage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn comes_to(&self, stage: Stage) {
+        *self.stage.lock().unwrap_or_else(PoisonError::into_inner) = stage;
+    }
 }
 
 /// The computers this one is paired with, but the one with this `key`.
@@ -238,95 +376,13 @@ fn others(node: &Node, key: PublicKey) -> Vec<Paired> {
     paired.filter(|one| one.key() != Some(key)).collect()
 }
 
-/// What the person calls the computer they were shown, which is none of the `others`. `None` when
-/// they refuse it.
-async fn names<W: Write + Send>(
-    others: &[Paired],
-    talk: &mut Talk<W>,
-) -> Result<Option<String>, MeshError> {
-    loop {
-        let Some(name) = talk.ask("Name:").await? else { return Ok(None) };
-        if !others.iter().any(|one| one.label().to_lowercase() == name.to_lowercase()) {
-            return Ok(Some(name));
-        }
-        talk.say("Another computer has that name already. Give this one its own.")?;
-    }
-}
-
-/// Asks for the code that the computer at `place` shows, and joins that one.
-///
-/// # Errors
-///
-/// When the two did not pair.
-pub async fn asks_for_a_code<W: Write + Send>(
-    node: &Node,
-    place: Option<String>,
-    talk: &mut Talk<W>,
-) -> Result<(), MeshError> {
-    talk.say(&format!(
-        "If you go on, the other computer can start agents on this one. They run programs here, \
-         and read and change files, with your own access, until you run `eileen mesh forget`.\n\n\
-         This computer's fingerprint is\n\n    {}\n",
-        node.fingerprint()
-    ))?;
-    let place = match place {
-        Some(place) => place,
-        None => match talk.ask("Where the other computer is, as it shows it (HOST:PORT):").await? {
-            Some(typed) => typed,
-            None => return talk.say("Nothing changed."),
-        },
+/// What the person calls the computer that was paired, or paired anew, since `before`. One that
+/// only told its id since then is as it was.
+fn added(before: &Roster, now: &Roster) -> Option<String> {
+    let is_same = |old: &Paired, one: &Paired| {
+        let same = old.key() == one.key() && old.label() == one.label();
+        same && old.home() == one.home() && old.reach() == one.reach()
     };
-    let home = loop {
-        let Some(typed) = talk.ask("Code (press only Enter to stop):").await? else {
-            return talk.say("Nothing changed.");
-        };
-        let code = match PairingCode::parse(&typed) {
-            Ok(code) => code,
-            Err(why) => {
-                talk.say(&format!("That is no code: {why}."))?;
-                continue;
-            }
-        };
-        let mut refused = false;
-        let joined = node.join(&place, &code, None, |key| {
-            let (refused, talk) = (&mut refused, &mut *talk);
-            async move {
-                let name = goes_on(node, key, talk).await;
-                *refused = !matches!(name, Ok(Some(_)));
-                name.ok().flatten()
-            }
-        });
-        match joined.await {
-            _ if refused => return talk.say("Nothing changed."),
-            Ok(home) => break home,
-            Err(NodeError::NotPaired(End::TurnedAway)) => {
-                talk.say("The code did not match. Look at it again.")?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    };
-    talk.say(&format!(
-        "This computer takes orders from {} now. Run `eileen mesh serve` here, and leave it \
-         running.",
-        home.label()
-    ))
-}
-
-/// What the person calls the computer that has the code, whose key this is. `None` when it is not
-/// the one they meant.
-async fn goes_on<W: Write + Send>(
-    node: &Node,
-    key: PublicKey,
-    talk: &mut Talk<W>,
-) -> Result<Option<String>, MeshError> {
-    talk.say(&format!(
-        "The code is right. The other computer's fingerprint is\n\n    {}\n\nGo on only if it \
-         shows the same one. Give it a name to take orders from it, or press only Enter to stop.",
-        key.fingerprint()
-    ))?;
-    let name = names(&others(node, key), talk).await?;
-    if name.is_some() {
-        talk.say("Now answer the question on the other computer, if you have not yet.")?;
-    }
-    Ok(name)
+    let is_new = |one: &&Paired| !before.paired().iter().any(|old| is_same(old, one));
+    now.paired().iter().find(is_new).map(|one| one.label().to_owned())
 }
