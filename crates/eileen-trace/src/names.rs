@@ -210,6 +210,9 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not let the process have more files open, so a connection or a child that
+    /// needs one past what it may have fails.
+    FILES_FEW = "files.few", Event, "core", parents: [Any], outlives: false, fields: ["error"];
     /// The OS would not deliver the stop signal `signal` names, so the run does not stop at it:
     /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];

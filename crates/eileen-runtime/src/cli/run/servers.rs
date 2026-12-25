@@ -18,8 +18,8 @@
 //!   answers itself (section 6.13).
 //! - **No pipes.** Where `eileen_supervisor::ipc` answers `Unsupported`, the run logs
 //!   `dispatcher.unserved` once and serves no dispatcher (section 3.3.8): a session's shim
-//!   cannot connect, and its start ends at the readiness check. Any other pipe failure, such as
-//!   a second Eileen holding the owner's pipe, ends the run at its start.
+//!   cannot connect, and its start ends at the readiness check. Any other pipe failure ends the
+//!   run at its start, and [`CliError::AlreadyRuns`] says when another Eileen has the owner's.
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
@@ -59,6 +59,9 @@ mod session_file;
 
 /// The pipe the owner's own Claude sessions reach the dispatcher by: one per machine.
 pub const OWNER_PIPE: &str = "eileen-dispatch-owner";
+
+/// What an error calls the owner's pipe.
+const OWNERS: &str = "the owner's dispatcher pipe";
 
 /// The shim's executable, beside Eileen's own.
 const SHIM: &str = "eileen-shim";
@@ -128,6 +131,8 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
+/// [`CliError::AlreadyRuns`] when another Eileen has the owner's pipe.
+///
 /// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written, or that this
 /// run may not have on this OS.
 ///
@@ -184,8 +189,12 @@ fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         );
         return Ok(Made { sessions, loopback, dispatcher: None });
     };
-    let Some(owner_door) = pipe_named(&owner_pipe, root, "the owner's dispatcher pipe")? else {
-        return Err(CliError::Wiring("the owner's dispatcher pipe: unsupported here".to_owned()));
+    let owner_door = match bound(&owner_pipe, root) {
+        Ok(Some(door)) => door,
+        Ok(None) => return Err(not_made(OWNERS, &IpcError::Unsupported)),
+        // Nothing but an Eileen takes this name.
+        Err(IpcError::NameTaken { .. }) => return Err(CliError::AlreadyRuns),
+        Err(error) => return Err(not_made(OWNERS, &error)),
     };
     let setup = dispatch::Setup {
         sessions: sessions.clone(),
@@ -215,11 +224,19 @@ pub(super) fn pipe_named(
     root: &Root<'_>,
     part: &'static str,
 ) -> Result<Option<OsPipe>, CliError> {
+    bound(name, root).map_err(|error| not_made(part, &error))
+}
+
+fn bound(name: &str, root: &Root<'_>) -> Result<Option<OsPipe>, IpcError> {
     match PipeServer::bind(name) {
         Ok(server) => Ok(Some(OsPipe { server, jobs: root.jobs.clone() })),
         Err(IpcError::Unsupported) => Ok(None),
-        Err(error) => Err(CliError::Wiring(format!("{part}: {error}"))),
+        Err(error) => Err(error),
     }
+}
+
+fn not_made(part: &str, why: &IpcError) -> CliError {
+    CliError::Wiring(format!("{part}: {why}"))
 }
 
 /// This run's token for the owner's own sessions.

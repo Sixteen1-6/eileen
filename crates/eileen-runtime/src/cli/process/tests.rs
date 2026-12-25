@@ -362,6 +362,22 @@ fn a_thread_has_a_moment_to_end_after_the_work_and_to_say_so() {
     drop(never);
 }
 
+/// macOS gives a program 256, fewer than its servers may have connections.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_process_lets_itself_have_enough_files_open() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let folder = Folder::new();
+    let before = getrlimit(Resource::Nofile);
+    setrlimit(Resource::Nofile, Rlimit { current: Some(256), ..before }).unwrap();
+    let during = Process::scope(&folder.0, |_process| {
+        Ok::<_, CliError>(getrlimit(Resource::Nofile).current)
+    });
+    let most = before.maximum.map_or(1024, |maximum| maximum.min(1024));
+    assert_eq!(during, Ok(Some(most)));
+}
+
 /// Neither its own caller checks nor a later run's could tell what it starts without that.
 #[test]
 fn a_process_that_cannot_keep_track_of_what_it_starts_does_no_work() {

@@ -1767,10 +1767,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
   - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
     the two lines yet.
-    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
-    the file does not keep one with another owner's pipe from starting beside it, so every run
-    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
-    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
+- `amend/node-process` (amendment, for `eileen mesh serve` of WP12): two things that every process
+  with servers and agents needs, which the review of the Mesh node found. `cli::Process` lets
+  itself have 1,024 files open as it starts (`eileen_supervisor::files`), since macOS gives a
+  program 256, and the servers' own limits allow more connections than that. And a second Eileen
+  says that Eileen runs already (`CliError::AlreadyRuns`), in place of naming a pipe.
+  - **Read.** Go (`src/syscall/rlimit.go` and `exec_libc2.go`, commit
+    [d202d3e](https://github.com/golang/go/tree/d202d3e015894fd6c6157e661238197cd142d12c)) and
+    Node.js (`src/node.cc`, commit
+    [da77de9](https://github.com/nodejs/node/tree/da77de94bdbc8a194cd7099b174af6d15cab2691)).
+    Ideas only; no code was copied.
+  - **Taken.** A program raises its own limit as it starts, and goes on where the system refuses.
+  - **Better here.** Both go as far up as the system lets them, and Go gives each child the old
+    limit back, since a program that waits with `select` cannot use a descriptor above 1023. Here
+    the limit stops at what `select` takes, so there is nothing to give back.
+  - **Tests.** `files::tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_lets_itself_have_enough_files_open`,
+    `cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`
+    and, in `cli::run::servers::tests::session_file`,
+    `a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that_has_it`.
 
 ## Surprises
 
