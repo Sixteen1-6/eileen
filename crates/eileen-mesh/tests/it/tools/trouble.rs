@@ -101,15 +101,17 @@ async fn an_agent_of_a_forgotten_computer_is_lost() {
 
 #[tokio::test(start_paused = true)]
 async fn an_agent_of_a_restarted_computer_is_lost_and_ends_a_wait() {
-    let world = World::new(&["Desk", "Laptop"]);
-    let there = world.start("Laptop", "work").await;
-    let gone = world.start("Desk", "work").await;
-    world.net.set(0, Way::Restarted);
-    let (waited, took) = world.wait(&[&there, &gone], 45).await;
-    assert_eq!((took, ids(&waited, "lost")), (Duration::ZERO, vec![gone.clone()]));
-    assert_eq!(ids(&waited, "working"), [there]);
-    let words = world.call("mesh_stop", json!({"agent": gone})).await.unwrap_err();
-    assert!(words.contains("An agent ends with the Eileen that ran it"), "{words}");
+    for way in [Way::Restarted, Way::Restarts] {
+        let world = World::new(&["Desk", "Laptop"]);
+        let there = world.start("Laptop", "work").await;
+        let gone = world.start("Desk", "work").await;
+        world.net.set(0, way);
+        let (waited, took) = world.wait(&[&there, &gone], 45).await;
+        assert_eq!((took, ids(&waited, "lost")), (Duration::ZERO, vec![gone.clone()]), "{way:?}");
+        assert_eq!(ids(&waited, "working"), [there]);
+        let words = world.call("mesh_stop", json!({"agent": gone})).await.unwrap_err();
+        assert!(words.contains("An agent ends with the Eileen that ran it"), "{words}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

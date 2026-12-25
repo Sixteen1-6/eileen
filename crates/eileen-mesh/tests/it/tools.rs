@@ -186,6 +186,8 @@ enum Way {
     Bare,
     /// It was started again, and has none of the agents it had.
     Restarted,
+    /// It is started again before it answers.
+    Restarts,
     /// It takes nothing in and says nothing.
     Silent,
     /// It does what it is asked, and says nothing.
@@ -302,7 +304,12 @@ impl Carry for Net {
                 Way::Refuses => return Err(Refusal::new(NOT_ALLOWED, "no agents here").into()),
                 Way::Silent => std::future::pending().await,
                 Way::Late(seconds) => sleep(SECOND * u32::try_from(seconds).unwrap()).await,
-                Way::There | Way::Bare | Way::Restarted | Way::Mute | Way::Garbled => {}
+                Way::There
+                | Way::Bare
+                | Way::Restarted
+                | Way::Restarts
+                | Way::Mute
+                | Way::Garbled => {}
             }
             let host = if way == Way::Restarted { &one.restarted } else { &one.host };
             let mut answer = host.ask(name, with)?;
@@ -312,6 +319,7 @@ impl Carry for Net {
             match way {
                 Way::Mute => std::future::pending().await,
                 Way::Garbled => Err(MeshError::Unreadable),
+                Way::Restarts => Err(MeshError::Restarted),
                 Way::There
                 | Way::Away
                 | Way::Forgotten

@@ -49,7 +49,7 @@ async fn a_wait_tells_apart_who_is_away_and_who_is_lost() {
     assert_eq!(one["machine"], "Laptop");
     assert!(one["why"].as_str().unwrap().contains("asleep"), "{one}");
     assert_eq!(other["machine"], json!(null));
-    assert!(other["why"].as_str().unwrap().contains("Laptop"), "{other}");
+    assert!(other["why"].as_str().unwrap().ends_with(": \"Laptop\""), "{other}");
 
     world.net.set(1, Way::There);
     let (waited, took) = world.wait(&[&works, &away, &nobody], 45).await;
@@ -139,16 +139,23 @@ async fn long_reports_share_what_the_short_ones_of_sixteen_agents_leave() {
 
 #[tokio::test(start_paused = true)]
 async fn sixteen_agents_with_long_names_all_have_their_place() {
-    let world = World::new(&["Desk"]);
     let [name, folder] = ["n".repeat(1_000), format!("/{}", "f".repeat(1_000))];
-    let args = json!({"machine": "Desk", "name": name, "folder": folder, "task": "work"});
-    let mut agents = Vec::new();
-    for _ in 0..16 {
-        let started = world.call("mesh_start", args.clone()).await.unwrap();
-        agents.push(started["agent"].clone());
+    let report = "tell everything ".repeat(800);
+    // None of them is ready, or half of them are, each with much to tell.
+    for (tasks, works) in [(["work", "work"], 16), (["work", &report], 8)] {
+        let world = World::new(&["Desk"]);
+        let mut agents = Vec::new();
+        for task in tasks {
+            let args = json!({"machine": "Desk", "name": name, "folder": folder, "task": task});
+            for _ in 0..8 {
+                let started = world.call("mesh_start", args.clone()).await.unwrap();
+                agents.push(started["agent"].clone());
+            }
+        }
+        let (waited, _) = world.wait(&agents.iter().collect::<Vec<_>>(), 1).await;
+        assert_eq!(ids(&waited, "working"), agents[..works]);
+        assert_eq!(ids(&waited, "ready"), agents[works..]);
     }
-    let (waited, _) = world.wait(&agents.iter().collect::<Vec<_>>(), 1).await;
-    assert_eq!(ids(&waited, "working"), agents);
 }
 
 #[tokio::test(start_paused = true)]
