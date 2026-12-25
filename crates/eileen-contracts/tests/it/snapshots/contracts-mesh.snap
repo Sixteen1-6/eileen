@@ -552,37 +552,127 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Bypass": {
-      "description": "One time that the user turned on the bypass mode, for agents on another computer.",
+      "description": "One time that the user turned on the bypass mode, for agents on another computer. A node does\nnot show one that says something it does not know.",
       "properties": {
-        "agent": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The only agent it covers; `None` for all that the sender started there, later ones too."
+        "covers": {
+          "$ref": "#/$defs/BypassCovers",
+          "description": "For which agents it is."
+        },
+        "ends": {
+          "$ref": "#/$defs/BypassEnds",
+          "description": "When it is over by itself. Somebody at either computer can end it before that."
         },
         "id": {
           "$ref": "#/$defs/BypassId",
           "description": "Its id."
-        },
-        "left_s": {
-          "description": "How many seconds are left; `None` until somebody turns it off. The two clocks may differ,\nso it is no time of day.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
         }
       },
       "required": [
-        "id"
+        "id",
+        "covers",
+        "ends"
       ],
       "type": "object"
+    },
+    "BypassCovers": {
+      "description": "For which agents on a node the bypass mode is.",
+      "oneOf": [
+        {
+          "description": "All that the sender started there, later ones too.",
+          "properties": {
+            "kind": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "This one, which was started there before. It is over with that agent.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId",
+              "description": "The agent."
+            },
+            "kind": {
+              "const": "one",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "agent"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Agents that this release cannot tell.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BypassEnds": {
+      "description": "When the bypass mode is over by itself.",
+      "oneOf": [
+        {
+          "description": "Never. It lasts until somebody turns it off.",
+          "properties": {
+            "kind": {
+              "const": "turned_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After this time. The two clocks may differ, so it is no time of day.",
+          "properties": {
+            "kind": {
+              "const": "after",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "How many seconds are left.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "At a time that this release cannot tell.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "InterruptAgent": {
       "description": "Ends what an agent is doing now.",
@@ -653,7 +743,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "answer": {
           "$ref": "#/$defs/PermitAnswer",
-          "description": "The answer."
+          "description": "The answer, and what a yes is for."
         },
         "by": {
           "$ref": "#/$defs/PermitBy",
@@ -666,7 +756,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "shown": {
-          "description": "The digest of the [`Want`] as the sender read it: BLAKE3, in hex, of its JSON as RFC 8785\nwrites that, without what is null and without [`Want::why`] and [`Want::waits_s`].",
+          "description": "The digest of the call as the sender read it, and of what that takes: BLAKE3, in hex, of the\n[`Want`]'s JSON as RFC 8785 writes that, without what is null and without [`Want::covers`],\n[`Want::why`] and [`Want::waits_s`].",
           "type": "string"
         },
         "words": {
@@ -690,8 +780,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "The answer to what an agent wants.",
       "oneOf": [
         {
-          "const": "allow",
-          "description": "It may.",
+          "const": "allow_once",
+          "description": "It may make this one call.",
+          "type": "string"
+        },
+        {
+          "const": "allow_same",
+          "description": "It may make this call, and the same one again ([`WantCovers::SameCall`]). Only the person\ncan say so, and only to a want that offers it. What the bypass mode or a finger allowed is\none call, so nothing of the mode counts once it is over.",
           "type": "string"
         },
         {
@@ -716,7 +811,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "bypass",
-          "description": "The bypass mode, with the person's finger too where [`WantNeed::Finger`] asks for that.",
+          "description": "The bypass mode. Where a call takes that and the finger, the person gave the finger too.",
           "type": "string"
         },
         {
@@ -897,11 +992,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Want": {
-      "description": "A call that an agent may make only with a permission, as a person is to read it. A field that a\nlater release adds here counts in [`PermitAgent::shown`] too, so an Eileen that does not know it\ncannot say yes to it.",
+      "description": "A call that an agent may make only with a permission, as a person is to read it.\n\nA field that a later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that\ndoes not know it cannot say yes to it. Such a field is an `Option`, and null where it says\nnothing. A word that a later release adds carries no data, or an older Eileen could not read the\npage that it is on.",
       "properties": {
         "covers": {
           "$ref": "#/$defs/WantCovers",
-          "description": "What a yes is for."
+          "description": "The most that a yes can be for. The answer says what it is for."
         },
         "folder": {
           "description": "The folder the call works in.",
@@ -909,7 +1004,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "x-eileen-text": "untrusted"
         },
         "needs": {
-          "description": "What it takes, all of it.",
+          "description": "What it takes, all of it. Nobody can say yes where this is empty.",
           "items": {
             "$ref": "#/$defs/WantNeed"
           },
@@ -953,7 +1048,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "WantCovers": {
-      "description": "What a yes is for.",
+      "description": "What a yes can be for.",
       "oneOf": [
         {
           "const": "this_call",
@@ -967,7 +1062,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "other",
-          "description": "More than this release knows of, so nobody can say yes to it here.",
+          "description": "Something that this release does not know. A yes for this one call can still be given.",
           "type": "string"
         }
       ]
@@ -982,7 +1077,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "finger",
-          "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.",
+          "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.\nIt is a yes as well.",
           "type": "string"
         },
         {
