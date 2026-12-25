@@ -57,6 +57,8 @@ const PARTS: &[(&str, &[(&str, &str)])] = &[
 ];
 /// The one of them that is no text.
 const REPLACE_ALL: &str = "replace_all";
+/// Why the CLI asks for what Eileen would let run.
+pub(super) const CLI_ASKS: &str = "Claude Code itself asks before it does this.";
 /// The name of a whole input of which no part has one.
 const INPUT: &str = "input";
 /// The name of what is left of any other.
@@ -72,8 +74,7 @@ pub(super) fn want(
     verdict: &Verdict,
     itself: bool,
 ) -> Option<Want> {
-    // The contract's limit for all of it, so what waits here is small.
-    if tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES {
+    if is_too_long(tool, input) {
         return None;
     }
     let reasons = &verdict.reasons;
@@ -91,6 +92,30 @@ pub(super) fn want(
         why: why(reasons, itself),
         waits_s,
     })
+}
+
+/// What the home is asked about the call of `tool` with `input` in `folder`, which the CLI asks for by
+/// itself. `None` when it is too long. That is for the bypass mode alone: outside its own bypass, the
+/// CLI refuses it and asks nobody.
+pub(super) fn of_the_cli(tool: &str, input: &Value, folder: &str) -> Option<Want> {
+    if is_too_long(tool, input) {
+        return None;
+    }
+    Some(Want {
+        tool: text(tool),
+        folder: text(folder),
+        shows: shows(tool, input),
+        needs: vec![WantNeed::Bypass],
+        covers: WantCovers::ThisCall,
+        why: vec![WantReason { rule: text("cli_asks"), text: text(CLI_ASKS), about: None }],
+        waits_s: MODE_WITHIN_S,
+    })
+}
+
+/// Whether nobody can be asked about a call of `tool` with `input`: it is over the contract's limit
+/// for all of it. So what waits here is small.
+fn is_too_long(tool: &str, input: &Value) -> bool {
+    tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES
 }
 
 /// What the call of `want` is known by when it comes again: all of it but what the agent says about

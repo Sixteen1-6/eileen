@@ -1,12 +1,14 @@
 //! Draws what an agent's session and its home do, in any order, and checks what must hold in every
 //! one. The home is the real book of a node, so this also says that the two agree.
 
+mod run;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{
     AgentEntry, AgentPage, AgentState, AnswerAgent, InterruptAgent, PermitAgent, PermitAnswer,
-    PermitBy, ReadAgent, RouteOffer, StartAgent, TellAgent, WantCovers, WantNeed, name,
+    PermitBy, PermitEnd, ReadAgent, RouteOffer, StartAgent, TellAgent, WantCovers, WantNeed, name,
 };
 use eileen_mesh::agents::{Agents, Order};
 use eileen_mesh::node::{BAD_REQUEST, MachineId};
@@ -14,6 +16,7 @@ use eileen_mesh::permit::digest;
 use proptest::prelude::*;
 use serde_json::to_value;
 
+use self::run::Run;
 use super::permits::{asks_for, permission, shell_use};
 use super::*;
 
@@ -60,6 +63,8 @@ enum Step {
     Hear,
     /// Time passes, in seconds.
     Wait(u32),
+    /// The home turns the bypass mode on, or off again.
+    Mode,
     /// The agent has to end.
     End,
 }
@@ -81,6 +86,7 @@ fn step() -> impl Strategy<Value = Step> {
         5 => (0_usize..4).prop_map(Step::Answer),
         6 => permit(),
         4 => Just(Step::Interrupt),
+        3 => Just(Step::Mode),
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
             4 => Just(Step::Stray),
@@ -140,6 +146,14 @@ struct World {
     mute: bool,
     /// Its CLI may read a shell line in its own way.
     old: bool,
+    /// Its CLI is in its own bypass, and whether it still asks about each line there by itself.
+    in_bypass: bool,
+    strict: bool,
+    /// How often its model was told of the bypass mode, what it was told beside each use, and what
+    /// it read last: the number of that, and whether the mode is on.
+    told: usize,
+    beside: BTreeMap<u64, (usize, bool)>,
+    knows: (usize, bool),
     /// The uses its turn waits for, and whether each is one of `ask_user`.
     uses: BTreeMap<u64, bool>,
     /// The turn that each use belongs to.
@@ -179,8 +193,10 @@ struct World {
     wants: BTreeMap<u64, (Want, u64)>,
     allowed: BTreeSet<u64>,
     lasting: BTreeSet<u64>,
-    /// Whether it knows the bypass mode.
+    /// Whether it knows the bypass mode, whether that is on, and whether the agent has heard so.
     knows_mode: bool,
+    mode: bool,
+    heard_mode: bool,
     /// What the home said and the agent has not read.
     orders: VecDeque<Told>,
     messages: Vec<String>,
@@ -193,8 +209,26 @@ struct World {
 
 impl Out for World {
     fn effect(&mut self, effect: Effect) {
+        if let Effect::Hook(_, HookReply::PreToolUse { request, decision }) = &effect
+            && let HookDecision::Tell { words }
+            | HookDecision::Ask { words: Some(words), .. }
+            | HookDecision::Deny { reason: words } = decision
+            && let Some(news) = self.news(words)
+        {
+            if self.uses.contains_key(request) {
+                self.beside.insert(*request, news);
+            } else {
+                // The session gave up on this one meanwhile, which the agent cannot know.
+                self.knows = news;
+            }
+        }
         match read(effect) {
-            Act::Command(WorkerCmd::Start(_)) => {}
+            Act::Command(WorkerCmd::Start(spec)) => self.in_bypass = spec.bypass,
+            Act::Command(WorkerCmd::SetBypass { on }) => {
+                assert_ne!(self.in_bypass, on, "it is told of a change");
+                self.in_bypass = on;
+                self.written.push_back(WorkerEvent::Bypass { on });
+            }
             Act::Command(WorkerCmd::Bind(task)) => self.line(task.task),
             Act::Command(WorkerCmd::Prompt { text }) => self.line(text),
             Act::Command(WorkerCmd::Interrupt) => {
@@ -214,6 +248,8 @@ impl Out for World {
                     let args = json!({ "question": format!("Shall I do {}?", number % 2) });
                     self.calls.insert(call_id(number), number);
                     self.flight.push_back(call(number, ASK_USER, args));
+                } else if passes && self.asks_by_itself(number) {
+                    self.asks_about(number);
                 } else {
                     self.result(number, passes);
                 }
@@ -225,9 +261,7 @@ impl Out for World {
                 assert!(!self.is_free(line), "{line:?} needs no yes");
                 // It asks for nothing that it gave up on meanwhile.
                 if self.uses.contains_key(&number) {
-                    let asks = asks_for(number, "Bash", &input(number, line));
-                    self.calls.insert(call_id(number), number);
-                    self.flight.push_back(call(number, APPROVE, asks));
+                    self.asks_about(number);
                 }
             }
             Act::Reply(call, text, answered) if self.is_for_a_permission(call) => {
@@ -242,6 +276,10 @@ impl Out for World {
                     }
                     Err(why) if why.starts_with("This was withdrawn") => {
                         self.withdrawn.push(number);
+                    }
+                    // Its home does not hear of this one.
+                    Err(why) if why.starts_with("Too many") => {
+                        self.wanted.insert(number);
                     }
                     Err(_) => {}
                 }
@@ -259,10 +297,7 @@ impl Out for World {
                 self.result(number, answered);
             }
             Act::Command(
-                WorkerCmd::SetBypass { .. }
-                | WorkerCmd::Recycle
-                | WorkerCmd::RemoveWorktree
-                | WorkerCmd::RestoreSnapshot { .. },
+                WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. },
             )
             | Act::Report(_)
             | Act::Ask(..)
@@ -301,6 +336,11 @@ impl Out for World {
         self.see(&news);
         news.last().map(|entry| entry.seq).ok_or(CannotAsk::TooMany)
     }
+
+    fn covered(&mut self) -> Covered {
+        self.heard_mode = self.mode;
+        if self.mode { Covered::UntilOff } else { Covered::No }
+    }
 }
 
 impl World {
@@ -328,8 +368,19 @@ impl World {
         !self.written.is_empty() || (begins && !self.shown && !self.mute && !self.gone)
     }
 
+    /// What these `words` for the model say of the bypass mode, if anything.
+    fn news(&mut self, words: &str) -> Option<(usize, bool)> {
+        let on = words.contains("has turned on the bypass mode");
+        let over = words.contains("the bypass mode is over");
+        assert!(!(on && over), "{words}");
+        self.told += usize::from(on || over);
+        (on || over).then_some((self.told, on))
+    }
+
     fn line(&mut self, text: String) {
         assert!(self.ready && !self.in_turn && self.lines.is_empty(), "one turn at a time");
+        self.knows = self.news(&text).unwrap_or(self.knows);
+        assert_eq!(self.knows.1, self.heard_mode, "its model knows what holds");
         self.turns.push(text.clone());
         self.lines.push_back(text);
     }
@@ -373,6 +424,7 @@ impl World {
         self.in_turn = false;
         self.interrupted = false;
         self.uses.clear();
+        self.beside.clear();
     }
 
     /// It asks about a use of a tool in its turn: `line` in its shell, or `tool`.
@@ -398,6 +450,21 @@ impl World {
         }
     }
 
+    /// Whether the CLI asks for a permission for its use `number` that Eileen lets run.
+    fn asks_by_itself(&self, number: u64) -> bool {
+        self.in_bypass
+            && self.strict
+            && self.ran.contains_key(&number)
+            && self.uses.contains_key(&number)
+    }
+
+    /// The CLI asks for a permission for its use `number`, a line in its shell.
+    fn asks_about(&mut self, number: u64) {
+        let asks = asks_for(number, "Bash", &input(number, self.ran[&number]));
+        self.calls.insert(call_id(number), number);
+        self.flight.push_back(call(number, APPROVE, asks));
+    }
+
     /// A call for a permission arrives that fits no use: the last one's with another line.
     fn forge(&mut self) {
         let of = self.ran.keys().next_back().copied().unwrap_or_default();
@@ -411,6 +478,9 @@ impl World {
     /// A use is over, if its turn still waits for it.
     fn result(&mut self, number: u64, ok: bool) {
         if self.uses.remove(&number).is_some() {
+            // In a turn that was interrupted, the model may never read it.
+            let news = self.beside.remove(&number).filter(|_| !self.interrupted);
+            self.knows = self.knows.max(news.unwrap_or_default());
             let tool_use_id = used(number);
             self.written.push_back(WorkerEvent::ToolResult { tool_use_id, ok, observed: None });
         }
@@ -504,235 +574,6 @@ impl World {
     }
 }
 
-struct Run {
-    agent: Agent,
-    world: World,
-    now: Duration,
-}
-
-impl Run {
-    fn new(mut world: World) -> Self {
-        let task = "the task".to_owned();
-        let start = StartAgent {
-            agent: AGENT,
-            route: Route::CLAUDE,
-            label: "fixer".to_owned(),
-            folder: String::new(),
-            model: None,
-            task: task.clone(),
-        };
-        world.order(name::START, to_value(start).unwrap());
-        world.messages.push(task.clone());
-        let begin = Begin { task, reads_lines: world.old, ..begin() };
-        let agent = Agent::begin(begin, &mut world);
-        Self { agent, world, now: Duration::ZERO }
-    }
-
-    fn heard(&mut self, heard: Heard) {
-        self.agent.heard(heard, self.now, &mut self.world);
-    }
-
-    fn step(&mut self, step: Step) {
-        match step {
-            Step::Go => self.world.go(),
-            Step::Write => self.world.uses("Write", None),
-            Step::Run(which) => self.world.uses("Bash", LINES.get(which).copied()),
-            Step::Ask => self.world.uses(ASK_USER_THERE, None),
-            Step::Forge => self.world.forge(),
-            Step::GiveUp(which) => {
-                let number = self.world.uses.keys().cycle().nth(which).copied();
-                if let Some(number) = number {
-                    self.world.result(number, false);
-                }
-            }
-            Step::Done => self.world.done(),
-            Step::Fail => self.world.fail(false),
-            Step::SignedOut => self.world.fail(true),
-            Step::Stray => self.stray(),
-            Step::Crash => {
-                self.world.broke = true;
-                self.world.exit(Some(1));
-            }
-            Step::Read => self.read(),
-            Step::Arrive => self.arrive(),
-            Step::Tell => {
-                let number = self.world.new_number();
-                let input = AgentInputId::from_parts(1, number.into());
-                let text = format!("message {number};");
-                let tell = TellAgent { agent: AGENT, input, text: text.clone() };
-                if self.world.order(name::TELL, to_value(tell).unwrap()) {
-                    self.world.messages.push(text);
-                }
-            }
-            Step::Answer(which) => {
-                let Some(question) = self.world.open.iter().cycle().nth(which).copied() else {
-                    return;
-                };
-                let text = format!("answer {};", self.world.new_number());
-                let answers = vec![text.clone()];
-                let answer = AnswerAgent { agent: AGENT, question, answers };
-                let answer = to_value(answer).unwrap();
-                assert!(self.world.order(name::ANSWER, answer), "it was open");
-                self.world.answers.insert(text, self.world.questions[&question]);
-            }
-            Step::Permit(which, answer, by) => self.permit(which, answer, by),
-            Step::Interrupt => {
-                let input = AgentInputId::from_parts(1, self.world.new_number().into());
-                let interrupt = InterruptAgent { agent: AGENT, input };
-                self.world.order(name::INTERRUPT, to_value(interrupt).unwrap());
-            }
-            Step::Hear => {
-                if let Some(told) = self.world.orders.pop_front() {
-                    let stops = matches!(told, Told::Interrupt) && self.agent.turn.is_some();
-                    self.world.told_to_stop |= stops;
-                    self.agent.told(told, self.now, &mut self.world);
-                }
-            }
-            Step::Wait(seconds) => self.wait(Duration::from_secs(seconds.into())),
-            Step::End => {
-                self.world.stopped = true;
-                self.agent.end(AgentEnd::Stopped, self.now, &mut self.world);
-            }
-        }
-    }
-
-    /// The home answers one of the open requests, with what it can say to that one.
-    fn permit(&mut self, which: usize, answer: PermitAnswer, by: PermitBy) {
-        let Some((request, (want, number))) = self.world.wants.iter().cycle().nth(which) else {
-            return;
-        };
-        let number = *number;
-        let by = if want.needs.contains(&WantNeed::Bypass) { PermitBy::Bypass } else { by };
-        let may_last = want.covers == WantCovers::SameCall && by == PermitBy::Person;
-        let lasts = answer == PermitAnswer::AllowSame;
-        let answer = if lasts && !may_last { PermitAnswer::AllowOnce } else { answer };
-        let shown = digest(want).unwrap();
-        let permit =
-            PermitAgent { agent: AGENT, request: *request, shown, answer, by, words: None };
-        assert!(self.world.order(name::PERMIT, to_value(permit).unwrap()), "it was open");
-        if answer != PermitAnswer::Deny {
-            self.world.allowed.insert(number);
-        }
-        if answer == PermitAnswer::AllowSame {
-            self.world.lasting.insert(number);
-        }
-    }
-
-    fn read(&mut self) {
-        if let Some(event) = self.world.written.pop_front() {
-            self.world.seen |= matches!(event, WorkerEvent::Init { .. });
-            if let WorkerEvent::ToolResult { tool_use_id, .. } = &event {
-                self.world.settled.insert(tool_use_id.clone());
-            }
-            self.heard(Heard::Did(event));
-        }
-    }
-
-    fn arrive(&mut self) {
-        if let Some(heard) = self.world.flight.pop_front() {
-            if let Heard::Call(id, _) = &heard {
-                self.world.taking = self.world.calls.get(id).copied();
-            }
-            self.heard(heard);
-            if let Some(number) = self.world.taking.take()
-                && self.world.ran.contains_key(&number)
-            {
-                let asked = self.world.wanted.contains(&number) || self.agent.ending.is_some();
-                assert!(asked || !self.world.waits_for(number), "nobody asked for use {number}");
-            }
-        }
-    }
-
-    /// The agent reads it while it is idle. In a turn it could not tell it from the turn's own.
-    fn stray(&mut self) {
-        let world = &self.world;
-        let at_rest = world.lines.is_empty() && world.written.is_empty() && !world.in_turn;
-        if at_rest && world.shown && !world.gone {
-            self.heard(Heard::Did(done(false, "Nobody asked for this.")));
-        }
-    }
-
-    fn wait(&mut self, time: Duration) {
-        let until = self.now + time;
-        while let Some(due) = self.agent.due().filter(|due| *due <= until) {
-            if self.agent.init_by() == Some(due) && self.world.has_more() {
-                // The agent would have read that long before.
-                self.world.go();
-                self.read();
-                continue;
-            }
-            self.now = due;
-            self.agent.tick(due, &mut self.world);
-            self.heed();
-            if self.is_over() {
-                return;
-            }
-        }
-        self.now = until;
-    }
-
-    /// Before the next interrupt is due, the session has long begun with the message it is for, or
-    /// done what the last one said.
-    fn heed(&mut self) {
-        if self.agent.interrupted().is_some() {
-            self.world.go();
-            if self.world.interrupted {
-                self.world.done();
-            }
-            while !self.world.written.is_empty() {
-                self.read();
-            }
-        }
-    }
-
-    const fn is_over(&self) -> bool {
-        self.agent.over().is_some()
-    }
-
-    /// The session does all that it has to, and nobody asks or says anything more.
-    fn rest(&mut self) {
-        let steps =
-            [Step::Hear, Step::Go, Step::Arrive, Step::Read, Step::Wait(50_000), Step::Done];
-        for step in steps.into_iter().cycle().take(3000) {
-            let idle = self.agent.turn.is_none() && self.world.orders.is_empty();
-            let rests = self.is_over() || (idle && self.agent.ending.is_none() && !self.world.gone);
-            if rests && self.world.flight.is_empty() {
-                break;
-            }
-            self.step(step);
-            self.check();
-        }
-    }
-
-    /// What holds between any two steps.
-    fn check(&mut self) {
-        let withdrawn = mem::take(&mut self.world.withdrawn);
-        // One that ends is the host's to record.
-        if self.agent.ending.is_some() || self.is_over() {
-            return;
-        }
-        for number in withdrawn {
-            let waits = self.world.waits_for(number);
-            assert!(!waits, "the session still waits for the answer to use {number}");
-        }
-        if !self.world.orders.is_empty() {
-            return;
-        }
-        let open: BTreeSet<_> = self.agent.open.keys().copied().collect();
-        assert_eq!(self.world.open, open, "the home may answer what a call waits for");
-        let left =
-            open.iter().find(|open| self.world.settled.contains(&used(self.world.questions[open])));
-        assert_eq!(left, None, "the session waits for this answer no more");
-        let wants: Vec<_> = self.world.wants.keys().collect();
-        let open: Vec<_> = self.agent.permits.open.keys().collect();
-        assert_eq!(wants, open, "the home may answer what a call waits for");
-        let left = self.world.wants.values().find(|(_, number)| !self.world.waits_for(*number));
-        assert_eq!(left, None, "the session waits for this permission no more");
-        let state = self.world.state();
-        assert_eq!(state == AgentState::Idle, self.agent.turn.is_none(), "{state:?}");
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
 
@@ -742,10 +583,13 @@ proptest! {
         begun in prop::bool::weighted(0.8),
         deaf in prop::bool::weighted(0.1),
         mute in prop::bool::weighted(0.05),
-        knows_mode in prop::bool::ANY,
+        (knows_mode, mode, strict) in (prop::bool::ANY, prop::bool::ANY, prop::bool::ANY),
         old in prop::bool::weighted(0.2),
     ) {
-        let mut run = Run::new(World { deaf, mute, old, knows_mode, ..World::default() });
+        let mode = mode && knows_mode;
+        let world = World { deaf, mute, old, knows_mode, mode, strict, ..World::default() };
+        let mut run = Run::new(world);
+        let under = run.world.in_bypass;
         if begun {
             // It is at work on its task, so that more of the steps are about what comes then.
             for step in [Step::Go, Step::Read, Step::Go, Step::Go, Step::Read] {
@@ -775,6 +619,8 @@ proptest! {
             return Ok(());
         }
         prop_assert_eq!(world.state(), AgentState::Idle);
+        prop_assert_eq!(world.knows.1, world.mode, "the model knows whether the mode is on");
+        prop_assert_eq!(world.in_bypass, world.mode && under, "and so does the CLI");
         prop_assert_eq!(world.ended, world.messages.len(), "one end for each message");
         prop_assert_eq!(world.turns.len(), world.messages.len(), "one turn for each message");
         for (turn, message) in world.turns.iter().zip(&world.messages) {

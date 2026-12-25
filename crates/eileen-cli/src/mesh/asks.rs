@@ -297,7 +297,7 @@ impl Asks {
         // One that waits for a wider window is shown now, or they are told of that window again.
         let waits = self.open.iter().any(|ask| ask.stage == Stage::Waits);
         let is_narrow = mem::take(&mut self.narrow) && waits;
-        (!is_narrow).then(|| "Nothing waits for your answer.".to_owned())
+        (!is_narrow).then(|| NOTHING_WAITS.to_owned())
     }
 
     /// The system's check has `ended`, and its window has gone.
@@ -659,6 +659,7 @@ impl Asks {
     }
 }
 
+const NOTHING_WAITS: &str = "Nothing waits for your answer.";
 const EARLY: &str = "That was typed before the request above could be read, so it does not count. \
                      Type it again.";
 const NO_WORDS: &str = "The agent hears no words beside a yes, so that does not count. Type `yes` \

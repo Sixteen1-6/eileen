@@ -1,5 +1,6 @@
-//! The terminal of `eileen mesh serve` while that runs: who comes and goes, and beside it what the
-//! agents elsewhere want a permission for, as [`Asks`] says.
+//! The terminal of `eileen mesh serve` while that runs: who comes and goes, beside it what the
+//! agents elsewhere want a permission for, as [`Asks`] says, and whether everything is allowed for
+//! those that run here, as [`Board`] says.
 //!
 //! - **It has a thread of its own.** Whoever writes to a terminal waits for as long as somebody
 //!   selects text in it or has stopped it with Ctrl+S. The node with its connections and its agents
@@ -28,7 +29,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
 use super::answer::{Answer, Yes};
-use super::{Asks, Key, Out};
+use super::{Asks, Key, NOTHING_WAITS, Out};
+use crate::mesh::mode::is_off;
+use crate::mesh::mode::node::Board;
 use crate::mesh::talk::{Talk, Typed};
 use crate::wiring::person::{Person, Question, Unasked};
 
@@ -37,35 +40,50 @@ const WINDOW_GOES: Duration = Duration::from_secs(3);
 /// The most ends of checks and answers that wait to be heard.
 const MAX_DONE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
-/// Shows in `talk` what `says` makes of each event, until `over`. With an asker it also asks that
-/// person what the agents want, and answers for them. Dropping what this gives stops nothing.
+const NOT_ON: &str = "The bypass mode is not on here.";
+
+/// Shows in `talk` what `says` makes of each event and what is on the `board`, until `over`. With an
+/// asker it also asks that person what the agents want, and answers for them. Dropping what this
+/// gives stops nothing.
 pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
     talk: Talk<W>,
     asker: Option<(Permits, Person)>,
+    board: Board,
     events: broadcast::Receiver<MeshEvent>,
     says: impl Fn(&MeshEvent) -> Option<String> + Send + 'static,
     over: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     spawn_blocking("mesh.terminal", move || {
-        Handle::current().block_on(runs(talk, asker, events, says, over));
+        Handle::current().block_on(runs(talk, asker, board, events, says, over));
     })
 }
 
 async fn runs<W: Write>(
     mut talk: Talk<W>,
     asker: Option<(Permits, Person)>,
+    mut board: Board,
     mut events: broadcast::Receiver<MeshEvent>,
     says: impl Fn(&MeshEvent) -> Option<String>,
     over: impl Future<Output = ()>,
 ) {
     if let Some((permits, person)) = asker {
-        return Terminal::new(talk, permits, person).runs(events, says, over).await;
+        return Terminal::new(talk, board, permits, person).runs(events, says, over).await;
     }
-    let mut over = pin!(over);
+    let (mut over, mut listens) = (pin!(over), true);
     loop {
         tokio::select! {
             biased;
             () = &mut over => return,
+            typed = talk.typed(), if listens => {
+                listens = typed.is_some();
+                if let Some(Typed { line, .. }) = typed
+                    && !board.takes(&line)
+                    && !line.is_empty()
+                {
+                    drop(talk.say(if is_off(&line) { NOT_ON } else { NOTHING_WAITS }));
+                }
+            }
+            () = board.news() => board.shows(&mut talk),
             line = next(&mut events, &says) => if let Some(line) = line {
                 // Nobody can read it when it cannot be written.
                 drop(talk.say(&line));
@@ -138,16 +156,17 @@ enum Done {
 
 struct Terminal<W: Write, S> {
     asks: Asks,
+    board: Board,
     hands: Hands<W, S>,
     done: Receiver<Done>,
 }
 
 impl<W: Write, S: Source> Terminal<W, S> {
-    fn new(talk: Talk<W>, source: S, person: Person) -> Self {
+    fn new(talk: Talk<W>, board: Board, source: S, person: Person) -> Self {
         let (tells, done) = channel::bounded("mesh.asks", MAX_DONE);
         let (source, start) = (Arc::new(source), Instant::now());
         let hands = Hands { talk, start, source, person, tells, check: None };
-        Self { asks: Asks::default(), hands, done }
+        Self { asks: Asks::default(), board, hands, done }
     }
 
     async fn runs(
@@ -171,11 +190,13 @@ impl<W: Write, S: Source> Terminal<W, S> {
                 typed = self.hands.talk.typed(), if listens => {
                     listens = typed.is_some();
                     let now = self.hands.now();
-                    if let Some(Typed { line, at }) = typed {
-                        let at = at.saturating_duration_since(self.hands.start);
-                        self.asks.typed(&line, at, now, &mut self.hands);
-                    } else {
-                        self.asks.leave(now, &mut self.hands);
+                    match typed {
+                        Some(Typed { line, .. }) if self.board.takes(&line) => {}
+                        Some(Typed { line, at }) => {
+                            let at = at.saturating_duration_since(self.hands.start);
+                            self.asks.typed(&line, at, now, &mut self.hands);
+                        }
+                        None => self.asks.leave(now, &mut self.hands),
                     }
                 }
                 Some(done) = self.done.recv() => {
@@ -187,6 +208,7 @@ impl<W: Write, S: Source> Terminal<W, S> {
                         }
                     }
                 }
+                () = self.board.news() => self.board.shows(&mut self.hands.talk),
                 line = next(&mut events, &says) => {
                     if let Some(line) = line {
                         drop(self.hands.talk.say(&line));

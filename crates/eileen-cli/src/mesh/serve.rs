@@ -14,12 +14,17 @@
 //!   goes. The rest is in the logs.
 //! - **It asks the person** what the agents that this computer started elsewhere want a permission
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
-//!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
-//!   does not read the terminal either: in the background it would be stopped for that.
+//!   that is missing it does not offer to ask, so the other computers say no by themselves.
+//! - **It shows the bypass mode** that the computer it joined has turned on for the agents here, and
+//!   whoever sits here ends it with a line (`mode::node`). Where its output goes to no terminal,
+//!   nobody would see it, and it allows nothing here.
+//! - **It reads its terminal in the foreground alone.** In the background it would be stopped for
+//!   that.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::future::{Future, pending};
-use std::io::{self, Write};
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::pin;
@@ -46,6 +51,7 @@ use super::asks::{name, terminal};
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
+use super::mode::node::halves;
 use super::pairing::{listen, reached_at};
 use super::starter::{self, Door, owner_pipe};
 use super::talk::{Talk, is_somebody_there, may_read};
@@ -75,8 +81,8 @@ pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
         })?;
         // A computer that gives no orders asks nobody anything.
         let person = if made.listener.is_some() { person() } else { None };
-        let reads = person.is_some() && is_somebody_there() && may_read();
-        let talk = if reads { Talk::here()? } else { Talk::nobody(io::stdout()) };
+        let reads = is_somebody_there() && may_read();
+        let talk = if reads { Talk::here()? } else { Talk::output() };
         process.run("Mesh", |shutdown| made.run(shutdown, talk, person))
     })
 }
@@ -159,9 +165,12 @@ impl Served {
     ) -> Result<(), MeshError> {
         let Self { hub, data_dir, session, node, service, listener, door, at } = self;
         let (lines, opens) = (hub.lines(), door.is_some());
-        // Before the service runs, which tells the other computers whether anybody is asked here.
+        // Both before the service runs, which tells the other computers whether anybody is asked
+        // here, and whether anybody would see that everything is allowed.
         let gives_orders = listener.is_some();
         let (asker, asks) = asker(&node, gives_orders && talk.hears(), person).await;
+        let modes = if talk.is_seen() { node.modes() } else { None };
+        let (link, board) = modes.map(halves).unzip();
         // Nobody can read it when it cannot be written.
         drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &asks)));
         let (goes_on, ended) = oneshot::channel::<()>();
@@ -178,7 +187,8 @@ impl Served {
         // From here on, so that whoever comes first is told too.
         let (events, comes) = (node.events(), node.clone());
         let says = move |event: &MeshEvent| who_comes(&comes, event);
-        let terminal = terminal::starts(talk, asker, events, says, over);
+        let board = board.unwrap_or_default();
+        let terminal = terminal::starts(talk, asker, board, events, says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -193,6 +203,12 @@ impl Served {
                 None => pending().await,
             }
         };
+        let shows = async {
+            if let Some(link) = link {
+                link.runs().await;
+            }
+            pending::<Infallible>().await
+        };
         let hub = hub.run(&data_dir, session, parts.clone());
         let (hub, service) = (pin!(hub), pin!(service.run(listener, stop)));
         let ends = in_order(hub, service, &failed, &parts);
@@ -200,6 +216,7 @@ impl Served {
             biased;
             ended = ends => ended,
             never = answers => match never {},
+            never = shows => match never {},
         };
         drop(goes_on);
         // It may stand still for as long as somebody holds it.

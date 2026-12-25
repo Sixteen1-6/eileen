@@ -8,6 +8,10 @@
 //!   because a narrow tab shows the beginning.
 //! - **The same words end it on both computers** ([`is_off`]), so nobody has to know which one they
 //!   sit at.
+//!
+//! What a computer shows of the mode that its homes have turned on is in `mode::node`.
+
+pub(super) mod node;
 
 use std::time::Duration;
 

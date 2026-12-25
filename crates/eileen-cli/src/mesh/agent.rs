@@ -18,6 +18,9 @@
 //!   runs only in a turn that goes on, and only by the one rule for the calls of all workers,
 //!   [`eileen_core::tiers`]. What that lets nobody but a person allow waits while the agent's home
 //!   asks them (`agent/permits.rs`). `ask_user` touches nothing and needs no yes.
+//! - **The bypass mode holds from its first moment.** A session that starts under it is in the CLI's
+//!   own bypass for as long as the mode covers the agent, and the model hears when it begins and when
+//!   it is over (`agent/permits/mode.rs`). Every yes still comes from the home.
 //! - **A question is open only while a call waits for it.** It belongs to one use of `ask_user`, by
 //!   the vendor's id for that use, and only the turn that let the use through can open it. So a
 //!   call that an earlier turn left behind opens nothing. The use's result, the question's time,
@@ -47,7 +50,7 @@ use eileen_contracts::ids::{CallId, JobId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, Want};
 use eileen_core::worker_policy::{permission_answer, refusal};
-use eileen_mesh::host::{CannotAsk, Told};
+use eileen_mesh::host::{CannotAsk, Covered, Told};
 use eileen_stdx::num::millis_u32;
 use serde_json::Value;
 
@@ -110,6 +113,10 @@ pub trait Out {
     /// To the home: a call that only a person can allow. Gives the number the answer comes under,
     /// or why nobody can be asked.
     fn want(&mut self, want: Want) -> Result<u64, CannotAsk>;
+
+    /// Whether the bypass mode covers the agent now, and for how long yet. [`Told::Mode`] says when
+    /// it begins or is over after the last look.
+    fn covered(&mut self) -> Covered;
 }
 
 /// What an agent begins with.
@@ -170,8 +177,10 @@ struct Use {
     request: u64,
     /// What becomes of it in a turn that goes on.
     judged: Judged,
-    /// The vendor's id for it, when it is one of `ask_user`.
-    asks: Option<String>,
+    /// The vendor's id for it.
+    id: String,
+    /// Whether it is one of `ask_user`.
+    asks: bool,
 }
 
 /// An open question.
@@ -227,9 +236,12 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts its session, which gets its task once it is ready.
+    /// Starts its session, which gets its task once it is ready. Under the bypass mode it starts so
+    /// that it is in the CLI's own bypass by then.
     pub fn begin(begin: Begin, out: &mut impl Out) -> Self {
-        let Begin { spec, folder, job, task, reads_lines } = begin;
+        let Begin { mut spec, folder, job, task, reads_lines } = begin;
+        let permits = Permits::new(spec.session, reads_lines, out.covered());
+        spec.bypass = permits.mode.can_enter();
         let task = JobBinding {
             job,
             kind: spec.kind,
@@ -252,7 +264,7 @@ impl Agent {
             open: BTreeMap::new(),
             closed: BTreeMap::new(),
             late: Vec::new(),
-            permits: Permits::new(spec.session, reads_lines),
+            permits,
             trouble: None,
             ending: None,
             over: None,
@@ -339,11 +351,11 @@ impl Agent {
             Told::Permit { request, allowed, by, words } => {
                 self.permits.answered(request, Answer { allowed, by, words }, now, out);
             }
-            // FIXME(BUILD.md 6.13, S2): nothing shows the bypass mode yet, so it is never on.
-            Told::Mode(_) => {}
+            Told::Mode(covered) => self.covered(covered, out),
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
                 turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));
+                self.permits.mode.lose();
                 self.close_all(now, out);
                 self.interrupt(out);
             }
@@ -371,8 +383,9 @@ impl Agent {
         }
         match event {
             WorkerEvent::Ready { .. } => {
-                if let Some(task) = self.task.take() {
+                if let Some(mut task) = self.task.take() {
                     self.given(now);
+                    task.task = self.with_news(task.task, out);
                     self.command(WorkerCmd::Bind(task), out);
                 }
             }
@@ -409,8 +422,10 @@ impl Agent {
             WorkerEvent::MemoryLimit { limit_mb } => {
                 self.trouble = Some(format!("it reached its memory limit of {limit_mb} MB"));
             }
-            WorkerEvent::SkillInvoked { .. }
-            | WorkerEvent::Bypass { .. }
+            // The harness has logged it if the CLI stays out of its bypass, and what that then
+            // refuses it says itself.
+            WorkerEvent::Bypass { .. }
+            | WorkerEvent::SkillInvoked { .. }
             | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. }
             // Taken above.
@@ -442,7 +457,8 @@ impl Agent {
                 let used = Use {
                     request: *request,
                     judged: self.permits.judge(self.kind, &self.folder, hook),
-                    asks: (tool_name == ASK_USER_THERE).then(|| tool_use_id.clone()),
+                    id: tool_use_id.clone(),
+                    asks: tool_name == ASK_USER_THERE,
                 };
                 if !self.checked && self.ending.is_none() && self.held.len() < MAX_HELD {
                     self.held.push_back((now.saturating_add(HOLD), used));
@@ -465,19 +481,40 @@ impl Agent {
 
     /// Answers for a use as it was judged, when it `may` and the session is in a turn that goes on.
     fn settle(&mut self, used: Use, may: bool, out: &mut impl Out) {
-        let Use { request, judged, asks } = used;
+        let Use { request, judged, id, asks } = used;
         let decision = if let Some(turn) = self.at_work().filter(|_| may) {
-            if let Some(id) = asks
-                && turn.asks.len() < MAX_HELD
-                && !turn.asks.contains(&id)
-            {
-                turn.asks.push_back(id);
+            if asks && turn.asks.len() < MAX_HELD && !turn.asks.contains(&id) {
+                turn.asks.push_back(id.clone());
             }
-            self.permits.decide(judged)
+            let decision = self.permits.decide(judged);
+            self.look(out);
+            self.permits.mode.beside(decision, &id)
         } else {
             HookDecision::Deny { reason: NO_TURN.to_owned() }
         };
         out.effect(Effect::Hook(self.session, HookReply::PreToolUse { request, decision }));
+    }
+
+    /// The bypass mode has it `covered` now.
+    fn covered(&mut self, covered: Covered, out: &mut impl Out) {
+        if let Some(command) = self.permits.mode.turned(covered) {
+            self.command(command, out);
+        }
+    }
+
+    /// Looks how long the bypass mode lasts yet, when the model has still to hear of it. The host
+    /// says when it begins or is over, and not when it was given more time.
+    fn look(&mut self, out: &mut impl Out) {
+        if self.permits.mode.is_news() {
+            let covered = out.covered();
+            self.covered(covered, out);
+        }
+    }
+
+    /// `message` for the model, after what it has still to hear of the bypass mode.
+    fn with_news(&mut self, message: String, out: &mut impl Out) -> String {
+        self.look(out);
+        self.permits.mode.before(message)
     }
 
     /// The turn under way, unless it was interrupted.
@@ -571,6 +608,7 @@ impl Agent {
         self.given(now);
         self.late.push(message);
         let text = mem::take(&mut self.late).join("\n\n");
+        let text = self.with_news(text, out);
         self.command(WorkerCmd::Prompt { text }, out);
     }
 
@@ -589,6 +627,7 @@ impl Agent {
         out: &mut impl Out,
     ) {
         let Some(turn) = self.turn.take() else { return };
+        self.permits.mode.lose();
         if failed && turn.interrupted.is_some() {
             // The CLI's own words for this are about itself, and it did what it was told.
             self.end_turn(false, Untrusted::new("Interrupted.".to_owned()), now, out);

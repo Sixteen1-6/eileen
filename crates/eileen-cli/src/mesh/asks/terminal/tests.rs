@@ -22,6 +22,8 @@ use super::super::tests::{bash, wanted};
 use super::super::words::LEAST_COLUMNS;
 use super::super::{READ, visible};
 use super::*;
+use crate::mesh::mode::node::tests::{Homes, on};
+use crate::mesh::mode::node::{Source as _, halves};
 use crate::mesh::talk::Tty;
 use crate::wiring::person::tests::Asked;
 
@@ -147,6 +149,17 @@ impl Table {
         system: Person,
         at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
     ) -> Self {
+        Self::with(Board::default(), open, asked, system, at)
+    }
+
+    /// The same with this board.
+    fn with(
+        board: Board,
+        open: Vec<Request>,
+        asked: Asked,
+        system: Person,
+        at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
+    ) -> Self {
         let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, news) = channel::broadcast(ROOM);
@@ -156,7 +169,7 @@ impl Table {
         let opened = Arc::clone(&opens);
         let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
         let talk = at(Talk::new(typed, person.screen.clone()));
-        let terminal = Terminal::new(talk, Arc::clone(&agents), system);
+        let terminal = Terminal::new(talk, board, Arc::clone(&agents), system);
         let ends = async { drop(ended.await) };
         let runs = spawn("test.terminal", terminal.runs(news, says, ends));
         let keys = Some(keys);
@@ -428,10 +441,74 @@ async fn who_comes_and_goes_is_told_where_nobody_is_asked() {
     let mut person = Reader::default();
     let talk = Talk::nobody(person.screen.clone());
     // On the thread that it has.
-    let terminal = starts(talk, None, news, says, async { drop(ended.await) });
+    let ends = async { drop(ended.await) };
+    let terminal = starts(talk, None, Board::default(), news, says, ends);
     assert_eq!(person.until("away.\n").await, "studio is away.\n");
     over.send(()).unwrap();
     timeout(HANG, terminal).await.unwrap().unwrap();
+}
+
+/// This computer is the home of some agents, and runs those of another one.
+#[tokio::test(start_paused = true)]
+async fn what_ends_the_bypass_mode_here_is_no_answer_to_a_request() {
+    let (asked, homes) = (Asked::new(), Homes::default());
+    let (link, board) = halves(homes.clone());
+    let link = spawn("test.modes", link.runs());
+    let system = asked.person();
+    let mut table = Table::with(board, vec![run(1)], asked, system, |talk| talk);
+    table.until("a few words for the agent.").await;
+    homes.say(vec![on(1, None)]);
+    table.until("Type `off` to end it.").await;
+    table.types("off").await;
+    table.until("The bypass mode is over for the agents from desk.").await;
+    assert_eq!(homes.now(), []);
+    // It stands as before, and this is no answer to it either.
+    table.types("off").await;
+    table.until("Type ").await;
+    assert_eq!(table.agents.told(), []);
+    table.types("no").await;
+    table.until("was told no.").await;
+    let (agents, _) = table.ends().await;
+    assert_eq!(agents.told(), [Answer::No(None)]);
+    timeout(HANG, link).await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_sits_where_nobody_is_asked_sees_the_bypass_mode_and_ends_it() {
+    let homes = Homes::default();
+    let (link, board) = halves(homes.clone());
+    let link = spawn("test.modes", link.runs());
+    let (keys, typed) = channel::bounded("test.typed", ROOM);
+    let (_events, news) = channel::broadcast(ROOM);
+    let (over, ended) = oneshot::channel::<()>();
+    let mut person = Reader::default();
+    let talk = Talk::new(typed, person.screen.clone());
+    let ends = async { drop(ended.await) };
+    let runs = spawn("test.terminal", runs(talk, None, board, news, says, ends));
+    let types = |line| keys.try_send(Typed::now(line)).unwrap();
+    types("off");
+    assert_eq!(person.until("\n").await, "The bypass mode is not on here.\n");
+    types("Hello?");
+    assert_eq!(person.until("\n").await, "Nothing waits for your answer.\n");
+    // Whoever only presses Enter wants to know nothing.
+    types("");
+    yield_now().await;
+    homes.say(vec![on(1, None)]);
+    let shown = person.until("Type `off` to end it.\n").await;
+    assert!(shown.starts_with("The bypass mode is on for the agents from desk"), "{shown}");
+    types("stop");
+    person
+        .until("The bypass mode is over for the agents from desk. What already runs goes on.\n")
+        .await;
+    assert_eq!(homes.now(), []);
+    // It is shown also where nobody can type any more.
+    drop(keys);
+    homes.say(vec![on(2, None)]);
+    let shown = person.until("and nobody is asked.\n").await;
+    assert!(shown.starts_with("The bypass mode is on for the agents from desk"), "{shown}");
+    over.send(()).unwrap();
+    timeout(HANG, runs).await.unwrap().unwrap();
+    timeout(HANG, link).await.unwrap().unwrap();
 }
 
 #[tokio::test(start_paused = true)]
