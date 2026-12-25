@@ -7,8 +7,8 @@
 //! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
 //! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
 //! changes, heard lines (`RunHeardLine`), draft and line approvals, accepted route proposals
-//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box only takes
-//! consent back, so it always counts.
+//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box and ending the
+//! bypass mode only take something back, so they always count.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -90,7 +90,7 @@ pub struct HudState {
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
-    /// The small indicators, and what the strip's Back and "Save a test" act on.
+    /// The small indicators, what the strip's Back and "Save a test" act on, and the bypass mode.
     pub indicators: Indicators,
 }
 
@@ -466,7 +466,7 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators, and what the strip's Back and "Save a test" act on.
+/// The small indicators, what the strip's Back and "Save a test" act on, and the bypass mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -494,6 +494,9 @@ pub struct Indicators {
     /// The last request, while "save that as a test" can save it, so the strip offers "Save a
     /// test" for it (section 1, E15). The offer ends once it is saved.
     pub save_test: Option<TurnId>,
+    /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
+    /// HUD hides (section 2.20).
+    pub bypass: Option<HudBypass>,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -509,6 +512,29 @@ pub struct MachineChip {
     pub battery_saver: bool,
     /// The chip's words; `Personal`, because they can name the biggest process.
     pub line: Personal<String>,
+}
+
+/// The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it
+/// let through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypass {
+    /// Each thing that it is on for.
+    pub covers: Vec<HudBypassCover>,
+    /// How many calls it let through that would have asked or been refused, since it was last off
+    /// for everything.
+    pub let_through: u32,
+}
+
+/// One thing that the bypass mode is on for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassCover {
+    /// What, as it is said after "for": a task's name, "everything on this computer", or the name of
+    /// another computer or of an outside agent.
+    pub what: String,
+    /// Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,
+    /// because the mode's clock counts sleep and no program can set it. The core sends the state
+    /// again as the time runs down.
+    pub seconds_left: Option<u32>,
 }
 
 /// What a HUD click or text box sends. Every variant a click can send has a grammar entry or a
@@ -615,6 +641,10 @@ pub enum HudInput {
         /// The call.
         show: CallId,
     },
+    /// Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks
+    /// again as it does without the mode, so this needs no physical click, and sent twice it changes
+    /// nothing more.
+    EndBypass,
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -658,6 +688,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<Indicators>();
     r.add::<MachineView>();
     r.add::<MachineChip>();
+    r.add::<HudBypass>();
+    r.add::<HudBypassCover>();
     r.add::<HudInput>();
     r.add::<FirstRunChoice>();
 }

@@ -1,11 +1,12 @@
-//! The strip's rows: the controls the user can click (the mic, the first run's choices, the open
-//! approvals with Allow and Deny, Continue after the user took over, "start it anyway" for each
-//! queued job, the open panel, Back and "Save a test", and a greyed heard line), a count of
-//! approvals that did not fit, the lease's countdown, what was heard, and the live thumbnail of a
-//! window a job works in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The
-//! rows that change most often come last, so streaming words never move a button under the pointer.
-//! The strip sends what a click hits with the click's `physical` flag; the core ignores an
-//! approval, a mute change, "start it anyway" or first-run consent that was not physical.
+//! The strip's rows: the controls the user can click (the mic, "Ask me again" on the bypass mode's
+//! bar, the first run's choices, the open approvals with Allow and Deny, Continue after the user
+//! took over, "start it anyway" for each queued job, the open panel, Back and "Save a test", and a
+//! greyed heard line), a count of approvals that did not fit, the lease's countdown, what was
+//! heard, and the live thumbnail of a window a job works in (a DWM thumbnail, which BUILD.md
+//! section 2.9 places in the strip). The rows that change most often come last, so streaming words
+//! never move a button under the pointer. The strip sends what a click hits with the click's
+//! `physical` flag; the core ignores an approval, a mute change, "start it anyway" or first-run
+//! consent that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -14,6 +15,7 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{CallId, JobId, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
+use super::bypass::{self, Bypass};
 use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
 use super::words::{BODY, START_LINES, Shows, WHOLE_LINES, Words};
@@ -35,8 +37,8 @@ const METER: u32 = 4;
 pub(super) const CONTROL: u32 = 2 * SMALL_LINE;
 /// Allow and Deny's width.
 pub(super) const CONTROL_WIDTH: u32 = 64;
-/// "Start anyway"'s width.
-const START_WIDTH: u32 = 104;
+/// The width of "Start anyway" and "Ask me again".
+pub(super) const START_WIDTH: u32 = 104;
 /// A small button's corner radius.
 const CONTROL_RADIUS: u32 = 6;
 /// The stripe that shows an approval's tier.
@@ -57,6 +59,8 @@ const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 pub(super) enum Row<'a> {
     /// The mic button and the mic's state, with a ring while the conversation window is open.
     Mic(&'a HudState),
+    /// The bar of the bypass mode.
+    Bypass(Bypass),
     /// The first run's choices, its getting-ready bar or its reveal.
     FirstRun(FirstRun),
     /// An open approval.
@@ -160,6 +164,7 @@ impl Row<'_> {
     fn height(&self) -> u32 {
         match self {
             Self::Mic(..) => BUTTON,
+            Self::Bypass(bypass) => bypass.height(),
             Self::Heard(heard) => {
                 let hint = if heard.turn.is_some() { SMALL_LINE } else { 0 };
                 heard.words.height() + hint
@@ -173,11 +178,13 @@ impl Row<'_> {
         }
     }
 
-    /// Whether the row waits for the user's answer, or is a panel that they opened to read.
-    pub(super) const fn asks(&self) -> bool {
+    /// Whether the user must be able to read the row, however faint they set the HUD: it waits for
+    /// their answer, is a panel that they opened, or says that everything is allowed.
+    pub(super) const fn must_be_read(&self) -> bool {
         matches!(
             self,
-            Self::FirstRun(_)
+            Self::Bypass(_)
+                | Self::FirstRun(_)
                 | Self::Approval(_)
                 | Self::Panel(_)
                 | Self::Lease(Lease::TookOver { .. })
@@ -185,19 +192,23 @@ impl Row<'_> {
     }
 }
 
-/// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, the
-/// open [`approvals`], the lease, one row per queued job, the open panel (cut to the room left),
-/// Back and "Save a test" when the indicators offer them, what was heard (unless the user turned
-/// the transcript off), and the watched window. Controls come first, so they keep the room when it
-/// is short, and words that change as they stream come after them. Back and "Save a test" come
-/// last of the controls, but for the greyed line that a click runs: they come and go without a
-/// question asked, so they neither move an answer nor take its room. An open panel takes the room
-/// it needs before the heard words and the thumbnail, which show only in what it leaves. The caller
-/// leaves out of `room` what the overlay must keep, such as the indicators.
+/// The rows that fit in `room` pixels: the mic always, and the bypass mode's bar while it is on,
+/// then the first run's row while it shows, the open [`approvals`], the lease, one row per queued
+/// job, the open panel (cut to the room left), Back and "Save a test" when the indicators offer
+/// them, what was heard (unless the user turned the transcript off), and the watched window.
+/// Controls come first, so they keep the room when it is short, and words that change as they
+/// stream come after them. Back and "Save a test" come last of the controls, but for the greyed
+/// line that a click runs: they come and go without a question asked, so they neither move an
+/// answer nor take its room. An open panel takes the room it needs before the heard words and the
+/// thumbnail, which show only in what it leaves. The caller leaves out of `room` what the overlay
+/// must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
-    let mic = vec![Row::Mic(state)];
-    let left = room.saturating_sub(height(&mic, ctx));
-    let mut strip = Filling { rows: mic, left };
+    let mut rows = vec![Row::Mic(state)];
+    if let Some(mode) = &state.indicators.bypass {
+        rows.push(Row::Bypass(Bypass::new(mode, ctx.standing)));
+    }
+    let left = room.saturating_sub(height(&rows, ctx));
+    let mut strip = Filling { rows, left };
     if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
         strip.push(Row::FirstRun(first_run), 0, ctx);
     }
@@ -321,6 +332,7 @@ pub(super) fn draw(layer: &mut Layer, rows: &[Row<'_>], up: bool, ctx: Ctx<'_>) 
         let Some(rect) = stack.take(ctx.px(row.height())) else { break };
         match row {
             Row::Mic(state) => mic(items, state, rect, ctx),
+            Row::Bypass(bypass) => bypass::draw(items, bypass, rect, ctx),
             Row::FirstRun(first_run) => first_run::draw(items, first_run, rect, ctx),
             Row::Heard(heard) => self::heard(items, heard, faint, rect, ctx),
             Row::Lease(lease) => self::lease(items, lease, rect, ctx),

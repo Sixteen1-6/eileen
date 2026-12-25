@@ -7,7 +7,9 @@ use eileen_contracts::jobs::JobStatus;
 
 use super::access::states;
 use super::intent::contrast;
-use super::{CORNERS, DESKTOP, approval, crowded, first_run, greyed, job, lay, state, within};
+use super::{
+    CORNERS, DESKTOP, approval, bypass, crowded, first_run, greyed, job, lay, state, within,
+};
 use crate::draw::Item;
 use crate::layout::ASKING_OPACITY;
 
@@ -21,11 +23,12 @@ fn a_faint_hud_is_readable_while_it_asks() {
     };
     let render = job(1, "render", JobStatus::Running);
     let learned = HudPanel::Learned { lines: vec!["Resolve: go to a timecode".to_owned()] };
-    let asks: [&dyn Fn(&mut HudState); 4] = [
+    let asks: [&dyn Fn(&mut HudState); 5] = [
         &|state| state.approvals = vec![approval(1, "Send it")],
         &|state| state.panel = Some(learned.clone()),
         &|state| state.first_run = Some(first_run::view(&[FirstRunChoice::Skip], false)),
         &|state| state.lease = Some(HudLease::TookOver { job: render.id }),
+        &|state| state.indicators.bypass = Some(bypass::for_a_task()),
     ];
     for ask in asks {
         assert_eq!(opacity(ask, 20), ASKING_OPACITY);

@@ -40,14 +40,34 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     SCREENS.into_iter().try_for_each(|screen| frame_holds(data, screen))
 }
 
-/// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
-/// strip has two things to click, so one click never has two meanings, a click on each control
-/// sends that control's input once it has settled, and one that agrees to something is offered only
-/// beside everything that says what.
+/// A state the HUD accepts is drawn on the monitor and inside its two windows, all of it and while
+/// the HUD hides. No point of the strip has two things to click, so one click never has two
+/// meanings, a click on each control sends that control's input once it has settled, and one that
+/// agrees to something is offered only beside everything that says what. The bypass mode always
+/// shows while it is on, and is all that shows while the HUD hides.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     let Ok(state) = decode_state(data) else { return Ok(()) };
+    [false, true].into_iter().try_for_each(|hidden| drawn_holds(data, &state, screen, hidden))
+}
+
+/// What the HUD draws of the `state` in `data`, all of it or while it is `hidden`.
+fn drawn_holds(
+    data: &[u8],
+    state: &HudState,
+    screen: Screen,
+    hidden: bool,
+) -> Result<(), &'static str> {
+    let now = WallTime(1_765_000_000_000_000);
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
-    if session.state_line(data, WallTime(1_765_000_000_000_000)).is_err() {
+    session.hide(hidden, now);
+    if session.state_line(data, now).is_err() {
+        return Ok(());
+    }
+    let allowed = state.indicators.bypass.is_some();
+    if session.shows() != (allowed || !hidden) {
+        return Err("a HUD that hides shows only the bypass mode");
+    }
+    if !session.shows() {
         return Ok(());
     }
     let mut at = Duration::ZERO;
@@ -55,8 +75,15 @@ fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     session.draw(|frame| {
         let controls = controls(frame, screen)?;
         let seen = Seen::new(frame);
-        if !controls.iter().all(|(_, input)| agrees_to_shown(input, &state, &seen)) {
+        if !controls.iter().all(|(_, input)| agrees_to_shown(input, state, &seen)) {
             return Err("a click agrees to a text or a picture that does not show whole");
+        }
+        let ends = controls.iter().filter(|(_, input)| *input == HudInput::EndBypass).count();
+        if ends != usize::from(allowed) || (allowed && !seen.any("Everything allowed")) {
+            return Err("the bypass mode is on without its bar, or off with it");
+        }
+        if hidden && (controls.len() > ends || !frame.overlay.items.is_empty()) {
+            return Err("more than the bypass mode's bar shows while the HUD hides");
         }
         drawn = Some(controls);
         Ok(at)
@@ -182,6 +209,12 @@ impl<'f> Seen<'f> {
     /// Whether all of `text` shows.
     fn text(&self, text: &str) -> bool {
         self.texts.contains(&visible(text))
+    }
+
+    /// Whether all of a text that begins with `start` shows.
+    fn any(&self, start: &str) -> bool {
+        let start = visible(start);
+        self.texts.iter().any(|text| text.starts_with(&start))
     }
 }
 
