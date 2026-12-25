@@ -955,7 +955,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the call rules until a fresh live turn finishes and confirms the audio through that turn.
 - A worker session's `SessionSpec` leaves the hook and shim endpoints empty for the runtime to
   fill at spawn (it mints the tokens), and names its working folder `run/<session>/cwd`
-  relative to the data directory.
+  relative to the data directory. A general job's is `jobs/<first session>/<day>-<slug>`, which the
+  harness replaces with the full path of a folder in the user's jobs folder
+  ([WP10-linux/jobs-folder.md](WP10-linux/jobs-folder.md)).
 - Effects carry the core's own `seq` counter, kept in the snapshot as `effect_seq`.
 - The local time reaches the core as `CoreConfig.local_time`, an initial offset and the
   changes the runtime read from the time zone's rules at start for the current year and the
@@ -1235,7 +1237,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   bytes, cut at a word, since it names a folder and a branch.
 - The in-place snapshot is kept under `refs/eileen/<job id>` rather than the slug, since a
   slug may come back after seven days and the ref outlives that. The core does not send a
-  checkout yet: every session works in `run/<session>/cwd`, and no row names a snapshot,
+  checkout yet: a coding session works in `run/<session>/cwd`, and no row names a snapshot,
   worktree or branch (`FIXME(#5)` in `job::session_spec`). The harness reads only
   `SessionSpec.cwd` today, records no snapshot and creates no worktree, and the contract
   comments `snapshot_ref` as "a snapshot to restore before it starts". The in-place wiring
@@ -1328,8 +1330,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (`FIXME(#3)`): sessions run with no session persistence and the harness keeps no
   transcript. The old job's cancel is recorded by the source of the turn that asked for the
   reroute, as every cancel asked for in a turn is (section 3.3.4, Progress). The new session's
-  `cwd` is the old
-  session's `run/<session>/cwd`, as section 2.5 asks ("the same working directory"); section
+  `cwd` is the old session's, `run/<session>/cwd` or a general job's `jobs/<first session>/<name>`,
+  as section 2.5 asks ("the same working directory"); section
   2.12's path classes name a session's own `run\<session>\cwd` its `JobFolder` and "another
   session's folder" `EileenData`, so the runtime's classifier must take the job folder from
   the session's `SessionSpec.cwd`, not from its id, or a rerouted worker's file tools are

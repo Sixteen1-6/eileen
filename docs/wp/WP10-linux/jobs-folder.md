@@ -2,10 +2,12 @@
 
 ## Progress
 
-- `wp10/jobs-folder` (amendment to WP1's `eileen-core`, WP3's `eileen-harness` and WP2's part of
-  `eileen-cli`, on every OS): a general job works in a folder of its own in the user's jobs folder,
-  `~/.eileen/jobs/2026-12-23-hello-txt` (BUILD.md 2.15), where the person finds the files. Until
-  now it worked in `run/<session>/cwd` of Eileen's data folder.
+- `wp10/jobs-folder` (amendment to WP1's `eileen-core`, WP3's `eileen-harness`, WP2's wiring in
+  `eileen-cli` and `eileen-runtime`'s `paths::wide`, the doc line of `harness.unset` in WP0's
+  `eileen-trace`, and in Mesh's `mesh/starter.rs` the `Worker` and the parts it asks for, whose
+  behaviour stays, on every OS): a general job works in a folder of its own in the user's jobs
+  folder, `~/.eileen/jobs/2026-12-23-hello-txt` (BUILD.md 2.15), where the person finds the files.
+  Until now it worked in `run/<session>/cwd` of Eileen's data folder.
   - The core names the folder, in the relative path that `SessionSpec.cwd` always was:
     `jobs/<session>/<day>-<slug>` (`work_folder`). The day is the user's local one, by the clock
     and the zone the core is given, when the job is accepted. The slug is the one the job already
@@ -22,6 +24,11 @@
     only when neither `--data-dir` nor `EILEEN_DATA_DIR` moves the data folder. A run that one of
     them moves works in `run/<session>/cwd`, as before, so no test writes into the home. So does a
     run whose home is missing, no full path or no text, and a `harness.unset` line says which.
+  - The harness gets the jobs folder by its final path, read once at start with the parts that are
+    not there yet, as Eileen's data folder is. The registry takes a job's folder as it is written on
+    Windows, and a file's class compares final paths, so behind a junction (a profile on another
+    drive) or a short name every file of a job in its own folder would be `Elsewhere`. It loses
+    the `\\?\` Windows spells a final path with, since `cmd` starts in no such folder.
   - Coding jobs and every other kind, the brain and Mesh's agents keep `run/<session>/cwd`.
   - A folder that cannot be made (a full disk, no permission, a file in the way, a disk that hangs
     past 10 s) ends the session before it starts: the log has the kind of error and no path, the
