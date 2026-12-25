@@ -1,6 +1,6 @@
 //! A computer that runs agents for the computer it joined (BUILD.md section 6.13, stage S2).
 //! [`Host`] keeps the book of them ([`Agents`]), and starts and drives their sessions.
-//! [`crate::serve::talk`] brings it the requests of the other computer, and tells what happens.
+//! [`crate::serve::Node`] brings it the requests of the other computer, and tells what happens.
 //!
 //! - **Any AI plugs in** as a [`SessionStarter`]: one future for each agent. Nothing here names a
 //!   vendor, and this crate does not depend on the harness (decision D96).
@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -32,6 +33,7 @@ use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
+use eileen_rt::task::panic_message;
 use eileen_stdx::clock::Clock;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::time::timeout;
@@ -198,7 +200,7 @@ impl Host {
     pub fn ask(&self, asked: &str, with: Body) -> Result<Body, Refusal> {
         // Nothing that goes wrong with finding out what can start keeps anybody from stopping.
         let starts = matches!(asked, name::LIST | name::START);
-        let offers = if starts { self.0.starter.offers() } else { Vec::new() };
+        let offers = if starts { self.offers() } else { Vec::new() };
         let mut book = self.book();
         if book.closed && !book.agents.did(asked, &with) {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
@@ -227,9 +229,8 @@ impl Host {
         Ok(settled.answer)
     }
 
-    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. Keep serving
-    /// the connections, so that the homes hear of it: each [`crate::serve::talk`] that was given
-    /// this host ends by itself, at most [`crate::serve::LAST_NEWS_DEADLINE`] later.
+    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. The homes hear
+    /// of it if they are still served, as [`crate::serve::Service::run`] does.
     ///
     /// From here on every request is refused, a list and a page too, except one that was settled
     /// before: refused, it would be taken for not done. So a home that is connected and has read all
@@ -275,6 +276,16 @@ impl Host {
             }
             told.await;
         }
+    }
+
+    /// The routes that can start now. None if the starter panics, which would else end the
+    /// connection of the home that asks.
+    fn offers(&self) -> Vec<RouteOffer> {
+        catch_unwind(AssertUnwindSafe(|| self.0.starter.offers())).unwrap_or_else(|panic| {
+            let message = panic_message(&*panic);
+            tracing::error!("pii.message" = %message, "what can start here could not be found out");
+            Vec::new()
+        })
     }
 
     fn start(&self, book: &mut Book, start: StartAgent) {

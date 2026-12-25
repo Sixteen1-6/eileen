@@ -1145,8 +1145,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Prior art.** kyutai-labs/pocket-tts `pocket_tts/main.py` at 796abfa0 streams into its file
     and does not play. Here the sound is whole before a file is made, so a model that fails part
     way leaves none; at 25 to 40 times real time the wait is short.
-  - **Next.** `eileen voice` does not pass its arguments on yet: that is in `eileen-runtime`, WP2's.
-    Files carry no watermark; `voice.watermark_exports` waits for AudioSeal and for the settings.
+  - **Windows** may not slow it down (`wp4/voice-render-qos`, 2026-12-25): it opts itself out of
+    EcoQoS as it starts (BUILD.md section 2.1 rule 6). It keeps no log, so it says a refusal on
+    stderr. `eileen-speech bench` has to do the same once it is built.
+  - **Next.** Files carry no watermark; `voice.watermark_exports` waits for AudioSeal and for the settings.
 - `wp4/one-model-list` (2026-12-24, on `wp4/s1-speech`): one list of model pins. `phonon` and
   `nemotron` each kept a `PINS` copy of the rows #1002 put in `models.toml`, and Phonon's had
   drifted: its config and tokenizer named `/resolve/` addresses, which Hugging Face sends on to an
