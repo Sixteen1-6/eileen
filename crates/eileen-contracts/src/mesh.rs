@@ -516,7 +516,7 @@ pub enum WantCovers {
     /// This one call.
     ThisCall,
     /// This call, and the same one again, to the letter and in the same folder, until the agent
-    /// ends.
+    /// ends. What an agent only says about its call, as the description of a command, may differ.
     SameCall,
     /// Something that this release does not know. A yes for this one call can still be given.
     #[serde(other)]

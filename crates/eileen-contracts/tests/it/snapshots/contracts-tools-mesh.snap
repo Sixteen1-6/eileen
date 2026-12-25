@@ -2056,7 +2056,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "const": "same_call",
-                "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends.",
+                "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends. What an agent only says about its call, as the description of a command, may differ.",
                 "type": "string"
               },
               {
