@@ -1,12 +1,13 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
 //! (what the Resolve bridge writes), `resolve_settings` (Resolve's settings file),
 //! `registry_reply` (MCP registry replies for `routes_lookup`), `media_link` (a link Eileen opens
-//! and the titles of its video) and `npm_lock` (the lockfile of an approved npm server, and npm's
-//! record of what it installed).
+//! and the titles of its video) and `npm_lock` (what npm writes while it installs an approved
+//! server: its lockfile, its record of the folder and its errors).
 //! Each returns `Err` naming the invariant an input broke, and its seed corpus replays in
 //! `it::fuzz_corpus`.
 
 mod lock;
+mod said;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -293,13 +294,14 @@ pub fn registry_reply(data: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A `package-lock.json` that npm wrote, checked for the package its root names.
-/// A refusal is an ordinary case. An accepted lockfile must start `node` on a script in the
-/// server's folder, and the one Eileen writes instead must hold what npm listed for this computer
-/// and nothing else, each package from its own address on npmjs.org and with its checksum. npm's
+/// What npm wrote, read as its errors and as one `package-lock.json`, checked for the package its
+/// root names. A refusal is an ordinary case. The lockfile Eileen writes for an accepted one must
+/// hold what npm listed for this computer and nothing else, each package from its own address on
+/// npmjs.org and with its checksum. The server must start with a script in its own folder. npm's
 /// record of a whole install lists the same packages, and one without the server itself is not
 /// whole.
 pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
+    said::holds(data)?;
     lock::holds(data)
 }
 
