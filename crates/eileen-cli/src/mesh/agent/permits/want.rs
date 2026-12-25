@@ -158,8 +158,10 @@ pub(super) fn known_by(want: &Want) -> Option<String> {
 }
 
 /// What it takes to allow a call that the rule found to be `verdict`.
-// FIXME(BUILD.md 6.13, S2): a call that wipes a home folder or a disk needs the person's finger
-// too. The rule does not say yet which does.
+// FIXME(#1204): a call that wipes a home folder or a disk needs the person's finger too, each time,
+// and the bypass mode does not stand in for that. Until the rule says which does, the mode alone lets
+// one run, so this module may not reach `main` before that change. The test of it is
+// `mesh::agent::tests::mode::the_mode_alone_lets_a_wipe_run`.
 fn needs(verdict: &Verdict) -> Vec<WantNeed> {
     vec![if verdict.tier == Tier::Blocked { WantNeed::Bypass } else { WantNeed::Yes }]
 }

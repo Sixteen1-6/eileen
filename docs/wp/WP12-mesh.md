@@ -771,6 +771,9 @@ What the plan left open:
 - On macOS a person is asked about each use of a file tool, since Eileen cannot tell there yet where a path
   leads. No system says yet where the paths in a shell command lead, so a person is asked about every one,
   each time: a build that waits for that reason too does not run again unasked.
+- The rule does not say yet which call wipes a home folder or a disk; #1204 adds that. Until then such a
+  call goes home like any other, and the bypass mode alone lets it run, without the person's finger. So the
+  agent's side of the mode must not reach `main` before that change.
 - After a yes nobody looks up again where the paths of a call lead. A link that was changed while the person
   read the request leads elsewhere by then. That needs a look by the runtime that no hook asks for.
 - A person has half an hour for a request, whatever their `approvals.deadline_min` says, since a node reads

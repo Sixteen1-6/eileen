@@ -231,6 +231,26 @@ fn only_the_latest_calls_wait_for_what_the_cli_may_ask_and_not_too_many_at_once(
     assert!(bench.denial(1).starts_with("Nobody was asked about this call"));
 }
 
+/// Each of these takes the person's finger, every time.
+// FIXME(#1204): the rule does not say yet what a call wipes. Once it does, each of them needs
+// `WantNeed::Finger` as well, which the mode does not give, and this test gets the name for that.
+#[test]
+fn the_mode_alone_lets_a_wipe_run() {
+    for (line, need) in [("rm -rf ~", WantNeed::Yes), ("sudo rm -rf /", WantNeed::Bypass)] {
+        let mut bench = Bench::covered();
+        let input = json!({ "command": line });
+        bench.uses(use_of(1, "Bash", input.clone(), vec![]));
+        bench.call(1, APPROVE, asks_for(1, "Bash", &input));
+        let acts = bench.acts();
+        let [Act::Asks(1), Act::Want(want, 1)] = acts.as_slice() else {
+            panic!("{line}: {acts:?}")
+        };
+        assert_eq!(want.needs, [need], "{line}");
+        bench.permit(1, Some(WantCovers::ThisCall), PermitBy::Bypass);
+        assert_eq!(bench.answer(1), Ok(input), "{line}");
+    }
+}
+
 /// Nobody judges by its reasons there, of which a request cannot hold all.
 #[test]
 fn what_is_too_much_for_a_person_is_for_the_mode_alone() {
