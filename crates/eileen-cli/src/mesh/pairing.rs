@@ -5,9 +5,11 @@
 //! - **The code is typed, never passed on.** A shell keeps what was typed and other programs read a
 //!   program's arguments, so the command to run on the other computer is shown without the code,
 //!   and that one asks for it.
-//! - **Each yes is a name.** Both computers show one value made of both keys
-//!   ([`Candidate::comparison`]). If it is the same on both, the person goes on by calling the
-//!   other one something, which nobody does without reading the question.
+//! - **Only the word `yes` is a yes.** Both computers show one value made of both keys
+//!   ([`Candidate::comparison`]), and ask whether both show the same. An empty line, `no` and the
+//!   end of the input are a no, and anything else is asked again. The person gives the other
+//!   computer a name after that. A name alone was the yes once, so a stray letter was one too, and
+//!   so was `no`.
 //! - **Whoever joins is told what that allows** before the code is asked for (BUILD.md section
 //!   6.13).
 //! - **Being told to stop is a no**, unless both people have said yes by then. The other computer
@@ -18,11 +20,14 @@
 //! # Prior art
 //!
 //! Read on 2026-12-24: magic-wormhole (fbe1a35, `cli/cmd_send.py`) and croc (2008063,
-//! `src/cli/cli.go`).
+//! `src/cli/cli.go`). Read on 2026-12-25: OpenSSH (fd66e88554, `confirm` in `sshconnect.c`).
 //!
-//! - Taken: the whole command for the other computer is shown, ready to type (both).
-//! - Better here: both put the code into that command (croc calls it insecure and offers a variable
-//!   in its place). And both compare the two computers only when asked to, by a yes or no.
+//! - Taken: the whole command for the other computer is shown, ready to type (magic-wormhole and
+//!   croc). `yes` goes on, an empty line, `no` and the end of the input stop, and all else is asked
+//!   again (OpenSSH, where the pasted fingerprint goes on too).
+//! - Better here: magic-wormhole and croc put the code into that command (croc calls it insecure and
+//!   offers a variable in its place), and compare the two computers only when asked to. OpenSSH
+//!   reads the first word alone, so `yes but` is a yes there.
 
 mod words;
 
@@ -36,7 +41,7 @@ use eileen_contracts::ports::ShutdownSignal as _;
 use eileen_mesh::conn::End;
 use eileen_mesh::host::{Host, Running, Session, SessionStarter};
 use eileen_mesh::link::{PairingCode, PublicKey};
-use eileen_mesh::roster::{Paired, Roster};
+use eileen_mesh::roster::{Paired, Roster, RosterError};
 use eileen_mesh::serve::{
     Candidate, Later, Listener, Network, Node, NodeError, Parts, Service, Tcp, Way,
 };
@@ -47,12 +52,12 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 use self::words::{
-    ALLOWS, CODE, FINISHES, NAME, NOTHING, OTHER_TOO, PLACE, Side, Stage, TAKEN, TAKEN_BACK,
-    WRONG_CODE, invites,
+    ALLOWS, CODE, FINISHES, NAME, NO_NAME, NO_PLACE, NOTHING, ONLY_YES, OTHER_TOO, PLACE, SAME,
+    Side, Stage, TAKEN, TAKEN_BACK, WRONG_CODE, invites,
 };
 use super::folder::{Folder, Held, draw};
 use super::talk::{Talk, is_somebody_there};
-use super::{MeshError, RELEASE, cannot};
+use super::{MeshError, RELEASE, cannot, place};
 
 /// `eileen mesh pair`.
 pub(super) fn pair(at: SocketAddr) -> Result<(), MeshError> {
@@ -169,13 +174,16 @@ impl<'a> Pairing<'a> {
     ///
     /// # Errors
     ///
-    /// When what is kept about this computer cannot be used.
+    /// When what is kept about this computer cannot be used, or has no room for another one.
     pub fn new(
         held: &'a Held,
         clock: &Arc<dyn Clock>,
         network: Box<dyn Network>,
     ) -> Result<(Self, Service), MeshError> {
-        let clock = Arc::clone(clock);
+        let (clock, before) = (Arc::clone(clock), held.roster()?);
+        if before.is_full() {
+            return Err(RosterError::Full.into());
+        }
         let (node, service) = Node::new(Parts {
             roster: held.roster()?,
             keep: held.keep(),
@@ -185,12 +193,11 @@ impl<'a> Pairing<'a> {
             clock,
             network,
         })?;
-        let (before, stage) = (held.roster()?, Mutex::default());
-        Ok((Self { held, before, node, stage }, service))
+        Ok((Self { held, before, node, stage: Mutex::default() }, service))
     }
 
-    /// Shows a code, and lets in the computer it is typed on once the person calls it something.
-    /// The `listener` listens `at` this address. It is over at `stop` too.
+    /// Shows a code, and lets in the computer it is typed on once the person says yes to it. The
+    /// `listener` listens `at` this address. It is over at `stop` too.
     ///
     /// # Errors
     ///
@@ -260,13 +267,16 @@ impl<'a> Pairing<'a> {
         talk.say(ALLOWS)?;
         let place = match place {
             Some(place) => place,
-            None => match talk.ask(PLACE).await? {
-                Some(typed) => typed,
+            None => match asks_where(talk).await? {
+                Some(place) => place,
                 None => return talk.say(NOTHING),
             },
         };
         let ended = loop {
-            let Some(typed) = talk.ask(CODE).await? else { return talk.say(NOTHING) };
+            let typed = talk.ask(CODE).await?.unwrap_or_default();
+            if typed.is_empty() {
+                return talk.say(NOTHING);
+            }
             let code = match PairingCode::parse(&typed) {
                 Ok(code) => code,
                 Err(why) => {
@@ -288,7 +298,7 @@ impl<'a> Pairing<'a> {
         self.over(Side::Other, ended, talk)
     }
 
-    /// Asks the person here for a name for the computer they met, which is their yes to it.
+    /// Asks the person here about the computer they met. The name they give it comes with their yes.
     async fn asks<W: Write + Send>(
         &self,
         side: Side,
@@ -310,16 +320,22 @@ impl<'a> Pairing<'a> {
         candidate: Candidate,
         talk: &mut Talk<W>,
     ) -> Result<Option<String>, MeshError> {
-        let others = others(&self.node, candidate.key());
         talk.say(&side.question(candidate.comparison()))?;
-        loop {
-            let Some(name) = talk.ask(NAME).await? else { return Ok(None) };
-            if !others.iter().any(|one| one.label().to_lowercase() == name.to_lowercase()) {
+        if !both_show_the_same(talk).await? {
+            return Ok(None);
+        }
+        let others = others(&self.node, candidate.key());
+        while let Some(name) = talk.ask(NAME).await?.filter(|name| !is_no(name)) {
+            if name.is_empty() {
+                talk.say(NO_NAME)?;
+            } else if others.iter().any(|one| one.label().to_lowercase() == name.to_lowercase()) {
+                talk.say(TAKEN)?;
+            } else {
                 talk.say(OTHER_TOO)?;
                 return Ok(Some(name));
             }
-            talk.say(TAKEN)?;
         }
+        Ok(None)
     }
 
     /// Says how it `ended`.
@@ -355,7 +371,7 @@ impl<'a> Pairing<'a> {
         // The node also has a pairing that could not be stored, so the file says what came of it.
         let said = match added(&self.before, &self.held.roster()?) {
             Some(label) => format!("You both had said yes. {}", side.paired(&label)),
-            None if both => side.unsure(),
+            None if both => side.broke(),
             None if self.stage() == Stage::Yes => TAKEN_BACK.to_owned(),
             None => NOTHING.to_owned(),
         };
@@ -370,6 +386,38 @@ impl<'a> Pairing<'a> {
     fn comes_to(&self, stage: Stage) {
         *self.stage.lock().unwrap_or_else(PoisonError::into_inner) = stage;
     }
+}
+
+/// Where the other computer is, as the person types it. `None` when they stop.
+async fn asks_where<W: Write>(talk: &mut Talk<W>) -> Result<Option<String>, MeshError> {
+    while let Some(typed) = talk.ask(PLACE).await? {
+        // The last word, since the whole command may be pasted.
+        let Some(last) = typed.split_whitespace().last() else { break };
+        if let Ok(place) = place(last) {
+            return Ok(Some(place));
+        }
+        talk.say(NO_PLACE)?;
+    }
+    Ok(None)
+}
+
+/// Whether the person says that both computers show the same value.
+async fn both_show_the_same<W: Write>(talk: &mut Talk<W>) -> Result<bool, MeshError> {
+    while let Some(typed) = talk.ask(SAME).await? {
+        if typed.eq_ignore_ascii_case("yes") {
+            return Ok(true);
+        }
+        if typed.is_empty() || is_no(&typed) {
+            break;
+        }
+        talk.say(ONLY_YES)?;
+    }
+    Ok(false)
+}
+
+/// Whether somebody who types this says no.
+fn is_no(typed: &str) -> bool {
+    ["no", "n"].iter().any(|no| typed.eq_ignore_ascii_case(no))
 }
 
 /// The computers this one is paired with, but the one with this `key`.
@@ -387,4 +435,36 @@ fn added(before: &Roster, now: &Roster) -> Option<String> {
     };
     let is_new = |one: &&Paired| !before.paired().iter().any(|old| is_same(old, one));
     now.paired().iter().find(is_new).map(|one| one.label().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_new_of_a_computer_says_that_it_was_paired() {
+        let key = |number| Roster::new([number; 16], [number; 32]).unwrap().keys().public();
+        let mut before = Roster::new([0; 16], [200; 32]).unwrap();
+        before.pair(key(1), "desk", Some("192.0.2.7:46370")).unwrap();
+        before.pair(key(2), "laptop", None).unwrap();
+        let copy = |roster: &Roster| Roster::read(&roster.write()).unwrap();
+        // What a computer tells of itself later pairs nothing.
+        let mut now = copy(&before);
+        now.met(key(2), Roster::new([2; 16], [2; 32]).unwrap().machine()).unwrap();
+        assert_eq!(added(&before, &now), None);
+        for (number, name, place) in [
+            (2, "notebook", None),
+            (1, "desk", Some("192.0.2.8:46370")),
+            (1, "desk", None),
+            (3, "tower", None),
+        ] {
+            let mut now = copy(&before);
+            now.pair(key(number), name, place).unwrap();
+            assert_eq!(added(&before, &now).as_deref(), Some(name), "{place:?}");
+        }
+        // Who gives the orders counts by itself too.
+        let file = String::from_utf8(before.write()).unwrap();
+        let now = Roster::read(file.replace("\"home\": false", "\"home\": true").as_bytes());
+        assert_eq!(added(&before, &now.unwrap()).as_deref(), Some("laptop"));
+    }
 }

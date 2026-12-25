@@ -22,7 +22,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use clap::{Args, Subcommand};
 use eileen_mesh::conn::End;
-use eileen_mesh::roster::RosterError;
+use eileen_mesh::roster::{RosterError, is_place};
 use eileen_mesh::serve::NodeError;
 use eileen_runtime::cli::CliError;
 
@@ -206,13 +206,8 @@ pub enum MeshCommand {
 
 /// A `HOST:PORT` as it was typed. A pairing code is none.
 fn place(typed: &str) -> Result<String, &'static str> {
-    let port = typed.rsplit_once(':').filter(|(host, _)| !host.is_empty());
-    match port.map(|(_, port)| port.parse::<u16>()) {
-        Some(Ok(1..)) => Ok(typed.to_owned()),
-        Some(Ok(0) | Err(_)) | None => {
-            Err("give HOST:PORT, and type a pairing code only when you are asked for it")
-        }
-    }
+    let place = is_place(typed).then(|| typed.to_owned());
+    place.ok_or("give HOST:PORT, and type a pairing code only when you are asked for it")
 }
 
 /// Runs `eileen mesh <command>`.
