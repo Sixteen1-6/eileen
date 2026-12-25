@@ -405,15 +405,19 @@ pub struct Guard {
 
 /// The language that Codex's shell tool reads a command in. Codex calls every shell `Bash`, on
 /// Windows too, where it runs PowerShell, so the tool's name does not say it. Eileen writes it
-/// into the hook when it starts the session, by the system it runs on.
+/// into the hook when it starts the session, by the shell that Codex takes on that computer. A
+/// model may name another one for a single command: the hook does not tell of it, but the item that
+/// follows does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GuardShell {
-    /// `sh`, `bash` or `zsh`: macOS and Linux.
+    /// `sh`, `bash` or `zsh`: what Codex takes on macOS and Linux, unless the user's login shell is
+    /// PowerShell.
     Posix,
-    /// PowerShell: Windows.
+    /// PowerShell: what Codex takes on Windows, where no setting makes it take Git Bash.
     PowerShell,
-    /// A shell this release does not know, whose commands it cannot read.
+    /// Any other, whose commands Eileen cannot read: `cmd.exe`, say, which Codex takes on a Windows
+    /// that has no PowerShell.
     #[serde(other)]
     Other,
 }

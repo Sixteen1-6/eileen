@@ -1846,6 +1846,43 @@ Every pull request also meets the rules section 6.1 sets for every package.
     that a call that nobody waits for any more leaves nothing behind, neither its place nor its
     look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
     to be looked up.
+- `amend/guard-tool` (amendment, for Codex on another computer, stage S3 of WP12): the dispatcher
+  answers one tool itself, `guard`, with which Eileen's hook in a Codex asks before each of its calls
+  (section 3.3.8, D110). The call goes to the door as one of Claude's does. Where the core wants a
+  person's yes, the dispatcher sends `approve` in Codex's place, holds the hook until the reply, and
+  lets the call run only if that allows the very input that was judged. Nothing serves `guard` yet:
+  the Mesh node will, once it can start a Codex.
+  - **Read.** HumanLayer's daemon, which holds a Claude's calls until a person decides
+    (`claude-sessions/workflows/approvals.ts`, commit
+    [4537129](https://github.com/humanlayer/humanlayer/blob/4537129dc271ad7544b63b9768af1a04ea33000c/apps/riptide-daemon/src/effects/services/claude-sessions/workflows/approvals.ts)),
+    and how the ACP adapter for Claude reads the answer of a client (`permissions/response.ts`, commit
+    [05afa93](https://github.com/zed-industries/claude-code-acp/blob/05afa93df5a006b5033231cef59b18e7f893ab86/src/permissions/response.ts)).
+    How Codex calls a hook's tool and what it takes for a denial was read in its code (commit
+    [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs)),
+    and D110 has the result. Ideas only; no code was copied.
+  - **Taken.** From HumanLayer, that whatever goes wrong while a call waits is a no with words, and
+    that the yes carries the input that was asked about. From the adapter, that an answer is read once
+    and anything that was not offered is refused.
+  - **Better here.** HumanLayer waits without an end and holds any number of calls; here a call waits
+    for as long as a home may take, and a connection holds at most 32. HumanLayer runs what the yes
+    carries. Codex runs what the model wrote whatever the yes says, so a yes to any other input is
+    none. A folder that is not the session's own is written into the input before anybody judges it:
+    Codex tells a hook of it only beside the input, and a yes to a command would otherwise hold in
+    every folder. And the registry notes each call that was let through, so that the harness can end
+    a session that starts one which nobody was asked about.
+  - **An id counts once.** A second call with the id of one that ran needs a yes of its own. In the
+    bypass mode (section 2.20) Codex may ask more than once about a call that the mode let through;
+    what the record says then comes with the mode.
+  - **For whoever stands behind it.** The core gets `Input::Hook` with `PreToolUse` and, after its
+    `ask`, `Input::ToolCall` with `approve`, just as from a claude CLI. Neither names the vendor. The
+    core knows each session's route, and the rule for a call depends on it: Codex's tools have names
+    of their own, and the input of a call in another folder has the field `workdir`, which Claude's
+    shell tools do not know.
+  - **Tests.** `dispatch::server::tests::guard` has the hook's end of the pipe with the real door; the
+    record is tested in `sessions::tests`, the shim's part in `eileen-mcp`'s `bridge::tests`. Two
+    rules that no test noticed before have one now: the door closes with the loopback server
+    (`loopback::server::tests::door`), and a call that the core has no room for gives its place back
+    (`dispatch::server::tests::calls`).
 
 ## Surprises
 
