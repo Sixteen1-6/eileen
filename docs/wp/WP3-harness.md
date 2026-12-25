@@ -1240,7 +1240,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
     and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
     `deny` hold in `bypassPermissions`. `real_claude::bypass` has two tests, which the owner runs:
-    the four calls of section 2.20 in the bypass and after the way back, and the list of tools.
+    the four calls of section 2.20 in the bypass and after the way back, and the list of tools. The
+    guard that they put in front of the CLI refuses every other call, so the model does nothing else.
   - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
     names them, so a new one is noticed by the log and by the owner's run. The CLI tells of a mode
     that it changed by itself with `system/status`, which is not read: the next init shows it. As

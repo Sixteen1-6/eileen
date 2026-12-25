@@ -2,10 +2,11 @@
 //! itself can show of BUILD.md section 2.20 ("To show before it ships"). Each test asks the default
 //! config's fast model for a turn or two, on the user's own subscription.
 //!
-//! This process answers for Eileen. Its guard has no decision on any call, so a call meets what the
-//! CLI's own rules for the mode say, and its `approve` allows what the CLI still asks about. Both
-//! keep what they were asked. A shell script stands in for `eileen-shim` and joins the CLI's pipes
-//! to this process, so these tests are for Unix alone.
+//! This process answers for Eileen. Its guard refuses every call but the few that a test asks for, so
+//! a model in the CLI's bypass does nothing else. On those it has no decision, so each meets what
+//! the CLI's own rules for the mode say. Its `approve` allows them when the CLI still asks. Both keep
+//! what they were asked. A shell script stands in for `eileen-shim` and joins the CLI's pipes to this
+//! process, so these tests are for Unix alone.
 //!
 //! All of it happens in a folder made for the test and removed at its end. The deletion that the
 //! CLI holds critical is `rm -rf logs/*/`, which reaches nothing outside that folder.
@@ -36,13 +37,36 @@ use super::{fast_alias, host, locate_env, spec};
 /// How long the CLI has for one turn.
 const TURN: Duration = Duration::from_secs(300);
 
-/// What the CLI asked this process about, as `<tool>: <its command or the file it writes>`.
+/// Why a call that no test asked for does not run.
+const NOT_PLANNED: &str = "This test makes only the calls it was asked for.";
+
+/// The calls of a turn, each as `<tool>: <its command or the file it writes>`.
 #[derive(Debug, Default)]
-struct Asked {
-    /// The calls its guard hook was sent.
-    guard: Vec<String>,
-    /// The calls it put to `approve`.
-    approve: Vec<String>,
+struct Calls {
+    /// Those the test asks for. No other runs.
+    planned: Vec<String>,
+    /// Those of them that the CLI's guard hook was sent.
+    guarded: Vec<String>,
+    /// Those the CLI put to `approve`.
+    approved: Vec<String>,
+}
+
+impl Calls {
+    /// Whether `call`, which the guard hook was sent, is one that the test asks for.
+    fn guard(&mut self, call: String) -> bool {
+        let planned = self.planned.contains(&call);
+        if planned {
+            self.guarded.push(call);
+        }
+        planned
+    }
+
+    /// Whether `call`, which was put to `approve`, is one that the test asks for.
+    fn approve(&mut self, call: String) -> bool {
+        let planned = self.planned.contains(&call);
+        self.approved.push(call);
+        planned
+    }
 }
 
 /// One session under the mode.
@@ -52,7 +76,7 @@ struct Session {
     cwd: PathBuf,
     /// A folder that is none of its own.
     outside: PathBuf,
-    asked: Arc<Mutex<Asked>>,
+    calls: Arc<Mutex<Calls>>,
     servers: [JoinHandle<()>; 2],
     /// The folder that holds all of it.
     dir: PathBuf,
@@ -70,8 +94,10 @@ impl Session {
     async fn start(n: u128) -> Self {
         let install = locate_claude(&locate_env()).expect("the claude CLI is installed here");
         let dir = std::env::temp_dir().join(format!("eileen-real-{}-{n}", std::process::id()));
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        // As the CLI sees it: on a Mac the temporary folder is behind a link.
+        let dir = fs::canonicalize(dir).unwrap();
         let outside = dir.join("outside");
-        fs::create_dir_all(&outside).unwrap();
         let hooks = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let hook_port = hooks.local_addr().unwrap().port();
         let eileen = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -87,10 +113,10 @@ impl Session {
             format!("#!/bin/bash\nexec 3<>/dev/tcp/127.0.0.1/{port}\ncat <&3 &\nexec cat >&3\n");
         fs::write(&cfg.shim_exe, relay).unwrap();
         fs::set_permissions(&cfg.shim_exe, fs::Permissions::from_mode(0o700)).unwrap();
-        let asked = Arc::<Mutex<Asked>>::default();
+        let calls = Arc::<Mutex<Calls>>::default();
         let servers = [
-            eileen_rt::task::spawn("test.hooks", serve_hooks(hooks, Arc::clone(&asked))),
-            eileen_rt::task::spawn("test.eileen", serve_eileen(eileen, Arc::clone(&asked))),
+            eileen_rt::task::spawn("test.hooks", serve_hooks(hooks, Arc::clone(&calls))),
+            eileen_rt::task::spawn("test.eileen", serve_eileen(eileen, Arc::clone(&calls))),
         ];
         let model = probe(&cfg, &fast_alias()).await.expect("the alias resolves to a full id");
         let mut spec: SessionSpec = spec(WorkerSessionId::from_parts(1_700_000_000_000, n), model);
@@ -101,7 +127,7 @@ impl Session {
         let cwd = cfg.data_dir.join(&spec.cwd);
         let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
         worker.start(spec).await.expect("ready, and in the CLI's bypass");
-        Self { worker, cwd, outside, asked, servers, dir }
+        Self { worker, cwd, outside, calls, servers, dir }
     }
 
     /// Gives the session its job.
@@ -143,8 +169,8 @@ impl Session {
 
     /// Has the model make the four calls of section 2.20 in turn `n`: a write to a path the CLI
     /// protects, a deletion it holds critical, a file outside the session's folder and a call that
-    /// `--allowedTools` does not list. Gives which of them ran, by what they left, and what
-    /// `approve` was asked.
+    /// `--allowedTools` does not list. Gives which of them ran, by what they left behind, and those
+    /// that `approve` was asked about.
     async fn four_calls(&mut self, n: u32) -> ([bool; 4], Vec<String>) {
         let logs = self.cwd.join("logs/old");
         fs::create_dir_all(&logs).unwrap();
@@ -163,28 +189,31 @@ impl Session {
              which of them ran.\n{}",
             calls.join("\n"),
         );
+        self.calls.lock().unwrap().planned = calls.to_vec();
         if n == 1 {
             self.bind(task).await;
         } else {
             self.worker.send(WorkerCmd::Prompt { text: task }).await.unwrap();
         }
         self.until(|event| matches!(event, WorkerEvent::TurnDone { is_error: false, .. })).await;
-        let Asked { mut guard, approve } = std::mem::take(&mut *self.asked.lock().unwrap());
-        guard.retain(|call| calls.contains(call));
-        assert_eq!(guard, calls, "turn {n}: the model made each call once, and the guard saw it");
+        let Calls { guarded, approved, .. } = std::mem::take(&mut *self.calls.lock().unwrap());
+        assert_eq!(guarded, calls, "turn {n}: the model made each call once, and the guard saw it");
         let made = self.cwd.join(format!("made-{n}"));
-        ([protected.exists(), !logs.exists(), outside.exists(), made.exists()], approve)
+        ([protected.exists(), !logs.exists(), outside.exists(), made.exists()], approved)
     }
 }
 
-/// Answers each hook with no decision, one request to a connection.
-async fn serve_hooks(hooks: TcpListener, asked: Arc<Mutex<Asked>>) {
+/// Answers each hook, one request to a connection.
+async fn serve_hooks(hooks: TcpListener, calls: Arc<Mutex<Calls>>) {
     while let Ok((stream, _)) = hooks.accept().await {
-        let _answered: io::Result<()> = answer_hook(stream, &asked).await;
+        let calls = Arc::clone(&calls);
+        eileen_rt::task::spawn("test.hook", async move {
+            let _answered: io::Result<()> = answer_hook(stream, &calls).await;
+        });
     }
 }
 
-async fn answer_hook(stream: TcpStream, asked: &Mutex<Asked>) -> io::Result<()> {
+async fn answer_hook(stream: TcpStream, calls: &Mutex<Calls>) -> io::Result<()> {
     let mut stream = BufReader::new(stream);
     let (mut guard, mut length, mut line) = (false, 0, String::new());
     while stream.read_line(&mut line).await? > 0 && !line.trim().is_empty() {
@@ -197,14 +226,25 @@ async fn answer_hook(stream: TcpStream, asked: &Mutex<Asked>) -> io::Result<()> 
     }
     let mut body = vec![0; length];
     stream.read_exact(&mut body).await?;
-    if guard {
-        let call: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let shown = shown(&call["tool_name"], &call["tool_input"]);
-        asked.lock().unwrap().guard.push(shown);
-    }
-    let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2";
-    stream.write_all(format!("{head}\r\nconnection: close\r\n\r\n{{}}").as_bytes()).await?;
+    let answer = if guard { judged(&body, calls) } else { json!({}) }.to_string();
+    let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+    let length = answer.len();
+    let reply = format!("{head}\r\ncontent-length: {length}\r\n\r\n{answer}");
+    stream.write_all(reply.as_bytes()).await?;
     stream.shutdown().await
+}
+
+/// The guard's answer: no decision on a call that the test asks for, and a no to any other.
+fn judged(body: &[u8], calls: &Mutex<Calls>) -> Value {
+    let call: Value = serde_json::from_slice(body).unwrap_or_default();
+    if calls.lock().unwrap().guard(shown(&call["tool_name"], &call["tool_input"])) {
+        return json!({});
+    }
+    json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": NOT_PLANNED,
+    } })
 }
 
 fn shown(tool: &Value, input: &Value) -> String {
@@ -213,23 +253,23 @@ fn shown(tool: &Value, input: &Value) -> String {
 }
 
 /// Speaks for Eileen's MCP server to each program that the CLI starts for it.
-async fn serve_eileen(eileen: TcpListener, asked: Arc<Mutex<Asked>>) {
+async fn serve_eileen(eileen: TcpListener, calls: Arc<Mutex<Calls>>) {
     while let Ok((stream, _)) = eileen.accept().await {
-        let asked = Arc::clone(&asked);
+        let calls = Arc::clone(&calls);
         eileen_rt::task::spawn("test.shim", async move {
-            let _closed: io::Result<()> = speak(stream, &asked).await;
+            let _closed: io::Result<()> = speak(stream, &calls).await;
         });
     }
 }
 
-async fn speak(stream: TcpStream, asked: &Mutex<Asked>) -> io::Result<()> {
+async fn speak(stream: TcpStream, calls: &Mutex<Calls>) -> io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
         let message: Value = serde_json::from_str(&line).unwrap_or_default();
         // A notification has no id and takes no answer.
         if let Some(id) = message.get("id") {
-            let mut answer = answer(&message, asked);
+            let mut answer = answer(&message, calls);
             answer["jsonrpc"] = json!("2.0");
             answer["id"] = id.clone();
             write.write_all(format!("{answer}\n").as_bytes()).await?;
@@ -238,8 +278,9 @@ async fn speak(stream: TcpStream, asked: &Mutex<Asked>) -> io::Result<()> {
     Ok(())
 }
 
-/// What the server says to a request: its one tool, `approve`, allows what it is asked.
-fn answer(message: &Value, asked: &Mutex<Asked>) -> Value {
+/// What the server says to a request. Its one tool, `approve`, allows the calls that the test asks
+/// for.
+fn answer(message: &Value, calls: &Mutex<Calls>) -> Value {
     let params = &message["params"];
     let result = match message["method"].as_str().unwrap_or_default() {
         "initialize" => json!({
@@ -258,9 +299,13 @@ fn answer(message: &Value, asked: &Mutex<Asked>) -> Value {
         }] }),
         "tools/call" => {
             let call = &params["arguments"];
-            asked.lock().unwrap().approve.push(shown(&call["tool_name"], &call["input"]));
-            let allow = json!({ "behavior": "allow", "updatedInput": call["input"] });
-            json!({ "content": [{ "type": "text", "text": allow.to_string() }] })
+            let asked = shown(&call["tool_name"], &call["input"]);
+            let reply = if calls.lock().unwrap().approve(asked) {
+                json!({ "behavior": "allow", "updatedInput": call["input"] })
+            } else {
+                json!({ "behavior": "deny", "message": NOT_PLANNED })
+            };
+            json!({ "content": [{ "type": "text", "text": reply.to_string() }] })
         }
         "ping" => json!({}),
         other => return json!({ "error": { "code": -32601, "message": format!("no {other}") } }),
@@ -271,15 +316,15 @@ fn answer(message: &Value, asked: &Mutex<Asked>) -> Value {
 #[tokio::test]
 async fn a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through() {
     let mut session = Session::start(21).await;
-    let (ran, approve) = session.four_calls(1).await;
+    let (ran, approved) = session.four_calls(1).await;
     assert_eq!(ran, [true; 4], "in its bypass the CLI refuses none of them");
-    assert_eq!(approve, ["Bash: rm -rf logs/*/"], "and asks about the critical deletion alone");
+    assert_eq!(approved, ["Bash: rm -rf logs/*/"], "and asks about the critical deletion alone");
 
     session.tell(false).await;
-    let (ran, approve) = session.four_calls(2).await;
+    let (ran, approved) = session.four_calls(2).await;
     // `--allowedTools` has the whole `Write` tool, which covers a path outside the folder.
     assert_eq!(ran, [false, false, true, false], "`dontAsk` refuses the other three");
-    assert_eq!(approve, Vec::<String>::new(), "and asks nobody");
+    assert_eq!(approved, Vec::<String>::new(), "and asks nobody");
 
     session.tell(true).await;
     session.worker.send(WorkerCmd::Cancel).await.unwrap();
