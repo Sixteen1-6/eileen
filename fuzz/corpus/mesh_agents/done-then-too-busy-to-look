@@ -1,0 +1,12 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001","text":"deploy it"}
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+no 0 busy
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001","text":"deploy it"}
+no 0 busy
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001","text":"deploy it"}
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000002","text":"check it"}
+no 1 busy
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2}

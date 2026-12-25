@@ -5,10 +5,13 @@ use std::time::Duration;
 use eileen_contracts::bus::VoiceApproval;
 use eileen_contracts::hud::{
     ContactItem, Corner, FirstRunChoice, FirstRunView, HeardLine, HudApproval, HudInput, HudLayout,
-    HudLease, HudPanel, HudState, Indicators, MicState, MuteMark,
+    HudLease, HudPanel, HudState, Indicators, MicState, MuteMark, RoutePanel,
 };
-use eileen_contracts::ids::{ApprovalId, JobId, Personal, TurnId, Untrusted, WallTime};
+use eileen_contracts::ids::{
+    ApprovalId, JobId, Personal, RouteProposalId, TurnId, Untrusted, WallTime,
+};
 use eileen_contracts::jobs::Tier;
+use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
 use serde_json::json;
 
@@ -111,6 +114,30 @@ fn confirm(id: u64, question: &str) -> HudState {
 fn error(id: u64, fix: &str) -> HudState {
     let (sentence, fix_label) = ("Resolve is not running.".to_owned(), Some(fix.to_owned()));
     with(HudPanel::Error { id, sentence, fix_label })
+}
+
+fn voices(id: u64, voices: [&str; 2]) -> HudState {
+    let voices = voices.map(str::to_owned).into();
+    with(HudPanel::VoicePicker { id, voices, samples: Vec::new() })
+}
+
+fn route_id() -> RouteProposalId {
+    RouteProposalId::from_parts(8, 4)
+}
+
+fn server(publisher: &str) -> HudState {
+    with(HudPanel::RouteProposal(RoutePanel {
+        proposal: route_id(),
+        app: "Resolve".to_owned(),
+        kind: RouteKind::AppMcp,
+        server: Untrusted::new("com.example/resolve-mcp".to_owned()),
+        publisher: Some(publisher.to_owned()),
+        from_app_vendor: false,
+        verified: true,
+        package: Some(Untrusted::new("resolve-mcp@1.2.0 (npm)".to_owned())),
+        source_url: Untrusted::new("https://example.com".to_owned()),
+        note: Untrusted::new(String::new()),
+    }))
 }
 
 fn reply(text: &str) -> HudState {
@@ -269,6 +296,7 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
             false,
         ),
         (error(1, "Open Resolve"), HudInput::Fix { error: 1 }, false),
+        (server("com.example"), HudInput::AcceptRoute { proposal: route_id() }, false),
         (took_over(1), HudInput::ContinueDesktopJobs, false),
     ] {
         for drawn in [false, true] {
@@ -513,6 +541,7 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
         asks
     };
     let skill = || "open-report".parse().unwrap();
+    let accept = || HudInput::AcceptRoute { proposal: route_id() };
     let first = HudInput::Answer { id: 1, option: 0 };
     let send = asks("Send the email to Sam", Tier::Consequential);
     for (input, seen, now) in [
@@ -533,7 +562,9 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
             draft("Send the report", &[1]),
         ),
         (first.clone(), confirm(1, "Which file?"), confirm(1, "Delete which file?")),
-        (first, sheet(["face", "hand"]), sheet(["hand", "face"])),
+        (first.clone(), sheet(["face", "hand"]), sheet(["hand", "face"])),
+        (first, voices(1, ["Yours", "Ada"]), voices(1, ["Ada", "Yours"])),
+        (accept(), server("com.example"), server("com.exampel")),
         (HudInput::Fix { error: 1 }, error(1, "Open Resolve"), error(1, "Close Resolve")),
         (HudInput::ContinueDesktopJobs, took_over(1), took_over(2)),
         (
@@ -573,6 +604,35 @@ fn a_change_the_user_could_not_see_makes_a_control_new_all_the_same() {
     draws(&mut session, 1_000);
     assert_eq!(click(&mut session, button, 1_100), None);
     assert_eq!(click(&mut session, button, 1_700), Some(input));
+}
+
+#[test]
+fn a_double_click_on_a_setting_changes_one() {
+    let mut others = 0;
+    let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+    for (corner, scale_pct) in corners.into_iter().flat_map(|c| [75, 100, 150, 200].map(|s| (c, s)))
+    {
+        let mut open = with(HudPanel::CommonSettings);
+        (open.layout.corner, open.layout.scale_pct) = (corner, scale_pct);
+        let shown = showing(&open);
+        for (_, input) in frame(&shown).strip.hits() {
+            let HudInput::SetSetting { key, value } = input else { continue };
+            let mut layout = json!(open.layout);
+            layout[key.strip_prefix("hud.").unwrap()] = value.get().clone();
+            let layout = serde_json::from_value(layout).unwrap();
+            let changed = HudState { layout, ..open.clone() };
+
+            let mut session = shown.clone();
+            let (x, y) = find(&session, input);
+            assert_eq!(click(&mut session, (x, y), 1_000), Some(input.clone()));
+            show(&mut session, &changed, 1_050);
+            // The panel moves and changes size with the HUD, so another choice can be there now.
+            let second = session.click(x, y, true, up(1_200));
+            assert!(matches!(second, Click::Held | Click::Nothing), "{input:?}, then {second:?}");
+            others += usize::from(second == Click::Held);
+        }
+    }
+    assert!(others > 0, "a control comes under the pointer after a click on another");
 }
 
 #[test]

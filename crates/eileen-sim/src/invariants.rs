@@ -38,10 +38,10 @@
 //!   [`HUNG_KILL_MS`] of hanging, a load that never finishes within [`LOAD_KILL_MS`] of its
 //!   start, and a crashed or hung child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
-//!   in any [`RESTART_WINDOW_MS`]. That killed children leave no descendants waits for the
-//!   simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once its process
-//!   exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it sends it,
-//!   and never while one runs.
+//!   in any [`RESTART_WINDOW_MS`] of one core's life. That killed children leave no descendants
+//!   waits for the simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once
+//!   its process exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it
+//!   sends it, and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
 //!   another app uses the microphone; a `MutePress` that did not see the mute the core holds,
@@ -310,6 +310,8 @@ pub fn children_restart_with_bounded_backoff(
             ChildEvent::Started => {
                 *down = None;
                 *loaded = record.at_ms;
+                // A restarted core starts its children, with the backoff from its first step.
+                restarts.clear();
             }
             ChildEvent::Hung if kill_by.is_none() => {
                 *kill_by = Some(record.at_ms.saturating_add(HUNG_KILL_MS));

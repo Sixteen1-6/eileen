@@ -130,7 +130,7 @@ pub(super) fn any_of(words: &[Word]) -> Vec<(Access, Word)> {
 /// in front (`-d @x`).
 fn may_name(word: &Word) -> impl Iterator<Item = Word> {
     let text = word.text.as_str();
-    let dash = text.strip_prefix('-').filter(|_| !word.home).unwrap_or_default();
+    let dash = text.strip_prefix('-').unwrap_or_default();
     let letters = dash.bytes().take_while(u8::is_ascii_alphanumeric).count();
     let parts = move |at: usize, c: char| c == '=' || c == ':' && !is_in_a_path(text, at);
     let after = move |(at, c): (usize, char)| {
@@ -251,5 +251,5 @@ fn is_bare(folder: &Word) -> bool {
     let text = folder.text.as_bytes();
     let drive = matches!(text, [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
     let first = folder.text.split('/').next();
-    !folder.home && !drive && !matches!(first, Some("" | "." | ".."))
+    !drive && !matches!(first, Some("" | "." | ".."))
 }

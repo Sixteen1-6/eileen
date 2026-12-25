@@ -3,6 +3,8 @@
 //! ([`tcp`]), Eileen's relay later, and an in-memory pipe in tests.
 //!
 //! - [`dial`] and [`accept`] bring a line up and greet, and give a [`Conn`], on which nodes talk.
+//!   Whoever dials at several places at once takes the two steps apart: [`prove`] at each, and
+//!   [`Proved::greet`] at the first that succeeds.
 //! - [`dial_pairing`] and [`accept`] give a [`Meeting`], which waits for this side's person.
 //!
 //! Everything waits with a limit. A connection has [`crate::link::HANDSHAKE_DEADLINE`] to link and
@@ -44,12 +46,15 @@ pub(crate) mod tests;
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
+use std::task::Poll;
 use std::time::Duration;
 
+use eileen_supervisor::ipc::accept_uninherited;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 
 use self::pipe::Pipe;
@@ -63,16 +68,18 @@ use crate::roster::{Paired, Roster};
 
 /// How often a node gives a sign of life.
 pub const SIGN_EVERY: Duration = Duration::from_secs(5);
-/// How long after it was last heard a node is in doubt: two of its signs are late. Whoever can
-/// dial it anew does so now, and keeps this connection until the new one is up.
-pub const DOUBT_AFTER: Duration = Duration::from_secs(12);
+/// How long after it was last heard a node is in doubt: its next sign is four seconds late. Whoever
+/// can dial it anew does so now, and keeps this connection until the new one is up. A link may take
+/// ten seconds to return once the network does (BUILD.md section 6.13), also when the network was
+/// gone for only a moment.
+pub const DOUBT_AFTER: Duration = Duration::from_secs(9);
 /// How long after it was last heard a node is given up.
 pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// How long a node's own signs may go without being confirmed: what a slow network may take for
 /// all that waits to be sent. It and [`SIGN_EVERY`] together are the longest that anybody on the
 /// path can hold an order back.
 pub const HELD_AFTER: Duration = Duration::from_secs(60);
-/// How long a TCP connection may take to open.
+/// How long a TCP connection may take to open, and each further step of a node's dial.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
@@ -83,6 +90,17 @@ pub const MAX_UNSENT: usize = 1024 * 1024;
 /// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
 /// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
 const SPARE: usize = MAX_OPEN * 1024;
+/// The most bytes that wait to be sent when a computer says one more thing by itself: an agent's
+/// entry, or an order. An order has [`crate::node::ASK_DEADLINE`] to get its answer, and both go out
+/// behind all that waits.
+///
+/// Answers are left out: some always wait while the other computer reads what it missed, and what
+/// happens now would be told only once it has read it all. How many it asks for at once is up to it.
+///
+/// Tried at 20 KiB a second, with entries and pages of them that keep the connection busy. Orders
+/// got their answers within 13 s, and within 15 s with 64 KiB here. An agent's question was heard
+/// within 12 s. Less than this gains nothing, since one long text is as much.
+const QUICK: u64 = 16 * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -119,23 +137,28 @@ pub enum End {
     /// One of the two people did not approve the pairing.
     #[error("the pairing was not approved")]
     Refused,
-    /// This computer closes ([`crate::host::Host::close`]). The other one was told all there is
-    /// and goodbye, if it took that in in time. Drop the connection.
+    /// This computer closes ([`crate::host::Host::close`]). Its [`crate::serve::Service`] still
+    /// tells a home how each agent ended, and then goodbye.
     #[error("this computer closed")]
     HostClosed,
 }
 
 /// Opens a TCP connection to another computer.
 pub async fn tcp(address: SocketAddr) -> Result<TcpStream, End> {
-    let opened = timeout(OPEN_DEADLINE, TcpStream::connect(address)).await;
-    let stream = opened.ok().and_then(Result::ok).ok_or(End::Unreachable)?;
-    // Messages are small and answered one by one, so none waits to be sent with the next.
-    stream.set_nodelay(true).map_err(|_| End::Unreachable)?;
-    Ok(stream)
+    let opens = async {
+        // An agent that this computer starts meanwhile would else hold the connection open too.
+        let socket = accept_uninherited(|_| {
+            Poll::Ready(if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() })
+        });
+        let stream = socket.await?.connect(address).await?;
+        // Messages are small and answered one by one, so none waits to be sent with the next.
+        stream.set_nodelay(true)?;
+        Ok::<_, io::Error>(stream)
+    };
+    timeout(OPEN_DEADLINE, opens).await.ok().and_then(Result::ok).ok_or(End::Unreachable)
 }
 
-/// Links with the paired computer that `peer` is pinned for, and greets it. `about.machine` and
-/// `about.expects` are taken from the roster.
+/// Links with the paired computer that `peer` is pinned for, and greets it.
 pub async fn dial<S: AsyncRead + AsyncWrite>(
     stream: S,
     roster: &Roster,
@@ -143,10 +166,20 @@ pub async fn dial<S: AsyncRead + AsyncWrite>(
     about: About,
     fresh: Fresh,
 ) -> Result<Conn<S>, End> {
+    prove(stream, roster.keys(), peer, fresh).await?.greet(roster, about).await
+}
+
+/// Links with the paired computer that `peer` is pinned for, up to the proof that it is that one.
+pub async fn prove<S: AsyncRead + AsyncWrite>(
+    stream: S,
+    keys: &MachineKeys,
+    peer: PublicKey,
+    fresh: Fresh,
+) -> Result<Proved<S>, End> {
     let mut pipe = Pipe::new(stream);
-    let (line, hello) = Line::dial_link(roster.keys(), peer, fresh, pipe.now());
+    let (line, hello) = Line::dial_link(keys, peer, fresh, pipe.now());
     pipe.queue(&hello);
-    greet(pipe, line, roster, about).await
+    up(pipe, line).await
 }
 
 /// Dials a computer to pair with it, with the code it shows.
@@ -205,7 +238,8 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
         }
     };
     let Some(offer) = offered else {
-        return Ok(Accepted::Linked(Box::new(greet(pipe, line, roster, about).await?)));
+        let conn = up(pipe, line).await?.greet(roster, about).await?;
+        return Ok(Accepted::Linked(Box::new(conn)));
     };
     let mut meeting = meet(pipe, line).await?;
     if !offer.claim() {
@@ -216,35 +250,51 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
     Ok(Accepted::Meeting(Box::new(meeting)))
 }
 
-async fn greet<S: AsyncRead + AsyncWrite>(
+async fn up<S: AsyncRead + AsyncWrite>(
     mut pipe: Pipe<S>,
     mut line: Line,
-    roster: &Roster,
-    about: About,
-) -> Result<Conn<S>, End> {
+) -> Result<Proved<S>, End> {
     let mut events = VecDeque::new();
-    let key = loop {
+    loop {
         pipe.first(&mut line, &mut events).await?;
         match events.pop_front() {
-            Some(Event::Up(key)) => break key,
+            Some(Event::Up(key)) => return Ok(Proved { pipe, line, events, key }),
             Some(_) => return Err(LinkError::Protocol("an event before the link was up").into()),
             None => {}
         }
-    };
-    let expects = roster.find(key).and_then(Paired::machine).cloned();
-    let about = About { machine: roster.machine().clone(), expects, ..about };
-    let (talk, hello) = Talk::new(about, pipe.now());
-    line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
-    let signs = Signs::new(&line, pipe.now());
-    let heard = VecDeque::new();
-    let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard, signs };
-    loop {
-        if let Heard::Greeted(peer) = conn.next().await? {
-            conn.peer = Some(peer);
-            // The other node may still wait for this one's greeting, and the caller may not listen
-            // at once.
-            conn.pipe.flush().await?;
-            return Ok(conn);
+    }
+}
+
+/// A computer that proved its key and was not greeted. Whoever drops it was never there: the other
+/// computer takes no connection for one before the greeting.
+#[derive(Debug)]
+pub struct Proved<S> {
+    pipe: Pipe<S>,
+    line: Line,
+    events: VecDeque<Event>,
+    key: PublicKey,
+}
+
+impl<S: AsyncRead + AsyncWrite> Proved<S> {
+    /// Greets it, and waits for its greeting. `about.machine` and `about.expects` are taken from
+    /// the roster.
+    pub async fn greet(self, roster: &Roster, about: About) -> Result<Conn<S>, End> {
+        let Self { mut pipe, mut line, events, key } = self;
+        let expects = roster.find(key).and_then(Paired::machine).cloned();
+        let about = About { machine: roster.machine().clone(), expects, ..about };
+        let (talk, hello) = Talk::new(about, pipe.now());
+        line.send(&hello, pipe.out()).map_err(|_| LinkError::Crypto)?;
+        let signs = Signs::new(&line, pipe.now());
+        let heard = VecDeque::new();
+        let mut conn = Conn { pipe, line, talk, key, peer: None, events, heard, signs };
+        loop {
+            if let Heard::Greeted(peer) = conn.next().await? {
+                conn.peer = Some(peer);
+                // The other node may still wait for this one's greeting, and the caller may not
+                // listen at once.
+                conn.pipe.flush().await?;
+                return Ok(conn);
+            }
         }
     }
 }
@@ -405,10 +455,19 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// Sends what waits until [`Conn::has_room`], and then gives `None`. Whatever is heard
     /// meanwhile comes first, as from [`Conn::next`].
     pub async fn next_or_room(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::has_room).await
+    }
+
+    /// [`Conn::next_or_room`], for [`Conn::is_quick`].
+    pub(crate) async fn next_or_quick(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::is_quick).await
+    }
+
+    async fn next_or(&mut self, enough: fn(&Self) -> bool) -> Result<Option<Heard>, End> {
         loop {
             match self.heard.pop_front() {
                 Some(heard) => return Ok(Some(heard)),
-                None if self.has_room() => return Ok(None),
+                None if enough(self) => return Ok(None),
                 None => self.turn().await?,
             }
         }
@@ -430,8 +489,7 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
                     // One that has said goodbye reads no more, and what it said first still counts.
                     let out = if self.line.ended() { Vec::new() } else { out };
                     for refusal in out {
-                        self.send(&refusal)?;
-                        self.pipe.answers();
+                        self.reply(&refusal)?;
                     }
                 }
                 Event::Closed if self.heard.is_empty() => return Err(End::Closed),
@@ -474,11 +532,25 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.line.send(message, self.pipe.out()).map_err(ended)
     }
 
+    /// Sends what settles a request of the other node's.
+    fn reply(&mut self, message: &[u8]) -> Result<(), End> {
+        let from = self.pipe.end();
+        self.send(message)?;
+        self.pipe.answers(from);
+        Ok(())
+    }
+
     /// Whether a request or an event is taken, now and after a wait in [`Conn::next`]. When it is
     /// not, wait for [`Conn::next_or_room`].
     #[must_use]
     pub const fn has_room(&self) -> bool {
         self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
+    }
+
+    /// Whether an entry or an order may be said now, and what is said after it still arrives soon
+    /// over a slow network ([`QUICK`]). When it may not, wait for [`Conn::next_or_quick`].
+    pub(crate) fn is_quick(&self) -> bool {
+        self.room().is_ok() && self.pipe.unasked() < QUICK
     }
 
     /// Whether there is room for one more message.
@@ -509,8 +581,7 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// read its answers is cut off once more than [`MAX_OPEN`] wait.
     pub fn answer(&mut self, id: u64, answer: Result<Body, Refusal>) -> Result<(), ConnError> {
         if let Some(message) = self.talk.answer(id, answer) {
-            self.send(&message).map_err(|_| ConnError::Ended)?;
-            self.pipe.answers();
+            self.reply(&message).map_err(|_| ConnError::Ended)?;
         }
         Ok(())
     }

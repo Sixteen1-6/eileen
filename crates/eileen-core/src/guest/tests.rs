@@ -2,22 +2,23 @@ use eileen_contracts::ids::{CallId, MonoTime, ToolName, WallTime};
 use eileen_contracts::jobs::{Route, Tier, TurnSource};
 
 use super::{
-    Act, Agent, Answer, Call, Connection, Facts, Guests, KeyDigest, NotYet, Now, Question, Refusal,
-    Reply, Request, Standing, User, Waits,
+    Act, Agent, Answer, Call, Connection, Facts, Guests, KeyDigest, Need, NotYet, Now, Question,
+    Refusal, Reply, Request, Standing, User, Waits,
 };
 
 mod arrivals;
 mod calls;
 mod connect;
 mod runs;
+mod stop;
 
 const SECOND: u64 = 1_000;
 const MINUTE: u64 = 60 * SECOND;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// How long a call waits for its answer, a question for the user's, and a result for the next
-/// call.
+/// How long a call waits for its answer, a question for the user's, and a yes, a no or a result
+/// for the next call.
 const ANSWER: u64 = 45 * SECOND;
 const QUESTION: u64 = 30 * MINUTE;
 const KEEP: u64 = 5 * MINUTE;
@@ -102,8 +103,9 @@ impl Bench {
         assert!(self.joining(connection, n).is_ok(), "key {n} joins");
     }
 
-    fn disconnect(&mut self, agent: Route) -> Vec<Act> {
-        self.input(|guests, now, out| guests.disconnect(agent, now, out))
+    /// The user ends an agent, or a program does.
+    fn disconnect(&mut self, agent: Route, by: Option<User>) -> Vec<Act> {
+        self.input(|guests, now, out| guests.disconnect(agent, by, now, out))
     }
 
     fn answer(&mut self, question: &Question, answer: Answer) -> Vec<Act> {
@@ -212,7 +214,17 @@ fn still_running(call: u64) -> Act {
 
 /// The question whether to connect an agent, asked by the user.
 const fn connecting(agent: Route) -> Question {
-    Question::Connect { agent, program: false }
+    Question::Connect { agent, program: false, stopped: false }
+}
+
+/// The question that Codex's `n`th call raised.
+fn asked(n: u64, need: Need) -> Question {
+    Question::Call { agent: CODEX, call: id(n), need }
+}
+
+/// The question about a site.
+fn site(n: u64, host: &str) -> Question {
+    asked(n, Need::Standing(Standing::Site(host.to_owned())))
 }
 
 /// What a call asks for, and what the core finds out about it.
@@ -253,7 +265,7 @@ fn open(host: &str) -> Want {
     }
 }
 
-/// Renders over a file, which needs the user's yes each time.
+/// Renders over a file, which the user is asked about each time.
 fn render() -> Want {
     Want {
         tool: ToolName::new("apps_resolve").unwrap(),
