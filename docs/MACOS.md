@@ -25,15 +25,17 @@ on the owner's Mac" need a test with the signed processes that will use them.
 
 The [platform contracts](BUILD.md#34-platform-traits) already specify the platform UUID.
 The [connector type](../crates/eileen-contracts/src/connectors.rs) includes `Platform::MacOs`.
-The [platform crate](../crates/eileen-platform/src/lib.rs) has the 19 planned traits.
+The [platform crate](../crates/eileen-platform/src/lib.rs) has the 20 planned traits.
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
 WP13 adds five crates, each gated by `#![cfg(all(target_os = "macos", target_arch = "aarch64"))]`.
 A `-mac` crate links macOS' own frameworks itself, with `#[link]` in its private `ffi` module, and
 needs no crate for them: `eileen-audio-mac` links CoreAudio, AudioToolbox, AVFoundation and the
-Objective-C runtime, and `eileen-shell-mac` LocalAuthentication and that runtime. Any other native
-dependency goes only in a macOS target table, and the first one still needs an amendment to
-[BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
+Objective-C runtime, `eileen-shell-mac` LocalAuthentication and that runtime, and
+`eileen-desktop-mac` ApplicationServices, AppKit, CoreAudio, CoreFoundation, CoreGraphics and that
+runtime. Any other native dependency goes only in a macOS target table, and the first one still
+needs an amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11
+follows.
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
 One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
@@ -62,7 +64,7 @@ explain any required restart and never replay a refused action automatically.
 |---|---|---|
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
-| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No control tree, field insertion or synthetic input. Voice and permitted app APIs still work. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
+| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
 | Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
@@ -86,8 +88,9 @@ feature and leave it out. Never request Full Disk Access or save a secret in pla
 
 The table follows [BUILD.md section 3.4](BUILD.md#34-platform-traits), including the
 methods that still await their contracts. The core owns the shell and audio devices.
-The desktop sidecar owns the app index and launch tools. It can use the same `Apps`
-implementation as the apps sidecar. App scripting and media stay in the apps sidecar.
+The desktop sidecar owns the app index and launch tools, as on Windows, so `eileen-desktop-mac`
+serves that part of `Apps`. App scripting, media, and opening URLs and files stay in the apps
+sidecar.
 
 | Trait | Crate | System interface and work |
 |---|---|---|
@@ -100,25 +103,42 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `PersonCheck` | `eileen-shell-mac` | LocalAuthentication, built in [its module](../crates/eileen-shell-mac/src/person_check.rs), which says how a question runs. An [LAContext][la] for each question, with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password, or `deviceOwnerAuthenticationWithBiometrics` for the finger alone. A used context lets the next question pass unasked, so each is invalidated after its one answer, which also closes the window. `canEvaluatePolicy` says whether the person can be asked, and shows nothing. It and most other calls wait for a system service without a limit, so they run on a thread that is given up at a deadline, two at most. The window puts `"Eileen" is trying to` before the words. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
-| `Grounding` | `eileen-desktop-mac` | AppKit screens, NSWorkspace focus and the [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for windows, hit tests, selection, focus and changes. Check for other microphone users through Core Audio. |
-| `Automation` | `eileen-desktop-mac` | Walk a bounded Accessibility tree. Find by role and attributes, invoke actions or set writable values, then read back the result. Refuse secure fields before reading or writing text. |
-| `Input` | `eileen-desktop-mac` | AppKit and Accessibility for focus, Quartz `CGEvent` for one event at a time under the foreground lease. Use physical activity to measure idle time. Abort within one event on takeover or focus loss. Restore only if the user has not moved on. |
+| `Grounding` | `eileen-desktop-mac` | The window server's list (`CGWindowListCopyWindowInfo`) for the windows, their order and their frames, which needs no permission. The [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for titles, hit tests, selection, focus and changes. AppKit screens for the displays. Check for other microphone users through Core Audio. |
+| `Automation` | `eileen-desktop-mac` | Walk a bounded Accessibility tree. Find by role and attributes, invoke actions or set writable values, then read back the result. Give roles and actions the names UI Automation has for them, so the server's rules hold on both systems. macOS gives elements no id, so a handle's `runtime_id` is the backend's own number for an element that it keeps. Ask Chromium and Electron for a page's tree (`AXManualAccessibility`) only in the app a call names. Refuse secure fields before reading or writing text. Refuse to set the text of a document too, because its app does not take that for an edit, so it would neither save it nor ask about it ([seen in TextEdit][cua-edit]). |
+| `WindowControl` | `eileen-desktop-mac` | Accessibility: `AXPosition` and then `AXSize` for the frame, `AXMinimized`, `AXRaise` with the app's `AXFrontmost` for the front, and a press on the window's own close button. Read each change back, because an app can refuse it. The window server has the frame that the user sees, but under Stage Manager that is a thumbnail for a window set aside, so where the two differ Accessibility's counts. macOS has no maximized state: maximizing fills the display's free area, never full-screen mode, and the backend remembers the frame from before. |
+| `Input` | `eileen-desktop-mac` | AppKit and Accessibility for focus, Quartz `CGEvent` for one event at a time under the foreground lease. Use physical activity to measure idle time. Abort within one event on takeover or focus loss. Restore only if the user has not moved on. The idle time comes first, and the rest with the tools that need it ([D112](DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)). |
 | `Capture` | `eileen-desktop-mac` | Only when Accessibility lacks the requested information, use [ScreenCaptureKit][screen] with an `SCContentFilter` for the chosen window or display. Crop to the target, exclude Eileen and return the pixel mapping. |
-| `Apps` | `eileen-apps-mac` | Index application bundles with Foundation and [Launch Services][ls]. Resolve handlers and open apps, URLs and files through [NSWorkspace][workspace]. Check the main window separately through Accessibility. |
+| `Apps` | `eileen-desktop-mac` for the index, launching and the main window, `eileen-apps-mac` for URLs and files | Index application bundles from their `Info.plist`, in the folders where the system and the user keep apps. Open an app through [Launch Services][ls], as below. Resolve handlers and open URLs and files through [NSWorkspace][workspace]. Check the main window separately through Accessibility. |
 | `TextInsertion` | `eileen-desktop-mac` | Replace selected text through Accessibility where writable. Use `NSPasteboard` only for a permitted paste under section 3. |
 | `MediaSessions` | `eileen-apps-mac` | Discover supported players with NSWorkspace. Read, control and follow each through its public API or Apple events. Report missing controls per player. Never depend on a private system player registry. |
 | `RecentSources` | `eileen-apps-mac` | Use Eileen's history and Spotlight metadata in allowed folders, [FSEvents][events] for changes and [Quick Look][quicklook] for thumbnails. Watch coverage is incomplete. |
 | `ShellHost` | `eileen-shell-mac` | AppKit [NSStatusItem][status] and `NSMenu`, HIToolbox `RegisterEventHotKey` for mute, a listen-only `CGEventTap` for the input watch, UserNotifications for alerts, Service Management for login and IOKit [power assertions][power] while armed. |
 | `HudSurface` | `eileen-hud-mac` | AppKit [NSPanel][panel] for a click-through overlay and separate controls, Core Graphics and Core Text for drawing. For an explicit live view that needs pixels, use a window-filtered ScreenCaptureKit stream inside the HUD. Close it when the view closes. |
 
-**App launch.** `Apps::launch` returns the actual PID. For `desktop_launch_app`,
-`Apps::main_window` waits within the deadline for that process's main window, ignoring
-any splash. If Accessibility is withheld or revoked, only the window check returns
-`PlatformError::Refused`. Report "launched, main window unverified" with the PID and
-reason, without a window handle. Never retry the launch. Block window actions until
-the user restores access and requests a fresh check that verifies the same process's
-main window. This partial result needs separate owner-reviewed amendments to
-[section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) and the WP5 tool contract.
+**Which window is which.** The window server names a window by a number and Accessibility by an
+element. `_AXUIElementGetWindow` gives the number of an element. Apple does not document it, though
+cua's driver, Rectangle and Peekaboo all use it, so Eileen looks it up when she starts. Without it
+the two are matched by app and frame, and a window that two elements fit is refused. Accessibility
+leaves out an app's windows on other desktops (Spaces). The list has them, and a call on one of them
+is refused with that reason. A second undocumented call would reach them, which cua's driver uses.
+Nothing needs it yet.
+
+**Closing.** No app says in a way that can be trusted that its work is saved. `AXEdited` on the
+close button stays false in one that saves by itself, [also after typing][cua-edit]. So every close
+asks first, as [section 3.3.9](BUILD.md#339-mcp-tools) has it for an app that does not say, unless
+the app is known to hold no documents.
+
+**App launch.** Launch Services gives an app the environment of the program that asks for it
+([`open(1)`][open]). So `eileen_supervisor::user_launch` asks through `/usr/bin/open`, started
+with the user's own variables and no others, and names the app by its bundle's path, so that no
+other copy of it opens instead. `open` names no process, so `Apps::launch` finds the running app
+whose bundle is at that path and returns its PID. For `desktop_launch_app`, `Apps::main_window`
+waits within the deadline for that process's main window, ignoring any splash. If Accessibility is
+withheld or revoked, only the window check returns `PlatformError::Refused`. Report "launched, main
+window unverified" with the PID and reason, without a window handle. Never retry the launch. Block
+window actions until the user restores access and requests a fresh check that verifies the same
+process's main window. [Section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) has this
+partial result, and the tool's contract gets a place for the reason with WP5's server.
 
 **Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
 `eileen-cli` reads the zone's offsets for this year and the next from
@@ -316,6 +336,9 @@ following over the neutral crates and every `-mac` crate as it lands.
 - Run nextest with the CI profile, doc tests and the docs build with warnings denied.
   Use fake services, recorded inputs and owned fixtures. No system prompts, live
   microphone, signed-in vendor session or signing keys belong in this job.
+- `eileen-desktop-mac`'s tests open windows of their own there. [GitHub's images][ci-tcc] give the
+  runner the Accessibility permission, and with it what the runner starts. A copy of the test
+  without that permission makes the same calls and checks that each one that needs it says so.
 
 `xtask::workflows::tests::macos` holds the job to this list.
 
@@ -445,6 +468,8 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   under load against the runtime's estimates in section 4.
 
 [ci]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+[cua-edit]: https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
+[ci-tcc]: https://github.com/actions/runner-images/blob/21e90020d532b119cd1785586e036ba5e1e6f539/images/macos/scripts/build/configure-tccdb-macos.sh
 [tap]: https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps
 [screen]: https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos
 [xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
@@ -462,6 +487,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [la]: https://developer.apple.com/documentation/localauthentication/lacontext
 [ls]: https://developer.apple.com/documentation/coreservices/launch_services
 [workspace]: https://developer.apple.com/documentation/AppKit/NSWorkspace
+[open]: https://keith.github.io/xcode-man-pages/open.1.html
 [ax]: https://developer.apple.com/documentation/applicationservices/axuielement_h
 [timeout]: https://developer.apple.com/documentation/applicationservices/1459345-axuielementsetmessagingtimeout
 [events]: https://developer.apple.com/documentation/coreservices/file_system_events
