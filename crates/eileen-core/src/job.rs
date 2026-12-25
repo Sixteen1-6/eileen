@@ -618,6 +618,9 @@ impl Core {
         let talking = relevant && self.turns.hearing().is_some();
         let notice = brief.is_none() && !talking && self.can_speak();
         self.announcements.panel_notice(notice.then_some(job.id));
+        if brief.is_some() {
+            self.hud.told_of_answer();
+        }
         brief.map_or(Delivery::Silent, Delivery::Reply)
     }
 

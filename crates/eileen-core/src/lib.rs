@@ -707,8 +707,9 @@ impl Core {
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
             UserInput::Hud { input: HudInput::DismissPanel, .. } => {
-                self.hud.dismiss_panel();
-                self.announcements.panel_notice(None);
+                if self.hud.dismiss_panel() {
+                    self.announcements.panel_notice(None);
+                }
             }
             // The user's own click on the greyed words: they run as if they had been addressed.
             UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {

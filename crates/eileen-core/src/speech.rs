@@ -329,10 +329,14 @@ impl Core {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
+                let of_the_panel = self.announcements.next_is_of_the_panel();
                 if let Some(summary) = self.announcements.take_summary() {
                     self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
                 } else if let Some(next) = self.announcements.pop() {
                     self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
+                    if of_the_panel {
+                        self.hud.told_of_answer();
+                    }
                 }
             }
         }

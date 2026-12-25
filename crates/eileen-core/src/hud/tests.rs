@@ -2,11 +2,13 @@
 
 use eileen_contracts::ids::{JobId, TurnId};
 
-use super::{ANSWER_MAX_BYTES, CUT, Hud, LINE_MAX_BYTES};
+use super::{ANSWER_MAX_BYTES, CUT, Hud, LINE_MAX_BYTES, ScreenPart};
 use crate::speech::Owner;
 
+const TURN: TurnId = TurnId::from_parts(1, 1);
+
 fn reply() -> Owner {
-    Owner::turn(TurnId::from_parts(1, 1))
+    Owner::turn(TURN)
 }
 
 #[test]
@@ -20,6 +22,37 @@ fn the_panel_fits_even_after_json_escaping() {
     assert!(kept.ends_with('"'), "the cut falls inside a two-byte character");
     let wire = serde_json::to_string(panel).unwrap();
     assert!(wire.len() <= ANSWER_MAX_BYTES + 2, "{} bytes with quotes", wire.len());
+}
+
+/// The HUD gets both as one text.
+#[test]
+fn a_deep_answer_under_a_reply_is_text_of_its_own_and_both_fit() {
+    for (reply, closed) in [
+        ("| Nile |", ""),
+        ("```\nlet a = 1;", "\n```"),
+        ("```\nlet a = 1;\n```", ""),
+        ("Code:\n  ~~~ rust\nlet a = 1;", "\n~~~"),
+        ("~~~\nlet a = 1;\n~~~\n```\nlet b = 2;", "\n```"),
+    ] {
+        let mut hud = Hud::default();
+        hud.show_answer("the sky", "Blue.");
+        assert!(hud.show_reply_part(TURN, reply, ScreenPart::Whole, false), "it is new");
+        assert_eq!(hud.panel(false).unwrap().get(), reply);
+        let both = format!("{reply}{closed}\n\n# The sky\nBlue.");
+        assert_eq!(hud.panel(true).unwrap().into_inner(), both);
+    }
+    let long = "\"".repeat(ANSWER_MAX_BYTES);
+    for (answer, reply, starts) in [
+        (long.as_str(), "| Nile |", "\"| Nile |\\n\\n# The sky\\n\\\""),
+        ("Blue.", &long, "\"\\\"\\\""),
+    ] {
+        let mut hud = Hud::default();
+        hud.show_answer("the sky", answer);
+        hud.show_reply_part(TURN, reply, ScreenPart::Whole, false);
+        let wire = serde_json::to_string(&hud.panel(true).unwrap()).unwrap();
+        assert!(wire.len() <= ANSWER_MAX_BYTES + 2, "{} bytes with quotes", wire.len());
+        assert!(wire.starts_with(starts) && wire.contains(CUT), "cut at its end");
+    }
 }
 
 #[test]

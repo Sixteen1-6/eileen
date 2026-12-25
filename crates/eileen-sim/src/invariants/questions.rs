@@ -60,7 +60,7 @@ const MARK: &str = "---";
 const SCREEN: &str = "---hud---";
 
 /// The start of `---ignore---`, by which the brain says that a question was not for Eileen. It
-/// counts wherever it stands, and a reply may break off inside it.
+/// counts wherever it stands before the part for the screen, and a reply may break off inside it.
 const IGNORED: &str = "---i";
 
 /// A question on its way to the brain.
@@ -114,25 +114,29 @@ impl Asked {
         self.ended_by(event)
     }
 
-    /// What the brain wrote for her to say.
+    /// The words that the brain wrote for her to say.
     fn spoken(&self) -> String {
-        let lines = self.text.lines().take_while(|line| !line.trim_start().starts_with(MARK));
-        lines.flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+        words(self.text.lines().take_while(|line| !line.trim_start().starts_with(MARK)))
     }
 
     /// Whether the brain wrote an answer, to be said or shown.
     fn has_an_answer(&self) -> bool {
-        let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen);
-        !self.text.to_ascii_lowercase().contains(IGNORED)
-            && (says_something(&self.spoken()) || says_something(screen))
+        let (before, screen) = self.text.split_once(SCREEN).unwrap_or((&self.text, ""));
+        !before.to_ascii_lowercase().contains(IGNORED)
+            && (!self.spoken().is_empty() || says_something(screen))
     }
 
-    /// Whether `line` has all that the brain wrote for her to say.
+    /// Whether `line` has all the words that the brain wrote for her to say.
     fn is_told_by(&self, line: &str) -> bool {
         let spoken = self.spoken();
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        says_something(&spoken) && line.contains(&spoken)
+        !spoken.is_empty() && words(line.lines()).contains(&spoken)
     }
+}
+
+/// The words of `lines` that say something. She leaves marks alone out of what she says and shows.
+fn words<'t>(lines: impl Iterator<Item = &'t str>) -> String {
+    let words = lines.flat_map(str::split_whitespace).filter(|word| says_something(word));
+    words.collect::<Vec<_>>().join(" ")
 }
 
 /// What the step under way did.

@@ -386,6 +386,8 @@ fn greyed_words_are_no_answer_when_the_brain_wrote_one() {
         ("---\nStreams feed rivers.", true),
         ("Streams feed rivers.", false),
         ("---\n---hud---\n| River |\n", false),
+        // The part for the screen may name the line that says so.
+        ("---hud---\nThe line is ---ignore---.\n", false),
     ] {
         let mut history = History::asked_unsure();
         assert_eq!(history.step(&writes(one, words), vec![]), Ok(()), "{words:?} is kept back");
@@ -406,6 +408,8 @@ fn an_answer_that_the_line_has_already_is_there() {
     let line = "It rains.\nRivers  carry water.";
     for (sure, words, there) in [
         (false, "Rivers carry\nwater.\n---hud---\n", true),
+        // She leaves out marks alone, so the line never has them.
+        (false, "```\nRivers carry water.\n```\n...", true),
         (false, "Lakes carry water.", false),
         (false, "", false),
         (true, "Rivers carry water.", false),

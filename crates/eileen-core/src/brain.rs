@@ -442,7 +442,7 @@ impl Core {
         if !done.is_empty() {
             return done;
         }
-        let there = self.hud.shows_reply_of(turn).then_some(STILL_THERE);
+        let there = self.hud.shows_all_of(turn).then_some(STILL_THERE);
         let sure = !matches!(live.addressee, Addressee::Unsure { .. });
         let why = there.or(failed).or_else(|| sure.then_some(NO_ANSWER));
         why.map(str::to_owned).into_iter().collect()
@@ -456,8 +456,8 @@ impl Core {
     /// replaces any panel shown before the turn started and any notice still to be spoken about
     /// one. A deep answer shown since then keeps the panel, unless the screen part turns out to be
     /// the whole reply: the user asked for that one last. The user asked for the deep answer too, so
-    /// a hint is left for one that came during this turn, or that she has not told of yet. A reply
-    /// that the user closed or stopped shows no more.
+    /// one that came during this turn, or that she has not told of yet, stays under the reply, and
+    /// the notice about it is still spoken. A reply that the user closed or stopped shows no more.
     pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, part: ScreenPart) {
         let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
@@ -477,18 +477,15 @@ impl Core {
             return;
         }
         let Some(text) = live.cutter.screen(part != ScreenPart::Lines) else { return };
-        let news = taken || self.announcements.owes_panel_notice();
-        let older = self.hud.deep_answer_of().filter(|_| news).map(str::to_owned);
-        if !self.hud.show_reply_part(live.turn, text, part) {
+        if !self.hud.show_reply_part(live.turn, text, part, taken) {
             return;
         }
         if !live.begun() {
             self.turns.forget_rest();
         }
         live.panel_at = Some(now);
-        self.announcements.panel_notice(None);
-        if let Some(name) = older {
-            self.hud.lookup_hint(&name, true);
+        if !self.hud.keeps_a_deep_answer() {
+            self.announcements.panel_notice(None);
         }
     }
 

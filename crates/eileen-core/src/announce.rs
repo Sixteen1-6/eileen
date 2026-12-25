@@ -104,9 +104,9 @@ impl Queue {
         }
     }
 
-    /// Whether she has still to say that an answer is on the panel.
-    pub(crate) fn owes_panel_notice(&self) -> bool {
-        self.items.iter().any(|item| matches!(item, Pending::Panel(_)))
+    /// Whether the next one says that an answer is on the panel.
+    pub(crate) fn next_is_of_the_panel(&self) -> bool {
+        matches!(self.items.front(), Some(Pending::Panel(_)))
     }
 
     /// Whether a line or a call summary waits to be spoken.
@@ -213,7 +213,7 @@ pub(crate) fn lost(name: &str, why: &str) -> String {
     format!("I lost track of {name} when {why}.")
 }
 
-fn capitalised(text: &str) -> String {
+pub(crate) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
@@ -325,14 +325,20 @@ mod tests {
         for n in 0..4 {
             queue.push(line(n));
         }
-        assert!(!queue.owes_panel_notice(), "only jobs wait");
         queue.panel_notice(Some(line(4).job));
         queue.panel_notice(Some(line(5).job));
-        assert!(queue.owes_panel_notice());
-        let kept: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
-        assert_eq!(kept.len(), CAPACITY);
-        assert_eq!(kept.last().map(|item| item.job), Some(line(5).job));
-        assert!(!kept.iter().any(|item| item.job == line(4).job));
+        let kept: Vec<_> = std::iter::from_fn(|| {
+            let of_the_panel = queue.next_is_of_the_panel();
+            queue.pop().map(|item| (of_the_panel, item.job))
+        })
+        .collect();
+        let left = [(false, 1), (false, 2), (false, 3), (true, 5)];
+        assert_eq!(
+            kept,
+            left.map(|(of, n)| (of, line(n).job)),
+            "one notice, in the oldest's place"
+        );
+        assert!(!queue.next_is_of_the_panel(), "none waits");
     }
 
     #[test]
