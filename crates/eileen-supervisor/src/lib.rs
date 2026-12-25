@@ -9,7 +9,7 @@
 //!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
 //! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles; and
 //!   [`run_in_place`], for a command that is only another program's name.
-//! - [`watch`] (deadlines, backoff), [`qos`] (`EcoQoS`, MMCSS), [`files`] (how many), [`ipc`].
+//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`files`], [`ipc`].
 //!
 //! # Does not own
 //!

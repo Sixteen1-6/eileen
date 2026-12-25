@@ -1734,8 +1734,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.
   - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
-    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
-    and `session` tools in `eileen run`.
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
 - `amend/mesh-command` (amendment, for the command `eileen mesh` of WP12): two things the command
   needs of these crates. `eileen_supervisor::run_in_place` gives a command's place to another
   program, for `eileen mesh mcp`, which is the shim under another name. And the shim tells a
@@ -1770,8 +1772,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `amend/node-process` (amendment, for `eileen mesh serve` of WP12): two things that every process
   with servers and agents needs, which the review of the Mesh node found. `cli::Process` lets
   itself have 1,024 files open as it starts (`eileen_supervisor::files`), since macOS gives a
-  program 256, and the servers' own limits allow more connections than that. And a second Eileen
-  says that Eileen runs already (`CliError::AlreadyRuns`), in place of naming a pipe.
+  program 256: the servers may hold 224 connections by their own limits, a child takes three pipes,
+  and a Mesh node may have 128 strangers at its port. And a second Eileen says that Eileen runs
+  already (`CliError::AlreadyRuns`); the log names the pipe.
   - **Read.** Go (`src/syscall/rlimit.go` and `exec_libc2.go`, commit
     [d202d3e](https://github.com/golang/go/tree/d202d3e015894fd6c6157e661238197cd142d12c)) and
     Node.js (`src/node.cc`, commit

@@ -192,8 +192,11 @@ fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
     let owner_door = match bound(&owner_pipe, root) {
         Ok(Some(door)) => door,
         Ok(None) => return Err(not_made(OWNERS, &IpcError::Unsupported)),
-        // Nothing but an Eileen takes this name.
-        Err(IpcError::NameTaken { .. }) => return Err(CliError::AlreadyRuns),
+        // An Eileen has it. Should it be something else, the log names what to look for.
+        Err(error @ IpcError::NameTaken { .. }) => {
+            tracing::warn!(name: names::DISPATCHER_UNSERVED, reason = %error);
+            return Err(CliError::AlreadyRuns);
+        }
         Err(error) => return Err(not_made(OWNERS, &error)),
     };
     let setup = dispatch::Setup {

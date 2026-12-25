@@ -373,7 +373,7 @@ fn a_process_is_not_slowed_down_while_it_works() {
     assert_eq!(during, Ok(Ok(true)));
 }
 
-/// macOS gives a program 256, fewer than its servers may have connections.
+/// macOS gives a program 256, too few for all that its servers and its children may take.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_process_lets_itself_have_enough_files_open() {

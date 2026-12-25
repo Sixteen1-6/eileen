@@ -75,8 +75,8 @@ pub enum CliError {
     /// The OS's random generator failed, so no session id was minted.
     #[error("Eileen could not start: the OS's random generator failed.")]
     Random,
-    /// Another Eileen has the pipe that the owner's own sessions reach it by, of which a computer
-    /// has one.
+    /// Another Eileen has the pipe that the owner's own sessions reach it by. On Windows a computer
+    /// has one of these, elsewhere each of its users does.
     #[error("Eileen runs on this computer already.")]
     AlreadyRuns,
     /// A part the run needs could not be made, found before any component started: a server's
