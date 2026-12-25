@@ -57,6 +57,8 @@ where
 mod tests {
     use std::fs::File;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::fd::BorrowedFd;
+    use std::sync::Mutex;
 
     use rustix::fs::{Mode, OFlags, open};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -98,6 +100,30 @@ mod tests {
             // `no` and the new line.
             person.read_exact(&mut [0; 4]).unwrap();
         }
+    }
+
+    /// An end of a terminal that notes when it is used.
+    #[derive(Debug)]
+    struct Noted<'a> {
+        name: &'static str,
+        end: &'a File,
+        used: &'a Mutex<Vec<&'static str>>,
+    }
+
+    impl AsFd for Noted<'_> {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.used.lock().unwrap().push(self.name);
+            self.end.as_fd()
+        }
+    }
+
+    #[test]
+    fn what_was_typed_goes_only_once_the_question_is_on_the_screen() {
+        let (_person, program) = terminal();
+        let used = Mutex::default();
+        let end = |name| Noted { name, end: &program, used: &used };
+        Ends { typed: end("typed"), shown: end("shown") }.settles().unwrap();
+        assert_eq!(*used.lock().unwrap(), ["shown", "typed"]);
     }
 
     #[test]

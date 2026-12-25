@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(*kept.settled.lock().unwrap(), ["Is it you?\nName: "]);
 
         let gone = Kept { gone: true, ..Kept::default() };
-        let (_lines, typed) = channel::bounded("mesh.typed", MAX_TYPED);
+        let (_, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         let mut talk = Talk::new(typed, gone.clone()).at(Box::new(gone));
         assert!(talk.ask("Name:").await.is_err());
     }

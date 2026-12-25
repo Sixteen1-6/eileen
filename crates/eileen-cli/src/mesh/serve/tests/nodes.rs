@@ -115,7 +115,8 @@ async fn a_terminal_that_stands_still_holds_up_neither_the_node_nor_its_end() {
     studios.abort();
 }
 
-#[tokio::test]
+/// The clock stands still while the terminal's thread runs, so a wait for that one never ends.
+#[tokio::test(start_paused = true)]
 async fn a_node_that_fails_does_not_wait_for_a_terminal_that_nobody_told_to_stop() {
     let ((desk, desks), _studio, socket) = desk_and_studio();
     let hub = Hub::new(vec![part("ends", NOTHING, |_| async { Ok(()) })], None).unwrap();

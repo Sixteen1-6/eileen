@@ -11,7 +11,7 @@
 //! - **What a crashed node leaves.** On Windows and Linux its agents end with it. On macOS their
 //!   input closes, and Claude ends after the turn it is on.
 //! - **What a person sees** is who is paired, where this computer is reached and where it looks for
-//!   its home, and who comes and goes ([`News`]). The rest is in the logs.
+//!   its home, and who comes and goes (`news`). The rest is in the logs.
 //! - **A terminal that stands still holds up nothing.** Whoever writes to one waits for as long as
 //!   somebody selects text in it or has stopped it with Ctrl+S. So a thread of its own writes, and
 //!   the end does not wait for that one for long.

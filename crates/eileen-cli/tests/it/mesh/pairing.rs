@@ -420,6 +420,7 @@ async fn a_computer_that_gets_a_no_is_turned_away() {
         };
         let ((pairs, shown), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
         assert!(shown.contains("You turned it away. Nothing changed."), "{no:?}: {shown}");
+        assert!(!shown.contains(NAME), "a name comes only after a yes: {no:?}: {shown}");
         assert_eq!((pairs, end(&joins)), (Ok(()), Some(End::Refused)), "{no:?}");
         let why = joins.unwrap_err().to_string();
         assert!(why.starts_with("The other computer said no. Nothing changed on either."), "{why}");

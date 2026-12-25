@@ -262,7 +262,7 @@ mod tests {
         let data = Data::new();
         let held = data.folder().hold().unwrap();
         // No system puts a file in the place of a folder.
-        fs::create_dir(held.folder().path().join(ROSTER)).unwrap();
+        fs::create_dir_all(held.folder().path().join(ROSTER)).unwrap();
         let why = held.keep()(b"{}").unwrap_err();
         assert!(why.raw_os_error().is_some(), "{why:?}");
         assert_ne!(why.kind(), io::ErrorKind::Other);
