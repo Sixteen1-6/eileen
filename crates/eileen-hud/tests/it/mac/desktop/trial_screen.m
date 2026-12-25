@@ -1,5 +1,5 @@
 // TRIAL, never merged: changes the displays for a few seconds. Another mode of the first one, or a
-// second one with two pixels for each point, which then has the menu bar.
+// second one with two pixels for each point, beside the first one or with the menu bar.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,7 +64,7 @@ static int another_mode(double seconds) {
     return 0;
 }
 
-static int another_display(double seconds) {
+static int another_display(double seconds, BOOL has_the_menu_bar) {
     CGDirectDisplayID first = CGMainDisplayID();
     CGVirtualDisplayDescriptor *is = [[NSClassFromString(@"CGVirtualDisplayDescriptor") alloc] init];
     CGVirtualDisplaySettings *has = [[NSClassFromString(@"CGVirtualDisplaySettings") alloc] init];
@@ -83,8 +83,9 @@ static int another_display(double seconds) {
     has.modes = @[[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:1512 height:982 refreshRate:60]];
     printf("applied %d as %u; ", [display applySettings:has], display.displayID);
     if (!display.displayID) return 1;
-    wait_for(2);
+    wait_for(has_the_menu_bar ? 2 : seconds);
     lists("beside");
+    if (!has_the_menu_bar) return 0;
     CGDisplayConfigRef change;
     CGBeginDisplayConfiguration(&change);
     CGConfigureDisplayOrigin(change, display.displayID, 0, 0);
@@ -101,7 +102,7 @@ int main(int count, const char **args) {
         setbuf(stdout, NULL);
         lists("before");
         double seconds = atof(args[2]);
-        int error = strcmp(args[1], "mode") ? another_display(seconds) : another_mode(seconds);
+        int error = strcmp(args[1], "mode") ? another_display(seconds, !strcmp(args[1], "second")) : another_mode(seconds);
         printf("done\n");
         return error;
     }

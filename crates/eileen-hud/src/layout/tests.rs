@@ -19,8 +19,6 @@ mod first_run;
 mod intent;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod mac_trial;
 mod machine;
 mod panels;
 mod parts;

@@ -10,7 +10,8 @@
 static NSWindow *probe(NSUInteger behavior, BOOL shown) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1, 1) styleMask:0 backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
-    window.alphaValue = 0;
+    window.alphaValue = shown ? 0.01 : 0;
+    window.level = NSStatusWindowLevel;
     window.ignoresMouseEvents = YES;
     window.collectionBehavior = behavior;
     if (shown) [window orderFrontRegardless];
@@ -32,17 +33,23 @@ static int kind_of_space(void) {
     return kind(connection(), active(connection()));
 }
 
-// Whether a window of the app in front covers all of the first display.
-static NSString *covers(NSRunningApplication *front) {
+// Every ordinary window on the screen that is wide, the front one first, and which of these windows
+// of this program are among them.
+static NSString *lists(NSArray<NSWindow *> *probes) {
     NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0));
+    NSMutableArray *wide = [NSMutableArray array];
+    NSMutableSet *numbers = [NSMutableSet set];
     for (NSDictionary *window in list) {
-        if ([window[(__bridge id)kCGWindowOwnerPID] intValue] != front.processIdentifier) continue;
+        [numbers addObject:window[(__bridge id)kCGWindowNumber]];
         if ([window[(__bridge id)kCGWindowLayer] intValue] != 0) continue;
         CGRect is = CGRectNull;
         CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge id)kCGWindowBounds], &is);
-        return [NSString stringWithFormat:@"%g,%g,%g,%g", is.origin.x, is.origin.y, is.size.width, is.size.height];
+        if (is.size.width < 600) continue;
+        [wide addObject:[NSString stringWithFormat:@"%@ %g,%g,%g,%g", window[(__bridge id)kCGWindowOwnerName], is.origin.x, is.origin.y, is.size.width, is.size.height]];
     }
-    return @"none";
+    NSMutableString *listed = [NSMutableString string];
+    for (NSWindow *window in probes) [listed appendFormat:@"%d", [numbers containsObject:@(window.windowNumber)]];
+    return [NSString stringWithFormat:@"listed %@, wide [%@]", listed, [wide componentsJoinedByString:@"; "]];
 }
 
 // Every process that keeps the display awake, and for whom.
@@ -56,7 +63,8 @@ static NSString *awake(void) {
         proc_name(pid.intValue, name, sizeof name);
         for (NSDictionary *asks in all[pid]) {
             NSString *kind = asks[@"AssertType"];
-            if (![kind containsString:@"Display"]) continue;
+            if (![kind containsString:@"Display"] || [kind isEqual:@"InternalPreventDisplaySleep"]) continue;
+            if ([asks[@"AssertName"] isEqual:@"Anka sleeplessness"]) continue;
             [who addObject:[NSString stringWithFormat:@"%s %@ '%@' for %@", name, kind, asks[@"AssertName"], asks[@"AssertionOnBehalfOfPID"] ?: @"itself"]];
         }
     }
@@ -91,11 +99,14 @@ int main(int count, const char **args) {
                 NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.03] inMode:NSDefaultRunLoopMode dequeue:YES];
                 if (event) [app sendEvent:event];
                 NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
-                NSMutableString *on = [NSMutableString string];
-                for (NSWindow *window in probes) [on appendFormat:@"%d", window.isOnActiveSpace];
+                NSMutableString *on = [NSMutableString string], *seen = [NSMutableString string];
+                for (NSWindow *window in probes) {
+                    [on appendFormat:@"%d", window.isOnActiveSpace];
+                    [seen appendFormat:@"%d", (window.occlusionState & NSWindowOcclusionStateVisible) != 0];
+                }
                 NSRect free = NSScreen.screens.firstObject.visibleFrame;
-                NSString *now = [NSString stringWithFormat:@"front %@, options %lu, probes %@, space %d, covers %@, awake %@, free %g,%g,%g,%g",
-                    front.localizedName, (unsigned long)app.currentSystemPresentationOptions, on, kind_of_space(), covers(front), awake(),
+                NSString *now = [NSString stringWithFormat:@"front %@, options %lu, probes %@, seen %@, %@, space %d, awake %@, free %g,%g,%g,%g",
+                    front.localizedName, (unsigned long)app.currentSystemPresentationOptions, on, seen, lists(probes), kind_of_space(), awake(),
                     free.origin.x, free.origin.y, free.size.width, free.size.height];
                 if (news.length || ![now isEqual:before]) {
                     printf("WATCH %.2f %s;%s\n", -start.timeIntervalSinceNow, now.UTF8String, news.UTF8String);
@@ -104,11 +115,10 @@ int main(int count, const char **args) {
                 }
             }
         }
-        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
         NSDate *before_looks = NSDate.date;
         for (int look = 0; look < 20; look++) {
             @autoreleasepool {
-                covers(front);
+                lists(probes);
                 awake();
             }
         }

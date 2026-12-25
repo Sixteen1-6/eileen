@@ -219,6 +219,41 @@ async fn signs_of_an_app_that_has_the_screen() {
     panic!("the trial's notes");
 }
 
+/// The same while a second display shows a desktop, before and after a click on that.
+#[tokio::test]
+async fn signs_beside_another_display() {
+    let screen =
+        compiled("screen", include_str!("trial_screen.m"), &["-framework", "AppKit"]).await;
+    let watches = watch("40").await;
+    let mut child = spawn(&run(screen, &["beside", "32"])).unwrap();
+    sleep(Duration::from_secs(3)).await;
+    let mut hud = Hud::start();
+    hud.say(busy()).await;
+    let app = OtherApp::open("Signs").await;
+    for (what, on) in [("full", true), ("film", true)] {
+        println!("TRIAL now {what} {on}");
+        app.set(what, on);
+        sleep(Duration::from_secs(4)).await;
+        println!("TRIAL after {what} {on}: {} show", shown(&hud).await);
+    }
+    println!("TRIAL now a click on the other desktop: {}", click(-700.0, 500.0).await);
+    sleep(Duration::from_secs(4)).await;
+    println!("TRIAL after the click: {} show; {}", shown(&hud).await, front().await);
+    for (what, on) in [("film", false), ("full", false)] {
+        println!("TRIAL now {what} {on}");
+        app.set(what, on);
+        sleep(Duration::from_secs(4)).await;
+        println!("TRIAL after {what} {on}: {} show", shown(&hud).await);
+    }
+    app.quit().await;
+    hud.end().await;
+    let mut out = String::new();
+    child.take_stdout().unwrap().read_to_string(&mut out).await.unwrap();
+    println!("TRIAL {out} {:?}", child.wait().await);
+    watches.await.unwrap();
+    panic!("the trial's notes");
+}
+
 /// How many windows the HUD shows now.
 async fn shown(hud: &Hud) -> String {
     let list = "
@@ -231,38 +266,102 @@ async fn shown(hud: &Hud) -> String {
     script(list, &[&hud.child.id().unwrap().to_string()]).await
 }
 
-/// Who keeps the display awake while a real player shows a film, and what the HUD does then.
-#[tokio::test]
-async fn a_film_in_a_player() {
+/// Makes a film of a minute.
+async fn film() -> String {
     let frameworks = ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation"];
     let frameworks = frameworks.map(|name| ["-framework", name]).concat();
     let makes = compiled("makes-a-film", include_str!("trial_film.m"), &frameworks).await;
-    let film = format!("{}/Film.mov", programs());
+    let film = format!("{}/Film.mp4", programs());
+    let _none = std::fs::remove_file(&film);
     tried("a film", run(makes, &[&film])).await;
-    let watches = watch("60").await;
+    film
+}
+
+/// Who keeps the display awake while the system's own player shows a film, and what the HUD does.
+#[tokio::test]
+async fn a_film_in_the_systems_player() {
+    let folder = programs();
+    std::fs::create_dir_all(format!("{folder}/Player.app/Contents/MacOS")).unwrap();
+    let list = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+        <key>CFBundleExecutable</key><string>Player</string>\
+        <key>CFBundleIdentifier</key><string>eileen.trial.player</string>\
+        <key>CFBundleName</key><string>Player</string>\
+        <key>CFBundlePackageType</key><string>APPL</string></dict></plist>";
+    std::fs::write(format!("{folder}/Player.app/Contents/Info.plist"), list).unwrap();
+    let frameworks = ["AppKit", "AVFoundation", "AVKit"].map(|name| ["-framework", name]).concat();
+    let source = include_str!("trial_player.m");
+    compiled("Player.app/Contents/MacOS/Player", source, &frameworks).await;
+    let film = film().await;
+    let watches = watch("40").await;
     let mut hud = Hud::start();
     hud.say(busy()).await;
-    tried("open", run("/usr/bin/open", &["-a", "QuickTime Player", &film])).await;
-    sleep(Duration::from_secs(4)).await;
-    let player = "tell application \"QuickTime Player\" to";
-    let keys = "tell application \"System Events\" to keystroke";
-    for line in [
-        format!("{player} play front document"),
-        format!("{player} present front document"),
-        format!("{player} pause front document"),
-        format!("{player} play front document"),
-        format!("{keys} \"f\" using {{control down, command down}}"),
-        format!("{keys} space"),
-        format!("{keys} space"),
-        format!("{player} quit"),
+    let set = |what: &str, on: bool| {
+        let flag = format!("{folder}/{what}");
+        if on { std::fs::write(flag, "") } else { std::fs::remove_file(flag) }.unwrap();
+    };
+    set("open", true);
+    let app = format!("{folder}/Player.app");
+    let open = run("/usr/bin/open", &["-n", "-W", &app, "--args", &folder, &film]);
+    let mut opened = spawn(&open.class(ChildClass::Tool)).unwrap();
+    sleep(Duration::from_secs(3)).await;
+    for (what, on) in [
+        ("play", true),
+        ("full", true),
+        ("play", false),
+        ("play", true),
+        ("full", false),
+        ("open", false),
     ] {
-        let tries = tried(&line, run("/usr/bin/osascript", &["-e", &line]));
-        if timeout(Duration::from_secs(8), tries).await.is_err() {
-            println!("TRIAL {line}: no answer");
-        }
-        sleep(Duration::from_secs(3)).await;
-        println!("TRIAL after {line}: {} show, {} in front", shown(&hud).await, front().await);
+        println!("TRIAL now {what} {on}");
+        set(what, on);
+        sleep(Duration::from_secs(4)).await;
+        let state = std::fs::read_to_string(format!("{folder}/state")).unwrap_or_default();
+        println!("TRIAL after {what} {on}: {} show; {state}; {}", shown(&hud).await, front().await);
     }
+    println!("TRIAL the player: {:?}", timeout(HANG, opened.wait()).await);
+    hud.end().await;
+    watches.await.unwrap();
+    panic!("the trial's notes");
+}
+
+/// The same for a film on a page in Chrome, whose window is in full-screen mode.
+#[tokio::test]
+async fn a_film_in_chrome() {
+    assert!(
+        std::fs::exists("/Applications/Google Chrome.app").unwrap(),
+        "TRIAL there is no Chrome"
+    );
+    film().await;
+    let folder = programs();
+    let page = format!("{folder}/film.html");
+    let source = "<!doctype html><title>Film</title><body style=\"margin:0;background:black\">\
+        <video src=\"Film.mp4\" autoplay loop muted style=\"width:100vw;height:100vh\"></video>";
+    std::fs::write(&page, source).unwrap();
+    let watches = watch("30").await;
+    let mut hud = Hud::start();
+    hud.say(busy()).await;
+    let user = format!("--user-data-dir={folder}/chrome");
+    let line = [
+        "-n",
+        "-a",
+        "Google Chrome",
+        "--args",
+        &user,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--use-mock-keychain",
+        "--autoplay-policy=no-user-gesture-required",
+        "--start-fullscreen",
+        &format!("file://{page}"),
+    ];
+    tried("open Chrome", run("/usr/bin/open", &line)).await;
+    for second in 1..=10 {
+        sleep(Duration::from_secs(2)).await;
+        println!("TRIAL {}: {} show; {}", second * 2, shown(&hud).await, front().await);
+    }
+    tried("Chrome ends", run("/usr/bin/pkill", &["-f", &user])).await;
+    sleep(Duration::from_secs(3)).await;
+    println!("TRIAL without Chrome: {} show; {}", shown(&hud).await, front().await);
     hud.end().await;
     watches.await.unwrap();
     panic!("the trial's notes");
@@ -274,18 +373,55 @@ async fn the_front_as_it_is() {
 }
 
 #[tokio::test]
-async fn the_front_when_prohibited() {
-    who_is_in_front("prohibited").await;
+async fn the_front_of_an_accessory() {
+    who_is_in_front("accessory").await;
 }
 
 #[tokio::test]
-async fn the_front_when_it_deactivates() {
-    who_is_in_front("deactivates").await;
+async fn the_front_as_it_starts() {
+    who_is_in_front_as_it_starts("").await;
 }
 
 #[tokio::test]
-async fn the_front_when_it_hides() {
-    who_is_in_front("hides").await;
+async fn the_front_as_an_accessory_starts() {
+    who_is_in_front_as_it_starts("accessory").await;
+}
+
+/// Who is in front while the HUD starts with something to show, which it shows at once: over what
+/// happens to be there, and over an app that was just opened.
+async fn who_is_in_front_as_it_starts(how: &'static str) {
+    let watches = watch("45").await;
+    let mut first = None;
+    for nth in 1..=10 {
+        if nth == 6 {
+            first = Some(OtherApp::open("First").await);
+        }
+        let before = front().await;
+        println!("TRIAL now start {nth}");
+        let mut hud = Hud::from(&changed(how));
+        let mut stderr = BufReader::new(hud.child.take_stderr().unwrap()).lines();
+        hud.say(busy()).await;
+        let [strip, _]: [Window; 2] = hud.windows().await;
+        let shows = front().await;
+        let clicked = click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await;
+        let sent = timeout(Duration::from_secs(2), hud.clicks.next_line()).await;
+        let sent = matches!(sent, Ok(Ok(Some(_))));
+        hud.end().await;
+        let mut active = 0;
+        while let Ok(Ok(Some(line))) = timeout(Duration::from_millis(300), stderr.next_line()).await
+        {
+            active += i32::from(line.contains("became active"));
+        }
+        println!(
+            "TRIAL {how} start {nth}: {before}, then {shows} in front; clicked {clicked}, sent \
+             {sent}; active {active} times"
+        );
+    }
+    if let Some(first) = first {
+        first.quit().await;
+    }
+    watches.await.unwrap();
+    panic!("the trial's notes");
 }
 
 /// Who comes to the front as apps open and quit under the HUD's windows, and whether the windows
