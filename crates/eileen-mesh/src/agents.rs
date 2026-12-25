@@ -426,6 +426,8 @@ impl Record {
             state: self.state,
             since: Some(self.since),
             question: self.open.keys().next().copied(),
+            wants: None,
+            home: None,
             last: self.journal.last(),
         };
         if self.ending && self.state != AgentState::Ended {
@@ -487,6 +489,9 @@ impl Record {
             | AgentEvent::Said { .. }
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }
+            // Nothing here makes one yet.
+            | AgentEvent::Wants(_)
+            | AgentEvent::Permitted { .. }
             | AgentEvent::Other => {}
         }
         if self.state != before {
