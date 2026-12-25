@@ -1164,14 +1164,19 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
     repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
     [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
-    before it works in another repository. What the user chose for all their repositories stays:
-    their name, their settings file, how SSH is started.
-  - On Windows the CLI answers some reading commands itself, from 2.1.333 on, and
-    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash
-    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24). Eileen reads
-    a line as Git Bash does, and nothing says how the CLI reads it. The price is a shell's start
-    for each `cat`.
-  - Not covered: what the user's own shell files set. The CLI reads those before each command.
+    before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
+    that list: with it `git branch x` made the branch in another repository. What the user chose for
+    all their repositories stays: their name, their settings file, how SSH is started, and
+    `GIT_EXEC_PATH`, which like `PATH` says where their programs are.
+  - On Windows the CLI answers some reading commands itself, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
+    not say since when it answers them itself). Eileen reads a line as Git Bash does, and nothing
+    says how the CLI reads it, so with an older one there every line has to be asked. The price is
+    a shell's start for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI takes aliases, functions and options
+    from `.zshrc` or `.bashrc` once, when it starts, and the shell of each command reads `.zshenv`,
+    or the file that `BASH_ENV` names, again.
   - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
     Not tried with the real CLI.
 

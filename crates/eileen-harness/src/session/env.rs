@@ -3,9 +3,10 @@
 //! Whether two names are one variable is the host's rule ([`HostEnv::names_ignore_case`]):
 //! Windows treats `Path` and `PATH` as one variable, so there a session variable replaces every
 //! spelling of its name, while Linux keeps `http_proxy` and `HTTP_PROXY` apart and so does this
-//! module. A denylisted name is caught in any case on every host, because removing a variable
-//! named like a secret is never the wrong side to err on. The same rule picks the brain's
-//! allowlist: Windows' variables where names ignore case, the Unix ones where they keep it.
+//! module. A denylisted name is caught in any case on every host: it is named like a secret or
+//! gives a worker's line another meaning, and one too many removed is the better side to err on.
+//! The same rule picks the brain's allowlist: Windows' variables where names ignore case, the
+//! Unix ones where they keep it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -87,12 +88,15 @@ const DENIED_NAMES: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// What would give a worker's line another meaning than the one Eileen judged, which the denylist
 /// removes too: where a shell's `cd` looks first, the options that `rg` and macOS' `grep` add to
-/// their own, another program for `git diff`, and what git counts as one repository's own.
-const MISLEADING: [&str; 18] = [
+/// their own, another program for `git diff`, another repository's branches, and what git counts
+/// as one repository's own.
+const MISLEADING: [&str; 19] = [
     "CDPATH",
     "GREP_OPTIONS",
     "RIPGREP_CONFIG_PATH",
     "GIT_EXTERNAL_DIFF",
+    // New in git 2.54, and not in the list below.
+    "GIT_REFERENCE_BACKEND",
     // `git rev-parse --local-env-vars` of git 2.54, which git unsets before it works in another
     // repository. `GIT_CONFIG_COUNT` is one too, and is set anew.
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -457,7 +461,13 @@ mod tests {
             "GIT_SHALLOW_FILE",
             "GIT_WORK_TREE",
         ];
-        let others = ["CDPATH", "GIT_EXTERNAL_DIFF", "GREP_OPTIONS", "RIPGREP_CONFIG_PATH"];
+        let others = [
+            "CDPATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_REFERENCE_BACKEND",
+            "GREP_OPTIONS",
+            "RIPGREP_CONFIG_PATH",
+        ];
         // What the user chose for all their repositories is theirs to choose.
         let kept = ["GIT_AUTHOR_NAME", "GIT_CONFIG_GLOBAL", "GIT_SSH_COMMAND"];
         let theirs = of_one_repository.iter().chain(&others).chain(&kept);
