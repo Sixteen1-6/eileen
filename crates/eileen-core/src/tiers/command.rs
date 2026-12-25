@@ -177,7 +177,7 @@ fn refused(word: &Word, args: &[Word], depth: u8) -> Option<(Why, String)> {
     if depth == 0 || !runs_others(&name, args) {
         return None;
     }
-    // A line of its own in one word: `bash -c 'sudo x'`, `eval 'sudo x'`.
+    // A line of its own in one word: `bash -c 'sudo x'`.
     let lines = args.iter().filter(|word| word.text.contains([' ', '\n', '\t']));
     let inside = lines
         .filter_map(|word| shell::bash_as_meant(&word.text).ok())

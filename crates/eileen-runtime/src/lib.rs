@@ -46,6 +46,12 @@
 //! - No control character from an event's text reaches the console
 //!   (`console::tests::text_from_outside_cannot_add_a_line_or_drive_the_terminal`), and words
 //!   that did not name Eileen are counted there and never printed (`console::tests::screen`).
+//! - On macOS a console run's `m` key is a mute press that names only the mute the console has
+//!   printed for a second, so the core's compare and set alone unmutes
+//!   (`driver::tests::real_core::console::a_console_key_unmutes_a_spoken_mute_and_a_stale_press_does_nothing`,
+//!   `cli::run::view::keys::tests`); only one byte alone, from the run's own terminal in the
+//!   foreground with stdout a terminal too, is a press, and the terminal gets its modes back
+//!   however the run ends (`cli::run::view::tty::tests`).
 //! - When a run ends, however it ends, every component's task has ended or been aborted
 //!   (`driver::tests::stopping::a_core_panic_still_stops_every_component`).
 //! - A session's tokens open only its own session, and nothing once it is closed
@@ -121,6 +127,9 @@
 //!   input is stepped and no timer fires meanwhile, the core's own deadlines included, though
 //!   shutdown and any component's end still end the run. So a component keeps taking effects
 //!   while it waits on anything else.
+//! - The console's mute key sets the terminal's modes (no echo, no line editing) for the run. A run
+//!   killed by SIGKILL or SIGQUIT leaves them so; `stty sane` mends the terminal. The key numbers
+//!   its presses as the shell does, and a Mac shell, once WP13 wires one, must share or replace it.
 //! - `RunError::Component` keeps the component's words as `Personal`, out of its message, since
 //!   they can quote a path: log `message.get()` only under `pii.message`.
 //!

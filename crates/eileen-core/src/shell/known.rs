@@ -83,8 +83,6 @@ enum Operands {
     Pattern,
     /// `sed`: which lines to print, by their numbers, then files to read.
     Lines,
-    /// `printf`: a format that only prints, before any option, then text.
-    Format,
     /// `find`: folders to read, then tests that only look.
     Tests,
     /// git's: names in the repository and paths. Git looks at what it has stored, or follows no link
@@ -173,8 +171,13 @@ const LOG_JOINED: &str = "--date --decorate --glob --exclude --branches --tags -
 /// Every known command. The first row that fits counts, so the harmless form of one stands first.
 const KNOWN: &[Known] = &[
     Known { names: &["cd"], ..LOOK },
-    Known { names: &["echo", "true", "false"], flags: &[ANY], operands: Operands::Text, ..LOOK },
-    Known { names: &["printf"], flags: &[ANY], operands: Operands::Format, ..LOOK },
+    // Of `printf` the reader lets only formats through that print their words.
+    Known {
+        names: &["echo", "true", "false", "printf"],
+        flags: &[ANY],
+        operands: Operands::Text,
+        ..LOOK
+    },
     Known { names: &["pwd"], flags: &["-L -P"], operands: Operands::None, ..LOOK },
     Known { names: &["sleep"], operands: Operands::Text, ..LOOK },
     Known {
@@ -604,10 +607,6 @@ impl Known {
                 let (script, rest) = words.split_first()?;
                 prints_lines(&script.text).then(|| files(rest, Access::Read))
             }
-            Operands::Format => {
-                let format = words.first()?.text.as_str();
-                (!format.starts_with('-') && only_prints(format)).then(Vec::new)
-            }
             Operands::Tests => tests(words).map(|folders| files(folders, Access::Read)),
             Operands::Git if self.does != Does::Look => {
                 Some(named(words, Access::Either, leads_out))
@@ -680,26 +679,6 @@ fn prints_lines(script: &str) -> bool {
         let lines = print.strip_suffix('p');
         lines.is_some_and(|lines| lines.splitn(2, ',').all(line))
     })
-}
-
-/// Whether a `printf` format only prints its words. A number (`%d`, `%*s`) is worked out by zsh as
-/// a sum, which can hold a command, and `%n` sets a variable.
-fn only_prints(format: &str) -> bool {
-    let mut conversions = format.split('%').skip(1);
-    // An empty piece is a `%%`, and what follows it is text again.
-    while let Some(piece) = conversions.next() {
-        if piece.is_empty() {
-            if conversions.next().is_none() {
-                return false;
-            }
-            continue;
-        }
-        let kind = piece.trim_start_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
-        if !kind.starts_with(['s', 'b', 'c', 'q']) {
-            return false;
-        }
-    }
-    true
 }
 
 /// The folders before the tests of a `find` that only looks.

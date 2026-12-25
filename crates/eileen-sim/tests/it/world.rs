@@ -8,11 +8,13 @@ use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
 use eileen_contracts::harness::{
     BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
-use eileen_contracts::ids::{Personal, TurnId};
+use eileen_contracts::hud::HudPanel;
+use eileen_contracts::ids::{Personal, TurnId, Untrusted};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
-    self, BRAIN_CRASH, BRAIN_FAIL, BUS_STALL, Faults, SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
+    self, BRAIN_CRASH, BRAIN_EMPTY, BRAIN_FAIL, BRAIN_NO_START, BUS_STALL, Faults, SPEECH_CRASH,
+    SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
 use eileen_sim::parts::{LOAD_MS, Process, SLOW_LOAD_MS};
@@ -217,6 +219,54 @@ fn a_failed_brain_turn_is_answered_with_an_apology() {
     );
     let spoken = spoken(&world);
     assert!(spoken.iter().any(|clause| clause.starts_with("Sorry")), "{spoken:?}");
+}
+
+/// A model may end its turn with nothing at all, most of all after a tool's result.
+#[test]
+fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
+    for (text, said) in [
+        ("Eileen, tell me about rivers", "Sorry, I could not get an answer to that."),
+        ("Eileen, create a file called hello dot txt", "Started the hello file."),
+    ] {
+        let mut world = world_with("default", Faults::every(&[BRAIN_EMPTY]).unwrap());
+        settle(&mut world, LOAD_MS);
+        say(&mut world, 1, text);
+        settle(&mut world, 1_500);
+        assert_eq!(spoken(&world), [said], "{text}");
+    }
+}
+
+/// The generator asks for it, so the random runs check every invariant over an answer that only the
+/// screen has, and over one that it has already.
+#[test]
+fn a_run_has_answers_for_the_screen_alone() {
+    let mut world = ready("default");
+    for (n, told) in [(1, vec![]), (2, vec!["The answer is still on the HUD."])] {
+        let before = spoken(&world).len();
+        say(&mut world, n, "Eileen, show me the rivers");
+        settle(&mut world, 5_000);
+        assert_eq!(spoken(&world)[before..], told, "asked {n} times");
+        let panel = world.hud().and_then(|hud| hud.panel.as_ref());
+        let table = "| River | Length |\n| Nile | 6,650 km |".to_owned();
+        assert_eq!(panel, Some(&HudPanel::Markdown(Untrusted::new(table))));
+    }
+}
+
+/// Each question starts the process again, and is told why it did not start this time.
+#[test]
+fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 1_500);
+    let before = spoken(&world).len();
+    for (n, why) in [(2, "stopped"), (3, "can't find"), (4, "too old"), (5, "not signed in")] {
+        say(&mut world, n, "Eileen, tell me about lakes");
+        settle(&mut world, 2_100);
+        let spoken = spoken(&world);
+        assert_eq!(spoken.len(), before + usize::try_from(n).unwrap() - 1, "{spoken:?}");
+        assert!(spoken.last().unwrap().contains(why), "{why}: {spoken:?}");
+    }
 }
 
 #[test]
