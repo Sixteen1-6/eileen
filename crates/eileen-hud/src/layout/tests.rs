@@ -20,6 +20,8 @@ mod answers;
 mod bypass;
 mod first_run;
 mod intent;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac;
 mod machine;
 mod pages;
 mod panels;
