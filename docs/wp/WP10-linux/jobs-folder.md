@@ -71,8 +71,9 @@ once its checks pass; not an owner decision, and open to the owner's word.
   stand-in for `claude` where the CLI's own installer puts one. The spoken request ended in
   `.eileen/jobs/2026-12-25-hello-file/hello.txt` below that home, which held `hi`. The worker's
   second `Write`, to `../b.txt`, made no file, both folders had the mode 0700, and the log named
-  neither the jobs folder nor the home. The speech was the stub's: a run in the usual data folder takes no
-  `--stub-speech`, so a script stood where `eileen-speech` is and started it with the stub's words.
+  neither the jobs folder nor the home. The speech was the stub's: a run in the usual data folder
+  takes no `--stub-speech`, so a script stood where `eileen-speech` is and started it with the stub's
+  words.
 - The tests of the folder, of a blocked `open` and of a cancel meanwhile passed 40 times of 40 with
   12 busy loops beside them on 12 cores.
 - Not yet verified: any of it with the real claude CLI, on a real Ubuntu desktop, on Windows or on
