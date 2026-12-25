@@ -1,9 +1,9 @@
 //! The open panel. Every panel has at least one control (Close, which sends `DismissPanel`), so
 //! it sits on the strip, after the other controls and before the heard words. A panel is a title
 //! row and a list of blocks, read top to bottom in every corner. When the work area is too short
-//! for all of them, the blocks that fit are kept and a last line counts the rows left out, so
-//! the title and Close show whenever they and that line fit. The text of a block may be
-//! personal (an audio endpoint's name), so its `Debug` gives only lengths.
+//! for all of them it shows one page of them at a time ([`pages`]). So only what has a line of its
+//! own, a title, the head of a row or the label of an image, can end in an ellipsis. The text of a
+//! block may be personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
 //! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
 //! ([`text`]), the panels that ask for a pick or an approval ([`pick`]), the common settings
@@ -11,6 +11,7 @@
 
 mod bypassed;
 mod machine;
+mod pages;
 mod pick;
 mod settings;
 mod text;
@@ -21,26 +22,25 @@ use eileen_contracts::hud::{HudInput, HudPanel, HudState};
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 
+use self::pages::{Lines, Pager};
 pub(super) use self::settings::sizes_instead_of;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, indent, plate, stripe};
-use super::words::{BODY, FINE, Face, READ, START_LINES, Shows, WHOLE_LINES, Words};
+use super::words::{
+    BODY, FINE, Face, ON_PAGES, READ_ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words,
+};
 use super::{
     Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, bold_centred, offset, right,
     shown, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
-/// The least height of a panel: its title with Close, and the line that counts the rows that did
-/// not fit.
+/// The least height of a panel: its title with Close, and a line that says there is no room for
+/// more.
 const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
-/// The most lines a list row's detail takes.
-const DETAIL_LINES: u8 = 4;
 /// An image across the panel: 16 by 9 of its width.
 const IMAGE: u32 = INNER * 9 / 16;
 /// The least height of an image that a question is about.
 const LEAST_IMAGE: u32 = 96;
-/// Why a panel has no button for what it asks when each of its texts could show whole.
-const NO_ROOM: &str = "There is no room for all of it here";
 /// The width of the column that holds the number of a draft's line or of a row to pick from.
 const NUMBER: u32 = 32;
 /// The bar beside words that Eileen quotes.
@@ -58,15 +58,17 @@ const CELL_IMAGE: u32 = CELL_WIDTH * 3 / 4;
 pub(super) struct Panel {
     /// The title.
     title: String,
-    /// The blocks below the title, top to bottom.
+    /// The blocks below the title, top to bottom: all of them, or those of the page that shows.
     blocks: Vec<Block>,
+    /// Which page that is, when there is no room for all of them.
+    pager: Option<Pager>,
 }
 
 /// One block of a panel.
 #[derive(PartialEq)]
 pub(super) enum Block {
     /// A section heading.
-    Heading(String),
+    Heading(Words),
     /// Body text or small text across the panel.
     Text { words: Words, tone: Tone },
     /// Someone else's text beside Eileen's own label for it. The label has a column of its own,
@@ -77,21 +79,20 @@ pub(super) enum Block {
     /// A row of a list: a bold head, a detail in small text across the panel below it, and an
     /// optional button under the detail.
     Entry { head: String, detail: Words, tone: Tone, button: Option<Button> },
-    /// A call beside the stripe of its tier: what it did, and in small text whose it was and when.
-    Call { tier: Tier, said: Words, whose: Words },
+    /// A call beside the stripe of its tier: what it did, and in small text whose it was and when,
+    /// which comes at its end.
+    Call { tier: Tier, said: Words, whose: Option<Words> },
     /// An image across the panel, `height` high.
     Image { blob: BlobRef, height: u32 },
     /// A button at the panel's left edge, or across the panel when its width is 0.
     Button(Button),
-    /// What a button does and what to say instead, with the button under it, kept or cut together.
-    Ask { say: Words, button: Button },
-    /// Buttons across the panel, one under another, kept or cut together so a short work area
-    /// never shows some of a question's answers without the rest.
+    /// A question's answers: buttons across the panel, one under another and always all on one
+    /// page, so nobody sees some of them without the rest.
     Choices(Vec<Button>),
-    /// A contact sheet's images in rows of three, each with its label and the input a click on
-    /// it sends, kept or cut together like [`Block::Choices`].
+    /// A row of a contact sheet: up to [`CELLS`] images, each with its label and the input a click
+    /// on it sends.
     Cells(Vec<Cell>),
-    /// A setting's caption, then its choices, `columns` to a row, all kept or cut together.
+    /// A setting's caption, then its choices, `columns` to a row.
     Setting { caption: String, choices: Vec<Choice>, columns: u32 },
 }
 
@@ -122,7 +123,7 @@ pub(super) struct Choice {
 impl fmt::Debug for Panel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let title = self.title.chars().count();
-        write!(f, "Panel(title chars: {title}, {:?})", self.blocks)
+        write!(f, "Panel(title chars: {title}, {:?}, {:?})", self.blocks, self.pager)
     }
 }
 
@@ -130,7 +131,7 @@ impl fmt::Debug for Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let chars = |text: &str| text.chars().count();
         match self {
-            Self::Heading(content) => write!(f, "Heading(chars: {})", chars(content)),
+            Self::Heading(words) => write!(f, "Heading({words:?})"),
             Self::Text { words, tone } => write!(f, "Text({words:?}, {tone:?})"),
             Self::Field { label, words, tone, .. } => {
                 write!(f, "Field({label:?}, {words:?}, {tone:?})")
@@ -142,7 +143,6 @@ impl fmt::Debug for Block {
             Self::Call { tier, said, whose } => write!(f, "Call({tier:?}, {said:?}, {whose:?})"),
             Self::Image { height, .. } => write!(f, "Image(height: {height})"),
             Self::Button(button) => write!(f, "Button({button:?})"),
-            Self::Ask { say, button } => write!(f, "Ask({say:?}, {button:?})"),
             Self::Choices(buttons) => write!(f, "Choices({buttons:?})"),
             Self::Cells(cells) => {
                 let inputs: Vec<_> = cells.iter().map(|cell| &cell.input).collect();
@@ -195,11 +195,11 @@ impl Button {
         Self { label: Label::Own(label.into()), input, width }
     }
 
-    /// Someone else's label for a button across the panel, `before` device-independent pixels from
-    /// its left edge: [`GAP`], or [`NUMBER`] in a list to pick from.
-    fn label(content: &str, before: u32, ctx: Ctx<'_>) -> Words {
+    /// Someone else's label for a button across the panel, on at most `most` lines and `before`
+    /// device-independent pixels from its left edge: [`GAP`], or [`NUMBER`] in a list to pick from.
+    fn label(content: &str, before: u32, most: u32, ctx: Ctx<'_>) -> Words {
         let width = ctx.inner().saturating_sub(ctx.px(before)).saturating_sub(ctx.px(GAP));
-        Words::agreed(content, width, FINE.bold(), WHOLE_LINES, ctx)
+        Words::agreed(content, width, FINE.bold(), most, ctx)
     }
 
     /// The button across the panel with that label, for one that shows whole.
@@ -208,7 +208,7 @@ impl Button {
     }
 
     /// Its height in device-independent pixels, with half a line above and below its label.
-    fn height(&self) -> u32 {
+    const fn height(&self) -> u32 {
         match &self.label {
             Label::Own(_) => CONTROL,
             Label::Theirs { words, .. } => words.height().saturating_add(SMALL_LINE),
@@ -228,15 +228,20 @@ pub(super) enum Tone {
 }
 
 impl Block {
-    /// A body text on at most `most` lines.
-    fn body(content: &str, most: u8, ctx: Ctx<'_>) -> Self {
-        let words = Words::new(content, ctx.inner(), BODY, most, ctx);
+    /// A section heading, on at most [`START_LINES`] lines.
+    fn heading(content: &str, ctx: Ctx<'_>) -> Self {
+        Self::Heading(Words::new(content, ctx.inner(), FINE.bold(), START_LINES, ctx))
+    }
+
+    /// A body text.
+    fn body(content: &str, ctx: Ctx<'_>) -> Self {
+        let words = Words::new(content, ctx.inner(), BODY, ON_PAGES, ctx);
         Self::Text { words, tone: Tone::Plain }
     }
 
-    /// A small text on at most `most` lines.
-    fn line(content: &str, tone: Tone, most: u8, ctx: Ctx<'_>) -> Self {
-        Self::Text { words: Words::new(content, ctx.inner(), FINE, most, ctx), tone }
+    /// A small text.
+    fn line(content: &str, tone: Tone, ctx: Ctx<'_>) -> Self {
+        Self::Text { words: Words::new(content, ctx.inner(), FINE, ON_PAGES, ctx), tone }
     }
 
     /// Someone else's text beside the number that names it.
@@ -244,52 +249,54 @@ impl Block {
         Self::Field { label: number.to_string(), column: NUMBER, words, tone }
     }
 
-    /// Someone else's words on at most `most` lines, which no click agrees to.
-    fn quote(content: &str, face: Face, tone: Tone, most: u8, ctx: Ctx<'_>) -> Self {
+    /// Someone else's words, which no click agrees to.
+    fn quote(content: &str, face: Face, tone: Tone, ctx: Ctx<'_>) -> Self {
         let width = ctx.inner().saturating_sub(beside_bar(ctx));
-        Self::Quote { words: Words::new(&shown(content, READ), width, face, most, ctx), tone }
+        let words = Words::new(&shown(content, READ_ON_PAGES), width, face, ON_PAGES, ctx);
+        Self::Quote { words, tone }
     }
 
-    /// A list row whose detail takes at most [`DETAIL_LINES`] lines.
+    /// A list row.
     fn entry(head: String, detail: &str, tone: Tone, button: Option<Button>, ctx: Ctx<'_>) -> Self {
-        let detail = Words::new(detail, ctx.inner(), FINE, DETAIL_LINES, ctx);
+        let detail = Words::new(detail, ctx.inner(), FINE, ON_PAGES, ctx);
         Self::Entry { head, detail, tone, button }
     }
 
     /// The block's height in device-independent pixels.
     fn height(&self) -> u32 {
+        self.lines().height()
+    }
+
+    /// Where a page can cut it.
+    fn lines(&self) -> Lines {
         match self {
-            Self::Heading(_) => SMALL_LINE,
             Self::Text { words, .. } | Self::Field { words, .. } | Self::Quote { words, .. } => {
-                words.height()
+                Lines::of(words, 0, 0)
             }
             Self::Entry { detail, button, .. } => {
-                let control = if button.is_some() { GAP + CONTROL } else { 0 };
-                LINE + detail.height() + control
+                Lines::of(detail, LINE, if button.is_some() { GAP + CONTROL } else { 0 })
             }
-            Self::Call { said, whose, .. } => said.height() + whose.height(),
-            Self::Image { height, .. } => *height,
-            Self::Button(button) => button.height(),
-            Self::Ask { say, button } => say.height() + GAP + button.height(),
-            Self::Choices(buttons) => {
-                let add = |sum: u32, button: &Button| sum.saturating_add(button.height() + GAP);
-                buttons.iter().fold(0, add).saturating_sub(GAP)
+            Self::Call { said, whose, .. } => {
+                Lines::of(said, 0, whose.as_ref().map_or(0, Words::height))
             }
-            Self::Cells(cells) => {
-                let rows = u32::try_from(cells.len().div_ceil(CELLS as usize)).unwrap_or(u32::MAX);
-                rows.saturating_mul(CELL_IMAGE + SMALL_LINE + GAP).saturating_sub(GAP)
-            }
+            Self::Heading(words) => Lines::one(words.height()),
+            Self::Image { height, .. } => Lines::one(*height),
+            Self::Button(button) => Lines::one(button.height()),
+            Self::Choices(buttons) => Lines::one(height_of(buttons)),
+            Self::Cells(_) => Lines::one(CELL_IMAGE + SMALL_LINE),
             Self::Setting { choices, columns, .. } => {
-                let rows = choices.chunks(*columns as usize).len();
-                setting_height(u32::try_from(rows).unwrap_or(u32::MAX))
+                let rows = u32::try_from(choices.chunks(*columns as usize).len());
+                let rows = rows.unwrap_or(u32::MAX).saturating_mul(GAP + CONTROL);
+                Lines::one(rows.saturating_add(SMALL_LINE))
             }
         }
     }
 }
 
-/// The height of a setting's caption with `rows` rows of choices under it.
-const fn setting_height(rows: u32) -> u32 {
-    SMALL_LINE.saturating_add(rows.saturating_mul(GAP + CONTROL))
+/// The height of a question's answers, one under another.
+fn height_of(answers: &[Button]) -> u32 {
+    let add = |sum: u32, answer: &Button| sum.saturating_add(answer.height()).saturating_add(GAP);
+    answers.iter().fold(0, add).saturating_sub(GAP)
 }
 
 /// How far quoted words are from the left edge of their block, which is where their bar is.
@@ -298,65 +305,61 @@ fn beside_bar(ctx: Ctx<'_>) -> u32 {
 }
 
 impl Panel {
-    /// The panel in at most `room` device-independent pixels: every block that fits, then a line
-    /// counting the rows left out (headings are not rows, and a heading is never left last).
-    /// `None` when not even the title and that line fit.
-    fn fit(mut self, room: u32, ctx: Ctx<'_>) -> Option<Self> {
-        if self.height() <= room {
-            return Some(self);
-        }
-        if LEAST > room {
-            return None;
-        }
-        let count_line = LEAST - CONTROL;
-        let mut used = CONTROL;
-        let mut kept = 0;
-        for block in &self.blocks {
-            let next = used.saturating_add(GAP).saturating_add(block.height());
-            if next.saturating_add(count_line) > room {
-                break;
-            }
-            used = next;
-            kept += 1;
-        }
-        while kept > 0 && matches!(self.blocks.get(kept - 1), Some(Block::Heading(_))) {
-            kept -= 1;
-        }
-        let rows = |blocks: &[Block]| {
-            blocks.iter().filter(|block| !matches!(block, Block::Heading(_))).count()
-        };
-        let hidden = rows(self.blocks.get(kept..).unwrap_or_default());
-        self.blocks.truncate(kept);
-        let noun = if hidden == 1 { "row" } else { "rows" };
-        let left_out = format!("{hidden} more {noun} did not fit");
-        self.blocks.push(Block::line(&left_out, Tone::Dim, 1, ctx));
-        Some(self)
+    /// A panel with room for all of its blocks, until [`Panel::fit`] sees how much there is.
+    fn new(title: impl Into<String>, blocks: Vec<Block>) -> Self {
+        Self { title: title.into(), blocks, pager: None }
     }
 
     /// Whether it is the settings panel, with room for its first setting, which is the HUD's size.
     pub(super) fn offers_sizes(&self) -> bool {
-        self.blocks.iter().any(|block| matches!(block, Block::Setting { .. }))
+        self.pager.is_some()
+            || self.blocks.iter().any(|block| matches!(block, Block::Setting { .. }))
     }
 
     /// The panel's height in device-independent pixels.
     pub(super) fn height(&self) -> u32 {
-        self.blocks
-            .iter()
-            .fold(CONTROL, |sum, block| sum.saturating_add(GAP).saturating_add(block.height()))
+        match &self.pager {
+            Some(pager) => pager.panel_height(),
+            None => CONTROL.saturating_add(pages::height(&self.blocks)),
+        }
     }
 }
 
 /// The least height that the strip keeps for `panel` while it is open, in device-independent
 /// pixels.
 pub(super) fn least(panel: &HudPanel) -> u32 {
-    if *panel == HudPanel::CommonSettings { settings::LEAST } else { LEAST }
+    if *panel == HudPanel::CommonSettings { pages::LEAST } else { LEAST }
 }
 
-/// The panel to draw for `panel` in at most `room` device-independent pixels, or `None` when
-/// it does not fit. The `state` names the job a diff belongs to, and has the settings' values and
-/// what the bypass mode is on for.
-pub(super) fn build(panel: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) -> Option<Panel> {
-    let panel = match panel {
+/// Whether a click on the panel can agree to more than the control says that it lands on, such as
+/// "Approve the draft", or an answer to a question. An image on a contact sheet and a voice say it
+/// all themselves.
+pub(crate) const fn asks(panel: &HudPanel) -> bool {
+    match panel {
+        HudPanel::Confirm { .. }
+        | HudPanel::DraftReview { .. }
+        | HudPanel::RouteProposal(_)
+        | HudPanel::Error { .. } => true,
+        HudPanel::ContactSheet { .. }
+        | HudPanel::VoicePicker { .. }
+        | HudPanel::Markdown(_)
+        | HudPanel::Learned { .. }
+        | HudPanel::Facts { .. }
+        | HudPanel::ScenarioPreview { .. }
+        | HudPanel::Diff { .. }
+        | HudPanel::Settings(_)
+        | HudPanel::CommonSettings
+        | HudPanel::About { .. }
+        | HudPanel::SessionQuestion { .. }
+        | HudPanel::Machine(_)
+        | HudPanel::Bypassed { .. } => false,
+    }
+}
+
+/// The panel to draw for `open` in `room` device-independent pixels. The `state` names the job a
+/// diff belongs to, and has the settings' values and what the bypass mode is on for.
+pub(super) fn build(open: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) -> Panel {
+    let panel = match open {
         HudPanel::Machine(view) => machine::panel(view, ctx),
         HudPanel::Markdown(source) => text::markdown(source.get(), ctx),
         HudPanel::Learned { lines } => text::learned(lines, ctx),
@@ -368,7 +371,7 @@ pub(super) fn build(panel: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>)
         HudPanel::Settings(settings) => text::settings(settings, ctx),
         HudPanel::CommonSettings => settings::panel(state.layout, ctx),
         HudPanel::Error { id, sentence, fix_label } => {
-            text::error(*id, sentence, fix_label.as_deref(), room, ctx)
+            text::error(*id, sentence, fix_label.as_deref(), ctx)
         }
         HudPanel::About { version, channel, credits } => {
             text::about(version, channel, credits, ctx)
@@ -377,7 +380,7 @@ pub(super) fn build(panel: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>)
             text::session_question(repo.as_ref(), question.get(), ctx)
         }
         HudPanel::Confirm { image, question, options, id } => {
-            pick::confirm(image.as_ref(), question, options, *id, room, ctx)
+            pick::confirm(image.as_ref(), question, options, *id, ctx)
         }
         HudPanel::ContactSheet { items, id } => pick::contact_sheet(items, *id, ctx),
         HudPanel::DraftReview { skill, text, held_lines } => {
@@ -389,7 +392,7 @@ pub(super) fn build(panel: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>)
             bypassed::panel(calls, *older, state.indicators.bypass.as_ref(), ctx)
         }
     };
-    panel.fit(room, ctx)
+    panel.fit(room, asks(open), ctx)
 }
 
 /// Draws the panel in `row`. Each block's top and height come from the running total in
@@ -409,15 +412,16 @@ pub(super) fn draw(items: &mut Vec<Item>, panel: &Panel, row: Rect, ctx: Ctx<'_>
         let rect = Rect { x: row.x, w: row.w, ..column.next(block.height()) };
         self::block(items, block, rect, ctx);
     }
+    if let Some(pager) = &panel.pager {
+        pager.draw(items, row, ctx);
+    }
 }
 
 /// One block in its rectangle.
 fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
     match block {
-        Block::Heading(content) => {
-            items.push(bold(rect, content.clone(), ctx.px(SMALL), theme.dim));
-        }
+        Block::Heading(words) => items.push(words.draw(rect, theme.dim)),
         Block::Text { words, tone } => items.push(words.draw(rect, colour(*tone, ctx))),
         Block::Field { label, column, words, tone } => {
             let wide = ctx.px(*column);
@@ -463,18 +467,12 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
                 items.push(words.draw(Rect { x: beside.x, ..column.next(words.height()) }, ink));
             };
             line(said, theme.text);
-            line(whose, theme.dim);
+            if let Some(whose) = whose {
+                line(whose, theme.dim);
+            }
         }
         Block::Image { blob, .. } => items.push(Item::Image { rect, blob: blob.clone() }),
         Block::Button(control) => self::control(items, control, rect, ctx),
-        Block::Ask { say, button: control } => {
-            let mut column = Column { top: rect.y, dips: 0, ctx };
-            let words = Rect { x: rect.x, w: rect.w, ..column.next(say.height()) };
-            items.push(say.draw(words, theme.text));
-            column.next(GAP);
-            let at = Rect { x: rect.x, w: rect.w, ..column.next(control.height()) };
-            self::control(items, control, at, ctx);
-        }
         Block::Choices(controls) => {
             let mut column = Column { top: rect.y, dips: 0, ctx };
             for (control, place) in controls.iter().zip(0_u32..) {
@@ -485,33 +483,24 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
                 self::control(items, control, at, ctx);
             }
         }
-        Block::Cells(cells) => self::cells(items, cells, rect, ctx),
+        Block::Cells(cells) => {
+            for (cell, at) in cells.iter().zip(along(rect, CELL_WIDTH, ctx)) {
+                self::cell(items, cell, at, ctx);
+            }
+        }
         Block::Setting { caption, choices, columns } => {
             setting(items, caption, choices, *columns, rect, ctx);
         }
     }
 }
 
-/// A contact sheet's images in rows of three.
-fn cells(items: &mut Vec<Item>, cells: &[Cell], rect: Rect, ctx: Ctx<'_>) {
-    let mut rows = Column { top: rect.y, dips: 0, ctx };
-    for row in cells.chunks(CELLS as usize) {
-        if rows.dips > 0 {
-            rows.next(GAP);
-        }
-        let band = Rect { x: rect.x, w: rect.w, ..rows.next(CELL_IMAGE + SMALL_LINE) };
-        for (cell, column) in row.iter().zip(along(band, CELL_WIDTH, ctx)) {
-            let image_h = ctx.px(CELL_IMAGE).min(band.h);
-            items.push(Item::Image {
-                rect: Rect { h: image_h, ..column },
-                blob: cell.image.clone(),
-            });
-            let label_y = offset(band.y, image_h);
-            let label = Rect { y: label_y, h: band.h - image_h, ..column };
-            items.push(text(label, cell.label.clone(), ctx.px(SMALL), ctx.theme.text));
-            items.push(Item::Hit { rect: column, input: cell.input.clone() });
-        }
-    }
+/// An image of a contact sheet over its label.
+fn cell(items: &mut Vec<Item>, cell: &Cell, rect: Rect, ctx: Ctx<'_>) {
+    let h = ctx.px(CELL_IMAGE).min(rect.h);
+    items.push(Item::Image { rect: Rect { h, ..rect }, blob: cell.image.clone() });
+    let label = Rect { y: offset(rect.y, h), h: rect.h - h, ..rect };
+    items.push(text(label, cell.label.clone(), ctx.px(SMALL), ctx.theme.text));
+    items.push(Item::Hit { rect, input: cell.input.clone() });
 }
 
 /// A setting's caption and its choices, `columns` to a row.

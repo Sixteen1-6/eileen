@@ -8,8 +8,9 @@ use eileen_contracts::ids::{SkillId, Untrusted};
 
 use super::{DESKTOP, LAPTOP, NOW, access, all_in_place, crowded, ctx, first_run, greyed, state};
 use crate::draw::{Frame, Item, Keep, Rect, Rgba, Text, Weight};
-use crate::layout::words::{BODY, FINE, READ, Shows, Words};
+use crate::layout::words::{BODY, FINE, READ, READ_ON_PAGES, Shows, Words};
 use crate::layout::{SCALE_RANGE, Screen, Standing, layout, right};
+use crate::pages::Pages;
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// An engine that keeps what it is asked.
@@ -55,7 +56,8 @@ fn texts(frame: &Frame) -> impl Iterator<Item = &Text> {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
     })
 }
 
@@ -70,7 +72,7 @@ fn a_text_is_drawn_with_the_width_size_and_weight_it_was_measured_with() {
             // An approval has room for two lines of its summary, whatever that takes.
             state.approvals.clear();
             let engine = Asked::default();
-            let frame = layout(&state, Standing::Latest, &screen, NOW, &engine);
+            let frame = layout(&state, Standing::Latest, &screen, NOW, &engine, Pages::default());
             let asked = engine.0.into_inner();
             let strip = frame.strip.bounds;
             let (mic, _) = frame.strip.hits().next().unwrap();
@@ -94,7 +96,7 @@ fn a_box_has_room_for_the_lines_the_engine_counts_up_to_its_own_limit() {
     speaking.speaking = Some("Done.".to_owned());
     let height = |lines: Option<u32>| {
         let engine = Always(lines.map(|lines| Extent { lines, width: 40 }));
-        let frame = layout(&speaking, Standing::Latest, &DESKTOP, NOW, &engine);
+        let frame = layout(&speaking, Standing::Latest, &DESKTOP, NOW, &engine, Pages::default());
         let shown = texts(&frame).find(|text| text.content == "Done.").unwrap();
         (frame.overlay.bounds.h, shown.rect.h, shown.max_lines)
     };
@@ -118,7 +120,8 @@ fn whatever_the_engine_answers_everything_stays_in_place() {
             for screen in [DESKTOP, LAPTOP, short] {
                 for state in states(scale_pct) {
                     let engine = Always(answer);
-                    let frame = layout(&state, Standing::Latest, &screen, NOW, &engine);
+                    let frame =
+                        layout(&state, Standing::Latest, &screen, NOW, &engine, Pages::default());
                     all_in_place(&frame, &screen, &format!("{answer:?} at {scale_pct}%"));
                 }
             }
@@ -136,7 +139,7 @@ fn no_text_is_measured_or_drawn_past_what_is_read() {
         heard.is_final = is_final;
         state.heard = Some(heard);
         let engine = Asked::default();
-        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, &engine);
+        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, &engine, Pages::default());
         let asked = engine.0.into_inner();
         let asked = asked.iter().map(|(content, ..)| content.chars().count());
         let drawn = texts(&frame).map(|text| text.content.chars().count());
@@ -146,7 +149,7 @@ fn no_text_is_measured_or_drawn_past_what_is_read() {
 }
 
 /// What a text would be drawn as.
-fn drawn(words: &Words) -> (String, u8, Keep) {
+fn drawn(words: &Words) -> (String, u32, Keep) {
     let Item::Text(text) = words.draw(Rect::default(), Rgba([0; 4])) else { panic!("no text") };
     (text.content, text.max_lines, text.keep)
 }
@@ -161,7 +164,7 @@ fn a_text_that_is_not_read_to_its_end_does_not_fit() {
     let words = new(&format!("{all}s"));
     let cut = format!("{all}\u{2026}");
     assert_eq!((drawn(&words), words.shows()), ((cut, 56, Keep::First), Shows::Cut));
-    let fits = |most: u8| Words::new(&all, 304, BODY, most, ctx).shows() == Shows::Whole;
+    let fits = |most: u32| Words::new(&all, 304, BODY, most, ctx).shows() == Shows::Whole;
     assert_eq!((fits(56), fits(55)), (true, false), "nor does one that needs a line more");
 }
 
@@ -176,6 +179,15 @@ fn a_text_that_cannot_be_laid_out_does_not_fit_its_room() {
 }
 
 #[test]
+fn a_reply_that_cannot_be_laid_out_is_no_longer_than_a_question_may_be() {
+    let reply = Some(HudPanel::Markdown(Untrusted::new("one two".to_owned())));
+    let state = HudState { panel: reply, ..state(Corner::TopRight) };
+    let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, &Always(None), Pages::default());
+    let lines = texts(&frame).find(|text| text.content == "one two").map(|text| text.max_lines);
+    assert_eq!((lines, frame.strip.turns().count()), (Some(24), 0), "and has no empty pages");
+}
+
+#[test]
 fn a_draft_with_a_line_that_is_not_read_to_its_end_cannot_be_approved() {
     let engine = Always(Some(Extent { lines: 1, width: 10 }));
     let approves = |chars: usize| {
@@ -183,11 +195,11 @@ fn a_draft_with_a_line_that_is_not_read_to_its_end_cannot_be_approved() {
         let text = Untrusted::new("x".repeat(chars));
         let panel = HudPanel::DraftReview { skill, text, held_lines: Vec::new() };
         let state = HudState { panel: Some(panel), ..state(Corner::TopRight) };
-        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, &engine);
+        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, &engine, Pages::default());
         frame.strip.hits().any(|(_, input)| matches!(input, HudInput::ApproveDraft { .. }))
     };
-    assert!(approves(READ - 3), "with its number, all that is read");
-    assert!(!approves(2 * READ), "even when the engine finds room for what was read");
+    assert!(approves(READ_ON_PAGES), "all that is read");
+    assert!(!approves(READ_ON_PAGES + 1), "even when the engine finds room for what was read");
 }
 
 #[test]
@@ -206,7 +218,7 @@ fn live_words_leave_from_the_start_only_now_and_then() {
     assert_eq!(starts, [0, 500, 1_000, 1_500, 2_000], "so their lines hold still in between");
     let fits = |count: usize| {
         let said = said.get(..count).unwrap();
-        Words::newest(said, 304, FINE, u8::MAX, ctx(&FixedWidth)).shows() == Shows::Whole
+        Words::newest(said, 304, FINE, u32::MAX, ctx(&FixedWidth)).shows() == Shows::Whole
     };
     assert_eq!((fits(READ), fits(READ + 1)), (true, false), "without their start they do not fit");
 }
@@ -217,7 +229,7 @@ fn an_intent_s_label_is_as_wide_as_its_bold_words() {
     let rect = Rect { x: 400, y: 300, w: 80, h: 24 };
     state.intent = Some(HudIntent { rect, label: "Save".to_owned() });
     let width = |engine: &dyn TextMeasure| {
-        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, engine);
+        let frame = layout(&state, Standing::Latest, &DESKTOP, NOW, engine, Pages::default());
         texts(&frame).find(|text| text.content == "Save").map(|text| (text.rect.w, text.weight))
     };
     let engine = Asked::default();

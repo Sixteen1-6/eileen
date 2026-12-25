@@ -14,6 +14,7 @@ use super::{
 };
 use crate::draw::{Frame, Rect};
 use crate::layout::{ASKING_OPACITY, SCALE_RANGE, Screen, Standing, layout, while_hidden};
+use crate::pages::Pages;
 use crate::text::FixedWidth;
 
 /// The mode, on for each of these with so many seconds left.
@@ -31,7 +32,7 @@ pub(super) fn for_a_task() -> HudBypass {
 }
 
 /// A call of a job that is over by now, so many seconds ago.
-fn call(ago: i64, tier: Tier, summary: &str) -> HudBypassedCall {
+pub(super) fn call(ago: i64, tier: Tier, summary: &str) -> HudBypassedCall {
     let at = WallTime(NOW.0 - ago * 1_000_000);
     HudBypassedCall { at, summary: summary.to_owned(), tier, by: "fix the build".to_owned() }
 }
@@ -77,7 +78,8 @@ fn every_bypass_bar() {
     let task = allowed(Corner::BottomRight, for_a_task());
     let mut contrast = allowed(Corner::TopLeft, on(&[("fix the build", Some(45))], 1));
     contrast.layout.high_contrast = true;
-    let out_of_date = layout(&task, Standing::OutOfDate, &DESKTOP, NOW, &FixedWidth);
+    let out_of_date =
+        layout(&task, Standing::OutOfDate, &DESKTOP, NOW, &FixedWidth, Pages::default());
     let alone_out_of_date = while_hidden(&task, Standing::OutOfDate, &DESKTOP, NOW, &FixedWidth);
     let cases = [
         ("one task", lay(&task, &DESKTOP)),
@@ -248,7 +250,7 @@ fn every_list_of_what_the_mode_let_through() {
     let shows = |bypass: Option<HudBypass>, panel: HudPanel, standing: Standing| {
         let mut state = state(Corner::TopRight);
         (state.indicators.bypass, state.panel) = (bypass, Some(panel));
-        layout(&state, standing, &DESKTOP, NOW, &FixedWidth)
+        layout(&state, standing, &DESKTOP, NOW, &FixedWidth, Pages::default())
     };
     let two = || Some(on(&[("fix the build", Some(600)), ("desk", None)], 12));
     let empty = |older| HudPanel::Bypassed { calls: Vec::new(), older };
@@ -316,7 +318,7 @@ fn hidden_characters_and_line_breaks_stay_out_of_the_list() {
 #[test]
 fn a_click_on_the_count_lists_the_calls_while_the_display_is_up_to_date() {
     let state = allowed(Corner::BottomRight, for_a_task());
-    let shows = |standing| layout(&state, standing, &DESKTOP, NOW, &FixedWidth);
+    let shows = |standing| layout(&state, standing, &DESKTOP, NOW, &FixedWidth, Pages::default());
     let latest = shows(Standing::Latest);
     let (rect, _) =
         latest.strip.hits().find(|(_, input)| **input == HudInput::ShowBypassed).unwrap();
