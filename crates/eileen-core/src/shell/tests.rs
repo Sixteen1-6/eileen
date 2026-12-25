@@ -266,6 +266,8 @@ fn a_command_of_the_shells_own_gets_no_word_that_it_would_work_out() {
         "printf '%1$d' 'PATH=1'",
         "printf '\\u0025d' 'PATH=1'",
         "printf '\\U00000025d' 'PATH=1'",
+        // bash prints nothing for the first of these, and zsh does.
+        "printf '%1$s' a",
         "printf '%(%Y)T' 1",
         "printf '%s %' a",
         "test -t 'PATH=1'",
