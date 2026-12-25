@@ -37,6 +37,16 @@ impl GitFiles for Files {
         self.0.lock().unwrap().push(path.to_owned());
         Ok(Vec::new())
     }
+
+    fn is_ours(&self, path: &str) -> Result<bool, NotRead> {
+        self.0.lock().unwrap().push(path.to_owned());
+        Ok(true)
+    }
+
+    fn disk(&self, path: &str) -> Result<u64, NotRead> {
+        self.0.lock().unwrap().push(path.to_owned());
+        Ok(0)
+    }
 }
 
 /// A probe on which every path exists, but for a `HEAD` and a `.git` on the drive and in each of
@@ -239,6 +249,8 @@ fn nothing_is_looked_up_once_the_call_has_its_answer() {
     let late = NotRead::Os(io::ErrorKind::TimedOut);
     assert_eq!(until.read(r"C:\job\.git\config", 1), Err(late));
     assert_eq!(until.names(r"C:\job\.git\hooks", 1), Err(late));
+    assert_eq!(until.is_ours(r"C:\job\.git"), Err(late));
+    assert_eq!(until.disk(r"C:\job"), Err(late));
     assert!(until.full_path(r"C:\job").is_err());
     assert_eq!((files.0.lock().unwrap().len(), probe.calls().len()), (1, 1));
 }

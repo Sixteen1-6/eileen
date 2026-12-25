@@ -3,7 +3,7 @@
 
 use eileen_platform::PathForm;
 
-use super::{Computer, FORMS};
+use super::{Computer, FORMS, NONE};
 use crate::paths::repository::settings::MAX_CONFIG;
 use crate::paths::repository::starts::{MAX_FOLDERS, MAX_HOOKS};
 
@@ -213,6 +213,7 @@ fn what_looks_for_no_code_in_the_folder_is_let_through() {
         // To a shell this is one word, the name of a file.
         "[core]\n\tsshCommand = ssh\r-i\r./x\n",
         "[core]\n\tsshCommand\n",
+        "[merge \"x\"]\n\tdriver = tool\n",
         "[merge \"x\"]\n\tdriver = ./true\n",
         "[merge \"x\"]\n\tdriver = true; x\n",
         "[merge \"x\"]\n\tdriver = true\\\n; x\n",
@@ -319,15 +320,18 @@ fn what_is_read_of_a_repository_ends_at_a_bound() {
 }
 
 #[test]
-fn a_bare_repository_of_plain_files_is_found_and_is_not_the_job_s() {
+fn a_repository_of_plain_files_is_not_the_job_s() {
     for form in FORMS {
         let mut computer = Computer::new(form);
         // A worker writes each of these as it writes any file of the job's folder.
         computer.write("~/job/x/HEAD", "ref: refs/heads/main\n").write("~/job/x/config", EXTERNAL);
         computer.add("~/job/x/objects/a").add("~/job/x/refs/a").add("~/job/x/sub");
         for folder in ["~/job/x", "~/job/x/sub"] {
-            assert_eq!(computer.found(folder), "~/job/x programs", "{folder} in {form:?}");
+            assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
         }
         assert_eq!(computer.found("~/job"), own(""), "the job's own in {form:?}");
+        // This one takes a yes by hand to write.
+        computer.write("~/job/sub/.git", "gitdir: ../x\n");
+        assert_eq!(computer.found("~/job/sub"), "~/job/x programs", "{form:?}");
     }
 }

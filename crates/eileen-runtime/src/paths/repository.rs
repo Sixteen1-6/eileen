@@ -4,17 +4,17 @@
 //! in [`starts`].
 //!
 //! **The walk.** From the folder that the command works in, as the OS knows it with every link
-//! followed, up to the root. In each folder first its `.git`: a file has to say `gitdir: ` and lead
-//! to a git directory, where git stops with an error if it does not; a folder counts if it is a git
-//! directory, and git goes on if it is none. Then the folder itself, which is a git directory when
-//! it is a bare repository, or when the command works inside a `.git`. A git directory has a `HEAD`
-//! that names a branch or a commit and, in the folder that its `commondir` names or in itself, an
-//! `objects` and a `refs`.
+//! followed, up to the first `.git` that leads to a git directory. A file of that name has to say
+//! `gitdir: ` and lead to one, where git stops with an error if it does not; at a folder that is
+//! none git goes on. A git directory has a `HEAD` that names a branch or a commit and, in the
+//! folder that its `commondir` names or in itself, an `objects` and a `refs`.
 //!
 //! **Whose it is.** The job's own, when the final paths of its git directory and of the common one
 //! are those that the job started with (`PathScope::git_dirs`) or lie below one of them. Below, in
-//! `modules`, git keeps the repositories of the submodules. A worker writes nothing there without a
-//! yes by hand, so what they start is as much the user's as what the job's repository starts.
+//! `modules`, git keeps the repositories of the submodules. A worker changes no setting and no hook
+//! there without a yes by hand, so what they start is as much the user's as what the job's
+//! repository starts. What git itself writes there for a worker, a branch `x/HEAD` say, holds
+//! nothing but hashes.
 //!
 //! **No guess.** The user is asked about a git command that has no fact, so whatever could make git
 //! use another repository than the one found here gives none: a file that cannot be read, is too
@@ -25,21 +25,29 @@
 //! ([`NAMES_ONE`]). How the repository is kept that the job started with is the user's choice, and
 //! nobody asks.
 //!
-//! **Limit.** A link below `objects` or `refs` is not seen. Whoever makes one writes below a
-//! `.git`, which takes a yes by hand, or in a bare repository, which git does not use of its own
-//! accord where `safe.bareRepository` is `explicit`, as in every worker's environment.
+//! **None to git.** Some repositories git finds and does not use. Such a one has no fact either,
+//! because `git diff a keys` then compares two files as `diff` does: it reads `a` in the folder
+//! that a link `keys` leads to. Git does not use what belongs to another user (`safe.directory`),
+//! be it the root of the working tree, its `.git` or the git directory. Nor a git directory that no
+//! `.git` leads to, since every worker's environment says `safe.bareRepository=explicit`: a bare
+//! repository, and before version 2.44 the `.git` that a command works inside. And it goes up
+//! neither to another disk nor to a folder of `GIT_CEILING_DIRECTORIES`.
+//!
+//! **Limits.** A link below `objects` or `refs` is not seen; whoever makes one writes in a git
+//! directory, which takes a yes by hand. And a git that is older than what the repository's
+//! settings ask for (`extensions`) does not use it either.
 //!
 //! **What it reads.** Where paths lead comes from the `PathProbe` (decision D86), which opens no
 //! share and no device. What stands in a file or a folder that the probe has settled comes from
 //! [`GitFiles`], never more than a bound.
 //!
-//! Prior art: git itself (git/git at dec13ab65fd1, `setup.c`: `setup_git_directory_gently_1`,
-//! `read_gitfile_gently`, `is_git_directory`, `get_common_dir_noenv`; and Git for Windows'
-//! `compat/mingw.c`, whose `mingw_getcwd` starts from the final path too) says what has to be
-//! found. gitoxide (GitoxideLabs/gitoxide at 4ef6b6f18fa2, `gix-discover`) goes on upward from a
-//! broken `.git`, where git stops; here such a line has no fact. Codex (openai/codex at
-//! f8cc658d4616, `codex-rs/git-utils/src/worktree.rs`) refuses a `.git` that is a link and takes a
-//! broken pointer for a boundary, which is where that idea is from; it asks whether to trust a
+//! Prior art: git itself (git/git at dec13ab65fd1, `setup.c`: `repo_discovery_find_dir`,
+//! `read_gitfile_gently`, `is_git_directory`, `get_common_dir_noenv`, `ensure_valid_ownership`; and
+//! Git for Windows' `compat/mingw.c`, whose `mingw_getcwd` starts from the final path too) says
+//! what has to be found. gitoxide (GitoxideLabs/gitoxide at 4ef6b6f18fa2, `gix-discover`) goes on
+//! upward from a broken `.git`, where git stops; here such a line has no fact. Codex (openai/codex
+//! at f8cc658d4616, `codex-rs/git-utils/src/worktree.rs`) refuses a `.git` that is a link and takes
+//! a broken pointer for a boundary, which is where that idea is from; it asks whether to trust a
 //! folder, and nothing about hooks. Gemini CLI (google-gemini/gemini-cli at 65067659da4d,
 //! `packages/core/src/sandbox/utils/commandSafety.ts`) follows `git -C` and asks only whether it
 //! leaves the workspace.
@@ -49,12 +57,12 @@ use std::path::Path;
 
 use eileen_contracts::core_io::GitFact;
 use eileen_contracts::ids::Personal;
-use eileen_supervisor::ipc::{NotRead, read_at_most};
+use eileen_supervisor::ipc::{NotRead, belongs_to_the_user, read_at_most};
 
 use super::place::{Ask, MAX_DEPTH, Unclear, joined};
 use super::trail::{Trail, above, drive};
 use super::{Match, Parsed, PathForm, separator};
-use settings::holds_only;
+use settings::{holds_only, is_as_written};
 
 mod settings;
 mod starts;
@@ -88,6 +96,13 @@ pub(crate) trait GitFiles: Send + Sync {
 
     /// The names in the folder at `path`, at most `most` of them.
     fn names(&self, path: &str, most: usize) -> Result<Vec<String>, NotRead>;
+
+    /// Whether what is at `path` belongs to the user that this process and every worker runs as. Of
+    /// a link it is the link's own owner that counts.
+    fn is_ours(&self, path: &str) -> Result<bool, NotRead>;
+
+    /// The number of the disk that the folder at `path` is on, as git tells one from another.
+    fn disk(&self, path: &str) -> Result<u64, NotRead>;
 }
 
 /// The computer's own.
@@ -106,6 +121,21 @@ impl GitFiles for OsFiles {
         }
         Ok(names)
     }
+
+    fn is_ours(&self, path: &str) -> Result<bool, NotRead> {
+        Ok(belongs_to_the_user(Path::new(path))?)
+    }
+
+    #[cfg(unix)]
+    fn disk(&self, path: &str) -> Result<u64, NotRead> {
+        Ok(std::os::unix::fs::MetadataExt::dev(&fs::metadata(path)?))
+    }
+
+    /// On Windows git gives every file the same number.
+    #[cfg(not(unix))]
+    fn disk(&self, _path: &str) -> Result<u64, NotRead> {
+        Ok(0)
+    }
 }
 
 /// What a repository is looked for with.
@@ -121,9 +151,8 @@ struct Repository {
     git_dir: String,
     /// What all its working trees share. The same folder, but for a worktree that was added.
     common_dir: String,
-    /// The root of the working tree, which holds the `.git` that led here. None for a bare one, or
-    /// from inside the git directory.
-    work_tree: Option<String>,
+    /// The root of the working tree, which holds the `.git` that led here.
+    work_tree: String,
     /// Its `objects` or its `refs` is a link.
     linked: bool,
 }
@@ -171,40 +200,53 @@ pub(super) fn used_in(folder: &str, look: Look<'_>) -> Option<GitFact> {
 impl Look<'_> {
     /// The repository that git finds from `folder`, a final path.
     fn find(self, folder: &str) -> Result<Option<Repository>, Unclear> {
+        let disk = |folder: &str| self.files.disk(folder).map_err(|_| Unclear);
         let mut here = folder.to_owned();
         for _ in 0..MAX_DEPTH {
-            if let Some(dot_git) = self.entry(&here, ".git")? {
-                let found = match self.files.read(&dot_git.path, MAX_POINTER) {
-                    Ok(text) => Some(self.pointed_at(&text, &here)?),
-                    // It is a folder.
-                    Err(NotRead::NotAFile) => self.repository(&dot_git.path)?,
-                    Err(NotRead::Missing | NotRead::TooLong | NotRead::Os(_)) => {
-                        return Err(Unclear);
-                    }
-                };
-                if let Some(found) = found {
-                    return Ok(Some(Repository { work_tree: Some(here), ..found }));
-                }
+            if let Some(found) = self.of_the_tree(&here)? {
+                return Ok(Some(found));
             }
-            if let Some(bare) = self.repository(&here)? {
-                return Ok(Some(bare));
+            let Some(next) = above(&here, self.ask.at.form) else { return Ok(None) };
+            // Git goes up to no other disk, and to none of the folders that this one names.
+            let ceilings = self.ask.at.env.contains_key("GIT_CEILING_DIRECTORIES");
+            if ceilings || disk(&next)? != disk(&here)? {
+                return Err(Unclear);
             }
-            match above(&here, self.ask.at.form) {
-                Some(folder) => here = folder,
-                None => return Ok(None),
-            }
+            here = next;
         }
         Err(Unclear)
     }
 
-    /// The repository that the `.git` file in `folder`, which holds `text`, leads to.
-    fn pointed_at(self, text: &[u8], folder: &str) -> Result<Repository, Unclear> {
-        let path = line(text)?.strip_prefix("gitdir: ").ok_or(Unclear)?;
-        self.repository(&self.named(path, folder)?)?.ok_or(Unclear)
+    /// The repository of the working tree whose root is the folder `root`, a final path, when it is
+    /// the root of one.
+    fn of_the_tree(self, root: &str) -> Result<Option<Repository>, Unclear> {
+        if let Some(dot_git) = self.entry(root, ".git")? {
+            let found = match self.files.read(&dot_git.path, MAX_POINTER) {
+                Ok(text) => Some(self.pointed_at(&text, root)?),
+                // It is a folder.
+                Err(NotRead::NotAFile) => self.repository(&dot_git.path, root)?,
+                Err(NotRead::Missing | NotRead::TooLong | NotRead::Os(_)) => return Err(Unclear),
+            };
+            if let Some(found) = found {
+                let by_name = self.child(root, ".git");
+                let whose = [root, &by_name, &found.git_dir].map(|path| self.files.is_ours(path));
+                return if whose == [Ok(true); 3] { Ok(Some(found)) } else { Err(Unclear) };
+            }
+        }
+        // It may be a git directory itself, which git uses only when it is told its name.
+        if self.repository(root, root)?.is_some() { Err(Unclear) } else { Ok(None) }
     }
 
-    /// The repository whose git directory is `dir`, a final path, when it is one.
-    fn repository(self, dir: &str) -> Result<Option<Repository>, Unclear> {
+    /// The repository of the working tree `root` that the `.git` file there, which holds `text`,
+    /// leads to.
+    fn pointed_at(self, text: &[u8], root: &str) -> Result<Repository, Unclear> {
+        let path = line(text)?.strip_prefix("gitdir: ").ok_or(Unclear)?;
+        self.repository(&self.named(path, root)?, root)?.ok_or(Unclear)
+    }
+
+    /// The repository whose git directory is `dir`, a final path, when it is one, with the working
+    /// tree `root`.
+    fn repository(self, dir: &str, root: &str) -> Result<Option<Repository>, Unclear> {
         let Some(head) = self.entry(dir, "HEAD")? else { return Ok(None) };
         let common_dir = match self.entry(dir, "commondir")? {
             None => dir.to_owned(),
@@ -223,7 +265,8 @@ impl Look<'_> {
             self.entry(folder, "info")?;
         }
         let linked = objects.linked || refs.linked;
-        Ok(Some(Repository { git_dir: dir.to_owned(), common_dir, work_tree: None, linked }))
+        let (git_dir, work_tree) = (dir.to_owned(), root.to_owned());
+        Ok(Some(Repository { git_dir, common_dir, work_tree, linked }))
     }
 
     /// Whether a repository in the job's folders, or below its own, has all that git reads there
@@ -244,9 +287,9 @@ impl Look<'_> {
         let own = self.settings(&found.git_dir, "config.worktree")?;
         // Those of a submodule name the folder that its `.git` file is in.
         let is_here = |path: &[u8]| {
-            let path = str::from_utf8(path).map_err(|_| Unclear);
-            let root = path.and_then(|path| self.named(path, &found.git_dir));
-            root.is_ok_and(|root| found.work_tree.as_ref() == Some(&root))
+            let path = str::from_utf8(path).ok().filter(|path| is_as_written(path));
+            let root = path.and_then(|path| self.named(path, &found.git_dir).ok());
+            root.as_ref() == Some(&found.work_tree)
         };
         let mut work_trees = shared.named(&["worktree"]).chain(own.named(&["worktree"]));
         Ok(!found.linked
