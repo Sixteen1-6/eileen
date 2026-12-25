@@ -4,7 +4,7 @@
 
 /// Whether `content` shows nothing: it has only spaces and characters that draw nothing by
 /// themselves.
-pub(super) fn blank(content: &str) -> bool {
+pub(crate) fn blank(content: &str) -> bool {
     content.chars().all(|c| c.is_whitespace() || unseen(c).is_some())
 }
 
