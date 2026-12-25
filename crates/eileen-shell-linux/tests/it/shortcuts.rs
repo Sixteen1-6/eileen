@@ -681,7 +681,7 @@ async fn a_bind_left_unanswered_closes_its_request_at_the_deadline() {
     let (_client, session) = opened(&bus).await;
     assert_eq!(
         session.bind(&[mute()], DEADLINE).await,
-        Err(DbusError::DeadlineExceeded { call: "portal response" }),
+        Err(DbusError::DeadlineExceeded { call: "GlobalShortcuts dialog" }),
         "the dialog was never answered"
     );
     let request = loop {
