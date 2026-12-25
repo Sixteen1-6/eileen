@@ -9,6 +9,9 @@
 //! - **Every agent that starts ends once**, also when its session panics or does not stop when
 //!   asked: then its future is dropped after [`STOP_DEADLINE`]. Once it was stopped it is told
 //!   nothing more, not even what it was sent before.
+//! - **An agent asks for a permission only where somebody can give it.** The computer that started
+//!   it says in its greeting whether it does ([`can`]). One that does not is not asked, so that no
+//!   agent waits for nothing ([`CannotAsk`]).
 //!
 //! # Prior art
 //!
@@ -30,16 +33,18 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
+    AgentEnd, AgentEntry, AgentEvent, AgentNews, PermitAnswer, PermitBy, PermitEnd, QuestionPart,
+    RouteOffer, StartAgent, Want, WantNeed, can, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_rt::task::panic_message;
 use eileen_stdx::clock::Clock;
+use thiserror::Error;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::time::timeout;
 
-use crate::agents::{Agents, Order};
-use crate::node::{BUSY, Body, Refusal};
+use crate::agents::{Agents, Order, is_within};
+use crate::node::{BUSY, Body, MachineId, Peer, Refusal};
 
 /// How long a session may take to end once it was told to.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
@@ -79,8 +84,39 @@ pub enum Told {
     Message(AgentInputId, String),
     /// The answers to the question [`Session::ask`] gave this number.
     Answer(u64, Vec<String>),
+    /// The answer to the want [`Session::want`] gave this number.
+    Permit {
+        /// That number.
+        request: u64,
+        /// Whether the call may run.
+        allowed: bool,
+        /// Who said so.
+        by: PermitBy,
+        /// What to tell the agent beside it.
+        words: Option<String>,
+    },
     /// End the turn, and stay.
     Interrupt,
+}
+
+/// Why an agent cannot ask for a permission. It then has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum CannotAsk {
+    /// The computer that started it does not answer such requests.
+    #[error("nobody can give a permission on the computer that started this agent")]
+    Nobody,
+    /// Only the bypass mode allows this, which the Eileen of that computer does not know.
+    #[error("the computer that started this agent does not know the bypass mode")]
+    NoBypass,
+    /// It is past the limits of a [`Want`], so no person could read it.
+    #[error("this is too long for a person to read")]
+    TooLong,
+    /// [`MAX_OPEN_WANTS`](crate::agents::MAX_OPEN_WANTS) of its requests are open.
+    #[error("too many requests of this agent are open")]
+    TooMany,
+    /// The agent has ended, or is being ended.
+    #[error("this agent is being ended")]
+    Ended,
 }
 
 /// A session's line to its host.
@@ -100,13 +136,16 @@ impl Session {
     }
 
     /// Reports what the agent did. The host itself records what the agent was told, which questions
-    /// were answered and that it ended, so those are passed over here.
+    /// and wants were answered and that it ended, so those are passed over here. So is a want, for
+    /// which there is [`Session::want`].
     pub fn report(&self, event: AgentEvent) {
         let hosts_own = matches!(
             event,
             AgentEvent::Told { .. }
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Settled { answered: true, .. }
+                | AgentEvent::Wants(_)
+                | AgentEvent::Permitted { how: PermitEnd::Allowed | PermitEnd::Denied, .. }
         );
         if !hosts_own {
             self.host.record(self.agent, event);
@@ -120,6 +159,13 @@ impl Session {
     pub fn ask(&self, parts: Vec<QuestionPart>) -> Option<u64> {
         self.host.record(self.agent, AgentEvent::Asked { parts })
     }
+
+    /// Asks for a permission, and gives the number its answer comes under ([`Told::Permit`]). It is
+    /// open until then, or until the session reports it as [`AgentEvent::Permitted`] itself: once
+    /// its time is over, or when nothing waits for it any more.
+    pub fn want(&self, want: Want) -> Result<u64, CannotAsk> {
+        self.host.want(self.agent, want)
+    }
 }
 
 /// A session that runs, as the host holds it. Dropping `told` tells it to end.
@@ -128,9 +174,20 @@ struct Live {
     stop: oneshot::Sender<AgentEnd>,
 }
 
+/// What a home said in its last greeting that it can do.
+#[derive(Debug, Clone, Copy)]
+struct Home {
+    /// [`can::PERMITS`].
+    permits: bool,
+    /// [`can::BYPASS`].
+    bypass: bool,
+}
+
 struct Book {
     agents: Agents,
     live: BTreeMap<AgentId, Live>,
+    /// By the ids of the homes. There are only as many as a person ever paired.
+    homes: BTreeMap<MachineId, Home>,
     /// No agent starts any more.
     closed: bool,
     /// What the connected homes hear. `None` once nothing more can happen.
@@ -180,8 +237,8 @@ impl Host {
     #[must_use]
     pub fn new(starter: Box<dyn SessionStarter>, clock: Arc<dyn Clock>) -> Self {
         let news = Some(channel::broadcast(MAX_NEWS).0);
-        let (agents, live) = (Agents::default(), BTreeMap::new());
-        let book = Mutex::new(Book { agents, live, closed: false, news });
+        let (agents, live, homes) = (Agents::default(), BTreeMap::new(), BTreeMap::new());
+        let book = Mutex::new(Book { agents, live, homes, closed: false, news });
         Self(Arc::new(Shared { starter, clock, book, ended: Notify::new() }))
     }
 
@@ -196,8 +253,26 @@ impl Host {
             .map_or_else(|| channel::broadcast(MAX_NEWS).1, broadcast::Sender::subscribe)
     }
 
-    /// Settles one request, and does what it orders.
+    /// A home greeted, which says what it can do.
+    pub(crate) fn greeted(&self, home: &Peer) {
+        let can = |what| home.can(what).is_some();
+        let says = Home { permits: can(can::PERMITS), bypass: can(can::BYPASS) };
+        self.book().homes.insert(home.machine.clone(), says);
+    }
+
+    /// Settles one request of nobody's, and does what it orders. An agent that it starts has no
+    /// home, so nobody can permit it anything.
     pub fn ask(&self, asked: &str, with: Body) -> Result<Body, Refusal> {
+        self.ask_by(None, asked, with)
+    }
+
+    /// Settles one request of the computer `from`, and does what it orders.
+    pub(crate) fn ask_by(
+        &self,
+        from: Option<&MachineId>,
+        asked: &str,
+        with: Body,
+    ) -> Result<Body, Refusal> {
         // Nothing that goes wrong with finding out what can start keeps anybody from stopping.
         let starts = matches!(asked, name::LIST | name::START);
         let offers = if starts { self.offers() } else { Vec::new() };
@@ -205,7 +280,7 @@ impl Host {
         if book.closed {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
         }
-        let settled = book.agents.ask(asked, with, &offers, self.0.clock.wall())?;
+        let settled = book.agents.ask(from, asked, with, &offers, self.0.clock.wall())?;
         let subject = settled.order.as_ref().map(Order::agent);
         // Told and carried out under the one lock, so that both happen in the order they are
         // numbered in.
@@ -220,6 +295,12 @@ impl Host {
             Some(Order::Answer(answer)) => {
                 let told = Told::Answer(answer.question, answer.answers);
                 pass(&mut book, answer.agent, told);
+            }
+            Some(Order::Permit(permit)) => {
+                let allowed = permit.answer == PermitAnswer::Allow;
+                let (request, by, words) = (permit.request, permit.by, permit.words);
+                let told = Told::Permit { request, allowed, by, words };
+                pass(&mut book, permit.agent, told);
             }
             Some(Order::Interrupt(agent)) => pass(&mut book, agent, Told::Interrupt),
             Some(Order::Stop(agent)) => stop(&mut book, agent, AgentEnd::Stopped),
@@ -327,6 +408,23 @@ impl Host {
 
     fn record(&self, agent: AgentId, event: AgentEvent) -> Option<u64> {
         self.book().record(agent, event, self.0.clock.wall())
+    }
+
+    fn want(&self, agent: AgentId, want: Want) -> Result<u64, CannotAsk> {
+        if !is_within(&want) {
+            return Err(CannotAsk::TooLong);
+        }
+        let now = self.0.clock.wall();
+        let mut book = self.book();
+        let home = book.agents.home(agent).ok_or(CannotAsk::Ended)?;
+        let Some(Home { permits: true, bypass }) = home.and_then(|home| book.homes.get(home))
+        else {
+            return Err(CannotAsk::Nobody);
+        };
+        if want.needs.contains(&WantNeed::Bypass) && !bypass {
+            return Err(CannotAsk::NoBypass);
+        }
+        book.record(agent, AgentEvent::Wants(want), now).ok_or(CannotAsk::TooMany)
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {

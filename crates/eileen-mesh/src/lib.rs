@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link ([`link`]), what two
 //! nodes say over it ([`node`]), the node that keeps the links ([`serve`]), the agents it runs
-//! ([`host`]), what their home asks and hears of them ([`remote`]), what all above talks to
-//! ([`backend`]), the tools over that ([`tools`]), and a client of an `OpenHarness` daemon.
+//! ([`host`]), what their home asks, hears and permits ([`remote`], [`permit`]), what all above
+//! talks to ([`backend`]), the tools over that ([`tools`]), and an `OpenHarness` daemon's client.
 //!
 //! # Owns
 //!
@@ -90,6 +90,7 @@ pub mod host;
 pub mod link;
 pub mod node;
 pub mod ops;
+pub mod permit;
 pub mod plain;
 pub mod redial;
 pub mod remote;

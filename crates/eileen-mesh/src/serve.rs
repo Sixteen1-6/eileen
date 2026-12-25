@@ -46,6 +46,7 @@ mod listen;
 mod net;
 mod node;
 mod pair;
+mod permits;
 mod several;
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,7 @@ pub use self::listen::MAX_STRANGERS;
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
 pub use self::pair::{Guest, Invite};
+pub use self::permits::{Permits, Request};
 #[cfg(doc)]
 use crate::conn::End;
 

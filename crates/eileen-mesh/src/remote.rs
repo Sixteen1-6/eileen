@@ -37,17 +37,22 @@ mod follow;
 mod state;
 #[cfg(test)]
 mod tests;
+mod wants;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use eileen_contracts::mesh::{Agent, PermitAgent, name};
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 pub(crate) use self::follow::{MAX_LEFT, MAX_READS};
 pub(crate) use self::state::{Answer, State};
+pub(crate) use self::wants::Wanted;
+use crate::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;
@@ -147,6 +152,32 @@ impl Remote {
                 }
             }
         }
+    }
+
+    /// What the agents there want and nobody has settled, those that another computer started among
+    /// them.
+    pub(crate) fn wants(&self) -> Vec<Wanted> {
+        self.state().wants()
+    }
+
+    /// Settles what an agent wants. It is open here no more once that computer says so.
+    pub(crate) async fn permit(&self, permit: PermitAgent) -> Result<Agent, MeshError> {
+        let (agent, request) = (permit.agent, permit.request);
+        let Ok(Value::Object(with)) = serde_json::to_value(permit) else {
+            return Err(MeshError::Unreadable);
+        };
+        let answer = self.carry(name::PERMIT, with).await;
+        let closed = match &answer {
+            Ok(_) => true,
+            Err(MeshError::Refused(Refusal { code, .. })) => {
+                [ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS].contains(&code.as_str())
+            }
+            Err(_) => false,
+        };
+        if closed {
+            self.state().settled(agent, request);
+        }
+        serde_json::from_value(Value::Object(answer?)).map_err(|_| MeshError::Unreadable)
     }
 
     /// Why a request was not made in all its time, although there is a connection.

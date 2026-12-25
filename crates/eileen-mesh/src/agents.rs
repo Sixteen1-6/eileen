@@ -7,10 +7,11 @@
 //!   runs ([`crate::node::RunId`]). One that comes again with other contents is refused
 //!   ([`CONFLICT`]).
 //! - **Every entry has a number**, one more than the last, and what is dropped to keep within
-//!   [`KEPT_ENTRIES`] and [`KEPT_BYTES`] shows in [`AgentPage::first_kept`]. An open question is
-//!   kept until it is settled, however much comes after it.
-//! - **An answer needs its question open.** It is never kept for a later one, and nothing here
-//!   answers a permission request.
+//!   [`KEPT_ENTRIES`] and [`KEPT_BYTES`] shows in [`AgentPage::first_kept`]. An open question or
+//!   want is kept until it is settled, however much comes after it.
+//! - **An answer needs its question open.** It is never kept for a later one.
+//! - **What an agent wants is permitted by its home alone**, the computer that started it, and a
+//!   yes counts only for what was shown there ([`crate::permit`]).
 //! - An order means "accepted", not "done": what comes of it arrives as entries. A session that
 //!   fails to start is recorded as [`AgentEvent::Ended`].
 //!
@@ -33,19 +34,29 @@ use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
-    MAX_ENTRIES, OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
+    MAX_ENTRIES, OneAgent, PermitAgent, PermitEnd, ReadAgent, RouteOffer, StartAgent, TellAgent,
+    name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::entry::Journal;
-pub(crate) use self::entry::within;
-use crate::node::{BAD_REQUEST, BUSY, Body, NOT_SUPPORTED, Refusal, TOO_LARGE};
+pub(crate) use self::entry::{is_within, within};
+use crate::node::{BAD_REQUEST, BUSY, Body, MachineId, NOT_SUPPORTED, Refusal, TOO_LARGE};
+use crate::permit;
 
 /// The requests this module settles: a node's [`crate::node::About::serves`].
-pub const SERVES: &[&str] =
-    &[name::LIST, name::START, name::TELL, name::ANSWER, name::READ, name::INTERRUPT, name::STOP];
+pub const SERVES: &[&str] = &[
+    name::LIST,
+    name::START,
+    name::TELL,
+    name::ANSWER,
+    name::PERMIT,
+    name::READ,
+    name::INTERRUPT,
+    name::STOP,
+];
 
 /// The most agents that run at once.
 pub const MAX_RUNNING: usize = 32;
@@ -57,6 +68,8 @@ pub const KEPT_ENTRIES: usize = 4096;
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most questions of one agent that are open at once. One more is not asked.
 pub const MAX_OPEN_QUESTIONS: usize = 16;
+/// The most permissions one agent waits for at once. One more is refused.
+pub const MAX_OPEN_WANTS: usize = 16;
 /// The longest task or message, in bytes.
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
 /// The longest answer to one part of a question, in bytes, which is less: it reaches the agent as
@@ -84,6 +97,11 @@ pub const NO_ROUTE: &str = "no_route";
 pub const NOT_OPEN: &str = "not_open";
 /// Refused: the agent waits for an answer, which other words are not.
 pub const WAITING: &str = "waiting";
+/// Refused: another computer started the agent, and only that one can permit it something.
+pub const NOT_YOURS: &str = "not_yours";
+/// Refused: the yes is not for all that the agent wants. The Eileen that shows it may be older, and
+/// left out what it does not know.
+pub const NOT_SHOWN: &str = "not_shown";
 
 /// What the caller must now do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +112,8 @@ pub enum Order {
     Tell(TellAgent),
     /// Give it the answer to its question.
     Answer(AnswerAgent),
+    /// Let the call that it wants run, or not: [`crate::permit`] has taken the answer.
+    Permit(PermitAgent),
     /// End its turn.
     Interrupt(AgentId),
     /// End it. Record [`AgentEvent::Ended`] once it is gone.
@@ -108,6 +128,7 @@ impl Order {
             Self::Start(start) => start.agent,
             Self::Tell(tell) => tell.agent,
             Self::Answer(answer) => answer.agent,
+            Self::Permit(permit) => permit.agent,
             Self::Interrupt(agent) | Self::Stop(agent) => *agent,
         }
     }
@@ -128,14 +149,16 @@ pub struct Settled {
 #[derive(Debug)]
 struct Record {
     start: StartAgent,
+    /// The computer that started it.
+    home: Option<MachineId>,
     /// Where it works, by its own word once it gave it.
     folder: Untrusted<String>,
     state: AgentState,
     since: WallTime,
     journal: Journal,
-    /// The open questions by number, since the journal may drop theirs before the answer.
+    /// The open questions and wants by number, since the journal may drop theirs before the answer.
     open: BTreeMap<u64, AgentEntry>,
-    /// The latest questions answered and their answers, for one that comes again.
+    /// The latest of both answered and their answers, for one that comes again.
     answered: VecDeque<(u64, Hash)>,
     /// The latest messages given.
     told: VecDeque<(AgentInputId, Hash)>,
@@ -160,9 +183,11 @@ pub struct Agents {
 }
 
 impl Agents {
-    /// Settles one of [`SERVES`]. `offers` are the routes this node can start now.
+    /// Settles one of [`SERVES`] that the computer `from` asks. `offers` are the routes this node can
+    /// start now.
     pub fn ask(
         &mut self,
+        from: Option<&MachineId>,
         asked: &str,
         with: Body,
         offers: &[RouteOffer],
@@ -177,9 +202,10 @@ impl Agents {
                     .filter_map(|id| self.records.get(id).map(Record::agent))
                     .collect(),
             }),
-            name::START => self.start(read(with)?, offers, now),
+            name::START => self.start(from, read(with)?, offers, now),
             name::TELL => self.tell(read(with)?, now),
             name::ANSWER => self.answer(read(with)?, now),
+            name::PERMIT => self.permit(from, read(with)?, now),
             name::READ => self.page(read(with)?),
             name::INTERRUPT => self.interrupt(read(with)?, now),
             name::STOP => {
@@ -195,6 +221,7 @@ impl Agents {
 
     fn start(
         &mut self,
+        from: Option<&MachineId>,
         start: StartAgent,
         offers: &[RouteOffer],
         now: WallTime,
@@ -224,7 +251,7 @@ impl Agents {
             return Err(Refusal::new(BUSY, "too many agents run on this computer"));
         }
         self.make_room();
-        let mut record = Record::new(start.clone(), now);
+        let mut record = Record::new(start.clone(), from.cloned(), now);
         let told = AgentEvent::Told { input: None, text: Untrusted::new(start.task.clone()) };
         let news = record.add(told, now);
         self.order.push_back(agent);
@@ -243,7 +270,7 @@ impl Agents {
         }
         fits(&tell.text, MAX_WORDS_BYTES)?;
         record.takes_words()?;
-        if record.state == AgentState::Waiting {
+        if record.first_open(false).is_some() {
             return Err(Refusal::new(WAITING, "this agent waits for an answer"));
         }
         let input: AgentInputId = tell.input;
@@ -282,6 +309,35 @@ impl Agents {
         record.settle(Some(Order::Answer(answer)), news)
     }
 
+    fn permit(
+        &mut self,
+        from: Option<&MachineId>,
+        permit: PermitAgent,
+        now: WallTime,
+    ) -> Result<Settled, Refusal> {
+        let record = self.record_of(permit.agent)?;
+        if from.is_none() || from != record.home.as_ref() {
+            return Err(Refusal::new(NOT_YOURS, "another computer started this agent"));
+        }
+        // Of its every field, since the same answer comes again unchanged.
+        let words = serde_json::to_vec(&permit).unwrap_or_default();
+        let given = (permit.request, blake3::hash(&words));
+        if record.answered.contains(&given) {
+            return record.settle(None, Vec::new());
+        }
+        let open = record.open.get(&permit.request).map(|wanted| &wanted.event);
+        let Some(AgentEvent::Wants(want)) = open else {
+            return Err(Refusal::new(NOT_OPEN, "that request is not open"));
+        };
+        let allowed = permit::allows(want, &permit)?;
+        record.takes_words()?;
+        fits(permit.words.as_deref().unwrap_or_default(), MAX_LABEL_BYTES)?;
+        remember(&mut record.answered, given);
+        let how = if allowed { PermitEnd::Allowed } else { PermitEnd::Denied };
+        let news = record.add(AgentEvent::Permitted { request: permit.request, how }, now);
+        record.settle(Some(Order::Permit(permit)), news)
+    }
+
     fn interrupt(&mut self, asked: InterruptAgent, now: WallTime) -> Result<Settled, Refusal> {
         let InterruptAgent { agent, input } = asked;
         let record = self.record_of(agent)?;
@@ -311,11 +367,24 @@ impl Agents {
 
     /// Takes what a session did, and gives the entries it made, to tell every connected computer.
     /// A long text becomes several entries. Nothing is recorded for an agent that has ended, nor a
-    /// question past [`MAX_OPEN_QUESTIONS`].
+    /// question past [`MAX_OPEN_QUESTIONS`], a want past [`MAX_OPEN_WANTS`] or one that is too long.
     pub fn record(&mut self, agent: AgentId, event: AgentEvent, now: WallTime) -> Vec<AgentEntry> {
         let Some(record) = self.records.get_mut(&agent) else { return Vec::new() };
-        let asks = matches!(event, AgentEvent::Asked { .. });
-        if record.state == AgentState::Ended || asks && record.open.len() >= MAX_OPEN_QUESTIONS {
+        let takes = match &event {
+            AgentEvent::Asked { .. } => record.opened(false) < MAX_OPEN_QUESTIONS,
+            AgentEvent::Wants(want) => record.opened(true) < MAX_OPEN_WANTS && is_within(want),
+            AgentEvent::Started { .. }
+            | AgentEvent::Told { .. }
+            | AgentEvent::Said { .. }
+            | AgentEvent::ToolUsed { .. }
+            | AgentEvent::ToolDone { .. }
+            | AgentEvent::Settled { .. }
+            | AgentEvent::Permitted { .. }
+            | AgentEvent::TurnEnded { .. }
+            | AgentEvent::Ended { .. }
+            | AgentEvent::Other => true,
+        };
+        if record.state == AgentState::Ended || !takes {
             return Vec::new();
         }
         let news = record.add(event, now);
@@ -323,6 +392,13 @@ impl Agents {
             self.ended.push_back(agent);
         }
         news
+    }
+
+    /// The computer that started `agent`, if that is known. `None` for an agent that takes no
+    /// answers any more.
+    pub(crate) fn home(&self, agent: AgentId) -> Option<Option<&MachineId>> {
+        let record = self.records.get(&agent).filter(|record| record.takes_words().is_ok())?;
+        Some(record.home.as_ref())
     }
 
     /// The caller ends `agent` by itself, so it takes no more words.
@@ -367,10 +443,11 @@ impl Agents {
 }
 
 impl Record {
-    fn new(start: StartAgent, now: WallTime) -> Self {
+    fn new(start: StartAgent, home: Option<MachineId>, now: WallTime) -> Self {
         Self {
             folder: Untrusted::new(start.folder.clone()),
             start,
+            home,
             state: AgentState::Starting,
             since: now,
             journal: Journal::default(),
@@ -403,29 +480,51 @@ impl Record {
             folder: self.folder.clone(),
             state: self.state,
             since: Some(self.since),
-            question: self.open.keys().next().copied(),
-            wants: None,
-            home: None,
+            question: self.first_open(false),
+            wants: self.first_open(true),
+            home: self.home.as_ref().map(|home| home.as_str().to_owned()),
             last: self.journal.last(),
         };
         if self.ending && self.state != AgentState::Ended {
             // It takes no words and no answer any more, whatever it did last, so nobody is to take
             // it for one that waits for them.
-            agent = Agent { state: AgentState::Working, since: None, question: None, ..agent };
+            let (state, since) = (AgentState::Working, None);
+            agent = Agent { state, since, question: None, wants: None, ..agent };
         }
         agent
+    }
+
+    /// The oldest open want, or the oldest open question.
+    fn first_open(&self, wants: bool) -> Option<u64> {
+        self.open.iter().find(|(_, open)| is_want(open) == wants).map(|(number, _)| *number)
+    }
+
+    /// How many wants are open, or how many questions.
+    fn opened(&self, wants: bool) -> usize {
+        self.open.values().filter(|open| is_want(open) == wants).count()
+    }
+
+    /// Takes a want, or a question, off what is open, and says whether it was there.
+    fn close(&mut self, number: u64, wants: bool) -> bool {
+        self.open.get(&number).is_some_and(|open| is_want(open) == wants)
+            && self.open.remove(&number).is_some()
     }
 
     fn settle(&self, order: Option<Order>, news: Vec<AgentEntry>) -> Result<Settled, Refusal> {
         Ok(Settled { order, news, ..settled(&self.agent())? })
     }
 
-    /// Settles every open question without an answer.
+    /// Settles every open question and want without an answer.
     fn withdraw(&mut self, now: WallTime) -> Vec<AgentEntry> {
         let mut news = Vec::new();
         // Each one settled is no longer open.
-        while let Some(question) = self.open.keys().next().copied() {
-            news.extend(self.add(AgentEvent::Settled { question, answered: false }, now));
+        while let Some((&number, open)) = self.open.first_key_value() {
+            let settles = if is_want(open) {
+                AgentEvent::Permitted { request: number, how: PermitEnd::Withdrawn }
+            } else {
+                AgentEvent::Settled { question: number, answered: false }
+            };
+            news.extend(self.add(settles, now));
         }
         news
     }
@@ -437,10 +536,9 @@ impl Record {
         let mut news = if over { self.withdraw(now) } else { Vec::new() };
         let before = self.state;
         match &event {
-            AgentEvent::Settled { question, .. } if self.open.remove(question).is_none() => {
-                return news;
-            }
-            AgentEvent::Settled { .. } if self.open.is_empty() => {
+            AgentEvent::Settled { question, .. } if !self.close(*question, false) => return news,
+            AgentEvent::Permitted { request, .. } if !self.close(*request, true) => return news,
+            AgentEvent::Settled { .. } | AgentEvent::Permitted { .. } if self.open.is_empty() => {
                 self.state = AgentState::Working;
             }
             AgentEvent::Told { .. } => {
@@ -456,7 +554,7 @@ impl Record {
                     self.folder = listed(folder);
                 }
             }
-            AgentEvent::Asked { .. } => self.state = AgentState::Waiting,
+            AgentEvent::Asked { .. } | AgentEvent::Wants(_) => self.state = AgentState::Waiting,
             AgentEvent::TurnEnded { .. } => {
                 // One told meanwhile is next, so it is not idle yet.
                 self.owed = self.owed.saturating_sub(1);
@@ -467,8 +565,6 @@ impl Record {
             | AgentEvent::Said { .. }
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }
-            // Nothing here makes one yet.
-            | AgentEvent::Wants(_)
             | AgentEvent::Permitted { .. }
             | AgentEvent::Other => {}
         }
@@ -477,11 +573,18 @@ impl Record {
         }
         news.extend(self.journal.add(event, now));
         // As the reader sees it, since that is what it answers.
-        if let Some(asked @ AgentEntry { event: AgentEvent::Asked { .. }, .. }) = news.last() {
+        if let Some(asked) = news.last()
+            && matches!(asked.event, AgentEvent::Asked { .. } | AgentEvent::Wants(_))
+        {
             self.open.insert(asked.seq, asked.clone());
         }
         news
     }
+}
+
+/// Whether an open entry is a want, not a question.
+const fn is_want(open: &AgentEntry) -> bool {
+    matches!(open.event, AgentEvent::Wants(_))
 }
 
 /// Reads a request's body.
@@ -508,9 +611,9 @@ fn shown(offer: &RouteOffer) -> RouteOffer {
     RouteOffer { route: offer.route, version }
 }
 
-/// A folder as a list gives it: within what a start may name. A path that had to be changed for it
-/// names no folder, so nothing is started in another one by mistake.
-fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
+/// A folder or a label as a list gives it: within what a start may name. A path that had to be
+/// changed for it names no folder, so nothing is started in another one by mistake.
+pub(crate) fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
     let mut path = folder.get().replace(char::is_control, "\u{fffd}");
     if path.len() > MAX_LABEL_BYTES {
         path.truncate(path.floor_char_boundary(MAX_LABEL_BYTES - '…'.len_utf8()));

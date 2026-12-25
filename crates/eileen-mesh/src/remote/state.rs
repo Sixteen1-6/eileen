@@ -14,6 +14,7 @@ use tokio::sync::oneshot;
 
 use super::MAX_CARRIED;
 use super::follow::Follow;
+use super::wants::Wanted;
 use crate::agents::NO_AGENT;
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
@@ -196,6 +197,16 @@ impl State {
                 ) => return,
             }
         }
+    }
+
+    /// What the agents want and nobody has settled.
+    pub(crate) fn wants(&self) -> Vec<Wanted> {
+        self.follow.wants()
+    }
+
+    /// The computer says that this want is settled.
+    pub(crate) fn settled(&mut self, agent: AgentId, request: u64) {
+        self.follow.settled(agent, request);
     }
 
     /// How many pages are on their way, those of agents that are gone meanwhile among them.
