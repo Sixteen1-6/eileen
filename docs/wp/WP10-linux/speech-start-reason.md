@@ -35,10 +35,10 @@
 
 - The real `eileen` and `eileen-speech`, debug builds copied out of the worktree, on WSL2 on
   2026-12-25, with a recording for the microphone, a capture file for the speakers and the stub for
-  Claude. With no library, and with no models, the console gave its sentence once, 1.1 to 1.2 s after
-  the start, and no more at the restarts that followed in 9 s. With both in place it listened after
-  4.1 s and answered. In a run that began with neither, the models were put in place at 4.0 s and
-  the library at 9.0 s, and it listened at 21.0 s, with no new start by hand.
+  Claude. With no library, and with no models, the console gave its sentence once, 1.1 s after the
+  start, and no more at the restarts that followed in 9 s. With both in place it listened after
+  4.4 s and answered. In a run that began with neither, the models were put in place at 4.0 s and
+  the library at 9.0 s, and it listened at 19.3 s, with no new start by hand.
 - In that last run the library's sentence came at 15.2 s, 6 s after the library was there: the core
   gives the reason of an end when it starts the process again, up to 60 s later.
 - Not yet verified: either sentence on Windows, on macOS or on a real desktop.
