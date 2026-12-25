@@ -13,6 +13,11 @@ process = "hud"
 owns = "WP13"
 unsafe = "ffi"
 
+[features]
+# The text engine and the painting without a window (module `testing`), for the tests of
+# `eileen-hud`, which has the frames to try them on.
+testing = []
+
 # Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
 # crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
 # (Core Foundation, Core Graphics, Core Text and AppKit) are part of macOS, so no crate brings

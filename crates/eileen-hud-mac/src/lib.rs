@@ -5,6 +5,8 @@
 mod ffi;
 mod paint;
 mod surface;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod text;
 
 pub use self::surface::MacHudSurface;

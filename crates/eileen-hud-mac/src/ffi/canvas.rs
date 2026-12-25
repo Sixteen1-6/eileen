@@ -187,7 +187,7 @@ impl Canvas {
 
     /// The picture row by row from the top, each pixel as red, green, blue and alpha, the first
     /// three as strong as the last says.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn rows(&self) -> Vec<Vec<[u8; 4]>> {
         // CoreGraphics/CGBitmapContext.h.
         unsafe extern "C" {

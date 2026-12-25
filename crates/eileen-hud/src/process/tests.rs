@@ -99,14 +99,14 @@ fn a_click_is_judged_by_when_it_was_made() {
     core.says(&muted());
     turn(&mut hud, HudEvent::Nothing);
     let unmute = click_on(&hud.surface.frames[0], &UNMUTE);
-    let HudEvent::Click(click) = unmute else { unreachable!() };
+    let HudEvent::Click(press) = unmute else { panic!("not a click") };
     clock.advance(SETTLED);
     // The HUD was busy since: "Muted" had just come up when the button went down.
-    let early = HudClick { age: SETTLED - Duration::from_millis(1), ..click };
+    let early = HudClick { age: SETTLED.saturating_sub(Duration::from_millis(1)), ..press };
     turn(&mut hud, HudEvent::Click(early));
     assert_eq!(core.hears(), [(HudInput::Mute, true)], "too early to let the mic listen");
     clock.advance(SETTLED);
-    let by_a_program = HudClick { physical: false, ..click };
+    let by_a_program = HudClick { physical: false, ..press };
     turn(&mut hud, HudEvent::Click(by_a_program));
     assert_eq!(core.hears(), [(UNMUTE, false)], "sent as what it is");
 }
@@ -120,7 +120,7 @@ fn a_click_knows_what_the_core_said_before_it() {
     turn(&mut hud, HudEvent::Nothing);
     clock.advance(SETTLED);
     let allow = click_on(&hud.surface.frames[0], &HudInput::Approve(email()));
-    let HudEvent::Click(allow) = allow else { unreachable!() };
+    let HudEvent::Click(allow) = allow else { panic!("not a click") };
     // The question changes while the HUD waits, so the click comes before that is drawn.
     asks.approvals[0].summary = "Send the email to Tom".to_owned();
     core.says(&asks);

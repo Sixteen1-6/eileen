@@ -49,7 +49,7 @@ fn changes(state: &HudState, most: usize) -> Vec<Duration> {
     while changes.len() < most {
         let frame = at(state, now);
         let Some(stays) = changes_in(state, now) else {
-            assert_eq!(at(state, after(now, Duration::from_secs(86_400))), frame, "the last");
+            assert_eq!(at(state, after(now, Duration::from_hours(24))), frame, "the last");
             break;
         };
         let next = after(now, stays);
@@ -73,7 +73,7 @@ fn a_countdown_changes_with_its_minutes_and_then_with_its_seconds() {
 #[test]
 fn nothing_changes_after_the_deadline() {
     for late in [0, -1, -40_000_000] {
-        assert_eq!(changes(&declining_in(late), 1), []);
+        assert_eq!(changes(&declining_in(late), 1).len(), 0, "{late}");
     }
     assert_eq!(changes(&declining_in(1), 5), [Duration::from_micros(1)]);
 }
