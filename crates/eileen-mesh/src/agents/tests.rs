@@ -693,7 +693,9 @@ fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
     assert!(agents.records.is_empty());
 
     let mut agents = started();
-    assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, &long)), TOO_LARGE);
+    let refusal = ask(&mut agents, name::TELL, &tell(1, 1, &long)).unwrap_err();
+    assert_eq!(refusal.code, TOO_LARGE);
+    assert_eq!(refusal.text, "a text has 65537 bytes, and 65536 is the most");
     let question = agents.record(id(1), asked(1), NOW)[0].seq;
     let answer = |bytes| AnswerAgent { agent: id(1), question, answers: vec!["x".repeat(bytes)] };
     assert_eq!(refused(&mut agents, name::ANSWER, &answer(MAX_ANSWER_BYTES + 1)), TOO_LARGE);
