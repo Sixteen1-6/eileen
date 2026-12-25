@@ -119,7 +119,7 @@ fn the_file_is_mono_wav_of_16_bits_at_24_khz() {
     expected.extend([24_000_u32.to_le_bytes(), 48_000_u32.to_le_bytes()].concat());
     expected.extend(b"\x02\0\x10\0data\x04\0\0\0\x01\0\xfe\xff");
     assert_eq!(fs::read(path).unwrap(), expected);
-    assert_eq!(length(&[0; 24_001]), Duration::from_secs(2));
+    assert_eq!(length(&vec![0; 24_001]), Duration::from_secs(2));
 }
 
 #[test]
@@ -128,11 +128,12 @@ fn what_is_only_played_leaves_no_file() {
     let passing = Passing::new(&folder.0, &[0; 10]).unwrap();
     assert_eq!(fs::metadata(&passing.0).unwrap().len(), 64);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&passing.0).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "the user's words are theirs alone");
-    }
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&passing.0).unwrap().permissions())
+            & 0o777,
+        0o600,
+        "the user's words are theirs alone"
+    );
     drop(passing);
     assert_eq!(folder.files(), 0);
 }
