@@ -1,6 +1,7 @@
 //! Reaching Resolve (BUILD.md sections 2.3 and 2.7, and story E7): whether it runs, waiting until
 //! it answers, and what to tell the user when it does not. [`project`] decides which project and
-//! timeline a request means, and [`settings`] reads the one preference that lets Eileen in.
+//! timeline a request means, [`timecode`] where on that timeline a time is, and [`settings`] reads
+//! the one preference that lets Eileen in.
 //!
 //! A script that asks for Resolve gets nothing, and no reason, while Resolve starts, while
 //! External scripting is off in its preferences, while one of its windows waits for the user, and
@@ -18,6 +19,7 @@ use eileen_contracts::ids::MonoTime;
 pub mod bridge;
 pub mod project;
 pub mod settings;
+pub mod timecode;
 
 use settings::Scripting;
 
