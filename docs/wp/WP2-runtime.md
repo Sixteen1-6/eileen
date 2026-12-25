@@ -1791,23 +1791,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that_has_it`.
 - `amend/ecoqos` (amendment, for rule 6 of section 2.1): Windows may run a process without a window
   on slow cores at low clocks, which made one run of the voice more than ten times slower. The
-  supervisor's `qos::opt_out_of_ecoqos` had no caller. `cli::Process` (the core, and a Mesh node),
-  the shim and the speech process now call it as they start, and log `qos.refused` where Windows
-  says no.
+  supervisor's `qos::opt_out_of_ecoqos` had no caller. Now `spawn` opts out what it starts as a
+  sidecar, while that is still suspended, and `spawn_detached` the guard. `cli::Process` (the core,
+  and the Mesh node once its command is built) and the shim, which others start, do it for
+  themselves. Where Windows says no, `qos.refused` is logged.
   - **Read.** Chromium (`base/process/process_win.cc` and `base/win/win_util.cc`, commit
     [137509a](https://github.com/chromium/chromium/tree/137509ac5cd1bc3d0750958b80453d18792cecfd))
     and llama.cpp (`ggml/src/ggml-cpu/ggml-cpu.c`, commit
     [237d044](https://github.com/ggml-org/llama.cpp/tree/237d04487aef89b40e1b564bda5843308ac71b48)).
     Ideas only; no code was copied.
-  - **Taken.** Chromium asks Windows for a process' state with the same call that a test uses here
+  - **Taken.** Chromium's browser process sets this for the processes it starts, from outside, and
+    asks Windows for a process' state with the same call that a test uses here
     (`qos::is_opted_out`), which works from Windows 11 22H2 on. llama.cpp goes on when it is
     refused.
-  - **Better here.** llama.cpp opts out each thread it starts, and Chromium's browser process sets
-    it for the others from outside. Eileen's voice and ONNX Runtime start threads of their own, and
-    the shim is started by an AI's program, so each process does it for itself as a whole.
-  - **Tests.** `qos::tests` in `eileen-supervisor`; here
-    `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the shim and the speech
-    process are asked about in `it::process` and `it::core` of their crates.
+  - **Better here.** Chromium only ever slows a process down this way or leaves it to Windows; here
+    it is never left to Windows. llama.cpp opts out each thread it starts, while Eileen's voice and
+    ONNX Runtime start threads of their own, so here it is the whole process. And one place does it
+    for every sidecar, before its first instruction, so a new one cannot forget it.
+  - **Tests.** `qos::tests` and `tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
+    speech process are asked about in the process tests of their crates. No test covers a refusal,
+    which Windows gives no way to bring about.
 
 ## Surprises
 

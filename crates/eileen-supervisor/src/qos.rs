@@ -1,9 +1,19 @@
-//! Scheduling quality of service (section 2.1 rule 6): every Eileen process opts out of
-//! `EcoQoS` execution-speed throttling at start (without it one Kokoro run took 27.8 s instead
-//! of 2.4 s), and audio threads register with MMCSS.
+//! Scheduling quality of service (section 2.1 rule 6): no Eileen process runs under `EcoQoS`
+//! execution-speed throttling (with it one Kokoro run took 27.8 s instead of 2.4 s), and audio
+//! threads register with MMCSS.
+//!
+//! [`spawn`](crate::spawn) opts a sidecar out before its first instruction, and
+//! [`spawn_detached`](crate::spawn_detached) the guard, so neither can forget it. A process that
+//! something else starts calls [`opt_out_of_ecoqos`] itself: the core, a Mesh node, the shim, and
+//! a command a person runs that speaks or listens.
 
 use std::fmt;
 use std::marker::PhantomData;
+#[cfg(windows)]
+use std::os::windows::io::BorrowedHandle;
+
+#[cfg(windows)]
+use eileen_trace::names;
 
 /// A quality-of-service call failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,8 +45,16 @@ pub fn opt_out_of_ecoqos() -> Result<(), QosError> {
     }
 }
 
-/// Whether Windows may not slow the process `pid` down as one in the background, because it opted
-/// out ([`opt_out_of_ecoqos`]). Off Windows always, since nothing is slowed down that way.
+/// Opts the child `name` out, which goes on when Windows refuses it.
+#[cfg(windows)]
+pub(crate) fn opt_child_out(name: &'static str, process: BorrowedHandle<'_>) {
+    if let Err(error) = crate::ffi::opt_out(process) {
+        tracing::warn!(name: names::QOS_REFUSED, child = name, error = %error);
+    }
+}
+
+/// Whether Windows may not slow the process `pid` down as one in the background, because it is
+/// opted out. Off Windows always, since nothing is slowed down that way.
 ///
 /// # Errors
 ///

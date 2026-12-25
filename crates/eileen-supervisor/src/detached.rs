@@ -4,9 +4,9 @@
 //! On Windows it is created with `CREATE_BREAKAWAY_FROM_JOB`, which matters only when Eileen
 //! itself runs inside someone else's job; when that job refuses breakaway (access denied) it
 //! falls back to a plain spawn. It gets null standard handles, so nothing ties its lifetime
-//! to the core's pipes, and no console window. On Unix it leads a new process group, and a
-//! thread of its own, `supervisor.reap`, waits for it, so once it exits it leaves no zombie
-//! whose pid would still answer a liveness check while the core runs.
+//! to the core's pipes, and no console window, and is opted out of `EcoQoS`. On Unix it leads a
+//! new process group, and a thread of its own, `supervisor.reap`, waits for it, so once it exits
+//! it leaves no zombie whose pid would still answer a liveness check while the core runs.
 
 use std::io;
 use std::process::Stdio;
@@ -36,6 +36,7 @@ pub fn spawn_detached(spec: &ChildSpec) -> Result<Detached, SupervisorError> {
     };
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsHandle as _;
         use std::os::windows::process::CommandExt as _;
 
         use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
@@ -48,7 +49,9 @@ pub fn spawn_detached(spec: &ChildSpec) -> Result<Detached, SupervisorError> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .creation_flags(flags);
-            command.spawn()
+            let child = command.spawn()?;
+            crate::qos::opt_child_out(spec.name, child.as_handle());
+            Ok(child)
         };
         match start((CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).0) {
             Ok(child) => Ok(Detached { pid: child.id(), broke_away: true }),

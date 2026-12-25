@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eileen_stdx::clock::{Clock as _, SystemClock};
 use eileen_supervisor::qos::is_opted_out;
-use eileen_supervisor::{ChildSpec, spawn};
+use eileen_supervisor::{ChildClass, ChildSpec, spawn};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout};
@@ -34,9 +34,11 @@ async fn ask(
     serde_json::from_str(&reply).unwrap()
 }
 
-/// The shim as the harness starts it for the brain, with a pipe nothing serves.
+/// The shim as the claude CLI starts it for the brain, with a pipe nothing serves. It is no
+/// sidecar, for which the supervisor would do more.
 fn alone() -> ChildSpec {
     ChildSpec::new("eileen-shim", env!("CARGO_BIN_EXE_eileen-shim"))
+        .class(ChildClass::Tool)
         .args(["--pipe", "eileen-shim-test-nobody", "--role", "brain"])
         .envs([("EILEEN_SHIM_TOKEN", "a-token"), ("EILEEN_CORE_PID", "1")])
 }

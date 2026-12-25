@@ -7,7 +7,7 @@ pub(crate) mod job;
 pub(crate) mod peer;
 pub(crate) mod pipe;
 
-use std::os::windows::io::AsRawHandle as _;
+use std::os::windows::io::{AsRawHandle as _, BorrowedHandle};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
@@ -31,19 +31,31 @@ fn throttling_size() -> u32 {
 
 /// Opts this process out of `EcoQoS` execution-speed throttling.
 pub(crate) fn opt_out_of_ecoqos() -> Result<(), QosError> {
+    // SAFETY: GetCurrentProcess returns a pseudo-handle for this process; it takes nothing
+    // and cannot fail.
+    let this = unsafe { GetCurrentProcess() };
+    // SAFETY: that handle is never closed, and a `BorrowedHandle` may have its value, -1.
+    opt_out(unsafe { BorrowedHandle::borrow_raw(this.0) })
+}
+
+/// Opts `process` out of `EcoQoS` execution-speed throttling.
+pub(crate) fn opt_out(process: BorrowedHandle<'_>) -> Result<(), QosError> {
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
         StateMask: 0,
     };
     let size = throttling_size();
-    // SAFETY: GetCurrentProcess returns a pseudo-handle for this process; it takes nothing
-    // and cannot fail.
-    let process = unsafe { GetCurrentProcess() };
-    // SAFETY: `state` is a PROCESS_POWER_THROTTLING_STATE that lives across the call, as the
-    // ProcessPowerThrottling class requires, and `size` is its size.
+    // SAFETY: the borrow keeps `process` open across the call, and `state` is a
+    // PROCESS_POWER_THROTTLING_STATE that lives as long, as the ProcessPowerThrottling class
+    // requires, with `size` its size.
     unsafe {
-        SetProcessInformation(process, ProcessPowerThrottling, (&raw const state).cast(), size)
+        SetProcessInformation(
+            HANDLE(process.as_raw_handle()),
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            size,
+        )
     }
     .map_err(|e| qos_error("SetProcessInformation", &e))
 }
