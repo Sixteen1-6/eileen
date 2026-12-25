@@ -365,6 +365,14 @@ pub enum HudPanel {
     },
     /// The machine panel, for "Eileen, about this PC" (section 2.16).
     Machine(MachineView),
+    /// What the bypass mode let through since it was last turned on, also once it has ended (section
+    /// 2.20), for "what did you let through" and `HudInput::ShowBypassed`.
+    Bypassed {
+        /// The calls, the newest first, as many as the line has room for.
+        calls: Vec<HudBypassedCall>,
+        /// How many older ones are left out.
+        older: u32,
+    },
 }
 
 /// The machine panel (section 2.16). A choice's "Back to automatic" control sends
@@ -537,6 +545,19 @@ pub struct HudBypassCover {
     pub seconds_left: Option<u32>,
 }
 
+/// A call that the bypass mode let through, which without it would have asked or been refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassedCall {
+    /// When it went through.
+    pub at: WallTime,
+    /// What it did, as `HudApproval::summary` would have said it.
+    pub summary: String,
+    /// Its tier: the mode lets even one through that Eileen refuses without asking.
+    pub tier: Tier,
+    /// Whose call it was: a job's name, or that of an outside agent.
+    pub by: String,
+}
+
 /// What a HUD click or text box sends. Every variant a click can send has a grammar entry or a
 /// hotkey; spoken first-run choices and consent are recognised by the core from the microphone,
 /// never accepted from a HUD line. Unknown fields are refused.
@@ -645,6 +666,8 @@ pub enum HudInput {
     /// again as it does without the mode, so this needs no physical click, and sent twice it changes
     /// nothing more.
     EndBypass,
+    /// Open the list of what the bypass mode let through, `HudPanel::Bypassed`.
+    ShowBypassed,
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -690,6 +713,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<MachineChip>();
     r.add::<HudBypass>();
     r.add::<HudBypassCover>();
+    r.add::<HudBypassedCall>();
     r.add::<HudInput>();
     r.add::<FirstRunChoice>();
 }

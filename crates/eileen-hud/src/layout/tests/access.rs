@@ -103,6 +103,7 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
             "run_heard_line",
             "save_scenario",
             "set_setting",
+            "show_bypassed",
             "start_anyway",
             "unmute",
         ]

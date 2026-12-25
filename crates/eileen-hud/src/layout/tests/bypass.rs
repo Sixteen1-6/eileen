@@ -1,7 +1,11 @@
 //! The bar of the bypass mode: what it says, that every screen has room for it, and that it stays
-//! while the rest of the HUD hides.
+//! while the rest of the HUD hides; and the list of what the mode let through.
 
-use eileen_contracts::hud::{Corner, HudBypass, HudBypassCover, HudInput, HudState, Indicators};
+use eileen_contracts::hud::{
+    Corner, HudBypass, HudBypassCover, HudBypassedCall, HudInput, HudPanel, HudState, Indicators,
+};
+use eileen_contracts::ids::WallTime;
+use eileen_contracts::jobs::Tier;
 
 use super::parts::texts;
 use super::whole::whole;
@@ -26,6 +30,22 @@ pub(super) fn for_a_task() -> HudBypass {
     on(&[("fix the build", Some(2_520))], 12)
 }
 
+/// A call of a job that is over by now, so many seconds ago.
+fn call(ago: i64, tier: Tier, summary: &str) -> HudBypassedCall {
+    let at = WallTime(NOW.0 - ago * 1_000_000);
+    HudBypassedCall { at, summary: summary.to_owned(), tier, by: "fix the build".to_owned() }
+}
+
+/// What the mode let through: one call that Eileen refuses without it, and two that she asks about.
+pub(super) fn list() -> HudPanel {
+    let calls = vec![
+        call(59, Tier::Blocked, "Open the sign-in page of the bank"),
+        call(130, Tier::Consequential, "Send the email to Sam:\n\"See you at 9\""),
+        call(7_300, Tier::Reversible, "Move 212 files from Downloads to Videos"),
+    ];
+    HudPanel::Bypassed { calls, older: 9 }
+}
+
 fn allowed(corner: Corner, bypass: HudBypass) -> HudState {
     let mut state = state(corner);
     state.indicators.bypass = Some(bypass);
@@ -46,9 +66,8 @@ fn says(covers: &[(&str, Option<u32>)], let_through: u32) -> [String; 3] {
     [title, covers, count]
 }
 
-fn ends(frame: &Frame) -> Vec<Rect> {
-    let hits = frame.strip.hits().filter(|(_, input)| **input == HudInput::EndBypass);
-    hits.map(|(rect, _)| *rect).collect()
+fn hits(frame: &Frame, input: &HudInput) -> usize {
+    frame.strip.hits().filter(|(_, hit)| *hit == input).count()
 }
 
 #[test]
@@ -172,7 +191,7 @@ fn every_screen_has_room_for_the_bar() {
                 let case = format!("{corner:?} on {w} by {h}");
                 for frame in [lay(&state, &screen), hidden(&state, &screen).unwrap()] {
                     all_in_place(&frame, &screen, &case);
-                    assert_eq!(ends(&frame).len(), 1, "{case}");
+                    assert_eq!(hits(&frame, &HudInput::EndBypass), 1, "{case}");
                     let title = "Everything allowed: 42 min left";
                     assert!(texts(&frame.strip.items).contains(&title), "{case}");
                     assert!(w < 300 || whole(&frame, title).is_some(), "{case}");
@@ -191,7 +210,8 @@ fn the_bar_comes_right_after_the_mic_and_does_not_move_it() {
         let with = lay(&state, &DESKTOP);
         let mut hits = with.strip.hits();
         assert_eq!(hits.next(), without.strip.hits().next(), "{corner:?}: the mic");
-        assert_eq!(hits.next().map(|(_, input)| input), Some(&HudInput::EndBypass), "{corner:?}");
+        let inputs = [hits.next(), hits.next()].map(|hit| hit.unwrap().1);
+        assert_eq!(inputs, [&HudInput::ShowBypassed, &HudInput::EndBypass], "{corner:?}");
     }
 }
 
@@ -208,8 +228,8 @@ fn only_the_bar_stays_while_the_hud_hides() {
         let frame = hidden(&state, &DESKTOP).unwrap();
         let said = ["Everything allowed: 42 min left", "12 calls let through", "Ask me again"];
         assert_eq!(texts(&frame.strip.items), said, "{corner:?}: not the name of the task");
-        assert_eq!(frame.strip.hits().count(), 1, "{corner:?}");
-        assert_eq!(ends(&frame).len(), 1, "{corner:?}");
+        let inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input).collect();
+        assert_eq!(inputs, [&HudInput::EndBypass], "{corner:?}: no list while the HUD hides");
         assert_eq!((frame.overlay.items.len(), frame.overlay.bounds.h), (0, 0), "{corner:?}");
         assert_eq!(frame.strip.opacity_pct, ASKING_OPACITY, "{corner:?}");
 
@@ -221,4 +241,75 @@ fn only_the_bar_stays_while_the_hud_hides() {
         let edge = |rect: Rect| if up { bottom(rect) } else { rect.y };
         assert_eq!(edge(alone), edge(strip), "{corner:?}");
     }
+}
+
+#[test]
+fn every_list_of_what_the_mode_let_through() {
+    let shows = |bypass: Option<HudBypass>, panel: HudPanel, standing: Standing| {
+        let mut state = state(Corner::TopRight);
+        (state.indicators.bypass, state.panel) = (bypass, Some(panel));
+        layout(&state, standing, &DESKTOP, NOW, &FixedWidth)
+    };
+    let two = || Some(on(&[("fix the build", Some(600)), ("desk", None)], 12));
+    let empty = |older| HudPanel::Bypassed { calls: Vec::new(), older };
+    let cases = [
+        ("while the mode is on", shows(two(), list(), Standing::Latest)),
+        ("the same out of date", shows(two(), list(), Standing::OutOfDate)),
+        ("before the first call", shows(two(), empty(0), Standing::Latest)),
+        ("after the mode, with no call", shows(None, empty(0), Standing::Latest)),
+        ("one too many for the line", shows(None, empty(1), Standing::Latest)),
+    ];
+    insta::assert_snapshot!(frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame))));
+}
+
+#[test]
+fn a_call_says_how_long_ago_it_was_and_what_would_have_become_of_it() {
+    let hour = 3_600;
+    for (ago, tier, says) in [
+        (-300, Tier::Consequential, "fix the build, just now. I would have asked."),
+        (59, Tier::Observe, "fix the build, just now. I would have asked."),
+        (60, Tier::Reversible, "fix the build, 1 min ago. I would have asked."),
+        (119, Tier::Blocked, "fix the build, 1 min ago. I would have refused."),
+        (100 * 60 - 1, Tier::Consequential, "fix the build, 99 min ago. I would have asked."),
+        (100 * 60, Tier::Consequential, "fix the build, 1 h ago. I would have asked."),
+        (100 * hour - 1, Tier::Consequential, "fix the build, 99 h ago. I would have asked."),
+        (100 * hour, Tier::Consequential, "fix the build, 4 d ago. I would have asked."),
+    ] {
+        let mut state = state(Corner::TopLeft);
+        let calls = vec![call(ago, tier, "Send it")];
+        state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
+        let frame = lay(&state, &DESKTOP);
+        assert!(
+            texts(&frame.strip.items).contains(&says),
+            "{ago}: {:?}",
+            texts(&frame.strip.items)
+        );
+    }
+}
+
+#[test]
+fn hidden_characters_and_line_breaks_stay_out_of_the_list() {
+    let mut state = allowed(Corner::TopLeft, on(&[("fix\nthe\u{202e} build", None)], 1));
+    let mut odd = call(0, Tier::Consequential, "Delete C:\\\u{202e}gpj.exe\nand go on");
+    odd.by = "a\u{2060}gent\nof mine".to_owned();
+    state.panel = Some(HudPanel::Bypassed { calls: vec![odd], older: 0 });
+    let frame = lay(&state, &DESKTOP);
+    for says in [
+        "fix the build: no time limit",
+        "Delete C:\\gpj.exe and go on",
+        "agent of mine, just now. I would have asked.",
+    ] {
+        assert!(texts(&frame.strip.items).contains(&says), "{:?}", texts(&frame.strip.items));
+    }
+}
+
+#[test]
+fn a_click_on_the_count_lists_the_calls_while_the_display_is_up_to_date() {
+    let state = allowed(Corner::BottomRight, for_a_task());
+    let shows = |standing| layout(&state, standing, &DESKTOP, NOW, &FixedWidth);
+    let latest = shows(Standing::Latest);
+    let (rect, _) =
+        latest.strip.hits().find(|(_, input)| **input == HudInput::ShowBypassed).unwrap();
+    assert_eq!(super::panels::said_in(&latest, *rect), ["12 calls let through"]);
+    assert_eq!(hits(&shows(Standing::OutOfDate), &HudInput::ShowBypassed), 0);
 }

@@ -6,9 +6,10 @@
 //! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
 //! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
-//! ([`text`]), the panels that ask for a pick or an approval ([`pick`]) and the common settings
-//! ([`settings`]).
+//! ([`text`]), the panels that ask for a pick or an approval ([`pick`]), the common settings
+//! ([`settings`]) and what the bypass mode let through ([`bypassed`]).
 
+mod bypassed;
 mod machine;
 mod pick;
 mod settings;
@@ -16,11 +17,12 @@ mod text;
 
 use std::fmt;
 
-use eileen_contracts::hud::{HudInput, HudJob, HudLayout, HudPanel};
+use eileen_contracts::hud::{HudInput, HudPanel, HudState};
+use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 
 pub(super) use self::settings::sizes_instead_of;
-use super::strip::{CONTROL, CONTROL_WIDTH, button, plate};
+use super::strip::{CONTROL, CONTROL_WIDTH, button, indent, plate, stripe};
 use super::words::{BODY, FINE, Face, READ, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
     Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, bold_centred, offset, right,
@@ -75,6 +77,8 @@ pub(super) enum Block {
     /// A row of a list: a bold head, a detail in small text across the panel below it, and an
     /// optional button under the detail.
     Entry { head: String, detail: Words, tone: Tone, button: Option<Button> },
+    /// A call beside the stripe of its tier: what it did, and in small text whose it was and when.
+    Call { tier: Tier, said: Words, whose: Words },
     /// An image across the panel, `height` high.
     Image { blob: BlobRef, height: u32 },
     /// A button at the panel's left edge, or across the panel when its width is 0.
@@ -135,6 +139,7 @@ impl fmt::Debug for Block {
                 write!(f, "Entry(chars: {}, {detail:?}, {tone:?}, {button:?})", chars(head))
             }
             Self::Quote { words, tone } => write!(f, "Quote({words:?}, {tone:?})"),
+            Self::Call { tier, said, whose } => write!(f, "Call({tier:?}, {said:?}, {whose:?})"),
             Self::Image { height, .. } => write!(f, "Image(height: {height})"),
             Self::Button(button) => write!(f, "Button({button:?})"),
             Self::Ask { say, button } => write!(f, "Ask({say:?}, {button:?})"),
@@ -262,6 +267,7 @@ impl Block {
                 let control = if button.is_some() { GAP + CONTROL } else { 0 };
                 LINE + detail.height() + control
             }
+            Self::Call { said, whose, .. } => said.height() + whose.height(),
             Self::Image { height, .. } => *height,
             Self::Button(button) => button.height(),
             Self::Ask { say, button } => say.height() + GAP + button.height(),
@@ -347,14 +353,9 @@ pub(super) fn least(panel: &HudPanel) -> u32 {
 }
 
 /// The panel to draw for `panel` in at most `room` device-independent pixels, or `None` when
-/// it does not fit. `jobs` names the job a diff belongs to, and `layout` has the settings' values.
-pub(super) fn build(
-    panel: &HudPanel,
-    jobs: &[HudJob],
-    layout: HudLayout,
-    room: u32,
-    ctx: Ctx<'_>,
-) -> Option<Panel> {
+/// it does not fit. The `state` names the job a diff belongs to, and has the settings' values and
+/// what the bypass mode is on for.
+pub(super) fn build(panel: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) -> Option<Panel> {
     let panel = match panel {
         HudPanel::Machine(view) => machine::panel(view, ctx),
         HudPanel::Markdown(source) => text::markdown(source.get(), ctx),
@@ -363,9 +364,9 @@ pub(super) fn build(
         HudPanel::ScenarioPreview { files, redactions } => {
             text::scenario_preview(files, *redactions, ctx)
         }
-        HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs, ctx),
+        HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, &state.jobs, ctx),
         HudPanel::Settings(settings) => text::settings(settings, ctx),
-        HudPanel::CommonSettings => settings::panel(layout, ctx),
+        HudPanel::CommonSettings => settings::panel(state.layout, ctx),
         HudPanel::Error { id, sentence, fix_label } => {
             text::error(*id, sentence, fix_label.as_deref(), room, ctx)
         }
@@ -384,6 +385,9 @@ pub(super) fn build(
         }
         HudPanel::RouteProposal(route) => pick::route_proposal(route, ctx),
         HudPanel::VoicePicker { id, voices, .. } => pick::voice_picker(voices, *id, ctx),
+        HudPanel::Bypassed { calls, older } => {
+            bypassed::panel(calls, *older, state.indicators.bypass.as_ref(), ctx)
+        }
     };
     panel.fit(room, ctx)
 }
@@ -450,6 +454,16 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             let detail_y = offset(rect.y, head_h);
             let detail_box = Rect { y: detail_y, h: span(detail_y, words_end), ..rect };
             items.push(detail.draw(detail_box, theme.dim));
+        }
+        Block::Call { tier, said, whose } => {
+            stripe(items, *tier, rect, ctx);
+            let beside = Rect { x: offset(rect.x, indent(ctx)), ..rect };
+            let mut column = Column { top: rect.y, dips: 0, ctx };
+            let mut line = |words: &Words, ink| {
+                items.push(words.draw(Rect { x: beside.x, ..column.next(words.height()) }, ink));
+            };
+            line(said, theme.text);
+            line(whose, theme.dim);
         }
         Block::Image { blob, .. } => items.push(Item::Image { rect, blob: blob.clone() }),
         Block::Button(control) => self::control(items, control, rect, ctx),
