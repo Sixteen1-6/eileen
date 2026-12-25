@@ -1,6 +1,6 @@
 //! The panels made mostly of text: the brain's notes, what Eileen learned and knows, a scenario
 //! share's preview, a job's changes, a settings proposal, an error with its Fix button, the
-//! about panel and a question from the user's own Claude session.
+//! about panel, a question from the user's own Claude session and what the bypass mode let through.
 
 use eileen_contracts::config::DiffLine;
 use eileen_contracts::hud::{Corner, Credit, HudInput, HudPanel, HudState, SettingsPanel};
@@ -117,6 +117,7 @@ pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
         ("error", error()),
         ("about", about()),
         ("session question", session_question()),
+        ("bypassed", super::bypass::list()),
     ]
 }
 
@@ -310,11 +311,12 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
-    for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
-        let layout = state(Corner::TopLeft).layout;
-        let built = panel::build(&open, &[], layout, 10_000, ctx(&FixedWidth)).unwrap();
+    let machine = HudPanel::Machine(super::machine::owners_shape());
+    let state = state(Corner::TopLeft);
+    for open in [facts(), machine, session_question(), super::bypass::list()] {
+        let built = panel::build(&open, &state, 10_000, ctx(&FixedWidth)).unwrap();
         let debug = format!("{built:?}");
-        for personal in ["Ana", "Sam's headphones", "eileen", "config format"] {
+        for personal in ["Ana", "Sam", "eileen", "config format", "fix the build"] {
             assert!(!debug.contains(personal), "{debug}");
         }
         assert!(debug.contains("chars: "), "{debug}");

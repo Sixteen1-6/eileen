@@ -297,6 +297,7 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
         | HudInput::StartAnyway(_)
         | HudInput::Fix { .. }
         | HudInput::Back { .. }
+        | HudInput::ShowBypassed
         | HudInput::DropFile { .. } => Some(settle),
     }
 }
@@ -336,6 +337,7 @@ fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> 
         | HudInput::StartAnyway(_)
         | HudInput::Back { .. }
         | HudInput::EndBypass
+        | HudInput::ShowBypassed
         | HudInput::DropFile { .. } => true,
     }
 }

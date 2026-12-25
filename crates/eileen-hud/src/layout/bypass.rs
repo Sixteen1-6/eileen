@@ -1,8 +1,9 @@
 //! The bar of the bypass mode, while everything is allowed (BUILD.md section 2.20): how long that
-//! lasts yet, for what, how many calls it let through, and the button that ends it. It comes right
-//! after the mic on the strip and keeps its room on every screen. While the rest of the HUD is
-//! hidden, for a presentation or a film, it stays in the strip's corner by itself. What the mode is
-//! on for is then left out, because the name of a task is not for an audience.
+//! lasts yet, for what, how many calls it let through, which a click lists, and the button that
+//! ends it. It comes right after the mic on the strip and keeps its room on every screen. While the
+//! rest of the HUD is hidden, for a presentation or a film, it stays in the strip's corner by
+//! itself. What the mode is on for is then left out, because the name of a task is not for an
+//! audience, and so is the click that lists the calls.
 //!
 //! The bar never says less than may be true. The time is rounded up, and it is that of whatever
 //! lasts longest, so nobody takes the mode for over while something is still allowed. When the core
@@ -37,26 +38,32 @@ pub(super) struct Bypass {
     covers: Option<String>,
     /// How many calls the mode let through.
     count: String,
+    /// Whether a click on that opens their list.
+    lists: bool,
 }
 
 impl Bypass {
     pub(super) fn new(mode: &HudBypass, standing: Standing) -> Self {
         let covers = covers(&mode.covers);
         match standing {
-            Standing::Latest => {
-                Self { title: title(&mode.covers), covers, count: count(mode.let_through) }
-            }
+            Standing::Latest => Self {
+                title: title(&mode.covers),
+                covers,
+                count: count(mode.let_through),
+                lists: true,
+            },
             Standing::OutOfDate => Self {
                 title: "Everything may be allowed".to_owned(),
                 covers,
                 count: "Display out of date".to_owned(),
+                lists: false,
             },
         }
     }
 
     /// The bar as it stays while the rest of the HUD is hidden.
     pub(super) fn by_itself(self) -> Self {
-        Self { covers: None, ..self }
+        Self { covers: None, lists: false, ..self }
     }
 
     /// The bar's height in device-independent pixels.
@@ -81,7 +88,7 @@ fn title(covers: &[HudBypassCover]) -> String {
 
 /// A time rounded up to whole seconds, minutes, hours or days, whichever is the first that has two
 /// digits or fewer.
-fn time(seconds: u32) -> String {
+pub(super) fn time(seconds: u32) -> String {
     let (minutes, hours) = (seconds.div_ceil(60), seconds.div_ceil(3_600));
     if seconds < 100 {
         format!("{seconds} s")
@@ -94,12 +101,17 @@ fn time(seconds: u32) -> String {
     }
 }
 
-/// What the mode is on for, whatever lasts longest first. The number of several comes before their
-/// names, so it shows also when the names do not all fit.
+/// What the mode is on for, whatever lasts longest first.
+pub(super) fn longest_first(covers: &[HudBypassCover]) -> Vec<&HudBypassCover> {
+    let mut covers: Vec<_> = covers.iter().collect();
+    covers.sort_by_key(|cover| Reverse(lasts(cover)));
+    covers
+}
+
+/// The names of what the mode is on for. The number of several comes before them, so it shows also
+/// when they do not all fit.
 fn covers(covers: &[HudBypassCover]) -> Option<String> {
-    let mut longest_first: Vec<_> = covers.iter().collect();
-    longest_first.sort_by_key(|cover| Reverse(lasts(cover)));
-    let names: Vec<_> = longest_first.iter().map(|cover| cover.what.as_str()).collect();
+    let names: Vec<_> = longest_first(covers).iter().map(|cover| cover.what.as_str()).collect();
     let names = shown(&names.join(", "), MAX_NAMES);
     match covers.len() {
         0 => None,
@@ -137,7 +149,11 @@ pub(super) fn draw(items: &mut Vec<Item>, bypass: &Bypass, row: Rect, ctx: Ctx<'
     let end_w = ctx.px(START_WIDTH).min(w);
     let end = Rect { x: right(&last).saturating_sub(signed(end_w)), w: end_w, ..last };
     let count = Rect { w: span(x, end.x.saturating_sub(signed(gap))), ..last };
-    items.push(text(count, bypass.count.clone(), ctx.px(SMALL), ink));
     let colours = (theme.track, theme.text);
+    if bypass.lists {
+        button(items, count, &bypass.count, colours, HudInput::ShowBypassed, ctx);
+    } else {
+        items.push(text(count, bypass.count.clone(), ctx.px(SMALL), ink));
+    }
     button(items, end, "Ask me again", colours, HudInput::EndBypass, ctx);
 }

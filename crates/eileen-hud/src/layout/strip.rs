@@ -114,9 +114,9 @@ impl<'a> Asked<'a> {
     }
 }
 
-/// How far an approval's words and buttons are from the left edge of its row, which is where its
+/// How far the words and buttons of a call are from the left edge of its row, which is where its
 /// tier's stripe is.
-fn indent(ctx: Ctx<'_>) -> u32 {
+pub(super) fn indent(ctx: Ctx<'_>) -> u32 {
     ctx.px(STRIPE).max(1).saturating_add(ctx.px(GAP))
 }
 
@@ -232,7 +232,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     if let Some(open) = &state.panel {
         let left = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
-        if let Some(panel) = hud_panel::build(open, &state.jobs, state.layout, left, ctx) {
+        if let Some(panel) = hud_panel::build(open, state, left, ctx) {
             strip.push(Row::Panel(panel), 0, ctx);
         }
     }
@@ -486,19 +486,7 @@ fn watch(items: &mut Vec<Item>, watch: &HudWatch, row: Rect, ctx: Ctx<'_>) {
 fn approval(items: &mut Vec<Item>, asked: &Asked<'_>, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
     let Asked { approval, summary } = asked;
-    let stripe = match approval.tier {
-        Tier::Observe => theme.dim,
-        Tier::Reversible => theme.accent,
-        Tier::Consequential => theme.warn,
-        Tier::Blocked => theme.alert,
-    };
-    let stripe_w = ctx.px(STRIPE).max(1);
-    items.push(Item::Fill {
-        rect: Rect { w: stripe_w, ..row },
-        radius: stripe_w / 2,
-        colour: stripe,
-    });
-
+    stripe(items, approval.tier, row, ctx);
     let gap = ctx.px(GAP);
     let x = offset(row.x, indent(ctx));
     // The buttons sit on the row's bottom edge and the summary takes what is left above them,
@@ -529,6 +517,19 @@ fn approval(items: &mut Vec<Item>, asked: &Asked<'_>, row: Rect, ctx: Ctx<'_>) {
     };
     items.push(text(first, hint, ctx.px(SMALL), colour));
     items.push(text(second, declines(approval.deadline, ctx.now), ctx.px(SMALL), theme.dim));
+}
+
+/// The stripe at the left edge of `row` that shows a call's tier.
+pub(super) fn stripe(items: &mut Vec<Item>, tier: Tier, row: Rect, ctx: Ctx<'_>) {
+    let theme = ctx.theme;
+    let colour = match tier {
+        Tier::Observe => theme.dim,
+        Tier::Reversible => theme.accent,
+        Tier::Consequential => theme.warn,
+        Tier::Blocked => theme.alert,
+    };
+    let w = ctx.px(STRIPE).max(1);
+    items.push(Item::Fill { rect: Rect { w, ..row }, radius: w / 2, colour });
 }
 
 /// How the approval can be answered by voice, or why only by click.

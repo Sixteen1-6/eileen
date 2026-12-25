@@ -205,10 +205,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
   `eileen_hud::layout::while_hidden` lays out the bar by itself, and `Session::shows` tells whoever
   holds the windows whether there is anything to show. The `hud_line` fuzz entry now also draws each
   state as it is while the HUD hides, and checks that the bar is there when the mode is on, only
-  then, and that nothing else stays. Still to come here: the list of the calls it let through. From
-  the core: holding the mode, counting those calls, and ending the mode at a click. From other
-  packages: the click that turns the mode on, the phrase "ask me again", and the menu bar or tray
-  icon.
+  then, and that nothing else stays. Still to come from the core: holding the mode, counting those
+  calls, and ending the mode at a click. From other packages: the click that turns the mode on, the
+  phrase "ask me again", and the menu bar or tray icon.
+- The list of what the bypass mode let through (`HudPanel::Bypassed`), which a click on the bar's
+  count asks for (`HudInput::ShowBypassed`). It has every call that would have asked or been
+  refused, the newest first: what it did, whose it was, how long ago, and which of the two Eileen
+  would have done, beside the stripe of its tier. While the mode is on, each thing that it is on for
+  comes first, with its own time. The list can stay or be opened once the mode has ended, and it
+  counts the older calls that the state line had no room for. Still to come from the core: the panel
+  itself, from the rows of the approvals table that the mode wrote, at a click or at "what did you
+  let through".
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -295,8 +302,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
   process. So the program that runs [`eileen_hud::session`] has to end when it cannot draw, instead
   of going on without the bar. A state line that it cannot read is the other case: the last state's
   bar stays, but a mode that began with that line shows nowhere. Mesh has the other computer answer
-  with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the core
-  holds the mode.
+  with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the
+  core holds the mode.
 
 - A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -707,6 +714,25 @@ is still open. The platform-neutral parts that need no window are built ahead of
     display is out of date the bar stays and says "Everything may be allowed".
   - While the HUD hides, the bar leaves out what the mode is on for. It hides for an audience, among
     others, and the name of a task is not for them.
+- The list of what the bypass mode let through says for each call what Eileen would have done
+  without the mode: ask, or refuse.
+  - **Read.** Santa's monitor mode, in its
+    [README.md](https://github.com/northpolesec/santa/blob/2026.8/README.md) and
+    [SNTCommonEnums.h](https://github.com/northpolesec/santa/blob/2026.8/Source/common/SNTCommonEnums.h),
+    which lets a Mac run programs that its lockdown mode would stop and keeps a record of them, and
+    Codex's list of what its reviewer denied,
+    [auto_review_denials.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/auto_review_denials.rs)
+    (both Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Santa, a mode that lets everything through still notes what the strict one
+    would have stopped, and marks it as that. From Codex, the newest call first, each as the one
+    sentence that the question would have had.
+  - **Better here.** Santa's record is a database for whoever looks after the computer's rules. Here
+    the bar counts the calls while the mode is on, and a click on the count shows them to the user
+    who turned it on. Codex keeps the last ten and drops the others without a word, and here the
+    list says how many older ones are missing. Each call has its age and its owner, because the user
+    comes back to it later, with several tasks behind them.
+  - The bar's count is a button only while the display is up to date and the rest of the HUD shows:
+    out of date there is no count to click on, and an audience is not to see the list.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its

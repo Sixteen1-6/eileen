@@ -107,6 +107,15 @@ fn a_click_ends_the_mode_at_once_whoever_made_it() {
 }
 
 #[test]
+fn a_double_click_on_the_count_opens_the_list_once() {
+    let mut session = showing(&allowed(state()));
+    let count = find(&session, &HudInput::ShowBypassed);
+    assert_eq!(click(&mut session, count, 499), None, "it has to settle");
+    assert_eq!(click(&mut session, count, 1_000), Some(HudInput::ShowBypassed));
+    assert_eq!(click(&mut session, count, 1_200), None);
+}
+
+#[test]
 fn a_double_click_on_ask_me_again_starts_nothing() {
     let queued = |n: u64| HudJob {
         id: JobId::from_parts(n, 1),
