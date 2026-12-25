@@ -200,17 +200,11 @@ impl Hud {
     }
 
     /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
-    /// Unless that is the whole of it, a panel that begins with it and has more stays: a table shown
-    /// twice would shrink to its first line and grow again, or stay so. A deep answer that came
-    /// `since` the turn started, or that Eileen has not told of, stays under the reply: the user
-    /// asked for it too and may not have seen it.
-    pub(crate) fn show_reply_part(
-        &mut self,
-        turn: TurnId,
-        text: &str,
-        part: ScreenPart,
-        since: bool,
-    ) -> bool {
+    /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
+    /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
+    /// Eileen has not told of stays under the reply: the user asked for it too and may not have
+    /// seen it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str, part: ScreenPart) -> bool {
         let panel = self.answer.as_ref().map_or("", |panel| panel.get());
         let stays = match part {
             ScreenPart::Lines => panel.starts_with(text),
@@ -225,7 +219,7 @@ impl Hud {
         self.under = match self.answer_by.take() {
             Some(PanelOf::Job { name, told }) => {
                 whole |= same;
-                let kept = self.answer.clone().filter(|_| !same && (since || !told));
+                let kept = self.answer.clone().filter(|_| !same && !told);
                 kept.map(|text| (name, text))
             }
             Some(PanelOf::Reply { turn: by, whole: all }) => {

@@ -416,6 +416,10 @@ impl Core {
         self.unsure_unanswered(cx);
         self.timers.cancel(cx, TimerKind::Panel);
         let words = self.unanswered(failed);
+        if words == [STILL_THERE] && !self.hud.keeps_a_deep_answer() {
+            // A notice still waiting is about a deep answer in the same words, and says the same.
+            self.announcements.panel_notice(None);
+        }
         if !words.is_empty() {
             self.reply(cx, words, true);
         }
@@ -455,9 +459,10 @@ impl Core {
     /// that time has passed, so a reply that stalls (a tool call mid-reply) still shows it. It
     /// replaces any panel shown before the turn started and any notice still to be spoken about
     /// one. A deep answer shown since then keeps the panel, unless the screen part turns out to be
-    /// the whole reply: the user asked for that one last. The user asked for the deep answer too, so
-    /// one that came during this turn, or that she has not told of yet, stays under the reply, and
-    /// the notice about it is still spoken. A reply that the user closed or stopped shows no more.
+    /// the whole reply: the user asked for that one last. The user asked for the deep answer too,
+    /// so one that she has not told of yet, as she never has while a turn is in flight, stays under
+    /// the reply, and the notice about it is still spoken. A reply that the user closed or stopped
+    /// shows no more.
     pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, part: ScreenPart) {
         let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
@@ -477,7 +482,7 @@ impl Core {
             return;
         }
         let Some(text) = live.cutter.screen(part != ScreenPart::Lines) else { return };
-        if !self.hud.show_reply_part(live.turn, text, part, taken) {
+        if !self.hud.show_reply_part(live.turn, text, part) {
             return;
         }
         if !live.begun() {

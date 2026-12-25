@@ -36,7 +36,7 @@ fn a_deep_answer_under_a_reply_is_text_of_its_own_and_both_fit() {
     ] {
         let mut hud = Hud::default();
         hud.show_answer("the sky", "Blue.");
-        assert!(hud.show_reply_part(TURN, reply, ScreenPart::Whole, false), "it is new");
+        assert!(hud.show_reply_part(TURN, reply, ScreenPart::Whole), "it is new");
         assert_eq!(hud.panel(false).unwrap().get(), reply);
         let both = format!("{reply}{closed}\n\n# The sky\nBlue.");
         assert_eq!(hud.panel(true).unwrap().into_inner(), both);
@@ -48,10 +48,32 @@ fn a_deep_answer_under_a_reply_is_text_of_its_own_and_both_fit() {
     ] {
         let mut hud = Hud::default();
         hud.show_answer("the sky", answer);
-        hud.show_reply_part(TURN, reply, ScreenPart::Whole, false);
+        hud.show_reply_part(TURN, reply, ScreenPart::Whole);
         let wire = serde_json::to_string(&hud.panel(true).unwrap()).unwrap();
         assert!(wire.len() <= ANSWER_MAX_BYTES + 2, "{} bytes with quotes", wire.len());
         assert!(wire.starts_with(starts) && wire.contains(CUT), "cut at its end");
+    }
+}
+
+/// What was on the panel before decides: a deep answer, or as much of another reply.
+#[test]
+fn a_reply_that_broke_off_is_whole_only_in_the_words_of_a_whole_one() {
+    let next = TurnId::from_parts(1, 2);
+    for (before, text, whole) in [
+        (None, "| Nile |", true),
+        (None, "| Rhine |", false),
+        (Some(ScreenPart::Whole), "| Nile |", true),
+        (Some(ScreenPart::Whole), "| Rhine |", false),
+        (Some(ScreenPart::CutShort), "| Nile |", false),
+    ] {
+        let mut hud = Hud::default();
+        match before {
+            Some(part) => assert!(hud.show_reply_part(TURN, "| Nile |", part)),
+            None => hud.show_answer("the rivers", "| Nile |"),
+        }
+        hud.show_reply_part(next, text, ScreenPart::CutShort);
+        assert!(hud.shows_reply_of(next));
+        assert_eq!(hud.shows_all_of(next), whole, "{before:?}, then {text}");
     }
 }
 

@@ -250,6 +250,7 @@ fn a_deep_answer_that_she_has_not_told_of_stays_under_the_next_reply() {
         ("she said that it is there", false),
         ("the user closed it", false),
         ("she has yet to say that it is there", true),
+        ("she told of another job first", true),
         ("other news took the place of that", true),
         ("the user was asking", true),
         ("muted", true),
@@ -287,11 +288,17 @@ fn a_deep_answer_that_she_has_not_told_of_stays_under_the_next_reply() {
             }
             _ => {
                 let time = h.say("Eileen, what time is it?");
+                if case == "she told of another job first" {
+                    h.core.queue_test_announcement(job, "Another job is done.");
+                }
                 h.step(deep_answer(deep));
                 h.hear(&time);
                 match case {
                     "she said that it is there" => {
                         assert_eq!(at_a_pause(&mut h), ["The answer is on the HUD."]);
+                    }
+                    "she told of another job first" => {
+                        assert_eq!(at_a_pause(&mut h), ["Another job is done."]);
                     }
                     "the user closed it" => drop(h.step(close())),
                     "other news took the place of that" => {
@@ -342,6 +349,7 @@ fn what_stays_under_a_reply_goes_with_it() {
             }
             "another reply" => {
                 let turn = ask_brain(&mut h, "Eileen, show me the lakes");
+                assert_eq!(panel(&h), Some(over_the_sky("| Nile |")), "not with the question");
                 h.step(delta(turn, "---hud---\n| Baikal |\n"));
                 h.step(done(turn));
                 Some("| Baikal |".to_owned())
@@ -354,10 +362,27 @@ fn what_stays_under_a_reply_goes_with_it() {
             }
         };
         assert_eq!(panel(&h), left, "{next}");
-        if next == "another reply" {
-            assert!(announcements(&mut h).is_empty(), "nothing about the answer that went");
-        }
+        let there = matches!(next, "another deep answer" | "the same reply again");
+        let told: &[&str] = if there { &["The answer is on the HUD."] } else { &[] };
+        assert_eq!(announcements(&mut h), told, "{next}: only of one that is there");
     }
+}
+
+/// The user asked to see it again before she could say that it is there.
+#[test]
+fn a_deep_answer_that_the_reply_repeats_is_shown_once_and_told_of_once() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let time = h.say("Eileen, what time is it?");
+    h.step(deep_answer(deep));
+    h.hear(&time);
+    let turn = brain_turn(&h.step(typed("show me that again"))).unwrap().0;
+    h.step(delta(turn, "---hud---\nDeep result about the sky.\n"));
+    let there = h.step(done(turn));
+    assert_eq!(h.hear(&there), ["The answer is still on the HUD."]);
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."));
+    assert_eq!(at_a_pause(&mut h), Vec::<String>::new(), "she has said so");
 }
 
 /// It was left out while the reply came in, so what the user closed is the reply alone.
@@ -378,6 +403,10 @@ fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed_before_its_end() {
     h.step(delta(turn, "| Amazon |\n"));
     assert!(said(&h.step(done(turn))).is_empty(), "the user closed it");
     assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "no more of the reply");
+    let turn = brain_turn(&h.step(typed("show me the lakes"))).unwrap().0;
+    h.step(delta(turn, "---hud---\n| Baikal |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h), Some(over_the_sky("| Baikal |")), "she has yet to tell of it");
     assert_eq!(announcements(&mut h), ["The answer is on the HUD."]);
     h.step(close());
     assert_eq!(panel(&h), None);
