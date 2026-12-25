@@ -96,7 +96,7 @@ impl Run {
 }
 
 /// The speech process's `Ready`, which serves no tools.
-fn ready() -> SidecarEvent {
+pub(super) fn ready() -> SidecarEvent {
     SidecarEvent::Ready {
         manifest: Box::new(ConnectorManifest {
             id: ConnectorId::new("pc.speech").unwrap(),

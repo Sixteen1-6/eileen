@@ -130,10 +130,10 @@
 //!
 //! # Logs and tracing
 //!
-//! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events
-//!   `effect.unserved` (once per family per run) and `component.ended` (its error in
-//!   `pii.message`); components warn once per kind of failure. The bus and the console log
-//!   nothing; the lag probe is W2 work.
+//! - Span `core.step` (DEBUG, one per input: `seq`, `input`, `effects`); events `turn.answered` (one
+//!   per spoken turn answered aloud: how long it took to start), `effect.unserved` (once per family
+//!   per run) and `component.ended` (its error in `pii.message`); components warn once per kind of
+//!   failure. The bus and the console log nothing; the lag probe is W2 work.
 //!
 //! # Do not change without a decision record
 //!
