@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eileen_platform::{Deadline, PathForm};
 
-use super::{Look, MAX_POINTER, NAMES_ONE, used_in};
+use super::{Look, MAX_POINTER, used_in};
 use crate::paths::PathScope;
 use crate::paths::place::{Ask, MAX_DEPTH, Place};
 use crate::paths::tests::disk::{Disk, shown, spelled};
@@ -306,11 +306,16 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
                 let elsewhere = format!("[extensions]\n\t{how} = files://{there}\n");
                 computer.write(&format!("{git_dir}/config"), elsewhere)
             }
+            "config" | "config.worktree" => {
+                let elsewhere = "[core]\n\tworktree = ../../../main\n";
+                computer.write(&format!("{git_dir}/{how}"), elsewhere)
+            }
             _ => computer.link(&format!("{git_dir}/{how}"), &format!("~/main/.git/{how}")),
         };
     };
     for form in FORMS {
-        for how in ["alternates", "commondir", "objects", "refs", "refStorage", "objectStorage"] {
+        let settings = ["refStorage", "objectStorage", "config", "config.worktree"];
+        for how in ["alternates", "commondir", "objects", "refs"].into_iter().chain(settings) {
             for folder in ["~/job/nested", "~/temp/nested"] {
                 let mut computer = Computer::new(form);
                 computer.repository(&format!("{folder}/.git"));
@@ -323,11 +328,20 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
             change(&mut computer, "~/other/.git", how);
             assert_eq!(computer.found("~/other"), "~/other/.git", "{how} in {form:?}");
         }
-        // How a repository keeps its own branches is all the same.
+        // How a repository keeps its own branches is all the same, and a submodule's settings say
+        // where its files are.
+        let config = "[extensions]\n\trefstorage = reftable\n\tobjectStorage = files\n\
+                      [core]\n\tworktree = ../../../sub\n";
+        let git_dir = "~/job/.git/modules/sub";
         let mut computer = Computer::new(form);
-        let config = "[extensions]\n\trefstorage = reftable\n\tobjectStorage = files\n";
-        computer.repository("~/job/nested/.git").write("~/job/nested/.git/config", config);
-        assert_eq!(computer.found("~/job/nested"), "~/job/nested/.git", "{form:?}");
+        computer.repository(git_dir).write(&format!("{git_dir}/config"), config);
+        computer.write("~/job/sub/.git", "gitdir: ../.git/modules/sub");
+        assert_eq!(computer.found("~/job/sub"), git_dir, "{form:?}");
+        // From another folder that leads to it, and from none, its files are elsewhere.
+        computer.write("~/job/other/.git", "gitdir: ../.git/modules/sub");
+        for folder in ["~/job/other", git_dir] {
+            assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
+        }
         // The user's own repository may borrow objects.
         let mut computer = Computer::new(form);
         change(&mut computer, "~/job/.git", "alternates");
@@ -366,8 +380,18 @@ fn a_repository_is_the_job_s_only_with_both_of_its_folders() {
 
 #[test]
 fn a_worker_s_environment_that_names_a_repository_gives_no_fact() {
+    let names = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REFERENCE_BACKEND",
+        "GIT_REF_STORAGE_FORMAT",
+        "GIT_OBJECT_STORAGE_FORMAT",
+    ];
     for form in FORMS {
-        for name in NAMES_ONE {
+        for name in names {
             let mut computer = Computer::new(form);
             computer.env.insert(name.to_owned(), "x".to_owned());
             assert_eq!(computer.found("~/job"), NONE, "{name} in {form:?}");

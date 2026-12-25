@@ -216,8 +216,9 @@ fn a_dot_dot_is_followed_only_where_a_shell_and_the_kernel_agree() {
     let unknown = |path: &str| vec![HERE.to_owned(), format!("Read Unknown {path}")];
     for form in FORMS {
         let computer = Computer::new(form);
-        // By name it is `~/job/a`, and in the folder that the link leads to another file.
-        for path in ["out/../a", "in/../a", "sub/../in/../a"] {
+        // By name it is `~/job/a`, and in the folder that the link leads to another file. Some
+        // programs of Windows leave the dot at the end of a name away, and others do not.
+        for path in ["out/../a", "in/../a", "sub/../in/../a", "sub./../a"] {
             assert_eq!(computer.paths(&format!("cat {path}")), unknown(path), "{form:?}");
         }
         // The link lies beside what it leads to, so both say `~/job`.
@@ -326,19 +327,28 @@ fn the_folder_above_the_start_is_unknown_when_the_start_has_another_name() {
     }
 }
 
+/// The core lets no line with such a `cd` pass, and can say so only when the rest of it has facts.
 #[test]
-fn with_folders_to_search_a_cd_is_followed_only_from_here() {
+fn a_cd_to_a_bare_name_is_followed_as_it_is_meant() {
     for form in FORMS {
-        let mut computer = Computer::new(form);
-        computer.set("CDPATH", "/x");
+        let computer = Computer::new(form);
         let (sub, a) = ("Read JobFolder ~/job/sub", "Read JobFolder ~/job/sub/a");
-        assert!(!computer.paths("cd sub && cat a").contains(&a.to_owned()), "{form:?}");
-        for folder in ["./sub", "../job/sub", "~/job/sub"] {
+        for folder in ["sub", "./sub", "../job/sub", "~/job/sub"] {
             let line = format!("cd {folder} && cat a");
             assert_eq!(computer.paths(&line), [HERE, sub, sub, a], "{line} in {form:?}");
+            let line = format!("cd {folder} && git status");
+            assert_eq!(computer.repositories(&line), ["1.0 ~/job/.git job"], "{line} in {form:?}");
         }
-        assert_eq!(computer.paths("cat sub/a"), [HERE, a], "{form:?}");
     }
+    // The core takes this one for a drive. Outside Windows it is a bare name, so nobody can say what
+    // comes after it.
+    let line = "cd C:/Users && cat a";
+    let there = "Read Elsewhere C:/Users";
+    let windows = Computer::new(PathForm::Windows);
+    assert_eq!(windows.paths(line), [HERE, there, there, "Read Elsewhere C:/Users/a"]);
+    let linux = Computer::new(PathForm::Linux);
+    let named = "Read JobFolder ~/job/C:/Users";
+    assert_eq!(linux.paths(line), [HERE, named, "Read Unknown .", "Read Unknown a"]);
 }
 
 #[test]
@@ -432,8 +442,24 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
     ];
     // Git Bash may hand these on as something else, or one of the two readings cannot be known.
     let unknown = [
-        "C:a", "C:a:b", "x/y:/z", "x/y:.z", "x\\y:/z", "..:/z", "_.:/z", "_/c:y", "+-x:y/z",
-        "x:a=/c/y", "x:a?", "sub.:x", "HEAD:./a",
+        "'C:a'",
+        "'C:a:b'",
+        "'x/y:/z'",
+        "'x/y:.z'",
+        r"'x\y:/z'",
+        "'..:/z'",
+        "'_.:/z'",
+        "'_/c:y'",
+        "'+-x:y/z'",
+        "'/c/Users/u/job/x:y'",
+        r"'\Users\u\job\x:y'",
+        "~/x:y",
+        "'x:a=/c/y'",
+        "\"it's/x:y\"",
+        "'x:a?'",
+        "'sub.:x'",
+        "'HEAD:./a'",
+        "'caf\u{e9}:a'",
     ];
     let mut computer = Computer::new(PathForm::Windows);
     let at = |path: &str| spelled(PathForm::Windows, path);
@@ -450,7 +476,7 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
     }
     let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
     for word in unknown {
-        let found = computer.paths(&format!("cat a '{word}'"));
+        let found = computer.paths(&format!("cat a {word}"));
         assert!(found[2..].iter().any(is_unknown), "{word}: {found:?}");
     }
     // An option after a file may be a file too, and Git Bash changes none that has no separator.

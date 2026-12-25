@@ -7,33 +7,36 @@ use eileen_contracts::jobs::{JobKind, Taint, Tier};
 use serde_json::Value;
 
 use crate::shell::{
-    Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS, Mark,
-    Redirect, Target, Word, bash,
+    Access, Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS,
+    Mark, Word, bash, bash_as_meant,
 };
 use crate::tiers::{Call, claude_tool_tier};
 
 /// A worker's shell command line. No line passes while the runtime has looked nothing up. One that
 /// is read keeps to the limits, names the files of its redirections among its marks, and is read as
-/// the same line again when each of its words is put in quotes.
+/// the same line again when each of its words is put in quotes. One that is only read as it is
+/// meant does so too, and is no line that is read.
 pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
     let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
     if tier(text) < Tier::Consequential {
         return Err("a line passes without a fact");
     }
-    let Ok(line) = bash(text) else { return Ok(()) };
-    limits(&line)?;
-    let marks = line.marks();
-    if marks != line.marks() || bash(text).as_ref() != Ok(&line) {
+    let read = bash_as_meant(text);
+    let certain = read.clone().and_then(|(line, doubt)| doubt.map_or(Ok(line), Err));
+    if bash(text) != certain || read != bash_as_meant(text) {
         return Err("a line read twice is not the same line");
     }
+    let Ok((line, doubt)) = read else { return Ok(()) };
+    limits(&line)?;
+    let marks = line.marks();
     let numbered = |(number, name): (usize, &str)| name == format!("command#{number}");
     if !marks.iter().map(|mark| mark.name.as_str()).enumerate().all(numbered) {
         return Err("the marks are not numbered in order");
     }
     for (index, command) in line.commands.iter().enumerate() {
-        for (access, file) in command.redirects.iter().filter_map(Redirect::file) {
+        for (access, file) in &command.files {
             let same =
-                |mark: &&Mark| (mark.command, mark.access, &mark.path) == (index, access, file);
+                |mark: &&Mark| (mark.command, mark.access, &mark.path) == (index, *access, file);
             let marked = marks.iter().filter(same).count();
             if marked < command.folders.len() && file.text != "/dev/null" {
                 return Err("the file of a redirection has no mark");
@@ -41,7 +44,7 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
         }
     }
     let quoted = quoted(&line);
-    if quoted.len() <= MAX_BYTES && bash(&quoted) != Ok(line) {
+    if quoted.len() <= MAX_BYTES && bash_as_meant(&quoted) != Ok((line, doubt)) {
         return Err("a line with its words in quotes is another line");
     }
     Ok(())
@@ -64,10 +67,8 @@ fn tier(text: &str) -> Tier {
 
 /// Whether `line` keeps to the limits of its module.
 fn limits(line: &Line) -> Result<(), &'static str> {
-    let words = |command: &Command| {
-        let files = command.redirects.iter().filter_map(Redirect::file).count();
-        command.settings.len() + command.words().count() + files
-    };
+    let words =
+        |command: &Command| command.settings.len() + command.words().count() + command.files.len();
     if line.commands.is_empty() || line.commands.len() > MAX_COMMANDS {
         return Err("a line with no command or too many");
     }
@@ -101,16 +102,9 @@ fn quoted(line: &Line) -> String {
         for word in command.words() {
             text = text + &quote(word) + " ";
         }
-        for redirect in &command.redirects {
-            let stream = redirect.stream.map(|stream| stream.to_string());
-            let stream = stream.unwrap_or_else(|| "&".to_owned());
-            text =
-                text + &match &redirect.to {
-                    Target::Read(file) => format!(" {stream}<{}", quote(file)),
-                    Target::Write(file) => format!(" {stream}>{}", quote(file)),
-                    Target::Append(file) => format!(" {stream}>>{}", quote(file)),
-                    Target::Stream(other) => format!(" {stream}>&{other}"),
-                } + " ";
+        for (access, file) in &command.files {
+            let operator = if *access == Access::Read { "<" } else { ">" };
+            text = text + " " + operator + &quote(file) + " ";
         }
     }
     text

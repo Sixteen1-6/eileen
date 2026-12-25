@@ -136,6 +136,8 @@ fn only_the_filter_that_git_lfs_installs_is_let_through() {
          %f\r\n\tprocess = git-lfs filter-process --skip\r\n\trequired = true\r\n",
         "[filter \"lfs\"]\n\tsmudge = git-lfs smudge %f\n\tclean = git-lfs clean %f\n\
          \tprocess = git-lfs filter\n[lfs]\n\trepositoryformatversion = 0\n",
+        "[filter \"lfs\"]\n\tclean = git-lfs clean %f\n\tsmudge = git-lfs smudge --skip %f\n\
+         \tprocess = git-lfs filter --skip\n",
     ];
     let other = [
         "[filter \"lfs\"]\n\tclean = ./git-lfs clean -- %f\n",

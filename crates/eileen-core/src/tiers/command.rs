@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{Call, Found, Why};
 use crate::shell::known::{self, Does};
-use crate::shell::{self, Command, Git, Line, Mark, Word, program};
+use crate::shell::{self, Command, Git, Line, Mark, Unclear, Word, program};
 
 /// Commands that change a security setting, or give out what one guards.
 const SECURITY: &str = "bcdedit csrutil dscl dseditgroup fdesetup firewall-cmd icacls ip6tables \
@@ -17,9 +17,9 @@ const SECURITY: &str = "bcdedit csrutil dscl dseditgroup fdesetup firewall-cmd i
 const RIGHTS: &str = "doas gsudo pkexec run0 runas runuser su sudo sudoedit";
 
 /// Commands that run what their words or their input say, whatever the words are.
-const RUNNERS: &str = ". ash awk bash builtin busybox cmd command csh dash env eval exec expect \
-     fish gawk ionice ksh mawk nawk nice nohup parallel powershell pwsh script setsid sh source \
-     stdbuf tcsh time timeout tmux trap watch wsl xargs zsh";
+const RUNNERS: &str = "ash awk bash busybox cmd command csh dash env expect fish gawk ionice ksh \
+     mawk nawk nice nohup parallel powershell pwsh script setsid sh stdbuf tcsh time timeout tmux \
+     watch wsl xargs zsh";
 
 /// Programs that do so with one of these: a letter of a short option, or a whole word.
 const RUNNERS_WITH: &[(&str, &str, &str)] = &[
@@ -55,19 +55,26 @@ pub(super) fn line(call: &Call<'_>, found: &mut Found) -> Vec<Mark> {
         found.unseen(Why::Field, "command");
         return Vec::new();
     };
-    let line = match shell::bash(text) {
-        Ok(line) => line,
+    // It goes on while later calls change where its paths lead, and what a build runs.
+    if call.input.get("run_in_background") == Some(&Value::Bool(true)) {
+        found.unseen(Why::Unclear(Unclear::Background), text);
+    }
+    let (line, doubt) = match shell::bash_as_meant(text) {
+        Ok(read) => read,
         Err(why) => {
             found.unseen(Why::Unclear(why), text);
             return Vec::new();
         }
     };
+    if let Some(doubt) = doubt {
+        found.unseen(Why::Unclear(doubt), text);
+    }
     // A `cd` before it leaves a command alone: it says where the command runs, and that is marked.
     let alone = line.commands.iter().filter(|command| !is_cd(command)).count() < 2;
     for (command, index) in line.commands.iter().zip(0..) {
         one(command, alone, call, found);
-        if let Some(git) = Git::of(command) {
-            repository(index, command, &git, call, found);
+        if Git::of(command).is_some() {
+            repository(index, command, call, found);
         }
     }
     let marks = line.marks();
@@ -105,9 +112,12 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
     found.private_read = true;
     let name = command.name();
     if let Some(git) = Git::of(command) {
-        let command = git.words.first().map(|word| word.text.as_str());
-        if let Some(sets) = git.sets.or_else(|| command.filter(|command| *command == "config")) {
+        let first = git.words.first().map(|word| word.text.as_str());
+        if let Some(sets) = git.sets.or_else(|| first.filter(|first| *first == "config")) {
             return found.because(Why::GitSetting, sets);
+        }
+        if first == Some("checkout") {
+            return found.because(Why::Checkout, &written(command));
         }
     }
     if runs_others(&name, &command.args) {
@@ -165,8 +175,8 @@ fn refused(word: &Word, args: &[Word], depth: u8) -> Option<(Why, String)> {
     // A line of its own in one word: `bash -c 'sudo x'`, `eval 'sudo x'`.
     let lines = args.iter().filter(|word| word.text.contains([' ', '\n', '\t']));
     let inside = lines
-        .filter_map(|word| shell::bash(&word.text).ok())
-        .flat_map(|line| line.commands)
+        .filter_map(|word| shell::bash_as_meant(&word.text).ok())
+        .flat_map(|(line, _)| line.commands)
         .find_map(|command| refused(&command.program, &command.args, depth - 1));
     if inside.is_some() {
         return inside;
@@ -194,22 +204,16 @@ fn uses_network(command: &Command) -> bool {
     })
 }
 
-/// "Git runs code too": what the repository of the command at `index`, taken apart as `git`, makes
-/// of it.
-fn repository(index: u16, command: &Command, git: &Git<'_>, call: &Call<'_>, found: &mut Found) {
+/// "Git runs code too": what the repository of the git command at `index` makes of it.
+fn repository(index: u16, command: &Command, call: &Call<'_>, found: &mut Found) {
     let facts = || call.repositories.iter().filter(|fact| fact.command == index);
     if (0..).zip(&command.folders).any(|(number, _)| facts().all(|fact| fact.folder != number)) {
         found.unseen(Why::NoRepository, &written(command));
     }
     // Every command that changes something runs hooks: `git add` runs `post-index-change`, `git
-    // branch` `reference-transaction`. So do these two, when they refresh the index on the way.
-    let hooks = match known::usage(command).map(|usage| usage.does) {
-        Some(Does::Look) => {
-            git.words.first().is_some_and(|word| ["status", "diff"].contains(&word.text.as_str()))
-        }
-        Some(Does::Change | Does::Swap | Does::Build) => true,
-        None => false,
-    };
+    // branch` `reference-transaction`. One that only looks runs none, since a worker's environment
+    // keeps `git status` and `git diff` from refreshing the index on the way.
+    let hooks = known::usage(command).is_some_and(|usage| usage.does != Does::Look);
     let tainted = call.taint.untrusted_seen();
     for fact in facts() {
         if tainted && fact.has_hooks && hooks {

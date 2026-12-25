@@ -10,9 +10,10 @@
 //! `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which every line starts in the session's own.
 //!
 //! **Its folders.** The line's `cd`s and git's `-C` are followed one after the other (`Trail`), a
-//! `..` only where every reading of it agrees. With `CDPATH` set, `cd x` looks for `x` in other
-//! folders first, so then only `./x`, `../x` and a full path are followed. A path in a folder that
-//! cannot be followed is `Unknown`.
+//! `..` only where every reading of it agrees. `cd src` is followed as `cd ./src`, which is what it
+//! means to whoever writes it. It may lead elsewhere, so the core lets no such line pass; it tells
+//! the agent to write `cd ./src` when these facts show nothing else to ask about. A path in a
+//! folder that cannot be followed is `Unknown`.
 //!
 //! **Its words** are taken as the shell hands them to a program:
 //!
@@ -34,9 +35,8 @@
 //! mount table is read. A link that only Git Bash's own programs follow (a system file, or a
 //! `.lnk` that may not be written) is a plain file to Windows and so to the probe. A path is judged
 //! by where it leads, so of a command that removes a link the facts say where the link leads; the
-//! core knows no such command and asks. What the user's own shell files do is not seen either: an
-//! alias, or a `CDPATH` that is not in the worker's environment. `runs_code` and `opens_web` are
-//! never set: no rule for a line reads them.
+//! core knows no such command and asks. What the user's own shell files do, such as an alias, is
+//! not seen either. `runs_code` and `opens_web` are never set: no rule for a line reads them.
 //!
 //! Prior art: Gemini CLI (google-gemini/gemini-cli at 65067659da4d, `resolveToRealPath` in
 //! `packages/core/src/utils/paths.ts`) takes `..` off by name before it follows links, which is one
@@ -79,7 +79,8 @@ pub(crate) fn line_facts(
     deadline: Deadline,
 ) -> Facts {
     let mut facts = Facts::default();
-    let Ok(line) = shell::bash(line) else { return facts };
+    // Whatever is in doubt about the line, the core finds out and judges for itself.
+    let Ok((line, _)) = shell::bash_as_meant(line) else { return facts };
     let counted = Counted::new(probe, MAX_CALLS);
     let ask = Ask { at, probe: &counted, deadline };
     let Ok(start) = start(cwd, ask) else { return facts };
@@ -141,10 +142,10 @@ fn start(cwd: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
 
 /// The folder that `words`, those of `cd` and `git -C`, lead to from `start`.
 fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear> {
-    let searches = ask.at.env.get("CDPATH").is_some_and(|folders| !folders.is_empty());
     words.iter().try_fold(start.clone(), |from, word| {
-        let from_here = matches!(word.text.split('/').next(), Some("" | "." | ".."));
-        if searches && !word.home && !from_here {
+        // The core takes `C:/x` for a full path. Outside Windows `C:` is a name like any other, for
+        // which `cd` may look in other folders first.
+        if ask.at.form == PathForm::Linux && drive(&word.text).is_some() {
             return Err(Unclear);
         }
         step(&from, word, ask)
@@ -153,7 +154,7 @@ fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear>
 
 /// Every path that `word`, one of a program's, may name in the folder `from`.
 fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear> {
-    let Some(readings) = around_a_colon(word, ask.at.form) else {
+    let Some(readings) = around_a_colon(&word.text, ask.at.form) else {
         return Ok(vec![step(from, word, ask)?]);
     };
     let there = |rest: String| {
@@ -167,10 +168,9 @@ fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear
 /// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it is
 /// a character like any other, which stands on the disk as U+F03A. None for a word without one, and
 /// for one that Git Bash may change before a program of Windows' gets it.
-fn around_a_colon(word: &Word, form: PathForm) -> Option<[String; 2]> {
-    let text = word.text.as_str();
+fn around_a_colon(text: &str, form: PathForm) -> Option<[String; 2]> {
     let is_drive = text.find(':') == Some(1) && text.starts_with(|c: char| c.is_ascii_alphabetic());
-    let is_plain = form == PathForm::Windows && !word.home && text.is_ascii();
+    let is_plain = form == PathForm::Windows && text.is_ascii();
     if !is_plain || !text.contains(':') || is_drive || is_changed(text) {
         return None;
     }
@@ -179,18 +179,18 @@ fn around_a_colon(word: &Word, form: PathForm) -> Option<[String; 2]> {
 }
 
 /// Whether Git Bash may hand a program of Windows' another word than `text`, which has a `:` in it.
-/// It does so only with a separator in it, when it takes the word for a path, for an option or a
-/// setting with a path after it, or for a list of paths: `a/b:/c` becomes `a\b;C:\`.
+/// It does so only with a separator in it, when it takes the word for a full path, for an option or
+/// a setting with one after it, or for a list of them: `a/b:/c` becomes `a\b;C:\`.
 fn is_changed(text: &str) -> bool {
     let separators = ['/', '\\'];
-    // What stands before these is no part of the path.
+    // It steps over whatever else stands first.
     let path =
         text.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !r"/\:-.".contains(c));
     let (before, after) = path.split_once(':').unwrap_or((path, ""));
     let is_list = after.starts_with(['/', '.'])
         && (before.contains(separators) || before.chars().all(|c| c == '.'));
     text.contains(separators)
-        && (is_list || path.starts_with(['/', '\\', '-']) || text.contains(['=', '\'', '"']))
+        && (is_list || path.starts_with(['/', '\\', '-']) || text.contains(['=', '\'']))
 }
 
 /// The path that `word` names in the folder `from`.
