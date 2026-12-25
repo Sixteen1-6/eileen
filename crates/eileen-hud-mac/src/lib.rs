@@ -80,6 +80,7 @@
 //! - What makes a click the user's own, and that the panels stay out of captures.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#![allow(clippy::print_stderr, clippy::allow_attributes, reason = "TRIAL")]
 
 #[expect(unsafe_code, reason = "the calls into macOS' own frameworks, which no crate brings")]
 mod ffi;

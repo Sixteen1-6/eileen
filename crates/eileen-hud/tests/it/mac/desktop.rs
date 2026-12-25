@@ -16,6 +16,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
+mod trial;
+
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
@@ -106,6 +108,9 @@ impl Hud {
         drop(self.states);
         let mut log = String::new();
         timeout(HANG, self.log.read_to_string(&mut log)).await.expect("a hang").unwrap();
+        for line in log.lines() {
+            println!("TRIAL log {line}");
+        }
         let warns = |line: &&str| line.contains(" WARN ") || line.contains("MISSING POOLS");
         assert_eq!(log.lines().find(warns), None, "{log}");
         let more = timeout(HANG, self.clicks.next_line()).await.expect("a hang").unwrap();
