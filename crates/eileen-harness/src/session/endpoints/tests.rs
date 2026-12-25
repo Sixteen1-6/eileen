@@ -354,6 +354,7 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
     for other in [
         StartError::SpecKind,
         StartError::Endpoints(EndpointError::Random),
+        StartError::Unfinished,
         StartError::Driver(DriverError::NoExecutable),
         StartError::Driver(DriverError::MemoryPathReported),
         StartError::Driver(DriverError::ControlRefused { request: "initialize" }),
@@ -558,4 +559,31 @@ async fn a_start_dropped_while_it_opens_closes_what_was_opened() {
     let closed = |seen: &[Action]| *seen == both;
     let nobody = pin!(pending::<()>());
     drive_until(nobody, &endpoints.registry, closed).await;
+}
+
+/// A registry whose `open` panics, so its task on the blocking pool gives no answer.
+struct Broken;
+
+impl SessionEndpoints for Broken {
+    fn open(
+        &self,
+        _: WorkerSessionId,
+        _: ShimRole,
+        _: &SessionGrounds,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        panic!("a registry that breaks")
+    }
+
+    fn close(&self, _: WorkerSessionId) {
+        panic!("nothing was opened");
+    }
+}
+
+#[tokio::test]
+async fn an_open_that_panics_spawns_nothing_and_ends_the_start() {
+    let (spec, grounds) = (spec(), grounds());
+    let worker = async |_: &mut Worker<'_>, _| panic!("a start with no endpoints drives nothing");
+    let new = || panic!("no driver is made");
+    let ended = run_worker(&Arc::new(Broken), &spec, &grounds, new, worker).await;
+    assert_eq!(ended, Err(StartError::Unfinished));
 }

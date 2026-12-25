@@ -122,9 +122,6 @@ pub enum EndpointError {
     /// The OS's random generator failed, so no token was minted.
     #[error("the OS's random generator failed, so no token was minted")]
     Random,
-    /// `open` panicked, or the process was ending.
-    #[error("the session's endpoints were not opened to the end")]
-    Unfinished,
 }
 
 /// Why a session's last start ended without a process to drive.
@@ -137,6 +134,9 @@ pub enum StartError {
     /// `open` registered nothing, so nothing was spawned.
     #[error(transparent)]
     Endpoints(#[from] EndpointError),
+    /// `open` gave no answer: it panicked, or the process was ending. Nothing was spawned.
+    #[error("the session's endpoints were not opened to the end")]
+    Unfinished,
     /// The driver's start failed: the spawn or the readiness check. The endpoints were closed.
     #[error(transparent)]
     Driver(#[from] DriverError),
@@ -153,7 +153,7 @@ impl StartError {
     #[must_use]
     pub const fn brain_end(self) -> BrainEnd {
         let reason = match self {
-            Self::SpecKind | Self::Endpoints(_) => BrainExit::Other,
+            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished => BrainExit::Other,
             Self::Driver(error) => error.brain_exit(),
         };
         BrainEnd { code: self.exit_code(), reason }
@@ -172,7 +172,7 @@ impl StartError {
             Self::Driver(
                 DriverError::PermissionMode | DriverError::ControlRefused { request: SET_MODE },
             ) => Some(WorkerRefusal::PermissionMode),
-            Self::SpecKind | Self::Endpoints(_) | Self::Driver(_) => None,
+            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished | Self::Driver(_) => None,
         };
         let exited = WorkerEvent::Exited { code: self.exit_code() };
         refused.map(|reason| WorkerEvent::Refused { reason }).into_iter().chain([exited]).collect()
@@ -309,7 +309,7 @@ where
         let launch = open(&*endpoints, &spec, role, &grounds)?;
         Ok((launch, Opened { endpoints, session }))
     });
-    let unfinished = |_ended| Err(not_opened(session, EndpointError::Unfinished.into()));
+    let unfinished = |_ended| Err(not_opened(session, StartError::Unfinished));
     opening.await.unwrap_or_else(unfinished)
 }
 
