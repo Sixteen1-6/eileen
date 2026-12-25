@@ -111,27 +111,29 @@
 //! - Dropped as the bridge's last handle, the thread's handle joins the bridge's thread, which
 //!   happens on the shell's thread; with no thread (one that did not start), on the caller's.
 
+mod asked;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::config::HotkeysConfig;
-use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
+use eileen_contracts::core_io::{Effect, EffectFamily, Toast};
 use eileen_contracts::hud::MicState;
-use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
-use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource, InputSink};
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayItem, TrayState};
 use eileen_stdx::clock::Clock;
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     LinuxShell, LinuxShellSettings, MUTE_HOTKEY, MUTE_ITEM, Notifier, NotifierSettings,
     PORTAL_RETRY_AFTER, ShortcutNames, TraySettings,
 };
+use asked::{Asked, input_sink, send_asked};
 
 /// How long the component's end waits for its thread to end, at most. The call under way
 /// answers at once, and a bridge whose last handle the thread drops waits up to a second for
@@ -145,8 +147,6 @@ const TOASTS: &[EffectFamily] = &[EffectFamily::Notify];
 const TOASTS_AND_HUD: &[EffectFamily] = &[EffectFamily::Notify, EffectFamily::Hud];
 /// The tray's tooltip while the microphone is muted.
 const MUTED_TOOLTIP: &str = "Microphone off";
-/// How long a mute the core's input queue refused waits before it is offered again.
-const RETRY: Duration = Duration::from_millis(20);
 /// The thread's name, within Linux's 15 bytes.
 const THREAD: &str = "eileen-shell";
 /// The component's name, as Windows' shell component has it.
@@ -314,47 +314,6 @@ async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, foll
         // Full, or closed once the thread has ended: the job is dropped. A dropped `Tray` still
         // shows, since the thread reads the mute before each job it takes.
         let _ignored = thread.queue.try_send(job);
-    }
-}
-
-/// The input the shell last asked of the core, until the core's queue is offered it: a mute, or
-/// the toggle of a press that may unmute. One that finds another waiting makes it a mute, since
-/// a toggle is right only for the state its press was made in.
-#[derive(Default)]
-struct Asked {
-    waiting: Mutex<Option<UserInput>>,
-    come: Notify,
-}
-
-impl Asked {
-    /// Leaves `input` waiting, or a mute when one was already, and wakes the component's task.
-    fn ask(&self, input: UserInput) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        *waiting = Some(if waiting.is_none() { input } else { UserInput::SetMute(true) });
-        drop(waiting);
-        self.come.notify_one();
-    }
-
-    /// Takes what waits, if anything.
-    fn take(&self) -> Option<UserInput> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-}
-
-/// Sends `inputs` what `asked` brings, for the driver to stamp. One the queue refuses waits
-/// [`RETRY`] and is offered again as a mute, whatever it was: a toggle offered late could meet a
-/// mute that overtook it. It never ends: once the thread has, nothing more is asked.
-async fn send_asked(inputs: &dyn InputSink, asked: &Asked) -> ! {
-    loop {
-        asked.come.notified().await;
-        while let Some(input) = asked.take() {
-            let (at, body) = (WallTime(0), Input::User(input));
-            let input = Envelope { seq: 0, at, mono: MonoTime(0), ctx: TraceCtx::default(), body };
-            if inputs.send(input).is_err() {
-                asked.ask(UserInput::SetMute(true));
-                tokio::time::sleep(RETRY).await;
-            }
-        }
     }
 }
 
@@ -577,16 +536,6 @@ fn tray_state(muted: bool) -> TrayState {
     TrayState { muted, tooltip, menu: vec![mute] }
 }
 
-/// The shell's sink for its inputs, on the bridge's thread, so it never blocks: it leaves each in
-/// `asked`. `mute_input` makes no input but these two, and another would not be sent.
-fn input_sink(asked: Arc<Asked>) -> Arc<dyn Fn(UserInput) + Send + Sync> {
-    Arc::new(move |input| {
-        if matches!(input, UserInput::SetMute(true) | UserInput::ToggleMute) {
-            asked.ask(input);
-        }
-    })
-}
-
 /// Whether the component has ended: its end of `stop` is gone.
 fn ended(stop: &watch::Receiver<()>) -> bool {
     stop.has_changed().is_err()
@@ -610,7 +559,7 @@ mod tests {
     use std::task::{Context, Waker};
 
     use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
-    use eileen_contracts::ports::Backpressure;
+    use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
     use eileen_dbus_linux::{Names, owner_changes, testing::PrivateBus};
     use eileen_stdx::soft_assert::{self, Mode};
 
@@ -741,55 +690,6 @@ mod tests {
         tokio::task::block_in_place(|| serve(config, given, jobs, shown, &stopped));
         tokio::time::timeout(DEFAULT_DEADLINE.budget(), items.next()).await.expect("no item came");
         assert!(no_item.try_recv().is_err(), "a miss, though the item is on the bus");
-    }
-
-    #[test]
-    fn an_input_that_finds_another_waiting_makes_it_a_mute() {
-        let (toggle, mute) = (UserInput::ToggleMute, UserInput::SetMute(true));
-        for (asks, sent) in [
-            (vec![toggle.clone()], toggle.clone()),
-            (vec![mute.clone()], mute.clone()),
-            (vec![toggle.clone(), mute.clone()], mute.clone()),
-            (vec![mute.clone(), toggle.clone()], mute.clone()),
-            (vec![toggle.clone(), toggle], mute),
-        ] {
-            let asked = Asked::default();
-            for input in asks.clone() {
-                asked.ask(input);
-            }
-            assert_eq!(asked.take(), Some(sent), "{asks:?}, none taken between");
-            assert_eq!(asked.take(), None, "{asks:?} sent one input");
-        }
-    }
-
-    /// The core's queue, refusing the first input it is offered, and all it was offered.
-    #[derive(Default)]
-    struct Refusing(Mutex<Vec<Input>>);
-
-    impl InputSink for Refusing {
-        fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
-            let mut offered = self.0.lock().unwrap();
-            offered.push(input.body);
-            if offered.len() == 1 { Err(Backpressure { capacity: 1 }) } else { Ok(()) }
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_toggle_the_core_refuses_is_offered_again_as_a_mute() {
-        let (inputs, asked) = (Refusing::default(), Asked::default());
-        asked.ask(UserInput::ToggleMute);
-        tokio::select! {
-            biased;
-            never = send_asked(&inputs, &asked) => never,
-            () = tokio::time::sleep(RETRY * 5) => {}
-        }
-        let offered = inputs.0.into_inner().unwrap();
-        let user = |input| Input::User(input);
-        assert_eq!(
-            offered,
-            [user(UserInput::ToggleMute), user(UserInput::SetMute(true))],
-            "refused once, then a mute, which cannot meet a mute that overtook it"
-        );
     }
 
     #[test]
