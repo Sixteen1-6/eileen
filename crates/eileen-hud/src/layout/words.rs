@@ -54,6 +54,18 @@ pub(super) enum Shows {
     Blank,
 }
 
+impl Shows {
+    /// Why no click agrees to `part`, a text that shows like this, or `None` when one can.
+    pub(super) fn why_not(self, part: &str) -> Option<String> {
+        match self {
+            Self::Whole => None,
+            Self::Cut => Some(format!("{part} is too long to show whole")),
+            Self::Hidden => Some(format!("{part} has hidden characters")),
+            Self::Blank => Some(format!("{part} says nothing")),
+        }
+    }
+}
+
 /// A text on the lines it needs. It is drawn with the width, size and weight it was measured with,
 /// so the lines that show are the lines that were counted. It can be personal, so its `Debug`
 /// gives only lengths.
@@ -130,11 +142,6 @@ impl Words {
     /// one or the other and stays as high.
     pub(super) fn with_room_for(self, other: &Self) -> Self {
         Self { lines: self.lines.max(other.lines), ..self }
-    }
-
-    /// Whether all of it shows.
-    pub(super) fn fits(&self) -> bool {
-        self.shows == Shows::Whole
     }
 
     /// How much of it the user sees.

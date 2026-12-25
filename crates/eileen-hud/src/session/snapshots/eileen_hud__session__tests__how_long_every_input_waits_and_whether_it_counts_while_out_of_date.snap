@@ -14,6 +14,7 @@ expression: table
 {"approve_skill_line":{"line":3,"skill":"rename-photos"}}: after 500 ms, never while the display is out of date
 {"approve_draft":{"skill":"rename-photos"}}: after 500 ms, never while the display is out of date
 {"answer":{"id":7,"option":1}}: after 500 ms, never while the display is out of date
+{"accept_route":{"proposal":"route_00000000080000000000000004"}}: after 500 ms, never while the display is out of date
 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}: after 500 ms
 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}: after 500 ms
 {"consent_own_voice":{"ticked":true}}: after 500 ms
