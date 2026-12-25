@@ -178,7 +178,8 @@ fn what_failed_and_what_no_test_noticed_have_issues_of_their_own() {
     broken.write("kept/mutants-1/own/eileen-b/mutants.out/outcomes.json", "{");
     let broken = told(&broken);
     assert_eq!((&broken[1], &broken[3]), (&noticed, &fast));
-    assert!(broken[2].as_ref().is_err_and(|e| e.contains("/mutants-1/")), "{broken:?}");
+    let part = |problem: &String| problem.replace('\\', "/").contains("/mutants-1/");
+    assert!(broken[2].as_ref().is_err_and(part), "{broken:?}");
     let nothing_kept = told(&ScratchGit::new("weekly-nothing"));
     assert!(nothing_kept[1].as_ref().is_err_and(|e| e.contains("plan.json")), "{nothing_kept:?}");
     assert_eq!((&nothing_kept[0], &nothing_kept[2]), (&added, &fast));

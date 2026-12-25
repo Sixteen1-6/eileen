@@ -226,7 +226,8 @@ fn what_cannot_be_read_is_told_beside_the_rest() {
     kept.write(&file, "{");
     let (found, problems) = read(&kept);
     assert!(matches!(found, Ok(Found::Issue(_))));
-    assert!(matches!(&problems[..], [problem] if problem.contains(&file)), "{problems:?}");
+    let names = |problem: &String| problem.replace('\\', "/").contains(&file);
+    assert!(matches!(&problems[..], [problem] if names(problem)), "{problems:?}");
 
     let plan = kept.path().join("kept").join(PLAN).join("plan.json");
     std::fs::write(&plan, "{").unwrap();

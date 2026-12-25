@@ -96,6 +96,7 @@ jobs:
           LAST: ${{ steps.last.outputs.commit }}
           MOST: 12 # runners
         run: |
+          export LC_ALL=C
           a_week_ago="$(git rev-list -1 --first-parent --before='7 days ago' HEAD)"
           since="$(git rev-parse --verify "${ASKED_FOR:-${LAST:-$a_week_ago}}^{commit}")"
           git diff "$since" HEAD -- '*.rs' > new.diff
