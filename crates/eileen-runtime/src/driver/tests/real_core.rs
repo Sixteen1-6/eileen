@@ -1,5 +1,6 @@
 //! The real core behind the driver, with stand-in ports for speech startup and recording.
 
+mod console;
 mod recording;
 mod shell;
 
