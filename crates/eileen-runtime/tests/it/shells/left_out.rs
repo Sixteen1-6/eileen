@@ -90,7 +90,8 @@ const LEFT_OUT: &[(&str, &str, &str, &str)] = &[
     ("zsh", "alias -g ...=../..", "p ...", " ../.."),
     ("zsh", "setopt cshjunkiequotes", "p 'a\\\nb'", " a"),
     ("bash", "", "jobs -x cd ./else && p a", "/else a"),
-    ("bash", "", "compgen -C 'p x' y", " x  y"),
+    // Behind the line it puts words that differ from one bash to the next.
+    ("bash", "", "compgen -C 'p x;:' y", " x"),
     ("zsh", "", "zstyle -e ':a' b 'cd ./else' && zstyle -a ':a' b c; p a", "/else a"),
     ("zsh", "", "getopts a 'path[$(p x)]' -a", " x"),
     ("", "", "read 'a[$(p x)]'", " x"),
