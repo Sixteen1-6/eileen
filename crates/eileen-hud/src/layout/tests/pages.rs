@@ -10,12 +10,13 @@ use eileen_contracts::record::BlobRef;
 use super::parts::texts;
 use super::whole::{screen, whole};
 use super::{
-    NOW, all_in_place, bypass, frames, lay, lay_at, machine, panels, picks, read, state, turn,
+    NOW, after, all_in_place, bypass, frames, lay, lay_at, machine, panels, picks, read, state,
+    turn,
 };
 use crate::draw::{Frame, Item, Keep, Weight};
 use crate::layout::strip::CONTROL;
 use crate::layout::{GAP, LINE, NORMAL, SMALL, Screen, Standing, bottom, layout, span};
-use crate::pages::{Pages, Place};
+use crate::pages::Pages;
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// The lowest work area that has room for the answers of every question here on one page.
@@ -195,7 +196,7 @@ fn nothing_moves_when_a_page_turns() {
             let counted = texts(&page.strip.items).contains(&count.as_str());
             assert_eq!(counted, pages.len() > 1, "{case}");
             if let Some(back) = turn(page, false) {
-                assert_eq!(lay_at(&state, &screen, back.to), pages[number - 2], "{case}");
+                assert_eq!(lay_at(&state, &screen, after(back)), pages[number - 2], "{case}");
             }
         }
     }
@@ -340,15 +341,15 @@ fn at_another_size_a_panel_that_asks_starts_over_and_any_other_stays_about_where
         let screen = screen(400);
         let pages = read(&state, &screen);
         let [.., before, last] = &pages[..] else { panic!("one page") };
-        let place = turn(before, true).unwrap().to;
+        let at = after(turn(before, true).unwrap());
         // At one percent less, this font is as large as before and only the column is narrower.
         for scale_pct in [99, 110] {
             let mut other = state.clone();
             other.layout.scale_pct = scale_pct;
-            let first = turn(&lay_at(&other, &screen, place), false).is_none();
+            let first = turn(&lay_at(&other, &screen, at), false).is_none();
             assert_eq!(first, starts_over, "its lines may break elsewhere at {scale_pct}%");
         }
-        assert_eq!(lay_at(&state, &screen, place), *last, "back at the size that it was read at");
+        assert_eq!(lay_at(&state, &screen, at), *last, "back at the size that it was read at");
     }
 }
 
@@ -365,7 +366,7 @@ impl TextMeasure for Fails {
 
 /// One with a font that is wider by a pixel in twenty, so that some lines break elsewhere.
 #[derive(Debug)]
-struct Wider;
+pub(super) struct Wider;
 
 impl TextMeasure for Wider {
     fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
@@ -380,16 +381,16 @@ fn a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere() {
     let engines: [&dyn TextMeasure; 2] = [&Fails, &Wider];
     for (state, starts_over) in [(asks, true), (reply(&REPLY.repeat(4)), false)] {
         for engine in engines {
-            let lay = |engine: &dyn TextMeasure, panel| {
-                layout(&state, Standing::Latest, &screen(400), NOW, engine, Pages { panel })
+            let lay = |engine: &dyn TextMeasure, at| {
+                layout(&state, Standing::Latest, &screen(400), NOW, engine, at)
             };
-            let mut place = Place::default();
-            while let Some(next) = turn(&lay(engine, place), true) {
-                place = next.to;
+            let mut at = Pages::default();
+            while let Some(next) = turn(&lay(engine, at), true) {
+                at.turn(next);
             }
-            let first = turn(&lay(&FixedWidth, place), false).is_none();
+            let first = turn(&lay(&FixedWidth, at), false).is_none();
             assert_eq!(first, starts_over, "{engine:?}: nobody has read these lines");
-            assert!(turn(&lay(engine, place), false).is_some(), "{engine:?}: as they were read");
+            assert!(turn(&lay(engine, at), false).is_some(), "{engine:?}: as they were read");
         }
     }
 }
@@ -405,24 +406,24 @@ fn a_page_of_a_list_stays_at_its_rows_when_others_come_and_go_at_its_top() {
         state
     };
     let screen = screen(500);
-    let reads = |state: &HudState, place: Place| {
-        let frame = lay_at(state, &screen, place);
+    let reads = |state: &HudState, at: Pages| {
+        let frame = lay_at(state, &screen, at);
         let calls = texts(&frame.strip.items).into_iter();
         let calls = calls.filter(|text| text.starts_with("Call ")).map(str::to_owned);
         calls.collect::<Vec<_>>()
     };
     for older in [0, 1, 7] {
         let before = list(older + 1..=older + 40, true);
-        let next = turn(&lay(&before, &screen), true).unwrap();
-        let first = reads(&before, next.to)[0].clone();
+        let second = after(turn(&lay(&before, &screen), true).unwrap());
+        let first = reads(&before, second)[0].clone();
         for (now, says) in [
             (list(older + 1..=older + 40, false), "the mode ended"),
             (list(older + 1..=older + 43, true), "it let more through"),
             (list(older + 4..=older + 43, true), "and the oldest left the line"),
         ] {
-            assert!(reads(&now, next.to).contains(&first), "{older} older: {says}");
+            assert!(reads(&now, second).contains(&first), "{older} older: {says}");
             let Some(HudPanel::Bypassed { calls, .. }) = &now.panel else { panic!() };
-            assert_eq!(reads(&now, Place::default())[0], calls[0].summary, "the newest");
+            assert_eq!(reads(&now, Pages::default())[0], calls[0].summary, "the newest");
         }
     }
 }

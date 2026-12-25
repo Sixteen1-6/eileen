@@ -7,36 +7,17 @@
 //! one page where a page has room for it and else goes on like a text, and a heading stays with what
 //! it is about.
 
-use super::super::strip::turns;
-use super::super::{SMALL, bottom, centred_line, right, signed, span};
+use super::super::pager::{PAGER, Pager};
 use super::{
-    Block, Button, CONTROL, CONTROL_WIDTH, Ctx, GAP, Item, LEAST_IMAGE, Label, Panel, Rect, Tone,
-    Words, height_of, pick,
+    Block, Button, CONTROL, Ctx, GAP, LEAST_IMAGE, Label, Panel, Tone, Words, height_of, pick,
 };
-use crate::pages::{Line, Place, Turn};
+use crate::pages::{Line, Paged};
 
 /// The least height of a page's blocks with the gap over them, which has room for the lowest
 /// picture, any setting, and the first line of any other block with what stays beside it.
 const PAGE: u32 = GAP + LEAST_IMAGE;
-/// The row under a page, with the gap over it.
-const PAGER: u32 = GAP + CONTROL;
 /// The least height of a panel that shows a page: its title, the page and the row under it.
 pub(super) const LEAST: u32 = CONTROL + PAGE + PAGER;
-
-/// Which page of a panel shows, and what turns it.
-#[derive(Debug, PartialEq)]
-pub(super) struct Pager {
-    /// Its number, counted from 1.
-    number: usize,
-    /// How many pages there are.
-    count: usize,
-    /// The height of the tallest one. Every page gets it, so no button moves when one turns.
-    height: u32,
-    /// Turns to the page before it.
-    back: Option<Turn>,
-    /// Turns to the next one.
-    next: Option<Turn>,
-}
 
 impl Panel {
     /// The panel in `room` device-independent pixels: all of its blocks, or the page of them where
@@ -75,24 +56,12 @@ impl Panel {
             }
             _ => line,
         };
-        // Where its lines break elsewhere, nobody knows what the user has seen of them.
-        let place = ctx.pages.panel;
-        let same = place.answers == answers;
-        let read = if same { counted(place.line) } else { Line::default() };
+        let read = counted(ctx.pages.line(Paged::Panel, answers));
         let shows = starts.iter().rposition(|start| *start <= read).unwrap_or(0);
-        let turn = |page: Option<usize>, next| {
-            let line = counted(*starts.get(page?)?);
-            Some(Turn { to: Place { answers, line }, next, by_hand: next && answers.is_some() })
-        };
-        let pager = Pager {
-            number: shows + 1,
-            count: starts.len(),
-            height,
-            back: turn(shows.checked_sub(1), false),
-            next: turn(Some(shows + 1), true),
-        };
         let start = starts.get(shows).copied().unwrap_or_default();
         let blocks = between(blocks, start, starts.get(shows + 1).copied());
+        let places: Vec<_> = starts.into_iter().map(counted).collect();
+        let pager = Pager::new(Paged::Panel, &places, shows, height, answers);
         Self { blocks, pager: Some(pager), ..self }
     }
 
@@ -108,31 +77,6 @@ impl Panel {
                 *height = low;
             }
         }
-    }
-}
-
-impl Pager {
-    /// The height of a panel that shows a page, in device-independent pixels.
-    pub(super) const fn panel_height(&self) -> u32 {
-        self.height.saturating_add(CONTROL + PAGER)
-    }
-
-    /// Draws the row under the page, on the bottom edge of the panel in `row`: "Back", the number
-    /// of the page, and "Next". The place of the one that is missing on the first or the last page
-    /// stays empty.
-    pub(super) fn draw(&self, items: &mut Vec<Item>, row: Rect, ctx: Ctx<'_>) {
-        let (w, h) = (ctx.px(CONTROL_WIDTH).min(row.w), ctx.px(CONTROL).min(row.h));
-        let y = bottom(&row).saturating_sub(signed(h));
-        let back = Rect { y, w, h, ..row };
-        let next = Rect { x: right(&row).saturating_sub(signed(w)), ..back };
-        for (at, label, turn) in [(back, "Back", self.back), (next, "Next", self.next)] {
-            if let Some(turn) = turn {
-                turns(items, at, label, turn, ctx);
-            }
-        }
-        let between = Rect { x: right(&back), w: span(right(&back), next.x), ..back };
-        let number = format!("Page {} of {}", self.number, self.count);
-        items.push(centred_line(between, number, ctx.px(SMALL), ctx.theme.dim));
     }
 }
 

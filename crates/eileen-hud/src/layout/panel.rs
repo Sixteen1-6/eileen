@@ -23,8 +23,9 @@ use eileen_contracts::hud::{HudInput, HudPanel, HudState};
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 
-use self::pages::{Lines, Pager};
+use self::pages::Lines;
 pub(super) use self::settings::sizes_instead_of;
+use super::pager::Pager;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, indent, plate, stripe};
 use super::words::{BODY, FINE, Face, ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
@@ -326,7 +327,7 @@ impl Panel {
     /// The panel's height in device-independent pixels.
     pub(super) fn height(&self) -> u32 {
         match &self.pager {
-            Some(pager) => pager.panel_height(),
+            Some(pager) => pager.height().saturating_add(CONTROL),
             None => CONTROL.saturating_add(pages::height(&self.blocks)),
         }
     }
