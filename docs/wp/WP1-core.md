@@ -677,6 +677,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   before its process was asked gives nothing at all. And two of the generator's phrases sound like a
   follow-up now, so the seeds have turns that the core is unsure of: the brain answers the one and
   ignores the other, which is talk to someone else.
+  Those turns showed a flaw in the runs themselves. After a restart of the core the user's open turn
+  went on, though the speech process that gave it its ID goes with the old core. The new core, which
+  had not heard it start, then routed speech from a call (invariant 9, `flaky-sidecars`, seed 6024).
+  A turn now ends with the core that heard it. That has a test and no regression file, since the
+  recorded inputs are what was wrong.
   Read first, for what to say: Home Assistant's `conversation/util.py` and `chat_log.py` (a02ad218),
   where an empty answer is a silent one and takes the place of the tool's own sentence; LiveKit
   Agents' `voice/agent_activity.py` (a1e3c415), which takes the tools away at the last step so that
@@ -701,6 +706,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,
   `eileen-sim::it::addressee::a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers`,
   `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
+  `eileen-sim::run::tests::a_turn_that_a_core_restart_cut_short_is_never_heard_of_again`,
   `eileen-core::tests::no_answer::*` and
   `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`

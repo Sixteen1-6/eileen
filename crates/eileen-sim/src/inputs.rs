@@ -124,6 +124,14 @@ impl Generator {
         self.turn
     }
 
+    /// The core restarted, and the speech process that heard the user went with it: the open turn
+    /// is never heard of again, and what the user says next is a turn of its own.
+    pub const fn core_restarted(&mut self) {
+        self.turn = None;
+        self.spoke = false;
+        self.over = None;
+    }
+
     /// How long until the next barge-in window is due, ms, while the user speaks over Eileen:
     /// time stops there, so the window comes on time.
     #[must_use]

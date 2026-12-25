@@ -188,6 +188,8 @@ pub struct World {
     /// What the PC is doing that the runtime tells a new core: other audio playing, and
     /// another app using the microphone.
     facts: Facts,
+    /// How many times the core has restarted.
+    core_restarts: u32,
     /// Where the running core's bus events start in `published`: an utterance the old core
     /// was speaking ended with it (invariant 10).
     core_events_from: usize,
@@ -303,6 +305,7 @@ impl World {
             config,
             resolver,
             facts: Facts::default(),
+            core_restarts: 0,
             core_events_from: 0,
             faults: Faults::off(),
             parts_rng,
@@ -444,6 +447,12 @@ impl World {
     #[must_use]
     pub fn faults(&self) -> &[FaultRecord] {
         self.faults.records()
+    }
+
+    /// How many times the core has restarted so far.
+    #[must_use]
+    pub const fn core_restarts(&self) -> u32 {
+        self.core_restarts
     }
 
     /// The supervised children's lives so far.

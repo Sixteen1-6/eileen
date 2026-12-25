@@ -70,6 +70,7 @@ impl World {
         self.sessions.clear();
         self.hud = None;
         self.rows.restart();
+        self.core_restarts = self.core_restarts.saturating_add(1);
         self.core_events_from = self.published.len();
         self.sound.core_restarted(self.now_ms, muted, epoch);
         self.calls.core_restarted();
