@@ -5,7 +5,9 @@
 //! other form says it is not built yet.
 //!
 //! The exit code is 0 when the command did its work, 1 when it failed, 2 for a command line that
-//! does not read, and 3 when `setup` waits for the user's yes.
+//! does not read, and 3 when `setup` waits for the user's yes. The speech process alone also ends
+//! with 4 when a listening model is missing and 5 when ONNX Runtime is not
+//! beside it (`eileen_contracts::speech`), so that the core can say which.
 
 use std::convert::Infallible;
 use std::fmt;
@@ -31,8 +33,13 @@ pub enum CliError {
     #[error("Eileen starts this process and gives it a pipe (`--pipe`)")]
     NoPipe,
     /// The speech process ended, and not because the core closed its connection.
-    #[error("{0}")]
-    Ended(String),
+    #[error("{why}")]
+    Ended {
+        /// What it says of it.
+        why: String,
+        /// The process's exit code.
+        code: u8,
+    },
     /// Setup could not put every model in place.
     #[error("{0}")]
     Setup(String),
@@ -48,11 +55,8 @@ impl CliError {
     /// The process's exit code.
     const fn code(&self) -> u8 {
         match self {
-            Self::NotBuilt { .. }
-            | Self::NoPipe
-            | Self::Ended(_)
-            | Self::Setup(_)
-            | Self::Render(_) => 1,
+            Self::NotBuilt { .. } | Self::NoPipe | Self::Setup(_) | Self::Render(_) => 1,
+            Self::Ended { code, .. } => *code,
             Self::NeedsYes(_) => 3,
         }
     }
@@ -176,9 +180,11 @@ pub fn run(cli: SpeechCli) -> Result<(), CliError> {
             not_built("eileen-speech voice")
         }
         SpeechCli { pipe: None, .. } => Err(CliError::NoPipe),
-        SpeechCli { pipe: Some(pipe), stub, command: None } => {
-            run::run(pipe, stub.as_deref()).map_err(|why| CliError::Ended(why.to_string()))
-        }
+        SpeechCli { pipe: Some(pipe), stub, command: None } => run::run(pipe, stub.as_deref())
+            .map_err(|why| {
+                let code = why.code();
+                CliError::Ended { why: why.to_string(), code }
+            }),
     }
 }
 

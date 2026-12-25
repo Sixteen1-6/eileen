@@ -14,6 +14,7 @@ use crate::decoder::Decoder;
 use crate::lane::EngineThread;
 use crate::models::{self, Model, ModelError, SILERO_VAD, SMART_TURN};
 use crate::nemotron::{self, Nemotron};
+use crate::onnx::{self, LibraryError};
 use crate::phonon::{self, Options, Phonon};
 use crate::silero::{OnnxSilero, Silero};
 use crate::smart_turn::{self, Network, OnnxSmartTurn, SmartTurn};
@@ -28,9 +29,9 @@ const END_OF_TURN: &str = "end of turn (Smart Turn)";
 ///
 /// # Errors
 ///
-/// When a listening model is missing (all of them are named), a listening engine fails to load
-/// or is not loaded in time, or the OS gives no thread; with the threads already started. A voice
-/// that is missing, fails or is late leaves replies to be shown only.
+/// When a listening model is missing (all of them are named), ONNX Runtime is, a listening engine
+/// fails to load or is not loaded in time, or the OS gives no thread; with the threads already
+/// started. A voice that is missing, fails or is late leaves replies to be shown only.
 pub(crate) fn load(
     models: &Path,
     clock: &Arc<dyn Clock>,
@@ -43,6 +44,12 @@ pub(crate) fn load(
     let watch = Watch::start(Arc::clone(clock))?;
 
     watch.now(VOICE_ACTIVITY);
+    // Every engine that listens runs on the library, so its absence beside this program is told
+    // apart here, once. Any other fault of it, a named file that is gone among them, is kept, and
+    // fails the first engine below.
+    if let Err(why @ LibraryError::Missing(_)) = onnx::open_library() {
+        return Err(StartError::NoLibrary(why.to_string()).into());
+    }
     let silero = models::listed(SILERO_VAD).map_err(|why| failed(VOICE_ACTIVITY, &why))?;
     let checked = silero.read(models).map_err(|why| failed(VOICE_ACTIVITY, &why))?;
     let network = OnnxSilero::load(&checked).map_err(|why| failed(VOICE_ACTIVITY, &why))?;
