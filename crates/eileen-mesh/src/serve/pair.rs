@@ -330,7 +330,8 @@ impl Node {
     /// Waits until no pairing goes on to which this computer's person said yes. After the last yes
     /// one is finished also if its question is dropped, within [`HANDSHAKE_DEADLINE`] and the time
     /// that storing it takes, but not if the program ends first. So a program that is told to stop
-    /// drops its question and waits for this. [`Node::paired`] then says what became of it.
+    /// drops its question and waits for this. What was stored then says what became of it:
+    /// [`Node::paired`] also has a pairing that could not be stored, and is lost with the program.
     pub async fn settled(&self) {
         loop {
             let done = self.front().done.notified();
