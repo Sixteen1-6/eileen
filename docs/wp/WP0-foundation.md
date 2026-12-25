@@ -46,6 +46,7 @@ records when they exist.
 | 23 | `claude/project-thread-wpn092` | Random simulator seeds, from 2026-12-24: `cargo xtask sim --minutes <n>` runs them, as many at once as the guard gives compile jobs, until each profile, and the handoffs to screen drivers, has had its minutes, and ends with a report of how many passed and, for a failure, the command that replays it. `simulator.yml` runs it on Linux and Windows for other workflows. `long.yml` calls it for the profiles a maintainer names and, for the `sim-30m` label, for every profile at 30 minutes each on the pull request's head, the run WP1's acceptance asks for. Tests in `xtask::sim::tests`, `guard::side_by_side::tests`, `workflows::tests::simulator` and `workflows::tests::long` |
 | 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
 | 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists, and the weekly lane |
+| 26 | `amend/macos-when-ready` | The macOS lane waits until a pull request is ready, from 2026-12-24: GitHub runs five macOS jobs at once for the account, and drafts took them. On a draft without the label `macos`, `ci.yml` leaves `logic-macos` out and ends with `draft-green` in place of `all-green`; marking it ready runs what has not passed on its commit yet. Tests in `workflows::tests::lanes`, which run the step that decides with a stand-in for `gh`, and in `workflows::tests::mergify` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -1293,6 +1294,22 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   `opt_out_of_ecoqos` and `boost_audio_thread` are constants, so they carry a `cfg_attr` `expect` of
   `missing_const_for_fn` and `unnecessary_wraps` there; `free_disk_gb` keeps one body and splits the
   platform into a helper.
+
+- The macOS lane waits until a pull request is ready (`amend/macos-when-ready`, 2026-12-24). That
+  evening more than ten branches were pushed to within 20 minutes, and `logic-macos` waited for one of
+  the account's five macOS machines, for the merge queue's draft too: 7 minutes in the median and 17
+  at most, over the 46 jobs that started between 02:30 and 03:40 UTC. Read in code that day:
+
+  | Project | What it does | What is taken, and what is better here |
+  |---|---|---|
+  | uv ([`plan.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/plan.yml), [`test.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/test.yml)) | macOS tests run on `main`, for a release, and on a pull request only with the label `test:macos` or `test:extended` | One job decides, by labels. There a pull request merges without them, and `main` finds the failure. Here none merges untested |
+  | Servo ([`try-label.yml`](https://github.com/servo/servo/blob/a44025b7dcb55fc536470f6af7d6f1857d69889f/.github/workflows/try-label.yml)) | A label such as `T-macos` starts a run on that system and is taken off again; the merge queue runs them all | The label as a wish for one system. Here it stays on, so that the next push counts too, and no workflow needs a token that may write |
+
+  Declined: a run for each label. GitHub cannot start a workflow for one label only, and the skipped
+  jobs of the other labels' runs [count as passed](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions),
+  `all-green` among them. Declined for the same reason: an `all-green` that is skipped or passes on
+  such a draft, since it would let the pull request merge from the moment it is ready until the next
+  run starts. Hence the other name.
 
 ## Measurements
 
