@@ -105,8 +105,8 @@ S1_LINUX = {
         ("wp10/shell-tray", "wp10/shell-shortcuts-holder", "wp10/shell-mute-inputs",
          "wp10/shell-component-mute", "wp10/cli-wire-shell-linux", "wp10/portal-press-unmutes"),
         "eileen run starts the tray and the hotkey on both systems. On Ubuntu 26.04 the hotkey mutes "
-        "and unmutes and the tray only mutes, tested against stand-ins and not yet seen on a real "
-        "desktop. 24.04 has no portal for the hotkey, so there only a restart unmutes."),
+        "and unmutes and the tray only mutes, seen on a laptop with GNOME 50.1. 24.04 has no portal "
+        "for the hotkey, so there only a restart unmutes."),
     "wp2/s1-live": (
         ("wp2/s1-live", "wp10/cli-wire-shell-linux", "wp10/run-speakers-linux",
          "wp10/run-microphone-linux"),
@@ -133,17 +133,16 @@ S1_LINUX = {
          "wp10/audio-endpoints-defaults", "wp10/audio-linux-streams", "wp10/audio-linux-host",
          "wp10/run-microphone-linux"),
         "The device thread is neutral, and Linux's microphone, loopback and speakers open through "
-        "Eileen's own audio-server client. A Linux run has its speakers, and its microphone comes "
-        "with wp10/run-microphone-linux."),
+        "Eileen's own audio-server client. A Linux run has its speakers and its microphone."),
     "wp4/s1-audio": (("wp4/s1-audio",), "Complete on Linux only with its real devices too."),
     "wp4/s1-speech-turn": (SHARED, "The turn rules are neutral code."),
     "wp4/s1-speech-vad": (
         ("wp4/s1-speech-vad", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
-        "On Linux x64 the engine builds and opens its own pinned ONNX Runtime. No run loads the model "
-        "on any system yet."),
+        "On Linux x64 the engine builds and opens its own pinned ONNX Runtime, and the speech "
+        "process loads the model."),
     "wp4/s1-speech-smart-turn": (
         ("wp4/s1-speech-smart-turn", "wp10/onnxruntime-linux-row", "wp10/speech-engines-linux"),
-        "As for the Silero engine: it builds on Linux x64, and no run loads the model yet."),
+        "As for the Silero engine: it builds on Linux x64, and the speech process loads it."),
     "wp4/s1-speech-setup": (
         ("wp4/s1-speech-setup", "wp10/speech-setup-data-dir"),
         "Setup finds Eileen's data folder on Linux as eileen run does, with nothing to set."),
@@ -152,20 +151,18 @@ S1_LINUX = {
     "wp4/s1-speech-seams": (SHARED, "How engines plug into the speech process is neutral code."),
     "wp4/s1-speech-phonon": (
         SHARED,
-        "Phonon runs in pure Rust, the same code on every OS. No run starts it on any system yet, and "
-        "nobody has recorded it speaking with its model on Linux."),
+        "Phonon runs in pure Rust, the same code on every OS. The speech process speaks with it, and "
+        "has done so on Linux under WSL2, not yet on Ubuntu 26.04."),
     "wp4/s1-speech-native": (
         ("wp10/onnxruntime-linux-row", "wp10/speech-engines-linux", "wp4/s1-speech-native"),
-        "Linux x64 opens its pinned ONNX Runtime by path already. This step's own branch, which makes "
-        "that one loader for every system, is left."),
+        "Linux x64 opens its pinned ONNX Runtime by path, with the one loader every system has."),
     "wp4/s1-speech-asr-thread": (SHARED, "The recognizer's thread is neutral code."),
     "wp4/s1-speech-outbox": (SHARED, "The order of the listening events is neutral code."),
     "wp4/s1-speech-speaking": (SHARED, "The rules of Eileen's speech and the voice's thread are "
                                        "neutral code."),
     "wp4/s1-speech-nemotron": (
         ("wp10/onnxruntime-linux-row", "wp10/speech-engines-linux", "wp4/s1-speech-nemotron"),
-        "The recognizer's model runs through ONNX Runtime, which Linux x64 has. This step's own "
-        "branch is left."),
+        "The recognizer's model runs through ONNX Runtime, which Linux x64 has."),
     "wp4/s1-speech": (("wp4/s1-speech",), "Complete on Linux only with its engines and setup too."),
 }
 # The steps that close others. On Windows their merge means those before them have merged; Linux's
