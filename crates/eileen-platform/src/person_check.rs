@@ -51,6 +51,22 @@ impl CheckWords {
     }
 }
 
+/// Whose yes a question takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckBy {
+    /// The person's, in any way that the system knows them, their password included.
+    Person,
+    /// The finger alone, or the face: for a question that no password may answer, because an agent
+    /// may have been given it. Where the computer has no sensor, or no finger is enrolled, it is
+    /// asked as [`Self::Person`], and so it is where the system leaves no choice, as polkit does.
+    ///
+    /// Whatever else keeps the finger away, it is refused instead, with what the person can do: the
+    /// sensor is locked after too many tries, its keyboard is disconnected, or the lid is closed
+    /// over it. Otherwise failing on purpose, or switching Bluetooth off, would make the password
+    /// the way in.
+    Finger,
+}
+
 /// What became of a question. Only [`Self::Allowed`] is a yes, and only [`Self::Denied`] a no.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckAnswer {
@@ -83,8 +99,8 @@ pub trait PersonCheck: Send + Sync {
     /// now, with the reason: no password is set, an administrator turned it off, nobody is signed
     /// in at the screen.
     fn can_ask(&self) -> Result<(), PlatformError>;
-    /// A question in these words, not shown yet.
-    fn question(&self, words: CheckWords) -> Arc<dyn CheckQuestion>;
+    /// A question in these words that takes this yes, not shown yet.
+    fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion>;
 }
 
 /// One question to the person, shown once.
@@ -92,7 +108,8 @@ pub trait CheckQuestion: Send + Sync {
     /// Shows the question and waits for its answer. At the deadline, or after [`LONGEST_CHECK`]
     /// where that comes first, the window closes and it answers
     /// [`PlatformError::DeadlineExceeded`]. Where the person cannot be asked it answers as
-    /// [`PersonCheck::can_ask`]. Once it was shown, a second call answers [`CheckAnswer::Closed`].
+    /// [`PersonCheck::can_ask`], and it also refuses where [`CheckBy::Finger`] says so. Once it was
+    /// shown, a second call answers [`CheckAnswer::Closed`].
     ///
     /// Only a check passed for this question while it was open is a yes. An earlier one never
     /// counts, neither another question's nor the finger that has just unlocked the screen, and
@@ -112,7 +129,7 @@ mod fake {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-    use super::{CheckAnswer, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck};
+    use super::{CheckAnswer, CheckBy, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck};
     use crate::fake_util::{Sinks, lock};
     use crate::{Deadline, PlatformError, Subscription};
 
@@ -155,7 +172,7 @@ mod fake {
         open: bool,
         /// The answer to the open question, once there is one.
         answer: Option<CheckAnswer>,
-        asked: Vec<(CheckWords, Deadline)>,
+        asked: Vec<(CheckWords, CheckBy, Deadline)>,
     }
 
     impl FakePersonCheck {
@@ -195,9 +212,10 @@ mod fake {
             self.desk.shown.add(sink)
         }
 
-        /// Every question shown so far, in order, each with how long it could stay open.
+        /// Every question shown so far, in order, each with whose yes it took and how long it could
+        /// stay open.
         #[must_use]
-        pub fn asked(&self) -> Vec<(CheckWords, Deadline)> {
+        pub fn asked(&self) -> Vec<(CheckWords, CheckBy, Deadline)> {
             lock(&self.desk.state).asked.clone()
         }
 
@@ -227,15 +245,16 @@ mod fake {
             lock(&self.desk.state).cannot.clone().map_or(Ok(()), Err)
         }
 
-        fn question(&self, words: CheckWords) -> Arc<dyn CheckQuestion> {
+        fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion> {
             let desk = Arc::clone(&self.desk);
-            Arc::new(Question { words, desk, over: AtomicBool::new(false) })
+            Arc::new(Question { words, by, desk, over: AtomicBool::new(false) })
         }
     }
 
     #[derive(Debug)]
     struct Question {
         words: CheckWords,
+        by: CheckBy,
         desk: Arc<Desk>,
         /// Answered or taken back. Written under the desk's lock, so that no change is missed.
         over: AtomicBool,
@@ -255,7 +274,7 @@ mod fake {
             }
             state.open = true;
             state.takes_it_up();
-            state.asked.push((self.words.clone(), deadline.min(LONGEST_CHECK)));
+            state.asked.push((self.words.clone(), self.by, deadline.min(LONGEST_CHECK)));
             drop(state);
             self.desk.shown.emit(&self.words);
 
@@ -294,8 +313,8 @@ mod tests {
     use eileen_stdx::thread::spawn_named;
 
     use super::{
-        CheckAnswer, CheckQuestion, CheckWords, FakePerson, FakePersonCheck, LONGEST_CHECK,
-        PersonCheck,
+        CheckAnswer, CheckBy, CheckQuestion, CheckWords, FakePerson, FakePersonCheck,
+        LONGEST_CHECK, PersonCheck,
     };
     use crate::{Deadline, PlatformError};
 
@@ -305,6 +324,11 @@ mod tests {
 
     fn words(text: &str) -> CheckWords {
         CheckWords::new(text).unwrap()
+    }
+
+    /// A question that takes any yes of the person's.
+    fn usual(person: &FakePersonCheck, text: &str) -> Arc<dyn CheckQuestion> {
+        person.question(words(text), CheckBy::Person)
     }
 
     /// Asks on a thread of its own, once the question is shown.
@@ -337,7 +361,7 @@ mod tests {
     fn an_answer_goes_to_the_question_that_is_open_and_to_no_later_one() {
         let person = FakePersonCheck::default();
         assert!(!person.answer(CheckAnswer::Allowed), "nobody was asked");
-        let first = person.question(words("run git push"));
+        let first = usual(&person, "run git push");
         let asking = shown(&person, &first);
         assert!(person.answer(CheckAnswer::NotRecognized), "the first question's answer");
         // The question may have closed by now, and either way it has its answer.
@@ -346,9 +370,10 @@ mod tests {
         assert_eq!(first.ask(MINUTE), Ok(CheckAnswer::Closed), "a question is shown once");
 
         person.set_person(FakePerson::Away);
-        let second = person.question(words("delete the branch")).ask(MINUTE);
+        let second = usual(&person, "delete the branch").ask(MINUTE);
         assert_eq!(second, Err(PlatformError::DeadlineExceeded { call: "ask" }), "no yes was kept");
-        let asked = [(words("run git push"), MINUTE), (words("delete the branch"), MINUTE)];
+        let by = CheckBy::Person;
+        let asked = [(words("run git push"), by, MINUTE), (words("delete the branch"), by, MINUTE)];
         assert_eq!(person.asked(), asked, "each was shown once");
     }
 
@@ -356,7 +381,7 @@ mod tests {
     fn an_open_question_is_answered_or_taken_back_from_another_thread() {
         let person = FakePersonCheck::default();
         for (answered, expected) in [(true, CheckAnswer::Denied), (false, CheckAnswer::Closed)] {
-            let question = person.question(words("run git push"));
+            let question = usual(&person, "run git push");
             let asking = shown(&person, &question);
             assert!(person.is_open(), "it stays open");
             let taken = if answered {
@@ -373,9 +398,21 @@ mod tests {
     }
 
     #[test]
+    fn a_question_says_whose_yes_it_takes() {
+        let person = FakePersonCheck::default();
+        person.set_person(FakePerson::Answers(CheckAnswer::Allowed));
+        for by in [CheckBy::Finger, CheckBy::Person] {
+            let question = person.question(words("allow everything for an hour"), by);
+            assert_eq!(question.ask(MINUTE), Ok(CheckAnswer::Allowed), "{by:?}");
+        }
+        let asked: Vec<CheckBy> = person.asked().into_iter().map(|(_, by, _)| by).collect();
+        assert_eq!(asked, [CheckBy::Finger, CheckBy::Person], "as each was asked");
+    }
+
+    #[test]
     fn a_question_that_finds_another_one_open_is_not_used_up() {
         let person = FakePersonCheck::default();
-        let (first, second) = (person.question(words("one")), person.question(words("two")));
+        let (first, second) = (usual(&person, "one"), usual(&person, "two"));
         let asking = shown(&person, &first);
         assert_eq!(second.ask(MINUTE), Ok(CheckAnswer::Busy), "one at a time");
         assert_eq!(person.asked().len(), 1, "it was not shown");
@@ -392,7 +429,7 @@ mod tests {
     fn a_question_taken_back_before_it_is_asked_is_never_shown() {
         let person = FakePersonCheck::default();
         person.set_person(FakePerson::Answers(CheckAnswer::Allowed));
-        let question = person.question(words("run git push"));
+        let question = usual(&person, "run git push");
         question.take_back();
         assert_eq!(question.ask(MINUTE), Ok(CheckAnswer::Closed), "taken back");
         assert_eq!(person.asked(), [], "nothing was shown");
@@ -404,11 +441,11 @@ mod tests {
         person.set_person(FakePerson::Away);
         for minutes in [1, 2, 30] {
             let deadline = Deadline::after(Duration::from_secs(minutes * 60));
-            let late = person.question(words("run git push")).ask(deadline);
+            let late = usual(&person, "run git push").ask(deadline);
             assert_eq!(late, Err(PlatformError::DeadlineExceeded { call: "ask" }), "nobody there");
             assert!(!person.is_open(), "it does not stay open");
         }
-        let open_for: Vec<Deadline> = person.asked().into_iter().map(|(_, time)| time).collect();
+        let open_for: Vec<Deadline> = person.asked().into_iter().map(|(_, _, time)| time).collect();
         assert_eq!(open_for, [MINUTE, LONGEST_CHECK, LONGEST_CHECK]);
     }
 
@@ -419,7 +456,7 @@ mod tests {
         let why = PlatformError::Refused { what: "the check", reason: "no password is set" };
         person.set_cannot_ask(Some(why.clone()));
         assert_eq!(person.can_ask(), Err(why.clone()), "it cannot, and says why");
-        assert_eq!(person.question(words("run git push")).ask(MINUTE), Err(why), "nor when asked");
+        assert_eq!(usual(&person, "run git push").ask(MINUTE), Err(why), "nor when asked");
         assert_eq!(person.asked(), [], "nothing was shown");
     }
 }
