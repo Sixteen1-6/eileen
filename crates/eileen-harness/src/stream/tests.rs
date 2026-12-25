@@ -699,6 +699,7 @@ fn every_documented_retry_cause_is_named_and_others_are_kept_short() {
         ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
         ("account_on_hold", RetryCause::AccountOnHold),
         ("billing_error", RetryCause::BillingError),
+        ("verification_required", RetryCause::VerificationRequired),
         ("rate_limit", RetryCause::RateLimit),
         ("overloaded", RetryCause::Overloaded),
         ("invalid_request", RetryCause::InvalidRequest),
