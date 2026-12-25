@@ -158,14 +158,11 @@ fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
 
 /// The sentences of the errors about the voice in `effects`.
 fn voice_errors(effects: &[Effect]) -> Vec<&str> {
-    let of_the_voice = |event| match event {
-        &BusEvent::UserError(UserError {
-            kind: UserErrorKind::VoiceLost,
-            ref sentence,
-            fix: None,
-        }) => Some(sentence.as_str()),
-        _ => None,
-    };
+    fn of_the_voice(event: &BusEvent) -> Option<&str> {
+        let BusEvent::UserError(UserError { kind, sentence, fix }) = event else { return None };
+        assert_eq!(*fix, None, "the sentence names what to run");
+        (*kind == UserErrorKind::VoiceLost).then_some(sentence.as_str())
+    }
     events(effects).into_iter().filter_map(of_the_voice).collect()
 }
 
