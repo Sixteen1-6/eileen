@@ -24,6 +24,7 @@ use super::{
     bold_centred, centred, offset, panel, portion, right, signed, span, text,
 };
 use crate::draw::{Icon, Item, Layer, Rect, Rgba};
+use crate::pages::Turn;
 
 /// The most approvals the strip shows at once; the rest wait behind a count.
 pub(super) const MAX_APPROVALS: usize = 3;
@@ -46,9 +47,9 @@ const STRIPE: u32 = 3;
 /// Continue's width.
 const CONTINUE_WIDTH: u32 = 80;
 /// The most lines the heard words take.
-const HEARD_LINES: u8 = 2;
+const HEARD_LINES: u32 = 2;
 /// The most lines of heard words that a click runs.
-const RUN_LINES: u8 = 4;
+const RUN_LINES: u32 = 4;
 /// The live thumbnail's height: 16 by 9 across the strip's inner width.
 const THUMBNAIL: u32 = (WIDTH - 2 * PAD) * 9 / 16;
 /// The watch row: what the window is, then its thumbnail.
@@ -109,7 +110,7 @@ impl<'a> Asked<'a> {
     }
 
     /// The row's height in device-independent pixels: the summary, then its buttons.
-    fn height(&self) -> u32 {
+    const fn height(&self) -> u32 {
         self.summary.height().saturating_add(GAP + CONTROL)
     }
 }
@@ -232,9 +233,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     if let Some(open) = &state.panel {
         let left = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
-        if let Some(panel) = hud_panel::build(open, state, left, ctx) {
-            strip.push(Row::Panel(panel), 0, ctx);
-        }
+        strip.push(Row::Panel(hud_panel::build(open, state, left, ctx)), 0, ctx);
     }
     let (back, save) = (state.indicators.go_back, state.indicators.save_test);
     if back.is_some() || save.is_some() {
@@ -596,6 +595,13 @@ pub(super) fn button(
     plate(items, rect, fill, ctx);
     items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
     items.push(Item::Hit { rect, input });
+}
+
+/// A small button that turns the page of a long text.
+pub(super) fn turns(items: &mut Vec<Item>, rect: Rect, label: &str, turn: Turn, ctx: Ctx<'_>) {
+    plate(items, rect, ctx.theme.track, ctx);
+    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ctx.theme.text));
+    items.push(Item::Turn { rect, turn });
 }
 
 /// What a small button is drawn on: its fill, and a border in high contrast.

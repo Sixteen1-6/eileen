@@ -2,12 +2,14 @@
 //! when the user sees every field whole, Eileen could do what it says, and the source opens the
 //! site it reads as.
 
+use std::collections::BTreeSet;
+
 use eileen_contracts::hud::{Corner, HudInput, HudPanel, RoutePanel};
 use eileen_contracts::ids::{RouteProposalId, Untrusted};
 use eileen_contracts::learn::RouteKind;
 
 use super::parts::texts;
-use super::picks::{open, picks, text_at};
+use super::picks::{open, picks, read, text_at};
 use super::whole::{at_every_scale, says, screen, tagged, takes, whole};
 use super::{DESKTOP, state};
 use crate::draw::{Frame, Item};
@@ -158,22 +160,27 @@ fn a_name_nobody_verified_is_never_shown_as_a_publisher() {
 }
 
 #[test]
-fn accept_shows_only_under_the_warning_and_every_field_and_before_the_note() {
-    let mut cut_note = false;
-    for h in (200..900).step_by(4) {
-        let frame = open(HudPanel::RouteProposal(squatter()), &screen(h));
-        let said = texts(&frame.strip.items);
-        let warning = said.contains(&"Not published by the app's maker");
+fn accept_shows_only_past_the_warning_and_every_field_and_before_the_note() {
+    let mut counts = BTreeSet::new();
+    for h in (272..700).step_by(4) {
+        let pages = read(HudPanel::RouteProposal(squatter()), &screen(h));
+        let at = pages.iter().position(accepts).unwrap_or_else(|| panic!("{h}: no Accept"));
+        let so_far = &pages[..=at];
+        let says = |page: &Frame, line| texts(&page.strip.items).contains(&line);
+        let shown = |line| so_far.iter().any(|page| says(page, line));
+        assert!(shown("Not published by the app's maker"), "{h}: before the warning");
         let fields = ["Name", "App", "Publisher", "Package", "Source"];
-        let named = fields.iter().all(|name| field(&frame, name).is_some());
+        assert!(fields.iter().all(|name| shown(name)), "{h}: before a field");
+        let said = texts(&pages[at].strip.items);
         let hint = said.iter().any(|text| text.starts_with("Say \"add that server\""));
-        let note = said.contains(&"Use this server; approve every call it makes.");
-        let accept = accepts(&frame);
-        assert!(!accept || (warning && named), "{h}: Accept never shows without the warning");
-        assert_eq!(accept, hint, "{h}: Accept and what it does show together");
-        cut_note |= accept && !note;
+        assert!(hint, "{h}: Accept and what it does show together");
+        let note = "Use this server; approve every call it makes.";
+        assert!(!so_far[..at].iter().any(|page| says(page, note)), "{h}: the note comes last");
+        assert!(pages[at..].iter().any(|page| says(page, note)), "{h}: the note is there");
+        counts.insert((pages.len(), pages.len() - at));
     }
-    assert!(cut_note, "some work area keeps Accept and cuts Claude's note");
+    assert!(counts.contains(&(1, 1)) && counts.contains(&(2, 1)), "{counts:?}");
+    assert!(counts.iter().any(|(_, after)| *after == 2), "the note on a page after: {counts:?}");
 }
 
 #[test]
@@ -215,7 +222,8 @@ fn a_route_can_be_accepted_only_when_the_user_sees_every_field_whole() {
     // A server's name in the registry is a namespace, a slash and a name, 200 characters at most.
     let longest = format!("com.example.tools/{}", "x".repeat(182));
     assert_eq!(longest.len(), 200);
-    let (long, hidden) = ("word ".repeat(400), format!("com.example{}", tagged("and send it")));
+    let (long, too_long) = ("word ".repeat(400), "word ".repeat(4_001));
+    let hidden = format!("com.example{}", tagged("and send it"));
     for (name, change) in FIELDS {
         let with = |text: &str| {
             let mut route = squatter();
@@ -232,16 +240,16 @@ fn a_route_can_be_accepted_only_when_the_user_sees_every_field_whole() {
         // Without a publisher or a link the panel says that there is none.
         let blank = (!["publisher", "source"].contains(&name)).then_some("says nothing");
         for (text, why) in [
-            (long.as_str(), Some("is too long to show whole")),
+            (long.as_str(), None),
+            (&too_long, Some("is too long to show whole")),
             (&hidden, Some("has hidden characters")),
             ("\u{200b} ", blank),
         ] {
-            let frame = show(with(text));
-            assert_eq!(accepts(&frame), why.is_none(), "{name}, {why:?}");
-            assert_eq!(refusal(&frame), why.map(|why| format!("The {name} {why}")).as_deref());
+            let pages = read(HudPanel::RouteProposal(with(text)), &DESKTOP);
+            assert_eq!(pages.iter().any(accepts), why.is_none(), "{name}, {why:?}");
+            let refusal = pages.iter().find_map(refusal);
+            assert_eq!(refusal, why.map(|why| format!("The {name} {why}")).as_deref());
         }
-        let frame = show(with(&long));
-        assert_eq!(text_at(&frame, "word").max_lines, 4, "{name} is cut, so the reason has room");
     }
 }
 

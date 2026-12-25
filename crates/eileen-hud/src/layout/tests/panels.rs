@@ -2,19 +2,19 @@
 //! share's preview, a job's changes, a settings proposal, an error with its Fix button, the
 //! about panel, a question from the user's own Claude session and what the bypass mode let through.
 
+use std::collections::BTreeSet;
+
 use eileen_contracts::config::DiffLine;
 use eileen_contracts::hud::{Corner, Credit, HudInput, HudPanel, HudState, SettingsPanel};
 use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::JobStatus;
 
 use super::super::panel;
-use super::{DESKTOP, all_in_place, ctx, frames, job, lay, state, within};
-use crate::draw::{Frame, Item, Rect};
+use super::whole::whole;
+use super::{DESKTOP, all_in_place, ctx, frames, job, lay, read, state, within};
+use crate::draw::{Frame, Item, Rect, Weight};
 use crate::layout::Screen;
 use crate::text::FixedWidth;
-
-/// A tall portrait monitor, where whole panels fit.
-const PORTRAIT: Screen = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 2520 }, dpi_pct: 100 };
 
 const MARKDOWN: &str = "# The render\n\nIt finished in 4 minutes.\nThe file is in Videos.\n\n\
                         - 1080p, 24 fps\n* 312 MB\n\n```\nffprobe out.mp4\n```\n## Next\nSay \
@@ -166,7 +166,7 @@ fn an_error_s_fix_button_sends_its_id_under_a_plain_label() {
     assert_eq!(input, &HudInput::Fix { error: 7 });
     assert_eq!(said_in(&frame, *rect), ["Open Resolve"], "the fix's label");
     // A label from elsewhere is shown whole, on the lines it needs.
-    let long = format!("Open\nResolve{}", " again".repeat(20));
+    let long = format!("Open\nResolve{}", " again".repeat(15));
     let fix_label = Some(long.clone());
     state.panel = Some(HudPanel::Error { id: 9, sentence: "No.".to_owned(), fix_label });
     let frame = lay(&state, &DESKTOP);
@@ -183,20 +183,20 @@ fn an_error_s_fix_button_sends_its_id_under_a_plain_label() {
 }
 
 #[test]
-fn a_short_work_area_keeps_the_fix_phrase_longer_than_the_button() {
-    let mut state = state(Corner::TopLeft);
-    state.panel = Some(error());
-    let mut phrase_alone = false;
-    for h in 80..400 {
+fn a_fix_s_button_is_on_the_page_of_the_phrase_that_runs_it() {
+    let sentence = "Resolve is not running, so I could not add the marker. ".repeat(12);
+    let panel = HudPanel::Error { id: 7, sentence, fix_label: Some("Open Resolve".to_owned()) };
+    let state = HudState { panel: Some(panel), ..state(Corner::TopLeft) };
+    let mut counts = BTreeSet::new();
+    for h in 260..640 {
         let screen = Screen { work_area: Rect { x: 0, y: 0, w: 1920, h }, dpi_pct: 100 };
-        let frame = lay(&state, &screen);
-        let said = texts(&frame);
-        let phrase = said.iter().any(|text| text.ends_with("ay \"fix it\" to run the fix."));
-        let button = frame.strip.hits().any(|(_, input)| matches!(input, HudInput::Fix { .. }));
-        assert!(phrase || !button, "{h}: the button never shows without the phrase");
-        phrase_alone |= phrase && !button;
+        let pages = read(&state, &screen);
+        let last = pages.last().unwrap();
+        assert!(texts(last).contains(&"Say \"fix it\" to run the fix."), "{h}");
+        assert!(last.strip.hits().any(|(_, input)| matches!(input, HudInput::Fix { .. })), "{h}");
+        counts.insert(pages.len());
     }
-    assert!(phrase_alone, "some work area shows the phrase and not the button");
+    assert!(counts.contains(&1) && counts.last() > Some(&3), "{counts:?}");
 }
 
 /// The texts drawn inside `button` on the strip, in the order they are drawn.
@@ -252,31 +252,25 @@ fn markdown_reads_fences_lists_underlines_and_rules() {
 
 #[test]
 fn a_long_markdown_part_is_cut_to_a_bound() {
-    let source = "- a point\n".repeat(6_000);
-    let mut state = state(Corner::TopLeft);
-    state.panel = Some(HudPanel::Markdown(Untrusted::new(source)));
-    let frame = lay(&state, &PORTRAIT);
-    let texts = texts(&frame);
-    let points = texts.iter().filter(|text| **text == "\u{2022} a point").count();
-    assert_eq!(points, 64, "the bound");
-    assert_eq!(texts.last(), Some(&"The rest was cut."), "{texts:?}");
+    let tall = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 30_000 }, dpi_pct: 100 };
+    let said = |source: String| {
+        let panel = Some(HudPanel::Markdown(Untrusted::new(source)));
+        let frame = lay(&HudState { panel, ..state(Corner::TopLeft) }, &tall);
+        texts(&frame).into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let points = |said: &[String]| said.iter().filter(|text| *text == "\u{2022} a point").count();
+    let texts = said("- a point\n".repeat(6_000));
+    assert_eq!(points(&texts), 1_000, "the bound");
+    assert_eq!(texts.last().unwrap(), "The rest was cut.");
 
     // A paragraph ending at the bound and a heading after it still keep to the bound.
-    let source = format!("{}a paragraph\n# A heading\n", "- a point\n".repeat(63));
-    state.panel = Some(HudPanel::Markdown(Untrusted::new(source)));
-    let texts = self::texts(&lay(&state, &PORTRAIT)).len();
-    assert_eq!(texts, 3 + 64 + 1, "Listening, title, Close, 64 blocks and the cut line");
+    let texts = said(format!("{}a paragraph\n# A heading\n", "- a point\n".repeat(999)));
+    assert_eq!(texts.len(), 3 + 1_000 + 1, "Listening, title, Close, the blocks and the cut line");
 
     // Only blank lines and a closing fence after the bound: nothing was cut.
-    let source = format!("{}\n\n```\n\n", "- a point\n".repeat(64));
-    state.panel = Some(HudPanel::Markdown(Untrusted::new(source)));
-    let frame = lay(&state, &PORTRAIT);
-    assert!(!self::texts(&frame).contains(&"The rest was cut."));
-
-    // On a smaller screen the panel's own fitting cuts it further and counts the rows.
-    let frame = lay(&state, &DESKTOP);
-    let texts = self::texts(&frame);
-    assert!(texts.last().is_some_and(|text| text.ends_with("more rows did not fit")), "{texts:?}");
+    let texts = said(format!("{}\n\n```\n\n", "- a point\n".repeat(1_000)));
+    assert_eq!(points(&texts), 1_000);
+    assert!(!texts.iter().any(|text| text == "The rest was cut."));
 }
 
 #[test]
@@ -310,11 +304,26 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 }
 
 #[test]
+fn a_heading_with_more_lines_than_one_has_is_a_text_and_loses_nothing() {
+    // Four lines of 42 characters, and one more.
+    for (title, is_heading) in [("x".repeat(168), true), ("x".repeat(169), false)] {
+        for source in [format!("{title}\n---\nand more"), format!("# {title}\nand more")] {
+            let mut state = state(Corner::TopLeft);
+            state.panel = Some(HudPanel::Markdown(Untrusted::new(source.clone())));
+            let frame = lay(&state, &DESKTOP);
+            let shows = whole(&frame, &title).unwrap();
+            let expected = if is_heading { Weight::Bold } else { Weight::Regular };
+            assert_eq!(shows.weight, expected, "{source}");
+        }
+    }
+}
+
+#[test]
 fn a_panel_debug_leaves_its_text_out() {
     let machine = HudPanel::Machine(super::machine::owners_shape());
     let state = state(Corner::TopLeft);
     for open in [facts(), machine, session_question(), super::bypass::list()] {
-        let built = panel::build(&open, &state, 10_000, ctx(&FixedWidth)).unwrap();
+        let built = panel::build(&open, &state, 10_000, ctx(&FixedWidth));
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam", "eileen", "config format", "fix the build"] {
             assert!(!debug.contains(personal), "{debug}");
@@ -344,8 +353,11 @@ pub(super) fn stay_on_the_strip(panels: &[HudPanel]) {
     }
 }
 
+/// The most pages that [`stays_on_the_strip`] looks at.
+const PAGES: usize = 12;
+
 /// Lays out the base state with `set` applied on four work areas, in every corner, at three
-/// scales and in both themes, and checks that everything is where it belongs.
+/// scales and in both themes, and checks that everything on its first pages is where it belongs.
 pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
     let screens = [
         DESKTOP,
@@ -361,8 +373,10 @@ pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
                 state.layout.scale_pct = scale_pct;
                 state.layout.high_contrast = high_contrast;
                 set(&mut state);
-                let frame = lay(&state, &screen);
-                all_in_place(&frame, &screen, &format!("{corner:?} {scale_pct}% on {screen:?}"));
+                for (at, page) in read(&state, &screen).iter().take(PAGES).enumerate() {
+                    let case = format!("{corner:?} {scale_pct}% on {screen:?}, page {at}");
+                    all_in_place(page, &screen, &case);
+                }
             }
         }
     }

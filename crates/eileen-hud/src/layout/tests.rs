@@ -11,6 +11,7 @@ use eileen_contracts::jobs::{JobStatus, Tier};
 use super::{BUTTON, Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
+use crate::pages::{Pages, Place, Turn};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
@@ -19,6 +20,7 @@ mod bypass;
 mod first_run;
 mod intent;
 mod machine;
+mod pages;
 mod panels;
 mod parts;
 mod picks;
@@ -36,19 +38,40 @@ const NOW: WallTime = WallTime(1_765_000_000_000_000);
 
 /// Lays out a frame at [`NOW`], from the last state the core sent.
 fn lay(state: &HudState, screen: &Screen) -> Frame {
-    layout(state, Standing::Latest, screen, NOW, &FixedWidth)
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth, Pages::default())
+}
+
+/// Every page of the open panel, each turned to by the "Next" under the one before it, or the one
+/// frame of a panel that shows whole.
+fn read(state: &HudState, screen: &Screen) -> Vec<Frame> {
+    let mut pages = vec![lay(state, screen)];
+    while let Some(next) = pages.last().and_then(|page| turn(page, true)) {
+        pages.push(lay_at(state, screen, next.to));
+    }
+    pages
+}
+
+/// Lays out the page of the open panel that has the line at `panel`.
+fn lay_at(state: &HudState, screen: &Screen, panel: Place) -> Frame {
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth, Pages { panel })
+}
+
+/// What turns a frame's panel to its next page, or to the one before it.
+fn turn(frame: &Frame, next: bool) -> Option<Turn> {
+    frame.strip.turns().map(|(_, turn)| *turn).find(|turn| turn.next == next)
 }
 
 /// What the parts of a frame are built with, at 100 percent.
 fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
     let scale = Scale::new(100, &DESKTOP, BUTTON);
-    Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
+    let pages = Pages::default();
+    Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, pages, text }
 }
 
 /// Whether the box has room for every line of the text, by the engine that [`lay`] asks.
 fn shows_whole(text: &Text) -> bool {
     let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight).unwrap();
-    extent.lines <= u32::from(text.max_lines)
+    extent.lines <= text.max_lines
 }
 
 /// An approval answered by its action word, 12 s left to say it, declining 40 s from [`NOW`].
@@ -238,7 +261,14 @@ fn an_out_of_date_display_says_so_and_claims_nothing_about_the_mic() {
     let mut frames = Vec::new();
     for mic in mic_states() {
         let state = HudState { mic, conversation: Some(20), ..state(Corner::BottomRight) };
-        frames.push(layout(&state, Standing::OutOfDate, &DESKTOP, NOW, &FixedWidth));
+        frames.push(layout(
+            &state,
+            Standing::OutOfDate,
+            &DESKTOP,
+            NOW,
+            &FixedWidth,
+            Pages::default(),
+        ));
         assert_ne!(frames.last(), Some(&lay(&state, &DESKTOP)), "{:?}", state.mic);
     }
     assert!(frames.iter().all(|frame| *frame == frames[0]), "the same whatever the mic was doing");
@@ -314,10 +344,11 @@ fn all_in_place(frame: &Frame, screen: &Screen, case: &str) {
     }
     assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
     assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
-    let hits: Vec<_> = frame.strip.hits().map(|(rect, _)| rect).collect();
-    for (i, a) in hits.iter().enumerate() {
-        for b in &hits[i + 1..] {
-            assert!(!overlaps(a, b), "{case}: one click, two inputs");
+    let (hits, turns) = (frame.strip.hits(), frame.strip.turns());
+    let clicks: Vec<_> = hits.map(|(rect, _)| rect).chain(turns.map(|(rect, _)| rect)).collect();
+    for (i, a) in clicks.iter().enumerate() {
+        for b in &clicks[i + 1..] {
+            assert!(!overlaps(a, b), "{case}: one click, two answers");
         }
     }
 }
@@ -345,7 +376,8 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
     }

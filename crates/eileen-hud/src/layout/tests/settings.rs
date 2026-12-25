@@ -172,8 +172,11 @@ fn no_size_takes_the_other_sizes_off_the_screen() {
             let others = if scale_pct == 300 { 5 } else { 4 };
             let sizes = sent_for(&frame, "hud.scale_pct");
             assert_eq!(sizes.len(), others, "{scale_pct} percent on {screen:?}");
-            let said = format!("Size: {scale_pct} percent");
-            assert!(texts(&frame.strip.items).contains(&said.as_str()), "at the size it is set to");
+            let texts = texts(&frame.strip.items);
+            let says = |line: String| texts.contains(&line.as_str());
+            // The largest leaves some of them no room for a page, so they show it at a smaller one.
+            let waits = says(format!("Size: {scale_pct} percent, once there is room"));
+            assert!(says(format!("Size: {scale_pct} percent")) || (waits && scale_pct == 300));
         }
     }
 }
@@ -200,7 +203,7 @@ fn crowds() -> Vec<HudState> {
 #[test]
 fn every_size_on_offer_shows_the_sizes_or_none_can() {
     const ON_OFFER: [u32; 5] = [75, 100, 125, 150, 200];
-    let low = [520, 440, 360, 280].map(|h| screen(1366, h, 100));
+    let low = [520, 440, 360, 296].map(|h| screen(1366, h, 100));
     let (mut lost, mut fitted, mut larger) = (0, 0, 0);
     let screens = SCREENS.into_iter().chain(low);
     for (state, screen) in screens.flat_map(|at| crowds().into_iter().map(move |on| (on, at))) {
@@ -261,8 +264,9 @@ fn a_question_leaves_room_for_the_sizes_only_while_the_settings_panel_is_open() 
         (100..600).rfind(cut).unwrap() + 1
     };
     let error = HudPanel::Error { id: 9, sentence: "It failed.".to_owned(), fix_label: None };
-    let sizes = SMALL_LINE + GAP + CONTROL;
-    assert_eq!(least(HudPanel::CommonSettings) - least(error), GAP + sizes);
+    // A page as high as a setting needs, with the row that turns it, in place of one line.
+    let page = GAP + 96 + GAP + CONTROL;
+    assert_eq!(least(HudPanel::CommonSettings) - least(error), page - (GAP + SMALL_LINE));
 }
 
 #[test]

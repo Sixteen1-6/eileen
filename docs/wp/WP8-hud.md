@@ -101,40 +101,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
   The overlay adds who holds the input lock, what Eileen is saying in up to three lines, and up to
   three suggestions under "Try saying". The sweep's crowded state carries all of them.
 - The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
-  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to
-  bottom; on a short work area the blocks that fit stay and a line counts the rest. The machine
-  panel shows the summary, what the live re-check let go and why, every plan row with its value,
-  reason and whether it is automatic or the user's (an override over the budget in the warning
-  colour, and "Back to automatic", which sends `SetSetting` with `"auto"`), the optional
-  features, the facts, the audio endpoints and the last measurements. The chip is its own
-  overlay row after the indicators, in the chip's words, and the strip leaves room for it.
-  Snapshots cover views shaped like WP0's three fixture machines and a paused spare; tests
-  check that every control goes back to automatic or closes, and that endpoint names appear
-  only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
+  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to bottom,
+  in pages on a short work area (below). The machine panel shows the summary, what the live re-check
+  let go and why, every plan row with its value, reason and whether it is automatic or the user's
+  (an override over the budget in the warning colour, and "Back to automatic", which sends
+  `SetSetting` with `"auto"`), the optional features, the facts, the audio endpoints and the last
+  measurements. The chip is its own overlay row after the indicators, in the chip's words, and the
+  strip leaves room for it. Snapshots cover views shaped like WP0's three fixture machines and a
+  paused spare; tests check that every control goes back to automatic or closes, and that endpoint
+  names appear only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
 - The text panels: the brain's `---hud---` part (headings, bullets, numbered items, fenced
-  lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
+  lines and paragraphs, at most 1,000 blocks, then "The rest was cut."), what Eileen learned and
   knows, a scenario share's preview with its redaction count, a job's changes, a settings
   proposal, an error with its fix, the about panel with each credit's licence and attribution,
   and a question from the user's own Claude session. Their only control is Close, apart from an
   error's Fix button (below); each says how to answer by voice where it asks something.
-  Acceptance 10 stays open: the about panel is cut like any panel on a short work area, so
-  listing every credit of `NOTICE` and `models.toml` needs a way to page through it, and the
-  test against `NOTICE` comes with the credits' generator.
+  Acceptance 10 stays open: the test against `NOTICE` and `models.toml` comes with the credits'
+  generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
-  numbered images in rows of three, a drafted skill's review, a route proposal and the voice
-  picker. Options and images answer with `Answer` and their place, whose number each shows. A
-  question's answers show only with the whole question, every one of them and its image, which
-  shrinks to 96 pixels at 100 percent and no further; else the panel lists them beside their numbers
-  and says why they are answered by voice. A sheet's images are kept or cut together. A draft has
-  its line numbers in a column of their own, so no line can look like the next one. One held line
-  by line shows each held line in the warning colour with "Approve line <n>" under it; one held
-  whole has "Approve the draft" after its last line, so the button shows only when the whole draft
-  fits, never past 200 lines and never when one line needs more than 24 rows. A line that is too
-  long, has hidden characters or says nothing cannot be approved there, and the panel says so.
-  Untrusted text goes through `eileen_contracts::desktop::sanitize` first, so bidirectional
-  controls cannot change what the user reads. A route proposal shows the registry's fields, a
-  warning when the publisher is not the app's maker, and Claude's note apart, marked as not checked.
-  Images are a new draw item, `Item::Image`, by blob reference.
+  numbered images in rows of three, a drafted skill's review, a route proposal and the voice picker.
+  Options and images answer with `Answer` and their place, whose number each shows. A question's
+  answers show all on one page, after the whole question and its image, which shrinks to 96 pixels
+  at 100 percent before the panel needs pages. Where no page has room for all of them, or one does
+  not show whole, the panel lists them beside their numbers and says why they are answered by voice.
+  A draft has its line numbers in a column of their own, so no line can look like the next one. One
+  held line by line shows each held line in the warning colour with "Approve line <n>" under it; one
+  held whole has "Approve the draft" after its last line, so nobody gets to it but past every line,
+  and never past 1,000 lines. A line that has hidden characters or says nothing cannot be approved
+  there, and the panel says so. Untrusted text goes through `eileen_contracts::desktop::sanitize`
+  first, so bidirectional controls cannot change what the user reads. A route proposal shows the
+  registry's fields, a warning when the publisher is not the app's maker, and Claude's note apart,
+  marked as not checked. Images are a new draw item, `Item::Image`, by blob reference.
 - The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
   something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
   sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
@@ -176,19 +173,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
   button that sends `HudInput::AcceptRoute` with the proposal's id. The panel says who vouches for
   the route and what Accept does (Decisions). The button comes after every field, and only when the
   user sees each of them whole and accepting can do what the panel says (Decisions), but before
-  Claude's note, so a short work area cuts the note first.
-  Each voice is a button that sends `Answer` with the picker's id and the voice's place; a short
-  work area shows the first voices that fit and counts the rest.
+  Claude's note, so the note never stands between the user and the decision. Each voice is a button
+  that sends `Answer` with the picker's id and the voice's place.
 - The common settings panel (the HUD half of acceptance 4): `HudPanel::CommonSettings` shows the
   HUD's size, its opacity, its corner and whether it shows what was heard, each as a set of choices
   read from `HudState.layout`. The value now is in the accent colour and takes no click; any other
   sends `SetSetting` with the key and that value through the normal settings flow, so "undo that"
-  takes it back, and the panel says so. The size comes first, so the panel is cut from the other
-  end, and on a strip without room even for that the HUD is drawn at another size on offer while
-  the panel is open (Decisions). The accessibility table names a phrase per key and value, and any
-  other key or value is a gap, so a new control fails its test until it has one. Still to come from
-  other packages: the core opening the panel, from the tray or a phrase, and turning `SetSetting`
-  into a proposal (WP1 and WP7).
+  takes it back, and the panel says so. The size comes first, so it is on the first page, and on a
+  strip without room even for that the HUD is drawn at another size on offer while the panel is open
+  (Decisions). The accessibility table names a phrase per key and value, and any other key or value
+  is a gap, so a new control fails its test until it has one. Still to come from other packages: the
+  core opening the panel, from the tray or a phrase, and turning `SetSetting` into a proposal (WP1
+  and WP7).
 - Back and "Save a test", the last of acceptance 1's layout: one row of the strip, after the open
   panel and before what was heard. Back is on its left half and sends `HudInput::Back` with the call
   of the `Show` it goes back from; "Save a test" is on its right half and sends `SaveScenario` with
@@ -210,12 +206,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
   phrase "ask me again", and the menu bar or tray icon.
 - The list of what the bypass mode let through (`HudPanel::Bypassed`), which a click on the bar's
   count asks for (`HudInput::ShowBypassed`). It has every call that would have asked or been
-  refused, the newest first: what it did, whose it was, how long ago, and which of the two Eileen
-  would have done, beside the stripe of its tier. While the mode is on, each thing that it is on for
+  refused, the newest first: what it did, which of the two Eileen would have done, how long ago and
+  whose it was, beside the stripe of its tier. While the mode is on, each thing that it is on for
   comes first, with its own time. The list can stay or be opened once the mode has ended, and it
   counts the older calls that the state line had no room for. Still to come from the core: the panel
   itself, from the rows of the approvals table that the mode wrote, at a click or at "what did you
   let through".
+- Pages (toward acceptances 9 and 10): a panel with no room for all of its blocks shows them in
+  pages, with "Back", "Page 2 of 5" and "Next" under them (`eileen_hud::pages`, Decisions). So a
+  draft, a question or a route that is longer than the screen can be answered from its panel, and
+  the about panel shows every credit it is given. At most 20,000 characters of a text are read. The
+  `hud_line` fuzz entry goes from page to page with "Next", up to six of them, and checks that a
+  control which agrees to something comes after everything that says what. Still to come: pages for
+  the summary of an approval, and turning them by voice.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -246,10 +249,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
 
 - `HudPanel::VoicePicker` carries a sample of each voice, but no `HudInput` plays one, so the
   picker shows names only. Playing a sample needs an input for it, or the core plays each one as
-  the picker opens, as section 2.8's "each with a one-line sample" may mean. A 1080p work area
-  holds about 23 voices, more than Phonon's default voice and the few saved profiles that section
-  lists; a longer list needs a way to page through it, like the about panel, before every voice is
-  in reach of a click.
+  the picker opens, as section 2.8's "each with a one-line sample" may mean.
 
 - The reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`,
   so the reveal is answered by voice.
@@ -305,10 +305,16 @@ is still open. The platform-neutral parts that need no window are built ahead of
   with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the
   core holds the mode.
 
-- A draft held whole that is taller than the work area, or has a line longer than 24 rows,
-  cannot be approved from its panel, because panels have no paging yet (the about panel has the
-  same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
-  comes before it.
+- An approval still has no pages: one whose summary takes more than 24 lines, or more than the
+  strip has room for, can only be denied by a click (Decisions). Nor can the user turn a page by
+  voice yet. "Next page" is a phrase for WP7's grammar, and the core has to pass it on in
+  `HudState`, because it does not know which page shows.
+
+- Where no click counts as physical, as on Linux, "Next" does not turn the pages of a panel that a
+  click could agree to, because the session does not know that nobody can click there. The user reads
+  such a panel only as far as its first page until pages turn by voice, or until whoever runs
+  [`eileen_hud::session`] tells it that no click agrees to anything there. Every other panel turns
+  at any click.
 
 - Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
   whose summary the strip could not show whole, and BUILD.md section 2.12 leaves a command that
@@ -485,11 +491,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
     Handy can only reset a setting, such as the microphone, to its default, and neither of Codex's
     files has a way to take a change back; here "undo that" brings back the value before, and so
     does a click. A size could take that click away: at 200 percent three open approvals can leave
-    the panel no room, and the sizes would be gone. So the strip keeps room for them as it does for
-    Close, and when there is none at the size that is set, the HUD is drawn at the next smaller one
-    on offer that has it, or else a larger one, and says so ("Size: 200 percent, once there is
-    room"). On seven common screens the sizes then show at every size, whatever waits beside them,
-    and on a lower one either every size on offer shows them or none can
+    the panel no room, and the sizes would be gone. So the strip keeps room for a page with them as
+    it does for Close, and when there is none at the size that is set, the HUD is drawn at the next
+    smaller one on offer that has it, or else a larger one, and says so ("Size: 200 percent, once
+    there is room"). On seven common screens the sizes then show at every size, whatever waits
+    beside them, and on a lower one either every size on offer shows them or none can
     (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
   count to say "the second one". What the user picks is a place in a list with an id.
@@ -557,12 +563,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
     time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
     that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
     read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
-- A click agrees only to what the user sees all of. "Allow", an answer to a question, a voice to
+- A click agrees only to what the user has seen all of. "Allow", an answer to a question, a voice to
   pick, a route's Accept, an error's Fix button, "Approve line", "Approve the draft", the consent
   box and the click that runs a greyed line are there only when every text that says what they do
-  shows whole, with the picture that a question asks about, without hidden characters and not too
-  faint to read. Where one is missing, the strip says why, and the user can still deny or answer by
-  voice.
+  shows whole, or did on the pages before, with the picture that a question asks about, without
+  hidden characters and not too faint to read. Where one is missing, the strip says why, and the
+  user can still deny or answer by voice.
   - **Read.** Codex's
     [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs),
     Gemini CLI's
@@ -600,9 +606,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
     is the answer, and "Start anyway" and "Continue" can be clicked beside a cut name, because the
     user asked for that job. The other way round, a text with the flag of England, Scotland or Wales
     cannot be agreed to: those flags are written in the tag characters that can hide a message.
-  - **Later.** With pages (Surprises) a long text can be read to its end and then answered. Gemini
-    CLI also warns of a link whose host has letters from outside ASCII, which can look like another
-    host; the core could say so in a summary.
+  - **Later.** An approval gets pages too (Surprises). Gemini CLI also warns of a link whose host
+    has letters from outside ASCII, which can look like another host; the core could say so in a
+    summary.
 - Long questions share the strip's room so that nothing which waits for the user is left out without
   a word. The first that can show whole takes the room it needs. Until it is answered the others
   show whole or start, with Deny, where room is left, or are counted ("2 more approvals waiting"),
@@ -731,13 +737,66 @@ is still open. The platform-neutral parts that need no window are built ahead of
     who turned it on. Codex keeps the last ten and drops the others without a word, and here the
     list says how many older ones are missing. Each call has its age and its owner, because the user
     comes back to it later, with several tasks behind them.
+  - Eileen's own words come before the name of whoever made the call ("I would have refused. 2 min
+    ago, by fix the build"). The name is someone else's, so a long one or one that reads like a
+    sentence could otherwise hide or answer what she says
+    (`no_name_keeps_the_user_from_reading_what_would_have_become_of_a_call`).
   - The bar's count is a button only while the display is up to date and the rest of the HUD shows:
     out of date there is no count to click on, and an audience is not to see the list.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its
-  buttons. A panel cut short counts the rows left out (headings are not rows) and keeps its title
-  and Close while they and that line fit.
+  buttons.
+- A panel with no room for all of its blocks shows them in pages. What a click on a later page
+  agrees to has been on the screen, because the user got there only through every page before it.
+  - **Read.** Two devices whose small screen is the last check before a payment, Trezor's
+    [paragraphs.rs](https://github.com/trezor/trezor-firmware/blob/core/v2.9.3/core/embed/rust/src/ui/component/text/paragraphs.rs)
+    (GPL-3.0) and Ledger's
+    [nbgl_use_case.c](https://github.com/LedgerHQ/ledger-secure-sdk/blob/v24.0.0/lib_nbgl/src/nbgl_use_case.c)
+    (Apache-2.0), KOReader's
+    [readerrolling.lua](https://github.com/koreader/koreader/blob/v2025.04/frontend/apps/reader/modules/readerrolling.lua)
+    (AGPL-3.0), and Codex's
+    [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
+    and
+    [pager_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/pager_overlay.rs)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Trezor, the pages are cut from the top of the text, one after another, and
+    the place is a paragraph and a spot in it, not the number of a page. From KOReader, only turning
+    a page changes that place: when the room changes, the page is the one that has it. From Ledger,
+    what the user agrees with comes after the last page.
+  - **Better here.** A value too long for Ledger's page shows its start and a "More" button that
+    nobody has to press, and Codex opens the whole of a long command at a key, but takes the yes
+    without it. Here there is no way to the button but through the pages. "Next" waits until its
+    page has shown for half a second, or the double-click time when that is longer, and where a
+    click can agree to what the pages say, only one that a device made turns to the next. A test
+    plays every order of four turns, clicks on "Approve the draft" and changes of the room and the
+    size, drawn, not drawn yet or failed to draw, and finds none where a draft is approved before
+    each of its lines was on the screen for that long
+    (`every_order_of_turns_and_changes_approves_a_draft_only_once_all_of_it_was_there_to_read`).
+  - What belongs together is on one page: a heading and what it is about, a list's row, a question
+    and its answers. Only what no page has room for is cut: a row goes on on the next under its head
+    again, with its button at its end, and a question has its answers after its last line
+    (`what_belongs_together_is_on_one_page`). A question's picture is made lower first, down to 96
+    pixels, so most questions need no pages.
+  - Every page is as high as the tallest, so "Back", "Next" and Close stay where they are
+    (`nothing_moves_when_a_page_turns`), and the place of "Next" on the last page stays empty, so no
+    double click lands on another button. A reply that streams in changes only the page that was the
+    last (`a_reply_that_streams_in_changes_only_its_last_page`).
+  - Which page shows is the HUD's own, and turning one sends nothing: only the engine that draws the
+    text knows where a line ends. The pages start over when another panel opens, and for a panel
+    that a click can agree to also when it says anything else, or when any of its lines ends
+    elsewhere than when it was read: at another size, in another font, or once the engine can lay
+    out a text that it could not lay out for a moment. For that, each layout adds up all that the
+    engine was asked and answered about the panel, and a place counts only where the sum is the same
+    (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`). "Back" works at
+    once, whoever clicks it.
+  - The list of what the bypass mode let through gets its new calls at its top. So the place in it
+    is counted from its end, and a page stays at the calls that the user reads, while the first page
+    always has the newest ones
+    (`a_page_of_a_list_stays_at_its_rows_when_others_come_and_go_at_its_top`). The machine panel,
+    where what is paused comes and goes at the top, counts the same way. Browsers do as much for a
+    text that grows above what the reader sees
+    ([scroll anchoring](https://www.w3.org/TR/css-scroll-anchoring-1/)).
 - The machine chip gets its own overlay row rather than a place in the indicators row: its
   words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;
