@@ -189,6 +189,8 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("git diff /tmp/job/x keys", "3* Credential"),
             ("git diff -- keys ../job/x", "3* Credential"),
             ("git diff ~/.cargo/x ':!keys'", "3* Credential"),
+            // It opens nothing for a path that it leaves out.
+            ("git diff main -- ':!keys/id_rsa'", "0"),
             ("git diff x keys", "0"),
             // For `git blame` that is a name like any other.
             ("git blame ':!keys/id_rsa'", "3* Credential"),
