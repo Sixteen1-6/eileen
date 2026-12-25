@@ -3428,8 +3428,9 @@ below).
     devices, no models, and no session bus for the Linux shell, which the run has since
     `wp10/cli-wire-shell-linux`. Beside them on `main` are pieces of the slice, each
     tested in `logic-linux` (run 50107321285), of which `eileen run` has the tray, the mute
-    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, and the pipes and
-    the caller checks since #641 and #701, and no process has the others yet:
+    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, the pipes and
+    the caller checks since #641 and #701, and the audio threads' registration since
+    `wp10/audio-priority-linux`, and no process has the others yet:
     `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
@@ -4285,8 +4286,10 @@ paths is under #443, above, and the build guard under Still open.
     (`/mnt/wslg/runtime-dir`, with no `/run/user/1000`, so `Os` (`open`) at `connect`; Surprises).
     The literal `XDG_RUNTIME_DIR` #512 writes in the `eileen` server's `env` (`session.rs`,
     `mcp_config`) reaches it everywhere.
-22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
-    `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
+22. **An audio boost that does nothing off Windows** (WP4). Settled for Linux by
+    `wp10/audio-priority-linux`: the threads of `eileen-audio`'s Linux streams are registered by
+    their ids, with `AudioThreads`. `eileen_supervisor::qos`'s `boost_audio_thread` joins the
+    calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
     thread registered through it on Linux would run at its normal priority with no sign of it.
     Linux's registration is `AudioEndpoints::register_audio_thread`, which
@@ -4296,11 +4299,9 @@ paths is under #443, above, and the build guard under Still open.
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, in its
     `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
-    the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
-    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
-    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, and since
-    `wp10/run-microphone-linux` a normal one a capture thread, which run at normal priority until
-    something does.
+    the thread that opened it (`wp10/audio-thread-by-id`). `AudioThreads` is that second way, from a
+    thread of its own rather than the opener's, and the core is the process that lowers its
+    `RLIMIT_RTTIME` (LINUX.md section 5).
 23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
     `wp10/open-linux-code-files`, which merged before any Linux path could class as a document in
     a run: the runtime's `place` read Windows' form until `wp10/path-places-linux`. `eileen-apps`'
@@ -5711,9 +5712,10 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
-  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
-  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  with `SIGKILL`. A run's audio threads are registered once each, by their ids
+  (`LinuxAudioEndpoints::register_thread`), on threads that do only that while the streams play
+  (`wp10/audio-priority-linux`), and end just before their tickets. `eileen-audio-linux`'s crate
+  doc lists the bound, and that
   real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
@@ -7475,7 +7477,9 @@ Not yet verified:
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
-  reverts (`wp10/rtkit-fifo-revert`).
+  reverts (`wp10/rtkit-fifo-revert`). A normal run has two such threads since
+  `wp10/audio-priority-linux`, whose file
+  ([audio-priority-linux.md](WP10-linux/audio-priority-linux.md)) has the command to see them.
 - `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
   answers the handshake, lists, events and setters the proposal uses at
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it gives
