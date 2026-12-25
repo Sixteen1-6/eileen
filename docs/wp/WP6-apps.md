@@ -191,8 +191,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - 2026-12-25: a time on a Resolve timeline (acceptance 1, in part). `resolve::timecode` gives the
   frame, the timecode and the seconds of a place, from any one of them, at every frame rate that
   Resolve has, with drop-frame timecode or without, also across midnight. "Go to 15:30" ends on the
-  frame that shows 15:30, on a timeline with a leader too. `it::resolve` plays it against the
-  made-up Resolve, from a page that has no playhead. The tool handler that uses it is still open.
+  frame that shows 15:30, on a timeline with a leader too, and "1:15:30" on the one that shows
+  1:15:30. `it::resolve` plays it against the made-up Resolve, from a page that has no playhead.
+  The tool handler that uses it is still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
   20,192,403, `resolve_reply` over 4,838,482, `tool_list` over 131,023 and `pypi_install` over
@@ -1056,8 +1057,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     timecode where a time ended. A replayed recipe does not name the second place, but it shows the
     face and asks before it changes anything.
     timecode where a time ended.
-- Where a time is on a timeline (`wp6/resolve-timecode`), after reading how eight programs count
-  timecode:
+- Where a time is on a timeline (`wp6/resolve-timecode`), by the rule above and after reading how
+  eight programs count timecode:
   - **Read.** [davinci-resolve-mcp
     11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`frame_math.py`,
     `server.py`), [davinci-resolve-ai-bridge-mcp
@@ -1071,30 +1072,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     0.1.14](https://crates.io/crates/vtc/0.1.14) and [video-timecode
     0.6.1](https://crates.io/crates/video-timecode/0.6.1) (all three MIT). Ideas only; no code was
     copied.
-  - **Taken.** Frames count from the timeline's own first one, whatever it is. A timecode that is
-    not on the timeline can be a time from its start: a user who says `00:15:30:00` on one that
-    starts at one hour means fifteen and a half minutes into it, and Resolve refuses that timecode.
-    Drop-frame timecode shows in the rate, in a `;` or in a setting.
-  - **Better here: "15:30" is where Resolve shows it.** At 23.976 and 29.97 a timecode's second is
-    a thousandth longer than a clock's, and davinci-resolve-mcp leaves it to the model to know
-    that. It takes no seconds for the playhead, so the model has to write the timecode, and those
-    that it does take elsewhere it turns into frames at the true rate, as a clock would. After
-    fifteen and a half minutes that is 22 frames off at 23.976. Here every time in seconds is the
-    timecode's.
-  - **Better here: a leader does not count.** Tapes for television [had bars, a slate and a
-    countdown from
-    00:58:30:00](https://larryjordan.com/articles/why-did-timecode-use-to-start-at-1000000-and-should-it-today/)
-    and the programme from 01:00:00:00. Film work still has one: a cut that davinci-resolve-mcp was
-    tried with starts at 00:59:50:00, and a second reel at 01:59:52:00. It counts from the first
-    frame, so its own example `00:00:21:03` ends at 01:00:11:03 on the first of them. Here it ends
-    at 01:00:21:03, which is what the window shows. Ten minutes is a choice, longer than any leader
-    that was read about. On a timeline that starts anywhere else, as at the time of day, times
-    count from the first frame, and the answer names the timecode where one ended.
-  - **Better here: what is not there can be meant the other way.** "1:15:30" is no time from the
-    start on 40 minutes that begin at one hour, but it is a timecode on them. What is on the
-    timeline in neither way is refused, and the answer says from where to where the timeline goes.
-    davinci-resolve-mcp passes a timecode that is past the end on to Resolve, and what Resolve does
-    with it was not measured.
+  - **Taken.** Frames count from the timeline's own first one, whatever it is. Drop-frame timecode
+    shows in the rate, in a `;` or in a setting.
   - **Better here: every frame has its number.** resolve-mcp cuts 23.976 down to 23 frames in a
     second and 29.97 to 29, so its timecodes are wrong there from the first second on.
     @motionharness/bridge-davinci knows drop-frame timecode at 29.97 only. The library timecode
