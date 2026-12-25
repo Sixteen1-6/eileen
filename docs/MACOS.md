@@ -162,7 +162,13 @@ when it is absent. No serial number, account or raw hardware ID belongs in the f
 keep the old binding and offer another. Retain only dictation key presses and releases, activity times
 and the physical match needed for a protected action. Never store typed keys or positions.
 The menu can mute and can never approve. Require evidence of a real device for unmute,
-approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs.
+approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs, with
+one exception for unmute: until the menu bar and its hotkey run, a run with `--console` in a
+terminal takes the key `m` there as a press of the mute hotkey, by
+[BUILD.md section 2.9](BUILD.md#29-the-hud-and-the-claude-app)'s rules. It unmutes only a mute
+the console has shown for a second, and counts only from the run's own foreground terminal,
+never from piped input. Eileen's children start in sessions of their own, with no controlling
+terminal, so none of them can type into that terminal.
 `PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
 type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
