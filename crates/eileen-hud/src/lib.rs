@@ -55,7 +55,8 @@
 //!
 //! # Testing
 //!
-//! - Fast command: `cargo xtask test -p eileen-hud`.
+//! - Fast command: `cargo xtask test -p eileen-hud`. On a Mac the example `demo` shows the HUD with
+//!   a short story in the core's place.
 //! - Layers: protocol unit tests and the `hud_line` corpus replay (`it::fuzz_corpus`) on every OS,
 //!   draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target, and on a Mac
 //!   frames of every kind drawn by its renderer (`layout::tests::mac`) and the program looked at by

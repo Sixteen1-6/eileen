@@ -9,10 +9,11 @@ use eileen_platform::PlatformError;
 use eileen_platform::hud::{
     Frame, HudClick, HudEvent, HudSurface, HudWaker, Layer, Rect, Screen, TextMeasure,
 };
+use eileen_trace::names;
 
 use crate::ffi::{
-    App, Display, Event, Panel, Part, Picture, Pool, Until, at_once, display, displays_changed,
-    double_click, waker,
+    App, Display, Event, Panel, Part, Picture, Pool, Source, Until, at_once, display,
+    displays_changed, double_click, waker,
 };
 use crate::paint::paint;
 use crate::text::CoreText;
@@ -62,6 +63,14 @@ impl MacHudSurface {
         })
     }
 
+    /// Lets screenshots and screen shares show the HUD, as a demo or a test wants it.
+    #[cfg(feature = "testing")]
+    pub fn share(&self) {
+        let _pool = Pool::new();
+        self.overlay.panel.share();
+        self.strip.panel.share();
+    }
+
     /// What changed about the display since the HUD was last told.
     fn change(&mut self) -> Option<HudEvent> {
         let told = displays_changed();
@@ -90,7 +99,10 @@ impl MacHudSurface {
         match self.app.next(until) {
             None => until.is_over().then_some(HudEvent::Nothing),
             Some(Event::Woken) => Some(HudEvent::Nothing),
-            Some(Event::Down { window, at, age }) if window == self.strip.panel.number() => {
+            Some(Event::Down { window, at, age, source: Source { pid, device } })
+                if window == self.strip.panel.number() =>
+            {
+                tracing::debug!(name: names::HUD_CLICK_SOURCE, pid, device);
                 // Nothing here can yet tell a press of the user's hand from one that a program made,
                 // so none passes for the first.
                 let at = self.display.pixel(at);

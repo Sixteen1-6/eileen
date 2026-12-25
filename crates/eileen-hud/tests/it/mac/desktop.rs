@@ -3,7 +3,7 @@
 //! the HUD for a moment on the display with the menu bar.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eileen_contracts::hud::{
@@ -51,7 +51,10 @@ struct Bounds {
 
 impl Hud {
     fn start() -> Self {
-        let spec = ChildSpec::new("eileen-hud", env!("CARGO_BIN_EXE_eileen-hud"));
+        Self::from(ChildSpec::new("eileen-hud", env!("CARGO_BIN_EXE_eileen-hud")))
+    }
+
+    fn from(spec: ChildSpec) -> Self {
         let mut child = spawn(&ChildSpec { raw_stderr: true, ..spec }).unwrap();
         let states = child.take_stdin().unwrap();
         let clicks = BufReader::new(child.take_stdout().unwrap()).lines();
@@ -481,18 +484,22 @@ async fn it_never_comes_to_the_front() {
     hud.end().await;
 }
 
-/// A screenshot has what is behind the HUD in its place, in every pixel. Only a terminal with the
-/// user's yes to recording the screen may take one, as on GitHub's Mac. Elsewhere a try would open
-/// a question on the user's screen, so the test passes there without a look.
-#[tokio::test]
-async fn a_screenshot_shows_what_is_behind_it() {
+/// Whether a screenshot may be taken. Only a terminal with the user's yes to recording the screen
+/// may take one, as on GitHub's Mac. Elsewhere a try would open a question on the user's screen.
+async fn may_look() -> bool {
     let allowed = "
         ObjC.import('CoreGraphics');
         ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []]);
         function run() {
             return $.CGPreflightScreenCaptureAccess();
         }";
-    if std::env::var_os("CI").is_none() && script(allowed, &[]).await != "true" {
+    std::env::var_os("CI").is_some() || script(allowed, &[]).await == "true"
+}
+
+/// A screenshot has what is behind the HUD in its place, in every pixel.
+#[tokio::test]
+async fn a_screenshot_shows_what_is_behind_it() {
+    if !may_look().await {
         return;
     }
     let app = OtherApp::open("Green").await;
@@ -509,4 +516,39 @@ async fn a_screenshot_shows_what_is_behind_it() {
     assert!(!app.screenshot(bar).await.iter().all(green));
     app.quit().await;
     hud.end().await;
+}
+
+/// The demo runs the program's own loop, layout and windows, and with the word `shared` a screenshot
+/// shows them. Its first words fill one line and begin another, so where the overlay is light says
+/// that it is neither upside down nor mirrored. The log has where a click came from.
+#[tokio::test]
+async fn the_demo_shows_its_words_and_takes_a_click() {
+    let demo = Path::new(env!("CARGO_BIN_EXE_eileen-hud")).with_file_name("examples").join("demo");
+    assert!(demo.exists(), "cargo builds the demo for a command that names no target");
+    let app = OtherApp::open("Demo").await;
+    let mut hud = Hud::from(ChildSpec::new("demo", demo).args(["shared"]));
+    let [strip, overlay] = in_corner(&hud, Corner::BottomRight).await;
+    // The story waits while the microphone is off, so what shows stays.
+    if click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await {
+        let sent = hud.click().await;
+        assert_eq!((sent.input, sent.physical), (HudInput::Mute, false));
+        let mut log = String::new();
+        while !log.contains("device=") {
+            let more = timeout(HANG, hud.log.read_line(&mut log)).await.expect("a hang").unwrap();
+            assert_ne!(more, 0, "{log}");
+        }
+        assert!(log.contains("device=false") && !log.contains("pid=0 "), "{log}");
+    } else {
+        assert!(std::env::var_os("CI").is_none(), "GitHub's Mac lets a program click");
+    }
+    if may_look().await {
+        let light = |[blue, green, red]: &[u8; 3]| *blue.min(green).min(red) > 150;
+        let Bounds { x, y, width, height } = overlay.bounds;
+        let (x, width, height) = (x + width / 2.0, width / 2.0, height / 2.0);
+        let above = app.screenshot(Bounds { x, y, width, height }).await;
+        assert!(above.iter().any(light), "the first line ends on the left: {above:?}");
+        let below = app.screenshot(Bounds { x, y: y + height, width, height }).await;
+        assert!(!below.iter().any(light), "the second line goes on to the right: {below:?}");
+    }
+    app.quit().await;
 }

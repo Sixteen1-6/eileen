@@ -12,7 +12,7 @@ mod panel;
 mod symbol;
 mod text;
 
-pub(crate) use app::{App, Display, Event, Until, display, double_click, waker};
+pub(crate) use app::{App, Display, Event, Source, Until, display, double_click, waker};
 pub(crate) use canvas::{Area, Canvas, Picture};
 pub(crate) use news::displays_changed;
 pub(crate) use objc::Pool;
