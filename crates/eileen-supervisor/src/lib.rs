@@ -24,10 +24,10 @@
 //!   child (`tests::a_chatty_child_exits_*`, `tests::a_quiet_child_leaves_the_blocking_pool_free`);
 //!   it survives bytes that are not UTF-8 and keeps at most [`MAX_STDERR_LINE`] bytes of a line
 //!   (`tests::hostile_stderr_keeps_forwarding_with_lines_cut`).
-//! - On Linux a child leads its own session, and its whole group dies before the reap: on drop,
-//!   on `wait`, on a `try_wait` that reaps (which forgets the pid), and with the process that
-//!   spawned it, from any thread; a drop or a kill ends first what runs below it in any session.
-//!   A Claude session runs ten nice steps down and in the idle I/O class (`tests::linux` for each).
+//! - On Linux and macOS a child leads its own session, with no terminal to type into, and its
+//!   group dies on a drop or kill while unreaped; on Linux before every reap, on `wait`, a reaping
+//!   `try_wait` and with its spawner, from any thread, ending first what runs below it in any
+//!   session. A Claude session runs ten nice steps down, idle I/O (`tests::linux`, `tests::macos`).
 //! - The detached spawn outlives its parent (on Windows) and is reaped once it exits (on Unix):
 //!   `tests::the_guard_spawn_outlives_its_parent` and `tests::linux::the_guard_spawn_is_reaped`.
 //! - A failing child restarts at most `max_restarts` times per window
@@ -76,8 +76,8 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The one `#[expect]`ed `Command::new` and the flags every child gets (on Linux its own
-//!   session, its parent-death signal and the fork thread); the breakaway rule.
+//! - The one `#[expect]`ed `Command::new` and the flags every child gets (its own session, on
+//!   Linux also its parent-death signal and the fork thread); the breakaway rule.
 
 mod child;
 mod detached;
@@ -92,7 +92,10 @@ mod ffi;
 #[path = "ffi/linux.rs"]
 mod ffi;
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "the libSystem calls that say who is at a connection's end")]
+#[expect(
+    unsafe_code,
+    reason = "a macOS child's setsid between fork and exec, and the libSystem calls that say who is at a connection's end"
+)]
 #[path = "ffi/macos.rs"]
 mod ffi;
 #[cfg(target_os = "linux")]
