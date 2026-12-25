@@ -54,10 +54,15 @@ use crate::console::Printed;
 const NAME: &str = "console-keys";
 
 /// The most presses that wait for the component.
+#[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a Mac run reads the key"))]
 pub(super) const PRESSES_MAX: usize = 8;
 
 /// Whether one read from the terminal is a press of the key: `m` alone, or `M` with Shift or Caps
 /// Lock. More bytes in one read are a paste, an escape sequence or Alt with a key.
+#[cfg_attr(
+    all(not(test), not(target_os = "macos")),
+    expect(dead_code, reason = "only a Mac run and the tests read the key")
+)]
 pub(crate) const fn asks(read: &[u8]) -> bool {
     matches!(read, [b'm' | b'M'])
 }
