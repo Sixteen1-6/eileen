@@ -185,6 +185,9 @@ pub enum Why {
     Toolchain,
     /// A git command that runs the repository's hooks, in a job that has read from outside.
     Hooks,
+    /// Any git command in a repository whose own settings may name a program that git runs, in a
+    /// job that has read from outside.
+    NamedProgram,
     /// A git command in a repository that is not the job's.
     OtherRepository,
     /// A build or its tests, in a job that has read from outside.
@@ -231,6 +234,7 @@ impl Why {
             Self::Outside(_)
             | Self::Toolchain
             | Self::Hooks
+            | Self::NamedProgram
             | Self::OtherRepository
             | Self::RunsProject
             | Self::Network

@@ -1,16 +1,20 @@
-//! Which repository git finds in a folder, whose it is and whether it has hooks, over an in-memory
-//! disk in both forms of a path; and everything about which nobody can be sure, which gives no
-//! fact. Repositories in real folders are in `paths::shell::tests::folders`.
+//! Which repository git finds in a folder and whose it is, over an in-memory disk in both forms of
+//! a path; and everything about which nobody can be sure, which gives no fact. What git starts in
+//! it by itself is in [`starts`], and repositories in real folders in `paths::shell::tests::folders`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use eileen_platform::{Deadline, PathForm};
 
-use super::{Look, MAX_CONFIG, MAX_HOOKS, MAX_POINTER, NAMES_ONE, used_in};
+use super::{Look, MAX_POINTER, NAMES_ONE, used_in};
 use crate::paths::PathScope;
 use crate::paths::place::{Ask, MAX_DEPTH, Place};
 use crate::paths::tests::disk::{Disk, shown, spelled};
+
+#[cfg(unix)]
+mod real_git;
+mod starts;
 
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
 
@@ -84,8 +88,8 @@ impl Computer {
             .write("~/main/.git/worktrees/w/commondir", "../..\n")
     }
 
-    /// The repository that git uses in `folder`, with `job` when it is the job's and `hooks` when
-    /// it has some.
+    /// The repository that git uses in `folder`, with `job` when it is the job's, `hooks` when it
+    /// has some and `programs` when its settings may name some.
     fn found(&self, folder: &str) -> String {
         let form = self.disk.form;
         let prefix = if self.disk.verbatim { r"\\?\" } else { "" };
@@ -97,7 +101,8 @@ impl Computer {
         };
         let job = if fact.job_repo { " job" } else { "" };
         let hooks = if fact.has_hooks { " hooks" } else { "" };
-        format!("{}{job}{hooks}", shown(form, fact.git_dir.get()))
+        let programs = if fact.names_programs { " programs" } else { "" };
+        format!("{}{job}{hooks}{programs}", shown(form, fact.git_dir.get()))
     }
 }
 
@@ -289,70 +294,6 @@ fn a_repository_that_git_cannot_look_into_gives_no_fact() {
 }
 
 #[test]
-fn hooks_and_what_may_name_them_are_seen() {
-    let hooks_path = "[core]\n\thooksPath = x\n";
-    let rows = [
-        ("hooks/post-commit.sample", "x", false),
-        ("hooks/post-commit", "x", true),
-        ("hooks/post-commit.sample.sh", "x", true),
-        ("hooks/POST-COMMIT.SAMPLE", "x", true),
-        ("config", "", false),
-        ("config", "[core]\n\teditor = vi\n[remote \"origin\"]\n\turl = x\n", false),
-        ("config", hooks_path, true),
-        ("config", "[CORE]HOOKSPATH=x", true),
-        ("config", "[include]\n\tpath = x\n", true),
-        ("config", "[includeIf \"onbranch:x\"]\n\tpath = x\n", true),
-        ("config", "[hook \"x\"]\n\tevent = pre-commit\n\tcommand = y\n", true),
-        // The words are looked for, and nobody works out where they stand.
-        ("config", "# hooksPath\n", true),
-        ("config.worktree", "[core]\n\tsparseCheckout = true\n", false),
-        ("config.worktree", hooks_path, true),
-    ];
-    for form in FORMS {
-        for (file, text, some) in rows {
-            let mut computer = Computer::new(form);
-            computer.write(&format!("~/job/.git/{file}"), text);
-            let expected = if some { "~/job/.git job hooks" } else { JOB };
-            assert_eq!(computer.found("~/job"), expected, "{file} with {text:?} in {form:?}");
-        }
-        // Those of a worktree lie with its repository, and in a file of its own.
-        for file in ["hooks/post-commit", "config", "worktrees/w/config.worktree"] {
-            let mut computer = Computer::new(form);
-            computer.worktree("~/job/tree").write(&format!("~/main/.git/{file}"), hooks_path);
-            assert_eq!(computer.found("~/job/tree"), "~/main/.git/worktrees/w hooks", "{file}");
-        }
-    }
-}
-
-#[test]
-fn hooks_that_nobody_can_rule_out_count_as_there() {
-    let some = "~/job/.git job hooks";
-    for form in FORMS {
-        for path in ["~/job/.git/hooks", "~/job/.git/config"] {
-            let mut computer = Computer::new(form);
-            computer.lock(path);
-            assert_eq!(computer.found("~/job"), some, "{path} locked in {form:?}");
-            let mut computer = Computer::new(form);
-            computer.repository("~/other/.git").link(path, &path.replace("job", "other"));
-            assert_eq!(computer.found("~/job"), some, "{path} a link in {form:?}");
-        }
-        for (length, expected) in [(MAX_CONFIG, JOB), (MAX_CONFIG + 1, some)] {
-            let mut computer = Computer::new(form);
-            computer.write("~/job/.git/config", " ".repeat(length));
-            assert_eq!(computer.found("~/job"), expected, "{length} bytes in {form:?}");
-        }
-        // With the one that is there already.
-        for (more, expected) in [(MAX_HOOKS - 2, JOB), (MAX_HOOKS - 1, some)] {
-            let mut computer = Computer::new(form);
-            for n in 0..more {
-                computer.write(&format!("~/job/.git/hooks/{n}.sample"), "x");
-            }
-            assert_eq!(computer.found("~/job"), expected, "{more} more samples in {form:?}");
-        }
-    }
-}
-
-#[test]
 fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
     let change = |computer: &mut Computer, git_dir: &str, how: &str| {
         let common = if how == "commondir" { "~/main/.git" } else { "~/main/.git/objects" };
@@ -361,11 +302,15 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
         match how {
             "alternates" => computer.write(&format!("{git_dir}/objects/info/alternates"), there),
             "commondir" => computer.write(&format!("{git_dir}/commondir"), there),
+            "refStorage" | "objectStorage" => {
+                let elsewhere = format!("[extensions]\n\t{how} = files://{there}\n");
+                computer.write(&format!("{git_dir}/config"), elsewhere)
+            }
             _ => computer.link(&format!("{git_dir}/{how}"), &format!("~/main/.git/{how}")),
         };
     };
     for form in FORMS {
-        for how in ["alternates", "commondir", "objects", "refs"] {
+        for how in ["alternates", "commondir", "objects", "refs", "refStorage", "objectStorage"] {
             for folder in ["~/job/nested", "~/temp/nested"] {
                 let mut computer = Computer::new(form);
                 computer.repository(&format!("{folder}/.git"));
@@ -378,6 +323,11 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
             change(&mut computer, "~/other/.git", how);
             assert_eq!(computer.found("~/other"), "~/other/.git", "{how} in {form:?}");
         }
+        // How a repository keeps its own branches is all the same.
+        let mut computer = Computer::new(form);
+        let config = "[extensions]\n\trefstorage = reftable\n\tobjectStorage = files\n";
+        computer.repository("~/job/nested/.git").write("~/job/nested/.git/config", config);
+        assert_eq!(computer.found("~/job/nested"), "~/job/nested/.git", "{form:?}");
         // The user's own repository may borrow objects.
         let mut computer = Computer::new(form);
         change(&mut computer, "~/job/.git", "alternates");

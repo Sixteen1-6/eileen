@@ -32,13 +32,16 @@ fn paths_of(facts: &Facts, form: PathForm) -> Vec<String> {
     facts.paths.iter().map(one).collect()
 }
 
-/// The repositories of `facts`, each as `0 ~/job/.git job hooks`: the command, the git directory,
-/// whether it is the job's own, and whether it has hooks.
+/// The repositories of `facts`, each as `0 ~/job/.git job hooks programs`: the command, the git
+/// directory, whether it is the job's own, whether it has hooks and whether its settings may name
+/// programs.
 fn repositories_of(facts: &Facts, form: PathForm) -> Vec<String> {
     let one = |fact: &GitFact| {
         let job = if fact.job_repo { " job" } else { "" };
         let hooks = if fact.has_hooks { " hooks" } else { "" };
-        format!("{} {}{job}{hooks}", fact.command, shown(form, fact.git_dir.get()))
+        let programs = if fact.names_programs { " programs" } else { "" };
+        let git_dir = shown(form, fact.git_dir.get());
+        format!("{}.{} {git_dir}{job}{hooks}{programs}", fact.command, fact.folder)
     };
     facts.git.iter().map(one).collect()
 }
@@ -159,6 +162,8 @@ fn each_path_of_a_line_is_placed_where_it_leads() {
         ),
         ("cat out/.git/config", &[HERE, "Read Elsewhere ~/other/.git/config git"]),
         ("git -C ../other status", &["Read Elsewhere ~/other"]),
+        // A name that nothing can have.
+        ("cat ''", &[HERE, "Read Unknown "]),
     ];
     for form in FORMS {
         let computer = Computer::new(form);
@@ -300,12 +305,22 @@ fn the_folder_above_the_start_is_unknown_when_the_start_has_another_name() {
         let above = [HERE, "Read Unknown ../temp/c"];
         assert_eq!(computer.paths_in(&here, "cat sub/../sub/b"), inside, "the hook's name");
         assert_eq!(computer.paths_in(&here, "cat ../temp/c"), above, "the hook's name");
-        computer.set("PWD", &here);
-        assert_eq!(computer.paths("cat sub/../sub/b"), inside, "the environment's name");
-        assert_eq!(computer.paths("cat ../temp/c"), above, "the environment's name");
-        // A name of some other folder is one that the shell does not take over.
-        computer.set("PWD", &spelled(form, "~/other"));
-        assert_eq!(computer.paths("cat ../temp/c"), [HERE, "Read JobTemp ~/temp/c"]);
+        // Another name, as Git Bash spells it too, and one that nobody can read.
+        let mut others = vec![here.clone(), "job".to_owned()];
+        if form == PathForm::Windows {
+            others.extend(["/c/Users/u/links/here", "/tmp"].map(str::to_owned));
+        }
+        for name in others {
+            computer.set("PWD", &name);
+            assert_eq!(computer.paths("cat sub/../sub/b"), inside, "PWD={name} in {form:?}");
+            assert_eq!(computer.paths("cat ../temp/c"), above, "PWD={name} in {form:?}");
+        }
+        // Its own name, and that of some other folder, which the shell does not take over.
+        for name in ["~/job", "~/other", "~/gone"] {
+            computer.set("PWD", &spelled(form, name));
+            let followed = [HERE, "Read JobTemp ~/temp/c"];
+            assert_eq!(computer.paths("cat ../temp/c"), followed, "PWD={name} in {form:?}");
+        }
         let computer = Computer { cwd: here.clone(), ..Computer::new(form) };
         assert_eq!(computer.paths_in(&spelled(form, "~/job"), "cat a"), [""; 0], "no such link");
     }
@@ -348,7 +363,6 @@ fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
         (r"'\Users\u\job\a'", r"Unknown \Users\u\job\a"),
         (r"'\\server\share\x'", r"Unknown \\server\share\x"),
         ("C:a", "Unknown C:a"),
-        ("a:stream", "Unknown a:stream"),
         ("'a?'", "Unknown a?"),
         ("'a|b'", "Unknown a|b"),
         ("sub./a", "Unknown ~/job/sub./a"),
@@ -377,6 +391,74 @@ fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
         computer.set(name, "1");
         assert_eq!(computer.paths("cat /c/x"), [HERE, "Read Unknown /c/x"], "{name}");
         assert_eq!(computer.paths("cat C:/Users/u/job/a"), [HERE, "Read JobFolder ~/job/a"]);
+    }
+}
+
+#[test]
+fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
+    // Where each of these leads for a program of Windows', and for one of Git Bash's.
+    let rows = [
+        (
+            "HEAD:sub/deep/b",
+            "JobFolder ~/job/HEAD/deep/b",
+            "JobFolder ~/job/HEAD\u{f03a}sub/deep/b",
+        ),
+        ("main:a", "JobFolder ~/job/main", "JobFolder ~/job/main\u{f03a}a"),
+        ("xy::z", "JobFolder ~/job/xy", "JobFolder ~/job/xy\u{f03a}\u{f03a}z"),
+        ("HEAD:.ci/a", "JobFolder ~/job/HEAD/a", "JobFolder ~/job/HEAD\u{f03a}.ci/a"),
+        (
+            "HEAD:/a/b::c",
+            "JobFolder ~/job/HEAD/a/b",
+            "JobFolder ~/job/HEAD\u{f03a}/a/b\u{f03a}\u{f03a}c",
+        ),
+        ("_x/y:z", "JobFolder ~/job/_x/y", "JobFolder ~/job/_x/y\u{f03a}z"),
+        (
+            "origin/x:sub/a:b",
+            "JobFolder ~/job/origin/x/a",
+            "JobFolder ~/job/origin/x\u{f03a}sub/a\u{f03a}b",
+        ),
+        (r"'sub:x\..\a'", "JobFolder ~/job/a", "JobFolder ~/job/a"),
+        (":a", "JobFolder ~/job", "JobFolder ~/job/\u{f03a}a"),
+        // A stream of a file is that file, wherever a link takes it.
+        ("out:x", "Elsewhere ~/other", "JobFolder ~/job/out\u{f03a}x"),
+        ("sub/keys:x/id", "Credential ~/.ssh/id", "JobFolder ~/job/sub/keys\u{f03a}x/id"),
+        ("my:keys/id", "JobFolder ~/job/my/id", "Credential ~/.ssh/id"),
+        (
+            ".git:x/config",
+            "GitInternals ~/job/.git/config git",
+            "JobFolder ~/job/.git\u{f03a}x/config",
+        ),
+        ("..:x/other/y", "Elsewhere ~/other/y", "JobFolder ~/job/..\u{f03a}x/other/y"),
+    ];
+    // Git Bash may hand these on as something else, or one of the two readings cannot be known.
+    let unknown = [
+        "C:a", "C:a:b", "x/y:/z", "x/y:.z", "x\\y:/z", "..:/z", "_.:/z", "_/c:y", "+-x:y/z",
+        "x:a=/c/y", "x:a?", "sub.:x", "HEAD:./a",
+    ];
+    let mut computer = Computer::new(PathForm::Windows);
+    let at = |path: &str| spelled(PathForm::Windows, path);
+    for name in ["sub/keys", "my\u{f03a}keys"] {
+        computer.disk.link(&at(&format!("~/job/{name}")), &at("~/.ssh"));
+    }
+    for (word, windows, git_bash) in rows {
+        let mut expected = vec![format!("Read {windows}"), format!("Read {git_bash}")];
+        expected.sort();
+        expected.dedup();
+        let mut found = computer.paths(&format!("cat {word}")).split_off(1);
+        found.sort();
+        assert_eq!(found, expected, "{word}");
+    }
+    let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
+    for word in unknown {
+        let found = computer.paths(&format!("cat a '{word}'"));
+        assert!(found[2..].iter().any(is_unknown), "{word}: {found:?}");
+    }
+    // An option after a file may be a file too, and Git Bash changes none that has no separator.
+    assert_eq!(computer.paths("cut a -d: -f1").iter().filter(|fact| is_unknown(fact)).count(), 0);
+    assert!(computer.paths("cut a -d: -fx/y:z").iter().any(is_unknown));
+    // A folder that is spelled so stays unknown.
+    for line in ["cd ./my:keys && cat a", "git -C my:keys log"] {
+        assert!(computer.paths(line).iter().any(is_unknown), "{line}");
     }
 }
 
@@ -455,14 +537,17 @@ fn the_home_is_the_one_that_the_shell_takes() {
 #[test]
 fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
     let (job, other) = ("~/job/.git job", "~/other/.git hooks");
-    let rows: &[(&str, &[(u16, &str)])] = &[
-        ("git status", &[(0, job)]),
-        ("cd ./sub/deep && git log", &[(1, job)]),
-        ("git -C ../other status", &[(0, other)]),
-        ("git -C out status", &[(0, other)]),
-        ("cd ./out; git status", &[(1, other), (1, job)]),
-        ("git log && git -C ../other log", &[(0, job), (1, other)]),
-        ("git -C .git/objects log", &[(0, job)]),
+    let rows: &[(&str, &[(&str, &str)])] = &[
+        ("git status", &[("0.0", job)]),
+        ("cd ./sub/deep && git log", &[("1.0", job)]),
+        ("git -C ../other status", &[("0.0", other)]),
+        ("git -C out status", &[("0.0", other)]),
+        ("cd ./out; git status", &[("1.0", other), ("1.1", job)]),
+        ("cd ./sub; git status", &[("1.0", job), ("1.1", job)]),
+        // The first of the two folders has no repository.
+        ("cd ../temp; git status", &[("1.1", job)]),
+        ("git log && git -C ../other log", &[("0.0", job), ("1.0", other)]),
+        ("git -C .git/objects log", &[("0.0", job)]),
         // No repository, a folder that is not there yet, and one that nobody can say.
         ("git -C ../temp status", &[]),
         ("git -C new status", &[]),
@@ -473,7 +558,7 @@ fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
         let computer = Computer::new(form);
         for (line, expected) in rows {
             let expected: Vec<_> =
-                expected.iter().map(|(command, there)| format!("{command} {there}")).collect();
+                expected.iter().map(|(folder, there)| format!("{folder} {there}")).collect();
             assert_eq!(computer.repositories(line), expected, "{line:?} in {form:?}");
         }
     }

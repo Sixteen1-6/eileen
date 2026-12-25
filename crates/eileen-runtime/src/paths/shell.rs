@@ -20,9 +20,11 @@
 //! - In Windows' form the shell is Git Bash. A full path is a drive, spelled as Windows or as Git
 //!   Bash does (`/c/x` is `C:\x`), or a share (`//host/share/x`). Git Bash rewrites `/c/x` for a
 //!   program of Windows', though not in every word, so only letters, digits, blanks and `/._-+` may
-//!   stand in one, and nothing in the environment may turn it off. A word with a character outside
-//!   ASCII is `Unknown`: a program that takes its words in the computer's code page may get another
-//!   character for it, a dot for U+FF0E. `~` is what Git Bash takes for the home.
+//!   stand in one, and nothing in the environment may turn it off. A `:` that is no drive's, as in
+//!   `HEAD:src/a`, is read two ways, and both have a fact (`around_a_colon`). A word with a
+//!   character outside ASCII is `Unknown`: a program that takes its words in the computer's code
+//!   page may get another character for it, a dot for U+FF0E. `~` is what Git Bash takes for the
+//!   home.
 //!
 //! **Bounds.** A line has at most `eileen_core::shell::MAX_MARKS` paths, and looking all of them up
 //! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. What the probe said
@@ -89,8 +91,10 @@ pub(crate) fn line_facts(
         };
         let mut names = Vec::new();
         let there = follow(&start, &mark.folder, ask);
-        if let Ok(path) = there.and_then(|there| step(&there, &mark.path, ask)) {
-            place_one(&path.path(at.form), "", ask, true, &mut names);
+        if let Ok(paths) = there.and_then(|there| all_of(&there, &mark.path, ask)) {
+            for path in paths {
+                place_one(&path.path(at.form), "", ask, true, &mut names);
+            }
         } else {
             let home = if mark.path.home { "~" } else { "" };
             names.push(unknown(&format!("{home}{}", mark.path.text)));
@@ -107,8 +111,8 @@ pub(crate) fn line_facts(
         let fact = known
             .entry(joined(&folder, at.form))
             .or_insert_with_key(|folder| used_in(folder, Look { ask, files }));
-        let fact = fact.clone().map(|fact| GitFact { command: there.command, ..fact });
-        facts.git.extend(fact);
+        let (command, folder) = (there.command, there.number);
+        facts.git.extend(fact.clone().map(|fact| GitFact { command, folder, ..fact }));
     }
     facts
 }
@@ -121,16 +125,15 @@ fn start(cwd: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
     if !found.missing.is_empty() || Trail::of(ask.at.cwd, ask)?.leads(ask)? != leads {
         return Err(Unclear);
     }
-    // The shell may know the folder by another of its names, and `cd ..` goes up from that one.
+    // The shell may know the folder by another of its names, and `cd ..` goes up from that one. A
+    // name that cannot be read may be one; that of some other folder no shell takes over.
     let written = start.path(ask.at.form);
-    let another = [Some(ask.at.cwd), ask.at.env.get("PWD").map(String::as_str)]
-        .into_iter()
-        .flatten()
-        .filter_map(|name| Trail::of(name, ask).ok())
-        .any(|name| {
-            name.path(ask.at.form) != written && name.leads(ask).is_ok_and(|to| to == leads)
-        });
-    if another {
+    let another = |name: &str| -> Result<bool, Unclear> {
+        let name = full(name, ask)?;
+        Ok(name.path(ask.at.form) != written && name.leads(ask)? == leads)
+    };
+    let names = [Some(ask.at.cwd), ask.at.env.get("PWD").map(String::as_str)];
+    if names.into_iter().flatten().any(|name| another(name).unwrap_or(true)) {
         start.fix();
     }
     Ok(start)
@@ -148,6 +151,48 @@ fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear>
     })
 }
 
+/// Every path that `word`, one of a program's, may name in the folder `from`.
+fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear> {
+    let Some(readings) = around_a_colon(word, ask.at.form) else {
+        return Ok(vec![step(from, word, ask)?]);
+    };
+    let there = |rest: String| {
+        let mut path = from.clone();
+        path.follow(&rest, ask).map(|()| path)
+    };
+    readings.into_iter().map(there).collect()
+}
+
+/// The two paths that a `:` leaves open in Windows' form, when it is no drive's. For a program of
+/// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it is
+/// a character like any other, which stands on the disk as U+F03A. None for a word without one, and
+/// for one that Git Bash may change before a program of Windows' gets it.
+fn around_a_colon(word: &Word, form: PathForm) -> Option<[String; 2]> {
+    let text = word.text.as_str();
+    let is_drive = text.find(':') == Some(1) && text.starts_with(|c: char| c.is_ascii_alphabetic());
+    let is_plain = form == PathForm::Windows && !word.home && text.is_ascii();
+    if !is_plain || !text.contains(':') || is_drive || is_changed(text) {
+        return None;
+    }
+    let files = text.split(['/', '\\']).map(|name| name.split(':').next().unwrap_or_default());
+    Some([files.collect::<Vec<_>>().join("/"), text.replace(':', "\u{f03a}")])
+}
+
+/// Whether Git Bash may hand a program of Windows' another word than `text`, which has a `:` in it.
+/// It does so only with a separator in it, when it takes the word for a path, for an option or a
+/// setting with a path after it, or for a list of paths: `a/b:/c` becomes `a\b;C:\`.
+fn is_changed(text: &str) -> bool {
+    let separators = ['/', '\\'];
+    // What stands before these is no part of the path.
+    let path =
+        text.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !r"/\:-.".contains(c));
+    let (before, after) = path.split_once(':').unwrap_or((path, ""));
+    let is_list = after.starts_with(['/', '.'])
+        && (before.contains(separators) || before.chars().all(|c| c == '.'));
+    text.contains(separators)
+        && (is_list || path.starts_with(['/', '\\', '-']) || text.contains(['=', '\'', '"']))
+}
+
 /// The path that `word` names in the folder `from`.
 fn step(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Trail, Unclear> {
     let text = if word.home {
@@ -155,23 +200,28 @@ fn step(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Trail, Unclear> {
     } else {
         word.text.clone()
     };
-    let full = match ask.at.form {
+    let is_full = match ask.at.form {
         PathForm::Linux => text.starts_with('/'),
         PathForm::Windows if !text.is_ascii() => return Err(Unclear),
         PathForm::Windows => text.starts_with(['/', '\\']) || text.contains(':'),
     };
-    if text.is_empty() || word.home && !full {
+    if text.is_empty() || word.home && !is_full {
         return Err(Unclear);
     }
-    if full {
-        return match ask.at.form {
-            PathForm::Linux => Trail::of(&text, ask),
-            PathForm::Windows => Trail::of(&from_git_bash(&text, ask.at).ok_or(Unclear)?, ask),
-        };
+    if is_full {
+        return full(&text, ask);
     }
     let mut path = from.clone();
     path.follow(&text, ask)?;
     Ok(path)
+}
+
+/// The path that `text`, a full one as the shell spells it, names.
+fn full(text: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
+    match ask.at.form {
+        PathForm::Linux => Trail::of(text, ask),
+        PathForm::Windows => Trail::of(&from_git_bash(text, ask.at).ok_or(Unclear)?, ask),
+    }
 }
 
 /// The home that the shell puts in the place of `~`, spelled as in Git Bash in Windows' form.

@@ -225,7 +225,8 @@ fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
     let line = String::from_utf8_lossy(part());
     let files = [".git", "HEAD", "commondir", "config"].map(|name| (name, part()));
     let none = files.iter().skip(1).filter(|(_, text)| text.is_empty()).map(|(name, _)| *name);
-    let missing = none.chain(["alternates", "config.worktree", "hooks"]).collect();
+    let more = [".lfsconfig", "alternates", "config.worktree", "hooks", "modules"];
+    let missing = none.chain(more).collect();
     let (grounds, probe) = (grounds(form), Echo::new(form, missing));
     let git = GitTexts { probe: &probe, files, strayed: Mutex::new(false) };
     let facts = line_facts(&line, &grounds.cwd, grounds.place(), (&probe, &git), DEADLINE);
@@ -241,7 +242,9 @@ fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
     }
     let mut folders = line.as_ref().map(shell::Line::git_folders).unwrap_or_default();
     for fact in &facts.git {
-        let Some(at) = folders.iter().position(|there| there.command == fact.command) else {
+        let its =
+            |there: &shell::GitFolder| (there.command, there.number) == (fact.command, fact.folder);
+        let Some(at) = folders.iter().position(its) else {
             return Err("a repository that no git command looks for");
         };
         folders.swap_remove(at);
@@ -274,9 +277,18 @@ fn repository_found(
         return Err("another repository was taken for the job's");
     }
     let config = String::from_utf8_lossy(config).to_ascii_lowercase();
-    let named = ["hookspath", "[hook", "[include"].iter().any(|name| config.contains(name));
-    if named && !fact.has_hooks {
-        return Err("a configuration that may name hooks has none");
+    // The plainest way to write a setting: alone on its line.
+    let sets = |names: &[&str]| {
+        config.lines().any(|line| {
+            let name = line.split('=').next().unwrap_or_default();
+            names.contains(&name.trim_matches(|c: char| c.is_ascii_whitespace()))
+        })
+    };
+    if sets(&["hookspath", "event", "path"]) && !fact.has_hooks {
+        return Err("a setting that may name hooks was missed");
+    }
+    if sets(&["external", "textconv", "driver", "program", "path"]) && !fact.names_programs {
+        return Err("a setting that names a program was missed");
     }
     Ok(())
 }
@@ -606,7 +618,7 @@ pub fn http_request(data: &[u8]) -> Result<(), &'static str> {
 mod tests {
     use std::path::PathBuf;
 
-    use eileen_contracts::core_io::PathClass;
+    use eileen_contracts::core_io::{GitFact, PathClass};
     use eileen_contracts::ids::IncidentId;
 
     use super::{incident_bundle, line_looked_up, linux_scope, path_scope};
@@ -710,14 +722,18 @@ mod tests {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/shell_facts");
         let found = |seed: &str, form| {
             let facts = line_looked_up(&std::fs::read(folder.join(seed)).unwrap(), form).unwrap();
-            let git: Vec<_> =
-                facts.git.iter().map(|fact| (fact.job_repo, fact.has_hooks)).collect();
+            let says = |fact: &GitFact| (fact.job_repo, fact.has_hooks, fact.names_programs);
+            let git: Vec<_> = facts.git.iter().map(says).collect();
             let paths: Vec<_> = facts.paths.iter().map(|fact| fact.class).collect();
             (git, paths)
         };
-        // Whether the repository is the job's and has hooks, in Windows' form and in Linux's.
-        let (own, other, hooks) =
-            (&[(true, false)][..], &[(false, false)][..], &[(false, true)][..]);
+        // Whether the repository is the job's, has hooks and names programs, in Windows' form and
+        // in Linux's.
+        let own = &[(true, false, false)][..];
+        let other = &[(false, false, false)][..];
+        let hooks = &[(false, true, false)][..];
+        let programs = &[(false, false, true)][..];
+        let both = &[(false, true, true)][..];
         let rows = [
             ("pointer-own", own, own),
             ("pointer-drive", own, other),
@@ -729,8 +745,10 @@ mod tests {
             ("commondir", other, other),
             ("commondir-outside", &[], &[]),
             ("config-hooks-path", hooks, hooks),
-            ("config-include", hooks, hooks),
-            ("config-hook", hooks, hooks),
+            ("config-include", both, both),
+            ("config-hook", both, both),
+            ("config-filter", programs, programs),
+            ("config-lfs", other, other),
             ("head-hash", other, other),
             ("head-other", &[], &[]),
         ];

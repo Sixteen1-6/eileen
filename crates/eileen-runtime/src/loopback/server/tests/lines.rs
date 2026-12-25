@@ -53,7 +53,10 @@ fn probe(files: &[&str]) -> Arc<FakePathProbe> {
     for folder in ["C:"].iter().chain(files) {
         lacks(folder, ".git");
     }
-    lacks(r"C:\job\.git", "commondir");
+    lacks(r"C:\job", ".lfsconfig");
+    for name in ["commondir", "modules"] {
+        lacks(r"C:\job\.git", name);
+    }
     Arc::new(probe)
 }
 
@@ -85,8 +88,9 @@ async fn facts(rig: &mut Rig, token: &str, body: &Value) -> Vec<String> {
         format!("{} {:?} {:?} {}", fact.arg, fact.access, fact.class, fact.canonical.get())
     });
     let git = git.iter().map(|fact| {
-        let (job, hooks) = (fact.job_repo, fact.has_hooks);
-        format!("{} {} job={job} hooks={hooks}", fact.command, fact.git_dir.get())
+        let (job, hooks, programs) = (fact.job_repo, fact.has_hooks, fact.names_programs);
+        let what = format!("job={job} hooks={hooks} programs={programs}");
+        format!("{}.{} {} {what}", fact.command, fact.folder, fact.git_dir.get())
     });
     paths.chain(git).collect()
 }
@@ -101,7 +105,7 @@ async fn a_shell_line_reaches_the_core_with_its_paths_and_its_repository() {
         r"command#0 Read JobFolder C:\job",
         r"command#1 Read JobFolder C:\job\a",
         r"command#2 Read JobFolder C:\job",
-        r"1 C:\job\.git job=true hooks=false",
+        r"1.0 C:\job\.git job=true hooks=false programs=false",
     ];
     assert_eq!(found, expected);
 }
@@ -118,7 +122,8 @@ async fn facts_that_come_with_a_shell_line_are_replaced() {
             "runs_code": false, "opens_web": false, "git_component": false
         }]);
         body["git"] = json!([{
-            "command": 1, "git_dir": r"C:\job\.git", "job_repo": true, "has_hooks": false
+            "command": 1, "folder": 0, "git_dir": r"C:\job\.git", "job_repo": true,
+            "has_hooks": false, "names_programs": false
         }]);
         body
     };
