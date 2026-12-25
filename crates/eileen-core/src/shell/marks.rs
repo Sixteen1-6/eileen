@@ -125,26 +125,28 @@ pub(super) fn any_of(words: &[Word]) -> Vec<(Access, Word)> {
 }
 
 /// The paths that `word` may name when nobody knows what its command does with it: all of it, an
-/// option too (`cat -- --x`); what follows each `=` and each `:` in it (`--out=x`, `--out:x`); and
-/// after a single dash what follows each of the letters it begins with, any of which may take the
-/// rest for its value (`-nfx`). Each of them also up to its next `:` (`x:ro`), and without an `@`
-/// in front (`-d @x`).
+/// option too (`cat -- --x`); what follows each `=`, `:` and `,` in it (`--out=x`, `--out:x`,
+/// `type=bind,source=x`); and after a single dash what follows each of the letters it begins with,
+/// any of which may take the rest for its value (`-nfx`). Each of them also up to its next `:` and
+/// up to its next `,` (`x:ro`), and without an `@` in front (`-d @x`).
 fn may_name(word: &Word) -> impl Iterator<Item = Word> {
     let text = word.text.as_str();
     let dash = text.strip_prefix('-').unwrap_or_default();
     let letters = dash.bytes().take_while(u8::is_ascii_alphanumeric).count();
-    let parts = move |at: usize, c: char| c == '=' || c == ':' && !is_in_a_path(text, at);
+    let ends = move |at: usize, c: char| c == ',' || c == ':' && !is_in_a_path(text, at);
     let after = move |(at, c): (usize, char)| {
-        let begins = (1..=letters).contains(&at) || parts(at, c);
+        let begins = (1..=letters).contains(&at) || c == '=' || ends(at, c);
         begins.then(|| at + c.len_utf8())
     };
     let starts = iter::once(0).chain(text.char_indices().filter_map(after));
     starts.flat_map(move |start| {
         let home = word.home && start == 0;
         let rest = text.get(start..).unwrap_or_default();
-        let colon = rest.char_indices().find(|&(at, c)| c == ':' && parts(start + at, c));
-        let first = colon.and_then(|(end, _)| rest.get(..end));
-        let paths = iter::once(rest).chain(first);
+        let up_to = move |end: char| {
+            let mut there = rest.char_indices().filter(|&(at, c)| c == end && ends(start + at, c));
+            there.next().and_then(|(at, _)| rest.get(..at))
+        };
+        let paths = iter::once(rest).chain(up_to(':')).chain(up_to(','));
         paths
             .flat_map(|path| iter::once(path).chain(path.strip_prefix('@')))
             .filter(move |path| home || !path.is_empty())

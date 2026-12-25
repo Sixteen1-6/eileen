@@ -204,6 +204,7 @@ fn whatever_the_shells_read_differently_is_unclear() {
         ("ls ...", Unclear::Expansion),
         ("ls > ....", Unclear::Expansion),
         ("... x", Unclear::Expansion),
+        ("ls 'a\\\nb'", Unclear::Backslash),
         ("ls 'a''b'", Unclear::QuotedTwice),
         ("ls ''''", Unclear::QuotedTwice),
     ]);
@@ -212,7 +213,7 @@ fn whatever_the_shells_read_differently_is_unclear() {
 #[test]
 fn a_command_begins_with_a_name_that_no_shell_takes_for_more() {
     for (names, why) in
-        [(super::read::KEYWORDS, Unclear::Keyword), (super::read::MOVE, Unclear::Folder)]
+        [(super::read::KEYWORDS, Unclear::Keyword), (super::read::BUILTINS, Unclear::Builtin)]
     {
         for name in names.split(' ') {
             for line in [name.to_owned(), format!("ls && {name} x"), format!("'{name}' x")] {
@@ -234,17 +235,55 @@ fn a_command_begins_with_a_name_that_no_shell_takes_for_more() {
 }
 
 #[test]
-fn a_command_of_the_shells_own_gets_no_word_that_it_would_run() {
-    for name in super::read::WORK_OUT.split(' ') {
-        for (word, why) in [("'a[$(x)]'", Unclear::Dollar), ("\"a[\\`x\\`]\"", Unclear::Backquote)]
-        {
-            assert_eq!(bash(&format!("{name} {word}")), Err(why), "{name}");
-            assert_eq!(bash(&format!("ls; {name} -v {word} y")), Err(why), "{name}");
-            assert!(bash(&format!("ls {name} {word}")).is_ok(), "{name} is a word like any other");
-        }
-        assert!(bash(&format!("{name} 'a[1]' b")).is_ok(), "{name} with plain words");
+fn a_command_of_the_shells_own_gets_no_word_that_it_would_work_out() {
+    for line in [
+        "printf",
+        "printf 'a\\n\\033[1m\\x25d'",
+        "printf '%s\\n' a 'PATH=1' 'a[$(x)]'",
+        "printf '%-10s|%5.2s|%b%c%q%%\\n' a",
+        "test -f 'a[$(x)]'",
+        "test -z ''",
+        "test -d ~/x",
+        "/usr/bin/printf %d 'a[$(x)]'",
+        "/bin/test -t 'PATH=1'",
+        "echo printf %n PATH",
+    ] {
+        assert!(bash(line).is_ok(), "{line:?}");
     }
-    assert!(bash("/usr/bin/printf %d 'a[$(x)]'").is_ok(), "a program does not work it out");
+    for line in [
+        // These set a variable, `PATH` too, in every shell.
+        "printf %n PATH",
+        "printf 'a%-5ln' PATH",
+        "printf -v PATH a",
+        "printf -vPATH a",
+        "printf -- %s a",
+        // And these in zsh, which works a number out as a sum.
+        "printf %d 'PATH=1'",
+        "printf '%*s' 'PATH=1' a",
+        "printf '%.2f' 'a[$(x)]'",
+        "printf '%s%x' a 'PATH=1'",
+        "printf '%%%d' 'PATH=1'",
+        "printf '%1$d' 'PATH=1'",
+        "printf '\\u0025d' 'PATH=1'",
+        "printf '\\U00000025d' 'PATH=1'",
+        "printf '%(%Y)T' 1",
+        "printf '%s %' a",
+        "test -t 'PATH=1'",
+        "test -v 'a[$(x)]'",
+        "test 'a[$(x)]' -eq 0",
+        "test -f a -o -t 1",
+        "test -f",
+        "test a",
+        "test",
+        // The rest move the shell or run their words in it, each in one of the shells.
+        "jobs -x cd ./x && p a",
+        "compgen -C x y",
+        "zstyle -e ':a' b 'cd ./x' && zstyle -a ':a' b c; p a",
+        "getopts a 'path[$(x)]' -a",
+        "hash p=/x; p a",
+    ] {
+        assert_eq!(bash(line), Err(Unclear::Builtin), "{line:?}");
+    }
 }
 
 #[test]
@@ -514,6 +553,16 @@ fn every_part_of_a_word_that_may_be_a_path_is_marked() {
         ("--out:/x", "[--out:/x][--out][/x]"),
         ("a:b:c", "[a:b:c][a][b:c][b][c]"),
         ("~/.keys:/x:ro", "~[/.keys:/x:ro]~[/.keys][/x:ro][/x][ro]"),
+        ("a,b", "[a,b][a][b]"),
+        (
+            "--mount=type=bind,source=/a/b:c,target=/d",
+            "[--mount=type=bind,source=/a/b:c,target=/d][--mount=type=bind,source=/a/b]\
+             [--mount=type=bind][type=bind,source=/a/b:c,target=/d][type=bind,source=/a/b]\
+             [type=bind][bind,source=/a/b:c,target=/d][bind,source=/a/b][bind]\
+             [source=/a/b:c,target=/d][source=/a/b][source=/a/b:c][/a/b:c,target=/d][/a/b][/a/b:c]\
+             [c,target=/d][c][target=/d][/d]",
+        ),
+        ("--volume=C:/a,D:/b", "[--volume=C:/a,D:/b][--volume=C:/a][C:/a,D:/b][C:/a][D:/b]"),
         ("-C..", "[-C..][..]"),
         ("-nf/out/x", "[-nf/out/x][f/out/x][/out/x]"),
         ("-flink", "[-flink][link][ink][nk][k]"),
