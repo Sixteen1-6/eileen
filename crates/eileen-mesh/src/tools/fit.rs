@@ -34,39 +34,31 @@ const fn room_of(letter: char) -> usize {
     }
 }
 
-/// `text`, a name or a path, if it takes at most `most`. Otherwise its start and its end, which
-/// between them say what it is, with a mark where the rest was.
+/// `text` if it takes at most `most`. Otherwise its start and its end, which between them say what
+/// a report is about and what it came to, with how much is left out where that was. Where saying
+/// that would take more room than it leaves the text, it is cut as a [`name`] is.
+pub(super) fn text(text: &str, most: usize) -> String {
+    let mark = |left_out| format!(" [... {left_out} characters left out ...] ");
+    if room(&mark(text.len())) * 2 > most { name(text, most) } else { cut(text, most, mark) }
+}
+
+/// The same for a name, a path or a command, which only show that something is left out.
 pub(super) fn name(text: &str, most: usize) -> String {
-    const MARK: &str = "…";
+    cut(text, most, |_| "…".to_owned())
+}
+
+fn cut(text: &str, most: usize, mark: impl Fn(usize) -> String) -> String {
     if room(text) <= most {
         return text.to_owned();
     }
-    let Some(rest) = most.checked_sub(room(MARK)) else { return String::new() };
-    let start = within(text.chars(), rest.div_ceil(2));
-    let end = within(text.chars().rev(), rest.saturating_sub(start.room));
-    let head = text.get(..start.bytes).unwrap_or_default();
-    let tail = text.get(text.len().saturating_sub(end.bytes)..).unwrap_or_default();
-    format!("{head}{MARK}{tail}")
-}
-
-/// So much of a text.
-#[derive(Default, Clone, Copy)]
-struct Part {
-    bytes: usize,
-    room: usize,
-}
-
-/// As many of the next `letters` as take at most `most`.
-fn within(letters: impl Iterator<Item = char>, most: usize) -> Part {
-    let mut part = Part::default();
-    for letter in letters {
-        let room = part.room + room_of(letter);
-        if room > most {
-            break;
-        }
-        part = Part { bytes: part.bytes + letter.len_utf8(), room };
-    }
-    part
+    let all = text.chars().count();
+    // No mark is longer than the one that says everything is left out.
+    let Some(rest) = most.checked_sub(room(&mark(all))) else { return String::new() };
+    let start = fitting(text.chars(), rest.div_ceil(2), room_of);
+    let took: usize = start.iter().copied().map(room_of).sum();
+    let end = fitting(text.chars().rev(), rest.saturating_sub(took), room_of);
+    let mark = mark(all.saturating_sub(start.len() + end.len()));
+    start.into_iter().chain(mark.chars()).chain(end.into_iter().rev()).collect()
 }
 
 /// Shares `most` out among those that want `wants`: who wants little gets it all, and the others

@@ -2,9 +2,9 @@
 //!
 //! # Prior art
 //!
-//! Read on 2026-12-24: Paseo's `waitForAgentEvent` and the tool around it (bc15df2). It looks at
-//! the agent, then subscribes to its events, and the first one that settles it ends the wait; the
-//! tool gives up after a fixed 30 s.
+//! Read on 2026-12-24: Paseo's `waitForAgentEvent` (bc15df2, `agent-manager.ts`). It looks at the
+//! agent, then subscribes to its events, and the first one that settles it ends the wait. None of
+//! Paseo's MCP tools waits with it: they send a caller that Paseo runs itself a message later.
 //!
 //! - Taken: a question ends a wait as the end of a turn does, and what ended it is named.
 //! - Better here: an event only says when to look, and nothing rests on having heard it, since the
