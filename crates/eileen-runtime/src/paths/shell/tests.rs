@@ -363,7 +363,6 @@ fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
         (r"'\Users\u\job\a'", r"Unknown \Users\u\job\a"),
         (r"'\\server\share\x'", r"Unknown \\server\share\x"),
         ("C:a", "Unknown C:a"),
-        ("a:stream", "Unknown a:stream"),
         ("'a?'", "Unknown a?"),
         ("'a|b'", "Unknown a|b"),
         ("sub./a", "Unknown ~/job/sub./a"),
@@ -392,6 +391,74 @@ fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
         computer.set(name, "1");
         assert_eq!(computer.paths("cat /c/x"), [HERE, "Read Unknown /c/x"], "{name}");
         assert_eq!(computer.paths("cat C:/Users/u/job/a"), [HERE, "Read JobFolder ~/job/a"]);
+    }
+}
+
+#[test]
+fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
+    // Where each of these leads for a program of Windows', and for one of Git Bash's.
+    let rows = [
+        (
+            "HEAD:sub/deep/b",
+            "JobFolder ~/job/HEAD/deep/b",
+            "JobFolder ~/job/HEAD\u{f03a}sub/deep/b",
+        ),
+        ("main:a", "JobFolder ~/job/main", "JobFolder ~/job/main\u{f03a}a"),
+        ("xy::z", "JobFolder ~/job/xy", "JobFolder ~/job/xy\u{f03a}\u{f03a}z"),
+        ("HEAD:.ci/a", "JobFolder ~/job/HEAD/a", "JobFolder ~/job/HEAD\u{f03a}.ci/a"),
+        (
+            "HEAD:/a/b::c",
+            "JobFolder ~/job/HEAD/a/b",
+            "JobFolder ~/job/HEAD\u{f03a}/a/b\u{f03a}\u{f03a}c",
+        ),
+        ("_x/y:z", "JobFolder ~/job/_x/y", "JobFolder ~/job/_x/y\u{f03a}z"),
+        (
+            "origin/x:sub/a:b",
+            "JobFolder ~/job/origin/x/a",
+            "JobFolder ~/job/origin/x\u{f03a}sub/a\u{f03a}b",
+        ),
+        (r"'sub:x\..\a'", "JobFolder ~/job/a", "JobFolder ~/job/a"),
+        (":a", "JobFolder ~/job", "JobFolder ~/job/\u{f03a}a"),
+        // A stream of a file is that file, wherever a link takes it.
+        ("out:x", "Elsewhere ~/other", "JobFolder ~/job/out\u{f03a}x"),
+        ("sub/keys:x/id", "Credential ~/.ssh/id", "JobFolder ~/job/sub/keys\u{f03a}x/id"),
+        ("my:keys/id", "JobFolder ~/job/my/id", "Credential ~/.ssh/id"),
+        (
+            ".git:x/config",
+            "GitInternals ~/job/.git/config git",
+            "JobFolder ~/job/.git\u{f03a}x/config",
+        ),
+        ("..:x/other/y", "Elsewhere ~/other/y", "JobFolder ~/job/..\u{f03a}x/other/y"),
+    ];
+    // Git Bash may hand these on as something else, or one of the two readings cannot be known.
+    let unknown = [
+        "C:a", "C:a:b", "x/y:/z", "x/y:.z", "x\\y:/z", "..:/z", "_.:/z", "_/c:y", "+-x:y/z",
+        "x:a=/c/y", "x:a?", "sub.:x", "HEAD:./a",
+    ];
+    let mut computer = Computer::new(PathForm::Windows);
+    let at = |path: &str| spelled(PathForm::Windows, path);
+    for name in ["sub/keys", "my\u{f03a}keys"] {
+        computer.disk.link(&at(&format!("~/job/{name}")), &at("~/.ssh"));
+    }
+    for (word, windows, git_bash) in rows {
+        let mut expected = vec![format!("Read {windows}"), format!("Read {git_bash}")];
+        expected.sort();
+        expected.dedup();
+        let mut found = computer.paths(&format!("cat {word}")).split_off(1);
+        found.sort();
+        assert_eq!(found, expected, "{word}");
+    }
+    let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
+    for word in unknown {
+        let found = computer.paths(&format!("cat a '{word}'"));
+        assert!(found[2..].iter().any(is_unknown), "{word}: {found:?}");
+    }
+    // An option after a file may be a file too, and Git Bash changes none that has no separator.
+    assert_eq!(computer.paths("cut a -d: -f1").iter().filter(|fact| is_unknown(fact)).count(), 0);
+    assert!(computer.paths("cut a -d: -fx/y:z").iter().any(is_unknown));
+    // A folder that is spelled so stays unknown.
+    for line in ["cd ./my:keys && cat a", "git -C my:keys log"] {
+        assert!(computer.paths(line).iter().any(is_unknown), "{line}");
     }
 }
 
