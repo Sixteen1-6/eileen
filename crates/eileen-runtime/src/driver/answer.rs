@@ -115,11 +115,12 @@ impl Answers {
             let at = input.mono.0;
             // The core routes a turn's first end alone. No frame is captured after it was heard,
             // but a wall clock set back since the ID was minted would say so.
-            turn.ended.get_or_insert(Ended {
+            let ended = Ended {
                 captured: minted.map(|minted| minted.saturating_add(frames).min(at)),
                 silence: u64::from(*silence_ms) * NS_PER_MS,
                 at,
-            });
+            };
+            turn.ended.get_or_insert(ended);
         }
     }
 
