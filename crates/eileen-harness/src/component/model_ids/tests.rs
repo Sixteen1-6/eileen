@@ -78,3 +78,16 @@ async fn a_name_resolved_once_stays_and_never_waits_on_another_resolution() {
     assert!(mid.is_err(), "an unresolved name waits its turn: {mid:?}");
     drop(resolving);
 }
+
+/// Each resolution before it can take a whole deadline when the CLI hangs, and a session that
+/// waited for them all would be told only after the last.
+#[tokio::test(start_paused = true)]
+async fn a_name_waits_no_longer_for_other_resolutions_than_for_one_of_its_own() {
+    let scratch = Scratch::new();
+    let cfg = cfg(&scratch, Some(CLI));
+    let ids = ModelIds::new(&cfg);
+    let _hangs = ids.resolving.lock().await;
+    let name = timeout(cfg.init_deadline * 2, ids.full_id("fast")).await;
+    let late = ModelError::Deadline { secs: cfg.init_deadline.as_secs() };
+    assert_eq!(name, Ok(Err(late)));
+}
