@@ -15,6 +15,7 @@ use eileen_trace::names;
 use tokio::sync::Notify;
 
 use super::worth_another_try;
+use crate::shortcuts::DIALOG;
 use crate::{BoundHotkey, DbusError, LinuxShellEvent, MUTE_HOTKEY, ShortcutId};
 
 /// What the hotkey's errors name.
@@ -23,10 +24,17 @@ const HOTKEY: &str = "mute hotkey";
 const NO_KEY: PlatformError = PlatformError::Refused { what: HOTKEY, reason: "it has no key" };
 /// One the desktop left out of what it bound.
 const LEFT_OUT: PlatformError = PlatformError::Refused { what: HOTKEY, reason: "it was left out" };
+/// One whose dialog the user left unanswered. A refusal, since no later try is to come and it is
+/// news after a try that no portal answered.
+const UNANSWERED: PlatformError =
+    PlatformError::Refused { what: HOTKEY, reason: "nobody answered its dialog" };
 /// No chord to register.
 const UNBOUND: PlatformError = PlatformError::NotFound { what: HOTKEY };
 /// No watcher has the tray's item.
 const NO_TRAY: PlatformError = PlatformError::Unavailable { what: "tray" };
+/// The shell's own thread, or its bridge's, did not start.
+const NO_THREAD: PlatformError =
+    PlatformError::Refused { what: "shell", reason: "its thread did not start" };
 
 /// What the shell has learned since the log last heard: the latest of each, so what came and went
 /// before the task looked leaves no line.
@@ -64,9 +72,14 @@ impl News {
         self.learned.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The shell did not start, for `why`.
-    pub(super) fn unstarted(&self, why: PlatformError) {
+    /// The shell did not start, since the session bus did not serve it, for `why`.
+    pub(super) fn no_bus(&self, why: PlatformError) {
         self.learn(|learned| learned.unstarted = Some(why));
+    }
+
+    /// The shell did not start, since the system gave it no thread.
+    pub(super) fn no_thread(&self) {
+        self.learn(|learned| learned.unstarted = Some(NO_THREAD));
     }
 
     /// The settings name no chord for the hotkey.
@@ -179,13 +192,17 @@ fn bound_as(bound: &[BoundHotkey]) -> Way {
     }
 }
 
-/// Why the desktop binds no shortcut now. A portal without `GlobalShortcuts` is none for the
-/// hotkey, as `register_hotkey` has it, so `NotFound` stays [`UNBOUND`]'s.
+/// Why the desktop binds no shortcut now, though its portal took the hotkey before. One that has
+/// left the bus since, or come back without `GlobalShortcuts`, has stopped serving it, so
+/// `Unavailable` stays for a desktop that has had none, and `NotFound` [`UNBOUND`]'s.
 fn off(why: DbusError) -> PlatformError {
-    if let DbusError::NotFound { what } = why {
-        return PlatformError::Unavailable { what };
+    match why {
+        DbusError::DeadlineExceeded { call: DIALOG } => UNANSWERED,
+        DbusError::Unavailable { what } | DbusError::NotFound { what } => {
+            PlatformError::Io { what, detail: "it stopped serving the hotkey".to_owned() }
+        }
+        why => why.into(),
     }
-    why.into()
 }
 
 /// The hotkey's field.
@@ -196,7 +213,8 @@ fn hotkey_words(hotkey: &Way) -> String {
             "the desktop's portal for global shortcuts is not there: GNOME has it from version 48 on"
         }
         Way::Missing(PlatformError::DeadlineExceeded { .. } | PlatformError::Os { .. }) => {
-            "the desktop's portal for global shortcuts did not answer in time"
+            "the desktop's portal for global shortcuts did not answer in time: start Eileen again \
+             if it stays so"
         }
         Way::Missing(PlatformError::Io { .. }) => {
             "the desktop's portal for global shortcuts stopped serving it: start Eileen again if \
@@ -204,6 +222,9 @@ fn hotkey_words(hotkey: &Way) -> String {
         }
         Way::Missing(why) if *why == NO_KEY => {
             "the desktop names no key for it: choose one in its keyboard settings"
+        }
+        Way::Missing(why) if *why == UNANSWERED => {
+            "nobody answered the desktop's dialog for it: start Eileen again and accept it"
         }
         Way::Missing(PlatformError::Refused { .. }) => {
             "the desktop refused it, or its dialog was dismissed: start Eileen again to be asked \
@@ -233,8 +254,10 @@ fn tray_words(tray: &Way) -> String {
 }
 
 /// Why the shell did not start.
-const fn unstarted_words(why: &PlatformError) -> &'static str {
-    if let PlatformError::Unavailable { .. } = why {
+fn unstarted_words(why: &PlatformError) -> &'static str {
+    if *why == NO_THREAD {
+        "the system gave it no thread: close what you do not need and start Eileen again"
+    } else if let PlatformError::Unavailable { .. } = why {
         "there is no session bus: start Eileen from the desktop session"
     } else if let PlatformError::DeadlineExceeded { .. } = why {
         "the session bus did not answer in time"
@@ -331,12 +354,13 @@ mod tests {
             (hotkey(&NO_KEY), "choose one in its keyboard settings"),
             (hotkey(&LEFT_OUT), "start Eileen again to be asked again"),
             (hotkey(&invalid), "choose another"),
+            (hotkey(&UNANSWERED), "start Eileen again and accept it"),
             (hotkey(&UNBOUND), "the settings name no chord"),
             (tray(&unavailable), "the AppIndicator extension must be on"),
             (tray(&late), "did not take the icon in time"),
             (unstarted_words(&unavailable).to_owned(), "start Eileen from the desktop session"),
             (unstarted_words(&late).to_owned(), "did not answer in time"),
-            (unstarted_words(&io).to_owned(), "could not be used"),
+            (unstarted_words(&io).to_owned(), "the session bus could not be used"),
             (unshown_words(&unavailable).to_owned(), "no notification service"),
             (unshown_words(&late).to_owned(), "did not answer in time"),
             (unshown_words(&refused).to_owned(), "did not take it"),
@@ -387,6 +411,53 @@ mod tests {
             let (hotkey, _tray) = told(&news).expect("both have answered");
             assert!(hotkey.contains(says), "{hotkey}: not {says}");
         }
+    }
+
+    /// The holder reports only what comes after the portal took the hotkey: no hint at a GNOME too
+    /// old, nor at settings that name no chord.
+    #[test]
+    fn a_portal_that_took_the_hotkey_and_went_has_stopped_serving_it() {
+        let what = "GlobalShortcuts session";
+        for why in [DbusError::Unavailable { what }, DbusError::NotFound { what }] {
+            let news = Arc::new(News::default());
+            let hears = news.hears();
+            news.tray_told()(true);
+            hears(bound("Press Ctrl+Alt+M"));
+            assert!(told(&news).is_some(), "both are there");
+            hears(LinuxShellEvent::ShortcutsRefused(why.clone()));
+            let (hotkey, _tray) = told(&news).expect("the hotkey has gone");
+            assert!(hotkey.contains("stopped serving it: start Eileen again"), "{why}: {hotkey}");
+        }
+    }
+
+    /// It is news after a try that no portal answered, as at sign-in, though a try that a silent
+    /// portal fails is not.
+    #[test]
+    fn a_dialog_nobody_answered_is_told_as_that_and_not_as_a_silent_portal() {
+        let refused =
+            |call| LinuxShellEvent::ShortcutsRefused(DbusError::DeadlineExceeded { call });
+        let news = Arc::new(News::default());
+        let hears = news.hears();
+        news.tray_told()(true);
+        news.hotkey_failed(PlatformError::Unavailable { what: HOTKEY });
+        assert!(told(&news).is_some(), "no portal at first");
+        hears(refused("GlobalShortcuts binding"));
+        assert_eq!(told(&news), None, "a silent portal is as good as none");
+        hears(refused(DIALOG));
+        let (hotkey, _tray) = told(&news).expect("the dialog's end is news");
+        assert!(hotkey.contains("nobody answered the desktop's dialog"), "{hotkey}");
+    }
+
+    #[test]
+    fn a_thread_that_did_not_start_is_not_told_as_the_session_bus() {
+        let news = News::default();
+        news.no_thread();
+        let [unstarted, mutes, unshown] = news.learned().reports();
+        assert_eq!((mutes, unshown), (None, None), "news of the shell alone");
+        let Some(ShellReport::NotStarted(why)) = unstarted else { panic!("no news") };
+        let words = unstarted_words(&why);
+        assert!(words.contains("gave it no thread"), "{words}");
+        assert!(!words.contains("bus"), "{words}");
     }
 
     #[test]

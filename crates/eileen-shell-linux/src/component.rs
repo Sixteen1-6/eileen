@@ -409,8 +409,8 @@ impl ShellThread {
             serve(config, given, jobs, shown, &stopped);
             drop(ending);
         });
-        if let Err(error) = started {
-            news.unstarted(PlatformError::io(THREAD, &error));
+        if started.is_err() {
+            news.no_thread();
         }
         Self { queue, mic, stop, ended }
     }
@@ -448,10 +448,8 @@ fn serve(
 ) {
     let ShellConfig { bridge, notifier, deadline, mute_chord, shortcut_names, tray, .. } = config;
     let Given { clock, asked, news, missed, tray_missed } = given;
-    let bridge = match bridge.map_or_else(Bridge::start, Ok) {
-        Ok(bridge) => bridge,
-        Err(why) => return news.unstarted(why),
-    };
+    // Only the start of the bridge's thread can fail here: no bus is asked before the call below.
+    let Ok(bridge) = bridge.map_or_else(Bridge::start, Ok) else { return news.no_thread() };
     let stopped = stop.clone();
     let connect = move |buses: Buses| {
         unless_ended(stopped, async move {
@@ -461,7 +459,7 @@ fn serve(
         })
     };
     if let Err(why) = bridge.call(SESSION_BUS, deadline, connect) {
-        return news.unstarted(why);
+        return news.no_bus(why);
     }
     // The component never asks for the autostart entry, so the shell has no folder for it.
     let settings = LinuxShellSettings {
