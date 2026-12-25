@@ -32,13 +32,15 @@ fn paths_of(facts: &Facts, form: PathForm) -> Vec<String> {
     facts.paths.iter().map(one).collect()
 }
 
-/// The repositories of `facts`, each as `0 ~/job/.git job hooks`: the command, the git directory,
-/// whether it is the job's own, and whether it has hooks.
+/// The repositories of `facts`, each as `0 ~/job/.git job hooks programs`: the command, the git
+/// directory, whether it is the job's own, whether it has hooks and whether its settings may name
+/// programs.
 fn repositories_of(facts: &Facts, form: PathForm) -> Vec<String> {
     let one = |fact: &GitFact| {
         let job = if fact.job_repo { " job" } else { "" };
         let hooks = if fact.has_hooks { " hooks" } else { "" };
-        format!("{} {}{job}{hooks}", fact.command, shown(form, fact.git_dir.get()))
+        let programs = if fact.names_programs { " programs" } else { "" };
+        format!("{} {}{job}{hooks}{programs}", fact.command, shown(form, fact.git_dir.get()))
     };
     facts.git.iter().map(one).collect()
 }

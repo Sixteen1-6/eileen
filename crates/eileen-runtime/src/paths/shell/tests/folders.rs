@@ -204,19 +204,38 @@ fn the_git_files_of_a_worktree_and_of_a_submodule_are_followed() {
 }
 
 #[test]
-fn hooks_are_found_in_their_folder_and_in_the_configuration() {
+fn what_git_starts_by_itself_is_found_in_its_folders_and_in_its_settings() {
     let with = |name: &str, path: &str, text: &str| {
         let scratch = Scratch::new(name);
         scratch.repository("job/.git").write(path, text);
         scratch.repositories("git status", &["job/.git"])
     };
     let (none, some) = (["0 job/.git job"], ["0 job/.git job hooks"]);
+    let (program, both) = (["0 job/.git job programs"], ["0 job/.git job hooks programs"]);
     assert_eq!(with("sample", "job/.git/hooks/post-commit.sample", "x"), none);
     assert_eq!(with("hook", "job/.git/hooks/post-commit", "x"), some);
     let config = "job/.git/config";
-    assert_eq!(with("plain", config, "[core]\n\teditor = vi\n"), none);
+    assert_eq!(with("harmless", config, "[core]\n\tpager = less\n"), none);
     assert_eq!(with("path", config, "[core]\n\thooksPath = ../hooks\n"), some);
-    assert_eq!(with("include", config, "[include]\n\tpath = ../more\n"), some);
+    assert_eq!(with("include", config, "[include]\n\tpath = ../more\n"), both);
+    let filter = "[filter \"nbstripout\"]\n\tclean = python3 -m nbstripout\n";
+    assert_eq!(with("filter", config, filter), program);
+    assert_eq!(with("lfs", "job/.lfsconfig", "[lfs]\n\turl = https://example.com\n"), program);
+    let scratch = Scratch::new("submodule");
+    scratch.repository("job/.git").repository("job/.git/modules/libs/sub");
+    assert_eq!(scratch.repositories("git status", &["job/.git"]), none);
+    scratch.write("job/.git/modules/libs/sub/config", filter);
+    assert_eq!(scratch.repositories("git status", &["job/.git"]), program);
+}
+
+#[test]
+fn a_repository_of_plain_files_is_not_the_job_s_own() {
+    let scratch = Scratch::new("plain");
+    scratch.repository("job/.git").write("job/x/HEAD", "ref: refs/heads/main\n");
+    scratch.write("job/x/objects/a", "").write("job/x/refs/a", "");
+    scratch.write("job/x/config", "[diff]\n\texternal = ./y\n");
+    let expected = ["0 job/x programs"];
+    assert_eq!(scratch.repositories("git -C x diff", &["job/.git"]), expected);
 }
 
 #[cfg(unix)]
