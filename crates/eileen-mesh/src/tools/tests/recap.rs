@@ -146,6 +146,11 @@ fn a_recap_says_what_it_covers() {
     gone.after = 7;
     let gone = recap(&gone, spec::RECAP);
     assert_eq!((gone.until, gone.older), (99, 90));
+    // It wrote on while it was read. The next recap covers that.
+    let mut on = story(7, vec![said("eight")]);
+    on.agent.last = 20;
+    let on = recap(&on, spec::RECAP);
+    assert_eq!((on.until, on.older), (8, 0));
     // Its caller is ahead of an agent that knows less than it told once.
     let mut ahead = story(3, Vec::new());
     ahead.after = 20;
@@ -261,7 +266,7 @@ fn what_one_part_of_a_recap_does_not_want_another_one_gets() {
 #[test]
 fn only_the_oldest_uses_of_tools_are_left_out() {
     let long = "a".repeat(150);
-    let edits = ["one", long.as_str(), "three", "four"]
+    let edits = ["one", "one", long.as_str(), "three", "four"]
         .map(|file| used(file, "Edit", json!({"file_path": file})));
     let story = story(0, edits.to_vec());
     let all = recap(&story, spec::RECAP).tools;
@@ -269,7 +274,8 @@ fn only_the_oldest_uses_of_tools_are_left_out() {
         .map(|tokens| {
             let recap = recap(&story, tokens);
             assert!(all.starts_with(&recap.tools), "none is missing between them");
-            assert_eq!(recap.tools.len() + recap.more_tools as usize, 4);
+            let times: u32 = recap.tools.iter().map(|used| used.times).sum();
+            assert_eq!(times + recap.more_tools, 5, "each is shown or counted");
             recap.tools.len()
         })
         .collect();

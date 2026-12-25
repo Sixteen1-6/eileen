@@ -54,23 +54,26 @@ async fn a_ready_agent_is_told_at_once_beside_one_that_cannot_be_read() {
 #[tokio::test(start_paused = true)]
 async fn what_ended_a_wait_is_told_when_the_look_after_it_fails() {
     let world = World::new(&["Desk"]);
-    let agent = world.start("Desk", "take 5").await;
+    // Both are done in the same moment.
+    let agents = [world.start("Desk", "take 5").await, world.start("Desk", "take 5").await];
+    let [one, two] = &agents;
     // Each answer takes longer than that look, and longer than the recaps have.
     world.net.set(0, Way::Late(6));
-    let (waited, took) = world.wait(&[&agent], 120).await;
-    assert_eq!((took, ids(&waited, "ready")), (SECOND * 16, vec![agent.clone()]));
+    let (waited, took) = world.wait(&[one, two], 120).await;
+    assert_eq!((took, ids(&waited, "ready")), (SECOND * 16, agents.to_vec()));
     let recap = &waited["ready"][0];
     let nothing = (&json!(0), &recap["agent"]["last"]);
     assert_eq!((&recap["until"], &recap["older"]), nothing, "it could not be read");
 
     world.net.set(0, Way::There);
     world.net.only(0, name::LIST, Way::Silent);
-    let (waited, took) = world.wait(&[&agent], 120).await;
-    assert_eq!((took, &waited["ready"][0]["said"]), (SECOND * 5, &json!("took 5")));
+    let (waited, took) = world.wait(&[one, two], 120).await;
+    assert_eq!((took, ids(&waited, "ready")), (SECOND * 5, agents.to_vec()));
+    assert_eq!(waited["ready"][1]["said"], "took 5");
 
     world.net.set(0, Way::Restarted);
-    let (waited, took) = world.wait(&[&agent], 120).await;
-    assert_eq!((took, ids(&waited, "lost")), (SECOND * 5, vec![agent]));
+    let (waited, took) = world.wait(&[one, two], 120).await;
+    assert_eq!((took, ids(&waited, "lost")), (SECOND * 5, agents.to_vec()));
 }
 
 #[tokio::test(start_paused = true)]
