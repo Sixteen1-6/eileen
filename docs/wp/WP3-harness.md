@@ -1135,15 +1135,22 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
     CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
     folders leaves its folder to the commands after it
-    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24). So
-    after `cd sub` a `cat x` opened `sub/x` while `x` was judged. Following the folder would not be
-    enough, since two calls can be judged at once before either has run.
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24).
+    No worker has a shell yet. With one, a `cat x` after `cd sub` would open `sub/x` while `x` was
+    judged. Following the folder would not be enough, since two calls can be judged at once before
+    either has run.
   - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
     going back after each command. `cd sub && cat x` in one call works as before.
-  - `git status` and `git diff` run without asking and still wrote the repository's index as they
-    ended. `GIT_OPTIONAL_LOCKS=0` stops the first. The second asks for its lock without looking at
-    that (git v2.51.0, `builtin/diff.c`, `refresh_index_quietly`), and `diff.autoRefreshIndex=false`
-    stops it.
+  - `git status` and `git diff` are to run without asking. Both write the repository's index as
+    they end, and git then runs its `post-index-change` hook. `GIT_OPTIONAL_LOCKS=0` stops the
+    first. The second asks for its lock without looking at that (git v2.51.0, `builtin/diff.c`,
+    `refresh_index_quietly`), and `diff.autoRefreshIndex=false` stops it. Tried with git 2.54 in a
+    repository with such a hook: each ran it once before, and neither does now.
+  - The price of the last one, tried there too: a file that was written again with the same contents
+    is listed by `git diff --name-only`, `--name-status` and `--raw`, and `git diff --quiet
+    --no-ext-diff` ends with 1, until the next `git add` or commit. Before git 2.46 `--quiet` and
+    `--exit-code` do so by themselves (read in v2.43.0, `diff.c`). `git status` and the text of
+    `git diff` stay right.
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
 

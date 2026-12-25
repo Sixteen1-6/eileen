@@ -69,8 +69,8 @@ pub(super) const DENIED: [(&str, &str); 6] = [
     ("SERVICE_SECRET", "not-a-real-secret"),
 ];
 
-/// The variables Eileen sets in every session after the policy has run, whatever the user's
-/// environment held (`eileen_harness::session`).
+/// The variables Eileen sets in a worker's session, whatever the user's environment held
+/// (`eileen_harness::session`).
 const SESSION_VARS: [&str; 14] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
