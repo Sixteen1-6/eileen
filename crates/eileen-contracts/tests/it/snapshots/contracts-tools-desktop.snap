@@ -158,7 +158,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Where it goes."
         },
         "text": {
-          "description": "The text.",
+          "description": "The text, at most 2,000 characters.",
+          "maxLength": 2000,
           "type": "string"
         }
       },
@@ -181,8 +182,9 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         "wait_main_window_ms": {
-          "description": "Wait for its main window, ms.",
+          "description": "Wait for its main window, ms, 60,000 at most.",
           "format": "uint32",
+          "maximum": 60000,
           "minimum": 0,
           "type": [
             "integer",
@@ -413,7 +415,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "text": {
-          "description": "The text.",
+          "description": "The text, at most 2,000 characters.",
+          "maxLength": 2000,
           "type": "string"
         }
       },
@@ -444,11 +447,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "items": {
             "$ref": "#/$defs/WaitCondition"
           },
+          "maxItems": 4,
+          "minItems": 1,
           "type": "array"
         },
         "timeout_ms": {
-          "description": "How long, ms.",
+          "description": "How long, ms, 30,000 at most.",
           "format": "uint32",
+          "maximum": 30000,
           "minimum": 0,
           "type": "integer"
         }
@@ -2257,7 +2263,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Where it goes."
         },
         "text": {
-          "description": "The text.",
+          "description": "The text, at most 2,000 characters.",
+          "maxLength": 2000,
           "type": "string"
         }
       },
@@ -2282,8 +2289,9 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         "wait_main_window_ms": {
-          "description": "Wait for its main window, ms.",
+          "description": "Wait for its main window, ms, 60,000 at most.",
           "format": "uint32",
+          "maximum": 60000,
           "minimum": 0,
           "type": [
             "integer",
@@ -2652,7 +2660,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "text": {
-          "description": "The text.",
+          "description": "The text, at most 2,000 characters.",
+          "maxLength": 2000,
           "type": "string"
         }
       },
@@ -2986,11 +2995,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "items": {
             "$ref": "#/$defs/WaitCondition"
           },
+          "maxItems": 4,
+          "minItems": 1,
           "type": "array"
         },
         "timeout_ms": {
-          "description": "How long, ms.",
+          "description": "How long, ms, 30,000 at most.",
           "format": "uint32",
+          "maximum": 30000,
           "minimum": 0,
           "type": "integer"
         }
