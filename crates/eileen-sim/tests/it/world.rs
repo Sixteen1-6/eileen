@@ -238,7 +238,7 @@ fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
 /// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
-    let mut world = world_with("default", Faults::every(&[BRAIN_CRASH, BRAIN_NO_START]).unwrap());
+    let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());
     settle(&mut world, LOAD_MS);
     say(&mut world, 1, "Eileen, tell me about rivers");
     settle(&mut world, 1_500);

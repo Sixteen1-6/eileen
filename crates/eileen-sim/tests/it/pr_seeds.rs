@@ -5,10 +5,13 @@
 //! profile cannot be listed without its tests, or the other way round. The same seeds run the
 //! handoffs to screen drivers, which have a world of their own (`eileen_sim::handoff`).
 
+use std::collections::BTreeSet;
+
 use eileen_sim::Profile;
+use eileen_sim::faults::SITES;
 use eileen_sim::handoff::{self, Fault, TURNS};
 use eileen_sim::profile::names;
-use eileen_sim::run::{PR_SEEDS, doublecheck};
+use eileen_sim::run::{PR_SEEDS, doublecheck, run_seed};
 
 /// Runs `seed` of `profile` twice; fails on a broken invariant or two traces.
 fn check(profile: &str, seed: u64) {
@@ -120,6 +123,24 @@ profiles! {
 }
 
 with_seeds!(handoff_tests!);
+
+/// What the invariants say of a brain that fails holds for nothing unless a seed makes one fail in
+/// each way. This profile has every fault on.
+#[test]
+fn the_seeds_reach_every_fault_of_the_brain() {
+    let profile = Profile::load("flaky-sidecars").unwrap();
+    let sites = SITES.iter().map(|(site, _)| *site);
+    let mut left: BTreeSet<_> = sites.filter(|site| site.starts_with("sim.brain.")).collect();
+    for seed in PR_SEEDS {
+        if left.is_empty() {
+            break;
+        }
+        for fault in run_seed(&profile, *seed, None).unwrap().faults {
+            left.remove(fault.site.as_str());
+        }
+    }
+    assert_eq!(left, BTreeSet::new(), "no seed reaches these");
+}
 
 #[test]
 fn every_pull_request_seed_and_profile_has_a_test() {

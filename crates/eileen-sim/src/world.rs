@@ -796,9 +796,6 @@ impl World {
                     | BrainCmd::Start { .. }
                     | BrainCmd::Stop { .. } => BrainTurn::default(),
                 };
-                if matches!(cmd, BrainCmd::Start { .. }) && fault!(self, "sim.brain.no_start") {
-                    self.brain.fail_next_start();
-                }
                 self.brain_life.command(now, cmd, self.brain.instance(BrainSlot::Primary));
                 self.brain.command(now, cmd, pace, &mut self.due);
             }
@@ -882,7 +879,11 @@ impl World {
             brain.dispatch_pct > 0 && self.parts_rng.chance(u32::from(brain.dispatch_pct), 100);
         let stall = fault!(self, "sim.brain.stall").then_some(u64::from(brain.stall_ms));
         let fail = fault!(self, "sim.brain.fail");
-        let crash = fault!(self, "sim.brain.crash");
+        let no_start = fault!(self, "sim.brain.no_start");
+        if no_start {
+            self.brain.fail_next_start();
+        }
+        let crash = fault!(self, "sim.brain.crash") || no_start;
         let empty = fault!(self, "sim.brain.empty");
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),

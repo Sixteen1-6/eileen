@@ -661,22 +661,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
   something for it. And it is taken back only for what takes its place: a newer question, a command,
   or its own deep answer. Each rule is judged in the step that can break it, with no time limit on an
   answer, since how long a brain may be silent is the harness's own deadline.
-  What it showed in the core, each kept as a regression file:
+  What it showed in the core, with the runs that broke it kept as regression files:
   - A model may end a turn well with no text, above all after a tool's result, and Eileen said
     nothing. Now she says what the core did for the brain in that turn, at most eight things, each in
-    the sentence it already had for it ("Starting the hello file.", "Cancelled the river report."),
+    the sentence it already had for it ("Started the hello file.", "Cancelled the river report."),
     and otherwise why the turn failed, or the apology. What was done goes before why it failed,
-    since a reason asks the user to ask again, which would do it twice. A lookup that nobody asked
-    for is not among it. Words that may not have been for her are greyed instead, as before.
-  - A question typed while she was muted or without her speech process gave no sign that it was
-    taken: no earcon sounds then, and an older answer could stay on the HUD's line as if it were the
-    new one's. Now the line says "Thinking...", as it did during a call.
-  So that the seeds reach all this, the simulated brain can end a turn with no text
-  (`sim.brain.empty`), after its tool calls, and exit in place of its `Ready` (`sim.brain.no_start`),
-  each time for the next reason a start can fail for. As in the harness, a question taken back
-  before its process was asked gives nothing at all. And two of the generator's phrases sound like a
-  follow-up now, so the seeds have turns that the core is unsure of: the brain answers the one and
-  ignores the other, which is talk to someone else.
+    since a reason asks the user to ask again, which would do it twice. A job is told of as it is by
+    then: one that was cancelled since did not start, and a lookup that found nothing says so. A
+    lookup that nobody asked for is left out. Words that may not have been for her are greyed
+    instead, as before.
+  - A reply of marks alone, such as "...", an emoji or an empty code fence, passed for an answer,
+    though the voice is silent on it. Text without a letter or a digit is now left out everywhere:
+    of her speech, the HUD, a deep answer and the rest that "go on" plays.
+  - An answer for the screen alone that the panel shows already changed nothing, so nothing said that
+    it came. Now she says "The answer is still on the HUD."
+  - A question typed while she was muted or without her speech process could leave an older answer
+    on the HUD's line, as if it were the new one's, and a muted Eileen sounds no earcon either. Now
+    the line says "Thinking...", as it did during a call, and the rest of a reply that was stopped
+    for the question does not cover it.
+  - "Go on" while she could not speak cut off the answer that was coming on the HUD, for what was
+    left of an older one, or for the same words once more when a mute had cut that very answer. Now
+    an answer that begins on the HUD ends what was left of the one before, as one that she begins to
+    speak always did, and "go on" lets it finish there.
+  So that the seeds reach all this, the simulated brain can end a turn with no words
+  (`sim.brain.empty`: nothing at all, or only marks), after its tool calls, and fail to start
+  (`sim.brain.no_start`: its process exits during a turn, and the next one in place of its `Ready`),
+  for the next reason each time. A test holds the seeds to every fault of the brain. As in the
+  harness, a question taken back before its process was asked gives nothing at all. And two of the
+  generator's phrases sound like a follow-up now, so the seeds have turns that the core is unsure
+  of: the brain answers the one and ignores the other, which is talk to someone else.
   Those turns showed a flaw in the runs themselves. After a restart of the core the user's open turn
   went on, though the speech process that gave it its ID goes with the old core. The new core, which
   had not heard it start, then routed speech from a call (invariant 9, `flaky-sidecars`, seed 6024).
@@ -697,7 +710,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   parts still have to send is in a queue the check can read, so whether a question will end is known
   when it is asked, with no bound to tune and in the step that loses it.
   Not covered: a command such as "what time is it" still drops a question that waits for its answer,
-  as the core is built to, and a core that restarts lets its question go with its brain.
+  as the core is built to, and a core that restarts lets its question go with its brain. A brain that
+  says "Let me check that." before a tool call and nothing after its result counts as having
+  answered. A request that the core refused gets the apology, although the brain got a better
+  sentence for it ("I can't find that job."). And "go on" after an unmute says what was left when
+  she was muted and ends the reply there: what came on the HUD since is not said.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
   `eileen-sim::world::tests::invariant_18_catches_a_question_that_nobody_ends`,
   `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls`,
@@ -707,8 +724,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::addressee::a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers`,
   `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
   `eileen-sim::run::tests::a_turn_that_a_core_restart_cut_short_is_never_heard_of_again`,
-  `eileen-core::tests::no_answer::*` and
-  `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`.
+  `eileen-sim::it::pr_seeds::the_seeds_reach_every_fault_of_the_brain`,
+  `eileen-core::tests::no_answer::*`,
+  `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`,
+  `eileen-core::tests::screen::*`, `eileen-core::clauses::tests::marks_go_out_only_with_words`,
+  `eileen-core::tests::barge_in::go_on_plays_no_rest_older_than_the_answer_on_the_hud` and
+  `eileen-core::tests::barge_in::go_on_lets_an_answer_that_was_cut_finish_on_the_hud`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -865,7 +886,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the start of a reply is what the user reads first.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
-  unmutes before playback reports the stop. The unheard part stays available for "go on".
+  unmutes before playback reports the stop. The unheard part stays available for "go on" until the
+  brain's next answer begins.
 - A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
   for it, so a closed utterance ends with its last clause that has sound, or at once when none
   has. The words of such a clause were not heard: they go to the HUD and are left out of
