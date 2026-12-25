@@ -212,11 +212,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Reading a few elements again needs a port method, which the amendment proposes, and calling all
   this needs the server.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
-  lists the tools it has: `desktop_state` and `desktop_windows` so far. An answer is text for the
-  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
-  and what it tells was so at one moment. A private window shows its app and its place alone, and
-  what could not be read is named. A property test compares it with a user who turns to other
-  windows, pages and fields while it reads. Next come `desktop_tree` and `desktop_selection`, then
+  lists the tools it has: `desktop_state`, `desktop_windows`, `desktop_tree` and
+  `desktop_selection` so far. An answer is text for the model, within the tool's budget, and the
+  tool's result struct. Each call reads the desktop anew, and what it tells was so at one moment. A
+  private window shows its app and its place alone, and what could not be read is named. A property
+  test compares it with a user who turns to other windows, pages and fields while it reads. A state
+  has a number, and a caller who gives it back learns whether anything has changed. What was read of
+  a window is kept for its caller, and an app that hangs is left alone for a while. Next come
   `desktop_wait_for`, the actions, and the sidecar's wire. Until then the binary says that it is not
   built yet.
 
@@ -853,6 +855,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `Show` needs. The host of the page in a browser window, which decides the tier of an action
     there. The caret and what the user referred to last (`recent_references`), which only reports
     tell.
+
+- What is inside a window, and the marked text (`wp5/server-inside`), after reading how the same two
+  projects read them:
+  - **Read.** cua
+    ([its answer to a repeated read](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs#L1-L45),
+    [the number of what a window shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/ui_tree_revision.rs#L4-L24),
+    [an app that does not answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L32),
+    [why a window reads as empty](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs#L1319-L1344),
+    MIT) and Peekaboo
+    ([the field with the focus, read before and after its text](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/DetachedExactWindowFocusReader.swift#L255-L299),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, a number that stays while a read shows the same and goes up when it does
+    not, and an answer of one line when it is still the one that the caller has. Also from cua,
+    that a window which gave no elements is never told as an empty one. From Peekaboo, that a field
+    counts only when it is the same one before and after its text is read.
+  - **Better here.** cua counts its reads from 1 in every process, so a number from before a restart
+    comes to mean another read. Here the host draws the first one at random, for reads and for
+    states. An app that hangs costs cua's caller the whole wait again at each call. Here the next one
+    is told at once that the app is not answering, and other apps are read meanwhile. A read of
+    Eileen's own window, of the Claude app's or of a private one is refused before anybody asks for
+    it. So is one that is hidden or on another desktop, which would read as an empty window. What
+    was read counts only when the window it starts with is the one that the call named.
+  - **The number of a state** is the owner's wish: they use the same computer at the same time. It
+    is one for all callers and compares all that a look found, but for the time. A change is told as
+    the whole state again, which is short, and not as a list of changes: nobody would keep that true
+    between two looks. The contract still says that `since_seq` gives the changes alone. An
+    amendment corrects it.
+  - **Bounds.** A read that is kept has a million characters of names at most, and after that 120
+    for each, because a page can give an element any name.
+  - For the backend: a window that cannot be read is an error, never a tree without elements, and a
+    tree starts with the window itself. So does what has the focus: an error, not nothing, when the
+    app has not said. `Automation::tree` and the marked text give an app's own words, already
+    through `sanitize`. The server asks `hangs` before each read and notes how it ended, by the
+    process alone, since the port does not say which thread answers for a window. The app in front
+    has 2 s for each question about the marked text when a call asks for that alone.
+  - **Stays open.** The clipboard: the port has to give the marks that keep copied data private with
+    the text, in one open, and until it does a call that allows the clipboard is told that it cannot
+    be read. Whose the marked text is: a method that takes the window, or the element that had the
+    focus, would let the backend read the text from that element alone, as Peekaboo does. Both are
+    for the amendment that comes with the backend.
 
 ## Outcome
 

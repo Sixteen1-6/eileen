@@ -4,16 +4,20 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Content, Rung};
+use eileen_contracts::core_io::{Content, Rung, Verification};
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Rect, Selection,
-    SelectionSource, WindowInfo, WindowRef,
+    SelectionSource, Selector, WindowInfo, WindowRef,
 };
 use eileen_contracts::ids::{ConnectorId, MonoTime, Untrusted, WallTime};
-use eileen_contracts::jobs::ObservedSource;
+use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::ResultBudget;
-use eileen_platform::{Deadline, FakeGrounding, Grounding, PlatformError, Subscription};
+use eileen_platform::{
+    Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
+    FakeAutomation, FakeGrounding, Grounding, PlatformError, Subscription, TreeLimits,
+};
 use eileen_stdx::clock::Clock;
+use eileen_trace::redact::Redactor;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -23,8 +27,12 @@ use super::{Answer, Call, Server, Setup, lock};
 use crate::specs::{CONNECTOR, LONGEST, specs};
 use crate::state::reference_to;
 
+mod inside;
 mod look;
 mod moments;
+
+/// The number before that of the first state, and that of the first read.
+const FIRST: u32 = 40;
 
 /// Time as tokio has it, which stands still in a test until everything waits.
 struct TokioClock(Instant);
@@ -35,7 +43,7 @@ impl Clock for TokioClock {
     }
 
     fn wall(&self) -> WallTime {
-        WallTime(1_800_000_000_000_000)
+        WallTime(1_800_000_000_000_000 + i64::try_from(self.0.elapsed().as_micros()).unwrap())
     }
 }
 
@@ -43,9 +51,13 @@ impl Clock for TokioClock {
 #[derive(Default)]
 struct Screen {
     fake: FakeGrounding,
+    /// What is in the windows.
+    inside: FakeAutomation,
     /// What it answers to a question instead.
     fails: Mutex<BTreeMap<&'static str, PlatformError>>,
     asked: Mutex<Vec<&'static str>>,
+    /// How long the app in front takes for each question.
+    takes: Mutex<Duration>,
     /// What happens right after it has found an answer, with how many questions there were by then.
     happens: Mutex<Option<Happens>>,
 }
@@ -67,6 +79,12 @@ impl Screen {
             *lock(&self.happens) = Some(happens);
         }
         lock(&self.fails).get(question).cloned().map_or(answer, Err)
+    }
+
+    /// What the app in front answers, if the caller waits long enough for it.
+    fn in_time<T>(&self, deadline: Deadline, answer: T) -> Result<T, PlatformError> {
+        let is_late = *lock(&self.takes) > deadline.budget();
+        if is_late { Err(PlatformError::DeadlineExceeded { call: "the app" }) } else { Ok(answer) }
     }
 
     /// The questions asked since the last time.
@@ -119,6 +137,17 @@ impl Screen {
         *lock(&self.fake.focused) = Some(element);
         *lock(&self.fake.selection) = Some(marked(text));
     }
+
+    /// Puts these elements in a window, right under it.
+    fn fill(&self, window: &WindowInfo, elements: &[ElementInfo]) {
+        let whole = element(window, "Window", window.title.get());
+        let nodes = [&whole].into_iter().chain(elements).zip(0_i32..).map(|(info, at)| {
+            let handle = ElementHandle { hwnd: window.hwnd, runtime_id: vec![at] };
+            ElementNode { handle, parent: (at > 0).then_some(0), info: info.clone() }
+        });
+        let tree = ElementTree { nodes: nodes.collect(), truncated: false };
+        lock(&self.inside.trees).insert(window.hwnd, tree);
+    }
 }
 
 impl Grounding for Screen {
@@ -139,8 +168,9 @@ impl Grounding for Screen {
     }
 
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
-        assert!(deadline.budget() < Duration::from_secs(1), "the user waits");
-        self.answer("focus", self.fake.focused_element(deadline))
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        let focused = self.in_time(deadline, self.fake.focused_element(deadline)?);
+        self.answer("focus", focused)
     }
 
     fn element_from_point(
@@ -157,8 +187,9 @@ impl Grounding for Screen {
         deadline: Deadline,
     ) -> Result<Option<Selection>, PlatformError> {
         assert!(!allow_clipboard, "nobody opens the clipboard");
-        assert!(deadline.budget() < Duration::from_secs(1), "the user waits");
-        self.answer("selection", self.fake.selection(allow_clipboard, deadline))
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        let marked = self.in_time(deadline, self.fake.selection(allow_clipboard, deadline)?);
+        self.answer("selection", marked)
     }
 
     fn presentation_state(&self) -> Result<PresentationState, PlatformError> {
@@ -181,6 +212,40 @@ impl Grounding for Screen {
     }
 }
 
+impl Automation for Screen {
+    fn tree(
+        &self,
+        hwnd: i64,
+        limits: TreeLimits,
+        deadline: Deadline,
+    ) -> Result<ElementTree, PlatformError> {
+        assert!(deadline.budget() < LONGEST, "the caller still waits");
+        self.answer("tree", self.inside.tree(hwnd, limits, deadline))
+    }
+
+    fn invoke(&self, _: &ElementHandle, _: Deadline) -> Result<Verification, PlatformError> {
+        panic!("what only looks presses nothing")
+    }
+
+    fn set_value(
+        &self,
+        _: &ElementHandle,
+        _: &str,
+        _: Deadline,
+    ) -> Result<Verification, PlatformError> {
+        panic!("what only looks writes nothing")
+    }
+
+    fn find(
+        &self,
+        _: i64,
+        _: &Selector,
+        _: Deadline,
+    ) -> Result<Vec<ElementCandidate>, PlatformError> {
+        panic!("an element is found in what was read")
+    }
+}
+
 /// A server with the desktop that it looks at.
 struct Desktop {
     screen: Arc<Screen>,
@@ -198,19 +263,27 @@ impl Desktop {
         let screen = Arc::<Screen>::default();
         let server = Server::new(Setup {
             grounding: Arc::<Screen>::clone(&screen),
+            automation: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now())),
+            redactor: Arc::new(Redactor::new()),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
+            first: FIRST,
         });
         Self { screen, server: server.unwrap() }
     }
 
-    /// Calls a tool, and holds its answer to the tool's budget.
+    /// Calls a tool as the user's own session does.
     async fn call(&self, tool: &str, args: Value) -> Answer {
-        let args = Untrusted::new(args);
-        let answer = self.server.call(Call { tool: tool.parse().unwrap(), args }).await;
+        self.call_as(CallOrigin::Session, tool, args).await
+    }
+
+    /// Calls a tool, and holds its answer to the tool's budget.
+    async fn call_as(&self, caller: CallOrigin, tool: &str, args: Value) -> Answer {
+        let call = Call { caller, tool: tool.parse().unwrap(), args: Untrusted::new(args) };
+        let answer = self.server.call(call).await;
         let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
         if let Some(spec) = specs.iter().find(|spec| spec.name.as_str() == tool) {
-            let count = ResultBudget::count(&text(&answer));
+            let count = ResultBudget::count(&numbered(&answer));
             assert!(count <= usize::from(spec.budget.tokens()), "{tool}: {count} tokens");
         }
         assert_eq!(answer.result.is_error, answer.result.output.is_none());
@@ -233,11 +306,18 @@ impl Desktop {
     }
 }
 
-fn text(answer: &Answer) -> String {
+fn numbered(answer: &Answer) -> String {
     let [Content::Text(text)] = answer.result.content.as_slice() else {
         panic!("{:?}", answer.result.content)
     };
     text.get().clone()
+}
+
+/// The text of an answer. A state has its number on a line of its own before that.
+fn text(answer: &Answer) -> String {
+    let text = numbered(answer);
+    let rest = text.strip_prefix("seq ").and_then(|text| text.split_once('\n'));
+    rest.map(|(_, rest)| rest.to_owned()).unwrap_or(text)
 }
 
 /// All that an answer holds, for the model and for a recipe.
@@ -312,10 +392,24 @@ fn every_window() -> Value {
     json!({ "include_minimized": true })
 }
 
+/// A call for the marked text, and whether what was copied will do.
+fn copied(allow_clipboard: bool) -> Value {
+    json!({ "allow_clipboard": allow_clipboard })
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_tool_that_is_listed_is_answered_and_no_other() {
     let desktop = Desktop::new();
-    let calls = [("desktop_state", summary()), ("desktop_windows", every_window())];
+    let notes = window(1, "notepad.exe", "Notes");
+    desktop.screen.show(std::slice::from_ref(&notes));
+    desktop.screen.fill(&notes, &[]);
+    desktop.screen.focus(element(&notes, "Edit", "Body"), "milk");
+    let calls = [
+        ("desktop_state", summary()),
+        ("desktop_windows", every_window()),
+        ("desktop_tree", json!({ "hwnd": 1 })),
+        ("desktop_selection", copied(false)),
+    ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
     let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
     assert_eq!(listed, calls.iter().map(|(tool, _)| *tool).collect::<Vec<_>>());
@@ -323,7 +417,10 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         desktop.say(tool, args).await;
         // What is wrong can repeat what the caller wrote, as it is.
         let text = "\u{202e}x".repeat(5_000);
-        for args in [json!(text), json!({ "detail": text, "include_minimized": text })] {
+        let wrong = json!({
+            "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
+        });
+        for args in [json!(text), wrong] {
             let why = desktop.refuse(tool, args).await;
             assert!(why.starts_with("the arguments do not fit the tool: "), "{tool}: {why}");
             assert!(why.len() < 400 && !why.contains('\u{202e}'), "{tool}: {why}");
@@ -338,7 +435,12 @@ async fn what_the_system_says_went_wrong_is_as_clean_and_as_short_as_an_answer()
     let desktop = Desktop::new();
     let detail = "\u{202e}x".repeat(5_000);
     desktop.screen.fail("windows", PlatformError::Io { what: "the windows", detail });
-    for (tool, args) in [("desktop_state", summary()), ("desktop_windows", every_window())] {
+    for (tool, args) in [
+        ("desktop_state", summary()),
+        ("desktop_windows", every_window()),
+        ("desktop_tree", json!({ "hwnd": 1 })),
+        ("desktop_selection", copied(false)),
+    ] {
         let why = desktop.refuse(tool, args).await;
         assert!(why.contains("the windows") && why.contains("xxx"), "{tool}: {why}");
         assert!(why.len() <= 300 && !why.contains('\u{202e}'), "{tool}: {why}");

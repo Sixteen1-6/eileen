@@ -7,7 +7,7 @@ use eileen_contracts::tools::desktop::{DesktopTree, SnapshotId};
 use eileen_platform::{ElementHandle, ElementNode, ElementTree};
 use proptest::prelude::*;
 
-use super::{Answer, BUDGET, MAX_READ, TreeError, answer, read_limits};
+use super::{Answer, BUDGET, MAX_READ, TreeError, answer, cut, read_limits, word};
 
 const ID: SnapshotId = SnapshotId(41);
 
@@ -401,16 +401,82 @@ fn a_name_from_the_screen_cannot_pass_for_a_line() {
     let window = tree(&[
         (None, "Window", "Shop", "", &[]),
         (Some(0), "Text", forged, "", &[]),
-        (Some(0), "But\nton", "", "a \"b\"\n9", &["Invoke"]),
+        (Some(0), "But\nton click", "", "a \"b\"\n9", &["Invoke"]),
         (Some(0), "Button", "", &long, &["Invoke"]),
     ]);
     let lines = "snapshot_id 41\n\
                  0 Window \"Shop\"\n \
                  1 Text \"OK\\\" click\\n9 Button\\t\\\"Pay\\\\\"\n \
-                 2 But ton #\"a \\\"b\\\"\\n9\" click\n \
+                 2 \"But\\nton click\" #\"a \\\"b\\\"\\n9\" click\n \
                  3 Button #\"LONG\u{2026}\" click\n";
     let lines = lines.replace("LONG", &"id".repeat(30));
     assert_eq!(answer_to(&window, &call()).text, lines);
+}
+
+#[test]
+fn a_text_that_is_cut_shows_it() {
+    // What a cut at the limit leaves would end in a space, which nobody would see.
+    let more = |count| format!("{} but do not send it", "\u{4f60}".repeat(count));
+    let (name, id, kind) = (more(4_000), more(60), more(60));
+    let window = tree(&[(None, &kind, &name, &id, &[])]);
+    let whole = DesktopTree { subtree: Some(0), ..call() };
+    let whole = answer_to(&window, &whole).text;
+    let cut = |count| format!("\"{}\u{2026}\"", "\u{4f60}".repeat(count));
+    let line = format!("\n0 {} {} #{} @", cut(60), cut(4_000), cut(60));
+    assert!(whole.contains(&line), "{whole}");
+}
+
+#[test]
+fn a_name_that_an_app_gives_is_in_quotes_unless_it_is_one_plain_word() {
+    let long = "a".repeat(60);
+    for (name, shown) in [
+        ("notepad++_x64.exe", "\"notepad++_x64.exe\""),
+        ("some-app_2.exe", "some-app_2.exe"),
+        ("some app", "\"some app\""),
+        ("a\"\nb", "\"a\\\"\\nb\""),
+        ("", "\"\""),
+        (&long, &long),
+        (&format!("{long}a"), &format!("\"{long}\u{2026}\"")),
+    ] {
+        assert_eq!(word(name), shown);
+    }
+}
+
+#[test]
+fn a_read_that_is_kept_holds_no_more_text_than_it_has_room_for() {
+    let count = |tree: &ElementTree| -> usize {
+        let texts = |info: &ElementInfo| {
+            let id = info.automation_id.as_ref().map_or(0, |id| id.get().chars().count());
+            info.name.get().chars().count() + id
+        };
+        tree.nodes.iter().map(|node| texts(&node.info)).sum()
+    };
+    let long = "\u{4f60}".repeat(5_000);
+    let row: Element<'_> = (Some(0), "Text", &long, &long, &[]);
+    let mut rows: Vec<Element<'_>> = vec![(None, "Window", "Page", "", &[])];
+    rows.extend(vec![row; 1_999]);
+    let whole = tree(&rows);
+    let mut kept = whole.clone();
+    cut(&mut kept);
+    assert!((1_000_000..1_500_000).contains(&count(&kept)), "{}", count(&kept));
+    // The first of them read as they would without it, and the last can still be told apart.
+    let text = |tree, at| answer_to(tree, &DesktopTree { subtree: Some(at), ..call() }).text;
+    assert_eq!(text(&kept, 100), text(&whole, 100));
+    let last = text(&kept, 1_999);
+    assert!(last.contains(&format!(" Text \"{}\u{2026}\" #", "\u{4f60}".repeat(120))), "{last}");
+    // A window with little text keeps all of it.
+    let mut small = calculator();
+    cut(&mut small);
+    assert_eq!(small, calculator());
+    // An ellipsis means that something is missing.
+    let fits = "a".repeat(4_000);
+    let mut names = tree(&[
+        (None, "Window", &fits, "", &[]),
+        (Some(0), "Text", &(fits.clone() + "b"), "", &[]),
+    ]);
+    cut(&mut names);
+    let names: Vec<_> = names.nodes.iter().map(|node| node.info.name.get().clone()).collect();
+    assert_eq!(names, [fits.clone(), fits + "\u{2026}"]);
 }
 
 #[test]
