@@ -108,7 +108,8 @@ fn a_call_starting_while_a_stop_report_is_owed_answers_the_waiting_request_on_th
 fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_release() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. "))).remove(0);
+    h.step(done(turn));
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
     h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     h.step(microphone(true));
@@ -120,7 +121,30 @@ fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_relea
         h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
     assert_silent(&effects);
     assert_eq!(h.hud_line(), Some("water to the sea."), "asked during the call, so on screen");
+    let effects = h.say("Eileen, go on");
+    let rest = Some(vec!["water to the sea.".to_owned()]);
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "asked again, so said");
     assert_eq!(h.core.turns().rest(), None, "the rest was taken once");
+}
+
+/// Words said in a call are answered on the HUD, also when they reach the core after it. The answer
+/// that the call cut stands there whole, so "go on" has nothing to add to it.
+#[test]
+fn a_go_on_from_a_call_leaves_the_answer_that_the_call_cut_whole_on_the_hud() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(microphone(true));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    h.step(delta(turn, "shape valleys."));
+    h.step(done(turn));
+    let words = TurnId::from_parts(7, 7);
+    let started = VoiceEvent::SpeechStarted { turn: words, source: 0, replayed: false, frame: 0 };
+    h.step(Input::Voice(started));
+    h.step(microphone(false));
+    assert_silent(&h.step(Input::Voice(end_of_turn(words, "Eileen, go on"))));
+    assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
 }
 
 #[test]
@@ -143,7 +167,8 @@ fn a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release() {
     assert!(message.contains("[heard] Eileen, tell me about lakes"), "{message}");
     assert!(message.contains("they heard: \"Rivers carry wa\""), "{message}");
     assert_eq!(h.core.brain.live_words(), None, "the call's words are not kept once sent");
-    assert_eq!(h.hud_line(), Some("water to the sea."), "the unheard part of the old reply");
+    assert_eq!(h.hud_line(), Some("Thinking..."), "the old reply is no answer to this one");
+    assert_eq!(h.core.turns().rest(), Some("water to the sea."), "its rest waits for \"go on\"");
     assert_silent(&h.step(delta(sent, "Lakes hold still water. ")));
     assert_eq!(h.hud_line(), Some("Lakes hold still water."), "the new reply stays on screen");
 }
@@ -456,13 +481,13 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     h.step(Input::Worker(deep, worker_ready()));
     h.step(Input::Worker(other, worker_ready()));
     h.step(microphone(true));
-    let summary = Untrusted::new(controls(MAX_LINE_BYTES));
+    let summary = Untrusted::new(format!("a{}", controls(MAX_LINE_BYTES)));
     h.step(Input::Worker(
         deep,
         WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
     ));
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let sentence = format!("{}. ", controls(60));
+    let sentence = format!("a{}. ", controls(60));
     for _ in 0..=LINE_MAX_BYTES / sentence.len() {
         h.step(delta(turn, &sentence));
     }

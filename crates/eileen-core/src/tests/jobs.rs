@@ -385,7 +385,8 @@ fn a_completed_job_is_announced_once_after_a_second_of_quiet() {
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).unwrap();
     h.step(Input::Worker(session, worker_ready()));
-    h.step(done(turn));
+    let said = h.step(done(turn));
+    h.hear(&said);
     let effects = h.step(Input::Worker(
         session,
         WorkerEvent::TurnDone {
@@ -396,7 +397,7 @@ fn a_completed_job_is_announced_once_after_a_second_of_quiet() {
     ));
     assert!(events(&effects).iter().any(|e| matches!(e, BusEvent::JobCompleted { .. })), "done");
     assert!(effects.contains(&Effect::Worker(session, WorkerCmd::Cancel)), "the session ends");
-    assert!(spoken(&effects).is_empty(), "the brain only just went quiet: {effects:?}");
+    assert!(spoken(&effects).is_empty(), "she only just went quiet: {effects:?}");
     let (timer, at) = timer_set(&effects).expect("a second of quiet");
     h.now_ms = at.0 / 1_000_000;
     let effects = h.step(Input::Timer(timer));

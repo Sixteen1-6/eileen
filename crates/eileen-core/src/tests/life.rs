@@ -515,3 +515,20 @@ fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
         Some("Rivers carry water to the sea. They shape valleys. They feed lakes. And they end.")
     );
 }
+
+/// Asked before the device has reported where the mute cut her, "go on" is about words that are on
+/// the HUD by then, with the end that her speech process lost after them.
+#[test]
+fn go_on_right_after_a_mute_leaves_what_speech_lost_on_the_hud() {
+    let (mut h, _) = up();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let effects = h.step(delta(turn, "Rivers carry water to the sea. They shape valleys. "));
+    let (speak, _) = spoken(&effects).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 20, samples: 900 }));
+    h.step(done(turn));
+    h.step(exited());
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(typed("go on"));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 0 }));
+    assert_eq!(h.hud_line(), Some("Rivers carry water to the sea. They shape valleys."));
+}

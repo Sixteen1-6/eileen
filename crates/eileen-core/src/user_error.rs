@@ -53,8 +53,9 @@ pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
     })
 }
 
-/// What [`brain_stopped`] says, which is also the answer to a question the exit ended. That
-/// question is not asked again by itself, so each sentence says what to do next.
+/// What [`brain_stopped`] says, which is also the answer to a question the exit ended, unless
+/// something was said or done for it by then. That question is not asked again by itself, so each
+/// sentence says what to do next.
 ///
 /// The CLI is looked for once, as Eileen starts, and an update can put it in another folder, so
 /// one that is missing or too old needs a new start of hers. So does a setting, which the harness
