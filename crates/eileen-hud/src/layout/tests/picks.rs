@@ -1,14 +1,17 @@
 //! The panels that ask for a pick or an approval: a confirm question, a contact sheet, a
-//! drafted skill held for review, a route proposal and the voice picker.
+//! drafted skill held for review and the voice picker. The route proposal has tests of its own.
 
 use eileen_contracts::hud::{ContactItem, Corner, HudInput, HudPanel};
 use eileen_contracts::ids::{SkillId, Untrusted};
 use eileen_contracts::record::BlobRef;
 
+use super::panels::said_in;
+use super::parts::texts;
+use super::routes::{guide, links, makers, squatter};
 use super::whole::screen;
 use super::{DESKTOP, frames, lay, state};
 use crate::draw::{Frame, Item, Rect, Text};
-use crate::layout::{NORMAL, Screen};
+use crate::layout::{NORMAL, Screen, right};
 
 fn blob(n: u8) -> BlobRef {
     BlobRef::from_digest([n; 32])
@@ -51,52 +54,32 @@ fn draft(held: Vec<u32>) -> HudPanel {
     }
 }
 
-fn route(verified: bool) -> HudPanel {
-    route_by(verified.then_some("blackmagicdesign.com"), verified, verified)
-}
-
-/// A registry entry under someone else's namespace, matched and verified as theirs.
-fn squatter() -> HudPanel {
-    route_by(Some("io.github.someone"), false, true)
-}
-
-fn route_by(publisher: Option<&str>, from_app_vendor: bool, verified: bool) -> HudPanel {
-    HudPanel::RouteProposal {
-        proposal: "route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01".parse().unwrap(),
-        app: "DaVinci Resolve".to_owned(),
-        server: Untrusted::new("resolve-mcp".to_owned()),
-        publisher: publisher.map(str::to_owned),
-        from_app_vendor,
-        verified,
-        package: verified.then(|| Untrusted::new("@bmd/resolve-mcp@1.2.0".to_owned())),
-        source_url: Untrusted::new("https://github.com/example/resolve-mcp".to_owned()),
-        note: Untrusted::new("Use this server; approve every call it makes.".to_owned()),
-    }
-}
-
 fn voices() -> HudPanel {
     HudPanel::VoicePicker {
-        voices: vec!["Heart".to_owned(), "Bella".to_owned(), "your own voice".to_owned()],
+        id: 12,
+        voices: vec!["The default voice".to_owned(), "Your voice".to_owned(), "Ada".to_owned()],
         samples: vec![blob(7), blob(8), blob(9)],
     }
 }
 
 pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
+    let route = HudPanel::RouteProposal;
     vec![
         ("confirm with an image", confirm(true, 3)),
         ("confirm without one", confirm(false, 2)),
         ("contact sheet of five", contact_sheet(5)),
         ("a draft held line by line", draft(vec![5])),
         ("a draft held whole", draft(Vec::new())),
-        ("a verified route proposal", route(true)),
-        ("an unverified route proposal", route(false)),
-        ("a route proposal from someone else", squatter()),
+        ("a server from the app's maker", route(makers())),
+        ("a server from someone else", route(squatter())),
+        ("a scripting guide", route(guide())),
+        ("a link scheme", route(links())),
         ("voice picker", voices()),
     ]
 }
 
 /// The strip's inputs other than the mic and Close, with their rectangles.
-fn picks(frame: &Frame) -> Vec<(Rect, HudInput)> {
+pub(super) fn picks(frame: &Frame) -> Vec<(Rect, HudInput)> {
     let skip = [HudInput::Mute, HudInput::DismissPanel];
     let hits = frame.strip.hits().filter(|(_, input)| !skip.contains(input));
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
@@ -202,7 +185,7 @@ fn a_contact_sheet_shows_nine_in_rows_of_three() {
     for (image, (hit, _)) in images.iter().zip(&picked) {
         assert!(super::within(&image.0, hit), "a click on the image picks it");
     }
-    let texts = super::parts::texts(&frame.strip.items);
+    let texts = texts(&frame.strip.items);
     assert!(texts.contains(&"1. IMG_4401.psd") && texts.contains(&"9. IMG_4409.psd"));
 }
 
@@ -231,7 +214,7 @@ fn a_whole_draft_can_be_approved_only_when_all_of_it_shows() {
     let portrait = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 9000 }, dpi_pct: 100 };
     let frame = open(long, &portrait);
     assert!(!approves_draft(&frame), "past 200 lines");
-    assert!(super::parts::texts(&frame.strip.items).contains(&"The rest was cut."));
+    assert!(texts(&frame.strip.items).contains(&"The rest was cut."));
 
     let thirty = HudPanel::DraftReview {
         skill: skill(),
@@ -279,7 +262,7 @@ fn a_long_line_shows_whole_or_holds_its_approval_back() {
         "only the line that shows whole"
     );
     assert!(
-        super::parts::texts(&frame.strip.items)
+        texts(&frame.strip.items)
             .contains(&"Line 2 is too long to show whole, so it cannot be approved here.")
     );
 }
@@ -293,7 +276,7 @@ fn draft_lines_are_counted_like_the_core_and_shown_without_hidden_characters() {
         held_lines: vec![2],
     };
     let frame = open(panel, &DESKTOP);
-    let texts = super::parts::texts(&frame.strip.items);
+    let texts = texts(&frame.strip.items);
     let lines = ["1", "firstline\nstill first", "2", "second\ntoo", "Approve line 2", "3", "third"];
     assert!(texts.ends_with(&lines), "{texts:?}");
     assert_eq!(text_at(&frame, "second").colour, NORMAL.warn, "the held line stands out");
@@ -302,25 +285,76 @@ fn draft_lines_are_counted_like_the_core_and_shown_without_hidden_characters() {
 }
 
 #[test]
-fn route_proposals_and_the_voice_picker_say_what_to_say() {
-    for panel in [route(true), route(false), squatter(), voices()] {
-        assert_eq!(picks(&open(panel, &DESKTOP)), [], "Close only");
-    }
-    let texts = |panel| {
+fn every_row_to_pick_from_shows_the_number_that_names_it() {
+    for (panel, second) in [
+        (confirm(false, 3), &["2", "No, the other one"][..]),
+        (contact_sheet(5), &["2. IMG_4402.psd"]),
+        (voices(), &["2", "Your voice"]),
+    ] {
         let frame = open(panel, &DESKTOP);
-        super::parts::texts(&frame.strip.items).into_iter().map(str::to_owned).collect::<Vec<_>>()
-    };
-    let verified = texts(route(true));
-    assert!(verified.contains(&"Published by blackmagicdesign.com, the app's maker".to_owned()));
-    assert!(verified.contains(&"Say \"add that server\" to start adding it.".to_owned()));
-    let unverified = texts(route(false));
-    assert!(unverified.contains(&"The publisher is not verified".to_owned()));
-    assert!(unverified.contains(&"Not matched to a registry entry".to_owned()));
-    let frame = open(squatter(), &DESKTOP);
-    let maker = text_at(&frame, "Published by");
-    assert_eq!(maker.content, "Published by io.github.someone, not by the app's maker");
-    assert_eq!(maker.colour, NORMAL.warn);
-    assert!(texts(voices()).contains(&"Say \"use Bella\"".to_owned()));
+        let rows = picks(&frame);
+        for ((rect, input), number) in rows.iter().zip(1_u16..) {
+            let HudInput::Answer { option, .. } = input else { panic!("{input:?}") };
+            assert_eq!(u16::from(*option) + 1, number);
+            let said = said_in(&frame, *rect);
+            assert_eq!(said[0].split('.').next(), Some(number.to_string().as_str()), "{said:?}");
+        }
+        assert_eq!(said_in(&frame, rows[1].0), second);
+    }
+}
+
+#[test]
+fn a_short_screen_shows_the_first_voices_in_order() {
+    let voices: Vec<String> = (1..=40).map(|n| format!("Voice {n}")).collect();
+    let picker = HudPanel::VoicePicker { id: 6, voices, samples: Vec::new() };
+    let frame = open(picker, &DESKTOP);
+    let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
+    assert!((20..40).contains(&inputs.len()), "{} voices fit", inputs.len());
+    let first = (0..).map(|option| HudInput::Answer { id: 6, option }).take(inputs.len());
+    assert_eq!(inputs, first.collect::<Vec<_>>(), "the first voices, each at its own place");
+    let texts = texts(&frame.strip.items);
+    assert!(texts.iter().any(|text| text.ends_with("more rows did not fit")), "{texts:?}");
+    // At most 256 voices, each with its own place, on a screen tall enough for all of them.
+    let many: Vec<String> = (0..300).map(|n| format!("Voice {n}")).collect();
+    let picker = HudPanel::VoicePicker { id: 6, voices: many, samples: Vec::new() };
+    let inputs: Vec<_> =
+        picks(&open(picker, &screen(12_000))).into_iter().map(|(_, input)| input).collect();
+    let all = (0..=u8::MAX).map(|option| HudInput::Answer { id: 6, option });
+    assert_eq!(inputs, all.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_voice_without_a_name_to_read_has_no_button() {
+    let voices = ["Ada", "\u{200b}", &"word ".repeat(200), "Sam"].map(str::to_owned).to_vec();
+    let frame = open(HudPanel::VoicePicker { id: 3, voices, samples: Vec::new() }, &screen(2_000));
+    let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
+    assert_eq!(inputs, [0, 3].map(|option| HudInput::Answer { id: 3, option }));
+    let line = text_at(&frame, "word");
+    assert_eq!((line.max_lines, line.colour), (2, NORMAL.dim), "there, to pick by voice");
+    let number = text_at(&frame, "3");
+    assert_eq!(number.rect.y, line.rect.y, "beside its number");
+}
+
+#[test]
+fn no_line_of_a_row_to_pick_from_passes_for_another_row() {
+    let name = "Ada\n2  Someone else's".to_owned();
+    let question = "Which?".to_owned();
+    for panel in [
+        HudPanel::VoicePicker { id: 3, voices: vec![name.clone()], samples: Vec::new() },
+        HudPanel::Confirm { image: None, question, options: vec![name.clone()], id: 3 },
+    ] {
+        let frame = open(panel, &DESKTOP);
+        let [(row, _)] = picks(&frame)[..] else { panic!("one row") };
+        assert_eq!(said_in(&frame, row), ["1", &name]);
+        let (number, label) = (text_at(&frame, "1"), text_at(&frame, "Ada"));
+        assert!(right(&number.rect) <= label.rect.x, "{number:?} beside {label:?}");
+        assert_eq!(label.max_lines, 2);
+    }
+    // A picture's label is a caption on one line.
+    let items = vec![ContactItem { image: blob(1), label: name }];
+    let frame = open(HudPanel::ContactSheet { items, id: 3 }, &DESKTOP);
+    let [(row, _)] = picks(&frame)[..] else { panic!("one picture") };
+    assert_eq!(said_in(&frame, row), ["1. Ada 2  Someone else's"]);
 }
 
 #[test]

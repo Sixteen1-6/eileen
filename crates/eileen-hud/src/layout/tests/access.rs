@@ -56,6 +56,7 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
     assert_eq!(
         drawn,
         [
+            "accept_route",
             "answer",
             "approve",
             "approve_draft",

@@ -201,11 +201,32 @@ async fn what_its_computer_still_has_of_an_agent_is_read_once() {
 }
 
 #[tokio::test]
+async fn pages_of_a_few_entries_tell_the_newest_and_leave_none_out() {
+    // As over a slow connection. Entries before the end would tell an old text as the last words.
+    for holds in [1, 2, 5, 8, 100] {
+        let mut script = Script::new(&[1], 1_000);
+        script.holds = Some(holds);
+        let latest = reader!(script).latest(1_000, in_time()).await.unwrap().entries;
+        let whole = reader!(script).story(None, in_time()).await.unwrap().entries;
+        let new = reader!(script).story(Some(10), in_time()).await.unwrap().entries;
+        let shown = reader!(script).entries(None, None, in_time()).await.unwrap().entries;
+        for entries in [latest, whole, new, shown] {
+            let (first, covered) = (entries[0].seq, entries.len() as u64);
+            assert_eq!(seqs(&entries), (first..=1_000).collect::<Vec<_>>(), "{holds}");
+            // About 700 of these fill an answer.
+            assert!(covered >= 700.min(12 * holds), "each page but one adds to it: {covered}");
+        }
+        let few = reader!(script).entries(None, Some(3), in_time()).await.unwrap();
+        assert_eq!(seqs(&few.entries), [998, 999, 1_000], "{holds}");
+    }
+}
+
+#[tokio::test]
 async fn of_long_entries_a_recap_covers_as_many_as_its_pages_hold() {
     // Its newest 1,024 entries would take 16 pages.
     let mut script = Script::new(&[1], 1_203);
     script.holds = Some(64);
-    let covered: Vec<_> = (564..=1_203).collect();
+    let covered: Vec<_> = (436..=1_203).collect();
     let whole = reader!(script).story(None, in_time()).await.unwrap();
     assert_eq!(whole.task, Some(Untrusted::new("1".to_owned())));
     assert_eq!((seqs(&whole.entries), script.pages().len()), (covered.clone(), 14));
@@ -226,8 +247,8 @@ async fn what_was_read_when_the_time_is_over_counts() {
     assert_eq!(seqs(&latest.entries), (520..=903).collect::<Vec<_>>(), "in three pages");
     let newest = reader!(script).entries(None, None, in_time()).await.unwrap();
     assert_eq!(seqs(&newest.entries), (776..=903).collect::<Vec<_>>(), "in three pages too");
-    // The next ones take four pages, and a part of them would leave some out.
-    script.holds = Some(64);
+    // The fourth page ends before those that are there, and would leave some out.
+    (script.holds, script.takes) = (Some(64), Duration::from_millis(1_200));
     let story = reader!(script).story(None, in_time()).await.unwrap();
     assert_eq!(seqs(&story.entries), (776..=903).collect::<Vec<_>>());
 }
@@ -275,13 +296,13 @@ async fn a_recap_knows_how_the_last_turn_went_or_there_is_none() {
     script.events.insert(950, used("a", "Bash", json!({"command": "cargo test"})));
     script.events.insert(1_190, done("a", false));
     let within = |millis| Instant::now() + Duration::from_millis(millis);
-    // Two pages for the newest entries, five back to the use that failed, and one for more. It
+    // Two pages for the newest entries, four back to the use that failed, and one for more. It
     // covers them all.
     let story = reader!(script).story(Some(10), within(8_500)).await.unwrap();
-    assert_eq!(seqs(&story.entries), (756..=1_203).collect::<Vec<_>>());
+    assert_eq!(seqs(&story.entries), (884..=1_203).collect::<Vec<_>>());
     // Without the time to find that use, all else is still told.
-    let story = reader!(script).story(Some(10), within(6_500)).await.unwrap();
-    assert_eq!(seqs(&story.entries), (1_076..=1_203).collect::<Vec<_>>());
+    let story = reader!(script).story(Some(10), within(5_500)).await.unwrap();
+    assert_eq!(seqs(&story.entries), (1_012..=1_203).collect::<Vec<_>>());
 
     // Tools that ended long after the turn. A recap of them alone would say that it went well.
     script.events.extend((1_000..=1_203).map(|seq| (seq, done("b", true))));
@@ -298,16 +319,16 @@ async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
     let mut script = Script::new(&[1], 1_203);
     script.holds = Some(64);
     script.events.extend([
-        (490, used("early", "Bash", json!({"command": "cargo test"}))),
-        (600, done("early", false)),
+        (300, used("early", "Bash", json!({"command": "cargo test"}))),
+        (400, done("early", false)),
         (1_100, used("late", "Bash", json!({"command": "cargo fmt"}))),
         (1_190, done("late", false)),
     ]);
     let story = reader!(script).story(None, in_time()).await.unwrap();
     let from = story.entries[0].seq;
-    assert!((491..600).contains(&from), "it covers the failure and not its start: {from}");
+    assert!((301..400).contains(&from), "it covers the failure and not its start: {from}");
     assert_eq!(story.before.last().map(|entry| entry.seq), Some(from - 1), "none is there twice");
-    assert!(seqs(&story.before).contains(&490));
+    assert!(seqs(&story.before).contains(&300));
 }
 
 #[tokio::test]
@@ -319,7 +340,7 @@ async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
     assert_eq!(story.task, Some(Untrusted::new("1".to_owned())));
     assert_eq!(story.asked.map(|asked| asked.seq), Some(5));
     assert_eq!(seqs(&story.entries), (3_977..=5_000).collect::<Vec<_>>());
-    assert_eq!(script.pages().len(), 6, "the first, four at the end and the question");
+    assert_eq!(script.pages().len(), 7, "the first, five at the end and the question");
 
     let since = reader!(script).story(Some(4_990), in_time()).await.unwrap();
     assert_eq!((since.task, since.entries.len(), since.asked.is_some()), (None, 10, true));
@@ -351,7 +372,7 @@ async fn an_agent_that_writes_faster_than_it_is_read_is_read_to_an_end() {
     let covered = seqs(&story.entries);
     assert!(covered.windows(2).all(|two| two[0] + 1 == two[1]), "none is missing: {covered:?}");
     let behind = story.agent.last - covered.last().unwrap();
-    assert!(behind < 300, "it ends near where the agent was then: {behind}");
+    assert!(behind <= 300, "it ends where the agent was a page before: {behind}");
 }
 
 /// When the recaps of a wait are to be read.

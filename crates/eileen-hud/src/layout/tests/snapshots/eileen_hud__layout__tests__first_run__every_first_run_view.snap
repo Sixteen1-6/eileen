@@ -105,9 +105,9 @@ strip 1584,16 320x108 opacity 90%
   text 1592,62 304x54 14px #f2f2f2ff lines 3 "That was your voice, by the way. Keep it, pick another voice, or go back to the default?"
 
 # picking another voice
-overlay 1584,248 320x0 opacity 90%
-strip 1584,16 320x226 opacity 90%
-  fill 1584,16 320x226 r10 #18181ce6
+overlay 1584,266 320x0 opacity 90%
+strip 1584,16 320x244 opacity 90%
+  fill 1584,16 320x244 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -117,7 +117,12 @@ strip 1584,16 320x226 opacity 90%
   fill 1832,122 64x32 r6 #3a3a44ff
   text 1832,122 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,122 64x32 "dismiss_panel"
-  text 1592,160 304x18 14px bold #f2f2f2ff lines 1 "Heart"
-  text 1592,178 304x16 12px #b4b4bcff lines 1 "Say \"use Heart\""
-  text 1592,200 304x18 14px bold #f2f2f2ff lines 1 "Bella"
-  text 1592,218 304x16 12px #b4b4bcff lines 1 "Say \"use Bella\""
+  text 1592,160 304x16 12px #b4b4bcff lines 1 "Click one, or say \"the second one\"."
+  fill 1592,182 304x32 r6 #3a3a44ff
+  text 1598,182 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,182 266x32 12px bold #f2f2f2ff lines 1 "The default voice"
+  hit 1592,182 304x32 {"answer":{"id":4,"option":0}}
+  fill 1592,220 304x32 r6 #3a3a44ff
+  text 1598,220 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,220 266x32 12px bold #f2f2f2ff lines 1 "Ada"
+  hit 1592,220 304x32 {"answer":{"id":4,"option":1}}

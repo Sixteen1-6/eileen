@@ -9,7 +9,7 @@ use eileen_contracts::hud::{Credit, HudInput, HudJob, SettingsPanel};
 use eileen_contracts::ids::{JobId, Personal};
 
 use super::{
-    BODY, Block, Button, Ctx, NO_ROOM, Panel, START_LINES, Shows, Tone, WHOLE_LINES, Words,
+    BODY, Block, Button, Ctx, GAP, NO_ROOM, Panel, START_LINES, Shows, Tone, WHOLE_LINES, Words,
 };
 
 /// The most blocks a Markdown panel is split into; the panel's fitting cuts it further.
@@ -207,13 +207,13 @@ pub(super) fn error(
     let Some(label) = fix_label else {
         return panel(error.start(START_LINES), Vec::new());
     };
-    let label = match Button::label(label, ctx) {
-        label if label.shows() == Shows::Blank => Button::label("Fix", ctx),
+    let label = match Button::label(label, GAP, ctx) {
+        label if label.shows() == Shows::Blank => Button::label("Fix", GAP, ctx),
         label => label,
     };
     let unseen = error.shows().why_not("The error").or_else(|| label.shows().why_not("The fix"));
     if unseen.is_none() {
-        let fix = Button::theirs(label, HudInput::Fix { error: id });
+        let fix = Button::theirs(None, label, HudInput::Fix { error: id });
         let say = Block::line("Say \"fix it\" to run the fix.", Tone::Dim, 1, ctx);
         let whole = panel(error.clone(), vec![say, Block::Button(fix)]);
         if whole.height() <= room {
@@ -250,7 +250,7 @@ pub(super) fn session_question(
     if let Some(repo) = repo {
         blocks.push(Block::line(&format!("In {}", repo.get()), Tone::Dim, 1, ctx));
     }
-    blocks.push(Block::body(question, PARAGRAPH_LINES, ctx));
+    blocks.push(Block::quote(question, BODY, Tone::Plain, PARAGRAPH_LINES, ctx));
     blocks.push(Block::line("Answer by voice.", Tone::Dim, 1, ctx));
     Panel { title: "Your Claude session asks".to_owned(), blocks }
 }
