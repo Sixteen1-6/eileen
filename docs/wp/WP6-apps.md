@@ -1020,6 +1020,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
     for 10 minutes, and one that is stopped at 100 percent counts as done; no such version is
     known. A Quick Export may not be in the list of jobs, and is not followed then.
 
+- What a time on a Resolve timeline means (section 2.7), settled before a tool takes one:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`server.py`,
+    `api_truth.py`, its change log; MIT), and why [tapes for television started at
+    00:58:30:00](https://larryjordan.com/articles/why-did-timecode-use-to-start-at-1000000-and-should-it-today/).
+    Ideas only.
+  - **Taken.** A timecode that the timeline has is that place, and one before its first is a time
+    from the start. Where a number of frames can be meant in two ways, davinci-resolve-mcp names
+    both and refuses it.
+  - **Better here: "15:30" is a time.** davinci-resolve-mcp takes no seconds for the playhead, so
+    the model has to write the timecode. Seconds that it takes elsewhere it turns into frames as a
+    clock would, and after fifteen and a half minutes at 23.976 that is 22 frames off. Here every
+    time in seconds is the timecode's, since the user reads times off Resolve's window.
+  - **Better here: a leader does not count.** Tapes had bars, a slate and a countdown before the
+    programme, which began at 01:00:00:00. Film work still has one: a cut that davinci-resolve-mcp
+    was tried with starts at 00:59:50:00, and a second reel at 01:59:52:00. It counts from the
+    first frame, so its own example `00:00:21:03` ends at 01:00:11:03 on the first of them. Here it
+    ends at 01:00:21:03, which is what the window shows. Ten minutes is a choice, longer than any
+    leader that was read about.
+  - **Better here: "1:15:30" on a long timeline.** On two hours that start at one hour it can be
+    01:15:30:00 or 02:15:30:00. Someone who looks at Resolve means the first, and someone who
+    watched the finished film the second. Going there changes nothing, so Eileen goes to the one in
+    the window and names the other, and does not stop to ask. Only a time that the user said is
+    read this way (`said`). What one op gives and another takes has to lead back to the same frame.
+  - **Limits.** On a timeline that starts at no whole hour the window shows another time than the
+    one that was said: after a start at 14:23:17:00, "15:30" is 14:38:47:00. One that starts in the
+    ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
+    timecode where a time ended.
+
 ## Outcome
 
 Open.

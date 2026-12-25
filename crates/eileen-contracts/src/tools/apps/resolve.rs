@@ -19,7 +19,8 @@ pub struct AppsResolve {
 ///
 /// A time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows
 /// 15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times
-/// count from that hour, and those in the leader before it are negative.
+/// count from that hour, and those in the leader before it are negative. One that is not on the
+/// timeline is refused.
 ///
 /// Tier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The
 /// others go by their arguments, and by what the same job has read or done before:
@@ -73,11 +74,14 @@ pub enum ResolveOp {
         /// The page.
         page: ResolvePage,
     },
-    /// Move the playhead to a time as the user says it, such as 930 for "15:30".
+    /// Move the playhead to a time.
     Goto {
-        /// Seconds from the start. One past the timeline's end is taken for the timecode itself:
-        /// 4530 is 01:15:30:00 on 40 minutes that start at one hour.
+        /// The time, such as 930 for "15:30".
         offset_s: f64,
+        /// Whether the user said it. One of an hour or more is then the timecode itself, when the
+        /// timeline has it: "1:15:30" is 01:15:30:00, also on two hours that start at one hour. A
+        /// time that another op gave is not said.
+        said: bool,
     },
     /// Move the playhead to a whole timecode, as Resolve shows it.
     GotoTimecode {
@@ -91,14 +95,14 @@ pub enum ResolveOp {
     },
     /// Export a frame into the job's temp folder. The playhead goes back to where it was.
     ExportStill {
-        /// Seconds from the timeline's start, or none for the frame under the playhead.
+        /// The time, or none for the frame under the playhead.
         offset_s: Option<f64>,
     },
     /// Export frames over a range. The playhead goes back to where it was.
     ExportStills {
-        /// Where to begin, seconds from the start.
+        /// The time to begin at.
         from_offset_s: f64,
-        /// Where to end, seconds from the start. The frame there is the first that is left out.
+        /// The time to end at. The frame there is the first that is left out.
         to_offset_s: f64,
         /// Every n-th frame.
         every_n_frames: Option<u16>,
@@ -133,7 +137,7 @@ pub enum ResolveOp {
     },
     /// Add a marker.
     MarkerAdd {
-        /// Seconds from the start.
+        /// The time that it marks.
         offset_s: f64,
         /// Its name.
         name: String,
@@ -268,12 +272,16 @@ pub struct OpenPageOutput {
 }
 
 /// What `goto` and `goto_timecode` return.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GotoOutput {
     /// The timecode reached.
     pub target_tc: String,
     /// The frame reached.
     pub target_frame: u64,
+    /// The time reached, which other ops take.
+    pub offset_s: f64,
+    /// The other place that the user may have meant, when the timeline has both.
+    pub other_tc: Option<String>,
 }
 
 /// What `timeline_info` returns.
@@ -283,7 +291,9 @@ pub struct TimelineInfoOutput {
     pub timeline: String,
     /// Its start timecode.
     pub start_tc: String,
-    /// Its end, seconds from the start. The frame there is the first after the last clip.
+    /// The time of its first frame: 0, or less when it has a leader.
+    pub start_offset_s: f64,
+    /// The time of its end. The frame there is the first after the last clip.
     pub end_offset_s: f64,
     /// Frames per second.
     pub fps: f64,
@@ -302,7 +312,7 @@ pub struct TimelineInfoOutput {
 pub struct ExportStillOutput {
     /// The file, in the job's temp folder.
     pub path: String,
-    /// Seconds from the start.
+    /// The time of its frame.
     pub offset_s: f64,
     /// The frame.
     pub frame: u64,
@@ -322,9 +332,9 @@ pub struct CurrentItemOutput {
     pub item: String,
     /// Its name.
     pub name: String,
-    /// Its start, seconds from the timeline's.
+    /// The time of its start.
     pub start_offset_s: f64,
-    /// Its end, seconds from the timeline's start. The frame there is the first after the clip.
+    /// The time of its end. The frame there is the first after the clip.
     pub end_offset_s: f64,
 }
 

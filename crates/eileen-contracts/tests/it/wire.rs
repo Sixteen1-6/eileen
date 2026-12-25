@@ -150,8 +150,8 @@ fn tool_arguments_have_the_dispatcher_s_wire_form() {
         &json!({ "hwnd": 4523, "action": "focus" }),
     );
     round_trip(
-        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0 } },
-        &json!({ "op": { "goto": { "offset_s": 930.0 } } }),
+        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0, said: true } },
+        &json!({ "op": { "goto": { "offset_s": 930.0, "said": true } } }),
     );
 }
 

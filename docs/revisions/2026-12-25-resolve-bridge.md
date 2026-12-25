@@ -14,11 +14,12 @@ PC. Where the plan said something else, or nothing, it now says what these need.
   when the reply shows it.
 - Sections 2.7 and 3.3.9, an op about a clip names it. The edit then goes to the clip that the user
   said yes to, and its undo to the same one, wherever the playhead is by then.
-- Sections 2.7 and 3.3.9, times: the plan did not say whose seconds an offset has, nor from where
-  they count. They are the timecode's, and on a timeline with a leader they count from the hour
-  after it, so "go to 15:30" ends where Resolve shows 15:30. By a clock it would end 22 frames
-  earlier at 23.976. A time that is not on the timeline is read the other way that a user can mean
-  it, or refused. Acceptance 1 of section 6.8 has that rate and such a timeline now.
+- Sections 2.7, 2.10 and 3.3.9, times: the plan did not say whose seconds an offset has, nor from
+  where they count. They are the timecode's, and on a timeline with a leader they count from the
+  hour after it. What the user says is what Resolve's window shows. "Go to 15:30" ends where it
+  shows 15:30, which by a clock would be 22 frames earlier at 23.976. "1:15:30" ends where it shows
+  1:15:30, also when the timeline is long enough to have that time counted from its start.
+  Acceptance 1 of section 6.8 has all three now.
 - Section 2.7, reaching Resolve: silence has several causes. How long Resolve has been open,
   whether it has answered before and what its settings say tell them apart, so nobody is told to
   close a Resolve that is still starting.
@@ -52,7 +53,9 @@ of it is in a file of its own now.
   job. `RenderStart` takes `overwrite`, which is false when it is left out.
 - `ImportFusionCompOutput` lists all the compositions that were there before, in place of one.
   `AddVersionOutput` always has the version before. The page and the playhead of
-  `TimelineInfoOutput` may be missing, and it says where the timeline ends.
+  `TimelineInfoOutput` may be missing, and it has the times of the timeline's start and end.
+- `Goto` has `said`, for a time that the user said. `GotoOutput` has the time that was reached, and
+  the other place that the user may have meant when there are two.
 - `Hello`, `ProjectsRecent`, `LoadProject`, `OpenPage` and `LoadVersion` have result types now,
   since the recipe or an undo reads them.
 

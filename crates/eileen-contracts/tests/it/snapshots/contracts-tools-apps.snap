@@ -253,7 +253,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What `current_item` returns.",
       "properties": {
         "end_offset_s": {
-          "description": "Its end, seconds from the timeline's start. The frame there is the first after the clip.",
+          "description": "The time of its end. The frame there is the first after the clip.",
           "format": "double",
           "type": "number"
         },
@@ -266,7 +266,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         "start_offset_s": {
-          "description": "Its start, seconds from the timeline's.",
+          "description": "The time of its start.",
           "format": "double",
           "type": "number"
         }
@@ -337,7 +337,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "offset_s": {
-          "description": "Seconds from the start.",
+          "description": "The time of its frame.",
           "format": "double",
           "type": "number"
         },
@@ -457,6 +457,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "GotoOutput": {
       "description": "What `goto` and `goto_timecode` return.",
       "properties": {
+        "offset_s": {
+          "description": "The time reached, which other ops take.",
+          "format": "double",
+          "type": "number"
+        },
+        "other_tc": {
+          "description": "The other place that the user may have meant, when the timeline has both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "target_frame": {
           "description": "The frame reached.",
           "format": "uint64",
@@ -470,7 +482,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "target_tc",
-        "target_frame"
+        "target_frame",
+        "offset_s"
       ],
       "type": "object"
     },
@@ -1161,7 +1174,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "ResolveOp": {
-      "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
+      "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative. One that is not on the\ntimeline is refused.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
       "oneOf": [
         {
           "const": "hello",
@@ -1288,18 +1301,23 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Move the playhead to a time as the user says it, such as 930 for \"15:30\".",
+          "description": "Move the playhead to a time.",
           "properties": {
             "goto": {
               "properties": {
                 "offset_s": {
-                  "description": "Seconds from the start. One past the timeline's end is taken for the timecode itself:\n4530 is 01:15:30:00 on 40 minutes that start at one hour.",
+                  "description": "The time, such as 930 for \"15:30\".",
                   "format": "double",
                   "type": "number"
+                },
+                "said": {
+                  "description": "Whether the user said it. One of an hour or more is then the timecode itself, when the\ntimeline has it: \"1:15:30\" is 01:15:30:00, also on two hours that start at one hour. A\ntime that another op gave is not said.",
+                  "type": "boolean"
                 }
               },
               "required": [
-                "offset_s"
+                "offset_s",
+                "said"
               ],
               "type": "object"
             }
@@ -1360,7 +1378,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "export_still": {
               "properties": {
                 "offset_s": {
-                  "description": "Seconds from the timeline's start, or none for the frame under the playhead.",
+                  "description": "The time, or none for the frame under the playhead.",
                   "format": "double",
                   "type": [
                     "number",
@@ -1393,12 +1411,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   ]
                 },
                 "from_offset_s": {
-                  "description": "Where to begin, seconds from the start.",
+                  "description": "The time to begin at.",
                   "format": "double",
                   "type": "number"
                 },
                 "to_offset_s": {
-                  "description": "Where to end, seconds from the start. The frame there is the first that is left out.",
+                  "description": "The time to end at. The frame there is the first that is left out.",
                   "format": "double",
                   "type": "number"
                 }
@@ -1540,7 +1558,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "type": "string"
                 },
                 "offset_s": {
-                  "description": "Seconds from the start.",
+                  "description": "The time that it marks.",
                   "format": "double",
                   "type": "number"
                 }
@@ -1785,7 +1803,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "boolean"
         },
         "end_offset_s": {
-          "description": "Its end, seconds from the start. The frame there is the first after the last clip.",
+          "description": "The time of its end. The frame there is the first after the last clip.",
           "format": "double",
           "type": "number"
         },
@@ -1821,6 +1839,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "null"
           ]
         },
+        "start_offset_s": {
+          "description": "The time of its first frame: 0, or less when it has a leader.",
+          "format": "double",
+          "type": "number"
+        },
         "start_tc": {
           "description": "Its start timecode.",
           "type": "string"
@@ -1833,6 +1856,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "timeline",
         "start_tc",
+        "start_offset_s",
         "end_offset_s",
         "fps",
         "drop_frame"
@@ -2717,7 +2741,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         "ResolveOp": {
-          "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
+          "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative. One that is not on the\ntimeline is refused.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
           "oneOf": [
             {
               "const": "hello",
@@ -2844,18 +2868,23 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Move the playhead to a time as the user says it, such as 930 for \"15:30\".",
+              "description": "Move the playhead to a time.",
               "properties": {
                 "goto": {
                   "properties": {
                     "offset_s": {
-                      "description": "Seconds from the start. One past the timeline's end is taken for the timecode itself:\n4530 is 01:15:30:00 on 40 minutes that start at one hour.",
+                      "description": "The time, such as 930 for \"15:30\".",
                       "format": "double",
                       "type": "number"
+                    },
+                    "said": {
+                      "description": "Whether the user said it. One of an hour or more is then the timecode itself, when the\ntimeline has it: \"1:15:30\" is 01:15:30:00, also on two hours that start at one hour. A\ntime that another op gave is not said.",
+                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "offset_s"
+                    "offset_s",
+                    "said"
                   ],
                   "type": "object"
                 }
@@ -2916,7 +2945,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "export_still": {
                   "properties": {
                     "offset_s": {
-                      "description": "Seconds from the timeline's start, or none for the frame under the playhead.",
+                      "description": "The time, or none for the frame under the playhead.",
                       "format": "double",
                       "type": [
                         "number",
@@ -2949,12 +2978,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       ]
                     },
                     "from_offset_s": {
-                      "description": "Where to begin, seconds from the start.",
+                      "description": "The time to begin at.",
                       "format": "double",
                       "type": "number"
                     },
                     "to_offset_s": {
-                      "description": "Where to end, seconds from the start. The frame there is the first that is left out.",
+                      "description": "The time to end at. The frame there is the first that is left out.",
                       "format": "double",
                       "type": "number"
                     }
@@ -3096,7 +3125,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       "type": "string"
                     },
                     "offset_s": {
-                      "description": "Seconds from the start.",
+                      "description": "The time that it marks.",
                       "format": "double",
                       "type": "number"
                     }
