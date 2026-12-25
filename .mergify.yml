@@ -19,13 +19,17 @@ queue_rules:
       - -draft
       - check-success = all-green
       - check-success = pr-meta
-    # Read from the queue's draft pull request, not from the pull requests in it. `pr-meta`
-    # passes there at once (.github/workflows/pr-meta.yml): Mergify writes the draft's
-    # description, and every pull request in it passed `pr-meta` to enter the queue. Mergify also
-    # adds what branch protection requires to both lists, so these restate it.
+    # Read from the queue's draft pull request, not from the pull requests in it. `pr-meta` has
+    # nothing to check there (.github/workflows/pr-meta.yml): Mergify writes the draft's
+    # description, and every pull request in it passed `pr-meta` to enter the queue. So that job
+    # may leave the draft out, which GitHub reports as skipped. Mergify also adds what branch
+    # protection requires to both lists. That takes a skipped check for any pull request, so
+    # `queue_conditions` above is what keeps out one whose `pr-meta` was skipped.
     merge_conditions:
       - check-success = all-green
-      - check-success = pr-meta
+      - or:
+          - check-success = pr-meta
+          - check-skipped = pr-meta
     # One squash commit per pull request, with the title and description GitHub's squash
     # setting for the repository gives it: the pull request's own.
     merge_method: squash

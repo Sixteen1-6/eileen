@@ -437,6 +437,7 @@ fn only_a_door_lets_the_persons_own_sessions_in() {
     let (shut, calls) = fitted(None);
     assert!(calls.is_none(), "so the hub refuses a call of theirs at once");
     assert_eq!(names(&shut), [ASK_USER, APPROVE], "none of their tools is served");
+    assert_eq!(shut.session_file, None, "nobody is told of it");
 
     let theirs = Tool {
         name: "mesh_list",
@@ -448,8 +449,10 @@ fn only_a_door_lets_the_persons_own_sessions_in() {
     };
     let tools = specs(&ConnectorId::new(CONNECTOR).unwrap(), vec![theirs]).unwrap();
     let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    let (open, calls) = fitted(Some(Door { tools, calls }));
+    let session_file = Some(PathBuf::from("a-file"));
+    let (open, calls) = fitted(Some(Door { session_file, tools, calls }));
     assert_eq!(names(&open), [ASK_USER, APPROVE, "mesh_list"]);
+    assert_eq!(open.session_file, Some("a-file".into()));
     let asks = (call_id(), call(shim(ShimRole::Session)));
     calls.unwrap().try_send(asks.clone()).unwrap();
     assert_eq!(taken.try_recv(), Ok(asks));

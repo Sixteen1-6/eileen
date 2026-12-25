@@ -4,7 +4,7 @@ The one page to read before picking up work on Eileen: what it is, what works, w
 lately and what comes next. It changes after every batch of merges and every owner decision; the
 last section says how. Where it disagrees with a file it links to, that file wins.
 
-**Updated 2026-12-25**, just after #1245 merged.
+**Updated 2026-12-25**, just after #1264 merged.
 
 ## What Eileen is
 
@@ -34,7 +34,7 @@ in parallel; what touches a real desktop still waits until S1 passes on the owne
 |---|---|
 | Core: turn-taking, interruptions, jobs, restarting a crashed brain, words that were not meant for Eileen | On `main`, tested in the simulator |
 | Runtime: the driver loop, the hooks endpoint, the dispatcher's pipes | On `main`, started by `eileen run` |
-| Tray, mute hotkey (only a real press unmutes) | On `main` and started by `eileen run` on Windows (#743); the Mac has neither yet |
+| Tray, mute hotkey (only a real press unmutes) | On `main` and started by `eileen run` on Windows (#743); on a Mac, the M key in the run's own terminal unmutes (#1211) |
 | Claude: the brain's slots, a worker job, model names, each session's folders and tokens | On `main`; each tool call gets the permissions of the turn or job that made it, and one from a turn that has ended is refused |
 | Microphone and speakers: the real device streams | On `main` and used by a normal run on Windows (#889), Linux (#935) and Macs with Apple silicon (#1108); echo cancellation is tested on recorded sound and not joined to the devices |
 | Speech process: its pipe, turn detection's rules, its engines | On `main`, started by `eileen run` and started again after a crash; it loads the real models, or stand-ins for tests with `--stub` (#1005) |
@@ -62,12 +62,16 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 - **The notes about you are Eileen's own** (D103, 2026-12-23), and Claude's format is one rendering.
 - **One ask at the start** covers private sources and those notes, for every AI (D106, 2026-12-23).
 - **An AI Eileen cannot stop before each action works on a copy** until you accept (D104, 2026-12-23).
+- **Call speech is judged by the capture frames a turn was heard in** (D107, 2026-12-23), not by
+  when its words arrive.
 - **An outside agent you connect may use Eileen's desktop and app tools** (D105, 2026-12-24), after
   a yes of its own and under the same controls as Eileen's own workers.
 - **The system's own check of the person can answer an approval** (D108, 2026-12-24), first Touch ID
   or the Mac's password. It is the only answer to an agent on another computer.
 - **For a while, you can allow everything** (D109, 2026-12-24), an hour unless you say otherwise.
   Only that check turns it on, and wiping the home folder or a disk still asks for it.
+- **Codex is stopped by its own hook, which calls Eileen's guard** (D110, 2026-12-24), so the rules
+  that judge Claude's calls judge Codex's too.
 - **Eileen's voice is Phonon 31M** (D101, 2026-12-23), the leader of the open voices on Artificial
   Analysis's board, through its maker's pure-Rust crate. It replaces Kokoro.
 - **Jobs write into `~/.eileen/jobs`** (2026-12-23), one folder per job named by date and topic,
@@ -112,6 +116,9 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
   speakers (#889, #935, #885, #1108), the console says what Eileen is doing (#900), and speech
   during a call is judged by the frames it was heard at (#994). Echo that the playback explains no
   longer counts as an interruption (#1157). Hadley is the default voice (#955).
+- **2026-12-25, the Mac's mute key.** A Mac run has no tray or hotkey yet, so pressing M in the
+  run's own terminal unmutes it (#1175, #1211), and each child starts in a session of its own
+  (#1173).
 - **2026-12-23, the voice and listening.** Phonon 31M speaks, about 5 ms to the first sound on a Mac
   (#870), in clauses cut where a person would pause (#875). The recognizer runs on its own thread,
   so a slow or hung model never blocks listening (#892).
@@ -124,6 +131,8 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 
 - What the first conversation still waits for: echo cancellation joined to the devices, then the
   live run (below).
+- #1193: the amendment of BUILD.md section 2.8 for #1157, which keeps echo the reference explains
+  from counting as an interruption, waits for the owner's review.
 - The [open pull requests](https://github.com/sixteen1-6/eileen/pulls) are the list of everything
   else; the first line of each says what it is for.
 
@@ -140,7 +149,8 @@ keeps its text handling and sampling up to date and adds no native library (D101
 
 1. A first talk on a computer with headphones. On open speakers Eileen would hear herself until echo
    cancellation is connected to the real devices.
-2. Connect echo cancellation, then interrupting by voice. That completes S1; record its timings.
+2. Connect echo cancellation to the real devices, then interrupting by voice (WP4). That completes
+   S1; record its timings.
 3. The same conversation on a Mac (WP13).
 4. The feature waves of [BUILD.md](BUILD.md) section 6: the desktop and apps, learning, the HUD,
    dictation and handing tasks to screen-driving models. Their parts that need no live run are being

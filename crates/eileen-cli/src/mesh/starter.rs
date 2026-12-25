@@ -70,6 +70,9 @@ const MODEL: &str = "mid";
 /// [`refuses_what_other_runs_started`]: eileen_supervisor::ipc::refuses_what_other_runs_started
 #[derive(Debug)]
 pub struct Door {
+    /// The file by which they find it ([`ServerParts::session_file`]). On Windows only a node under
+    /// the one name of the owner's pipe may have one, so a test's own has none there.
+    pub session_file: Option<PathBuf>,
     /// The tools they get.
     pub tools: Vec<ToolSpec>,
     /// Takes their calls. [`Lines::send`] takes the answers.
@@ -133,10 +136,10 @@ fn fit(
     brings.tools = tools()?;
     // The servers make this pipe in any case. Without a door nobody is given its token.
     brings.owner_pipe = pipe;
-    Ok(door.map(|Door { tools, calls }| {
-        brings.tools.extend(tools);
-        calls
-    }))
+    let Some(Door { session_file, tools, calls }) = door else { return Ok(None) };
+    brings.tools.extend(tools);
+    brings.session_file = session_file;
+    Ok(Some(calls))
 }
 
 /// The model of an agent whose home names none: the person's own for coding. As for a job of the
