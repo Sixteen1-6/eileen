@@ -72,11 +72,16 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
          #[link(name = \"objc\", kind = \"framework\")]\nunsafe extern \"C\" {}\n\
          #[cfg_attr(target_os = \"macos\", link(name = \"z\"))]\nunsafe extern \"C\" {}\n",
     );
+    let check = "#[link(name = \"LocalAuthentication\", kind = \"framework\")]\n";
+    tree.set("crates/demo-mac/src/ffi/check.rs", check);
+    tree.set("crates/eileen-shell-mac/src/ffi/check.rs", check);
     let found: Vec<String> =
         found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
     assert_eq!(
         found,
         [
+            "crates/demo-mac/src/ffi/check.rs:1 links `name = \"LocalAuthentication\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:1 links `name = \"OpenGL\", kind = \"framework\"`, \
              not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:3 links `name = \"objc\", kind = \"framework\"`, \
@@ -143,18 +148,30 @@ fn a_build_script_or_cargo_config_that_links_fails() {
     );
 }
 
-#[test]
-fn the_mac_audio_crates_own_links_pass() {
+/// How many links the crate's own `ffi` files have, which all pass.
+fn own_links(crate_name: &str, modules: &[&str]) -> usize {
     let mut tree = MemTree::clean();
     let mut links = 0;
-    for module in ["hal", "objc", "unit"] {
-        let path = format!("crates/eileen-audio-mac/src/ffi/{module}.rs");
+    for module in modules {
+        let path = format!("crates/{crate_name}/src/ffi/{module}.rs");
         let text = std::fs::read_to_string(crate::repo_root().join(&path)).unwrap();
         links += text.matches("#[link(").count();
         tree.set(&path, &text);
     }
+    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new(), "{crate_name}");
+    links
+}
+
+#[test]
+fn the_mac_audio_crates_own_links_pass() {
+    let links = own_links("eileen-audio-mac", &["hal", "objc", "unit"]);
     assert_eq!(links, 4, "CoreAudio, AudioToolbox, AVFoundation and objc");
-    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
+}
+
+#[test]
+fn the_mac_shell_crates_own_links_pass() {
+    let links = own_links("eileen-shell-mac", &["local_auth"]);
+    assert_eq!(links, 2, "LocalAuthentication and objc");
 }
 
 #[test]
