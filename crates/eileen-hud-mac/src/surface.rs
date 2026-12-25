@@ -1,17 +1,28 @@
-//! The two windows on the first display: what each of them shows, and where.
+//! The two windows on the first display: what each of them shows, when it is drawn anew, and what a
+//! click on the strip hits.
 
 use std::fmt;
+use std::rc::Rc;
+use std::time::Duration;
 
 use eileen_platform::PlatformError;
-use eileen_platform::hud::{Frame, Layer, Rect, Screen, TextMeasure};
+use eileen_platform::hud::{
+    Frame, HudClick, HudEvent, HudSurface, HudWaker, Layer, Rect, Screen, TextMeasure,
+};
 
-use crate::ffi::{Display, Panel, Part, Picture, Pool, at_once, display, start_app};
+use crate::ffi::{
+    App, Display, Event, Panel, Part, Picture, Pool, Until, at_once, display, double_click, waker,
+};
 use crate::paint::paint;
 use crate::text::CoreText;
 
+/// How far apart the two clicks of a double click may be when the system does not say.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
 /// The overlay and the strip on macOS.
 pub struct MacHudSurface {
-    text: CoreText,
+    app: App,
+    text: Rc<CoreText>,
     display: Display,
     overlay: Window,
     strip: Window,
@@ -31,44 +42,84 @@ impl fmt::Debug for MacHudSurface {
 
 impl MacHudSurface {
     /// The two windows on the display with the menu bar, showing nothing yet. It has to be called
-    /// on the first thread of the process, which it makes an app without an icon in the Dock.
+    /// once, on the first thread of the process, which it makes an app without an icon in the Dock.
     ///
     /// # Errors
     ///
-    /// [`PlatformError::Refused`] on another thread, and [`PlatformError::Unavailable`] when this
-    /// session has no screen, as one over SSH has not.
+    /// [`PlatformError::Refused`] on another thread or a second time, and
+    /// [`PlatformError::Unavailable`] when this session has no screen, as one over SSH has not.
     pub fn new() -> Result<Self, PlatformError> {
         let _pool = Pool::new();
-        start_app()?;
+        let app = App::start()?;
         let display = display().ok_or(PlatformError::Unavailable { what: "a display" })?;
         Ok(Self {
-            text: CoreText::new(display.scale),
+            app,
+            text: Rc::new(CoreText::new(display.scale)),
             display,
             overlay: Window::new(Part::Overlay)?,
             strip: Window::new(Part::Strip)?,
         })
     }
 
-    /// The engine that draws the texts.
-    #[must_use]
-    pub const fn text(&self) -> &dyn TextMeasure {
-        &self.text
+    /// What changed about the display since the HUD was last told.
+    fn change(&mut self) -> Option<HudEvent> {
+        // With no display at all, as while a laptop's lid is closed, the last one is as good.
+        let display = display().unwrap_or(self.display);
+        if display == self.display {
+            return None;
+        }
+        if (display.scale - self.display.scale).abs() > f64::EPSILON {
+            self.text.rescale(display.scale);
+        }
+        self.display = display;
+        // What the windows show is where the last display had it.
+        (self.overlay.shows, self.strip.shows) = (None, None);
+        Some(HudEvent::Screen(self.screen()))
     }
 
-    /// Where the frames go.
-    #[must_use]
-    pub fn screen(&self) -> Screen {
+    /// One turn of a wait: what ends it, or `None` when it goes on.
+    fn turn(&mut self, until: Until) -> Option<HudEvent> {
+        let _pool = Pool::new();
+        // The system's news only ends a wait: what is new shows here, before the next one.
+        if let Some(event) = self.change() {
+            return Some(event);
+        }
+        match self.app.next(until) {
+            None => until.is_over().then_some(HudEvent::Nothing),
+            Some(Event::Woken) => Some(HudEvent::Nothing),
+            Some(Event::Down { window, at, age }) if window == self.strip.panel.number() => {
+                // Nothing here can yet tell a press of the user's hand from one that a program made,
+                // so none passes for the first.
+                let at = self.display.pixel(at);
+                Some(HudEvent::Click(HudClick { at, physical: false, age }))
+            }
+            Some(Event::Down { .. } | Event::Other) => None,
+        }
+    }
+}
+
+impl HudSurface for MacHudSurface {
+    fn text(&self) -> Rc<dyn TextMeasure> {
+        Rc::<CoreText>::clone(&self.text)
+    }
+
+    fn screen(&self) -> Screen {
         self.display.screen()
     }
 
-    /// Shows this frame. When a part of it cannot be drawn, both windows stay as they are.
-    ///
-    /// # Errors
-    ///
-    /// The part that could not be drawn.
-    pub fn draw(&mut self, frame: &Frame) -> Result<(), PlatformError> {
+    /// Nothing here looks for such an app yet.
+    fn full_screen(&self) -> bool {
+        false
+    }
+
+    fn double_click(&self) -> Duration {
         let _pool = Pool::new();
-        let Self { text, display, overlay, strip } = self;
+        double_click().unwrap_or(DOUBLE_CLICK)
+    }
+
+    fn draw(&mut self, frame: &Frame) -> Result<(), PlatformError> {
+        let _pool = Pool::new();
+        let Self { text, display, overlay, strip, .. } = self;
         let overlay_changes = overlay.change(&frame.overlay, display, text)?;
         let strip_changes = strip.change(&frame.strip, display, text)?;
         text.drawn();
@@ -79,13 +130,26 @@ impl MacHudSurface {
         Ok(())
     }
 
-    /// Takes both windows off the screen until the next frame.
-    pub fn hide(&mut self) {
+    fn hide(&mut self) -> Result<(), PlatformError> {
         let _pool = Pool::new();
         at_once(|| {
             self.overlay.hide();
             self.strip.hide();
         });
+        Ok(())
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) -> Result<HudEvent, PlatformError> {
+        let until = timeout.map_or(Until::NEVER, Until::after);
+        loop {
+            if let Some(event) = self.turn(until) {
+                return Ok(event);
+            }
+        }
+    }
+
+    fn waker(&self) -> HudWaker {
+        waker()
     }
 }
 
