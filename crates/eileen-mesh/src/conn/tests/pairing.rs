@@ -44,6 +44,31 @@ async fn whoever_says_yes_last_pairs_only_if_the_other_computer_hears_it() {
     assert!(matches!(near.await, Ok(Agreed { .. })), "it hears it when it wakes");
 }
 
+#[tokio::test]
+async fn a_last_yes_that_a_reset_answers_was_not_heard() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (one, two) = (roster(1), roster(2));
+    let dials = async {
+        let stream = tcp(address).await?;
+        // Dropping it resets the connection, as a computer does that knows it no more.
+        stream.set_zero_linger().unwrap();
+        dial_pairing(stream, one.keys(), code(), None, fresh(3)).await
+    };
+    let accepts = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        accept(stream, &two, about(), offer, fresh(4)).await
+    };
+    let (Ok(mut near), Ok(Accepted::Meeting(far))) = tokio::join!(dials, accepts) else {
+        panic!("they did not meet")
+    };
+    near.line.approve(near.pipe.out()).unwrap();
+    near.pipe.flush().await.unwrap();
+    let last = far.approve().await.unwrap();
+    drop(near);
+    assert_eq!(last.key().await, Err(End::Cut));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
     for (here, there) in [(false, true), (true, false), (false, false)] {

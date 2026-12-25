@@ -410,10 +410,14 @@ pub struct Agreed<S> {
 
 impl<S: AsyncRead + AsyncWrite> Agreed<S> {
     /// The key to pin, once the other computer has hung up, as it does when it has heard the last
-    /// yes. [`End::Silent`] if it does not in time: most likely it has not heard it.
+    /// yes. [`End::Silent`] if it does not in time, and [`End::Cut`] if the connection broke
+    /// instead: it may not have heard it.
     pub async fn key(mut self) -> Result<PublicKey, End> {
-        let left = timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await;
-        left.map(|()| self.key).map_err(|_| End::Silent)
+        match timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await {
+            Ok(Ok(())) => Ok(self.key),
+            Ok(Err(_)) => Err(End::Cut),
+            Err(_) => Err(End::Silent),
+        }
     }
 }
 
@@ -632,7 +636,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// limit, and drop the connection afterwards.
     pub async fn leave(&mut self) {
         self.line.close(self.pipe.out());
-        self.pipe.leave().await;
+        // Whatever becomes of it, this end is done.
+        drop(self.pipe.leave().await);
     }
 
     /// [`Conn::leave`], for at most [`CLOSE_DEADLINE`].
