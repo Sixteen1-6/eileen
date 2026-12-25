@@ -153,7 +153,7 @@ async fn what_has_the_focus_behind_the_window_in_front_stays_untold() {
     let desktop = Desktop::new();
     // A panel can take the keys without coming forward, and nobody knows whose it is.
     let (notes, chat) = (window(1, "a.exe", "Notes"), window(2, "Signal.exe", "SECRET"));
-    desktop.screen.show(&[notes, chat.clone()]);
+    desktop.screen.show(&[notes.clone(), chat.clone()]);
     desktop.screen.focus(element(&chat, "Edit", "SECRET name"), "SECRET text");
     let answer = desktop.call("desktop_state", summary()).await;
     let expected = "In front: hwnd 1 a.exe \"Notes\", in front\n\
@@ -161,6 +161,11 @@ async fn what_has_the_focus_behind_the_window_in_front_stays_untold() {
     assert!(text(&answer).starts_with(expected), "{}", text(&answer));
     assert!(!whole(&answer).contains("SECRET"), "{}", whole(&answer));
     assert!(!desktop.screen.asked().contains(&"selection"));
+    // The panel closes while the next look is under way.
+    let body = element(&notes, "Edit", "Body");
+    desktop.screen.after(4, move |screen| screen.focus(body, "milk"));
+    let state = desktop.say("desktop_state", summary()).await;
+    assert!(state.contains("\nFocus: Edit \"Body\"\nMarked text: \"milk\"\n"), "{state}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -304,7 +309,8 @@ proptest! {
                 next.put_on(screen);
             }
         });
-        let desk = Desk::new(Arc::<Screen>::clone(&screen), Guard::new(&["Signal".to_owned()]));
+        let guard = Guard::new(&["Signal".to_owned()]);
+        let desk = Desk::new(Arc::<Screen>::clone(&screen), guard, FIRST);
         let Look { state, refusal, .. } = desk.look(WallTime(1)).unwrap();
         prop_assert_eq!(refusal, None);
         let whole = serde_json::to_string(&state).unwrap();

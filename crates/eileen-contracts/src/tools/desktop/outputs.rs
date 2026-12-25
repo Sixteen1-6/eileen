@@ -20,10 +20,11 @@ mod result_windows;
 /// What `desktop_state` returns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateOutput {
-    /// The cached snapshot, or `None` when only changes were requested.
+    /// What the user is looking at, or `None` when nothing has changed since `since_seq`.
     #[serde(serialize_with = "result_windows::snapshot")]
     pub state: Option<DesktopState>,
-    /// The sequence to use for the next call and the changes since `since_seq`, if requested.
+    /// The number of this state, for `since_seq` in a later call. It lists no changes: when there
+    /// are some, `state` has all that is so now.
     #[serde(serialize_with = "result_windows::delta")]
     pub delta: DesktopDelta,
 }

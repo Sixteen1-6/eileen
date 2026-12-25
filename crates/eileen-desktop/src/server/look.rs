@@ -9,19 +9,24 @@ use super::{Failure, Reply, Shared, words};
 use crate::state::{Field, MAX_WINDOWS};
 
 impl Shared {
-    /// The whole state. `since_seq` is for the changes alone, which nobody counts yet, so it gets
-    /// the whole state too, as a number that is not known any more does.
+    /// The whole state with its number, or that nothing has changed since the caller had that
+    /// number. Nobody keeps the changes one by one: after a change it is the whole state again.
     pub(super) fn state(&self, args: DesktopStateArgs) -> Result<Reply, Failure> {
         let look = self.desk.look(self.clock.wall())?;
-        let text = words::state(&look, args.detail);
+        let seq = self.desk.number(&look);
+        let shows_text = look.state.focused_element.is_some() || look.state.selection.is_some();
+        let seen = self.seen(&look.state.windows, shows_text);
+        let delta = DesktopDelta { seq, changes: Vec::new() };
+        if args.since_seq == Some(seq) {
+            let text = format!("seq {seq}\nNothing has changed since then.\n");
+            return Reply::new(text, &StateOutput { state: None, delta }, seen);
+        }
+        let text = words::state(seq, &look, args.detail);
         let mut state = look.state;
         if state.windows.len() > MAX_WINDOWS {
             state.windows.truncate(MAX_WINDOWS);
             state.degraded.push(Field::Windows.name().to_owned());
         }
-        let shows_text = state.focused_element.is_some() || state.selection.is_some();
-        let seen = self.seen(&state.windows, shows_text);
-        let delta = DesktopDelta { seq: 0, changes: Vec::new() };
         Reply::new(text, &StateOutput { state: Some(state), delta }, seen)
     }
 

@@ -94,7 +94,7 @@ pub enum NoSelection {
     #[error("the focus is in a window that the user keeps private")]
     PrivateWindow,
     /// The clipboard could not be read.
-    #[error("nothing is selected, and the clipboard could not be read: try again")]
+    #[error("nothing is selected, and the clipboard cannot be read")]
     Unread,
     /// The copied data asks to be left alone.
     #[error("nothing is selected, and what was copied is marked as private")]

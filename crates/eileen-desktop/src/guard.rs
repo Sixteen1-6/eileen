@@ -96,10 +96,10 @@ pub enum Refusal {
     #[error("nothing says which app that window belongs to, so Eileen leaves it alone")]
     UnknownApp,
     /// It is one of Eileen's own.
-    #[error("that window is Eileen's own, which takes no input from here")]
+    #[error("that window is Eileen's own, which these tools leave alone")]
     EileensWindow,
     /// It is the Claude app's.
-    #[error("that window is the Claude app's, which takes no input from here")]
+    #[error("that window is the Claude app's, which these tools leave alone")]
     ClaudesWindow,
     /// The user keeps it private.
     #[error("the user keeps that window private")]
@@ -137,7 +137,7 @@ impl Guard {
         Self { private_apps: private_apps.iter().map(|app| process_key(app)).collect() }
     }
 
-    /// Why a window takes no input at all, or `None` when it does.
+    /// Why a window is left alone, neither read nor given any input, or `None` when it is not.
     #[must_use]
     pub fn protects(&self, window: &WindowInfo) -> Option<Refusal> {
         let process = process_key(&window.process);

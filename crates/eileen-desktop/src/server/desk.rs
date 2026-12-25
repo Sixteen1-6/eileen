@@ -1,8 +1,9 @@
 //! What is on the desktop, read anew for every call.
 //!
-//! - **Nothing is remembered.** What is told is what this look read, and what it could not read is
+//! - **Every look is new.** What is told is what this look read, and what it could not read is
 //!   named. The system's reports would miss some of it: an app that crashes closes its windows
-//!   without one, and a browser sends none when the focus moves inside a page.
+//!   without one, and a browser sends none when the focus moves inside a page. The look before it
+//!   is kept for one thing, to number this one ([`Desk::number`]).
 //! - **An answer is one moment.** What is marked does not say where. So it counts only when the
 //!   same window with the same title is in front, and the same element has the focus, before it is
 //!   read and after.
@@ -14,19 +15,23 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::desktop::{DesktopState, ElementInfo, Monitor, WindowInfo};
+use eileen_contracts::desktop::{DesktopState, ElementInfo, Monitor, Selection, WindowInfo};
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
-use eileen_contracts::tools::desktop::SelectionOutput;
 use eileen_platform::{Deadline, Grounding, PlatformError};
 
-use super::lock;
+use super::{Failure, lock};
 use crate::guard::Guard;
 use crate::placement::{Ordinals, monitor_of, with_ordinals};
 use crate::selection::marked;
 use crate::state::{Field, reference_to};
 
-/// How long the app in front has for each question. It is short, because the user is waiting.
+/// How long the app in front has for each question of a look. It is short, because the user is
+/// waiting.
 const QUICK: Deadline = Deadline::after(Duration::from_millis(500));
+
+/// How long it has when the call is about the marked text alone. Three questions in a row still
+/// leave the time to say which one had no answer.
+pub(super) const PATIENT: Deadline = Deadline::after(Duration::from_secs(2));
 
 /// How often a look asks what is inside the window in front, when that keeps changing.
 pub(super) const ROUNDS: usize = 3;
@@ -37,9 +42,12 @@ pub(super) struct Desk {
     guard: Guard,
     /// The numbers of the screens, which outlast a look.
     ordinals: Mutex<Ordinals>,
+    /// The last look, with its number.
+    last: Mutex<(u64, Option<Look>)>,
 }
 
 /// What a look found.
+#[derive(Clone, PartialEq)]
 pub(super) struct Look {
     pub(super) state: DesktopState,
     /// Whether more is marked than the text that the state has, such as a picture.
@@ -71,8 +79,13 @@ impl From<PlatformError> for Gap {
     }
 }
 
-/// What has the focus in the window in front, and what is marked there.
-type Inside = Result<(Option<ElementInfo>, Result<Option<SelectionOutput>, Gap>), Gap>;
+/// What is inside the window in front.
+pub(super) struct Inside {
+    /// What has the focus there.
+    pub(super) focus: Result<Option<ElementInfo>, Gap>,
+    /// What is marked there, as the platform gives it.
+    pub(super) marked: Result<Option<Selection>, Gap>,
+}
 
 /// Collects what is not known while a state is put together.
 #[derive(Default)]
@@ -96,8 +109,10 @@ impl Gaps {
 }
 
 impl Desk {
-    pub(super) fn new(grounding: Arc<dyn Grounding>, guard: Guard) -> Self {
-        Self { grounding, guard, ordinals: Mutex::default() }
+    /// Looks are counted from `first`.
+    pub(super) fn new(grounding: Arc<dyn Grounding>, guard: Guard, first: u32) -> Self {
+        let last = Mutex::new((first.into(), None));
+        Self { grounding, guard, ordinals: Mutex::default(), last }
     }
 
     /// The app of a window as its system names it, when it does.
@@ -110,20 +125,44 @@ impl Desk {
         Ok(self.numbered(self.windows()?))
     }
 
+    /// An open window whose inside may be read.
+    pub(super) fn readable(&self, hwnd: i64) -> Result<WindowInfo, Failure> {
+        let window = self.windows()?.into_iter().find(|window| window.hwnd == hwnd);
+        let window = window.ok_or(Failure::NoWindow(hwnd))?;
+        if let Some(refusal) = self.guard.protects(&window) {
+            Err(refusal.into())
+        } else if window.is_cloaked {
+            Err(Failure::Hidden)
+        } else {
+            Ok(window)
+        }
+    }
+
+    /// The number of a look: that of the look before it when the two say the same, and otherwise
+    /// the next one.
+    pub(super) fn number(&self, look: &Look) -> u64 {
+        let (number, last) = &mut *lock(&self.last);
+        if let Some(last) = last {
+            last.state.captured_at = look.state.captured_at;
+        }
+        if last.as_ref() != Some(look) {
+            *number += 1;
+            *last = Some(look.clone());
+        }
+        *number
+    }
+
     /// What the user is looking at, read after `at`.
     pub(super) fn look(&self, at: WallTime) -> Result<Look, PlatformError> {
-        let (windows, inside) = self.settled()?;
+        let (windows, Inside { focus, marked: found }) = self.settled(QUICK)?;
         let Listing { windows, monitors } = self.numbered(windows);
-        let (focus, marked) = match inside {
-            Ok((focus, marked)) => (Ok(focus), marked),
-            Err(gap) => (Err(gap.clone()), Err(gap)),
-        };
         let presentation = self.grounding.presentation_state().map_err(Gap::from);
         let mic = self.grounding.mic_in_use_elsewhere().map_err(Gap::from);
         let mut gaps = Gaps::default();
         let monitors = gaps.fill(Field::Monitors, monitors);
         let focused_element = gaps.fill(Field::FocusedElement, focus);
-        let marked = gaps.fill(Field::Selection, marked);
+        let found = gaps.fill(Field::Selection, found);
+        let marked = found.and_then(|found| marked(found.text.get()));
         let is_partial = marked.as_ref().is_some_and(|marked| marked.partial);
         let state = DesktopState {
             captured_at: at,
@@ -144,46 +183,52 @@ impl Desk {
         Ok(Look { state, is_partial, refusal: gaps.refusal })
     }
 
-    /// The windows, with what is inside the one in front at the same moment.
-    fn settled(&self) -> Result<(Vec<WindowInfo>, Inside), PlatformError> {
+    /// The windows, with what is inside the one in front at the same moment. Its app has
+    /// `patience` for each question.
+    pub(super) fn settled(
+        &self,
+        patience: Deadline,
+    ) -> Result<(Vec<WindowInfo>, Inside), PlatformError> {
         for _ in 0..ROUNDS {
             let before = self.windows()?;
-            let inside = self.inside(&before);
-            if let Err(Gap::Unasked | Gap::Platform(_)) = inside {
+            let inside = self.inside(&before, patience);
+            if let Err(Gap::Unasked | Gap::Platform(_)) = inside.focus {
                 return Ok((before, inside));
             }
             let windows = self.windows()?;
-            if let Ok((focus, _)) = &inside
+            if inside.focus.is_ok()
                 && page(&before) == page(&windows)
-                && self.focus(&windows).as_ref() == Ok(focus)
+                && self.focus(&windows, patience) == inside.focus
             {
                 return Ok((windows, inside));
             }
         }
-        Ok((self.windows()?, Err(Gap::Unsettled)))
+        let inside = Inside { focus: Err(Gap::Unsettled), marked: Err(Gap::Unsettled) };
+        Ok((self.windows()?, inside))
     }
 
-    fn inside(&self, windows: &[WindowInfo]) -> Inside {
-        let focus = self.focus(windows)?;
+    fn inside(&self, windows: &[WindowInfo], patience: Deadline) -> Inside {
+        let focus = self.focus(windows, patience);
         let marked = match &focus {
-            None => Ok(None),
-            Some(element) if element.is_password => Err(Gap::Unasked),
-            Some(_) => self.marked(),
+            Ok(None) => Ok(None),
+            Ok(Some(element)) if element.is_password => Err(Gap::Unasked),
+            Ok(Some(_)) => self.grounding.selection(false, patience).map_err(Gap::from),
+            Err(gap) => Err(gap.clone()),
         };
-        Ok((focus, marked))
+        Inside { focus, marked }
     }
 
     /// What has the focus in the window in front. What has it elsewhere got it since, or is in a
     /// window that nobody listed.
-    fn focus(&self, windows: &[WindowInfo]) -> Result<Option<ElementInfo>, Gap> {
+    fn focus(
+        &self,
+        windows: &[WindowInfo],
+        patience: Deadline,
+    ) -> Result<Option<ElementInfo>, Gap> {
         let front = front(windows).filter(|front| !front.is_private).ok_or(Gap::Unasked)?;
-        let focus = self.grounding.focused_element(QUICK)?;
+        let focus = self.grounding.focused_element(patience)?;
         let is_inside = |element: &ElementInfo| element.window == reference_to(front);
         if focus.as_ref().is_none_or(is_inside) { Ok(focus) } else { Err(Gap::Unsettled) }
-    }
-
-    fn marked(&self) -> Result<Option<SelectionOutput>, Gap> {
-        Ok(self.grounding.selection(false, QUICK)?.and_then(|found| marked(found.text.get())))
     }
 
     /// The windows front to back, and of a private one only its app and its place.
@@ -221,7 +266,7 @@ impl Desk {
     }
 }
 
-fn front(windows: &[WindowInfo]) -> Option<&WindowInfo> {
+pub(super) fn front(windows: &[WindowInfo]) -> Option<&WindowInfo> {
     windows.iter().find(|window| window.is_foreground)
 }
 
