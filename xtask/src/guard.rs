@@ -41,7 +41,7 @@ pub(crate) struct Step {
     pub(crate) label: String,
     /// The invocation, before the ticket's variables are added.
     pub(crate) invocation: CargoInvocation,
-    /// Whether it runs the `desktop` test group, which takes `desktop.lock` on Windows.
+    /// Whether it runs tests on this computer's desktop, and so under `desktop.lock`.
     pub(crate) desktop: bool,
 }
 
@@ -261,7 +261,7 @@ fn run_step(
     wait_max: Duration,
     out: &mut dyn Write,
 ) -> io::Result<bool> {
-    let _desktop = if step.desktop && cfg!(windows) {
+    let _desktop = if step.desktop {
         let holder = Holder {
             pid: env.pid,
             worktree: crate::repo_root().display().to_string(),
@@ -454,12 +454,28 @@ mod tests {
         order: Order<'_>,
     ) -> (Ran, String, String) {
         let scratch = ScratchGit::new(label);
+        run_at(&machine(&scratch), memory, request, steps, order)
+    }
+
+    /// A scratch machine root.
+    fn machine(scratch: &ScratchGit) -> Store {
         let store = Store::at(scratch.path().join("machine"));
         std::fs::create_dir_all(store.root()).unwrap();
+        store
+    }
+
+    /// Runs `steps` against `store`'s machine root with `memory`.
+    fn run_at(
+        store: &Store,
+        memory: &mut dyn MemorySource,
+        request: &Request,
+        steps: Vec<Step>,
+        order: Order<'_>,
+    ) -> (Ran, String, String) {
         let clock = ManualClock::new(1_000_000);
         let mut report = quiet;
         let mut env = Env {
-            store: &store,
+            store,
             memory,
             clock: &clock,
             free_disk_gb: Some(100),
@@ -533,6 +549,33 @@ mod tests {
         assert!(out.contains("exit code 75"), "it says why it stops: {out}");
         assert!(log.contains("\"event\":\"refused\""), "the refusal is logged: {log}");
         assert!(log.contains("\"event\":\"waiting\""), "and the waits before it: {log}");
+    }
+
+    #[test]
+    fn a_desktop_step_runs_only_while_nobody_else_holds_the_desktop() {
+        let scratch = ScratchGit::new("guard-desktop");
+        let store = machine(&scratch);
+        let holder = Holder {
+            pid: std::process::id(),
+            worktree: "worktree".to_owned(),
+            command: "cargo xtask desktop-lock --hold".to_owned(),
+            started_ms: 0,
+        };
+        let run = || {
+            let mut memory = FakeMemory::steady(8_000, 16_000, 100);
+            let request =
+                Request::new("cargo xtask test", "worktree").wait_max(Duration::from_secs(60));
+            let steps = vec![Step { desktop: true, ..Step::cargo("desktop", ["--version"]) }];
+            let (ran, out, _) = run_at(&store, &mut memory, &request, steps, Order::UntilOneFails);
+            (ran.passed(), out)
+        };
+        let held = slots::try_take(store.root(), slots::DESKTOP, &holder).unwrap().unwrap();
+        let (passed, out) = run();
+        assert!(!passed && out.contains("running `cargo xtask desktop-lock --hold`"), "{out}");
+        drop(held);
+        let (passed, out) = run();
+        assert!(passed, "{out}");
+        assert!(!slots::is_held(store.root(), slots::DESKTOP).unwrap(), "it is free again");
     }
 
     #[test]
