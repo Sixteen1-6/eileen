@@ -356,13 +356,13 @@ fn a_want_that_is_named_ahead_of_its_time_hides_nothing() {
         panic!("{asked}")
     };
     let mut list: AgentList = serde_json::from_value(Value::Object(list)).unwrap();
-    let last = list.agents[0].last;
-    list.agents[0].wants = Some(last + 5);
+    let newest = list.agents[0].last;
+    list.agents[0].wants = Some(newest + 5);
     world.back.push_back(Heard::Answer { id, answer: Ok(body(&list)) });
     world.rest();
     world.did(agent, said("x"), false);
     let happened = world.rest();
-    let next = |one: &Happened| matches!(one, Happened::News(news) if news.entry.seq == last + 1);
+    let next = |one: &Happened| matches!(one, Happened::News(news) if news.entry.seq == newest + 1);
     assert!(happened.iter().any(next), "{happened:?}");
 }
 
