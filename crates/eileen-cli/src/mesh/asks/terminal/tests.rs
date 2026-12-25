@@ -136,6 +136,10 @@ struct Beside {
 }
 
 impl Beside {
+    fn of(events: &broadcast::Sender<MeshEvent>) -> Self {
+        Self { begins: true, events: events.subscribe() }
+    }
+
     async fn next(&mut self) -> String {
         if mem::take(&mut self.begins) {
             return "Mesh runs.".to_owned();
@@ -167,7 +171,7 @@ impl Table {
         let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, looks) = channel::broadcast(ROOM);
-        let mut beside = Beside { begins: true, events: events.subscribe() };
+        let mut beside = Beside::of(&events);
         let (over, ended) = oneshot::channel();
         let person = Reader::default();
         let opens = Arc::new(Notify::new());
@@ -439,7 +443,8 @@ async fn who_comes_and_goes_is_told_beside_the_requests() {
 
 #[tokio::test]
 async fn who_comes_and_goes_is_told_where_nobody_is_asked() {
-    let (events, news) = channel::broadcast(ROOM);
+    let (events, looks) = channel::broadcast(ROOM);
+    let mut beside = Beside::of(&events);
     let (over, ended) = oneshot::channel::<()>();
     let machine = MachineId::from_random([7; 16]);
     for what in [Happened::Up, Happened::Away] {
@@ -447,9 +452,10 @@ async fn who_comes_and_goes_is_told_where_nobody_is_asked() {
     }
     let mut person = Reader::default();
     let talk = Talk::nobody(person.screen.clone());
+    let says = async move || beside.next().await;
     // On the thread that it has.
-    let terminal = starts(talk, None, news, says, async { drop(ended.await) });
-    assert_eq!(person.until("away.\n").await, "studio is away.\n");
+    let terminal = starts(talk, None, looks, says, async { drop(ended.await) });
+    assert_eq!(person.until("away.\n").await, "Mesh runs.\nstudio is away.\n");
     over.send(()).unwrap();
     timeout(HANG, terminal).await.unwrap().unwrap();
 }
