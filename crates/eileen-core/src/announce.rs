@@ -104,6 +104,11 @@ impl Queue {
         }
     }
 
+    /// Whether she has still to say that an answer is on the panel.
+    pub(crate) fn owes_panel_notice(&self) -> bool {
+        self.items.iter().any(|item| matches!(item, Pending::Panel(_)))
+    }
+
     /// Whether a line or a call summary waits to be spoken.
     fn waiting(&self) -> bool {
         !self.items.is_empty() || self.call != CallOutcomes::default()
@@ -320,8 +325,10 @@ mod tests {
         for n in 0..4 {
             queue.push(line(n));
         }
+        assert!(!queue.owes_panel_notice(), "only jobs wait");
         queue.panel_notice(Some(line(4).job));
         queue.panel_notice(Some(line(5).job));
+        assert!(queue.owes_panel_notice());
         let kept: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept.len(), CAPACITY);
         assert_eq!(kept.last().map(|item| item.job), Some(line(5).job));

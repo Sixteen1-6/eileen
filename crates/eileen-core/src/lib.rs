@@ -241,7 +241,7 @@ use crate::addressee::Window;
 use crate::announce::Queue;
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
-use crate::hud::Hud;
+use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
@@ -735,7 +735,7 @@ impl Core {
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
-            Some(TimerKind::Panel) => self.show_screen(cx, false),
+            Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

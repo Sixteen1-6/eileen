@@ -1,8 +1,8 @@
 //! The part of a reply after its `---hud---` line, through `Core::step`: shown on the HUD's
 //! panel a whole line at a time and never spoken (BUILD.md section 2.3, "Turn output").
 
-use eileen_contracts::core_io::{Input, UserInput};
-use eileen_contracts::harness::{BrainEvent, WorkerEvent};
+use eileen_contracts::core_io::{ActivityEvent, Input, UserInput};
+use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudPanel};
 use eileen_contracts::ids::{MonoTime, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::Cost;
@@ -30,6 +30,17 @@ fn deep_answer(session: WorkerSessionId) -> Input {
     let summary = Untrusted::new("Deep result about the sky.".to_owned());
     let found = WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary };
     Input::Worker(session, found)
+}
+
+/// The hints beside the panel.
+fn hints(h: &Harness) -> &[String] {
+    h.hud.as_ref().map_or(&[], |hud| &hud.suggestions)
+}
+
+/// The brain's process ends, and it is known why.
+fn signed_out() -> Input {
+    let reason = BrainExit::SignedOut;
+    Input::Brain(BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: None, reason })
 }
 
 /// Every clause spoken in `effects`.
@@ -183,11 +194,13 @@ fn a_deep_answer_that_lands_before_the_screen_part_keeps_the_panel() {
 /// with its first line. The deep answer lands before the reply or in the middle of it.
 #[test]
 fn a_reply_with_nothing_but_a_screen_part_takes_the_panel_from_an_older_deep_answer() {
-    for begun in [false, true] {
+    // Muted, she would never tell of the older one.
+    for (begun, muted) in [(false, false), (true, false), (true, true)] {
         let mut h = Harness::new();
         let (_, deep) = start(&mut h, "deep_answer", "the sky");
         h.step(Input::Worker(deep, worker_ready()));
-        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        h.step(Input::User(UserInput::SetMute(muted)));
+        let turn = brain_turn(&h.step(typed("show me the rivers"))).unwrap().0;
         let (before, after) =
             if begun { ("---hud---\n| River |\n", "") } else { ("", "---hud---\n") };
         h.step(delta(turn, before));
@@ -199,6 +212,71 @@ fn a_reply_with_nothing_but_a_screen_part_takes_the_panel_from_an_older_deep_ans
         let whole = if begun { "| River |\n| Nile |" } else { "| Nile |" };
         assert_eq!(panel(&h).as_deref(), Some(whole));
         assert!(announcements(&mut h).is_empty(), "nothing about the panel that went");
+        assert_eq!(hints(&h), ["Also looked up the sky."], "the user asked for that one too");
+    }
+}
+
+/// "The answer is on the HUD." waits for a pause, and is not true any more once the next reply has
+/// the panel.
+#[test]
+fn a_deep_answer_that_leaves_the_panel_before_she_told_of_it_leaves_a_hint() {
+    for (told, closed) in [(false, false), (true, false), (false, true)] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let time = h.say("Eileen, what time is it?");
+        h.step(deep_answer(deep));
+        h.hear(&time);
+        if told {
+            h.wait(1_000);
+            let paused = h.step(Input::Activity(ActivityEvent::PhysicalInput));
+            assert_eq!(said(&paused), ["The answer is on the HUD."]);
+        }
+        if closed {
+            h.step(close());
+        }
+        let turn = ask_brain(&mut h, "Eileen, which rivers are longest?");
+        h.step(delta(turn, "The Nile.\n---hud---\n| Nile |\n"));
+        assert_eq!(panel(&h).as_deref(), Some("| Nile |"));
+        let hinted: &[&str] = if told || closed { &[] } else { &["Also looked up the sky."] };
+        assert_eq!(hints(&h), hinted, "told: {told}, closed: {closed}");
+    }
+}
+
+/// The part of an answer that came would shrink the panel that has it whole, take one that is whole
+/// from the user, and pass for the answer.
+#[test]
+fn a_reply_that_breaks_off_leaves_a_better_panel_alone_and_she_says_why() {
+    let why = "Claude Code is not signed in, so I can't answer: sign in to it, then ask me again.";
+    let whole = "| River |\n| Nile |";
+    for (part, told) in [
+        ("| River |\n", why),
+        ("| Riv", why),
+        // All of it came, as far as anyone can see.
+        ("| River |\n| Nile |", "The answer is still on the HUD."),
+    ] {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        h.step(delta(turn, &format!("---hud---\n{whole}")));
+        h.step(done(turn));
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        h.step(delta(turn, &format!("---hud---\n{part}")));
+        assert_eq!(said(&h.step(signed_out())), [told], "{part:?}");
+        assert_eq!(panel(&h).as_deref(), Some(whole), "{part:?}");
+    }
+    for begun in [false, true] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        let (before, after) =
+            if begun { ("---hud---\n| River |\n", "") } else { ("", "---hud---\n") };
+        h.step(delta(turn, before));
+        h.step(deep_answer(deep));
+        h.wait(200);
+        h.step(delta(turn, &format!("{after}| Nile |\n")));
+        assert_eq!(said(&h.step(signed_out())), [why], "begun: {begun}");
+        assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "begun: {begun}");
     }
 }
 

@@ -13,11 +13,13 @@
 //! - Its end is on its way from the moment it is sent: a `TurnDone` for it, or the `Exited` of the
 //!   process it went to. The harness promises that, and the simulated brain keeps the promise, so
 //!   the rules below are judged for every question of a run.
-//! - Once its end came the user was told something: a reply to it began or its text came on the HUD.
-//!   Text is something with a letter or a digit in it, since the voice is silent on the rest. A job
-//!   it started or changed is no answer in itself: whoever asked for it still wants to hear so. The
-//!   HUD may show the user's own words greyed instead, as not meant for Eileen or not answered, but
-//!   only when the core told the brain that it was unsure of them ([`UNSURE`]).
+//! - Once its end came the user was told something: words for it went to her voice or came on the
+//!   HUD. What the bus hears of counts for nothing. Words have a letter or a digit in them, since the
+//!   voice is silent on the rest. A job it started or changed is no answer in itself: whoever asked
+//!   for it still wants to hear so.
+//! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
+//!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
+//!   an older line stays there, which tells the answer if it has all its words.
 //! - It is taken back only for something else: a newer question, a command that does something, or
 //!   its own deep answer, when that came before its reply. An empty one is no answer, and nobody
 //!   waits for one that was anticipated. "Go on" does something when it plays what was left of a
@@ -35,6 +37,7 @@ use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
 use eileen_contracts::hud::{HudPanel, HudState};
 use eileen_contracts::ids::{Envelope, JobId, TurnId};
 use eileen_contracts::jobs::{CallOrigin, JobStatus};
+use eileen_contracts::speech::SpeechCmd;
 
 use super::speeds::deep_answer_asked_for;
 use super::{Violation, says_something};
@@ -50,6 +53,16 @@ const CUE: &str = "Thinking...";
 /// The process that refuses a question sent to an empty slot.
 const NOBODY: u32 = 0;
 
+/// The line that ends what the brain wrote for her to say starts with this.
+const MARK: &str = "---";
+
+/// The line that comes before the part for the screen.
+const SCREEN: &str = "---hud---";
+
+/// The start of `---ignore---`, by which the brain says that a question was not for Eileen. It
+/// counts wherever it stands, and a reply may break off inside it.
+const IGNORED: &str = "---i";
+
 /// A question on its way to the brain.
 #[derive(Debug, Clone, Copy)]
 struct Routed {
@@ -60,13 +73,15 @@ struct Routed {
 }
 
 /// A question the brain was asked.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Asked {
     turn: TurnId,
     /// The process it went to.
     instance: u32,
     /// The core told the brain that it may not be for Eileen.
     unsure: bool,
+    /// What the brain wrote so far.
+    text: String,
     /// Whether the user was told something for it.
     told: bool,
     /// Whether an answer to it is coming: some was said or shown, and nothing stopped it.
@@ -75,7 +90,7 @@ struct Asked {
 
 impl Asked {
     /// Whether `event` is its end.
-    fn ended_by(self, event: &BrainEvent) -> bool {
+    fn ended_by(&self, event: &BrainEvent) -> bool {
         match event {
             BrainEvent::TurnDone { instance, turn, .. } => {
                 *instance == self.instance && *turn == self.turn
@@ -87,11 +102,36 @@ impl Asked {
         }
     }
 
-    /// Whether `event` is part of the answer to it, its end included.
-    fn answered_by(self, event: &BrainEvent) -> bool {
+    /// Follows `event`, and tells whether it is part of the answer, its end included.
+    fn answered_by(&mut self, event: &BrainEvent) -> bool {
+        if let BrainEvent::TextDelta { instance, turn, text } = event
+            && *instance == self.instance
+            && *turn == self.turn
+        {
+            self.text.push_str(text.get());
+            return true;
+        }
         self.ended_by(event)
-            || matches!(event, BrainEvent::TextDelta { instance, turn, .. }
-                if *instance == self.instance && *turn == self.turn)
+    }
+
+    /// What the brain wrote for her to say.
+    fn spoken(&self) -> String {
+        let lines = self.text.lines().take_while(|line| !line.trim_start().starts_with(MARK));
+        lines.flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether the brain wrote an answer, to be said or shown.
+    fn has_an_answer(&self) -> bool {
+        let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen);
+        !self.text.to_ascii_lowercase().contains(IGNORED)
+            && (says_something(&self.spoken()) || says_something(screen))
+    }
+
+    /// Whether `line` has all that the brain wrote for her to say.
+    fn is_told_by(&self, line: &str) -> bool {
+        let spoken = self.spoken();
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        says_something(&spoken) && line.contains(&spoken)
     }
 }
 
@@ -139,12 +179,15 @@ pub(crate) struct QuestionWatch {
 }
 
 /// Whether the HUD's state `new` has an answer that `old` did not show. A job's notice that stood
-/// beside the line before is none.
+/// beside the line and has taken it is none.
 fn shows_an_answer(new: &HudState, old: Option<&HudState>) -> bool {
     let line = new.speaking.as_deref().is_some_and(|line| {
+        let beside = |state: &HudState| {
+            let mut notices = state.jobs.iter().filter_map(|job| job.line.as_ref());
+            notices.any(|notice| notice.get() == line)
+        };
         let known = old.is_some_and(|old| {
-            let notices = old.jobs.iter().filter_map(|job| job.line.as_ref());
-            old.speaking.as_deref() == Some(line) || notices.into_iter().any(|n| n.get() == line)
+            old.speaking.as_deref() == Some(line) || (beside(old) && !beside(new))
         });
         line != CUE && says_something(line) && !known
     });
@@ -172,7 +215,7 @@ impl QuestionWatch {
     /// Follows an input before the core steps on it.
     pub(crate) fn input(&mut self, input: &Input) {
         self.step = Step { timer: matches!(input, Input::Timer(_)), ..Step::default() };
-        let Some(asked) = self.asked else { return };
+        let Some(asked) = &mut self.asked else { return };
         if let Input::Brain(event) = input {
             self.step.answering = asked.answered_by(event);
             if asked.ended_by(event) {
@@ -198,6 +241,12 @@ impl QuestionWatch {
                     asked.coming &= !(self.step.timer && turn == Some(asked.turn));
                 }
             }
+            Effect::Speech(SpeechCmd::Speak { clauses, .. }) => {
+                if clauses.iter().any(|clause| says_something(clause)) {
+                    self.answered(turn);
+                    self.step.replaced |= self.step.goes_on;
+                }
+            }
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => self.step.earcon = true,
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, .. }) => {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
@@ -207,6 +256,7 @@ impl QuestionWatch {
                     turn: *turn,
                     instance: primary.unwrap_or(NOBODY),
                     unsure: message.contains(UNSURE),
+                    text: String::new(),
                     told: false,
                     coming: false,
                 });
@@ -257,11 +307,6 @@ impl QuestionWatch {
                     self.step.replaced = true;
                 }
             }
-        } else if let BusEvent::Speaking { text, .. } = event {
-            if says_something(text) {
-                self.answered(turn);
-                self.step.replaced |= self.step.goes_on;
-            }
         } else if let BusEvent::SpeakingStopped { .. } = event {
             self.stopping = false;
         } else if let BusEvent::JobCompleted { job, summary, .. } = event
@@ -277,12 +322,14 @@ impl QuestionWatch {
         if shows_an_answer(state, old) {
             self.step.shown |= !had_the_line(state, old);
             if self.step.answering {
-                self.answered(self.asked.or(self.step.ended).map(|asked| asked.turn));
+                let answers = self.asked.as_ref().or(self.step.ended.as_ref());
+                self.answered(answers.map(|asked| asked.turn));
             }
         }
         let greyed = state.heard.as_ref().filter(|heard| heard.addressed == Some(false));
         for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
-            if asked.unsure && greyed.is_some_and(|heard| heard.turn == asked.turn) {
+            let its = greyed.is_some_and(|heard| heard.turn == asked.turn);
+            if its && asked.unsure && !asked.has_an_answer() {
                 (asked.told, asked.coming) = (true, false);
             }
         }
@@ -308,13 +355,16 @@ impl QuestionWatch {
     ) -> Result<(), Violation> {
         let fail = |detail: String| Err(Violation::new(Self::N, Self::NAME, detail));
         let step = std::mem::take(&mut self.step);
-        if let Some(ended) = step.ended.filter(|ended| !ended.told) {
+        let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref());
+        if let Some(ended) = step.ended
+            && !ended.told
+            && !(ended.unsure && line.is_some_and(|line| ended.is_told_by(line)))
+        {
             return fail(format!(
                 "the brain is done with {} and the user was told nothing",
                 ended.turn
             ));
         }
-        let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref());
         if let Some(turn) = step.taken
             && !step.earcon
         {
@@ -334,17 +384,18 @@ impl QuestionWatch {
                 || step.deep_answer.is_some_and(landed)
                 || (step.goes_on && step.shown && !asked.coming)
         };
-        if let Some(Asked { turn, .. }) = step.taken_back.filter(|asked| !replaced(asked)) {
+        if let Some(Asked { turn, .. }) = step.taken_back.as_ref().filter(|asked| !replaced(asked))
+        {
             return fail(format!("{turn} was taken back from the brain for nothing else"));
         }
-        let asked = self.asked.map(|asked| asked.turn.to_string());
+        let asked = self.asked.as_ref().map(|asked| asked.turn.to_string());
         if !waiting.iter().eq(asked.iter()) {
             return fail(format!(
                 "the core waits for {waiting:?}, and the brain was asked {asked:?}"
             ));
         }
         if step.sent
-            && let Some(asked) = self.asked
+            && let Some(asked) = &self.asked
             && !due.any(|input| matches!(input, Input::Brain(event) if asked.ended_by(event)))
         {
             let Asked { turn, instance, .. } = asked;

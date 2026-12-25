@@ -593,7 +593,7 @@ impl Core {
             return Delivery::Silent;
         }
         self.jobs.follow_up_available = true;
-        self.hud.show_answer(summary);
+        self.hud.show_answer(&job.name, summary);
         // Retire the stale promise to check before testing quiet. A user who started
         // talking while the brain was thinking still holds the floor.
         if self.brain.pending_reply(job.spec.authorized_by) {

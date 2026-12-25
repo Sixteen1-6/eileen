@@ -13,7 +13,7 @@ fn reply() -> Owner {
 fn the_panel_fits_even_after_json_escaping() {
     let mut hud = Hud::default();
     let text = format!("Start{}", "\0\"é".repeat(ANSWER_MAX_BYTES));
-    hud.show_answer(&text);
+    hud.show_answer("the sky", &text);
     let panel = hud.answer.as_ref().expect("a panel").get();
     let kept = panel.strip_suffix(CUT).expect("a visible cut");
     assert!(text.starts_with(kept), "a complete prefix");

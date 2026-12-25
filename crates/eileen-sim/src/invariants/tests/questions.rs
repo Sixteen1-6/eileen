@@ -11,6 +11,7 @@ use eileen_contracts::ids::{
     Envelope, MonoTime, Personal, ToolName, TraceCtx, TurnId, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, JobStatus, TurnAuthority};
+use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
 use super::jobs::{report, saved};
@@ -97,13 +98,17 @@ fn calls(turn: TurnId) -> Input {
     })
 }
 
-const fn text(instance: u32, turn: TurnId) -> Input {
-    let text = Untrusted::new(String::new());
-    Input::Brain(BrainEvent::TextDelta { instance, turn, text })
+const fn text(instance: u32, turn: TurnId, text: String) -> Input {
+    Input::Brain(BrainEvent::TextDelta { instance, turn, text: Untrusted::new(text) })
 }
 
 const fn answers(turn: TurnId) -> Input {
-    text(PROCESS, turn)
+    text(PROCESS, turn, String::new())
+}
+
+/// The brain writes `words` in answer to `turn`.
+fn writes(turn: TurnId, words: &str) -> Input {
+    text(PROCESS, turn, words.to_owned())
 }
 
 const fn ended(instance: u32, turn: TurnId) -> Input {
@@ -169,7 +174,14 @@ fn says(n: u64) -> (TraceCtx, Effect) {
 }
 
 fn says_text(n: u64, text: &str) -> (TraceCtx, Effect) {
-    let text = text.to_owned();
+    let (clauses, whole_line) = (vec![text.to_owned()], text.to_owned());
+    let cmd = SpeechCmd::Speak { speak: speak(n), voice: String::new(), clauses, whole_line };
+    (in_turn(turn(n)), Effect::Speech(cmd))
+}
+
+/// The bus hears that she says something to turn `n`.
+fn told_the_bus(n: u64) -> (TraceCtx, Effect) {
+    let text = "Rivers carry water.".to_owned();
     let event = BusEvent::Speaking { speak: speak(n), cause: SpeakCause::Reply, text };
     (in_turn(turn(n)), Effect::Emit(event))
 }
@@ -298,6 +310,10 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
     for end in &[done(one), exited()] {
         broken(History::asked().step(end, vec![]), "the user was told nothing");
 
+        let mut bus = History::asked();
+        assert_eq!(bus.step(&answers(one), vec![told_the_bus(1)]), Ok(()), "nobody hears that");
+        broken(bus.step(end, vec![]), "the user was told nothing");
+
         let mut cue = History::asked();
         assert_eq!(cue.step(&answers(one), vec![shows(Some("Thinking..."), None)]), Ok(()));
         broken(cue.step(end, vec![shows(None, None)]), "the user was told nothing");
@@ -355,6 +371,57 @@ fn greyed_words_are_told_on_the_hud_and_only_when_the_core_was_unsure_of_them() 
     }
 }
 
+/// They say that there is no answer.
+#[test]
+fn greyed_words_are_no_answer_when_the_brain_wrote_one() {
+    let one = turn(1);
+    for (words, greyed) in [
+        ("---ignore---", true),
+        ("Not me.\n---ignore---", true),
+        ("Not me.\n---IGNORE---", true),
+        ("Not me.\n---ign", true),
+        ("...", true),
+        (" ---hud---\n```\n```\n", true),
+        // She neither says nor shows what follows any other such line.
+        ("---\nStreams feed rivers.", true),
+        ("Streams feed rivers.", false),
+        ("---\n---hud---\n| River |\n", false),
+    ] {
+        let mut history = History::asked_unsure();
+        assert_eq!(history.step(&writes(one, words), vec![]), Ok(()), "{words:?} is kept back");
+        let ended = history.step(&done(one), vec![greys(1)]);
+        if greyed {
+            assert_eq!(ended, Ok(()), "{words:?}");
+        } else {
+            broken(ended, "the user was told nothing");
+        }
+    }
+}
+
+/// An older line stays there when the core is unsure whether the question was for Eileen, and the
+/// answer may come out in its very words.
+#[test]
+fn an_answer_that_the_line_has_already_is_there() {
+    let one = turn(1);
+    let line = "It rains. Rivers carry water.";
+    for (sure, words, there) in [
+        (false, "Rivers carry\nwater.\n---hud---\n", true),
+        (false, "Lakes carry water.", false),
+        (false, "", false),
+        (true, "Rivers carry water.", false),
+    ] {
+        let mut history = if sure { History::asked() } else { History::asked_unsure() };
+        assert_eq!(history.step(&other(), vec![shows(Some(line), None)]), Ok(()), "from before");
+        assert_eq!(history.step(&writes(one, words), vec![]), Ok(()), "{words:?} is kept back");
+        let ended = history.step(&done(one), vec![]);
+        if there {
+            assert_eq!(ended, Ok(()), "{words:?}");
+        } else {
+            broken(ended, "the user was told nothing");
+        }
+    }
+}
+
 /// In a call a job's notice waits beside the cue, and has the line once the cue is gone.
 #[test]
 fn a_notice_that_stood_beside_the_cue_is_no_answer() {
@@ -377,8 +444,8 @@ fn a_notice_that_stood_beside_the_cue_is_no_answer() {
 fn another_process_and_another_turn_neither_answer_nor_end_a_question() {
     let (one, two) = (turn(1), turn(2));
     for (what, input) in [
-        ("text of another process", text(PROCESS + 1, one)),
-        ("text of another turn", text(PROCESS, two)),
+        ("text of another process", text(PROCESS + 1, one, "Lakes".to_owned())),
+        ("text of another turn", writes(two, "Lakes")),
         ("a tool call of another turn", calls(two)),
         ("the end of another process", gone(PROCESS + 1)),
     ] {
@@ -457,6 +524,12 @@ fn a_question_is_taken_back_only_for_something_else() {
         let effects = [vec![takes_back(1)], job].concat();
         broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
     }
+    // What another job came to in that step is no answer of its own.
+    let mut effects = ends(JobKind::DeepAnswer, 1, false, (JobStatus::Completed, "..."));
+    let summary = Untrusted::new("They run to the sea.".to_owned());
+    let another = BusEvent::JobCompleted { job: job(2), summary, artifacts: Vec::new() };
+    effects.extend([(TraceCtx::default(), Effect::Emit(another)), takes_back(1)]);
+    broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
 }
 
 /// "Go on" plays the rest of a reply that was stopped, at once or when the device has reported
@@ -505,6 +578,21 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
     let mut effects = command("go_on");
     effects.push(shows(Some("Rivers carry water."), None));
     broken(there.step(&other(), effects), "taken back from the brain for nothing");
+
+    // The rest may have the words of a notice beside it, and the notice may only take the line.
+    let notice = "The report is done.";
+    for (line, plays) in [(shows_beside(notice, notice), true), (shows(Some(notice), None), false)]
+    {
+        let mut beside = History::default();
+        let waits = [asks(1), vec![shows_beside("Thinking...", notice)]].concat();
+        assert_eq!(beside.step(&other(), waits), Ok(()), "asked in a call");
+        let taken_back = beside.step(&other(), [command("go_on"), vec![line]].concat());
+        if plays {
+            assert_eq!(taken_back, Ok(()), "the rest takes its place");
+        } else {
+            broken(taken_back, "taken back from the brain for nothing");
+        }
+    }
 
     let mut effects = command("unmute");
     effects.push(says(2));

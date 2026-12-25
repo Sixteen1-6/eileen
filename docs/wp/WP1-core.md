@@ -659,8 +659,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   core's own wait for the device's stop report. Its end, a `TurnDone` for it or the `Exited` of its
   process, is on its way from the moment it is sent, and the core waits for it and for no other,
   which the open `brain.turn` spans show. By the time its end came the user was told something for
-  it: words said or shown or, only when the core was unsure whom the question was for, the question
-  itself greyed. What the bus was told counts for nothing, since nobody sees it. And it is taken back
+  it: words sent to the voice or shown or, only when the core was unsure whom the question was for
+  and the brain wrote no answer, the question itself greyed. What the bus was told counts for
+  nothing, since nobody sees it. And it is taken back
   only for what takes its place: a newer question, a command, or a deep answer that it asked for and
   that found something. Each rule is judged in the step that can break it, with no time limit on an
   answer, since how long a brain may be silent is the harness's own deadline.
@@ -680,10 +681,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     it came. Now she says "The answer is still on the HUD.", and only when it is there: at its end the
     reply takes the panel back from whatever came there since. Until then its lines leave a panel that
     begins with them alone, or a table asked for twice would shrink to its first line and grow again.
+    One that breaks off leaves such a panel alone for good, and she says why it broke off.
   - An answer for the screen alone also lost the panel to a deep answer that landed while the brain
     was writing it, and nothing said that it came. Now such a reply takes the panel at its end, since
-    the user asked for it last. One with spoken words still leaves the deep answer there, and one that
-    the user closed does not come back.
+    the user asked for it last, and a hint stays beside it for the deep answer ("Also looked up the
+    sky."), since the user asked for that too. The same goes for a deep answer that came before the
+    question and that she had not told of yet. A reply with spoken words still leaves the deep answer
+    there, one that the user closed does not come back, and one that breaks off does not take the
+    panel: she says why it broke off.
   - A question typed while she was muted or without her speech process could leave an older answer
     on the HUD's line, as if it were the new one's, and a muted Eileen sounds no earcon either. Now
     the line says "Thinking...", as it did during a call, and the rest of a reply that was stopped
@@ -745,6 +750,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::world::a_run_has_answers_for_the_screen_alone`,
   `eileen-sim::it::addressee::a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers`,
   `eileen-sim::it::addressee::text_that_a_tool_call_lets_out_while_she_is_muted_answers_the_question`,
+  `eileen-sim::it::addressee::an_answer_in_the_words_of_the_line_is_told_by_it`,
   `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
   `eileen-sim::run::tests::a_turn_that_a_core_restart_cut_short_is_never_heard_of_again`,
   `eileen-sim::it::pr_seeds::the_seeds_reach_every_fault_of_the_brain`,
@@ -914,7 +920,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
   unmutes before playback reports the stop. The unheard part stays available for "go on", shown or
-  not, until the brain's next answer begins.
+  not, until she begins to say anything else or the brain's next answer comes on the HUD.
 - A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
   for it, so a closed utterance ends with its last clause that has sound, or at once when none
   has. The words of such a clause were not heard: they go to the HUD and are left out of
@@ -963,9 +969,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second
   (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
   tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
-  any panel shown before the turn started and any notice still to be spoken about one. A deep
-  answer that lands after the turn starts keeps the panel, unless the screen part turns out to be
-  the whole reply, which then takes it at its end. Once the user closed the panel with the reply's
+  any panel shown before the turn started, unless that begins with them, and any notice still to be
+  spoken about one. A deep answer that lands after the turn starts keeps the panel, unless the
+  screen part turns out to be the whole reply, which then takes it at its end and leaves a hint for
+  the other. Once the user closed the panel with the reply's
   lines on it, no more of that reply comes up. A reply that answered only on the panel
   counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
   resend its request. A stopped reply shows nothing more, an ignored one nothing, and a

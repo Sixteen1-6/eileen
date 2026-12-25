@@ -55,6 +55,26 @@ struct Request {
     job: Option<JobId>,
 }
 
+/// Whose text the panel shows.
+#[derive(Debug, Clone, PartialEq)]
+enum PanelOf {
+    /// The screen part of this turn's reply.
+    Reply(TurnId),
+    /// The deep answer of the job with this name.
+    Job(String),
+}
+
+/// How much of a reply's screen part there is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScreenPart {
+    /// Its whole lines so far.
+    Lines,
+    /// All that comes of it, since the turn failed.
+    CutShort,
+    /// All of it.
+    Whole,
+}
+
 /// What the core keeps for the HUD.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Hud {
@@ -68,8 +88,8 @@ pub(crate) struct Hud {
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
     answer: Option<Untrusted<String>>,
-    /// The turn whose reply's screen part the panel shows, while it shows one.
-    answer_by: Option<TurnId>,
+    /// Whose text the panel shows, while there is one.
+    answer_by: Option<PanelOf>,
     /// The last turn whose reply the user closed: no more of that one comes up.
     closed: Option<TurnId>,
     /// How many deep answers the panel has shown, so a reply knows whether one came after it
@@ -140,28 +160,38 @@ impl Hud {
 
     /// The panel is left out of the cached state, so closing it must force a refresh.
     pub(crate) fn dismiss_panel(&mut self) {
-        self.closed = self.answer_by.take().or(self.closed);
+        if let Some(PanelOf::Reply(turn)) = self.answer_by.take() {
+            self.closed = Some(turn);
+        }
         if self.answer.take().is_some() {
             self.sent = None;
         }
     }
 
-    /// Keep the original Markdown, counting the bytes each character can take on the wire.
-    pub(crate) fn show_answer(&mut self, text: &str) {
+    /// Shows the deep answer of the job `name`: the original Markdown, counting the bytes each
+    /// character can take on the wire.
+    pub(crate) fn show_answer(&mut self, name: &str, text: &str) {
         self.hint = None;
-        self.answer_by = None;
+        self.answer_by = Some(PanelOf::Job(name.to_owned()));
         self.answers = self.answers.wrapping_add(1);
         self.set_answer(text);
     }
 
     /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
-    /// Until that is `all` of it, a panel that begins with it stays: a table shown twice would
-    /// shrink to its first line and grow again. The lookup hint stays beside it.
-    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str, all: bool) -> bool {
-        if !all && self.answer.as_ref().is_some_and(|panel| panel.get().starts_with(text)) {
+    /// Unless that is the whole of it, a panel that begins with it and has more stays: a table shown
+    /// twice would shrink to its first line and grow again, or stay so. The lookup hint stays beside
+    /// it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str, part: ScreenPart) -> bool {
+        let panel = self.answer.as_ref().map_or("", |panel| panel.get());
+        let stays = match part {
+            ScreenPart::Lines => panel.starts_with(text),
+            ScreenPart::CutShort => panel.starts_with(text) && panel != text,
+            ScreenPart::Whole => false,
+        };
+        if stays {
             return false;
         }
-        self.answer_by = Some(turn);
+        self.answer_by = Some(PanelOf::Reply(turn));
         self.set_answer(text)
     }
 
@@ -173,7 +203,15 @@ impl Hud {
 
     /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
     pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
-        self.answer_by == Some(turn)
+        matches!(self.answer_by, Some(PanelOf::Reply(by)) if by == turn)
+    }
+
+    /// The name of the job whose deep answer the panel shows, while it shows one.
+    pub(crate) fn deep_answer_of(&self) -> Option<&str> {
+        match &self.answer_by {
+            Some(PanelOf::Job(name)) => Some(name),
+            Some(PanelOf::Reply(_)) | None => None,
+        }
     }
 
     /// Whether the user closed the panel with `turn`'s reply on it.

@@ -164,6 +164,31 @@ fn text_that_a_tool_call_lets_out_while_she_is_muted_answers_the_question() {
     assert_eq!(lines, [Some("Thinking...".to_owned()), Some(answer)]);
 }
 
+/// The line keeps an older answer while the brain is asked whether the words were for Eileen at all.
+/// Let out at the end and in the same words, the new one changes nothing there.
+#[test]
+fn an_answer_in_the_words_of_the_line_is_told_by_it() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, what time is it?");
+    settle(&mut world, 5_000);
+    let answer = "Rivers carry water.";
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    world.script_brain(BrainReply::text(&[answer]));
+    let typed = Personal::new("what is a river".to_owned());
+    step(&mut world, Input::User(UserInput::Typed { text: typed }));
+    settle(&mut world, 3_000);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    world.script_brain(BrainReply::text(&[answer]));
+    say(&mut world, 2, "play the next one");
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    settle(&mut world, 3_000);
+    let hud = world.hud().expect("a HUD");
+    assert_eq!(hud.speaking.as_deref(), Some(answer));
+    assert!(hud.heard.is_none(), "answered, so nothing is greyed");
+}
+
 /// The generator says both, so the random runs check every invariant over such turns too.
 #[test]
 fn a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers() {

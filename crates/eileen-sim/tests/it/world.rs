@@ -236,7 +236,6 @@ fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
     }
 }
 
-/// Each question starts the process again, and is told why it did not start this time.
 /// The generator asks for it, so the random runs check every invariant over an answer that only the
 /// screen has, and over one that it has already.
 #[test]
@@ -253,6 +252,7 @@ fn a_run_has_answers_for_the_screen_alone() {
     }
 }
 
+/// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());
