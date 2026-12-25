@@ -30,8 +30,9 @@ The rest, in wave W4:
 - Depends on: WP0 phase A, WP1 and WP2; step 0 depends on nothing.
 - Wave: step 0 in W1, the rest in W4. Desktop: yes.
 - Owns: `crates/eileen-apps` (including `models.toml`), `crates/eileen-apps-win`,
-  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply` and `registry_reply`
-  with their corpora and regressions, and this file.
+  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply`, `resolve_settings`,
+  `registry_reply`, `npm_lock`, `pypi_install`, `tool_list` and `media_link` with their corpora and
+  regressions, and this file.
 
 ## Done when
 
@@ -48,11 +49,13 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    PC, and `reuse_playing` opens no second tab or window.
 5. Word selection and Excel's active cell read from test documents, `apps_open_path` opens a
    fixture, and `apps_open_uri` refuses a scheme outside the allowlist.
-6. The fuzz target `resolve_reply` runs clean for 10 minutes (`long.yml`).
+6. The fuzz targets `resolve_reply`, `resolve_settings` and `media_link` run clean for 10 minutes
+   (`long.yml`).
 7. `scenarios/apps/` covers the listed cases, and B1's deterministic phases run end to end with a
    stub worker.
 8. `routes_lookup` parses registry replies as `Untrusted` entries with their namespaces,
-   `registry_reply` fuzzes clean, and the installer refuses scripts, OCI and remote-only entries.
+   `registry_reply`, `npm_lock`, `pypi_install` and `tool_list` fuzz clean, and the installer
+   refuses servers that do not start without their install scripts, OCI and remote-only entries.
 
 Every pull request also meets the rules section 6.1 sets for every package.
 
@@ -157,7 +160,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
   that the user started. Wiring the watch to the sidecar and the scenarios are still open.
 - 2026-12-25: every part that an npm server needs (acceptance 8, in part). npm goes on without an
-  optional package that it cannot have, and a server's own program is often one, so an install
+  optional package that it cannot have, and a server's whole program can be one, so an install
   could end well and leave a server that does not start. `install::platform` now has the question
   which platform the user's Node.js runs on, and reads its answer. `install::lock` goes from the
   server to each package that it needs there. One that npm lost refuses the server, and the
@@ -277,8 +280,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Next.** A video a worker opens by clicking on a results page has a title and no URL here. The
     browser's address bar, which WP5 is to read, names both without a model, but the URL rule
     (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
-  - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
-    4.7's table does not list yet.
+  - **Fuzzed** by `media_link` (a link, the title expected and the title shown).
 - The registry lookup (`wp6/registry-lookup`), after asking the real registry for 40 app names,
   reading how three clients search one and how Homebrew runs curl:
   - **Measured** on 2026-12-24. The registry matches the search term anywhere in a server's whole
@@ -420,8 +422,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     writes no lockfile the check can read, and the user hears that their npm is too old. A server
     with several scripts, none of them named after the package, is refused, as `npx` refuses it.
     Whether npmjs.org or the publisher's account was broken into cannot be seen in a lockfile.
-  - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
-    written lockfile again without the check's own helpers.
+  - **Fuzzed** by `npm_lock`. Its entry reads the written lockfile again without the check's own
+    helpers.
 - Every part that an npm server needs (`wp6/npm-parts`), after trying how nine versions of npm go
   on without an optional package, and reading how Yarn and pnpm decide which ones a computer gets:
   - **The gap.** npm goes on without an optional package that it cannot have, whatever the reason,
@@ -591,15 +593,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     recording, how a talk begins in each of the two protocols. From VS Code, that only a server
     that says it has tools is asked for them. From all of them, that a line that is no message is
     passed over: servers log to stdout.
-  - **Better here: asked as a session asks.** Section 2.5 says `initialize`, then `tools/list`,
-    which an amendment is still to correct. A server can answer each client in its own way, and the
-    list is only of use if it is the one that a session gets. MCP's reference server "everything"
-    lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that says it can
-    neither name folders nor ask the user. The reference server for files, when it was told of no
-    folder, ends if the client cannot name one. So Eileen writes what the claude CLI writes, with
-    the same abilities and the same ids: the first is 0, and a server that takes 0 for none answers
-    most clients, but never that one. A test holds all of it against the recording. Snyk's scan
-    asks in the older protocol, says that it can do nothing, and reads the first page.
+  - **Better here: asked as a session asks.** A server can answer each client in its own way, and
+    the list is only of use if it is the one that a session gets. MCP's reference server
+    "everything" lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that
+    says it can neither name folders nor ask the user. The reference server for files, when it was
+    told of no folder, ends if the client cannot name one. So Eileen writes what the claude CLI
+    writes, with the same abilities and the same ids: the first is 0, and a server that takes 0 for
+    none answers most clients, but never that one. A test holds all of it against the recording.
+    Snyk's scan asks in the older protocol, says that it can do nothing, and reads the first page.
   - **Better here: in both ways.** A session begins in the newest protocol, and goes on in the
     older ones when that is refused, or when there was no answer for about 2.5 s. So on a busy
     computer the same server can give it the other list, which none of the seven says. Here a
@@ -636,15 +637,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     servers all that it has: behind a proxy one may need that variable to ask for its tools. And a
     `$` in what starts a server is refused, in its folder or in the path of its script, since
     `eileen-harness` starts no session with one.
-  - **Kept by the server's registry id,** which ends in its version. Section 2.5 says by version,
-    which the same amendment is to correct: another server for the same app can have the same one.
-    The names go into the file before the setting names the server, so the file never lacks one
-    that is in use. When Eileen starts, `tidy` drops the names of servers that no setting names, as
-    the folders of such installs go. It also says whose names are not there, since a cache can be
-    deleted at any time, and `install::run::ask` asks those servers again.
-  - **Fuzzed** by `tool_list`, which section 4.7's table does not list yet. Its entry plays both
-    talks with the lines it is given, and checks the names, the ids and what is written back
-    against a reading of its own.
+  - **Kept by the server's registry id,** which ends in its version, since another server for the
+    same app can have the same version. The names go into the file before the setting names the
+    server, so the file never lacks one that is in use. When Eileen starts, `tidy` drops the names
+    of servers that no setting names, as the folders of such installs go. It also says whose names
+    are not there, since a cache can be deleted at any time, and `install::run::ask` asks those
+    servers again.
+  - **Fuzzed** by `tool_list`. Its entry plays both talks with the lines it is given, and checks
+    the names, the ids and what is written back against a reading of its own.
   - **Tried** on 2026-12-25 with servers by the MCP project, Microsoft, Google, Notion, MongoDB,
     Upstash, Sentry, Stripe and Supabase, installed with npm 10.9.9, 11.21.3 and 12.2.3 and started
     in a box without a network. Nine of the 13 named their tools within a second of each start, 1
@@ -678,8 +678,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     code was copied.
   - **Taken.** From uv and pipx, that each server gets an environment of its own, a folder with its
     packages and the programs that they come with. A plain folder of packages, as shiv makes one
-    and section 2.5 has it, does not do: Python reads no `.pth` file in there, and on Windows the
-    MCP SDK for Python needs one.
+    and `uv pip install --target` too, does not do: Python reads no `.pth` file in there, and on
+    Windows the MCP SDK for Python needs one.
   - **Better here: the list comes first.** `uv pip compile` writes down every package that the
     server needs, with its version and the checksums of its files. Eileen reads that list before
     any of them is installed. It has to have the approved version, and nothing but names, versions
@@ -712,8 +712,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     for it, so uv is told to read none, and gets only the variables that npm gets. It may not
     download a Python either. Files are copied out of uv's cache, not linked to it, since a file
     that both share changes for the server when it changes in the cache.
-  - **Fuzzed** by `pypi_install`, which section 4.7's table does not list yet: each of uv's answers
-    is read out of whatever stands there, and compared with a reading of its own.
+  - **Fuzzed** by `pypi_install`: each of uv's answers is read out of whatever stands there, and
+    compared with a reading of its own.
   - **Tried** by playing the steps with real uv and PyPI. The MCP project's time server was
     installed with each of the eight versions, and with 0.14 fourteen more from their own makers:
     AWS, ClickHouse, Couchbase, ElevenLabs, Microsoft, MotherDuck, Neo4j, PagerDuty, Qdrant, Redis,
@@ -734,11 +734,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     by the lowest Python that a package allows, not by the highest. `RegistryPackage` has no fields
     yet for what an entry says of starting its server. About one in five entries on PyPI has
     arguments that are always there, nearly as many have a variable that must be set, and one in 27
-    names an extra of its package, such as `x[mcp]`, without which a part is missing. To say which
-    files a package has, uv starts the environment's Python if its notes on that one are gone or
-    out of date. A package can bring that about, with a program named `python` up to version 0.10
-    and with a `pyvenv.cfg` of its own in 0.14, so code of the packages can run there already, as
-    it does at each start of the server, which comes next.
+    names an extra of its package, such as `x[mcp]`, without which a part is missing. On 2026-12-25
+    the registry had 24,074 packages on npm, of which 32 percent had one of the first two, and
+    7,179 on PyPI, of which 37 percent did. To say which files a package has, uv starts the
+    environment's Python if its notes on that one are gone or out of date. A package can bring that
+    about, with a program named `python` up to version 0.10 and with a `pyvenv.cfg` of its own in
+    0.14, so code of the packages can run there already, as it does at each start of the server,
+    which comes next.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes
@@ -792,7 +794,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     on only when Resolve answers True, and leave a never-saved project alone unless it is empty,
     since no script can save that one. Nor can Resolve say which projects are recent: 21.1's
     `GetProjectLastModifiedTime` was seen to give nothing for saved ones.
-  - **Fuzzed** by `resolve_settings`, which section 4.7's table does not list yet.
+  - **Fuzzed** by `resolve_settings`.
   - **Limits.** What `config.dat` holds was measured on macOS only, by davinci-resolve-mcp. On
     Windows and Linux the path is the documented one, and no file there reads as unknown. What a
     file without the line means was not measured there. So it ends a call early only when Resolve
