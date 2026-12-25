@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout_at};
 use super::ask;
 use super::fit::{name, room, text, written};
 use super::list::seconds_since;
-use super::recap::{Story, TOOL_ROOM, question, was_told};
+use super::recap::{Story, TOOL_ROOM, is_explained, question, was_told};
 use crate::backend::{MeshBackend, MeshError};
 use crate::node::MachineId;
 
@@ -66,24 +66,25 @@ impl Reader<'_> {
         // One page shows most turns whole.
         let near = ask(by, Box::pin(self.since(Some(last.saturating_sub(USUAL))))).await?;
         let story = self.and_before(Story { after: 0, ..near }, by, was_told).await;
-        Ok(story.since_it_was_told())
+        let mut story = story.since_it_was_told();
+        _ = timeout_at(by, self.explain(&mut story)).await;
+        Ok(story)
     }
 
     /// What a recap of all after `after` is made of, or of all it did, as far back as there is time
     /// to read until `by`.
     pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
-        let story = ask(by, Box::pin(self.explained(after))).await?;
+        let mut story = ask(by, Box::pin(self.since(after))).await?;
+        ask(by, Box::pin(self.explain(&mut story))).await?;
         Ok(self.and_before(story, by, |_| false).await)
     }
 
-    /// The end of all after `after`, and what came before it as far as that explains it.
-    async fn explained(self, after: Option<u64>) -> Result<Story, MeshError> {
-        let mut story = self.since(after).await?;
-        let mut before = Vec::new();
-        let enough = |before: &[AgentEntry]| story.is_explained_by(before);
-        self.back(story.starts_after(), 0, &mut before, enough).await?;
-        story.before = before;
-        Ok(story)
+    /// Reads what came before the story's entries until that explains them.
+    async fn explain(self, story: &mut Story) -> Result<(), MeshError> {
+        let first = story.before.first().map(|entry| entry.seq.saturating_sub(1));
+        let end = first.unwrap_or_else(|| story.starts_after());
+        let Story { entries, before, .. } = story;
+        self.back(end, 0, before, |before| is_explained(entries, before)).await
     }
 
     /// The end of what a recap of all after `after` is made of: all of it, unless that is long.

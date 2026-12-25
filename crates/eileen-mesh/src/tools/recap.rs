@@ -92,23 +92,6 @@ impl Story {
         first.unwrap_or(self.after.min(self.agent.last))
     }
 
-    /// Whether the entries say, with those `before` them, which tools failed and how the last turn
-    /// went.
-    pub(super) fn is_explained_by(&self, before: &[AgentEntry]) -> bool {
-        let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
-        let turn = Gist::of(&self.entries).failed.or(Gist::of(before).failed);
-        turn.is_some() && self.failed_late().is_subset(&begun)
-    }
-
-    /// The uses of tools that failed among the entries and began before them.
-    fn failed_late(&self) -> BTreeSet<&Untrusted<String>> {
-        let mut late = failures(&self.entries);
-        for id in self.entries.iter().filter_map(begun) {
-            late.remove(id);
-        }
-        late
-    }
-
     /// The recap, within `most`. `agent` is this agent as the tools show it.
     pub(super) fn recap(&self, agent: MeshAgent, most: usize) -> MeshRecap {
         let (gist, past) = (Gist::of(&self.entries), Gist::of(&self.before));
@@ -164,7 +147,7 @@ impl Story {
     /// The tools it used, the latest first, each way of using one counted. One that failed only now
     /// is among them, though it began before.
     fn uses(&self) -> Vec<MeshToolUse> {
-        let (failed, late) = (failures(&self.entries), self.failed_late());
+        let (failed, late) = (failures(&self.entries), late_failures(&self.entries));
         let is_late = |entry: &&AgentEntry| begun(entry).is_some_and(|id| late.contains(id));
         let before = self.before.iter().filter(is_late);
         let mut uses: Vec<MeshToolUse> = Vec::new();
@@ -187,6 +170,13 @@ impl Story {
     }
 }
 
+/// Whether `entries` say, with those `before` them, which tools failed and how the last turn went.
+pub(super) fn is_explained(entries: &[AgentEntry], before: &[AgentEntry]) -> bool {
+    let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
+    let turn = Gist::of(entries).failed.or(Gist::of(before).failed);
+    turn.is_some() && late_failures(entries).is_subset(&begun)
+}
+
 /// Whether the agent was given a message among these.
 pub(super) fn was_told(entries: &[AgentEntry]) -> bool {
     last_told(entries).is_some()
@@ -207,6 +197,15 @@ fn failures(entries: &[AgentEntry]) -> BTreeSet<&Untrusted<String>> {
         if let AgentEvent::ToolDone { id, ok: false } = &entry.event { Some(id) } else { None }
     });
     failed.collect()
+}
+
+/// The uses of tools that failed among these and began before them.
+fn late_failures(entries: &[AgentEntry]) -> BTreeSet<&Untrusted<String>> {
+    let mut late = failures(entries);
+    for id in entries.iter().filter_map(begun) {
+        late.remove(id);
+    }
+    late
 }
 
 /// The room that is left.

@@ -217,6 +217,15 @@ async fn what_explains_the_new_entries_is_looked_for_before_them() {
         let before = story.before.first().map(|entry| entry.seq);
         assert_eq!((script.pages().len(), before), (reads, begins), "{after}");
     }
+
+    // Told more while the tool ran.
+    let input = Some(AgentInputId::from_parts(1, 390));
+    let told = AgentEvent::Told { input, text: Untrusted::new("go on".to_owned()) };
+    script.events.insert(390, told);
+    let story = reader!(script).latest(400, in_time()).await.unwrap();
+    assert_eq!(seqs(&story.entries), (390..=400).collect::<Vec<_>>());
+    // The last 64, 64 before those, and as many as a page holds.
+    assert_eq!((script.pages().len(), seqs(&story.before)), (3, (17..390).collect::<Vec<_>>()));
 }
 
 #[tokio::test]
