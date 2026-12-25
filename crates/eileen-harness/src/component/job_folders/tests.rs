@@ -4,11 +4,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::sync_channel;
 use std::task::{Context, Waker};
 
 use eileen_contracts::harness::SessionSpec;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::JobKind;
+use tokio::runtime::Builder;
 
 use super::{JobFolders, MAKE_DEADLINE, REMEMBERED, folder_of};
 use crate::locate::tests::Scratch;
@@ -146,16 +148,24 @@ async fn a_job_that_takes_the_place_of_another_goes_on_in_its_folder() {
     assert_ne!(given(&folders, spec(4, 4, NAME)).await, first, "never a job of its own");
 }
 
-#[tokio::test]
-async fn a_job_stopped_while_its_folder_was_made_leaves_it_to_the_one_in_its_place() {
-    let home = Scratch::new();
-    let folders = run_in(home.path());
-    let mut stopped = Box::pin(folders.settle(spec(1, 1, NAME)));
-    let begun = stopped.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    assert!(begun.is_pending(), "the disk's work has begun");
-    drop(stopped);
-    assert_eq!(given(&folders, spec(2, 1, NAME)).await, jobs(home.path()).join(NAME));
-    assert_eq!(names(home.path()).len(), 1, "one folder for the one job");
+#[test]
+fn a_job_stopped_while_its_folder_was_made_leaves_it_to_the_one_in_its_place() {
+    let one_disk = Builder::new_current_thread().max_blocking_threads(1).enable_all().build();
+    one_disk.unwrap().block_on(async {
+        let home = Scratch::new();
+        let folders = run_in(home.path());
+        // The pool's one thread is busy until the job was stopped.
+        let (goes_on, waits) = sync_channel::<()>(1);
+        let busy = eileen_rt::task::spawn_blocking("test.busy", move || waits.recv());
+        let mut stopped = Box::pin(folders.settle(spec(1, 1, NAME)));
+        let begun = stopped.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(begun.is_pending(), "its folder waits for the disk");
+        drop(stopped);
+        goes_on.send(()).unwrap();
+        busy.await.unwrap().unwrap();
+        assert_eq!(given(&folders, spec(2, 1, NAME)).await, jobs(home.path()).join(NAME));
+        assert_eq!(names(home.path()).len(), 1, "one folder for the one job");
+    });
 }
 
 #[tokio::test]
