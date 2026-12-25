@@ -6,13 +6,14 @@
 //!   thousand characters all the same and shows none of them. So the question is written first, and
 //!   what was typed goes once the terminal has shown it.
 //! - **None of it is there on Windows yet**, where a line that was begun before a question stays a
-//!   part of its answer.
+//!   part of its answer. Nobody is asked for an agent there (`wiring::person`).
 //!
 //! # Prior art
 //!
 //! Read on 2026-12-25: sudo (3d19f16a6b, `src/tgetpass.c` and `lib/util/term.c`) drops what was typed
 //! and then writes its question, so what is typed while the terminal stands still is a part of the
-//! answer.
+//! answer. In the background it stops until somebody brings it to the front. `eileen mesh serve` asks
+//! nobody there and goes on ([`may_read`]), since the connections and the agents are in it too.
 
 use std::fmt;
 use std::io;
@@ -22,10 +23,16 @@ use std::os::fd::AsFd;
 #[cfg(unix)]
 use rustix::io::retry_on_intr;
 #[cfg(unix)]
-use rustix::termios::{QueueSelector, tcdrain, tcflush};
+use rustix::process::getpgrp;
+#[cfg(unix)]
+use rustix::termios::{QueueSelector, Winsize, tcdrain, tcflush, tcgetpgrp, tcgetwinsize};
 
 /// A terminal where a person reads and types.
 pub(in crate::mesh) trait Tty: fmt::Debug + Send {
+    /// How many columns it has, if it says so.
+    fn columns(&self) -> Option<usize>;
+    /// How many rows it shows at once, if it says so.
+    fn rows(&self) -> Option<usize>;
     /// Waits until all that was written is on the screen, and throws away what was typed until then
     /// and nobody has read, also a line that Enter has not ended.
     fn settles(&self) -> io::Result<()>;
@@ -40,16 +47,46 @@ pub(super) struct Ends<Typed, Shown> {
 }
 
 #[cfg(unix)]
+impl<Typed, Shown: AsFd> Ends<Typed, Shown> {
+    /// How long a side of the window is. A terminal that does not know says 0.
+    fn side(&self, of: impl Fn(Winsize) -> u16) -> Option<usize> {
+        let size = tcgetwinsize(&self.shown).ok()?;
+        Some(of(size)).filter(|cells| *cells > 0).map(usize::from)
+    }
+}
+
+#[cfg(unix)]
 impl<Typed, Shown> Tty for Ends<Typed, Shown>
 where
     Typed: AsFd + fmt::Debug + Send,
     Shown: AsFd + fmt::Debug + Send,
 {
+    fn columns(&self) -> Option<usize> {
+        self.side(|size| size.ws_col)
+    }
+
+    fn rows(&self) -> Option<usize> {
+        self.side(|size| size.ws_row)
+    }
+
     fn settles(&self) -> io::Result<()> {
         retry_on_intr(|| tcdrain(&self.shown))?;
         retry_on_intr(|| tcflush(&self.typed, QueueSelector::IFlush))?;
         Ok(())
     }
+}
+
+/// Whether this program may read its terminal. macOS and Linux stop one in the background that
+/// does, as after `eileen mesh serve &`. Where no shell shares a terminal out, every program may.
+#[cfg(unix)]
+pub(in crate::mesh) fn may_read() -> bool {
+    tcgetpgrp(io::stdin()).ok().is_none_or(|front| front == getpgrp())
+}
+
+/// Whether this program may read its terminal, as each may on Windows.
+#[cfg(not(unix))]
+pub(in crate::mesh) const fn may_read() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -62,6 +99,7 @@ mod tests {
 
     use rustix::fs::{Mode, OFlags, open};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::tcsetwinsize;
 
     use super::super::are_terminals;
     use super::*;
@@ -102,6 +140,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_terminal_says_how_large_it_is_if_it_knows() {
+        let (person, program) = terminal();
+        let tty = ends(&program);
+        assert_eq!((tty.columns(), tty.rows()), (None, None));
+        let size = Winsize { ws_row: 24, ws_col: 50, ws_xpixel: 0, ws_ypixel: 0 };
+        tcsetwinsize(&person, size).unwrap();
+        assert_eq!((tty.columns(), tty.rows()), (Some(50), Some(24)));
+    }
+
     /// An end of a terminal that notes when it is used.
     #[derive(Debug)]
     struct Noted<'a> {
@@ -129,7 +177,9 @@ mod tests {
     #[test]
     fn what_is_no_terminal_does_not_settle() {
         let nothing = File::open("/dev/null").unwrap();
-        assert!(ends(&nothing).settles().is_err());
+        let tty = ends(&nothing);
+        assert!(tty.settles().is_err());
+        assert_eq!((tty.columns(), tty.rows()), (None, None));
     }
 
     #[test]
