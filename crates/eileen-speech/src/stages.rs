@@ -10,21 +10,28 @@
 //! oldest turn of any source that is opening, open, or over without the core having its end, since
 //! the ring drops everything up to a `Pong` with no turn. At most [`MAX_SOURCES`] sources are
 //! heard; frames from another are dropped unheard. A `Listening` serves one connection, so a
-//! replay after a reconnect meets fresh listeners. Commands are taken and answered with nothing
-//! until the parts that serve them land (synthesis, `SetMode`, hotwords, embeddings, checks and
-//! models); `Embed` and `Check` expect a reply, so these stages alone serve only a core that sends
-//! neither. Events carry an empty trace context and span 0 until the speech spans land.
+//! replay after a reconnect meets fresh listeners. Events carry an empty trace context and span 0
+//! until the speech spans land.
+//!
+//! [`Speech`] puts this half and the speaking half ([`Speaking`]) behind one pipe: audio goes to
+//! the listeners, `Speak`, `Cancel` and `Resume` to the voice, a `Check` is answered `Unavailable`
+//! and an `Embed` is logged and left (the core waits for neither yet), and the rest (`SetMode`,
+//! hotwords, models) are taken with nothing until the parts that serve them land. The voice is
+//! told the room is quiet only while no turn is open and no event waits.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use eileen_contracts::ids::TurnId;
-use eileen_contracts::speech::SpeechCommandFrame;
+use eileen_contracts::speech::{
+    SpeechCheck, SpeechCmd, SpeechCommandFrame, SpeechEventFrame, VoiceEvent,
+};
 
 use crate::lane::Unfit;
 use crate::listen::{Listener, MintTurn, Recognizer, VoiceActivity};
 use crate::outbox::Outbox;
 use crate::pipe::{AudioIn, Replies, Stages};
+use crate::speaking::Speaking;
 use crate::turn::TurnDetector;
 
 /// The sources one `Listening` hears: the PC microphone and a few connected devices (section
@@ -67,6 +74,16 @@ where
     pub(crate) const fn new(engines: E, detector: D, mint: M) -> Self {
         Self { engines, detector, mint, listeners: BTreeMap::new(), outbox: Outbox::new() }
     }
+
+    /// The engines, once the connection is over.
+    pub(crate) fn into_engines(self) -> E {
+        self.engines
+    }
+
+    /// No turn is open and no event waits, so nothing that was said is lost with the process.
+    fn quiet(&self) -> bool {
+        self.outbox.is_empty() && self.open_turn().is_none()
+    }
 }
 
 impl<E, D, M> Stages for Listening<E, D, M>
@@ -81,6 +98,14 @@ where
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) if heard < MAX_SOURCES => {
                 let (vad, asr) = self.engines.streams(frame.source);
+                tracing::info!(
+                    source = frame.source,
+                    vad = ?vad.languages(),
+                    vad_cost_ms = vad.measured_cost().map(|cost| cost.as_millis()),
+                    asr = ?asr.languages(),
+                    asr_cost_ms = asr.measured_cost().map(|cost| cost.as_millis()),
+                    "a new source is heard"
+                );
                 entry.insert(Listener::new(frame.source, vad, asr))
             }
             Entry::Vacant(_) => return,
@@ -116,6 +141,97 @@ where
     fn fit(&self) -> Result<(), Unfit> {
         self.listeners.values().try_for_each(Listener::fit)?;
         self.engines.fit()
+    }
+}
+
+/// Every stage of the process: listening, and Eileen's speech, which it answers with her voice.
+pub(crate) struct Speech<E: Engines, D, M> {
+    listening: Listening<E, D, M>,
+    speaking: Speaking,
+}
+
+impl<E, D, M> Speech<E, D, M>
+where
+    E: Engines,
+    D: TurnDetector,
+    M: MintTurn,
+{
+    pub(crate) const fn new(listening: Listening<E, D, M>, speaking: Speaking) -> Self {
+        Self { listening, speaking }
+    }
+
+    /// The listening engines, once the connection is over. Speaking is dropped first, which stops
+    /// what the voice says and closes its thread's queue.
+    pub(crate) fn into_engines(self) -> E {
+        let Self { listening, speaking } = self;
+        drop(speaking);
+        listening.into_engines()
+    }
+}
+
+impl<E, D, M> Stages for Speech<E, D, M>
+where
+    E: Engines,
+    D: TurnDetector,
+    M: MintTurn,
+{
+    fn audio(&mut self, frame: AudioIn, replies: &mut Replies<'_>) {
+        self.listening.audio(frame, replies);
+    }
+
+    fn command(&mut self, frame: SpeechCommandFrame, replies: &mut Replies<'_>) {
+        let SpeechCommandFrame { ctx, span: _, cmd } = frame;
+        match cmd {
+            SpeechCmd::Speak { speak, voice, clauses, .. } => {
+                self.speaking.speak(ctx, speak, &voice, clauses, replies);
+            }
+            SpeechCmd::Cancel { speak } => self.speaking.cancel(speak, replies),
+            SpeechCmd::Resume { speak } => self.speaking.resume(speak),
+            SpeechCmd::Check { request, check: _ } => {
+                let reason = "the speech process has no checks yet".to_owned();
+                let result = SpeechCheck::Unavailable { reason };
+                let event = VoiceEvent::CheckResult { request, result };
+                if let Err(why) = replies.event(SpeechEventFrame { ctx, span: 0, event }) {
+                    tracing::warn!(%why, "a check was not answered");
+                }
+            }
+            // An embedding made up here would match things at random, so none is sent.
+            SpeechCmd::Embed { .. } => tracing::debug!("no embedding model is built yet"),
+            // Nothing serves these yet (the crate doc says which part does).
+            SpeechCmd::SetMode(_)
+            | SpeechCmd::SetHotwords { .. }
+            | SpeechCmd::LoadModel { .. }
+            | SpeechCmd::UnloadModel { .. }
+            | SpeechCmd::Enroll { .. }
+            | SpeechCmd::CloneFromRecording { .. }
+            | SpeechCmd::DeleteVoice { .. } => {}
+        }
+    }
+
+    fn open_turn(&self) -> Option<TurnId> {
+        self.listening.open_turn()
+    }
+
+    fn ready(&self) -> impl Future<Output = ()> {
+        let (listening, speaking) = (self.listening.ready(), self.speaking.ready());
+        async move {
+            tokio::select! {
+                () = listening => {}
+                () = speaking => {}
+            }
+        }
+    }
+
+    /// The ears first: an end of turn is what the core waits for most.
+    fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit> {
+        self.listening.pump(replies)?;
+        self.speaking.pump(replies);
+        Ok(())
+    }
+
+    fn fit(&self) -> Result<(), Unfit> {
+        self.listening.fit()?;
+        self.speaking.fit(self.listening.quiet())
     }
 }
 

@@ -1679,6 +1679,66 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `world::mute_press::{a_press_unmutes_only_the_mute_it_saw_and_the_watch_agrees,
   the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes}`.
 
+- `amend/session-shim` (amendment, toward acceptance 4): the `session` role of `eileen-shim`, and
+  the file by which a session the user started finds the Eileen that is running (BUILD.md section
+  3.3.9). The file is `eileen_contracts::tools::SessionFile`, format 1: the owner pipe's name, the
+  process id of the Eileen that serves it, and the token. `eileen-shim --role session --file
+  <path>` reads it at each try to connect and checks the pipe's server as in every other role. With
+  no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
+  that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
+  alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
+  it is still its own. A path is refused where what another run of Eileen started would pass for
+  the user's own: on Linux, and on Windows for a run whose owner's pipe has not the one name
+  `OWNER_PIPE`, since only that name keeps a second run from starting beside it there. Shim and
+  run read the file through `eileen_supervisor::ipc::read_at_most`, which nothing that takes the
+  file's place can hold. `eileen run` gives no path, since it serves no tool of the `session`
+  toolset; a Mesh node (WP12) is to be the first that does.
+  - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
+    `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
+    (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
+  - **Taken.** An address and a secret in files that only the user can open, written once the
+    server listens and read again at each connect.
+  - **Better here.** Both clients send the secret to whoever listens at the address; here the OS
+    is asked first whether that is the process the file names, running `eileen` from the shim's
+    own folder. Bazel's server halts when another server has written over its files, so as not to
+    delete them; here the file is read before it is removed, and another run's stays.
+  - **What it does not protect.** Any program of the user can write the file, run the shim, or run
+    `eileen` itself. The module docs of `session_file` in `eileen-shim` and in `cli::run::servers`
+    list each case.
+  - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
+    `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
+    a_session_file_that_names_another_process_gets_it_no_token,
+    the_shim_tells_a_server_that_is_not_the_core_nothing,
+    the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token}`; here
+    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read` and, for
+    the bound, `ipc::read::tests`, which counts what is taken; in `eileen-mcp`,
+    `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`.
+  - **That a worker's shim is refused** is the dispatcher's rule, so `eileen-shim`'s
+    `it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it` shows only
+    what the OS says of such a shim. The refusal is shown on every OS from those facts, by
+    `dispatch::tests::every_role_is_admitted_only_from_its_own_place`, and with real processes at
+    the real pipes on macOS by
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`,
+    whose owner's caller now has the pipe and the token from the file, and on Linux by
+    `it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents` of
+    `eileen-shell-linux`. No test does that on Windows.
+  - **Undone to check.** On a Mac a line of this change was undone or altered 56 times, one at a
+    time, and a test notices 53 of them. That `make` asks for the rule can show only on Windows
+    and Linux, and that the rule asks the supervisor only on Linux, both in
+    `a_run_beside_another_is_refused_a_file_and_told_why`. No test holds the bound that the shim
+    and the end of a run each give to `read_at_most`: `SessionFile::read` refuses a longer file
+    with the same answer, so only one that fills the computer's memory would show it. None holds
+    `O_NOCTTY` either, which would take a terminal that belongs to no one.
+  - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+    That only the user can open the file is looked at here on macOS alone, and on Windows by the
+    tests of `ipc::write_user_only`.
+  - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
+
 ## Surprises
 
 - process-wrap 10.0.1 keeps the handle of the Job Object it makes private (`JobObjectChild`

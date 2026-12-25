@@ -110,6 +110,17 @@ impl Row<'_> {
             Self::Watch(_) => WATCH,
         }
     }
+
+    /// Whether the row waits for the user's answer, or is a panel that they opened to read.
+    pub(super) const fn asks(&self) -> bool {
+        matches!(
+            self,
+            Self::FirstRun(_)
+                | Self::Approval(_)
+                | Self::Panel(_)
+                | Self::Lease(Lease::TookOver { .. })
+        )
+    }
 }
 
 /// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, up
@@ -278,7 +289,7 @@ fn heard(items: &mut Vec<Item>, heard: &Heard, row: Rect, ctx: Ctx<'_>) {
     if let Some(turn) = heard.not_addressed {
         let hint = Rect { y: offset(row.y, words.h), h: hint_h, ..row };
         let line = "Not for me? Click if it was".to_owned();
-        items.push(text(hint, line, ctx.px(SMALL), theme.accent));
+        items.push(text(hint, line, ctx.px(SMALL), theme.text));
         items.push(Item::Hit { rect: row, input: HudInput::RunHeardLine { turn } });
     }
 }

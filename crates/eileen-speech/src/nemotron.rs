@@ -49,10 +49,7 @@
 //! stream, which cannot be copied, so it settles by padding the live stream; here a turn's state
 //! is plain values that a copy shares nothing with. docs/wp/WP4-voice.md has the rest.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the recognizer's thread runs it once joined"))]
-
 use std::fmt;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
@@ -73,6 +70,7 @@ mod session;
 pub(crate) use session::OnnxNemotron;
 
 /// The model's folder under the data folder's `models`.
+#[cfg(test)]
 pub(crate) const DIR: &str = "asr/nemotron-speech-streaming-en-0.6b-560ms";
 
 /// The silence the log-mel is given at the end: half a window and the sample after it, so the last
@@ -155,18 +153,21 @@ pub(crate) enum OpenError {
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error("{file} did not load: {why}")]
-    Load { file: PathBuf, why: String },
+    Load { file: std::path::PathBuf, why: String },
     #[error("{file} is not the graph the recognizer runs: {what}")]
-    Graph { file: PathBuf, what: String },
+    Graph { file: std::path::PathBuf, what: String },
     #[error("the recognizer does not run: {0}")]
     Search(#[from] TransducerError),
 }
 
+/// The pinned entries, by name.
+pub(crate) fn pins() -> Result<std::collections::BTreeMap<String, Model>, ModelError> {
+    toml::from_str(PINS).map_err(ModelError::List)
+}
+
 /// The pinned entry `name`.
 pub(crate) fn pin(name: &str) -> Result<Model, ModelError> {
-    let mut pins: std::collections::BTreeMap<String, Model> =
-        toml::from_str(PINS).map_err(ModelError::List)?;
-    pins.remove(name).ok_or_else(|| ModelError::Unlisted(name.to_owned()))
+    pins()?.remove(name).ok_or_else(|| ModelError::Unlisted(name.to_owned()))
 }
 
 /// An element type of a graph's input or output.
