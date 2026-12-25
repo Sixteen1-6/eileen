@@ -32,14 +32,15 @@ use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, MAX_ENTRIES,
-    OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
+    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
+    MAX_ENTRIES, OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::entry::Journal;
+pub(crate) use self::entry::within;
 use crate::node::{BAD_REQUEST, BUSY, Body, NOT_SUPPORTED, Refusal, TOO_LARGE};
 
 /// The requests this module settles: a node's [`crate::node::About::serves`].
@@ -67,8 +68,8 @@ pub const MAX_LABEL_BYTES: usize = 1024;
 pub const MAX_ROUTES: usize = 64;
 /// The most of a program's version that a list gives, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
-/// How many of an agent's latest messages and answers, and of the ids of agents that are no longer
-/// kept, are remembered.
+/// How many of an agent's latest messages, answers and interrupts, and of the ids of agents that are
+/// no longer kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -138,6 +139,8 @@ struct Record {
     answered: VecDeque<(u64, Hash)>,
     /// The latest messages given.
     told: VecDeque<(AgentInputId, Hash)>,
+    /// The latest interrupts, those that found nothing to end among them.
+    interrupted: VecDeque<AgentInputId>,
     /// How many messages, its first task among them, still wait for their turn to end.
     owed: usize,
     /// It was told to end, and takes no more words.
@@ -148,8 +151,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub struct Agents {
     records: BTreeMap<AgentId, Record>,
-    /// In the order they started, for dropping the oldest ended one.
+    /// In the order they started.
     order: VecDeque<AgentId>,
+    /// Those that have ended, in the order they did.
+    ended: VecDeque<AgentId>,
     /// Agents that are no longer kept, so that a late request does not start one again.
     gone: VecDeque<AgentId>,
 }
@@ -176,17 +181,7 @@ impl Agents {
             name::TELL => self.tell(read(with)?, now),
             name::ANSWER => self.answer(read(with)?, now),
             name::READ => self.page(read(with)?),
-            name::INTERRUPT => {
-                let OneAgent { agent } = read(with)?;
-                let record = self.record_of(agent)?;
-                let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
-                if idle || record.ending {
-                    return record.settle(None, Vec::new());
-                }
-                // Nobody waits for an answer in a turn that is to end.
-                let news = record.withdraw(now);
-                record.settle(Some(Order::Interrupt(agent)), news)
-            }
+            name::INTERRUPT => self.interrupt(read(with)?, now),
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
@@ -287,6 +282,23 @@ impl Agents {
         record.settle(Some(Order::Answer(answer)), news)
     }
 
+    fn interrupt(&mut self, asked: InterruptAgent, now: WallTime) -> Result<Settled, Refusal> {
+        let InterruptAgent { agent, input } = asked;
+        let record = self.record_of(agent)?;
+        let again = record.interrupted.contains(&input);
+        if !again {
+            // Whatever it finds to end. When it comes again, the agent may have been given more.
+            remember(&mut record.interrupted, input);
+        }
+        let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
+        if again || idle || record.ending {
+            return record.settle(None, Vec::new());
+        }
+        // Nobody waits for an answer in a turn that is to end.
+        let news = record.withdraw(now);
+        record.settle(Some(Order::Interrupt(agent)), news)
+    }
+
     fn page(&mut self, wanted: ReadAgent) -> Result<Settled, Refusal> {
         let record = self.record_of(wanted.agent)?;
         let limit = usize::from(wanted.limit.clamp(1, MAX_ENTRIES));
@@ -306,7 +318,11 @@ impl Agents {
         if record.state == AgentState::Ended || asks && record.open.len() >= MAX_OPEN_QUESTIONS {
             return Vec::new();
         }
-        record.add(event, now)
+        let news = record.add(event, now);
+        if record.state == AgentState::Ended {
+            self.ended.push_back(agent);
+        }
+        news
     }
 
     /// The caller ends `agent` by itself, so it takes no more words.
@@ -335,19 +351,16 @@ impl Agents {
             .ok_or_else(|| Refusal::new(NO_AGENT, "this computer has no such agent"))
     }
 
-    /// Drops the agent that ended first of those that started first, when all places are taken.
-    /// There is one, since fewer than [`MAX_AGENTS`] run.
+    /// Drops the agent that ended first, when all places are taken. There is one, since fewer than
+    /// [`MAX_AGENTS`] run. At most [`MAX_RUNNING`] end while nobody starts others, so a home that was
+    /// away still finds how each of its agents ended.
     fn make_room(&mut self) {
         if self.records.len() < MAX_AGENTS {
             return;
         }
-        let ended = |id: &AgentId| {
-            self.records.get(id).is_some_and(|record| record.state == AgentState::Ended)
-        };
-        if let Some(at) = self.order.iter().position(ended)
-            && let Some(id) = self.order.remove(at)
-        {
+        if let Some(id) = self.ended.pop_front() {
             self.records.remove(&id);
+            self.order.retain(|kept| *kept != id);
             remember(&mut self.gone, id);
         }
     }
@@ -364,6 +377,7 @@ impl Record {
             open: BTreeMap::new(),
             answered: VecDeque::new(),
             told: VecDeque::new(),
+            interrupted: VecDeque::new(),
             owed: 0,
             ending: false,
         }

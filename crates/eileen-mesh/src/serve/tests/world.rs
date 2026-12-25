@@ -5,7 +5,7 @@ use std::future::pending;
 use std::io;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use eileen_contracts::ids::WallTime;
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::io::{
     AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf, duplex, split,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -335,12 +335,53 @@ pub(super) fn reached_at(roster: &Roster, places: &[&str]) -> Roster {
 pub(super) struct Disk {
     pub(super) stored: Arc<Mutex<Vec<Vec<u8>>>>,
     pub(super) full: Arc<AtomicBool>,
+    slow: Arc<Mutex<Option<Slow>>>,
+}
+
+/// A write that takes as long as the test wants.
+#[derive(Clone)]
+pub(super) struct Slow {
+    begun: Arc<Notify>,
+    goes_on: Arc<Barrier>,
+}
+
+impl Slow {
+    /// Returns once the write has seen whether the disk is full. It runs on a thread of its own.
+    pub(super) async fn begun(&self) {
+        self.begun.notified().await;
+    }
+
+    /// Lets the write go on.
+    pub(super) fn wait(&self) {
+        self.goes_on.wait();
+    }
 }
 
 impl Disk {
     /// What the next start would read.
     pub(super) fn last(&self) -> Roster {
         Roster::read(self.stored.lock().unwrap().last().unwrap()).unwrap()
+    }
+
+    /// The next write takes until the test waits here too.
+    pub(super) fn takes_long(&self) -> Slow {
+        let written = Slow { begun: Arc::new(Notify::new()), goes_on: Arc::new(Barrier::new(2)) };
+        *self.slow.lock().unwrap() = Some(written.clone());
+        written
+    }
+
+    fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        let full = self.full.load(Ordering::Relaxed);
+        let slow = self.slow.lock().unwrap().take();
+        if let Some(written) = slow {
+            written.begun.notify_one();
+            written.wait();
+        }
+        if full {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.stored.lock().unwrap().push(bytes.to_vec());
+        Ok(())
     }
 }
 
@@ -352,13 +393,7 @@ pub(super) fn parts(roster: Roster, wires: &Wires, seed: u8) -> (Parts, Disk) {
     let (stores, random) = (disk.clone(), Mutex::new(CoreRng::from_seed(run)));
     let parts = Parts {
         roster,
-        keep: Box::new(move |bytes| {
-            if stores.full.load(Ordering::Relaxed) {
-                return Err(io::ErrorKind::StorageFull.into());
-            }
-            stores.stored.lock().unwrap().push(bytes.to_vec());
-            Ok(())
-        }),
+        keep: Box::new(move |bytes| stores.write(bytes)),
         host: host(),
         release: "0.1.0".to_owned(),
         random: Box::new(move |out| {

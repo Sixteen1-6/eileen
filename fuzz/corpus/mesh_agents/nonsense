@@ -1,0 +1,17 @@
+agent.start
+agent.start {}
+agent.dance {"agent":1}
+agent.stop [1]
+did {}
+entry 1
+ok
+up x
+no 0
+late 5
+
+ 
+up 1
+ok 0 []
+ok 0 {"agents":1}
+agent.list {"x":1}
+entry {"agent":"a"}

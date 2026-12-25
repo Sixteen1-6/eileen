@@ -15,8 +15,8 @@ use tokio::sync::Semaphore;
 
 use crate::conn::{End, tcp};
 
-/// The most names looked up at once. While the network is gone one lookup can take a minute, which
-/// nothing here can end earlier.
+/// The most names looked up at once, each on a thread that others wait for too. While the network
+/// is gone one lookup can take a minute, which nothing here can end earlier.
 const MAX_LOOKUPS: usize = 8;
 
 /// A connection, whatever carries its bytes.
@@ -59,9 +59,10 @@ impl Default for Tcp {
 }
 
 impl Tcp {
-    /// The addresses of the name in `place`. None when nobody knows it, or too many are looked up.
+    /// The addresses of the name in `place`, or none when nobody knows it. Names wait in turn, so
+    /// the next one that can be looked up is the one that has waited longest.
     async fn look_up(&self, place: &str) -> Vec<SocketAddr> {
-        let Ok(permit) = Arc::clone(&self.lookups).try_acquire_owned() else { return Vec::new() };
+        let Ok(permit) = Arc::clone(&self.lookups).acquire_owned().await else { return Vec::new() };
         let place = place.to_owned();
         let found = spawn_blocking("mesh.lookup", move || {
             // Held until the system is done, however early the caller gave up.
@@ -105,16 +106,22 @@ impl Listener for TcpListener {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
     use super::*;
 
     #[tokio::test]
-    async fn names_that_nobody_knows_anything_of_do_not_pile_up() {
+    async fn names_wait_in_turn_to_be_looked_up() {
         let network = Tcp { lookups: Arc::new(Semaphore::new(1)) };
         assert_ne!(network.ways("localhost:1").await.len(), 0);
         let held = Arc::clone(&network.lookups).try_acquire_owned().unwrap();
-        assert_eq!(network.ways("localhost:1").await.len(), 0, "one is looked up already");
+        let mut waits = network.ways("localhost:1");
+        let looks = timeout(Duration::ZERO, &mut waits).await;
+        assert!(looks.is_err(), "another one is looked up");
         assert_eq!(network.ways("127.0.0.1:1").await.len(), 1, "there is nothing to look up");
         drop(held);
-        assert_ne!(network.ways("localhost:1").await.len(), 0);
+        assert_ne!(waits.await.len(), 0);
     }
 }

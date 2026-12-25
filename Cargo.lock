@@ -1308,6 +1308,7 @@ dependencies = [
  "eileen-rt",
  "eileen-stdx",
  "eileen-supervisor",
+ "eileen-trace",
  "rustix",
  "serde",
  "serde_json",

@@ -21,6 +21,8 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). Permission requests, `eileen mesh serve` and the MCP tools are next |
+| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. All of it is tried over TCP on one computer only, with stand-ins for agents. A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -92,6 +94,13 @@ Read in their code on 2026-12-23.
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
+| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
+| Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
+| rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
+| Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Syncthing (3875bc4, read on 2026-12-24) | `lib/connections` | all addresses of a computer are dialled side by side, each a little after the one before | the newest connection takes the place of the older. There it is refused until the old one has been silent for five minutes |
+| Tailscale (71dd0c8, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
+| rust-libp2p (d1d9a59, read on 2026-12-24) | `swarm/src/connection/pool/concurrent_dial.rs` | either a limit on how many addresses are dialled at once, or a short delay before each | both together |
 
 ## What nodes say to each other
 
@@ -109,7 +118,8 @@ Two computers are never updated at the same moment, so the layer above the link 
    the other computers yet; that is a request of its own.
 3. **Built.** Each start of a node draws a random name for that run and says it in the greeting. A node
    remembers what it was asked only while it runs, so a request that got no answer may be made again only
-   where the run is the same. Otherwise a restart in between would start a task twice.
+   where the run is the same. Otherwise a restart in between would start a task twice. The same goes for a
+   request that somebody else makes again later.
 4. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
    contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
    or OpenHarness's own.
@@ -130,8 +140,66 @@ requests' types go there, by amendment. The envelope stays here, since only this
 - **Nothing one computer does can fill another's memory.** A request counts as open until its answer has
   left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
   too, and reads on from its last entry over the next connection.
-- **Closing is told.** The agents end first, each home hears how, and only then do the connections say
-  goodbye.
+- **Closing is told.** The agents end first, each home that has read all it missed hears how, and only
+  then do the connections say goodbye. From the closing on every request is refused, so a home that is
+  still reading, or that comes later, hears only that its agents are gone, once Eileen has started again
+  there.
+- **The agent that ended first makes room.** The book keeps 128 agents, and at most 32 run. What ended
+  while a home was away is the last to go, so the home still finds how.
+
+## Requests over a cut link, as built
+
+`eileen_mesh::remote` is another computer as its home sees it, kept across every connection to it. What
+the plan left open:
+
+- **A request outlives its connection.** It waits for up to a minute after the computer was lost, two
+  minutes in all, and the next connection makes it again, unchanged and in its order. That is safe because
+  whoever asks makes the ids: a computer that has done it already gives the same answer and does nothing. An
+  interrupt has an id for the same reason. Without one, "stop that, do this instead" could end the work that
+  was just given.
+- **What one run was asked is never asked of the next.** The next one does not know what the last one did.
+  Whoever waits is told that Eileen started again there. A request that was refused was not done, so it may
+  be made of any run.
+- **A list, then pages, then news.** Each connection starts with a list. What is missing is read in pages
+  from the last entry known, and an entry that comes by itself is told only if it is the next. So each is
+  told once and in order, what the other computer no longer has is told as lost, and an agent that is gone
+  stays gone.
+- **A slow connection stays usable.** An answer has 20 s, and waits behind all that was sent before it. So
+  no more than two pages are on their way at once, and an entry or a request is sent only while less than
+  64 KiB wait. This was tried on a simulated connection with up to four agents that wrote two megabytes
+  each: at 20 KiB a second all of it arrived and every order had its answer within 15 s, at 40 KiB within
+  8 s. With eight pages and a megabyte, as it was first built, much never arrived and orders ended without
+  an answer.
+- **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
+  order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
+  what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
+  too. A property test drives the same checks with input that mostly makes sense.
+
+Not tried yet over a real slow network, where the system's own buffers hold some more in front of an
+answer.
+
+## The node, as built
+
+`eileen_mesh::serve` keeps a connection to each paired computer up. What building it settled:
+
+- **The newest connection counts**, once it has greeted, and no other one to that computer runs. A quiet one
+  is dialled beside after 9 s and goes on until the new one is up. With 12 s, as planned at first, an outage
+  of one second cost 11.
+- **A computer is back within 10 s of the network**, also when the network goes once more during a dial. So
+  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting.
+- **A stranger elsewhere keeps no computer out.** 128 connections may be unproven at once, for 10 s each,
+  and a newcomer gets the oldest place of whoever holds the most. Somebody at the computer's own address,
+  behind the same router for one, or with an address for each place, has to take all of them while it
+  proves itself. Where what is sent takes 50 ms that is about 500 connections a second. Each place is an
+  open file, of which a program that was started from a terminal on macOS often has 256, so there are no
+  more. The plan's limit of 4 for each address would shut out computers behind one router.
+- **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
+  that any more, and in its turn, so a forgotten computer does not return with the next start.
+- **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s.
+- **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
+  goes without end would else push everything else out of it.
+- **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
 
 ## Claude on a node, as built
 
