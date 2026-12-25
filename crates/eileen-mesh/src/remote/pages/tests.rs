@@ -45,10 +45,10 @@ fn a_page_asks_for_as_much_as_came_in_time() {
 #[test]
 fn after_a_late_page_the_next_asks_for_one_entry() {
     let mut limit = Limit::default();
+    limit.learn(Some(&Err(Refusal::new("no", ""))), 10 * SECOND);
+    assert_eq!(limit.most(), MAX_ENTRIES, "a refusal says nothing about how much fits");
     limit.learn(None, 20 * SECOND);
     assert_eq!(limit.most(), 1);
-    limit.learn(Some(&Err(Refusal::new("no", ""))), Duration::ZERO);
-    assert_eq!(limit.most(), 1, "a refusal says nothing about the connection");
 }
 
 #[test]

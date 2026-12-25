@@ -93,6 +93,31 @@ fn a_page_that_nobody_waits_for_any_more_takes_its_place_until_it_comes() {
 }
 
 #[test]
+fn whoever_left_keeps_no_place_for_a_page_that_was_not_asked_for_yet() {
+    let (mut state, mut wire) = (State::default(), Wire::default());
+    wire.link(&mut state, Ok(listed([])));
+    for agent in 1..=3 {
+        state.heard(runs(9).news(id(agent)));
+    }
+    let on_way = made(&mut wire, &mut state);
+    drop(reads(&mut state, 11, 0));
+    comes(&mut state, on_way[0]);
+    let next: Vec<_> = made(&mut wire, &mut state).iter().map(|(_, read)| read.agent).collect();
+    assert_eq!(next, [id(3)]);
+}
+
+#[test]
+fn what_a_slow_connection_brings_in_time_is_known_on_the_next() {
+    let mut wire = Wire::default();
+    let (mut state, missing) = behind(&mut wire);
+    state.at(20 * SECOND);
+    state.heard(Heard::Expired(missing));
+    state.up(&run(1), Duration::ZERO);
+    let made = wire.made(&mut state);
+    assert_eq!((made[0].1.as_str(), &made[1].2["limit"]), (name::LIST, &json!(1)));
+}
+
+#[test]
 fn a_page_that_is_late_is_asked_for_again_with_less() {
     let mut wire = Wire::default();
     let (mut state, missing) = behind(&mut wire);
