@@ -71,6 +71,19 @@ async fn a_job_gets_an_empty_folder_in_the_jobs_folder_and_its_grounds_list_that
     assert_eq!(files.cwd, folder, "where the process starts");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn the_folders_are_made_for_this_user_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = Scratch::new();
+    let folder = given(&run_in(home.path()), spec(1, 1, NAME)).await;
+    for made in [folder, jobs(home.path()), home.path().join(".eileen")] {
+        let mode = fs::metadata(&made).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", made.display());
+    }
+}
+
 #[tokio::test]
 async fn a_run_with_no_jobs_folder_uses_the_first_sessions_own_in_eileens_data_folder() {
     let folders = JobFolders::new(&HarnessConfig::default());

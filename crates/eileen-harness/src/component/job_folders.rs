@@ -6,7 +6,8 @@
 //! - **Making it is the check that it is new.** The folder is created, never looked for first, and
 //!   a name that is taken gets a number: `-2`, then `-3`. So two jobs that start together, or a
 //!   folder of the person's own, never share one, whichever Eileen or program made it. The jobs
-//!   folder itself is made with the first of them, as a plain folder.
+//!   folder itself is made with the first of them. Off Windows, whose home folders are private
+//!   already, both are made for this user alone.
 //! - **A job goes on in its folder.** The path says whose the folder is by the first session that
 //!   worked in it, and that session's folder is remembered for the run. So a job that takes the
 //!   place of another (a reroute) works on in it, even when the first was stopped while the folder
@@ -135,10 +136,15 @@ fn make(root: &Path, name: &str) -> io::Result<PathBuf> {
     if !root.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    fs::create_dir_all(root)?;
+    let mut maker = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
+    maker.recursive(true).create(root)?;
+    // From here on a folder that is there already is an error.
+    maker.recursive(false);
     for n in 1..=SAME_NAME {
         let folder = root.join(if n == 1 { name.to_owned() } else { format!("{name}-{n}") });
-        match fs::create_dir(&folder) {
+        match maker.create(&folder) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             made => return made.map(|()| folder),
         }
