@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{BadArgument, Current, Method, list};
+use crate::resolve::timecode::{can_drop, drops_by_first_frame};
 
 asks! {
     /// Reads the current timeline and where its playhead is.
@@ -58,17 +59,17 @@ impl TryFrom<Shown> for Timeline {
 
     fn try_from(shown: Shown) -> Result<Self, Self::Error> {
         let (fps, drops) = rate(&shown.fps).ok_or("the frame rate cannot be read")?;
-        // Which of the three says it depends on the version of Resolve.
+        // Where Resolve says it depends on its version. The setting is the least sure of them: it
+        // also stands in a project whose timelines have no drop-frame timecode.
         let set = shown.drop_frame.is_some_and(|set| set == true || set == 1 || set == "1");
-        let drops = drops || set || shown.start_tc.contains(';');
-        // The setting also stands in a project whose timelines have no drop-frame timecode.
-        let can_drop = [30.0, 60.0, 120.0].contains(&fps.round());
+        let by_first_frame = drops_by_first_frame(fps, &shown.start_tc, shown.start_frame);
+        let drops = drops || shown.start_tc.contains(';') || by_first_frame.unwrap_or(set);
         Ok(Self {
             name: shown.timeline,
             start_frame: shown.start_frame,
             start_tc: shown.start_tc,
             fps,
-            drop_frame: drops && can_drop,
+            drop_frame: drops && can_drop(fps),
             page: shown.page.and_then(|page| serde_json::from_value(page).ok()),
             playhead_tc: shown.playhead_tc,
         })
