@@ -403,7 +403,7 @@ fn greyed_words_are_no_answer_when_the_brain_wrote_one() {
 #[test]
 fn an_answer_that_the_line_has_already_is_there() {
     let one = turn(1);
-    let line = "It rains. Rivers carry water.";
+    let line = "It rains.\nRivers  carry water.";
     for (sure, words, there) in [
         (false, "Rivers carry\nwater.\n---hud---\n", true),
         (false, "Lakes carry water.", false),
