@@ -22,14 +22,10 @@ use std::fs;
 
 use eileen_dbus_linux::testing::PrivateBus;
 
-use crate::core_ports;
+use crate::{core_ports, on_bus};
 
-#[path = "../common/conversation.rs"]
-mod conversation;
 #[path = "../common/eileen_run.rs"]
 mod eileen_run;
-#[path = "../common/on_bus.rs"]
-mod on_bus;
 
 use eileen_run::{Home, Running};
 
@@ -63,7 +59,7 @@ mod console_lines {
     use eileen_runtime::cli::CliError;
     use tokio::time::{Instant, advance};
 
-    use super::conversation::{HANG, Line, answered, refused};
+    use crate::conversation::{HANG, Line, answered, refused};
 
     /// Lines of a console that also says what Eileen is doing, as #900 has it.
     const STARTING: &str = "eileen starting: speech and the brain load first, up to a minute";
@@ -188,7 +184,7 @@ mod e2e {
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
-    use super::conversation::{Folder, HANG, Process, Run, Sockets, programs};
+    use crate::conversation::{Folder, HANG, Process, Run, Sockets, programs};
     use crate::shell_component::{MUTED, shown};
     use crate::shortcuts::{Bind, FakeShortcuts, Modes, Report, listed, press_at, serve_portal};
     use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
