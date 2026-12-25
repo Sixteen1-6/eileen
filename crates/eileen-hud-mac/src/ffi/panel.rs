@@ -1,11 +1,9 @@
 //! One of the HUD's two windows, an `NSPanel` that shows a picture.
 
-use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
 
 use super::canvas::{Area, Canvas};
-use super::cf::{Owned, Ref};
 use super::objc::{Held, Object, Pool, class, messages, method};
 
 messages! {
@@ -46,19 +44,6 @@ pub(crate) struct Panel {
     window: Held,
     layer: Held,
     number: isize,
-    /// What keeps it out of captures, for the size it has now.
-    exclusion: Option<Exclusion>,
-    size: Cell<(f64, f64)>,
-}
-
-/// Keeps a window out of what other programs capture of the screen: since macOS 15 a program that
-/// uses `ScreenCaptureKit` gets a window whose sharing is off all the same. No header lists these
-/// functions, which Chromium calls too, so a macOS may come without them.
-struct Exclusion {
-    /// This process's connection to the window server.
-    connection: u32,
-    region: unsafe extern "C" fn(Area) -> Ref,
-    exclude: unsafe extern "C" fn(u32, isize, Ref) -> i32,
 }
 
 impl Panel {
@@ -67,16 +52,8 @@ impl Panel {
     pub(crate) fn new(part: Part) -> Option<Self> {
         /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
         const STYLE: usize = 1 << 7;
-        /// `NSBackingStoreBuffered`.
-        const BUFFERED: usize = 2;
-        const NOTHING: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
         let _pool = Pool::new();
-        // SAFETY: every class has `alloc`; what it gives goes to an `init` at once, which takes
-        // over its reference.
-        let new = unsafe { GIVES(class(c"NSPanel")?, method(c"alloc")) };
-        let init = method(c"initWithContentRect:styleMask:backing:defer:");
-        // SAFETY: a new panel, with a style and a store of the header's, made at once.
-        let window = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, STYLE, BUFFERED, 0) })?;
+        let window = window(c"NSPanel", STYLE)?;
         let panel = window.as_ptr();
         for (set, value) in part.looks() {
             // SAFETY: an `NSPanel`, each of whose setters here takes a `BOOL`.
@@ -96,8 +73,7 @@ impl Panel {
         let layer = hosted(panel)?;
         // SAFETY: an `NSPanel` that was not deferred, so it has a number.
         let number = unsafe { GIVES_INTEGER(panel, method(c"windowNumber")) };
-        let exclusion = if trial.is_empty() { Exclusion::find() } else { None };
-        Some(Self { window, layer, number, exclusion, size: Cell::default() })
+        Some(Self { window, layer, number })
     }
 
     /// The number that an event names the window by.
@@ -124,11 +100,6 @@ impl Panel {
         unsafe { TAKES_NUMBER(window, method(c"setAlphaValue:"), strength) };
         // SAFETY: an `NSPanel`, which takes a frame and a `BOOL`: nothing is left to draw.
         unsafe { TAKES_AREA(window, method(c"setFrame:display:"), area, 0) };
-        if let Some(exclusion) = &self.exclusion
-            && self.size.replace((area.w, area.h)) != (area.w, area.h)
-        {
-            exclusion.apply(self.number, (area.w, area.h));
-        }
         // SAFETY: an `NSPanel`, which this shows without bringing the app to the front.
         unsafe { DOES(window, method(c"orderFrontRegardless")) };
         Some(())
@@ -138,40 +109,6 @@ impl Panel {
     pub(crate) fn hide(&self) {
         // SAFETY: an `NSPanel`; nil is no sender.
         unsafe { TAKES(self.window.as_ptr(), method(c"orderOut:"), null_mut()) };
-    }
-}
-
-impl Exclusion {
-    /// `None` on a macOS without it.
-    fn find() -> Option<Self> {
-        type Connection = unsafe extern "C" fn() -> u32;
-        type Region = unsafe extern "C" fn(Area) -> Ref;
-        type Exclude = unsafe extern "C" fn(u32, isize, Ref) -> i32;
-        let [connection, region, exclude] =
-            [c"CGSMainConnectionID", c"CGRegionCreateWithRect", c"CGSSetWindowCaptureExcludeShape"]
-                .map(function);
-        // SAFETY: null, or the function of this name, whose type is the one Chromium declares, as
-        // for the two below.
-        let connection =
-            unsafe { std::mem::transmute::<*mut c_void, Option<Connection>>(connection) }?;
-        // SAFETY: as above.
-        let region = unsafe { std::mem::transmute::<*mut c_void, Option<Region>>(region) }?;
-        // SAFETY: as above.
-        let exclude = unsafe { std::mem::transmute::<*mut c_void, Option<Exclude>>(exclude) }?;
-        // SAFETY: it takes nothing.
-        Some(Self { connection: unsafe { connection() }, region, exclude })
-    }
-
-    /// Leaves out all of this process's window of this number and size, until it has another size.
-    fn apply(&self, window: isize, (w, h): (f64, f64)) {
-        // SAFETY: a rectangle, for which it gives a region.
-        let Some(whole) = Owned::new(unsafe { (self.region)(Area { x: 0.0, y: 0.0, w, h }) })
-        else {
-            return;
-        };
-        // SAFETY: this process's connection, a window of its own and a region, which it copies.
-        let error = unsafe { (self.exclude)(self.connection, window, whole.as_ptr()) };
-        said(error);
     }
 }
 
@@ -191,7 +128,6 @@ impl Part {
             (c"setMovable:", 0),
             (c"setCanHide:", 0),
             (c"setHidesOnDeactivate:", 0),
-            (c"setReleasedWhenClosed:", 0),
             (c"setBecomesKeyOnlyIfNeeded:", 1),
         ];
         // Even a no here would have the strip take the clicks on what it leaves clear.
@@ -222,6 +158,23 @@ impl Part {
             (c"setSharingType:", NOT_SHARED),
         ]
     }
+}
+
+/// A new window of this class, in this style of the header's, which does not show yet, or `None`
+/// when there can be none.
+pub(super) fn window(kind: &CStr, style: usize) -> Option<Held> {
+    /// `NSBackingStoreBuffered`.
+    const BUFFERED: usize = 2;
+    const NOTHING: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+    // SAFETY: every class has `alloc`; what it gives goes to an `init` at once, which takes over
+    // its reference.
+    let new = unsafe { GIVES(class(kind)?, method(c"alloc")) };
+    let init = method(c"initWithContentRect:styleMask:backing:defer:");
+    // SAFETY: a new window, with a store of the header's, made at once.
+    let window = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, style, BUFFERED, 0) })?;
+    // SAFETY: an `NSWindow`, whose one reference is the one that this holds.
+    unsafe { TAKES_BOOL(window.as_ptr(), method(c"setReleasedWhenClosed:"), 0) };
+    Some(window)
 }
 
 /// Gives the window's view a layer whose contents are the HUD's to set, and the view never draws.
@@ -266,9 +219,4 @@ pub(super) fn function(name: &CStr) -> *mut c_void {
     const EVERY_LIBRARY: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
     // SAFETY: the handle for every library, and a C string.
     unsafe { dlsym(EVERY_LIBRARY, name.as_ptr()) }
-}
-
-#[expect(clippy::print_stderr, reason = "a trial")]
-fn said(error: i32) {
-    eprintln!("exclusion: {error}");
 }

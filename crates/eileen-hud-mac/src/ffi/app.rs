@@ -11,6 +11,7 @@ use eileen_platform::hud::HudWaker;
 
 use super::canvas::Area;
 use super::cf::{Owned, Ref};
+use super::front::{Spaces, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
 
@@ -73,7 +74,9 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 /// This process as an app with windows but no icon in the Dock and no menus, which never comes to
 /// the front.
 pub(crate) struct App {
-    app: Object,
+    /// The `NSApplication`, which lives as long as the process.
+    shared: Object,
+    spaces: Spaces,
     /// Tells the system that what this does is for the user, so that it does not slow the process
     /// down while its windows are hidden.
     _activity: Option<Held>,
@@ -134,24 +137,28 @@ impl App {
         if app.is_null() {
             return Err(missing);
         }
+        // TRIAL
+        let policy = if std::env::var("EILEEN_HUD_TRIAL").as_deref() == Ok("prohibited") {
+            2
+        } else {
+            ACCESSORY
+        };
         // SAFETY: the app, which takes a policy and answers whether it has it now.
-        let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), ACCESSORY) };
+        let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), policy) };
         // SAFETY: the app, which has no loop of its own that would do this.
         unsafe { DOES(app, method(c"finishLaunching")) };
-        listen(app).ok_or(missing)?;
-        Ok(Self { app, _activity: activity() })
+        listen(app).ok_or_else(|| missing.clone())?;
+        Ok(Self { shared: app, spaces: Spaces::new().ok_or(missing)?, _activity: activity() })
     }
 
-    /// Whether the app in front has the screen for itself: it is in full-screen mode, or it hides
-    /// the menu bar, as a slide show does.
-    pub(crate) fn is_covered(&self) -> bool {
-        /// `NSApplicationPresentationAutoHideMenuBar`, `...HideMenuBar` and `...FullScreen`.
-        const COVERS: isize = 1 << 2 | 1 << 3 | 1 << 10;
-        // SAFETY: the app, whose property is a set of flags.
-        let options =
-            unsafe { GIVES_INTEGER(self.app, method(c"currentSystemPresentationOptions")) };
-        // TRIAL
-        options & COVERS != 0 && std::env::var("EILEEN_HUD_TRIAL").as_deref() != Ok("stays")
+    /// Whether the app in front hides the menu bar, as a slide show or a game does.
+    pub(crate) fn hides_the_menu_bar(&self) -> bool {
+        hides_the_menu_bar(self.shared)
+    }
+
+    /// Whether an app in full-screen mode has the space that shows.
+    pub(crate) fn full_screen(&self) -> bool {
+        self.spaces.full_screen()
     }
 
     /// Waits for the next event until the time is up, which gives `None`.
@@ -162,7 +169,7 @@ impl App {
         let mode = unsafe { kCFRunLoopDefaultMode };
         // SAFETY: the app, which takes a mask of every event, a date, a mode and a `BOOL` that takes
         // the event off the queue.
-        let event = unsafe { NEXT(self.app, next, usize::MAX, until.0.as_ptr(), mode, 1) };
+        let event = unsafe { NEXT(self.shared, next, usize::MAX, until.0.as_ptr(), mode, 1) };
         if event.is_null() {
             return None;
         }
@@ -187,7 +194,7 @@ impl App {
         // the window that has the keyboard.
         if !MAIN_BUTTON.contains(&kind) {
             // SAFETY: the app and an event of its own.
-            unsafe { TAKES(self.app, method(c"sendEvent:"), event) };
+            unsafe { TAKES(self.shared, method(c"sendEvent:"), event) };
         }
         Some(Event::Other)
     }
@@ -209,6 +216,21 @@ impl Until {
         };
         // SAFETY: a date in the pool, or nil.
         unsafe { Held::keep(date) }.map(Self)
+    }
+
+    /// Whether the time has come.
+    pub(crate) fn is_over(&self) -> bool {
+        self.seconds_left() <= 0.0
+    }
+
+    /// The one that comes first.
+    pub(crate) fn or_sooner<'a>(&'a self, other: &'a Self) -> &'a Self {
+        if other.seconds_left() < self.seconds_left() { other } else { self }
+    }
+
+    fn seconds_left(&self) -> f64 {
+        // SAFETY: an `NSDate`.
+        unsafe { GIVES_NUMBER(self.0.as_ptr(), method(c"timeIntervalSinceNow")) }
     }
 }
 

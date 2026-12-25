@@ -11,13 +11,18 @@ use eileen_platform::hud::{
 };
 
 use crate::ffi::{
-    App, Area, Canvas, Display, Event, Panel, Part, Until, at_once, display, double_click, waker,
+    App, Area, Canvas, Display, Event, Panel, Part, Until, at_once, display, display_is_kept_awake,
+    double_click, waker,
 };
 use crate::paint::paint;
 use crate::text::CoreText;
 
 /// How far apart the two clicks of a double click may be when the system does not say.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// How often the HUD looks for a film while an app is in full-screen mode. The system tells nobody
+/// of one that starts or ends.
+const LOOKS: Duration = Duration::from_secs(2);
 
 /// The overlay and the strip on macOS.
 pub struct MacHudSurface {
@@ -80,11 +85,18 @@ impl MacHudSurface {
             (self.overlay.shows, self.strip.shows) = (None, None);
             return Some(HudEvent::Screen(self.screen()));
         }
-        let covered = self.app.is_covered();
+        let covered = self.is_covered();
         (covered != self.covered).then(|| {
             self.covered = covered;
             HudEvent::FullScreen(covered)
         })
+    }
+
+    /// Whether an app has the screen for itself: it hides the menu bar, or it is in full-screen
+    /// mode while something keeps the display awake, as a film or a call does. Full-screen mode
+    /// alone is where many people work all day.
+    fn is_covered(&self) -> bool {
+        self.app.hides_the_menu_bar() || self.app.full_screen() && display_is_kept_awake()
     }
 }
 
@@ -128,7 +140,9 @@ impl HudSurface for MacHudSurface {
             if let Some(event) = self.change() {
                 return Ok(event);
             }
-            match self.app.next(&until) {
+            let look = if self.app.full_screen() { Until::after(Some(LOOKS)) } else { None };
+            match self.app.next(look.as_ref().map_or(&until, |look| until.or_sooner(look))) {
+                None if !until.is_over() => {}
                 None | Some(Event::Woken) => return Ok(HudEvent::Nothing),
                 Some(Event::Down { window, at, age }) if window == self.strip.panel.number() => {
                     if let Some(at) = self.strip.pixel(at, &self.display) {

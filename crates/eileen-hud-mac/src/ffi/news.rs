@@ -1,5 +1,6 @@
-//! What the system tells the HUD by itself: that the displays changed, and that the app in front
-//! took the screen for itself or gave it back. Each ends a wait, and the HUD looks at both then.
+//! What the system tells the HUD by itself: that the displays changed, that another space shows, and
+//! that the app in front hid the menu bar or shows it again. Each ends a wait, and the HUD looks at
+//! all of them then.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
@@ -14,12 +15,15 @@ messages! {
     WATCHES: fn(Object, Object, usize, *mut c_void);
 }
 
-// AppKit/NSApplication.h, linked by `app`.
+// AppKit/NSApplication.h and NSWorkspace.h, linked by `app`.
 unsafe extern "C" {
     static NSApplicationDidChangeScreenParametersNotification: Object;
+    static NSWorkspaceActiveSpaceDidChangeNotification: Object;
+    // TRIAL
+    static NSApplicationDidBecomeActiveNotification: Object;
 }
 
-/// Has the system tell this process of both until it ends, or `None` when it cannot. The app is
+/// Has the system tell this process of each until it ends, or `None` when it cannot. The app is
 /// this process's own.
 pub(super) fn listen(app: Object) -> Option<()> {
     /// The one class, and the one object of it, that hear for the process.
@@ -27,20 +31,36 @@ pub(super) fn listen(app: Object) -> Option<()> {
     if class(NAME).is_some() {
         return Some(());
     }
-    let changed = c"displaysChanged:";
+    let changed = c"changed:";
+    // TRIAL
+    let active = c"active:";
     let methods = [
-        Method::of_one(changed, displays_changed),
+        Method::of_one(changed, something_changed),
+        Method::of_one(active, became_active),
         Method::of_four(c"observeValueForKeyPath:ofObject:change:context:", app_changed),
     ];
     // SAFETY: `NSObject` has this method, which gives the object that hears. It is never freed.
     let hears = unsafe { GIVES(new_class(NAME, &methods)?, method(c"new")) };
     // SAFETY: `NSNotificationCenter` has this method, which gives the process's own centre.
     let centre = unsafe { GIVES(class(c"NSNotificationCenter")?, method(c"defaultCenter")) };
+    // SAFETY: `NSWorkspace` has this method, which gives the one object of this process.
+    let workspace = unsafe { GIVES(class(c"NSWorkspace")?, method(c"sharedWorkspace")) };
+    // SAFETY: an `NSWorkspace`, whose news come through a centre of its own.
+    let spaces = unsafe { GIVES(workspace, method(c"notificationCenter")) };
     // SAFETY: a constant that the framework sets as it loads.
-    let name = unsafe { NSApplicationDidChangeScreenParametersNotification };
+    let displays = unsafe { NSApplicationDidChangeScreenParametersNotification };
+    // SAFETY: as above.
+    let space = unsafe { NSWorkspaceActiveSpaceDidChangeNotification };
     let hear = method(c"addObserver:selector:name:object:");
-    // SAFETY: a centre, an object with that method, and nil for any sender.
-    unsafe { HEARS(centre, hear, hears, method(changed), name, null_mut()) };
+    for (centre, name) in [(centre, displays), (spaces, space)] {
+        // SAFETY: a centre, an object with that method, and nil for any sender.
+        unsafe { HEARS(centre, hear, hears, method(changed), name, null_mut()) };
+    }
+    // TRIAL
+    // SAFETY: as above.
+    let name = unsafe { NSApplicationDidBecomeActiveNotification };
+    // SAFETY: as above.
+    unsafe { HEARS(centre, hear, hears, method(active), name, null_mut()) };
     let path = c"currentSystemPresentationOptions";
     // SAFETY: `NSString` has this method, which copies a C string.
     let path =
@@ -51,7 +71,7 @@ pub(super) fn listen(app: Object) -> Option<()> {
     Some(())
 }
 
-unsafe extern "C" fn displays_changed(_this: Object, _method: Selector, _notification: Object) {
+unsafe extern "C" fn something_changed(_this: Object, _method: Selector, _notification: Object) {
     wake();
 }
 
@@ -64,4 +84,29 @@ unsafe extern "C" fn app_changed(
     _context: *mut c_void,
 ) {
     wake();
+}
+
+// TRIAL
+#[expect(clippy::print_stderr, reason = "a trial")]
+unsafe extern "C" fn became_active(_this: Object, _method: Selector, _notification: Object) {
+    messages! {
+        DOES: fn();
+        TAKES: fn(Object);
+    }
+    let how = std::env::var("EILEEN_HUD_TRIAL").unwrap_or_default();
+    eprintln!("became active, {how}");
+    let Some(apps) = class(c"NSApplication") else { return };
+    // SAFETY: `NSApplication` has this method.
+    let app = unsafe { GIVES(apps, method(c"sharedApplication")) };
+    match how.as_str() {
+        // SAFETY: the app.
+        "deactivates" => unsafe { DOES(app, method(c"deactivate")) },
+        "hides" => {
+            // SAFETY: the app.
+            unsafe { TAKES(app, method(c"hide:"), null_mut()) };
+            // SAFETY: the app.
+            unsafe { DOES(app, method(c"unhideWithoutActivation")) };
+        }
+        _ => {}
+    }
 }

@@ -1,0 +1,97 @@
+// TRIAL, never merged: prints what the system says of the app in front, of the space that shows and
+// of the display, each time that one of them changes. It is an app without an icon, as the HUD is.
+#import <AppKit/AppKit.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static NSWindow *probe(NSUInteger behavior, BOOL shown) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1, 1) styleMask:0 backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.alphaValue = 0;
+    window.ignoresMouseEvents = YES;
+    window.collectionBehavior = behavior;
+    if (shown) [window orderFrontRegardless];
+    return window;
+}
+
+// The kind of the space that shows, from functions that no header lists: 0 is the user's own and 4
+// one of an app in full-screen mode.
+static int kind_of_space(void) {
+    static int (*connection)(void);
+    static uint64_t (*active)(int);
+    static int (*kind)(int, uint64_t);
+    if (!connection) {
+        connection = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+        active = dlsym(RTLD_DEFAULT, "CGSGetActiveSpace");
+        kind = dlsym(RTLD_DEFAULT, "CGSSpaceGetType");
+    }
+    if (!connection || !active || !kind) return -1;
+    return kind(connection(), active(connection()));
+}
+
+// Whether a window of the app in front covers all of the first display.
+static NSString *covers(NSRunningApplication *front) {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0));
+    for (NSDictionary *window in list) {
+        if ([window[(__bridge id)kCGWindowOwnerPID] intValue] != front.processIdentifier) continue;
+        if ([window[(__bridge id)kCGWindowLayer] intValue] != 0) continue;
+        CGRect is = CGRectNull;
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge id)kCGWindowBounds], &is);
+        return [NSString stringWithFormat:@"%g,%g,%g,%g", is.origin.x, is.origin.y, is.size.width, is.size.height];
+    }
+    return @"none";
+}
+
+static NSString *awake(void) {
+    CFDictionaryRef status = NULL;
+    IOPMCopyAssertionsStatus(&status);
+    NSDictionary *is = CFBridgingRelease(status);
+    return [NSString stringWithFormat:@"%@", is[@"PreventUserIdleDisplaySleep"]];
+}
+
+int main(int count, const char **args) {
+    @autoreleasepool {
+        if (count < 2) return 1;
+        setbuf(stdout, NULL);
+        NSApplication *app = NSApplication.sharedApplication;
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app finishLaunching];
+        const NSUInteger all = NSWindowCollectionBehaviorCanJoinAllSpaces;
+        NSArray<NSWindow *> *probes = @[
+            probe(all, NO), probe(all, YES),
+            probe(all | NSWindowCollectionBehaviorFullScreenNone, NO), probe(all | NSWindowCollectionBehaviorFullScreenNone, YES),
+            probe(all | NSWindowCollectionBehaviorFullScreenAuxiliary, NO), probe(all | NSWindowCollectionBehaviorFullScreenAuxiliary, YES),
+        ];
+        __block NSMutableString *news = [NSMutableString string];
+        NSNotificationCenter *centre = NSWorkspace.sharedWorkspace.notificationCenter;
+        [centre addObserverForName:nil object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSString *name = [note.name stringByReplacingOccurrencesOfString:@"NSWorkspace" withString:@""];
+            NSRunningApplication *of = note.userInfo[NSWorkspaceApplicationKey];
+            [news appendFormat:@" %@(%@)", [name stringByReplacingOccurrencesOfString:@"Notification" withString:@""], of.localizedName ?: @""];
+        }];
+        NSDate *start = NSDate.date;
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:atof(args[1])];
+        NSString *before = @"";
+        while (end.timeIntervalSinceNow > 0) {
+            @autoreleasepool {
+                NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.03] inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (event) [app sendEvent:event];
+                NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+                NSMutableString *on = [NSMutableString string];
+                for (NSWindow *window in probes) [on appendFormat:@"%d", window.isOnActiveSpace];
+                NSRect free = NSScreen.screens.firstObject.visibleFrame;
+                NSString *now = [NSString stringWithFormat:@"front %@, options %lu, probes %@, space %d, covers %@, awake %@, free %g,%g,%g,%g",
+                    front.localizedName, (unsigned long)app.currentSystemPresentationOptions, on, kind_of_space(), covers(front), awake(),
+                    free.origin.x, free.origin.y, free.size.width, free.size.height];
+                if (news.length || ![now isEqual:before]) {
+                    printf("WATCH %.2f %s;%s\n", -start.timeIntervalSinceNow, now.UTF8String, news.UTF8String);
+                    before = now;
+                    [news setString:@""];
+                }
+            }
+        }
+    }
+    return 0;
+}

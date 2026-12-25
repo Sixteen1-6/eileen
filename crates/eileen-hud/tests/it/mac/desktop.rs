@@ -2,6 +2,7 @@
 //! screenshot leaves them out, and what a click on one sends. Each test shows the HUD for a moment
 //! on the display with the menu bar, so they run in the `desktop` group, one at a time.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use eileen_contracts::hud::{
@@ -121,6 +122,125 @@ async fn ended(spec: ChildSpec) -> String {
     out.trim_end().to_owned()
 }
 
+/// An app of the test's own, which does with the screen what the files in its folder say, and ends
+/// when there is none called `open`. It is started as a click in the Dock starts one, because macOS
+/// lets no other come to the front by itself.
+struct OtherApp {
+    folder: PathBuf,
+    opened: Child,
+}
+
+/// The app ends once its folder is gone.
+impl Drop for OtherApp {
+    fn drop(&mut self) {
+        let _gone = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl OtherApp {
+    const SOURCE: &str = "
+        ObjC.import('Cocoa');
+        const files = $.NSFileManager.defaultManager;
+        const has = name => files.fileExistsAtPath(FOLDER + name);
+        const says = (name, text) =>
+            $(text).writeToFileAtomicallyEncodingError(FOLDER + name, true, 4, null);
+
+        function run() {
+            const app = $.NSApplication.sharedApplication;
+            app.activateIgnoringOtherApps(true);
+            const frame = $.NSScreen.screens.objectAtIndex(0).frame;
+            const window = $.NSWindow.alloc
+                .initWithContentRectStyleMaskBackingDefer(frame, 15, 2, false);
+            window.setReleasedWhenClosed(false);
+            window.setCollectionBehavior(1 << 7);
+            window.makeKeyAndOrderFront(null);
+            const isFull = () => (window.styleMask & 1 << 14) != 0;
+            let [film, slides, presses, moves] = [null, false, 0, false];
+            while (has('open')) {
+                const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
+                const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
+                    0xffffffff, soon, $.NSDefaultRunLoopMode, true);
+                if (!event.isNil()) {
+                    if (event.type == 1) says('presses', `${++presses}`);
+                    app.sendEvent(event);
+                }
+                if (has('slides') != slides) {
+                    slides = !slides;
+                    app.setPresentationOptions(slides ? 10 : 0);
+                }
+                if (has('full') != isFull() && !moves) {
+                    window.toggleFullScreen(null);
+                    moves = true;
+                }
+                if (has('full') == isFull()) moves = false;
+                if (has('film') != (film != null)) {
+                    const process = $.NSProcessInfo.processInfo;
+                    if (film) process.endActivity(film);
+                    film = has('film')
+                        ? process.beginActivityWithOptionsReason(2 ** 40 + 0xffffff, 'a film')
+                        : null;
+                }
+                const state = `${app.active} ${isFull()} ${film != null}`;
+                says('state', state);
+            }
+        }";
+
+    /// Opens it, and waits until it is in front.
+    async fn open(name: &'static str) -> Self {
+        let folder = std::env::temp_dir().join(format!("eileen-hud-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("open"), "").unwrap();
+        let path = folder.to_str().unwrap();
+        let source = format!("const FOLDER = '{path}/';{}", Self::SOURCE);
+        let app = format!("{path}/{name}.app");
+        let line = ["-l", "JavaScript", "-o", &app, "-e", &source];
+        ended(ChildSpec::new("osacompile", "/usr/bin/osacompile").args(line)).await;
+        let open = ChildSpec::new("open", "/usr/bin/open").args(["-n", "-W", &app]);
+        let app = Self { folder, opened: spawn(&open.class(ChildClass::Tool)).unwrap() };
+        app.until("true false false").await;
+        app
+    }
+
+    /// Has it begin or end one of `full`, `film` and `slides`.
+    fn set(&self, what: &str, on: bool) {
+        let file = self.folder.join(what);
+        if on { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+    }
+
+    fn reads(&self, what: &str) -> String {
+        std::fs::read_to_string(self.folder.join(what)).unwrap_or_default()
+    }
+
+    /// Waits until it says that it is in front, in full-screen mode and playing a film, or not.
+    async fn until(&self, state: &str) {
+        let same = async {
+            while self.reads("state") != state {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(HANG, same)
+            .await
+            .unwrap_or_else(|_| panic!("{} is not {state}", self.reads("state")));
+    }
+
+    /// Closes it, and waits until it has ended.
+    async fn quit(mut self) {
+        self.set("open", false);
+        let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
+        assert!(status.success(), "{status:?}");
+    }
+}
+
+/// The name of the app in front.
+async fn front() -> String {
+    let front = "
+        ObjC.import('Cocoa');
+        function run() {
+            return $.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.js;
+        }";
+    script(front, &[]).await
+}
+
 /// What the menu bar and the Dock leave of the first display.
 async fn work_area() -> Bounds {
     let area = "
@@ -232,5 +352,71 @@ async fn a_program_s_click_is_not_the_user_s() {
         let sent = hud.click().await;
         assert_eq!((sent.input, sent.physical), (HudInput::Mute, false));
     }
+    hud.end().await;
+}
+
+/// The HUD goes while an app shows slides or plays a film in full-screen mode, and comes back. It
+/// stays over an app that is only in full-screen mode, where many people work all day.
+#[tokio::test]
+async fn it_hides_while_an_app_has_the_screen_for_itself() {
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    let app = OtherApp::open("Slides").await;
+    app.set("slides", true);
+    let [] = hud.windows().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+
+    app.set("full", true);
+    app.until("true true false").await;
+    let [_] = hud.windows().await;
+    app.set("film", true);
+    let [] = hud.windows().await;
+    app.set("film", false);
+    let [_] = hud.windows().await;
+    app.set("full", false);
+    app.until("true false false").await;
+    app.quit().await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+}
+
+/// A click on the overlay is one on the app behind it, and a click on the strip is not. The app
+/// stays in front either way.
+#[tokio::test]
+async fn a_click_goes_through_the_overlay_and_not_through_the_strip() {
+    let mut hud = Hud::start();
+    hud.say(HudState { speaking: Some("Hello".to_owned()), ..listening(Corner::TopLeft) }).await;
+    let [strip, overlay] = hud.windows().await;
+    let app = OtherApp::open("Behind").await;
+    let middle = (overlay.bounds.x + 160.0, overlay.bounds.y + overlay.bounds.height / 2.0);
+    if click(middle.0, middle.1).await {
+        assert!(click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await);
+        assert_eq!(hud.click().await.input, HudInput::Mute);
+        app.until("true false false").await;
+        assert_eq!((app.reads("presses").as_str(), front().await.as_str()), ("1", "Behind"));
+    } else {
+        assert!(std::env::var_os("CI").is_none(), "GitHub's Mac lets a program click");
+    }
+    app.quit().await;
+    hud.end().await;
+}
+
+/// When the app in front quits, macOS picks the next one, and that is never the HUD, though its
+/// windows are above all others.
+#[tokio::test]
+async fn it_never_comes_to_the_front() {
+    let mut hud = Hud::start();
+    let first = OtherApp::open("First").await;
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    let second = OtherApp::open("Second").await;
+    assert_eq!(front().await, "Second");
+    second.quit().await;
+    first.until("true false false").await;
+    assert_eq!(front().await, "First");
+    first.quit().await;
+    assert_ne!(front().await, "eileen-hud");
     hud.end().await;
 }
