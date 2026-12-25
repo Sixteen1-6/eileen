@@ -354,24 +354,22 @@ fn step(label: &str, args: Vec<String>, root: &Path, toolchain: &str) -> Step {
 /// finds, then the committed seeds and regressions that exist, read only.
 fn run_args(target: &str, minutes: u32, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
     let time = format!("-max_total_time={}", u64::from(minutes) * 60);
-    let folders = [format!("{GROWN}/{target}")];
+    let committed = ["corpus", "regressions"].map(|folder| format!("{folder}/{target}"));
+    let committed = committed.into_iter().filter(|folder| exists(folder));
+    let folders = std::iter::once(format!("{GROWN}/{target}")).chain(committed);
     // The last is libFuzzer's closing count of the inputs it ran.
-    fuzzer_args(target, folders, exists, &[&time, "-print_final_stats=1"])
+    fuzzer_args(target, folders, &[&time, "-print_final_stats=1"])
 }
 
-/// cargo-fuzz's arguments to start a target's fuzzer with these folders, the committed ones and
-/// these options.
-fn fuzzer_args<const N: usize>(
+/// cargo-fuzz's arguments to start a target's fuzzer with these folders and these options.
+fn fuzzer_args(
     target: &str,
-    folders: [String; N],
-    exists: &dyn Fn(&str) -> bool,
+    folders: impl IntoIterator<Item = String>,
     options: &[&str],
 ) -> Vec<String> {
     let mut args = vec!["run".to_owned(), "--target".to_owned(), host().to_owned()];
     args.push(target.to_owned());
     args.extend(folders);
-    let committed = [format!("corpus/{target}"), format!("regressions/{target}")];
-    args.extend(committed.into_iter().filter(|folder| exists(folder)));
     args.push("--".to_owned());
     args.extend(options.iter().chain(&LIMITS).map(|&arg| arg.to_owned()));
     args

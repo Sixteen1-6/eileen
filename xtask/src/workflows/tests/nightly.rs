@@ -129,7 +129,7 @@ fn what_is_not_repeated_is_still_called_that() {
 }
 
 #[test]
-fn seeds_and_fuzzing_run_as_long_as_the_plan_says() {
+fn seeds_run_for_30_minutes_and_each_fuzz_target_for_20() {
     for (name, minutes, more) in
         [("simulator", 30, &[][..]), ("fuzz", 20, &["targets: every", "keep: true"])]
     {

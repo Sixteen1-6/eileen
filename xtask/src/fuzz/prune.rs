@@ -2,13 +2,18 @@
 //! add nothing to the others. A run keeps every input that reaches something new, and what comes
 //! later often reaches the same and more, so what several runs have found is largely of no more use.
 //!
-//! libFuzzer's merge finds them. It goes through the inputs from the smallest to the largest, the
-//! committed seeds and regressions included, and copies each one that reaches something new into
-//! an empty folder. What was found and has no copy there is deleted, unless
+//! libFuzzer's merge finds them. It goes through the inputs from the smallest to the largest and
+//! copies each one that reaches something new into an empty folder. What has no copy there is
+//! deleted, unless
 //!
 //! - an input fails: libFuzzer leaves it out and goes on, so while a parser is broken a prune would
 //!   drop all that it fails on;
 //! - not all that libFuzzer has kept is there: it does not look whether it could write a file.
+//!
+//! The committed seeds and regressions stay out of it. A run often finds one of them again, and of
+//! two copies libFuzzer can keep both, since the first input of all and the odd later one reach a
+//! little more or less each time. It counts two then and writes one, since it names a file by what
+//! is in it, so the second reason would hold with nothing wrong.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -46,16 +51,15 @@ pub(super) fn main(
 
 /// The merge of what was found for each of `names`.
 fn work(root: &Path, options: GuardOptions, names: &[String], toolchain: &str) -> Work {
-    let exists = |path: &str| root.join(WORKSPACE).join(path).is_dir();
-    let merges = names.iter().map(|name| (name, args(name, &exists), log(name)));
+    let merges = names.iter().map(|name| (name, args(name), log(name)));
     Work::new(root, options, toolchain, 0, merges)
 }
 
 /// cargo-fuzz's arguments for one merge: the empty folder that takes what is kept, then what was
-/// found and what is committed.
-fn args(target: &str, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+/// found, without what is committed.
+fn args(target: &str) -> Vec<String> {
     let folders = [PRUNED, GROWN].map(|folder| format!("{folder}/{target}"));
-    fuzzer_args(target, folders, exists, &["-merge=1"])
+    fuzzer_args(target, folders, &["-merge=1"])
 }
 
 /// The log of a target's merge, from the fuzz workspace. The log of its run stays as it is.
@@ -93,6 +97,13 @@ fn put(workspace: &Path, mut ran: Ran, out: &mut dyn Write) -> io::Result<Ran> {
 }
 
 fn keep(workspace: &Path, target: &str, merged: bool) -> Result<String, String> {
+    let [found, pruned] = [GROWN, PRUNED].map(|folder| workspace.join(folder).join(target));
+    let problem = |error: io::Error| format!("cannot drop the inputs that add nothing: {error}");
+    let (before, after) = (inputs(&found).map_err(problem)?, inputs(&pruned).map_err(problem)?);
+    // libFuzzer has nothing to say then.
+    if merged && before.is_empty() {
+        return Ok("no inputs found yet".to_owned());
+    }
     let log = log(target);
     let text = std::fs::read(workspace.join(&log)).unwrap_or_default();
     let Some(kept) = kept(&String::from_utf8_lossy(&text)).filter(|_| merged) else {
@@ -100,9 +111,6 @@ fn keep(workspace: &Path, target: &str, merged: bool) -> Result<String, String> 
             "all inputs stay, since the merge or one of them failed: {WORKSPACE}/{log}"
         ));
     };
-    let [found, pruned] = [GROWN, PRUNED].map(|folder| workspace.join(folder).join(target));
-    let problem = |error: io::Error| format!("cannot drop the inputs that add nothing: {error}");
-    let (before, after) = (inputs(&found).map_err(problem)?, inputs(&pruned).map_err(problem)?);
     if after.is_empty() || after.len() != kept {
         let there = format!("{} in {WORKSPACE}/{PRUNED}/{target}", after.len());
         return Err(format!("all inputs stay, since the merge kept {kept} and there are {there}"));
@@ -135,8 +143,8 @@ fn inputs(folder: &Path) -> io::Result<BTreeSet<OsString>> {
 }
 
 /// Deletes the inputs that are only `before` the merge, and brings in those that are only `after`
-/// it, which are committed ones. They come first, so that an end in between leaves too much and
-/// never too little.
+/// it, which had a name that libFuzzer did not give them. They come first, so that an end in
+/// between leaves too much and never too little.
 fn replace(
     found: &Path,
     pruned: &Path,
@@ -203,8 +211,9 @@ mod tests {
         names
     }
 
+    /// The folders of the committed inputs are not among them.
     #[test]
-    fn a_merge_reads_all_there_is_and_writes_to_a_folder_and_a_log_of_its_own() {
+    fn a_merge_reads_what_was_found_and_writes_to_a_folder_and_a_log_of_its_own() {
         let expected = [
             "run",
             "--target",
@@ -212,15 +221,12 @@ mod tests {
             "sim",
             "target/fuzz-pruned/sim",
             "target/fuzz-corpus/sim",
-            "corpus/sim",
             "--",
             "-merge=1",
             "-timeout=30",
             "-rss_limit_mb=2048",
         ];
-        assert_eq!(args("sim", &|path| path == "corpus/sim"), expected);
-        let both = args("sim", &|_| true);
-        assert_eq!(both[4..8], [expected[4], expected[5], expected[6], "regressions/sim"]);
+        assert_eq!(args("sim"), expected);
 
         let root = std::path::Path::new("/repo");
         let names = ["sim".to_owned()];
@@ -233,7 +239,7 @@ mod tests {
         assert_eq!(steps[0].invocation.log, Some(root.join("fuzz").join(log("sim"))));
     }
 
-    /// Of the inputs found, `b`, and of the committed ones, `s`.
+    /// It has kept `b`, and one that somebody had put there by another name.
     #[test]
     fn what_a_merge_has_not_kept_is_dropped() {
         let workspace = merged("fuzz-prune", &["b", "s"]);
@@ -309,15 +315,14 @@ mod tests {
         assert_eq!(pruned.count(), 0);
     }
 
-    /// The merge takes the committed inputs too.
+    /// libFuzzer ends well then, without a word on how many it has kept.
     #[test]
-    fn a_target_that_has_found_nothing_yet_gets_its_seeds() {
+    fn a_target_that_has_found_nothing_yet_has_nothing_to_drop() {
         let workspace = ScratchGit::new("fuzz-prune-new");
         clear(workspace.path(), &["sim".to_owned()]).unwrap();
         assert!(workspace.path().join("target/fuzz-logs").is_dir(), "for the merge's log");
-        workspace.write("target/fuzz-pruned/sim/seed", "a copy");
-        workspace.write(&log("sim"), &ended_in(1, 1));
-        assert_eq!(told(&workspace, true), (true, "fuzz: sim: 0 inputs before, 1 after\n".into()));
-        assert_eq!(found(&workspace), ["seed"]);
+        workspace.write(&log("sim"), "INFO: -merge=1\n");
+        assert_eq!(told(&workspace, true), (true, "fuzz: sim: no inputs found yet\n".into()));
+        assert!(!told(&workspace, false).0, "a target that does not build, say");
     }
 }

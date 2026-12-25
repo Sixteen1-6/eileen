@@ -424,7 +424,10 @@ to the largest, it keeps each one that reaches something new. libFuzzer leaves o
 fails and still says the merge went well. While a parser is broken, that would lose what it fails
 on, which can be every input there is. So if one fails, all of them stay and the prune fails, and
 the nights stay red until the parser is repaired. All of them stay as well if libFuzzer says that it
-has kept more than it has written, which it does when the disk is full.
+has kept more than it has written, which it does when the disk is full. The merge reads only what
+was found: with the committed inputs in it, which runs find again, libFuzzer counted some twice and
+wrote them once. That looked like a full disk for 33 of 39 targets when their inputs were pruned a
+second time, and for none without.
 
 `cargo xtask sim --minutes <n> [--profile <name>]` runs random seeds of the simulator
 (`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
