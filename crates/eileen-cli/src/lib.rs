@@ -388,7 +388,7 @@ pub fn run(cli: Cli) -> Result<(), CommandError> {
         Command::Claude { command } => {
             eileen_harness::cli::claude(command).map_err(CommandError::from)
         }
-        Command::Mesh { command } => mesh::run(&command).map_err(CommandError::from),
+        Command::Mesh { command } => mesh::run(command).map_err(CommandError::from),
         Command::McpProbe => eileen_runtime::cli::mcp_probe().map_err(CommandError::from),
     }
 }
