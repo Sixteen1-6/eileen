@@ -65,7 +65,7 @@
 //!
 //! # Traps
 //!
-//! - The HUD hides in presentation and full-screen states; a test of it must set that state.
+//! - The HUD hides while an app has the display for itself; a test of that must set that state.
 //! - The `desktop` tests take the Mac's screen for some seconds: an app of their own covers it, and
 //!   they click on that and on the HUD.
 //!

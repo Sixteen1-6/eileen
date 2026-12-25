@@ -11,6 +11,7 @@ use eileen_platform::hud::HudWaker;
 
 use super::canvas::Area;
 use super::cf::{Owned, Ref};
+use super::front::{Desktop, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
 
@@ -73,6 +74,7 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 pub(crate) struct App {
     /// The `NSApplication`, which lives as long as the process.
     shared: Object,
+    desktop: Desktop,
     /// Tells the system that what this does is for the user, so that it does not slow the process
     /// down while its windows are hidden.
     _activity: Option<Held>,
@@ -103,7 +105,7 @@ pub(crate) enum Event {
         /// Where it came from, if macOS says so.
         source: Option<Source>,
     },
-    /// A waker was called, or the system told of a change to the displays.
+    /// A waker was called, or the system told of a change that the HUD is to look at.
     Woken,
     /// Something that is the system's own.
     Other,
@@ -149,8 +151,24 @@ impl App {
         let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), PROHIBITED) };
         // SAFETY: the app, which has no loop of its own that would do this.
         unsafe { DOES(app, method(c"finishLaunching")) };
-        listen().ok_or(missing)?;
-        Ok(Self { shared: app, _activity: activity() })
+        let desktop = Desktop::new().ok_or_else(|| missing.clone())?;
+        listen(app, desktop.as_ptr()).ok_or(missing)?;
+        Ok(Self { shared: app, desktop, _activity: activity() })
+    }
+
+    /// Follows the first display, after a change to any.
+    pub(crate) fn follow(&self) {
+        self.desktop.show();
+    }
+
+    /// Whether an app in full-screen mode has the first display.
+    pub(crate) fn full_screen(&self) -> bool {
+        self.desktop.is_away()
+    }
+
+    /// Whether the app in front hides the menu bar, as a slide show or a game does.
+    pub(crate) fn hides_the_menu_bar(&self) -> bool {
+        hides_the_menu_bar(self.shared)
     }
 
     /// Waits for the next event until the time is up, which gives `None`.
@@ -208,6 +226,21 @@ impl Until {
         };
         // SAFETY: a date in the pool, or nil.
         unsafe { Held::keep(date) }.map(Self)
+    }
+
+    /// Whether the time has come.
+    pub(crate) fn is_over(&self) -> bool {
+        self.seconds_left() <= 0.0
+    }
+
+    /// The one that comes first.
+    pub(crate) fn or_sooner<'a>(&'a self, other: &'a Self) -> &'a Self {
+        if other.seconds_left() < self.seconds_left() { other } else { self }
+    }
+
+    fn seconds_left(&self) -> f64 {
+        // SAFETY: an `NSDate`.
+        unsafe { GIVES_NUMBER(self.0.as_ptr(), method(c"timeIntervalSinceNow")) }
     }
 }
 
