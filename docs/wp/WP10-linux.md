@@ -1761,7 +1761,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   burst (systemd's SIGHUP after SIGTERM, a closing terminal's two SIGHUPs) are logged and
   otherwise ignored. On Linux a stop signal the process started with ignored, as `nohup` leaves
   SIGHUP, stays ignored (`/proc/self/status`'s `SigIgn`). Tests:
-  `eileen-runtime cli::run::tests::sigterm_and_sighup_stop_the_run_as_ctrl_c_does` and
+  `eileen-runtime cli::process::tests::sigterm_and_sighup_stop_the_run_as_ctrl_c_does` and
   `a_signal_the_process_started_with_ignored_is_read_from_its_mask`, and, on Linux,
   `eileen-cli::it process::eileen_run_stops_at_sigterm_and_writes_its_last_lines`, which sends a
   running `eileen run` SIGTERM and sees exit 0 and the signal's line in its log, and
