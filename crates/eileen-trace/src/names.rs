@@ -179,6 +179,8 @@ names! {
     CHILD_STDERR = "child.stderr", Event, "all", parents: [Any], outlives: false, fields: ["child", "pii.line"];
     /// A child exited.
     CHILD_EXITED = "child.exited", Event, "all", parents: [Any], outlives: false, fields: ["child", "code"];
+    /// Windows would not let a process opt out of being slowed down as one in the background.
+    QOS_REFUSED = "qos.refused", Event, "all", parents: [Any], outlives: false, fields: ["error"];
     /// A child missed its heartbeat.
     HEARTBEAT_MISSED = "heartbeat.missed", Event, "all", parents: [Any], outlives: false, fields: ["child", "silent_ms"];
     /// The harness killed a worker or brain session for what its CLI reported: `eileen` not

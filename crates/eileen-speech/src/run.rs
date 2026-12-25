@@ -16,7 +16,8 @@ use std::{env, io};
 
 use eileen_contracts::ids::TurnId;
 use eileen_stdx::clock::Clock;
-use eileen_trace::{Console, ProcessKind, TraceConfig, TraceError};
+use eileen_supervisor::qos::opt_out_of_ecoqos;
+use eileen_trace::{Console, ProcessKind, TraceConfig, TraceError, names};
 use tokio::time::Instant;
 
 use crate::connect::{Core, NoCore, NotStarted, OsPipe, connect};
@@ -67,6 +68,10 @@ pub(crate) fn run(pipe: String, stub: Option<&Path>) -> Result<(), RunError> {
         ..TraceConfig::new(None)
     };
     let trace = eileen_trace::init(ProcessKind::Speech, &config)?;
+    // Before the engines, which it would slow down most.
+    if let Err(error) = opt_out_of_ecoqos() {
+        tracing::warn!(name: names::QOS_REFUSED, error = %error);
+    }
     let secret = trace.redactor().add_literal(core.token.expose());
     let clock: Arc<dyn Clock> = Arc::new(eileen_stdx::clock::SystemClock::new());
     // Nothing here waits on a blocking thread but the question about the pipe's server.

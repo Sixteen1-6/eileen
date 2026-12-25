@@ -1786,6 +1786,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`
     and, in `cli::run::servers::tests::session_file`,
     `a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that_has_it`.
+- `amend/ecoqos` (amendment, for rule 6 of section 2.1): Windows may run a process without a window
+  on slow cores at low clocks, which made one run of the voice more than ten times slower. The
+  supervisor's `qos::opt_out_of_ecoqos` had no caller. `cli::Process` (the core, and a Mesh node),
+  the shim and the speech process now call it as they start, and log `qos.refused` where Windows
+  says no.
+  - **Read.** Chromium (`base/process/process_win.cc` and `base/win/win_util.cc`, commit
+    [137509a](https://github.com/chromium/chromium/tree/137509ac5cd1bc3d0750958b80453d18792cecfd))
+    and llama.cpp (`ggml/src/ggml-cpu/ggml-cpu.c`, commit
+    [237d044](https://github.com/ggml-org/llama.cpp/tree/237d04487aef89b40e1b564bda5843308ac71b48)).
+    Ideas only; no code was copied.
+  - **Taken.** Chromium asks Windows for a process' state with the same call that a test uses here
+    (`qos::is_opted_out`), which works from Windows 11 22H2 on. llama.cpp goes on when it is
+    refused.
+  - **Better here.** llama.cpp opts out each thread it starts, and Chromium's browser process sets
+    it for the others from outside. Eileen's voice and ONNX Runtime start threads of their own, and
+    the shim is started by an AI's program, so each process does it for itself as a whole.
+  - **Tests.** `qos::tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the shim and the speech
+    process are asked about in `it::process` and `it::core` of their crates.
 
 ## Surprises
 

@@ -340,7 +340,7 @@ Rules (from the rust-architecture and observability reports, with the reviews' c
 3. Sidecars and Claude sessions are long-lived. Spawning per request costs seconds on this PC (bare Python 4.5 to 6.9 s, claude cold start 11 to 111 s under load), which is why workers come from a warm pool where memory allows (section 2.5), sized by the machine profile (section 2.16).
 4. Stdout carries the protocol; stderr carries logs, which the supervisor forwards into the core's tracing.
 5. Separate binaries, so an agent working on UIA never links the speech stack and a HUD change relinks only `eileen-hud`.
-6. At startup each process opts out of EcoQoS execution-speed throttling (`SetProcessInformation` with `ProcessPowerThrottling`), and audio threads register with MMCSS. Without the opt-out one Kokoro run took 27.8 s instead of 2.4 s.
+6. At startup each process opts out of EcoQoS execution-speed throttling (`eileen_supervisor::qos::opt_out_of_ecoqos`: `SetProcessInformation` with `ProcessPowerThrottling`), and audio threads register with MMCSS. Without the opt-out one Kokoro run took 27.8 s instead of 2.4 s. A process that Windows refuses it goes on and logs `qos.refused`. A test of each process starts it as it is in use and asks Windows (`qos::is_opted_out`), so one whose start leaves it out does not pass.
 7. Claude sessions run in Job Objects at `BELOW_NORMAL_PRIORITY_CLASS`, so a worker's build never starves the voice loop, and are started only through memory admission (section 2.5).
 8. "Start at sign-in" is an `HKCU\...\Run` entry that `eileen setup` creates on request, never a Task Scheduler task (a task's default 72-hour execution limit would stop an always-on process).
 
