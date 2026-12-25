@@ -1,0 +1,14 @@
+profile = "flaky-sidecars"
+seed = "37"
+found_at_commit = "189fd2f"
+inputs = [
+    '{"seq":1,"mono":4554000000,"at":1767225604554000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"yeah"}}}}',
+    '{"seq":2,"mono":18253000000,"at":1767225618253000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"move that window left"}}}}',
+    '{"seq":3,"mono":19809000000,"at":1767225619809000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"turn_done":{"instance":1,"turn":"turn_01KDVDNVTDZYH3D357XDF1QGEB","cost":{"duration_ms":0,"api_ms":0,"model_turns":0,"tokens_in":0,"tokens_out":0,"tokens_cache_read":0},"context_tokens":1000,"is_error":false}}}}',
+]
+invariant = "questions_to_the_brain_end"
+
+[[faults]]
+seq = 2
+site = "sim.brain.empty"
+fault = "the brain's turn ended with no words and no error"
