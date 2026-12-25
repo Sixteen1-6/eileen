@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use super::{Align, Frame, Item, Keep, Layer, Rect, Weight};
+use crate::pages::Line;
 
 /// The frame as snapshot text.
 pub(crate) fn render(frame: &Frame) -> String {
@@ -33,8 +34,9 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
                     Align::Centre => " centre",
                 };
                 let keep = match text.keep {
-                    Keep::First => "",
-                    Keep::Last => " last",
+                    Keep::First => String::new(),
+                    Keep::Last => " last".to_owned(),
+                    Keep::From(line) => format!(" from {line}"),
                 };
                 format!(
                     "text {} {}px{weight}{align} {:?}{keep} lines {} {:?}",
@@ -52,6 +54,12 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
             Item::Thumbnail { rect: at, hwnd } => format!("thumbnail {} hwnd {hwnd}", rect(at)),
             Item::Hit { rect: at, input } => {
                 format!("hit {} {}", rect(at), serde_json::to_string(input).unwrap())
+            }
+            Item::Turn { rect: at, turn } => {
+                let to = if turn.next { "next" } else { "back" };
+                let who = if turn.by_hand { " by hand" } else { "" };
+                let Line { block, line } = turn.to.line;
+                format!("turn {} {to} to block {block} line {line}{who}", rect(at))
             }
         };
         writeln!(out, "  {line}").unwrap();
