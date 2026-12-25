@@ -66,9 +66,10 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
 
-cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--base <rev>]
+cargo xtask fuzz <target>... [--minutes <n> | --prune] | --build | --list | --touched [--base <rev>]
   --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
                fuzzes as many targets at once as it has compile jobs
+  --prune      drop those of the inputs found that add nothing to the others; takes every slot too
   --build      build every target without optimizing it, on Linux only, since some call Linux code
   --list       print the targets whose entry reads its input, one per line (no slot)
   --touched    print those of them the commits since --base touch (no slot)
@@ -219,6 +220,13 @@ pub(crate) enum FuzzCommand {
         targets: Vec<String>,
         /// How long each one runs.
         minutes: u32,
+    },
+    /// Drop from what runs of the targets have found the inputs that add nothing.
+    Prune {
+        /// The guard's options.
+        guard: GuardOptions,
+        /// The targets, in the order given.
+        targets: Vec<String>,
     },
     /// Build every target.
     Build(GuardOptions),
@@ -597,7 +605,7 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
                 twice(base.is_some())?;
                 base = Some(value_of(&flag, inline, &mut args)?);
             }
-            "--build" | "--list" | "--touched" if inline.is_none() => {
+            "--prune" | "--build" | "--list" | "--touched" if inline.is_none() => {
                 twice(form.as_ref() == Some(&flag))?;
                 if let Some(other) = form.replace(flag.clone()) {
                     return Err(format!("fuzz takes `{other}` or `{flag}`, not both"));
@@ -622,13 +630,16 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
         None if base.is_none() => {
             Ok(FuzzCommand::Run { guard, targets, minutes: minutes.unwrap_or(10) })
         }
+        Some("--prune") if !targets.is_empty() && minutes.is_none() && base.is_none() => {
+            Ok(FuzzCommand::Prune { guard, targets })
+        }
         Some("--build") if alone && base.is_none() => Ok(FuzzCommand::Build(guard)),
         Some("--list") if alone && base.is_none() && unguarded => Ok(FuzzCommand::List),
         Some("--touched") if alone && unguarded => {
             Ok(FuzzCommand::Touched { base: base.unwrap_or_else(|| "origin/main".to_owned()) })
         }
-        _ => Err("fuzz takes targets with `--minutes`, `--build` or `--list` alone, or \
-                  `--touched` with `--base`"
+        _ => Err("fuzz takes targets with `--minutes` or `--prune`, `--build` or `--list` \
+                  alone, or `--touched` with `--base`"
             .to_owned()),
     }
 }
