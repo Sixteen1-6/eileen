@@ -51,7 +51,7 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
     Story { agent, after, task: None, asked, entries, before: Vec::new() }
 }
 
-fn recap(story: &Story, tokens: u16) -> MeshRecap {
+pub(super) fn recap(story: &Story, tokens: u16) -> MeshRecap {
     let (machines, machine) = (Machines(Vec::new()), MachineId::from_random([0; 16]));
     let agent = shown(&machines, &machine, &story.agent, WallTime(0), Rooms::FEW);
     let most = usize::from(tokens) * 2;
@@ -189,15 +189,21 @@ fn a_tool_that_failed_only_now_is_shown_though_it_began_before() {
     assert_eq!(shows(&story(0, events).since_it_was_told()), (vec![(bash, 1, 1)], 0));
 }
 
+/// How the last turn went, what the agent said and why it is gone, by a recap of `events` with those
+/// `before` them.
+fn now(
+    before: Vec<AgentEvent>,
+    events: Vec<AgentEvent>,
+) -> (Option<bool>, Option<String>, Option<AgentEnd>) {
+    let mut story = story(7, events);
+    story.before = self::story(0, before).entries;
+    let recap = recap(&story, spec::RECAP);
+    (recap.failed, recap.said.map(Untrusted::into_inner), recap.ended)
+}
+
 #[test]
 fn how_the_last_turn_went_is_told_until_another_one_begins() {
     let error = turn_ended(true, "Out of credit.");
-    let now = |before: Vec<AgentEvent>, events| {
-        let mut story = story(7, events);
-        story.before = self::story(0, before).entries;
-        let recap = recap(&story, spec::RECAP);
-        (recap.failed, recap.said.map(Untrusted::into_inner), recap.ended)
-    };
     let said = Some("Out of credit.".to_owned());
     let ended = AgentEvent::Ended { reason: AgentEnd::Exited };
     assert_eq!(now(vec![error.clone()], vec![]), (Some(true), said.clone(), None));
@@ -211,6 +217,48 @@ fn how_the_last_turn_went_is_told_until_another_one_begins() {
     assert_eq!(now(vec![turn_ended(false, "Done.")], vec![]), (Some(false), None, None));
     // A tool may end long after the turn that used it, and says nothing of the turn.
     assert_eq!(now(vec![], vec![done("1", true)]), (None, None, None));
+}
+
+#[test]
+fn an_error_is_what_an_agent_said_until_another_turn_begins() {
+    let error = || turn_ended(true, "Out of credit.");
+    let quiet = |failed| turn_ended(failed, " \n");
+    for (events, failed, said) in [
+        (vec![told("one"), error(), done("1", true)], true, Some("Out of credit.")),
+        (vec![error(), told("two")], false, None),
+        (vec![error(), told("two"), used("1", "Bash", json!({})), quiet(false)], false, None),
+        (vec![error(), told("two"), quiet(true)], true, None),
+        // It was told while the first turn ran, and all there is of the next one is its end.
+        (vec![told("two"), error(), quiet(false)], false, None),
+        (vec![told("two"), error(), quiet(true)], true, None),
+    ] {
+        // However many of these its caller knows already.
+        for known in 0..=events.len() {
+            let (before, new) = events.split_at(known);
+            let (is, says, _) = now(before.to_vec(), new.to_vec());
+            assert_eq!((is, says.as_deref()), (Some(failed), said), "{known} of {events:?}");
+        }
+    }
+    // What it wrote itself is still what it wrote last.
+    let (failed, says, _) = now(vec![], vec![said("I begin."), error(), told("two")]);
+    assert_eq!((failed, says.as_deref()), (Some(false), Some("I begin.")));
+}
+
+#[test]
+fn how_the_last_turn_went_is_not_known_while_something_newer_is_unread() {
+    let error = turn_ended(true, "Out of credit.");
+    for (before, events) in [
+        (vec![], vec![told("one"), used("1", "Bash", json!({}))]),
+        (vec![], vec![told("one"), error.clone()]),
+        (vec![told("one"), error], vec![done("1", true)]),
+    ] {
+        let mut story = story(7, events);
+        story.before = self::story(0, before).entries;
+        assert!(recap(&story, spec::RECAP).failed.is_some());
+        story.agent.last += 1;
+        let recap = recap(&story, spec::RECAP);
+        assert_eq!((recap.failed, recap.said), (None, None), "{:?}", story.entries);
+    }
 }
 
 #[test]
