@@ -89,6 +89,8 @@ const BRAIN_INTERRUPT_MS: u64 = 50;
 pub const BRAIN_START_MS: u64 = 2_000;
 /// The model every simulated brain process reports.
 const BRAIN_MODEL: &str = "sim-brain";
+/// What the core adds to a turn that may not be for Eileen.
+pub(crate) const UNSURE: &str = "[addressee: unsure]";
 /// Why a brain process that never gets ready exits.
 const START_EXITS: [BrainExit; 6] = [
     BrainExit::Other,
@@ -791,11 +793,14 @@ impl Brain {
     /// The reply to a turn nobody scripted: a short answer, and a job when the user asked
     /// for a file or `dispatch` says so. That job is a deep answer when the user asked to be
     /// told about something (section 2.3's two speeds), and the general hello file otherwise.
-    /// Talk to someone else in the room, in a turn marked unsure, is ignored.
+    /// What the user asked to be shown comes on the screen alone, a line at a time. Talk to
+    /// someone else in the room, in a turn marked unsure, is ignored.
     fn default_reply(message: &str, dispatch: bool) -> BrainReply {
         let room_talk = message.to_lowercase().contains("want coffee?");
-        if room_talk && message.contains("[addressee: unsure]") {
+        if room_talk && message.contains(UNSURE) {
             BrainReply::text(&["---ignore---"])
+        } else if message.contains("show me") {
+            BrainReply::text(&["---hud---\n| River | Length |\n", "| Nile | 6,650 km |\n"])
         } else if dispatch && message.contains("tell me about") && !message.contains("file") {
             BrainReply::text(&["Rivers carry rain to the sea. ", "I'm checking for more."])
                 .dispatching_args(json!({

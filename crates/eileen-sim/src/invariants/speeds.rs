@@ -276,11 +276,8 @@ impl SpeedsWatch {
 
     /// A job's row: the first of a deep answer the user asked for starts following it.
     fn saved(&mut self, job: &Job) {
-        let asked = job.spec.kind == JobKind::DeepAnswer
-            && job.spec.parent.is_none()
-            && !job.spec.anticipated;
         let followed = self.deep.iter().any(|deep| deep.job == job.id);
-        if job.status != JobStatus::Queued || !asked || followed {
+        if job.status != JobStatus::Queued || !deep_answer_asked_for(job) || followed {
             return;
         }
         let turn = job.spec.authorized_by;
@@ -389,6 +386,12 @@ impl SpeedsWatch {
         }
         Ok(())
     }
+}
+
+/// Whether the job is a deep answer that the user waits for: a fan-out's child speaks through its
+/// parent, and an anticipated one is only a hint.
+pub(super) fn deep_answer_asked_for(job: &Job) -> bool {
+    job.spec.kind == JobKind::DeepAnswer && job.spec.parent.is_none() && !job.spec.anticipated
 }
 
 /// How many of `answer`'s pieces `said` holds, found in order.

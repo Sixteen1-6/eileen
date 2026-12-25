@@ -8,7 +8,7 @@ inputs = [
     '{"seq":4,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"stop"}}}}',
     '{"seq":5,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"tell me about lakes"}}}}',
     '{"seq":6,"mono":3091000000,"at":1767225603091000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":true}}}',
-    '{"seq":7,"mono":3915000000,"at":1767225603915000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDND0NVNEJE8FNHGFJBH1A","text":"Here is a short answer, "}}}}',
+    '{"seq":7,"mono":3915000000,"at":1767225603915000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDND0NVNEJE8FNHGFJBH1A","text":"Lakes are still water, "}}}}',
     '{"seq":8,"mono":3915000000,"at":1767225603915000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"go on"}}}}',
 ]
 faults = []

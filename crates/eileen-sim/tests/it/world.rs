@@ -8,7 +8,8 @@ use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
 use eileen_contracts::harness::{
     BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
-use eileen_contracts::ids::{Personal, TurnId};
+use eileen_contracts::hud::HudPanel;
+use eileen_contracts::ids::{Personal, TurnId, Untrusted};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
@@ -236,6 +237,22 @@ fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
 }
 
 /// Each question starts the process again, and is told why it did not start this time.
+/// The generator asks for it, so the random runs check every invariant over an answer that only the
+/// screen has, and over one that it has already.
+#[test]
+fn a_run_has_answers_for_the_screen_alone() {
+    let mut world = ready("default");
+    for (n, told) in [(1, vec![]), (2, vec!["The answer is still on the HUD."])] {
+        let before = spoken(&world).len();
+        say(&mut world, n, "Eileen, show me the rivers");
+        settle(&mut world, 5_000);
+        assert_eq!(spoken(&world)[before..], told, "asked {n} times");
+        let panel = world.hud().and_then(|hud| hud.panel.as_ref());
+        let table = "| River | Length |\n| Nile | 6,650 km |".to_owned();
+        assert_eq!(panel, Some(&HudPanel::Markdown(Untrusted::new(table))));
+    }
+}
+
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());

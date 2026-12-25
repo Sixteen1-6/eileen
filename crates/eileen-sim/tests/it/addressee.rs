@@ -140,6 +140,30 @@ fn a_follow_up_for_eileen_is_answered_whole_and_its_words_are_known() {
     assert!(world.hud().is_some_and(|hud| hud.heard.is_none()), "nothing greyed");
 }
 
+/// Text of a turn that may not be for Eileen is kept back until it clearly is, which a tool call
+/// shows. While she is muted it then comes on the HUD, and that is the answer.
+#[test]
+fn text_that_a_tool_call_lets_out_while_she_is_muted_answers_the_question() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, what time is it?");
+    settle(&mut world, 5_000);
+    world.script_brain(
+        BrainReply::text(&["Sure, I will start that. "]).dispatching("the hello file", "make it"),
+    );
+    say(&mut world, 2, "play the next one");
+    step(&mut world, Input::User(UserInput::SetMute(true)));
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        settle(&mut world, 20);
+        lines.push(world.hud().and_then(|hud| hud.speaking.clone()));
+    }
+    lines.dedup();
+    let answer = "Sure, I will start that.".to_owned();
+    assert_eq!(lines, [Some("Thinking...".to_owned()), Some(answer)]);
+}
+
 /// The generator says both, so the random runs check every invariant over such turns too.
 #[test]
 fn a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers() {

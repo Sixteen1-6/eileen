@@ -39,6 +39,7 @@ const PHRASES: &[&str] = &[
     "play the next one",
     "Eileen, what time is it?",
     "Eileen, tell me about rivers",
+    "Eileen, show me the rivers",
     "Eileen, create a file called hello dot txt",
     "mm-hm",
     "yeah",

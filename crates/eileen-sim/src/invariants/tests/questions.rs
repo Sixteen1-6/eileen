@@ -2,14 +2,19 @@
 //! wait that the user is told of, and the cores that leave the user waiting.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, TimerId};
+use eileen_contracts::core_io::{
+    AudioCmd, Caller, Earcon, Effect, Input, ShimRole, TimerId, ToolCallRequest, UserInput,
+};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
-use eileen_contracts::hud::HudJob;
-use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, JobKind, JobStatus, TurnAuthority};
+use eileen_contracts::hud::{HeardLine, HudJob};
+use eileen_contracts::ids::{
+    Envelope, MonoTime, Personal, ToolName, TraceCtx, TurnId, Untrusted, WallTime,
+};
+use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, JobStatus, TurnAuthority};
+use serde_json::Value;
 
 use super::jobs::{report, saved};
-use super::{hud, in_turn, speak, turn};
+use super::{hud, in_turn, job, speak, turn};
 use crate::invariants::{QuestionWatch, Violation};
 use crate::parts::Due;
 
@@ -32,6 +37,15 @@ impl History {
     fn asked() -> Self {
         let mut history = Self::default();
         assert_eq!(history.step(&other(), asks(1)), Ok(()), "asked at once");
+        history
+    }
+
+    /// A core that has asked question 1 and could not tell whether it was for Eileen.
+    fn asked_unsure() -> Self {
+        let mut history = Self::default();
+        let mut effects = takes(1);
+        effects.push(sent_with(1, "[heard] and streams\n        [addressee: unsure]"));
+        assert_eq!(history.step(&other(), effects), Ok(()), "asked at once");
         history
     }
 
@@ -62,6 +76,25 @@ impl History {
 /// Something that has nothing to do with a question.
 const fn other() -> Input {
     Input::Timer(TimerId(1))
+}
+
+/// The user mutes Eileen by hand.
+const fn mutes() -> Input {
+    Input::User(UserInput::SetMute(true))
+}
+
+/// The brain asks for something in `turn`.
+fn calls(turn: TurnId) -> Input {
+    Input::ToolCall(ToolCallRequest {
+        caller: Caller::Shim { connection: 1, role: ShimRole::Brain },
+        origin: CallOrigin::Brain { turn, authority: TurnAuthority::Addressed },
+        tool: ToolName::new("jobs_control").unwrap(),
+        args: Untrusted::new(Value::Null),
+        paths: Vec::new(),
+        urls: Vec::new(),
+        traceparent: None,
+        tool_use_id: None,
+    })
 }
 
 const fn text(instance: u32, turn: TurnId) -> Input {
@@ -105,8 +138,12 @@ fn routed(n: u64, route: TurnRoute, reason: &str) -> (TraceCtx, Effect) {
 }
 
 fn sent(n: u64) -> (TraceCtx, Effect) {
+    sent_with(n, "[heard] what is a river")
+}
+
+fn sent_with(n: u64, message: &str) -> (TraceCtx, Effect) {
     let (turn, authority) = (turn(n), TurnAuthority::Addressed);
-    let cmd = BrainCmd::Turn { slot: PRIMARY, turn, message: String::new(), authority };
+    let cmd = BrainCmd::Turn { slot: PRIMARY, turn, message: message.to_owned(), authority };
     (in_turn(turn), Effect::Brain(cmd))
 }
 
@@ -142,6 +179,11 @@ fn stops() -> (TraceCtx, Effect) {
     (TraceCtx::default(), Effect::Audio(AudioCmd::Stop { speak: speak(9) }))
 }
 
+/// What she says to turn `n` is stopped.
+fn stops_reply(n: u64) -> (TraceCtx, Effect) {
+    (in_turn(turn(n)), Effect::Audio(AudioCmd::Stop { speak: speak(n) }))
+}
+
 /// The device reported where her speech stopped, or did not in time.
 fn stopped() -> (TraceCtx, Effect) {
     let speak = speak(9);
@@ -174,12 +216,37 @@ fn shows_beside(line: &str, notice: &str) -> (TraceCtx, Effect) {
     (TraceCtx::default(), effect)
 }
 
-/// The job of `kind` that turn `n` asked for is saved with `status`.
-fn job(kind: JobKind, n: u64, status: JobStatus) -> (TraceCtx, Effect) {
+/// The HUD with the words of turn `n` greyed.
+fn greys(n: u64) -> (TraceCtx, Effect) {
+    let mut effect = hud(None, None);
+    if let Effect::Hud(state) = &mut effect {
+        let text = Personal::new("and streams".to_owned());
+        let line = HeardLine { text, is_final: true, addressed: Some(false), turn: turn(n) };
+        state.heard = Some(line);
+    }
+    (TraceCtx::default(), effect)
+}
+
+/// The job of `kind` that turn `n` asked for, or did not (`anticipated`), ends with `status`, and
+/// came to `summary` if it completed.
+fn ends(
+    kind: JobKind,
+    n: u64,
+    anticipated: bool,
+    (status, summary): (JobStatus, &str),
+) -> Vec<(TraceCtx, Effect)> {
     let mut row = report();
     row.spec.kind = kind;
     row.spec.authorized_by = turn(n);
-    (TraceCtx::default(), saved(&row, status))
+    row.spec.anticipated = anticipated;
+    let mut effects = Vec::new();
+    if status == JobStatus::Completed {
+        let summary = Untrusted::new(summary.to_owned());
+        let event = BusEvent::JobCompleted { job: job(1), summary, artifacts: Vec::new() };
+        effects.push((TraceCtx::default(), Effect::Emit(event)));
+    }
+    effects.push((TraceCtx::default(), saved(&row, status)));
+    effects
 }
 
 #[track_caller]
@@ -206,13 +273,13 @@ fn a_question_whose_end_the_user_is_told_of_keeps_it() {
             "its text is on the panel",
             vec![(answers(one), vec![shows(None, Some("Rivers"))]), (done(one), vec![])],
         ),
+        // Text kept back until the brain asked for something, which it does only for Eileen.
+        (
+            "its text is let out by a tool call",
+            vec![(calls(one), vec![shows(Some("Rivers"), None)]), (done(one), vec![])],
+        ),
         ("the apology", vec![(done(one), vec![says(1)])]),
         ("the reason", vec![(exited(), vec![shows(Some("Nobody is signed in."), None)])]),
-        (
-            "not for Eileen",
-            vec![(done(one), vec![routed(1, TurnRoute::Ignored, "not_for_eileen")])],
-        ),
-        ("greyed", vec![(done(one), vec![routed(1, TurnRoute::Brain, "no_answer")])]),
     ] {
         let mut history = History::asked();
         for (input, effects) in steps {
@@ -253,6 +320,35 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
     }
 }
 
+/// The HUD shows them, and the bus event about them reaches nobody. A question surely for Eileen
+/// wants an answer.
+#[test]
+fn greyed_words_are_told_on_the_hud_and_only_when_the_core_was_unsure_of_them() {
+    let one = turn(1);
+    for (sure, shown, told) in [
+        (false, Some(greys(1)), true),
+        (false, None, false),
+        (false, Some(greys(2)), false),
+        (true, Some(greys(1)), false),
+    ] {
+        for route in [
+            routed(1, TurnRoute::Ignored, "not_for_eileen"),
+            routed(1, TurnRoute::Brain, "no_answer"),
+        ] {
+            for end in &[done(one), exited()] {
+                let mut history = if sure { History::asked() } else { History::asked_unsure() };
+                let effects = [Some(route.clone()), shown.clone()].into_iter().flatten().collect();
+                let ended = history.step(end, effects);
+                if told {
+                    assert_eq!(ended, Ok(()), "{route:?}");
+                } else {
+                    broken(ended, "the user was told nothing");
+                }
+            }
+        }
+    }
+}
+
 /// In a call a job's notice waits beside the cue, and has the line once the cue is gone.
 #[test]
 fn a_notice_that_stood_beside_the_cue_is_no_answer() {
@@ -277,6 +373,7 @@ fn another_process_and_another_turn_neither_answer_nor_end_a_question() {
     for (what, input) in [
         ("text of another process", text(PROCESS + 1, one)),
         ("text of another turn", text(PROCESS, two)),
+        ("a tool call of another turn", calls(two)),
         ("the end of another process", gone(PROCESS + 1)),
     ] {
         let mut history = History::asked();
@@ -307,22 +404,51 @@ fn a_question_that_is_taken_gives_a_sign_in_that_step() {
     }
 }
 
+/// While the device has still to report where she stopped, the cue says that the question was taken.
+/// Words of the reply that was stopped in its place would pass for the answer.
+#[test]
+fn nothing_takes_the_cues_place_when_the_question_is_asked() {
+    for (cued, line, kept) in [
+        (true, Some("Thinking..."), true),
+        (true, None, true),
+        (true, Some("Rivers carry water."), false),
+        (false, Some("Rivers carry water."), true),
+    ] {
+        let mut history = History::default();
+        let taken = if cued {
+            vec![stops(), routed(1, TurnRoute::Brain, "question"), shows(Some("Thinking..."), None)]
+        } else {
+            [vec![stops()], takes(1)].concat()
+        };
+        assert_eq!(history.step(&other(), taken), Ok(()), "the device still has to report");
+        let asked = history.step(&other(), vec![stopped(), sent(1), shows(line, None)]);
+        if kept {
+            assert_eq!(asked, Ok(()), "{line:?}");
+        } else {
+            broken(asked, "in place of the cue");
+        }
+    }
+}
+
 #[test]
 fn a_question_is_taken_back_only_for_something_else() {
-    let mut newer = vec![takes_back(1)];
-    newer.extend(asks(2));
+    let found = (JobStatus::Completed, "They run to the sea.");
+    let newer = [vec![takes_back(1)], asks(2)].concat();
     let command = vec![takes_back(1), routed(2, TurnRoute::FastPath, "cancel")];
-    let own = vec![takes_back(1), job(JobKind::DeepAnswer, 1, JobStatus::Completed)];
+    let own = [vec![takes_back(1)], ends(JobKind::DeepAnswer, 1, false, found)].concat();
     for effects in [newer, command, own] {
         assert_eq!(History::asked().step(&other(), effects), Ok(()));
     }
-    for effects in [
-        vec![takes_back(1)],
-        vec![takes_back(1), shows(None, Some("Lakes"))],
-        vec![takes_back(1), job(JobKind::DeepAnswer, 1, JobStatus::Failed)],
-        vec![takes_back(1), job(JobKind::DeepAnswer, 2, JobStatus::Completed)],
-        vec![takes_back(1), job(JobKind::General, 1, JobStatus::Completed)],
+    for job in [
+        vec![],
+        vec![shows(None, Some("Lakes"))],
+        ends(JobKind::DeepAnswer, 1, false, (JobStatus::Failed, "")),
+        ends(JobKind::DeepAnswer, 1, false, (JobStatus::Completed, "...")),
+        ends(JobKind::DeepAnswer, 1, true, found),
+        ends(JobKind::DeepAnswer, 2, false, found),
+        ends(JobKind::General, 1, false, found),
     ] {
+        let effects = [vec![takes_back(1)], job].concat();
         broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
     }
 }
@@ -337,19 +463,28 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
         let taken_back = History::asked().step(&other(), command(reason));
         broken(taken_back, "taken back from the brain for nothing");
     }
-    for (first, begun) in [
+    // Her words "stop" an answer on a timer of the core's, and a mute sends it on to the HUD. One
+    // that the brain takes back, since it was not for Eileen, comes no more either.
+    let answer = |shown| (answers(turn(1)), vec![shown]);
+    for (first, comes) in [
         (vec![], false),
-        (vec![routed(1, TurnRoute::Ignored, "not_for_eileen")], false),
-        (vec![says(1)], true),
-        (vec![shows(Some("Rivers"), None)], true),
+        (vec![answer(greys(1))], false),
+        (vec![answer(says(1))], true),
+        (vec![answer(shows(Some("Rivers"), None))], true),
+        (vec![answer(shows(Some("Rivers"), None)), answer(greys(1))], false),
+        (vec![answer(says(1)), (other(), vec![stops_reply(1), stopped()])], false),
+        (vec![answer(says(1)), (other(), vec![stops_reply(2), stopped()])], true),
+        (vec![answer(says(1)), (mutes(), vec![stops_reply(1), stopped()])], true),
     ] {
         for (rest, aloud) in [(says(2), true), (shows(Some("Lakes"), None), false)] {
-            let mut history = History::asked();
-            assert_eq!(history.step(&answers(turn(1)), first.clone()), Ok(()));
+            let mut history = History::asked_unsure();
+            for (input, effects) in &first {
+                assert_eq!(history.step(input, effects.clone()), Ok(()), "{first:?}");
+            }
             let mut effects = command("go_on");
             effects.push(rest);
             let taken_back = history.step(&other(), effects);
-            if aloud || !begun {
+            if aloud || !comes {
                 assert_eq!(taken_back, Ok(()), "the rest takes its place after {first:?}");
             } else {
                 broken(taken_back, "taken back from the brain for nothing");
