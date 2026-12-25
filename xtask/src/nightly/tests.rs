@@ -1,173 +1,27 @@
-//! The report on a repository that lives in memory and answers the way GitHub does.
+//! The report on a repository that lives in memory.
 
-use std::collections::BTreeMap;
+use serde_json::json;
 
-use serde_json::{Value, json};
-
-use super::{ALL_GREEN, BOT, FLAKE, FLAKE_TITLE, GitHub, NIGHTLY, number, report, text};
+use super::{FLAKE, FLAKE_TITLE, NIGHTLY, report, text};
+use crate::github::tests::{Fake, RUN, WEB};
 use crate::report::FOLLOWS;
 
-const WEB: &str = "https://github.com/owner/eileen";
-
-/// The id of the nightly run.
-const NIGHT: u64 = 900;
-
-/// Lists have the newest entry first, as GitHub's do.
-struct Fake {
-    runs: Vec<Value>,
-    jobs: BTreeMap<u64, Vec<Value>>,
-    logs: BTreeMap<u64, String>,
-    issues: Vec<Value>,
-    comments: BTreeMap<u64, Vec<Value>>,
-    /// Every request whose path has one of these in it fails.
-    down: Vec<&'static str>,
-}
-
 impl Fake {
-    /// The repository after a night in which these jobs ended this way.
-    fn after(night: &[(&str, &str)]) -> Self {
-        let mut fake = Self {
-            runs: Vec::new(),
-            jobs: BTreeMap::new(),
-            logs: BTreeMap::new(),
-            issues: Vec::new(),
-            comments: BTreeMap::new(),
-            down: Vec::new(),
+    /// Reports. Returns what that did and what it could not do.
+    fn night(&mut self) -> (Vec<String>, Vec<String>) {
+        let (told, problems): (Vec<_>, Vec<_>) =
+            report(self, RUN).into_iter().partition(Result::is_ok);
+        let lines = |all: Vec<Result<String, String>>| {
+            all.into_iter().map(|told| told.unwrap_or_else(|problem| problem)).collect()
         };
-        fake.run(NIGHT, "nightly.yml", "schedule", "2026-12-24T05:10:00Z", night);
-        fake
-    }
-
-    /// Adds a run on `main` whose jobs, with ids from ten times its own on, ended this way.
-    fn run(&mut self, id: u64, workflow: &str, event: &str, at: &str, jobs: &[(&str, &str)]) {
-        let failed = jobs.iter().any(|(_, end)| *end == "failure");
-        let link = format!("{WEB}/actions/runs/{id}");
-        let run = json!({
-            "id": id, "path": workflow, "event": event, "head_branch": "main", "created_at": at,
-            "conclusion": if failed { "failure" } else { "success" },
-            "head_sha": format!("{id:0>40}"), "html_url": link,
-        });
-        self.runs.insert(0, run);
-        let jobs = (id * 10..).zip(jobs).map(|(job, (name, end))| {
-            json!({
-                "id": job, "name": name, "conclusion": end, "html_url": format!("{link}/job/{job}"),
-            })
-        });
-        self.jobs.insert(id, jobs.collect());
-    }
-
-    /// Adds a failed run of CI on `main` with one job that failed, whose log this is.
-    fn ci(&mut self, id: u64, day: &str, job: &str, log: &str) {
-        let jobs = [(job, "failure"), ("other", "success"), (ALL_GREEN, "failure")];
-        self.run(id, "ci.yml", "push", &format!("{day}T10:00:00Z"), &jobs);
-        self.logs.insert(id * 10, log.to_owned());
-        self.logs.insert(id * 10 + 2, "a job failed".to_owned());
-    }
-
-    fn comment(&mut self, issue: u64, login: &str, body: &str) {
-        let comment = json!({ "body": body, "user": { "login": login } });
-        self.comments.entry(issue).or_default().push(comment);
-        let issue = self.issues.iter_mut().find(|i| number(i, "number") == issue).unwrap();
-        issue["comments"] = json!(number(issue, "comments") + 1);
-    }
-
-    fn answer(&self, path: &str) -> Result<(), String> {
-        match self.down.iter().find(|down| path.contains(*down)) {
-            Some(down) => Err(format!("{path}: no {down} today")),
-            None => Ok(()),
-        }
-    }
-
-    /// The titles of the issues, the oldest first, each with how many comments it has.
-    fn told(&self) -> Vec<(&str, usize)> {
-        let comments = |issue| self.comments.get(&number(issue, "number")).map_or(0, Vec::len);
-        self.issues.iter().rev().map(|issue| (text(issue, "title"), comments(issue))).collect()
+        (lines(told), lines(problems))
     }
 
     /// Reports and expects no problem.
     fn report(&mut self) -> Vec<String> {
-        let (told, problems) = report(self, NIGHT);
+        let (told, problems) = self.night();
         assert_eq!(problems, [""; 0]);
         told
-    }
-
-    fn close(&mut self, title: &str) {
-        for issue in &mut self.issues {
-            if text(issue, "title") == title {
-                issue["state"] = json!("closed");
-            }
-        }
-    }
-}
-
-impl GitHub for Fake {
-    fn get(&self, path: &str) -> Result<Value, String> {
-        self.answer(path)?;
-        let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        let query: BTreeMap<_, _> = query.split('&').filter_map(|q| q.split_once('=')).collect();
-        // What a request does not say, GitHub fills in.
-        let asked = |key: &str, default| query.get(key).copied().unwrap_or(default).to_owned();
-        let page = |all: Vec<&Value>| {
-            let size = asked("per_page", "30").parse::<usize>().unwrap().min(100);
-            let before = (asked("page", "1").parse::<usize>().unwrap() - 1) * size;
-            Value::Array(all.into_iter().skip(before).take(size).cloned().collect())
-        };
-        let id = |id: &str| id.parse::<u64>().unwrap();
-        Ok(match *path.split('/').collect::<Vec<_>>() {
-            ["actions", "runs", run] => {
-                self.runs.iter().find(|r| number(r, "id") == id(run)).cloned().ok_or(path)?
-            }
-            ["actions", "runs", run, "jobs"] => {
-                json!({ "jobs": page(self.jobs.get(&id(run)).ok_or(path)?.iter().collect()) })
-            }
-            ["actions", "workflows", workflow, "runs"] => {
-                let wanted =
-                    [("branch", "head_branch"), ("event", "event"), ("status", "conclusion")];
-                let runs = self.runs.iter().filter(|run| {
-                    let is = |(asked_as, key): &(&str, &str)| {
-                        query.get(asked_as).is_none_or(|value| text(run, key) == *value)
-                    };
-                    text(run, "path") == workflow && wanted.iter().all(is)
-                });
-                json!({ "workflow_runs": page(runs.collect()) })
-            }
-            ["issues"] => {
-                let (state, label) = (asked("state", "open"), asked("labels", ""));
-                let issues = self.issues.iter().filter(|issue| {
-                    (state == "all" || text(issue, "state") == state)
-                        && (label.is_empty() || issue["labels"][0]["name"] == *label)
-                });
-                page(issues.collect())
-            }
-            ["issues", issue, "comments"] => {
-                page(self.comments.get(&id(issue)).into_iter().flatten().collect())
-            }
-            _ => return Err(format!("{path}: Not Found")),
-        })
-    }
-
-    fn log(&self, job: u64) -> Result<String, String> {
-        self.answer(&format!("actions/jobs/{job}/logs"))?;
-        self.logs.get(&job).cloned().ok_or_else(|| format!("job `{job}` has no log"))
-    }
-
-    fn post(&mut self, path: &str, body: &Value) -> Result<(), String> {
-        self.answer(&format!("POST {path}"))?;
-        if path == "issues" {
-            let number = self.issues.len() + 1;
-            self.issues.insert(
-                0,
-                json!({
-                    "number": number, "title": body["title"], "body": body["body"],
-                    "labels": [{ "name": body["labels"][0] }], "state": "open", "comments": 0,
-                    "user": { "login": BOT },
-                }),
-            );
-            return Ok(());
-        }
-        let issue: u64 = path.split('/').nth(1).unwrap().parse().unwrap();
-        self.comment(issue, BOT, text(body, "body"));
-        Ok(())
     }
 }
 
@@ -242,7 +96,7 @@ it hangs
 ##[error]The operation was canceled.
 ````
 
-What fails after this is added below."
+What later runs find is added below."
     );
     assert!(text(issue, "body").starts_with(&expected), "{}", text(issue, "body"));
     // The log of a job is gone when its runner is.
@@ -327,7 +181,7 @@ a typo
 ##[error]Process completed with exit code 1.
 ````
 
-What fails after this",
+What later runs find",
         run(3, 22),
         run(2, 21),
         run(1, 20),
@@ -398,17 +252,17 @@ fn what_cannot_be_told_of_does_not_keep_the_rest_from_it() {
     let mut fake = Fake::after(&[("deny", "failure"), ("loom", "failure")]);
     fake.ci(1, "2026-12-20", "windows-test", &failing(STARTS, "too late"));
     fake.down = vec!["labels=nightly"];
-    let (told, problems) = report(&mut fake, NIGHT);
+    let (told, problems) = fake.night();
     assert_eq!(told, [format!("opened \"{FLAKE_TITLE}\"")]);
     assert_eq!(problems.len(), 2, "one for each part: {problems:?}");
     assert!(problems[0].contains("no labels=nightly today"), "{problems:?}");
     fake.down = vec!["actions/workflows"];
-    let (told, problems) = report(&mut fake, NIGHT);
+    let (told, problems) = fake.night();
     assert_eq!(told, ["opened \"Nightly: deny failed\"", "opened \"Nightly: loom failed\""]);
     assert_eq!(problems.len(), 1, "{problems:?}");
     fake.down = vec!["POST", "runs/900/jobs"];
     fake.ci(2, "2026-12-21", "windows-test", &failing(STARTS, "too late"));
-    assert_eq!(report(&mut fake, NIGHT).1.len(), 2, "neither the jobs nor the comment");
+    assert_eq!(fake.night().1.len(), 2, "neither the jobs nor the comment");
 }
 
 /// Everything would be told of again.
@@ -422,7 +276,7 @@ fn nothing_is_told_of_while_github_does_not_say_what_has_been() {
     for down in ["labels=flake&state=all", "issues/1/comments?", "runs/3/jobs"] {
         fake.ci(3, "2026-12-22", "windows-test", &failing(STARTS, "too late"));
         fake.down = vec![down];
-        let (told, problems) = report(&mut fake, NIGHT);
+        let (told, problems) = fake.night();
         assert_eq!(told, ["no part of the run failed"], "{down}");
         assert!(problems[0].contains(down), "{problems:?}");
         assert_eq!(fake.told(), [(FLAKE_TITLE, 1)], "{down}");
@@ -442,7 +296,7 @@ fn a_run_on_another_branch_is_told_of_as_that() {
 #[test]
 fn a_run_that_github_does_not_know_is_a_problem() {
     let mut fake = Fake::after(&[]);
-    assert_eq!(report(&mut fake, 1), (Vec::new(), vec!["actions/runs/1".to_owned()]));
+    assert_eq!(report(&mut fake, 1), [Err("actions/runs/1".to_owned())]);
 }
 
 #[test]
