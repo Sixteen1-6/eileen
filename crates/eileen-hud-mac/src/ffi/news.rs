@@ -69,10 +69,12 @@ pub(super) fn listen(app: Object, desktop: Object) -> Option<()> {
 
 unsafe extern "C" fn displays_did_change(_this: Object, _method: Selector, _notification: Object) {
     DISPLAYS.store(true, Ordering::Release);
+    eprintln!("TRIAL news of the displays");
     wake();
 }
 
 unsafe extern "C" fn desktop_did_change(_this: Object, _method: Selector, _notification: Object) {
+    eprintln!("TRIAL news of the desktop");
     wake();
 }
 
@@ -84,5 +86,6 @@ unsafe extern "C" fn app_did_change(
     _change: Object,
     _context: *mut c_void,
 ) {
+    eprintln!("TRIAL news of the app in front");
     wake();
 }
