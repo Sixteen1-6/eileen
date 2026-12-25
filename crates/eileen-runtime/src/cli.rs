@@ -7,7 +7,7 @@
 pub(crate) mod incident;
 mod machine;
 mod process;
-mod run;
+pub(crate) mod run;
 
 pub use process::{Process, Root};
 pub use run::servers::{
