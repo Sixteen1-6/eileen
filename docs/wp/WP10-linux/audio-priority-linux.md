@@ -40,8 +40,8 @@
     things around it. `eileen-audio` takes it from a crate its row already has, names no type of the
     bus, and passes the type on, so `eileen-cli` needs no new dependency.
 - **A thread for each open stream, not one for all.** PipeWire 1.4.0's `module-rt.c` queues its
-  registrations to one loop thread. One thread here would need a queue, a bound on it, and a table of
-  tickets, and one stream's slow answer would hold up the other's. Two parked threads cost less.
+  registrations to one loop thread. One thread here would need a queue, a bound on it, and a table
+  of tickets, and one stream's slow answer would hold up the other's. Two parked threads cost less.
 - **What `RLIMIT_RTTIME` means for a run.** rtkit makes a thread real-time only in a process whose
   hard limit is 200 ms or less. The bound lowers it for the whole process, for good, and each child
   inherits it.
