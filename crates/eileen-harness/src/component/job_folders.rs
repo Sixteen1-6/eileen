@@ -82,15 +82,15 @@ impl JobFolders {
             return Ok(spec);
         };
         let failed = |kind| DriverError::Files { what: "folder in the jobs folder", kind };
-        let (session, name) = parts(named).ok_or(failed(io::ErrorKind::InvalidInput))?;
+        let (session, name) = parts(named).ok_or_else(|| failed(io::ErrorKind::InvalidInput))?;
         let Some(root) = self.root.clone() else {
             return Ok(SessionSpec { cwd: format!("run/{session}/cwd"), ..spec });
         };
-        let (name, made) = (name.to_owned(), Arc::clone(&self.made));
+        let (name, all) = (name.to_owned(), Arc::clone(&self.made));
         let making = async move {
-            let mut made = made.lock_owned().await;
-            let make = move || folder_of(&mut made, session, &root, &name);
-            spawn_blocking("harness.job_folder", make).await
+            let mut all = all.lock_owned().await;
+            let one = move || folder_of(&mut all, session, &root, &name);
+            spawn_blocking("harness.job_folder", one).await
         };
         match with_deadline("harness.job_folder", MAKE_DEADLINE, making).await {
             Ok(Ok(Ok(cwd))) => Ok(SessionSpec { cwd, ..spec }),

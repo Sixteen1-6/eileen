@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::task::{Context, Waker};
 
@@ -57,7 +58,7 @@ async fn a_job_gets_an_empty_folder_in_the_jobs_folder_and_its_grounds_list_that
     let data_dir = home.path().join("data");
     let shim_exe = home.path().join("eileen-shim");
     let jobs_dir = Some(jobs(home.path()));
-    let cfg = HarnessConfig { data_dir, shim_exe, jobs_dir, ..HarnessConfig::default() };
+    let cfg = HarnessConfig { data_dir, jobs_dir, shim_exe, ..HarnessConfig::default() };
     let settled = JobFolders::new(&cfg).settle(spec(1, 1, NAME)).await.unwrap();
     let folder = jobs(home.path()).join(NAME);
     assert_eq!(Path::new(&settled.cwd), folder);
@@ -217,7 +218,7 @@ async fn a_folder_that_cannot_be_made_is_an_error_that_names_no_path() {
 async fn a_disk_that_hangs_holds_a_job_no_longer_than_the_deadline() {
     let home = Scratch::new();
     let folders = run_in(home.path());
-    let hangs = folders.made.clone().lock_owned().await;
+    let hangs = Arc::clone(&folders.made).lock_owned().await;
     let began = tokio::time::Instant::now();
     let kind = std::io::ErrorKind::TimedOut;
     let late = DriverError::Files { what: "folder in the jobs folder", kind };

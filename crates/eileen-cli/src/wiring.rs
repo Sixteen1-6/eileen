@@ -102,10 +102,14 @@ pub fn models(
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => {
-            let jobs_dir = jobs::folder(args, |name| std::env::var_os(name));
-            harness::component(root, registry, routing, doing, stub, jobs_dir)
-        }
+        None => harness::component(
+            root,
+            registry,
+            routing,
+            doing,
+            stub,
+            jobs::folder(args, |name| std::env::var_os(name)),
+        ),
     }
 }
 
