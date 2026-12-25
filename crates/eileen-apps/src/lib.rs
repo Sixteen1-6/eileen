@@ -2,8 +2,8 @@
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it. So far there are the
-//! neutral parts in [`routes`], [`open`], [`faces`], [`recent`], [`install`], [`render`], [`media`]
-//! and [`resolve`]; the tool handlers and the binary do not exist yet.
+//! neutral parts in [`routes`], [`open`], [`faces`], [`image`], [`recent`], [`install`],
+//! [`render`], [`media`] and [`resolve`]; the tool handlers and the binary do not exist yet.
 //!
 //! # Owns
 //!
@@ -12,7 +12,7 @@
 //!   waiting for Resolve and asking which project ([`resolve`]), the bridge line protocol
 //!   ([`resolve::bridge`]), where a time is on a timeline ([`resolve::timecode`]) and the render
 //!   events ([`render`]); the media history, a session's position and video links ([`media`]);
-//!   recent-work ranking ([`recent`]); face picking, crops and tracking ([`faces`]).
+//!   recent work ([`recent`]); face picking, crops and tracking ([`faces`]); sharpness ([`image`]).
 //! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
 //!   are about the app, the day's cache, verified namespaces and `app-vendors.toml`, the only
 //!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: from
@@ -53,9 +53,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-apps`.
-//! - Layers: neutral unit tests on Linux (timecode, URLs, ranking, the Laplacian on decoded
-//!   images, namespaces and registry replies), the fuzz targets with their seed corpora
-//!   replayed by `it::fuzz_corpus`, and desktop tests with Resolve on the owner's PC.
+//! - Layers: neutral unit tests on Linux (timecode, URLs, ranking, how sharp a face is, namespaces
+//!   and registry replies), the fuzz targets with their seed corpora replayed by `it::fuzz_corpus`,
+//!   and desktop tests with Resolve on the owner's PC.
 //! - A bug here starts as a playhead one frame off, or a render reported done that was not.
 //!
 //! # Traps
@@ -85,6 +85,7 @@ pub mod cli;
 pub mod faces;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod image;
 pub mod install;
 pub mod media;
 pub mod open;
