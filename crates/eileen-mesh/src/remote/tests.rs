@@ -196,7 +196,7 @@ async fn what_was_asked_before_a_sleep_is_not_made_after_it() {
         assert_eq!(made(&remote), ["one"]);
         remote.away("it was cut", AWAY_DEADLINE);
         sleep(SECOND).await;
-        remote.clock().sleep(3600 * SECOND);
+        remote.sleep(3600 * SECOND);
         link(&remote);
         assert_eq!(made(&remote), Vec::<String>::new());
     };

@@ -121,6 +121,9 @@ Read in their code on 2026-12-23.
 | Playwright MCP ([5c51bcf](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts), read on 2026-12-24) | `config.d.ts` | it says that hiding secrets from the model is a convenience and not a security feature | the same is said here of the whole mode: a rule and not a wall |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
+| RustDesk (`src`, [c73b624](https://github.com/rustdesk/rustdesk/tree/c73b624d422036047cab7e3b6b0b67e624806423/src), read on 2026-12-24) | `server/connection.rs`, `ui_cm_interface.rs` | whoever sits at the controlled computer takes a permission away in its window; that computer looks at it itself before each act, and tells the other one | nothing counts where nothing shows it. There the connection goes on without the window on macOS and Linux, and what was switched off in it is on again once the other computer has reconnected |
+| Teleport (`lib/srv`, [1283425](https://github.com/gravitational/teleport/tree/1283425b60ec5f60d509ba4c791183d452923ff7/lib/srv), read on 2026-12-24) | `sess.go`, `sessiontracker.go` | what needs somebody there stops once nobody can say that somebody is | who is there is told by one connection and one clock on each side. There it is told by comparing the times of day of two computers |
+| etcd ([f85a0b3](https://github.com/etcd-io/etcd/tree/f85a0b355cd1fc7a80dd6bc58e0ecde7e41262c1), read on 2026-12-24) | `server/lease/lessor.go`, `client/v3/lease.go` | a grant is a number of seconds that each side counts from when it heard of it, what is left is told rounded up, and a client without an answer gives it up | the clocks count sleep, which Go's does not on Linux; and saying it again gives no time back, where a renewed lease starts anew |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
 | Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
@@ -268,16 +271,58 @@ building it settled:
   A session whose question runs out of time is told when somebody had answered it just before
   (`Session::give_up`), and takes that answer.
 - **An agent has at most 16 questions open**, and the next is denied at once. So is one that nobody could
-  answer: the home has not been heard since this node started, its Eileen knows no permissions, or the
-  question says of nothing that it would be enough. The home has room for all that a whole computer can have
+  answer: the home has not been heard since this node started or was forgotten since, its Eileen knows no
+  permissions, or the question says of nothing that it would be enough. One that was open already when its
+  home was forgotten waits until its time is over. The home has room for all that a whole computer can have
   open, 512, or it would leave one out that nobody could settle.
-- **The bypass mode allows nothing yet.** A yes by it counts only where whoever sits at the agent's computer
-  can see that it is on, and nothing shows that so far.
 - **Nothing that is shown is cut.** A call of more than 16 KiB is denied, with words that say why.
 
 `tests/it/permits.rs` lets two whole nodes ask and answer over 30 drawn bad networks, about 600 questions in
 all: each ends once, the same way at both ends. The fuzz target `mesh_agents` holds both books against a
 simpler one that is written beside them.
+
+## The bypass mode between two computers, as built
+
+The user turns the mode on where they started the agents. On another computer it counts only while that one
+shows it to whoever sits there (BUILD.md sections 2.20 and 3.3.18, rule 5). `mode` says how the two agree,
+`agents::modes` and `serve::modes` are the side of the agents, `remote::modes` and `serve::permits` the side
+of the user. No command turns it on yet and no node shows it, so until those are built it allows nothing.
+What building it settled:
+
+- **Each time the mode is on has an id, and the id is used up.** It ends at either computer, with its time
+  or with its agent. After that no message that comes late or twice brings it back, nor does the home that
+  names it again. So neither side has to tell an old message from a new one.
+- **Home says all of it, as it is now.** One such request is on its way at a time, and what changes meanwhile
+  goes out once, the newest alone. After each greeting it goes ahead of everything else, the list of agents
+  too, with the seconds that are left by then. So a yes that a cut held up comes to a node that knows what is on.
+- **One for a single agent waits for that agent.** Home names it once it has heard of the agent there. Named
+  too early it would be left out of the answer, and that counts for good.
+- **Home knows its agents by name while they run** (`Permits::agents`), so that the user can say for which one
+  the mode is. It has them from the list after each greeting, and one that it has just started from the answer
+  to that. One of a computer that is away counts until that computer says otherwise.
+- **The node's answer counts for one connection.** After a cut the home knows nothing until the next answer.
+  A yes by the mode that waited is looked at again and goes out only behind an answer that covers its agent.
+  The node looks too. What it refuses stays open for the person.
+- **No run speaks for another.** A node that starts again has forgotten what was ended there, so its home
+  never names to it what the run before may have heard of: the user turns the mode on anew. A home that
+  starts again has none on, and with its first greeting the node drops what the run before had said.
+- **What ends by itself is told as well**: by its time, with its agent, or since nothing shows it any more.
+  Home hears of each once, or finds it missing in the next answer.
+- **A word that is unknown turns nothing on.** A later release may narrow the mode in a way that an older one
+  could not keep to. So either side takes a mode for over when it cannot read all of it: the node leaves it
+  out, and home does not count an answer with such a word.
+- **What the mode allows is one call.** The same build asks again once the mode is off, also where the request
+  offers a yes that lasts.
+- **Both count the time, on clocks that count sleep.** Each says what is left in whole seconds, rounded up,
+  so it is home that stops first.
+- **An agent knows until when.** A session looks (`Session::covered`), and is told when that has changed
+  since (`Told::Mode`). While the link is cut the node goes on showing the mode, and nothing is allowed by it, as
+  each yes comes from home.
+
+`remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts
+and restarts. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, and once all is quiet both
+say the same, so do the agents, and home knows which of them still run. The fuzz target `mesh_agents` holds
+both against a simpler model.
 
 ## Claude on a node, as built
 

@@ -1,4 +1,7 @@
+mod modes;
 mod permits;
+
+use std::time::Duration;
 
 use eileen_contracts::mesh::{AgentEnd, InterruptAgent, MAX_TEXT_BYTES, QuestionPart};
 use serde_json::json;

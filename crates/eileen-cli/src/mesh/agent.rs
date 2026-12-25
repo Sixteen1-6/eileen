@@ -360,6 +360,8 @@ impl Agent {
                     self.uses.may_run(id);
                 }
             }
+            // FIXME(BUILD.md 6.13, S2): nothing shows the bypass mode here yet, so it is never on.
+            Told::Mode(_) => {}
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
                 turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));

@@ -1,0 +1,36 @@
+shows
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":2}]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":60}},{"id":"bypass_00000000010000000000000002","covers":{"kind":"all"},"ends":{"kind":"after","seconds":5}}]}
+late 0
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":60}}]}
+waits 9
+hears
+over {"bypass":"bypass_00000000010000000000000002"}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+up 1
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":40}}]}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"waiting","since":null,"question":null,"wants":3,"home":null,"last":3}]}
+no 0 no_mode
+waits 60
+hears
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000003","covers":{"kind":"all"},"ends":{"kind":"turned_off"}},{"id":"bypass_00000000010000000000000004","covers":{"kind":"all"},"ends":{"kind":"after","seconds":90}}]}
+no 0 busy
+up 2
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000006","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000007","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+no 0 not_supported
+up 1
+ok 0 {}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000008","covers":{"kind":"folder"},"ends":{"kind":"turned_off"}},{"id":"bypass_00000000010000000000000009","covers":{"kind":"all"},"ends":{"kind":"calls"}},{"id":"bypass_00000000010000000000000010","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000010","covers":{"kind":"folder"},"ends":{"kind":"turned_off"}}]}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000008","covers":{"kind":"one","agent":"agent_00000000010000000000000002"},"ends":{"kind":"after","seconds":1}},{"id":"bypass_00000000010000000000000008","covers":{"kind":"one","agent":"agent_00000000010000000000000002"},"ends":{"kind":"after","seconds":2}}]}
+hides
+shows
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000009","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}

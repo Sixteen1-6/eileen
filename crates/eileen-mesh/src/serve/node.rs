@@ -13,12 +13,13 @@ use eileen_rt::channel::{self, Sender, TrySendError};
 use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
 use thiserror::Error;
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::keep::{Contact, keep};
 use super::listen::listen;
+use super::modes::Modes;
 use super::net::{Listener, Network, Wire};
 use super::pair::Front;
 use super::permits::Permits;
@@ -100,6 +101,8 @@ struct Shared {
     front: Front,
     /// Once something here answers what agents want: whether it knows the bypass mode.
     answers: OnceLock<bool>,
+    /// Told when what another computer shows of the bypass mode may have changed.
+    turned: Arc<Notify>,
     book: Mutex<Book>,
 }
 
@@ -153,6 +156,7 @@ impl Node {
             stores,
             front: Front::default(),
             answers: OnceLock::new(),
+            turned: Arc::default(),
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
@@ -191,6 +195,15 @@ impl Node {
     pub fn permits(&self, bypass: bool) -> Option<Permits> {
         self.0.answers.set(bypass).ok()?;
         Some(Permits::new(self.clone()))
+    }
+
+    /// What shows the person here where a home has turned on the bypass mode for its agents on this
+    /// computer (BUILD.md section 2.20), given once. Without it, or once it was dropped, that mode
+    /// allows nothing here. So take it before the [`Service`] runs, and only where somebody sees
+    /// what it shows.
+    #[must_use]
+    pub fn modes(&self) -> Option<Modes> {
+        Modes::new(self.clone())
     }
 
     /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
@@ -264,10 +277,13 @@ impl Node {
             contact.forget(self.now());
             left.extend(keeper.map(|keeper| keeper.task));
         }
+        let homes = || paired.values().filter(|one| one.home()).filter_map(|one| one.machine());
+        self.0.host.keep_homes(|home| homes().any(|one| one == home));
         for (key, paired) in paired {
-            let known = known.entry(key).or_insert_with(|| Known {
-                contact: Arc::new(Contact::new(key, paired, self.0.events.clone())),
-                keeper: None,
+            let known = known.entry(key).or_insert_with(|| {
+                let (events, turned) = (self.0.events.clone(), Arc::clone(&self.0.turned));
+                let contact = Arc::new(Contact::new(key, paired, events, turned));
+                Known { contact, keeper: None }
             });
             if let Some(machine) = paired.machine() {
                 known.contact.is(machine);
@@ -345,6 +361,12 @@ impl Node {
         let book = self.book();
         let key = book.roster.find(key).and_then(Paired::key)?;
         book.known.get(&key).map(|known| Arc::clone(&known.contact))
+    }
+
+    /// Ends once what another computer shows of the bypass mode may have changed. For one waiter,
+    /// which misses nothing that happens while it does not wait.
+    pub(super) async fn turned(&self) {
+        self.0.turned.notified().await;
     }
 
     pub(super) fn front(&self) -> &Front {
@@ -459,7 +481,7 @@ impl Carry for Node {
 
     fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
         Box::pin(async move {
-            if name == name::PERMIT {
+            if matches!(name, name::PERMIT | name::MODE) {
                 // Whoever holds this, a tool perhaps, is not the person ([`Permits`]).
                 let why = "only the person gives a permission, in Eileen on this computer";
                 return Err(Refusal::new(NOT_ALLOWED, why).into());
