@@ -22,7 +22,7 @@ queue_rules:
     # Read from the queue's draft pull request, not from the pull requests in it. `pr-meta` has
     # nothing to check there (.github/workflows/pr-meta.yml): Mergify writes the draft's
     # description, and every pull request in it passed `pr-meta` to enter the queue. So that job
-    # may leave the draft out, which GitHub reports as skipped. Mergify also adds what branch
+    # leaves the draft out, which GitHub reports as skipped. Mergify also adds what branch
     # protection requires to both lists. That takes a skipped check for any pull request, so
     # `queue_conditions` above is what keeps out one whose `pr-meta` was skipped.
     merge_conditions:
@@ -37,7 +37,7 @@ queue_rules:
     # about eight minutes, and each of its jobs has a limit of its own.
     checks_timeout: 45 minutes
     # Mergify's default, written here because pr-meta.yml tests it: a change to one is a change
-    # to both (xtask test `pr_meta_passes_merge_queue_drafts_at_once`).
+    # to both (xtask test `pr_meta_leaves_out_the_queues_draft_and_nothing_else`).
     queue_branch_prefix: mergify/merge-queue/
 
 merge_queue:
