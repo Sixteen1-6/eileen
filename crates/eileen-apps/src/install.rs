@@ -1,17 +1,17 @@
 //! The install plan for an approved MCP server (BUILD.md section 2.5, "Accepting an MCP
-//! server"): which package of the registry entry to install, the exact command that installs it
-//! once into the app's folder, and the refusals, each a sentence Eileen says.
+//! server"): which package of the registry entry to install into which folder, and the refusals,
+//! each a sentence Eileen says.
 //!
-//! The plan installs only from npm and `PyPI`, at one exact version, and lets neither run anything
-//! of the package: npm gets `--ignore-scripts`, and uv `--only-binary :all:`, since building a
+//! Eileen installs only from npm and `PyPI`, at one exact version, and lets nothing of a package
+//! run to install it: npm gets `--ignore-scripts`, and uv `--only-binary :all:`, since building a
 //! source distribution runs its own code. OCI images and remote-only entries are refused.
 //!
-//! An npm install runs npm twice. The plan's command only works out the tree and writes it to
-//! `package-lock.json` in the folder. [`lock`] checks that lockfile and writes the one `npm ci`
-//! then installs from. Which packages of the tree the server needs depends on the [`platform`] that
-//! the user's Node.js runs on, so Node.js is asked for that first. Last, the server is started and
-//! asked for its [`tools`]. [`run`] takes the install through all of that, step by step, and
-//! [`failure`] says why one ended early.
+//! Both programs first only work out which packages a server needs. Eileen reads that list, and it
+//! is what they install from then. npm writes a lockfile, which [`lock`] checks. Which packages of
+//! it the server needs depends on the [`platform`] that the user's Node.js runs on, so Node.js is
+//! asked for that before. uv writes a list for one of the user's Pythons, the newest that will do,
+//! and [`uv`] checks that. Last, the server is started and asked for its [`tools`]. [`run`] takes
+//! the install through all of that, step by step, and [`failure`] says why one ended early.
 
 pub mod failure;
 pub mod lock;
@@ -21,6 +21,7 @@ mod range;
 pub mod run;
 pub(crate) mod said;
 pub mod tools;
+pub mod uv;
 
 use eileen_contracts::learn::PackageType;
 use eileen_contracts::tools::worker::RegistryServer;
@@ -104,8 +105,7 @@ const MAX_PYPI_NAME: usize = 100;
 /// The longest version accepted.
 const MAX_VERSION: usize = 64;
 
-/// The first command of an install into the app's folder: for npm it resolves the tree only,
-/// for `PyPI` it installs.
+/// What to install of an entry, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPlan {
     /// The entry's id in the MCP registry.
@@ -118,10 +118,6 @@ pub struct InstallPlan {
     pub version: String,
     /// The folder to install it into.
     pub folder: String,
-    /// The program to start through the supervisor: `npm` or `uv`.
-    pub program: &'static str,
-    /// Its arguments.
-    pub args: Vec<String>,
 }
 
 /// Why a server was not installed. The messages are the sentences Eileen says.
@@ -182,51 +178,32 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
     };
     let identifier = package.identifier.get().clone();
     let version = package.version.get().clone();
-    let (program, args) = match package_type {
-        PackageType::Npm => {
-            if !npm_name_ok(&identifier) {
-                return Err(InstallRefusal::BadIdentifier);
-            }
-            if !semver_ok(&version) {
-                return Err(InstallRefusal::BadVersion);
-            }
-            let mut args = npm_args(&["install", "--package-lock-only", "--save-exact"], folder);
-            args.push(format!("{identifier}@{version}"));
-            ("npm", args)
-        }
+    let (name_ok, version_ok) = match package_type {
+        PackageType::Npm => (npm_name_ok(&identifier), semver_ok(&version)),
         PackageType::Pypi | PackageType::AppBundled => {
-            if !pypi_name_ok(&identifier) {
-                return Err(InstallRefusal::BadIdentifier);
-            }
-            if !pep440_ok(&version) {
-                return Err(InstallRefusal::BadVersion);
-            }
-            let args = [
-                "pip",
-                "install",
-                "--target",
-                folder,
-                "--only-binary",
-                ":all:",
-                "--index-url",
-                PYPI_INDEX,
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .chain([format!("{identifier}=={version}")])
-            .collect();
-            ("uv", args)
+            (pypi_name_ok(&identifier), pep440_ok(&version))
         }
     };
+    if !name_ok {
+        return Err(InstallRefusal::BadIdentifier);
+    }
+    if !version_ok {
+        return Err(InstallRefusal::BadVersion);
+    }
     Ok(InstallPlan {
         registry_id: server.registry_id.clone(),
         package_type,
         identifier,
         version,
         folder: folder.to_owned(),
-        program,
-        args,
     })
+}
+
+/// The arguments with which npm only works out the tree of a plan, and writes it to a lockfile.
+fn tree_args(plan: &InstallPlan) -> Vec<String> {
+    let mut args = npm_args(&["install", "--package-lock-only", "--save-exact"], &plan.folder);
+    args.push(format!("{}@{}", plan.identifier, plan.version));
+    args
 }
 
 /// The arguments of an npm command that works in `folder` alone. It gets paths there that do not
@@ -292,7 +269,7 @@ fn npm_name_ok(name: &str) -> bool {
 
 /// A `PyPI` project name (PEP 508): letters, digits, `.`, `_` and `-`, starting and ending with a
 /// letter or digit.
-fn pypi_name_ok(name: &str) -> bool {
+pub(crate) fn pypi_name_ok(name: &str) -> bool {
     name.len() <= MAX_PYPI_NAME
         && name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && name.bytes().last().is_some_and(|b| b.is_ascii_alphanumeric())
@@ -323,11 +300,12 @@ fn semver_ok(version: &str) -> bool {
         && build.is_none_or(|build| idents(build, false))
 }
 
-/// One exact public PEP 440 version in normal form: `N(.N)*`, then optional `aN`, `bN` or
-/// `rcN`, `.postN` and `.devN`; no local `+` part, no epoch, no wildcard.
-fn pep440_ok(version: &str) -> bool {
+/// One exact public PEP 440 version in normal form: an optional `N!`, `N(.N)*`, then optional `aN`,
+/// `bN` or `rcN`, `.postN` and `.devN`; no local `+` part, no wildcard.
+pub(crate) fn pep440_ok(version: &str) -> bool {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    let (rest, dev) = version.split_once(".dev").map_or((version, None), |(r, d)| (r, Some(d)));
+    let (epoch, rest) = version.split_once('!').unwrap_or(("0", version));
+    let (rest, dev) = rest.split_once(".dev").map_or((rest, None), |(r, d)| (r, Some(d)));
     let (rest, post) = rest.split_once(".post").map_or((rest, None), |(r, p)| (r, Some(p)));
     let pre_at = rest.find(|c: char| c.is_ascii_alphabetic());
     let (release, pre) = pre_at.map_or((rest, None), |at| {
@@ -337,6 +315,7 @@ fn pep440_ok(version: &str) -> bool {
         ["rc", "a", "b"].iter().any(|tag| pre.strip_prefix(tag).is_some_and(digits))
     });
     version.len() <= MAX_VERSION
+        && digits(epoch)
         && release.split('.').all(digits)
         && pre_ok
         && post.is_none_or(digits)
@@ -349,7 +328,7 @@ mod tests {
     use eileen_contracts::learn::PackageType;
     use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer};
 
-    use super::{ENV, InstallRefusal, pep440_ok, plan_install, semver_ok};
+    use super::{ENV, InstallRefusal, pep440_ok, plan_install, semver_ok, tree_args};
 
     const FOLDER: &str = r"C:\Users\me\AppData\Local\eileen\mcp\resolve";
 
@@ -384,10 +363,10 @@ mod tests {
             ],
         );
         let plan = plan_install(&entry, FOLDER).unwrap();
-        assert_eq!((plan.package_type, plan.program), (PackageType::Npm, "npm"), "npm first");
+        assert_eq!(plan.package_type, PackageType::Npm, "npm first");
         let at = |file: &str| format!("{FOLDER}/{file}");
         assert_eq!(
-            plan.args,
+            tree_args(&plan),
             [
                 "install",
                 "--package-lock-only",
@@ -435,27 +414,15 @@ mod tests {
     }
 
     #[test]
-    fn pypi_installs_wheels_only() {
-        let plan = plan_install(
-            &server("active", vec![package("PyPI", "resolve_tools", "0.9.0rc1")]),
-            FOLDER,
-        )
-        .unwrap();
-        assert_eq!((plan.package_type, plan.program), (PackageType::Pypi, "uv"));
-        assert_eq!(
-            plan.args,
-            [
-                "pip",
-                "install",
-                "--target",
-                FOLDER,
-                "--only-binary",
-                ":all:",
-                "--index-url",
-                "https://pypi.org/simple",
-                "resolve_tools==0.9.0rc1"
-            ]
+    fn a_server_that_is_only_on_pypi_comes_from_there() {
+        let entry = server(
+            "active",
+            vec![package("oci", "z", "1"), package("PyPI", "resolve_tools", "0.9.0rc1")],
         );
+        let plan = plan_install(&entry, FOLDER).unwrap();
+        assert_eq!(plan.package_type, PackageType::Pypi);
+        assert_eq!((&*plan.identifier, &*plan.version), ("resolve_tools", "0.9.0rc1"));
+        assert_eq!((plan.registry_id, &*plan.folder), (entry.registry_id, FOLDER));
     }
 
     #[test]
@@ -536,10 +503,23 @@ mod tests {
         ] {
             assert!(!semver_ok(bad), "{bad:?}");
         }
-        for good in ["1.0", "2024.1.15", "0.9.0rc1", "1.0a2", "1.0.post3", "1.0b1.dev4"] {
+        for good in ["1.0", "1!2026.1.15", "0.9.0rc1", "1.0a2", "1.0.post3", "1.0b1.dev4"] {
             assert!(pep440_ok(good), "{good}");
         }
-        for bad in ["", "1.0+local", "1!2.0", "1.*", ">=1.0", "1.0c1", "1.0rc", "v1.0", "1..0"] {
+        for bad in [
+            "",
+            "1.0+local",
+            "!2.0",
+            "a!2.0",
+            "1!",
+            "1!1!2",
+            "1.*",
+            ">=1.0",
+            "1.0c1",
+            "1.0rc",
+            "v1.0",
+            "1..0",
+        ] {
             assert!(!pep440_ok(bad), "{bad:?}");
         }
         assert_eq!(

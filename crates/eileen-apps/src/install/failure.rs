@@ -9,13 +9,9 @@ use super::lock::LockRefusal;
 /// Why an approved server is not installed. The messages are the sentences Eileen says.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InstallFailure {
-    /// The lockfile was refused, or the server's own `package.json`.
+    /// The list of packages was refused, or nothing in the server's own one stands out to start.
     #[error(transparent)]
     Refused(#[from] LockRefusal),
-    /// The package is on `PyPI`.
-    // FIXME(#8): running uv, and checking what it installed, are not built yet.
-    #[error("Eileen cannot install servers from PyPI yet.")]
-    Pypi,
     /// Node.js could not be started, or did not say which platform it runs on.
     #[error(
         "That server needs Node.js, and this computer has none that works, so nothing was installed."
@@ -26,20 +22,45 @@ pub enum InstallFailure {
         "That server needs npm, which comes with Node.js, and it does not work on this computer, so nothing was installed."
     )]
     NoNpm,
-    /// npmjs.org was not reached.
-    #[error("npm could not reach npmjs.org, so nothing was installed.")]
-    Offline,
-    /// npm does not trust the certificate it got for npmjs.org.
+    /// uv could not be started, or did not say which Pythons there are.
     #[error(
-        "npm does not trust the connection to npmjs.org, so nothing was installed. The computer's clock may be wrong, or another program may be reading along."
+        "That server needs uv, which installs Python packages, and this computer has none that works, so nothing was installed."
     )]
-    NotTrusted,
-    /// npmjs.org answered with an error of its own.
-    #[error("npmjs.org answered with an error, so nothing was installed. It may work later.")]
-    Registry,
+    NoUv,
+    /// uv found no Python that a server can be installed for.
+    #[error(
+        "That server needs Python, and this computer has none that works, so nothing was installed."
+    )]
+    NoPython,
+    /// The package's registry was not reached.
+    #[error("{} could not reach {}, so nothing was installed.", .0.program(), .0.registry())]
+    Offline(Source),
+    /// The certificate that came from there is not trusted.
+    #[error(
+        "{} does not trust the connection to {}, so nothing was installed. The computer's clock may be wrong, or another program may be reading along.",
+        .0.program(),
+        .0.registry()
+    )]
+    NotTrusted(Source),
+    /// The registry answered with an error of its own.
+    #[error("{} answered with an error, so nothing was installed. It may work later.", .0.registry())]
+    Registry(Source),
     /// npmjs.org has no such package or version, or no longer has it.
     #[error("npmjs.org does not have every part of that server, so nothing was installed.")]
     Gone,
+    /// `PyPI` has no such version of a package, or none that is made for any Python here.
+    #[error(
+        "PyPI has no version of that server, or of a part of it, for the Python on this computer, so nothing was installed."
+    )]
+    NoFit,
+    /// `PyPI` has a package only in a form that is still to be built, which runs its own code.
+    #[error(
+        "Part of that server comes only as source code, and Eileen builds none, so nothing was installed."
+    )]
+    NeedsBuilding,
+    /// The list of packages that uv worked out is not one, or not one for the approved server.
+    #[error("uv did not write a package list Eileen can read, so nothing was installed.")]
+    NoList,
     /// A package asks for one from git, a file, a folder or another address.
     #[error(
         "Part of that server does not come from npmjs.org as it should, so Eileen will not install it."
@@ -54,17 +75,18 @@ pub enum InstallFailure {
     /// The disk has no space left.
     #[error("The disk is full, so nothing was installed.")]
     DiskFull,
-    /// A file may not be written: in the server's folder, or in the one that npm keeps its
-    /// downloads in.
+    /// A file may not be written: in the server's folder, or in the one for downloads.
     #[error(
         "This computer did not let a file be written, so nothing was installed. What went wrong is in the log."
     )]
     NotAllowed,
     /// A command was stopped at its time limit.
     #[error(
-        "npm took too long, so Eileen stopped it, and nothing was installed. The connection to npmjs.org may be slow."
+        "{} took too long, so Eileen stopped it, and nothing was installed. The connection to {} may be slow.",
+        .0.program(),
+        .0.registry()
     )]
-    TooSlow,
+    TooSlow(Source),
     /// npm said that it was done, but not everything is there as it should be. It says why only in
     /// lines that a publisher can write too, so the sentence has the cause that was seen, a full
     /// disk, as a guess.
@@ -85,6 +107,31 @@ pub enum InstallFailure {
     /// Anything else.
     #[error("That server could not be installed. What went wrong is in the log.")]
     Other,
+}
+
+/// Where a package comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// npmjs.org, through npm.
+    Npm,
+    /// `PyPI`, through uv.
+    Pypi,
+}
+
+impl Source {
+    const fn program(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Pypi => "uv",
+        }
+    }
+
+    const fn registry(self) -> &'static str {
+        match self {
+            Self::Npm => "npmjs.org",
+            Self::Pypi => "PyPI",
+        }
+    }
 }
 
 impl InstallFailure {
@@ -108,7 +155,7 @@ impl InstallFailure {
             "ENOENT" if no_git => Self::Elsewhere,
             "ENOSPC" => Self::DiskFull,
             // A firewall can forbid that.
-            "EACCES" | "EPERM" if of_a_connection => Self::Offline,
+            "EACCES" | "EPERM" if of_a_connection => Self::Offline(Source::Npm),
             "EACCES" | "EPERM" | "EROFS" | "EBUSY" => Self::NotAllowed,
             "ENOTFOUND"
             | "EAI_AGAIN"
@@ -128,15 +175,15 @@ impl InstallFailure {
             | "ECONNECTIONTIMEOUT"
             | "EIDLETIMEOUT"
             | "ERESPONSETIMEOUT"
-            | "ETRANSFERTIMEOUT" => Self::Offline,
+            | "ETRANSFERTIMEOUT" => Self::Offline(Source::Npm),
             _ if code.starts_with("EALLOW") => Self::Elsewhere,
-            _ if is_of_a_certificate(code) => Self::NotTrusted,
-            _ if is_an_http_status(code) => Self::Registry,
+            _ if is_of_a_certificate(code) => Self::NotTrusted(Source::Npm),
+            _ if is_an_http_status(code) => Self::Registry(Source::Npm),
             _ => Self::Other,
         }
     }
 
-    /// Why Eileen could not write a file itself.
+    /// Why a file could not be written.
     pub(super) const fn of_write(error: io::ErrorKind) -> Self {
         use io::ErrorKind as Kind;
         if matches!(error, Kind::StorageFull | Kind::QuotaExceeded) {
@@ -183,6 +230,7 @@ mod tests {
 
     use super::super::lock::LockRefusal;
     use super::InstallFailure::{self, *};
+    use super::Source::{Npm, Pypi};
 
     const CERTIFICATE: [&str; 12] = [
         "CERT_HAS_EXPIRED",
@@ -240,9 +288,9 @@ mod tests {
             (&ELSEWHERE, Elsewhere),
             (&["ENOSPC"], DiskFull),
             (&["EACCES", "EPERM", "EROFS", "EBUSY"], NotAllowed),
-            (&NETWORK, Offline),
-            (&CERTIFICATE, NotTrusted),
-            (&["E400", "E401", "E403", "E429", "E500", "E503"], Registry),
+            (&NETWORK, Offline(Npm)),
+            (&CERTIFICATE, NotTrusted(Npm)),
+            (&["E400", "E401", "E403", "E429", "E500", "E503"], Registry(Npm)),
             (&["EUSAGE", "ERESOLVE", "ENOENT", "ENOTCACHED", "EALREADY"], Other),
             (&["", " E404", "E", "E200", "E600", "E40", "E4040", "E50x", "404", "XE404"], Other),
         ] {
@@ -261,10 +309,10 @@ mod tests {
     #[test]
     fn a_connection_that_is_forbidden_is_not_a_file() {
         for (code, next, failure) in [
-            ("EACCES", "syscall connect", Offline),
-            ("EPERM", "syscall connect", Offline),
-            ("EACCES", "errno EACCES", Offline),
-            ("EPERM", "", Offline),
+            ("EACCES", "syscall connect", Offline(Npm)),
+            ("EPERM", "syscall connect", Offline(Npm)),
+            ("EACCES", "errno EACCES", Offline(Npm)),
+            ("EPERM", "", Offline(Npm)),
             ("EACCES", "syscall mkdir", NotAllowed),
             ("EPERM", "syscall connect '/x'", NotAllowed),
             ("EPERM", "syscall ", NotAllowed),
@@ -312,19 +360,27 @@ mod tests {
     fn each_failure_is_a_sentence() {
         for failure in [
             Refused(LockRefusal::OldNpm),
-            Pypi,
             NoNode,
             NoNpm,
-            Offline,
-            NotTrusted,
-            Registry,
+            NoUv,
+            NoPython,
+            Offline(Npm),
+            Offline(Pypi),
+            NotTrusted(Npm),
+            NotTrusted(Pypi),
+            Registry(Npm),
+            Registry(Pypi),
             Gone,
+            NoFit,
+            NeedsBuilding,
+            NoList,
             Elsewhere,
             WrongChecksum,
             WrongPlatform,
             DiskFull,
             NotAllowed,
-            TooSlow,
+            TooSlow(Npm),
+            TooSlow(Pypi),
             Incomplete,
             NoTools,
             NeedsScripts,
@@ -334,5 +390,8 @@ mod tests {
             assert!(said.ends_with('.') && !said.contains(['{', '\n', '_']), "{said}");
         }
         assert_eq!(Refused(LockRefusal::OldNpm).to_string(), LockRefusal::OldNpm.to_string());
+        let reached = [Offline(Npm), Offline(Pypi)].map(|failure| failure.to_string());
+        assert_eq!(reached[0], "npm could not reach npmjs.org, so nothing was installed.");
+        assert_eq!(reached[1], "uv could not reach PyPI, so nothing was installed.");
     }
 }

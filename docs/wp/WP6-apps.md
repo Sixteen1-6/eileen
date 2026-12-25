@@ -179,12 +179,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Thirteen servers from npmjs.org were asked in this way, and 92 made-up ones, most with one
   mistake each, by Eileen and by a session of the claude CLI. The linter that reads the file is
   WP7's.
+- 2026-12-25: installing from PyPI (acceptance 8, in part). `install::run` now takes such a server
+  from its plan to its setting too, all of it with uv: which Pythons there are, which packages the
+  server needs, an environment of its own for them, and which program starts it. `install::uv`
+  reads what uv says. Eileen checks the list of packages before any of them is installed, and where
+  one is not made for the newest Python, the next older one is tried. The steps were played with
+  eight versions of uv, 0.6 to 0.14, and with real servers. The runner is still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
-  20,192,403, `resolve_reply` over 4,838,482 and `tool_list` over 131,023, no failure. The run of
-  `tool_list` before that one stopped at a line with a raw tab in a field's name, which JSON does
-  not allow and `serde_json` passes where a name is read as bytes. Now each line is checked as a
-  whole first, and the line is in `fuzz/regressions/tool_list/`.
+  20,192,403, `resolve_reply` over 4,838,482, `tool_list` over 131,023 and `pypi_install` over
+  7,982,852, no failure. The run of `tool_list` before that one stopped at a line with a raw tab in
+  a field's name, which JSON does not allow and `serde_json` passes where a name is read as bytes.
+  Now each line is checked as a whole first, and the line is in `fuzz/regressions/tool_list/`.
 
 ## Surprises
 
@@ -661,6 +667,78 @@ Every pull request also meets the rules section 6.1 sets for every package.
     tools at first and told of one later. Two had half of an emoji in a name or a cursor, which
     Eileen cannot say. And Eileen reads no more than 1,000 names and 8 MiB, which three of them
     went over.
+- Installing from PyPI step by step (`wp6/pypi-install`), after reading how five programs install
+  tools and servers written in Python, looking at every PyPI package that the registry of MCP
+  servers names, and trying eight versions of uv:
+  - **Read.** [uv 0.14.0](https://pypi.org/project/uv/0.14.0/) (MIT or Apache-2.0), whose `uvx`
+    half of the entries ask for, [pipx 1.22.0](https://pypi.org/project/pipx/1.22.0/) (MIT), [shiv
+    1.0.8](https://pypi.org/project/shiv/1.0.8/) (BSD-2-Clause), [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT) and [ToolHive
+    0.82.0](https://pkg.go.dev/github.com/stacklok/toolhive@v0.82.0) (Apache-2.0). Ideas only; no
+    code was copied.
+  - **Taken.** From uv and pipx, that each server gets an environment of its own, a folder with its
+    packages and the programs that they come with. A plain folder of packages, as shiv makes one
+    and section 2.5 has it, does not do: Python reads no `.pth` file in there, and on Windows the
+    MCP SDK for Python needs one.
+  - **Better here: the list comes first.** `uv pip compile` writes down every package that the
+    server needs, with its version and the checksums of its files. Eileen reads that list before
+    any of them is installed. It has to have the approved version, and nothing but names, versions
+    and checksums: such a file can also name another index, an address or a folder. Then `uv pip
+    install --require-hashes` installs from it and nothing else, and refuses a list that lacks a
+    package. The setting has the digest of the list. The five programs take the newest parts that
+    fit at that moment, and show no list. mcpm even keeps `uvx <package>` as the server's command,
+    so each start may fetch something new.
+  - **Better here: nothing is built.** A package that comes only as source code runs its own code
+    when it is built, so uv is told to take none. Of 300 entries drawn at random, uv works out 293
+    without one. Six need a part that is there only as source code, and one needs a newer Python.
+  - **Better here: another Python is tried.** `uvx` looks for another one only when a package says
+    that it is not for the first. uv's own source calls the rest a gap: a package can also lack
+    files for a Python that is still new, or for a 32-bit one. Eileen goes from the newest Python
+    on the computer to the oldest until one does, and when none does, says what was wrong with the
+    newest.
+  - **Better here: more servers start.** `uvx` and ToolHive start only the program that is named
+    just like the package. That does for 246 of the 300. Eileen also finds the program of 16 that
+    write that name in another way (such as `time_mcp` for time-mcp), of 17 that have a single one
+    with another name, and of 9 that have several, of which one ends in `-mcp` or `-mcp-server`.
+    Four have several and none of them stands out, and eight have none.
+  - **uv has no codes for what went wrong,** as npm does, and its exit code says little: a
+    certificate that it does not trust ended it with 1 in version 0.10 and with 2 in 0.14, and 1 is
+    also what it gives when a version does not exist. But each cause has a line of its own, which
+    begins with words of uv's or of the parts that it is made of, the same ones from 0.6 to 0.14.
+    The last cause that Eileen knows decides, and when there is none, the last error that has the
+    OS's number for a file that could not be written. Should a publisher's text get to the start of
+    such a line, the user hears another reason, or no older Python is tried.
+  - **The user's own settings do not count.** A `uv.toml` can name another index and hold a token
+    for it, so uv is told to read none, and gets only the variables that npm gets. It may not
+    download a Python either. Files are copied out of uv's cache, not linked to it, since a file
+    that both share changes for the server when it changes in the cache.
+  - **Fuzzed** by `pypi_install`, which section 4.7's table does not list yet: each of uv's answers
+    is read out of whatever stands there, and compared with a reading of its own.
+  - **Tried** by playing the steps with real uv and PyPI. The MCP project's time server was
+    installed with each of the eight versions, and with 0.14 fourteen more from their own makers:
+    AWS, ClickHouse, Couchbase, ElevenLabs, Microsoft, MotherDuck, Neo4j, PagerDuty, Qdrant, Redis,
+    Semgrep and the MCP project. All were started, in a box without a network. Eight of the 15
+    named their tools within 3 s, 1 to 53 of them. Of the other seven, three need a key or an
+    address, two an argument, one a model that it downloads first, and one does not work with the
+    newest version of a part. 80 of the sample, chosen for their odd cases, were installed and not
+    started. 66 were installed, one of them with Python 3.12, since a part of it has no file for
+    3.13. Eleven have no program that stands out, two need a part that has to be built, and one
+    needs Python 3.14.
+  - Each of the eight versions was also made to fail: with a version and a package that do not
+    exist, one that comes only as source code, no network, silence, a certificate that nobody
+    trusts, answers of 403, 404, 429 and 503, a wrong checksum and a full disk. Eileen gives the
+    same reason for each in all of them, though a 403 or 404 looks like a package that does not
+    exist.
+  - **Limits.** A computer without uv or without Python gets a sentence and no server. The server
+    keeps the Python that it was installed with, and does not start once that is gone. uv goes only
+    by the lowest Python that a package allows, not by the highest. `RegistryPackage` has no fields
+    yet for what an entry says of starting its server. About one in five entries on PyPI has
+    arguments that are always there, nearly as many have a variable that must be set, and one in 27
+    names an extra of its package, such as `x[mcp]`, without which a part is missing. To say which
+    files a package has, uv starts the environment's Python if its notes on that one are gone or
+    out of date. A package can bring that about, with a program named `python` up to version 0.10
+    and with a `pyvenv.cfg` of its own in 0.14, so code of the packages can run there already, as
+    it does at each start of the server, which comes next.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes
