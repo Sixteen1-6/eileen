@@ -26,9 +26,16 @@ pub(super) const MODE_WITHIN_S: u32 = 20;
 /// The most reasons that a request names. The strongest come first.
 const MAX_WHY: usize = 8;
 
+/// What a command is called. By this name the home finds the one that it puts into the sentence of
+/// the system's own window, where the person gives their finger.
+const COMMAND: &str = "command";
+/// What the agent's own words about a command are called. They do nothing, so the home leaves out of
+/// that sentence what has this name.
+const AGENT_SAYS: &str = "the agent says";
+
 /// The parts of a tool's input that have a name of their own, in the order to read them.
 const PARTS: &[(&str, &[(&str, &str)])] = &[
-    ("Bash", &[("command", "command"), ("description", "the agent says")]),
+    ("Bash", &[("command", COMMAND), ("description", AGENT_SAYS)]),
     ("Write", &[("file_path", "file"), ("content", "content")]),
     (
         "Edit",

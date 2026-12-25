@@ -168,6 +168,9 @@ impl Permits {
             Tier::Consequential => false,
             Tier::Blocked => true,
         };
+        // FIXME(BUILD.md 6.13, S2): of a line that nobody can judge as it stands, the rule is to
+        // say how to write it anew (`git switch` for `git checkout`). Refuse such a call here, with
+        // those words, and ask nobody.
         let is_for = |why| verdict.reasons.iter().any(|reason| reason.why == why);
         if is_for(Why::EileenTool) {
             return Judged::Refused(NO_TOOL.to_owned());

@@ -163,6 +163,21 @@ fn the_main_parts_of_a_call_have_names_and_stand_in_the_order_to_read_them() {
     }
 }
 
+/// The home makes the sentence of the system's own window from a command, without what the agent
+/// says of it. It knows both by these names, and may run another release of Eileen. With other names
+/// that window would only say less, which no other test would show.
+#[test]
+fn the_home_finds_a_command_by_the_names_that_it_looks_for() {
+    let input = json!({"command": "cargo test", "description": "Runs the tests"});
+    let shown = shows("Bash", &input);
+    let shown: Vec<_> = shown.iter().map(|part| (&**part.what.get(), &**part.text.get())).collect();
+    assert_eq!(shown, [("command", "cargo test"), ("the agent says", "Runs the tests")]);
+    // It has 14 columns for a name there, and breaks a longer one.
+    let named = PARTS.iter().flat_map(|(_, named)| named.iter().map(|(_, what)| *what));
+    let long: Vec<_> = named.chain([INPUT, REST]).filter(|what| what.len() > 14).collect();
+    assert_eq!(long, Vec::<&str>::new());
+}
+
 #[test]
 fn each_rule_has_a_name_and_a_sentence_of_its_own() {
     let names: BTreeSet<_> = RULES.iter().map(|why| rule(*why).0).collect();

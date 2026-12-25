@@ -281,6 +281,9 @@ impl Starter {
             model: &model,
             trace: TraceCtx { job: Some(job), ..TraceCtx::default() },
         });
+        // FIXME(BUILD.md 6.13, S2): the rule for shell lines is to have a short text on how to write
+        // commands that it can read. It belongs at the start of `append_system_prompt` here.
+
         // One that is only among the first of these is refused by the CLI itself.
         for tools in [&mut spec.builtin_tools, &mut spec.allowed_tools] {
             tools.extend(TOOLS.iter().map(|tool| (*tool).to_owned()));

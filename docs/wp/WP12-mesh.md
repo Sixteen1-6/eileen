@@ -316,7 +316,8 @@ settled:
   same input, or it is denied and the log says so. A yes runs the input that was kept.
 - **Nothing is left out of a request, and nothing is cut.** The main parts of a call have names. Whatever
   else its input holds stands beside them as it is. The agent's own description of a command is marked as
-  its words. A call over 16 KiB is refused, and the agent is told to take smaller steps.
+  its words. The home knows these two by the names `command` and `the agent says`, so those stay. A call
+  over 16 KiB is refused, and the agent is told to take smaller steps.
 - **Only a build may run again unasked.** A yes to a call that needs one for nothing but running the
   project's own code holds for the same call, to the letter, until the agent ends. 64 such calls are
   remembered. A yes to anything else is for once.
