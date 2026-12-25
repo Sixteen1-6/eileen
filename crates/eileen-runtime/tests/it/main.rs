@@ -2,3 +2,5 @@
 
 #[cfg(test)]
 mod fuzz_corpus;
+#[cfg(all(test, unix))]
+mod shells;
