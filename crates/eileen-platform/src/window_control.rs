@@ -132,10 +132,12 @@ mod fake {
             let mut windows = lock(&self.windows);
             let window =
                 windows.get_mut(&hwnd).ok_or(PlatformError::NotFound { what: "window" })?;
-            match window.out_of_reach {
+            let changed = match window.out_of_reach {
                 Some(reason) => Err(PlatformError::Refused { what: "window", reason }),
                 None => Ok(change(window)),
-            }
+            };
+            drop(windows);
+            changed
         }
 
         fn leaves_front(&self, hwnd: i64) {
