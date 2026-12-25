@@ -266,6 +266,8 @@ fn a_command_of_the_shells_own_gets_no_word_that_it_would_work_out() {
         "printf '%1$d' 'PATH=1'",
         "printf '\\u0025d' 'PATH=1'",
         "printf '\\U00000025d' 'PATH=1'",
+        // bash prints nothing for the first of these, and zsh does.
+        "printf '%1$s' a",
         "printf '%(%Y)T' 1",
         "printf '%s %' a",
         "test -t 'PATH=1'",
@@ -469,18 +471,13 @@ fn every_path_a_line_names_is_marked() {
         (&format!("x{} a", " /dev/null".repeat(MAX_MARKS)), vec!["0 either [.]", "0 either [a]"]),
         (
             "cd ./s && x a",
-            vec![
-                "0 either [.]",
-                "0 either [./s]",
-                "1 either [.] in [./s]",
-                "1 either [a] in [./s]",
-            ],
+            vec!["0 read [.]", "0 read [./s]", "1 either [.] in [./s]", "1 either [a] in [./s]"],
         ),
         (
             "cd ./s; x a",
             vec![
-                "0 either [.]",
-                "0 either [./s]",
+                "0 read [.]",
+                "0 read [./s]",
                 "1 either [.] in [./s]",
                 "1 either [a] in [./s]",
                 "1 either [.]",
@@ -493,6 +490,54 @@ fn every_path_a_line_names_is_marked() {
     let names: Vec<_> =
         bash("a b; c d").unwrap().marks().into_iter().map(|mark| mark.name).collect();
     assert_eq!(names, ["command#0", "command#1", "command#2", "command#3"]);
+}
+
+#[test]
+fn the_words_of_a_known_command_that_name_its_files_are_marked() {
+    for (line, expected) in [
+        ("cat a - ~/b", "0 read [.], 0 read [a], 0 read ~[/b]"),
+        ("cat < a > b", "0 read [.], 0 read [a], 0 write [b]"),
+        ("/bin/cat a", "0 either [.], 0 either [a], 0 read [/bin/cat]"),
+        ("echo a ~ /b", "0 read [.]"),
+        ("head -n 5 -c3 a", "0 read [.], 0 read [a]"),
+        // Not every tool reads an option after a file as one.
+        ("head a -n 5", "0 read [.], 0 read [a], 0 read [-n], 0 read [5]"),
+        ("cat -- -n", "0 read [.], 0 read [-n]"),
+        ("grep a b c", "0 read [.], 0 read [b], 0 read [c]"),
+        ("grep -ie a b", "0 read [.], 0 read [b]"),
+        ("grep --regexp=a b", "0 read [.], 0 read [b]"),
+        ("rg --files a", "0 read [.], 0 read [a]"),
+        ("sed -n 5p a", "0 read [.], 0 read [a]"),
+        ("find a b -name c", "0 read [.], 0 read [a], 0 read [b]"),
+        ("mkdir -p a", "0 write [.], 0 write [a]"),
+        // Git keeps to its repository, but for a path that leaves it, and with one `git diff` may
+        // open the others too.
+        ("git log a ../b", "0 read [.], 0 read [../b]"),
+        ("git diff a b", "0 read [.]"),
+        ("git diff a ../b", "0 read [.], 0 read [a], 0 read [../b]"),
+        ("git add a /b ~/c", "0 write [.], 0 either [/b], 0 either ~[/c]"),
+        (
+            "cd ./s && git -C t log ../b > c",
+            "0 read [.], 0 read [./s], 1 read [.] in [./s][t], 1 read [../b] in [./s][t], 1 write [c] in [./s]",
+        ),
+        // Any part of a word for the project's own program may be a file.
+        (
+            "pytest a.py::b",
+            "0 write [.], 0 either [a.py], 0 either [a.py], 0 either [:b], 0 either [b]",
+        ),
+        (
+            "pytest a::../b",
+            "0 write [.], 0 either [a::../b], 0 either [a], 0 either [:../b], 0 either [../b]",
+        ),
+        ("pytest -- --a/../b", "0 write [.], 0 either [--a/../b]"),
+        (
+            "go test ./... -run a",
+            "0 write [.], 0 either [./], 0 either [-run], 0 either [un], 0 either [n], 0 either [a]",
+        ),
+        ("cargo test ::a", "0 write [.], 0 either [.], 0 either [:a], 0 either [a]"),
+    ] {
+        assert_eq!(marks(line).join(", "), expected, "{line:?}");
+    }
 }
 
 #[test]
@@ -544,6 +589,24 @@ fn every_part_of_a_word_that_may_be_a_path_is_marked() {
 }
 
 #[test]
+fn a_git_command_looks_for_its_repository_where_it_works() {
+    let folders = |line: &str| {
+        let shown = |git: &super::GitFolder| {
+            let folder: String = git.folder.iter().map(word).collect();
+            format!("{}.{} {folder}", git.command, git.number)
+        };
+        bash(line).unwrap().git_folders().iter().map(shown).collect::<Vec<_>>()
+    };
+    assert_eq!(folders("git log"), ["0.0 "]);
+    assert_eq!(folders("ls | /usr/bin/GIT.exe log"), ["1.0 "]);
+    assert_eq!(folders("cd ./a && git -C b --no-pager -C ~/c -C d log"), ["1.0 ~[/c][d]"]);
+    assert_eq!(folders("cd ./a; git -C b log"), ["1.0 [./a][b]", "1.1 [b]"]);
+    // What comes after an option that sets the repository says nothing.
+    assert_eq!(folders("git --git-dir=x -C a log; git log -C a"), ["0.0 ", "1.0 "]);
+    assert_eq!(folders("ls; echo git"), [""; 0]);
+}
+
+#[test]
 fn a_line_past_a_limit_is_unclear() {
     let limits = [
         (
@@ -584,6 +647,6 @@ fn no_more_paths_are_written_down_than_are_too_many() {
         let text = piece.repeat((MAX_BYTES - 4) / piece.len());
         assert_eq!(bash(&format!("a '{text}'")), Err(Unclear::TooMuch), "{piece:?}");
         line.commands[0].args = vec![Word { text, home: false }; 3];
-        assert_eq!(line.commands[0].paths().len(), MAX_MARKS + 1, "{piece:?}");
+        assert_eq!(line.commands[0].uses().len(), MAX_MARKS + 1, "{piece:?}");
     }
 }
