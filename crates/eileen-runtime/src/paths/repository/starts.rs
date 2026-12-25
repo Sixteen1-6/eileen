@@ -5,13 +5,12 @@
 //! `*.sample`, or when its settings may name some ([`HOOKS`]).
 //!
 //! **Programs.** Git reads and writes files through programs that settings name ([`PROGRAMS`]), and
-//! whatever may be such a setting counts as one (`super::settings`). The program may be no more than
-//! `python3 -m nbstripout`, which runs a `nbstripout.py` of the folder that git works in, so whoever
-//! may write there chooses what it does. Let through is only what most people have there and what
-//! looks for no code in that folder: the filter that git-lfs installs, in git-lfs's own words
-//! ([`GIT_LFS`]), a credential helper by its bare name, and `ssh` with a key. A `.lfsconfig` at the
-//! root of the working tree counts as a program: a worker may write that file, and it says where
-//! git-lfs fetches from.
+//! whatever may be such a setting counts as one (`super::settings`). The program may be no more
+//! than `python3 -m nbstripout`, which runs a `nbstripout.py` of the folder that git works in, so
+//! whoever may write there chooses what it does. Let through is only what many people have there
+//! and what looks for no code in that folder: the filter that git-lfs installs, in git-lfs's own
+//! words ([`GIT_LFS`]), a credential helper by its bare name, `ssh` with a key, and `true` as the
+//! driver of a merge, which keeps our side.
 //!
 //! **Submodules.** `git status` and `git diff` start `git status` in each submodule that is checked
 //! out, with that submodule's settings (`is_submodule_modified` in `submodule.c`). So every git
@@ -20,26 +19,33 @@
 //! What cannot be read counts as naming both, and so do settings that are a link or too long.
 //!
 //! **Left out.** `core.fsmonitor`, which every worker's environment turns off, in submodules too
-//! (from git 2.33 on). A pager, which git starts only in a terminal. And what git starts only to
-//! fetch or to push and git-lfs never does (`core.gitProxy`, `remote.<name>.vcs`), but for a partial
-//! clone, which fetches while git reads.
+//! (from git 2.33 on). A pager, which git starts only in a terminal. `gpg` by its own name, which
+//! git starts to sign (`commit.gpgSign`) and to check (`log.showSignature`). What git starts only
+//! to fetch or to push and git-lfs never does (`core.gitProxy`, `remote.<name>.vcs`), but for a
+//! partial clone, which fetches while git reads.
+//!
+//! And the repository's `.lfsconfig`, though a worker may write that file. git-lfs takes nothing
+//! from it that names a program: the eight `safeKeys` of its `config/git_fetcher.go`,
+//! `remote.<name>.lfsurl`, `lfs.<address>.access` and an extension's `priority`, while it drops the
+//! `clean` and the `smudge` of one (git-lfs/git-lfs at 70ab27b7190e). What the file can change is
+//! where git-lfs fetches from. That matters when git puts files in place, and the commands that do
+//! (`git switch`, `merge` and `stash`) count as the web to the core.
 //!
 //! **Limits.** What the user set for all their repositories (`~/.gitconfig`, `GIT_SSH_COMMAND`) is
 //! not looked at, though that too may name a program, or a folder of hooks, that is looked for in
 //! the folder that git works in. Nor is git's index, and it alone says which repositories were
 //! added with a `.git` folder of their own; their settings lie below that `.git`, where a worker
-//! writes nothing without a yes by hand. The index and the last commit may also have a `.lfsconfig`
-//! that the working tree lacks.
+//! writes nothing without a yes by hand. The git directory of a submodule inside that of another
+//! (`modules/a/b` in `modules/a`), which only an old git makes, is not found.
 //!
-//! Prior art: git itself (git/git at dec13ab65fd1) says what it starts, and each of [`PROGRAMS`] was
-//! seen to start something with git 2.54 and git-lfs 3.8. gitoxide (GitoxideLabs/gitoxide at
+//! Prior art: git itself (git/git at dec13ab65fd1) says what it starts, and each of [`PROGRAMS`]
+//! was seen to start something with git 2.54 and git-lfs 3.8. gitoxide (GitoxideLabs/gitoxide at
 //! 4ef6b6f18fa2, `gix/src/config/tree`) has a type for settings that name a program, whose list was
-//! compared. git-lfs's words are those of its `lfs/attribute.go`, and `git/config.go` says where it
-//! looks for a `.lfsconfig` (git-lfs/git-lfs at 70ab27b7190e). Codex (openai/codex at f8cc658d4616,
-//! `codex-rs/tui/src/get_git_diff.rs`) guards the diff that it shows itself: it asks git for the
-//! names of the filters, turns each off by the environment and leaves submodules out. It can, since
-//! that command is its own. A worker's line runs as the worker wrote it, so here the settings are
-//! looked at before, and not by git, which would act on them.
+//! compared. git-lfs's words are those of its `lfs/attribute.go`. Codex (openai/codex at
+//! f8cc658d4616, `codex-rs/tui/src/get_git_diff.rs`) guards the diff that it shows itself: it asks
+//! git for the names of the filters, turns each off by the environment and leaves submodules out.
+//! It can, since that command is its own. A worker's line runs as the worker wrote it, so here the
+//! settings are looked at before, and not by git, which would act on them.
 
 use std::iter;
 
@@ -66,7 +72,7 @@ const HOOKS: [&str; 3] = [
 
 /// The settings with which git starts a program while it reads or writes files, without the
 /// sections they stand in.
-const PROGRAMS: [&str; 19] = [
+const PROGRAMS: [&str; 20] = [
     // `filter.<name>`, and `lfs.extension.<name>`, which git-lfs starts from its own.
     "clean",
     "smudge",
@@ -92,6 +98,9 @@ const PROGRAMS: [&str; 19] = [
     "sshCommand",
     "askPass",
     "helper",
+    // `alias`: what git takes for the helper `x` is the alias `credential-x`, when there is one and
+    // no such program.
+    "credential",
     // `remote.<name>` and `extensions`: a partial clone, which fetches what it lacks while git
     // reads, with whatever its settings choose.
     "promisor",
@@ -129,9 +138,6 @@ impl Look<'_> {
 
     fn looked_through(self, found: &Repository) -> Result<Starts, Unclear> {
         let mut starts = Starts { hooks: false, programs: false };
-        if let Some(root) = &found.work_tree {
-            starts.programs = self.entry(root, ".lfsconfig")?.is_some();
-        }
         let mut folders = vec![found.common_dir.clone(), found.git_dir.clone()];
         folders.dedup();
         let mut looked = 0;
@@ -173,19 +179,22 @@ impl Look<'_> {
     }
 }
 
-/// Whether the setting `name` with this `value` is one that most people have and whose program looks
-/// for no code in the folder that git works in.
+/// Whether the setting `name` with this `value` is a common one, whose program looks for no code in
+/// the folder that git works in.
 fn is_let_through(name: &[u8], value: &[u8]) -> bool {
     let is = |setting: &str| name.eq_ignore_ascii_case(setting.as_bytes());
     GIT_LFS.iter().any(|(setting, own)| is(setting) && value == own.as_bytes())
         // `store` or `cache --timeout=300`: git puts `git credential-` before it.
         || is("helper") && holds_only(value, b"- =")
         || is("sshCommand") && is_ssh_with_a_key(value)
+        // What the book Pro Git gives for `merge=ours`.
+        || is("driver") && value == b"true"
 }
 
 /// Whether `value` is `ssh`, told nothing but which key it takes.
 fn is_ssh_with_a_key(value: &[u8]) -> bool {
-    let mut words = value.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
+    let blank = |byte: &u8| matches!(byte, b' ' | b'\t');
+    let mut words = value.split(blank).filter(|word| !word.is_empty());
     let is_ssh = words.next() == Some(b"ssh".as_slice());
     let mut options = iter::from_fn(|| Some((words.next()?, words.next().unwrap_or_default())));
     is_ssh

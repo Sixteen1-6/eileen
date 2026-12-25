@@ -1879,6 +1879,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     record is tested in `sessions::tests`, the shim's part in `eileen-mcp`'s `bridge::tests`. That
     the door closes with the loopback server, which no test noticed before, is
     `loopback::server::tests::door::the_door_closes_with_the_server`.
+    those of `door::tests`: that a call that nobody waits for any more leaves nothing behind, neither
+    its place nor its look-up, and that a door that closes leaves nobody waiting, neither for a
+    decision nor for a turn to be looked up.
 
 ## Surprises
 

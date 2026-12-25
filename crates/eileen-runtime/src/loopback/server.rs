@@ -93,7 +93,8 @@ pub struct Limits {
     /// The most `PreToolUse` requests waiting for the core at once.
     pub pending: usize,
     /// The most calls whose paths are being placed at once, each on a thread of the blocking
-    /// pool; a call past it is denied as busy.
+    /// pool; a call past it keeps its connection and waits for its turn, and is denied as busy
+    /// when none comes in time.
     pub placing: usize,
 }
 

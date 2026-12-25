@@ -39,8 +39,7 @@ impl Settings {
     ) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
         let one = |name: &[u8]| names.iter().any(|one| name.eq_ignore_ascii_case(one.as_bytes()));
         places(&self.0).filter(move |(name, _)| one(name)).map(|(name, rest)| {
-            let value = rest.trim_ascii_start().strip_prefix(b"=").unwrap_or_default();
-            (name, value.trim_ascii())
+            (name, trimmed(rest.trim_ascii_start().strip_prefix(b"=").unwrap_or_default()))
         })
     }
 }
@@ -60,6 +59,14 @@ pub(super) fn places(text: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         let name = place.iter().take_while(|byte| byte.is_ascii_alphanumeric()).count();
         place.split_at(name)
     })
+}
+
+/// `value` without the blanks at its ends that git takes off. A form feed is none of them.
+fn trimmed(value: &[u8]) -> &[u8] {
+    let is_kept = |byte: &u8| !matches!(byte, b' ' | b'\t' | b'\r');
+    let first = value.iter().position(is_kept);
+    let last = value.iter().rposition(is_kept);
+    first.zip(last).and_then(|(first, last)| value.get(first..=last)).unwrap_or_default()
 }
 
 /// Whether `text` is made of nothing but letters, digits and the characters of `others`.

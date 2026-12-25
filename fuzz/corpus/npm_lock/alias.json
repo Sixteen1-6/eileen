@@ -14,6 +14,9 @@
       "integrity": "sha512-Z/k7+2fV5Pu4xnBCphrbN1wrGBVoVxjHaFap5qbTYD/KxBLMaQmvrrwEkfqBzCexuveVqSxPfhqH23DNa/dF/g==",
       "bin": {
         "apigit": "dist/bin.js"
+      },
+      "dependencies": {
+        "mock-lib-ajv": "npm:ajv@^8.17.1"
       }
     },
     "node_modules/mock-lib-ajv": {

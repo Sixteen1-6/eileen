@@ -21,7 +21,7 @@ use eileen_contracts::tools::{
     ShimLine, ToolSpec,
 };
 use eileen_mcp::dispatch::{encode, parse};
-use eileen_platform::FakePathProbe;
+use eileen_platform::{FakePathProbe, FinalPath};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::ManualClock;
 use eileen_supervisor::ipc::{IpcError, JobKey, PeerFacts};
@@ -145,10 +145,15 @@ impl Default for Options {
     }
 }
 
-/// A door that places Windows' paths, on every OS.
+/// A door that places Windows' paths, on every OS. All that it looks for is on its disk, but for
+/// the library that would make `C:\job` Git Bash's own folder, where no path can be placed.
 fn a_door() -> Arc<door::Door> {
+    let probe = FakePathProbe::default();
+    let missing = vec!["msys-2.0.dll".to_owned()];
+    let found = FinalPath { existing: r"C:\job\usr\bin".to_owned(), missing };
+    probe.set_final_path(r"C:\job\usr\bin\msys-2.0.dll", Ok(found));
     let limits = door::Limits { pending: 8, placing: 8 };
-    Arc::new(door::Door::new(Arc::new(FakePathProbe::default()), Arc::new(OsFiles), limits))
+    Arc::new(door::Door::new(Arc::new(probe), Arc::new(OsFiles), limits))
 }
 
 fn rig(options: Options) -> Rig {
