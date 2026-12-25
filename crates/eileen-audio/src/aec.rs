@@ -267,6 +267,13 @@ impl EchoCanceller {
         let learning = reference != Reference::Bypassed && self.learned < LEARNING_CHUNKS;
         Ok(ChunkReport { reference, learning, repaired, flags })
     }
+
+    /// AEC3's statistics after the last chunk, so a test can say what AEC3 was doing when the
+    /// detector misjudged a chunk.
+    #[cfg(test)]
+    pub(crate) fn aec3_statistics(&self) -> &sonora::AudioProcessingStats {
+        self.full.statistics()
+    }
 }
 
 impl std::fmt::Debug for EchoCanceller {

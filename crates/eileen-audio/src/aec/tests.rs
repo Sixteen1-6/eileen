@@ -287,6 +287,11 @@ struct Measured {
     mic: f32,
     out: f32,
     report: ChunkReport,
+    /// AEC3's instantaneous delay estimate after the chunk, in ms.
+    delay_ms: Option<i32>,
+    /// AEC3's echo return loss enhancement and divergent filter fraction after the chunk.
+    erle_db: Option<f64>,
+    divergent: Option<f64>,
 }
 
 /// The capture side: the canceller and the energy fallback, fed as the component will feed
@@ -329,7 +334,15 @@ impl Listener {
         }
         let mut out = [0.0; CHUNK];
         let report = self.canceller.process(&mic, loopback.as_ref(), &own, &mut out).unwrap();
-        self.chunks.push(Measured { mic: mean_square(&mic), out: mean_square(&out), report });
+        let stats = self.canceller.aec3_statistics();
+        self.chunks.push(Measured {
+            mic: mean_square(&mic),
+            out: mean_square(&out),
+            report,
+            delay_ms: stats.delay_ms,
+            erle_db: stats.echo_return_loss_enhancement,
+            divergent: stats.divergent_filter_fraction,
+        });
         if let Some((speak, fallback)) = &mut self.fallback {
             self.events.extend(fallback.push(&out, &mic, report, Some(*speak), false));
         }
@@ -1113,6 +1126,40 @@ async fn a_minute_of_the_music_bed_alone_lets_a_false_onset_through_on_arm64() {
     let heard = listen(scene, 60).await;
     assert_learned_and_judged(&heard);
     assert!(!heard.onsets.is_empty(), "#316 is fixed: the music bed alone made no onset");
+}
+
+/// TEMPORARY(#316): prints AEC3's state through the music bed alone, to compare architectures.
+#[tokio::test(start_paused = true)]
+async fn diag_316_music_bed_timeline() {
+    let scene = Scene { bed: Some(played(music_samples())), loopback: true, ..Scene::default() };
+    let heard = listen(scene, 60).await;
+    let mut lines = vec![format!(
+        "arch {} onsets [{}] closest {:.1} dB",
+        std::env::consts::ARCH,
+        heard.onset_levels(),
+        heard.closest_approach()
+    )];
+    let mut last_delay = None;
+    for (i, chunk) in heard.chunks.iter().enumerate() {
+        let changed = chunk.delay_ms != last_delay;
+        last_delay = chunk.delay_ms;
+        if changed || i % 100 == 0 || (1_650..1_800).contains(&i) && i % 5 == 0 {
+            lines.push(format!(
+                "{:>5.2}s mic {:>6.1} out {:>6.1} delay {:?} erle {:?} div {:?} {:?}{}",
+                i as f64 / 100.0,
+                db(chunk.mic.max(1e-30)),
+                db(chunk.out.max(1e-30)),
+                chunk.delay_ms,
+                chunk.erle_db.map(|e| (e * 10.0).round() / 10.0),
+                chunk.divergent,
+                chunk.report.reference,
+                if changed { " <- delay changed" } else { "" }
+            ));
+        }
+    }
+    let min_window = heard.windows.iter().map(|w| w.short_db).fold(f32::INFINITY, f32::min);
+    lines.push(format!("least window shortfall {min_window:.1} dB"));
+    panic!("{}", lines.join("\n"));
 }
 
 #[tokio::test(start_paused = true)]
