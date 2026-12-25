@@ -1,0 +1,12 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000003","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":1}]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+agent.tell {"agent":"agent_00000000010000000000000003","input":"input_00000000010000000000000001","text":"go on"}
+up 2
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000004","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2}]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+entry {"agent":"agent_00000000010000000000000003","entry":{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000004","entry":{"seq":1,"at":0,"event":{"kind":"said","text":"x"}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000004","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"said","text":"x"}},{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}]}
+up 2
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
