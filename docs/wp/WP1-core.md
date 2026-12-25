@@ -734,6 +734,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the tools of Eileen's own, `url_vouched`, `observed_source` and the `Notes` rows are still to
   come, and `PowerShell` is all tier 2 by hand until it has a reader. Nothing calls the rule yet.
   Tests: `eileen-core::tiers::tests::*`.
+- What wipes, and what reaches Eileen's own files (`amend/tier-words`, on top of it; section 2.20):
+  `Verdict.wipes` and `Verdict.reaches_eileen`, the two limits that hold while the user allows
+  everything. Neither changes a tier. The exact reader leaves out what wipes by accident, so
+  `tiers/limits.rs` reads each line that is asked about once more, roughly (`limits/rough.rs`), and
+  refuses nothing: where a line can be understood in two ways, the one that does more harm counts. A
+  variable stands for its values and for nothing, what a command prints for nothing, every folder
+  that the line enters may be the one, and a line in quotes is a line too, unless its command only
+  shows, searches or keeps text.
+  The branch also has `takes` and `decide`, the one table of what a call takes to run and what
+  becomes of it with and without the mode; a name and a sentence for every reason, with what the
+  worker wrote in quotes that nothing in it can end; and `shell::FOR_AGENTS`, which tells an agent
+  how to write lines that can be read. A test runs each example in it through the rule.
+  Read for it: cc-safety-net (kenryu42/cc-safety-net at `20ea4d5fd174`), destructive_command_guard
+  (Dicklesworthstone/destructive_command_guard at `ab134d2f53ff`) and the rules that Zed holds in
+  every mode (zed-industries/zed at `51241d4560e9`, `crates/agent/src/tool_permissions.rs`). Taken:
+  the look behind `sudo`, `xargs`, `find -exec` and `bash -c`, and to leave the text of a commit
+  message alone. Better here: a variable that may be empty counts as the root it becomes, which is
+  the accident to catch and which none of the three sees; and one that is sure is told apart from one
+  that only an empty variable makes.
+  Not covered, by design: what a script or a program does, where a link leads, a line more than four
+  levels inside others. It is about accidents, and a program that an agent wrote has the user's
+  rights. Of the systems' tools for enrolled fingers only macOS' `bioutil` is known.
+  Tests: `eileen-core::tiers::tests::limits::*`, `eileen-core::tiers::tests::words::*`,
+  `eileen-core::tiers::tests::what_a_call_takes_and_what_follows_is_one_table`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
