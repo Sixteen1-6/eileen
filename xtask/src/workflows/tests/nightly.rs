@@ -1,41 +1,54 @@
-//! `nightly.yml`, the nightly lane of BUILD.md section 4.6. What it runs shows on GitHub only the
-//! next morning, so the names it takes from elsewhere are held to them here, and the one script
-//! that decides something is run with a stand-in cargo.
+//! `nightly.yml` and `weekly.yml`, the lanes of BUILD.md section 4.6 that nobody waits for. What
+//! they run shows on GitHub only the next morning or on Sunday, so the names they take from
+//! elsewhere are held to them here, and the one script that decides something is run with a
+//! stand-in cargo.
 
 use super::long::granted;
 use super::{CI, job, jobs, position, steps, try_position};
 
 const NIGHTLY: &str = include_str!("../../../../.github/workflows/nightly.yml");
+const WEEKLY: &str = include_str!("../../../../.github/workflows/weekly.yml");
+
+/// Both, by the name of the command that reports on each.
+const LANES: [(&str, &str); 2] = [("nightly-report", NIGHTLY), ("weekly-report", WEEKLY)];
 
 /// A file of the repository.
 fn read(path: &str) -> String {
     std::fs::read_to_string(crate::repo_root().join(path)).unwrap()
 }
 
-/// The jobs whose failures `report` tells of.
-fn parts() -> Vec<&'static str> {
-    jobs(NIGHTLY).into_iter().filter(|name| *name != "report").collect()
+#[test]
+fn they_run_at_their_time_and_by_hand_without_a_cache() {
+    for (lane, workflow) in LANES {
+        let triggers = workflow.lines().skip_while(|line| *line != "on:");
+        let triggers: Vec<&str> = triggers.take_while(|line| !line.is_empty()).collect();
+        assert!(triggers.contains(&"  workflow_dispatch:"), "{triggers:#?}");
+        let times: Vec<&&str> = triggers.iter().filter(|line| line.contains("- cron: ")).collect();
+        let day = if lane == "weekly-report" { " * * 0\"" } else { " * * *\"" };
+        assert!(times.len() == 1 && times[0].ends_with(day), "{triggers:#?}");
+        // What two of them at once say of the same failure would be told of twice.
+        let name = lane.trim_end_matches("-report");
+        let one_by_one = format!("\nconcurrency:\n  group: {name}-${{{{ github.ref }}}}\n\n");
+        assert!(workflow.contains(&one_by_one), "{one_by_one}");
+        // Each job builds everything, which finds a build that only a cache kept working.
+        assert!(workflow.contains("\ncache-mode: none\n") && !workflow.contains("rust-cache@"));
+        // Windows would run the scripts in PowerShell.
+        assert!(workflow.contains("\ndefaults:\n  run:\n    shell: bash\n"));
+    }
 }
 
 #[test]
-fn it_runs_each_night_and_by_hand_without_a_cache() {
-    let triggers = NIGHTLY.lines().skip_while(|line| *line != "on:");
-    let triggers: Vec<&str> = triggers.take_while(|line| !line.is_empty()).collect();
-    assert!(triggers.contains(&"  workflow_dispatch:"), "{triggers:#?}");
-    let times = triggers.iter().filter(|line| line.contains("- cron: ")).count();
-    assert_eq!(times, 1, "{triggers:#?}");
-    // Each job builds everything, which finds a build that only a cache kept working.
-    assert!(NIGHTLY.contains("\ncache-mode: none\n") && !NIGHTLY.contains("rust-cache@"));
-    // Windows would run the scripts in PowerShell.
-    assert!(NIGHTLY.contains("\ndefaults:\n  run:\n    shell: bash\n"));
+fn only_a_report_may_write_and_only_its_last_step_has_the_token() {
+    for (_, workflow) in LANES {
+        only_the_report_has_a_token(workflow);
+    }
 }
 
-#[test]
-fn only_the_report_may_write_and_only_its_last_step_has_the_token() {
-    assert!(!NIGHTLY.contains("continue-on-error"), "a failure would pass");
-    assert!(NIGHTLY.contains("\npermissions: {}\n"), "no token beyond what each job names");
-    for name in jobs(NIGHTLY) {
-        let job = job(NIGHTLY, name);
+fn only_the_report_has_a_token(workflow: &str) {
+    assert!(!workflow.contains("continue-on-error"), "a failure would pass");
+    assert!(workflow.contains("\npermissions: {}\n"), "no token beyond what each job names");
+    for name in jobs(workflow) {
+        let job = job(workflow, name);
         let wanted: &[&str] = match name {
             "report" => &["actions: read", "contents: read", "issues: write"],
             "fuzz" => &["actions: read", "contents: read"],
@@ -52,30 +65,36 @@ fn only_the_report_may_write_and_only_its_last_step_has_the_token() {
     }
     // Nothing is built beside the token: a build script could read it.
     let token = "GH_TOKEN: ${{ github.token }}\n";
-    assert_eq!(NIGHTLY.matches("github.token").count(), 1);
-    assert!(!NIGHTLY.contains("secrets."), "no job needs one");
-    let steps = steps(&job(NIGHTLY, "report"));
+    assert_eq!(workflow.matches("github.token").count(), 1);
+    assert!(!workflow.contains("secrets."), "no job needs one");
+    let steps = steps(&job(workflow, "report"));
     assert_eq!(position(&steps, &[token]), steps.len() - 1, "{steps:#?}");
     assert!(position(&steps, &["\ncargo --locked xtask help > /dev/null\n"]) < steps.len() - 1);
 }
 
 #[test]
-fn the_report_hears_of_every_part_whatever_became_of_it() {
-    let report = job(NIGHTLY, "report");
-    let needs = report.iter().find_map(|line| line.trim().strip_prefix("needs: [")).unwrap();
-    let needs: Vec<&str> = needs.trim_end_matches(']').split(", ").collect();
-    assert_eq!(needs, parts());
-    let condition = "if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}";
-    assert!(report.iter().any(|line| line.trim() == condition), "`{condition}` in {report:#?}");
-    let report = steps(&report);
-    let command = "cargo --locked xtask nightly-report --repo \"$GITHUB_REPOSITORY\" \
-                   --run \"$GITHUB_RUN_ID\"\n";
-    assert!(report[report.len() - 1].contains(command), "{report:#?}");
-    // It knows a job's part by the first word of its name.
-    for part in parts() {
-        let job = job(NIGHTLY, part);
-        let name = job.iter().find_map(|line| line.strip_prefix("    name: ")).unwrap();
-        assert_eq!(name.split(' ').next(), Some(part), "{name}");
+fn a_report_hears_of_every_part_whatever_became_of_it() {
+    for (command, workflow) in LANES {
+        let report = job(workflow, "report");
+        let needs = report.iter().find_map(|line| line.trim().strip_prefix("needs: ["));
+        let needs = needs.unwrap_or_default().trim_end_matches(']');
+        let parts = jobs(workflow).into_iter().filter(|name| *name != "report");
+        let parts: Vec<&str> = parts.collect();
+        assert_eq!(needs, parts.join(", "));
+        let condition = "if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}";
+        assert!(report.iter().any(|line| line.trim() == condition), "`{condition}`: {report:#?}");
+        let report = steps(&report);
+        let command = format!(
+            "\ncargo --locked xtask {command} --repo \"$GITHUB_REPOSITORY\" \
+             --run \"$GITHUB_RUN_ID\"\n"
+        );
+        assert!(report[report.len() - 1].contains(&command), "{report:#?}");
+        // It knows a job's part by the first word of its name.
+        for part in parts {
+            let job = job(workflow, part);
+            let name = job.iter().find_map(|line| line.strip_prefix("    name: ")).unwrap();
+            assert_eq!(name.split(' ').next(), Some(part), "{name}");
+        }
     }
 }
 
@@ -196,4 +215,12 @@ fn tests_that_loom_did_not_run_fail_the_job() {
     assert!(said.contains("::error::The tests ran without loom"), "{said}");
     let (code, said) = loom("echo 'Completed in 64 iterations'; return 100");
     assert_eq!(code, Some(100), "a test that failed: {said}");
+}
+
+/// The job that waits for the others always ends last, so the weekly report passes over it.
+#[test]
+fn the_weekly_report_knows_the_job_that_waits_for_the_others() {
+    let [always, on_a_draft] = crate::weekly::WAITS;
+    assert!(jobs(CI).contains(&always), "{always}");
+    assert!(CI.contains(&format!("\n              check={on_a_draft}\n")), "{on_a_draft}");
 }
