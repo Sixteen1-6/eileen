@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use eileen_contracts::mesh::{Agent, AgentState, InterruptAgent};
 
 use super::trouble::{Of, quoted, said};
-use crate::agents::NO_AGENT;
+use super::wait::is_lost;
 use crate::backend::MeshError;
 
 /// An interrupt and which turn it ends. All that make the same call again share it.
@@ -45,12 +45,7 @@ impl End {
     /// What it means that nobody could look for the end. When the agent is gone, nobody ever can, and
     /// that is what came of the call.
     pub(super) fn unseen(error: MeshError) -> Result<Self, MeshError> {
-        let gone = match &error {
-            MeshError::NoMachine | MeshError::Restarted => true,
-            MeshError::Refused(refusal) => refusal.code == NO_AGENT,
-            MeshError::Away(_) | MeshError::NoAnswer | MeshError::Unreadable => false,
-        };
-        if gone { Err(error) } else { Ok(Self::Unseen(error)) }
+        if is_lost(&error) { Err(error) } else { Ok(Self::Unseen(error)) }
     }
 }
 

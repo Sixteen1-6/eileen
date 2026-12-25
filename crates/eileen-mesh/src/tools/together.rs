@@ -24,3 +24,18 @@ pub(super) async fn all<T: Send>(asked: Vec<Asked<'_, T>>) -> Vec<T> {
     .await;
     asked.into_iter().filter_map(|(_, answer)| answer).collect()
 }
+
+/// What the first of `asked` come to: all of them that come to something in the same moment. While
+/// none does, and so of none at all, this does not end.
+pub(super) async fn first<T: Send>(mut asked: Vec<Asked<'_, T>>) -> Vec<T> {
+    poll_fn(|cx| {
+        let mut came = Vec::new();
+        for one in &mut asked {
+            if let Poll::Ready(value) = one.as_mut().poll(cx) {
+                came.push(value);
+            }
+        }
+        if came.is_empty() { Poll::Pending } else { Poll::Ready(came) }
+    })
+    .await
+}

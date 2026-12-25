@@ -3,6 +3,7 @@
 //! words for Eileen's.
 
 use eileen_contracts::ids::AgentId;
+use eileen_contracts::tools::mesh::WAIT_MOST_AGENTS;
 use thiserror::Error;
 
 use super::fit;
@@ -28,6 +29,8 @@ pub(super) enum Trouble {
     Arguments(String),
     #[error("{} is not the id of an agent. mesh_list shows each agent with its id.", quoted(.0))]
     NotAnAgent(String),
+    #[error("mesh_wait waits for 1 to {WAIT_MOST_AGENTS} agents at once. Name so many.")]
+    HowMany,
     #[error("The {0} is empty, so there is nothing to give an agent.")]
     Empty(&'static str),
     #[error("The answer could not be written.")]
