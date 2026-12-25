@@ -183,6 +183,8 @@ fn a_pattern_opens_nothing_for_git() {
         ("'../*'", &["Elsewhere ~/\u{f02a}"]),
         ("'keys/*'", &["Credential ~/.ssh/\u{f02a}"]),
         ("a > 'sub/*'", &["JobFolder ~/job/a", "JobFolder ~/job/sub/\u{f02a}"]),
+        // Git Bash changes no pattern, though it would change `sub/a=b:c`.
+        ("'sub/a=b:*'", &["JobFolder ~/job/sub/a=b", "JobFolder ~/job/sub/a=b\u{f03a}\u{f02a}"]),
         // What nobody can say of any word, nobody can say of a pattern.
         ("'/c/Users/u/job/*'", &["Unknown /c/Users/u/job/*"]),
         ("'C:/Users/u/job/*'", &["Unknown ~/job/*"]),

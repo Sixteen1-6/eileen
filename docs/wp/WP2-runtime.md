@@ -1879,10 +1879,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     which writes 2,268 spellings of a setting and asks the real git which of them it reads. Through
     the endpoint's own server: `loopback::server::tests::lines`. Whose a file is:
     `tests::ipc::owner` in `eileen-supervisor`. And the fuzz target `shell_facts` with 21 seeds.
-  - **Undone to check.** 250 rules of this code, one at a time: the tests notice 249. The other is
+  - **Undone to check.** 292 rules of this code, one at a time: the tests notice 291. The other is
     whether `objects` in a git directory is a link that leads somewhere else, which a second check
-    answers the same way. What came last is still to be undone: what a line makes itself,
-    Microsoft's settings and hooks, patterns for git, and names that nothing has.
+    answers the same way.
   - **Not verified.** Real links and the comparison with git's own reading run on Linux and macOS
     only; on Windows the disk is made up in the tests, and `WinPathProbe`'s tests make the
     junctions. What Git Bash does is from its code, not tried on Windows, and so is Microsoft's git.
