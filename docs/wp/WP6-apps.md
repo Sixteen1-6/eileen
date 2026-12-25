@@ -168,11 +168,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the folder holds every package of the checked lockfile, and starts the script that the server's
   own `package.json` names. `install::said` reads npm's errors by the code that npm gives, never by
   its texts, and `install::failure` has a sentence for each. The steps were played with real files
-  through six versions of npm, 7 to 12. The runner that does what they say, starting the server
-  once to see which tools it has, and installs from PyPI are still open.
+  through six versions of npm, 7 to 12. The runner that does what they say and installs from PyPI
+  are still open.
+- 2026-12-25: the names of a server's tools (acceptance 8, in part). The last step of an install
+  starts the server and asks it for its tools, as a session of the claude CLI does:
+  `install::tools` has Eileen's side of that talk, once in the older protocols of MCP and once in
+  the newest. What a server names in either counts, and one that names none is not installed.
+  `McpToolsCache` is what `cache\mcp-tools.json` holds, per app and server, and `McpToolName` is
+  what MCP allows as a name. When that file was lost, `install::run::ask` asks the servers again.
+  Thirteen servers from npmjs.org were asked in this way, and 92 made-up ones, most with one
+  mistake each, by Eileen and by a session of the claude CLI. The linter that reads the file is
+  WP7's.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
-  20,192,403 and `resolve_reply` over 4,838,482, no failure.
+  20,192,403, `resolve_reply` over 4,838,482 and `tool_list` over 131,023, no failure. The run of
+  `tool_list` before that one stopped at a line with a raw tab in a field's name, which JSON does
+  not allow and `serde_json` passes where a name is read as bytes. Now each line is checked as a
+  whole first, and the line is in `fuzz/regressions/tool_list/`.
 
 ## Surprises
 
@@ -557,6 +569,98 @@ Every pull request also meets the rules section 6.1 sets for every package.
     downloads of someone whose connection is slow. A server whose `package.json` gives its commands
     as a list, or only names a folder of them, is refused, though `npx` could start it. None of the
     packages above does that.
+- Asking a server for its tools (`wp6/tool-names`), after reading how seven programs do it, letting
+  the claude CLI ask 92 made-up servers, and asking 13 real ones:
+  - **Read.** The MCP SDKs: [TypeScript, client
+    2.6.0](https://www.npmjs.com/package/@modelcontextprotocol/client/v/2.6.0) (Apache-2.0) and
+    [1.32.3](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.32.3) (MIT), [Python
+    2.4.1](https://pypi.org/project/mcp/2.4.1/) (MIT) and [rmcp
+    3.17.0](https://crates.io/crates/rmcp/3.17.0) (Apache-2.0). VS Code's client, as [packed for
+    Monaco](https://www.npmjs.com/package/@codingame/monaco-vscode-mcp-service-override/v/41.0.0)
+    (MIT). [Snyk Agent Scan 0.7.5](https://pypi.org/project/snyk-agent-scan/0.7.5/) (Apache-2.0),
+    which starts each server on a computer to see what its tools say. [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT). And WP3's recording of the claude CLI
+    with a server (`docs/research/fixtures/wp3-approval/`). Ideas only; no code was copied.
+  - **Taken.** From the TypeScript client, which the claude CLI is built on by the ids in that
+    recording, how a talk begins in each of the two protocols. From VS Code, that only a server
+    that says it has tools is asked for them. From all of them, that a line that is no message is
+    passed over: servers log to stdout.
+  - **Better here: asked as a session asks.** Section 2.5 says `initialize`, then `tools/list`,
+    which an amendment is still to correct. A server can answer each client in its own way, and the
+    list is only of use if it is the one that a session gets. MCP's reference server "everything"
+    lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that says it can
+    neither name folders nor ask the user. The reference server for files, when it was told of no
+    folder, ends if the client cannot name one. So Eileen writes what the claude CLI writes, with
+    the same abilities and the same ids: the first is 0, and a server that takes 0 for none answers
+    most clients, but never that one. A test holds all of it against the recording. Snyk's scan
+    asks in the older protocol, says that it can do nothing, and reads the first page.
+  - **Better here: in both ways.** A session begins in the newest protocol, and goes on in the
+    older ones when that is refused, or when there was no answer for about 2.5 s. So on a busy
+    computer the same server can give it the other list, which none of the seven says. Here a
+    server is started twice and asked in both ways, and what it names in either counts: 25 tools
+    for "everything". The older way comes first, with more time, since the first start on a
+    computer is the slowest.
+  - **Better here: heard as a session hears.** What the claude CLI makes of a server that breaks a
+    rule is written down nowhere, and it is not what its SDK does. So a session of the real CLI
+    (2.1.358) was started with 92 made-up servers, most with one mistake each, and a stand-in for
+    the model, in a box without a network. A tool without a schema for its input is left out and
+    the others stay, where the SDK and rmcp refuse the list. A list that fails on a later page has
+    no tools at all. It ends after 20 pages, or at a cursor that was sent before. `install::tools`
+    does the same, and for 74 of the 92 it names the tools that the session had. The other 18 are
+    under "Limits". So the talk is not `eileen-mcp`'s: rmcp, which that crate wraps, also reads a
+    line of any length.
+  - **Better here: only what counts is read.** A server written in JavaScript that cuts a long
+    description short can leave one half of an emoji. JSON can say that and a text in Rust cannot,
+    so serde_json refuses the line, and with it a server that works in every session. It does the
+    same with a number that is too large and with 128 levels of nesting. A line of 8 MiB can also
+    take a hundred times that in memory. `install::tools::message` knows which fields count, by
+    where they stand, and passes over all others without keeping them or looking at what they say.
+  - **Better here: names, and nothing else.** MCP allows 1 to 128 ASCII letters, digits,
+    underscores, hyphens and dots. The SDKs only warn of another name, and VS Code and the claude
+    CLI change the letters. Here the names are data that a skill may use without the user's yes
+    (section 2.10), and a stranger wrote them. One that MCP does not allow is left out, and the
+    file does not read with one in it. What is left can still say something (`delete_everything`),
+    so the linter may only take it whole, and only where a tool is named. A session shows the dots
+    as underscores, so a name out of a session is compared in that spelling.
+  - **Better here: a server that does not work is not installed.** mcpm reports a server as
+    installed once its command is written down. Here one that ends, says nothing or has no tools
+    gets no setting, and the user hears what it may need: its app, a setting that Eileen cannot
+    give it yet, or an install script. What it wrote is in the log. The server is started with the
+    variables of a worker's session, not with the few that npm gets, because a session gives its
+    servers all that it has: behind a proxy one may need that variable to ask for its tools. And a
+    `$` in what starts a server is refused, in its folder or in the path of its script, since
+    `eileen-harness` starts no session with one.
+  - **Kept by the server's registry id,** which ends in its version. Section 2.5 says by version,
+    which the same amendment is to correct: another server for the same app can have the same one.
+    The names go into the file before the setting names the server, so the file never lacks one
+    that is in use. When Eileen starts, `tidy` drops the names of servers that no setting names, as
+    the folders of such installs go. It also says whose names are not there, since a cache can be
+    deleted at any time, and `install::run::ask` asks those servers again.
+  - **Fuzzed** by `tool_list`, which section 4.7's table does not list yet. Its entry plays both
+    talks with the lines it is given, and checks the names, the ids and what is written back
+    against a reading of its own.
+  - **Tried** on 2026-12-25 with servers by the MCP project, Microsoft, Google, Notion, MongoDB,
+    Upstash, Sentry, Stripe and Supabase, installed with npm 10.9.9, 11.21.3 and 12.2.3 and started
+    in a box without a network. Nine of the 13 named their tools within a second of each start, 1
+    to 38 of them. Notion's, Playwright's and Chrome DevTools' know only the older protocols.
+    Sentry's, Stripe's and Supabase's ended at once because they need a key, and Azure's because it
+    needs to be told what to do (`server start`).
+  - **Limits.** Those four cannot be installed until an entry's required arguments and variables
+    reach the plan, for which `RegistryPackage` has no fields. A server can ask the network which
+    tools it has, or tell a session later that they changed: a name that is not in the file is then
+    refused in a skill, and its calls still need the user's yes. It can also go by the name of who
+    asks, which is `eileen` here and `claude-code` in a session. A server that keeps its data in
+    its own folder, as the reference server for memory does, loses it with the next version.
+
+    The 18 made-up servers that came out otherwise: three had names that MCP does not allow, which
+    a session shows with underscores. Six had a wrong value in something that can be left out, such
+    as `null` for the server's instructions or a number for a tool's title: a session refuses the
+    server for it, or the tool, and Eileen takes it. One had a number that is too large, for which
+    a session refuses the list. One had tools in the older protocols only, but answered in the
+    newest. One failed when it was first asked, and a session asks up to four times. One had no
+    tools at first and told of one later. Two had half of an emoji in a name or a cursor, which
+    Eileen cannot say. And Eileen reads no more than 1,000 names and 8 MiB, which three of them
+    went over.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes

@@ -72,6 +72,16 @@ pub enum InstallFailure {
         "npm left out a part of that server, so Eileen removed the rest. The disk may be full."
     )]
     Incomplete,
+    /// The server is there and named no tools: it ended first, did not answer, or has none.
+    #[error(
+        "That server named no tools, so nothing was installed. It may need its app to be open, or a setting that Eileen cannot give it yet. What it said is in the log."
+    )]
+    NoTools,
+    /// The same, and there are install scripts that did not run.
+    #[error(
+        "That server named no tools, so nothing was installed. It may need an install script, and Eileen runs none, or a setting that Eileen cannot give it yet. What it said is in the log."
+    )]
+    NeedsScripts,
     /// Anything else.
     #[error("That server could not be installed. What went wrong is in the log.")]
     Other,
@@ -316,6 +326,8 @@ mod tests {
             NotAllowed,
             TooSlow,
             Incomplete,
+            NoTools,
+            NeedsScripts,
             Other,
         ] {
             let said = failure.to_string();

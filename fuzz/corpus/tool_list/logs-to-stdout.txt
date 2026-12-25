@@ -1,0 +1,7 @@
+Resolve MCP server 1.2.0
+{"level":30,"time":1766600000000,"id":0,"msg":"listening"}
+["2.0","ping",5]
+
+{"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"Playwright","version":"1.62.0"}},"jsonrpc":"2.0","id":0}
+[info] 2 tools
+{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"goto","description":"","inputSchema":{"type":"object","properties":{}}},{"name":"render","description":"","inputSchema":{"type":"object","properties":{}}}]}}

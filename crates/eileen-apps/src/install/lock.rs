@@ -434,11 +434,12 @@ fn last_part(name: &str) -> Option<&str> {
 }
 
 /// Whether a `bin` path is relative, stays inside the package's folder and has no character that
-/// Windows allows in no file name.
+/// Windows allows in no file name, and no `$`, with which no session starts a server
+/// ([`super::plan_install`]).
 fn script_ok(script: &str) -> bool {
     script.len() <= MAX_BIN_PATH
         && !script.starts_with(['/', '\\'])
-        && !script.contains(|c: char| c.is_control() || "<>:\"|?*".contains(c))
+        && !script.contains(|c: char| c.is_control() || "<>:\"|?*$".contains(c))
         && parts(script).next().is_some()
         && parts(script).all(|part| part != "..")
 }

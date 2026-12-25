@@ -704,6 +704,8 @@ fn the_script_is_the_one_npx_would_start() {
         json!({ "resolve-mcp": "bin\\..\\..\\evil.js" }),
         json!({ "resolve-mcp": "a\n.js" }),
         json!({ "resolve-mcp": "a?.js" }),
+        json!({ "resolve-mcp": "dist/${HOME}.js" }),
+        json!({ "resolve-mcp": "dist/$cli.js" }),
         json!({ "resolve-mcp": "x".repeat(201) }),
         json!({ "resolve-mcp": "./" }),
         json!({ "resolve-mcp": "" }),
