@@ -8,10 +8,14 @@
 //! - **The CLI** is `eileen-stub-harness`, which writes what a model says and uses no tool. So a
 //!   script in its place ([`CLAUDE`]) becomes this test binary again, as [`as_the_cli`], in the
 //!   same process, the one Eileen started and the root of the session's job. That runs the stub
-//!   below it, passes the two sides' lines on, and does for each `tool_use` the stub writes what
-//!   the CLI does: it posts the `PreToolUse` hook that the session's settings name, and only when
-//!   the answer is `{}` uses the tool, one of Eileen's own through the shim that the session's MCP
-//!   file has the CLI start, and `Write` by writing the file.
+//!   below it, passes the two sides' lines on, and starts the shim that the session's MCP file
+//!   names, whose tools it lists. For each `tool_use` the stub writes, it expects the command line
+//!   to give the session that tool (`--tools`, `--allowedTools`, `--disallowedTools`,
+//!   `--permission-mode`), posts the `PreToolUse` hook that the session's settings name, with the
+//!   variables that the hook's `allowedEnvVars` lists, and only when the answer is `{}` uses the
+//!   tool: one of Eileen's own through the shim, and `Write` by writing the file.
+//! - **What the stand-in leaves out**: the CLI's other flags and settings, its other hooks, and
+//!   whether the real CLI reads what it is given as this does.
 //! - **The turn stays open for the tool.** After a `tool_use` the stub's script waits for a user's
 //!   line (`await_user`), which here is the tool's result: the helper writes that line to Eileen
 //!   and to the stub alike. So nothing waits for a length of time, and a tool that never answers
@@ -29,14 +33,15 @@ use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::PathBuf;
 
-use eileen_supervisor::{ChildSpec, spawn};
+use eileen_supervisor::{Child, ChildSpec, spawn};
 use rustix::process::Signal;
 use serde_json::{Value, json};
 use tokio::io::{
-    AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader,
+    AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader, Lines,
 };
 use tokio::net::TcpStream;
 use tokio::net::unix::pipe;
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
 use crate::conversation::{BRAIN, HANG};
@@ -46,6 +51,12 @@ const PLACE: &str = "EILEEN_JOB_TEST_PLACE";
 /// The MCP file and the settings file of the session, by the command line Eileen gave it.
 const MCP: &str = "EILEEN_JOB_TEST_MCP";
 const SETTINGS: &str = "EILEEN_JOB_TEST_SETTINGS";
+/// What that command line says of the session's tools: the built-in ones it has, the ones it may
+/// use unasked, the ones it may not, and what becomes of the rest.
+const TOOLS: &str = "EILEEN_JOB_TEST_TOOLS";
+const ALLOWED: &str = "EILEEN_JOB_TEST_ALLOWED";
+const DISALLOWED: &str = "EILEEN_JOB_TEST_DISALLOWED";
+const MODE: &str = "EILEEN_JOB_TEST_MODE";
 /// The name beside `eileen` of this test binary.
 const HELPER: &str = "as-the-cli";
 /// Stands beside `eileen` for the stub (the module doc). The CLI's stdout goes on as descriptor 3,
@@ -57,6 +68,10 @@ for arg; do
   case "$flag" in
     --mcp-config) export EILEEN_JOB_TEST_MCP="$arg" ;;
     --settings) export EILEEN_JOB_TEST_SETTINGS="$arg" ;;
+    --tools) export EILEEN_JOB_TEST_TOOLS="$arg" ;;
+    --allowedTools) export EILEEN_JOB_TEST_ALLOWED="$arg" ;;
+    --disallowedTools) export EILEEN_JOB_TEST_DISALLOWED="$arg" ;;
+    --permission-mode) export EILEEN_JOB_TEST_MODE="$arg" ;;
   esac
   flag="$arg"
 done
@@ -99,6 +114,7 @@ impl Cli {
 
     /// Plays the role's script, and uses each tool that it names.
     async fn plays(&self) {
+        let mut shim = Shim::starts(&self.server).await;
         let script = self.place.join(format!("{}.ndjson", self.role()));
         let stub = ChildSpec::new("test.stub", self.place.join("bin").join(BRAIN));
         let stub = stub.args(["--stub-script".into(), script.into_os_string()]);
@@ -121,7 +137,7 @@ impl Cli {
                     let Some(line) = line.unwrap() else { break };
                     write(&mut stdout, &line).await;
                     let Some(used) = tool_use(&line) else { continue };
-                    let result = self.uses(&used).await.to_string();
+                    let result = self.uses(&used, &mut shim).await.to_string();
                     write(&mut stdout, &result).await;
                     if let Some(to_stub) = &mut to_stub {
                         write(to_stub, &result).await;
@@ -140,13 +156,14 @@ impl Cli {
 
     /// Uses the tool that `used` names, when its hook lets it, notes both, and answers the line
     /// that gives the model the result.
-    async fn uses(&self, used: &Value) -> Value {
+    async fn uses(&self, used: &Value, shim: &mut Shim) -> Value {
         let (tool, input) = (used["name"].as_str().unwrap(), &used["input"]);
+        expects_given(tool);
         let answer = self.asks(used).await;
         let (result, is_error) = if answer != json!({}) {
             (text(&answer["hookSpecificOutput"]["permissionDecisionReason"]), true)
         } else if let Some(own) = tool.strip_prefix(EILEENS) {
-            let result = self.calls(own, used).await;
+            let result = shim.calls(own, used).await;
             (text(&result["content"][0]["text"]), result["isError"] != false)
         } else {
             assert_eq!(tool, "Write", "the one tool of the CLI's that a script here uses");
@@ -170,13 +187,20 @@ impl Cli {
         let url = self.hook["url"].as_str().unwrap();
         let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
         let body = json!({"session_id": "a3b57c79-73b3-485d-8511-c5ae9b1cdac5",
-            "cwd": current_dir().unwrap(), "permission_mode": "dontAsk",
+            "cwd": current_dir().unwrap(), "permission_mode": var(MODE).unwrap(),
             "hook_event_name": "PreToolUse", "tool_name": used["name"],
             "tool_input": used["input"], "tool_use_id": used["id"]})
         .to_string();
+        let allowed = self.hook["allowedEnvVars"].as_array().unwrap();
         let mut headers = String::new();
         for (name, value) in self.hook["headers"].as_object().unwrap() {
-            headers = format!("{headers}{name}: {}\r\n", expanded(value.as_str().unwrap()));
+            // One that the hook does not allow stays unread, and Eileen refuses the request.
+            let value = allowed.iter().fold(text(value), |value, name| {
+                let name = name.as_str().unwrap();
+                let is = var(name).unwrap();
+                value.replace(&format!("${{{name}}}"), &is).replace(&format!("${name}"), &is)
+            });
+            headers = format!("{headers}{name}: {value}\r\n");
         }
         let request = format!(
             "POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
@@ -191,26 +215,81 @@ impl Cli {
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
         serde_json::from_str(body).unwrap()
     }
+}
 
-    /// Calls Eileen's own `tool` for `used` through the shim that the MCP file names, and answers
-    /// the result.
-    async fn calls(&self, tool: &str, used: &Value) -> Value {
-        let args = self.server["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
-        let env = self.server["env"].as_object().unwrap().iter();
-        let env = env.map(|(name, value)| (name, expanded(value.as_str().unwrap())));
-        let shim = ChildSpec::new("test.shim", self.server["command"].as_str().unwrap());
-        let mut shim = spawn(&shim.args(args).envs(env)).unwrap();
-        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": tool, "arguments": used["input"],
-            "_meta": {"claudecode/toolUseId": used["id"]}}});
-        // Held until the answer: the shim ends with its stdin, as its session does.
-        let mut stdin = shim.take_stdin().unwrap();
-        write(&mut stdin, &call.to_string()).await;
-        let mut lines = BufReader::new(shim.take_stdout().unwrap()).lines();
-        let line = timeout(HANG, lines.next_line()).await.expect("a hang").unwrap();
-        let mut answer: Value = serde_json::from_str(&line.expect("the shim ended")).unwrap();
-        answer["result"].take()
+/// Eileen's MCP server, which runs as long as its session.
+struct Shim {
+    /// Its stdin, with whose end it ends.
+    asks: ChildStdin,
+    replies: Lines<BufReader<ChildStdout>>,
+    /// The number of the last request.
+    last: u64,
+    /// The names of the tools it lists.
+    tools: Vec<String>,
+    _process: Child,
+}
+
+impl Shim {
+    /// Starts `server`, the session's MCP file's, and asks it for its tools.
+    async fn starts(server: &Value) -> Self {
+        let args = server["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
+        let env = server["env"].as_object().unwrap().iter();
+        let env = env.map(|(name, value)| {
+            let value = vars()
+                .fold(text(value), |value, (name, is)| value.replace(&format!("${{{name}}}"), &is));
+            (name, value)
+        });
+        let shim = ChildSpec::new("test.shim", server["command"].as_str().unwrap());
+        let mut process = spawn(&shim.args(args).envs(env)).unwrap();
+        let asks = process.take_stdin().unwrap();
+        let replies = BufReader::new(process.take_stdout().unwrap()).lines();
+        let mut shim = Self { asks, replies, last: 0, tools: Vec::new(), _process: process };
+        let hello = json!({"protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "claude-code", "version": "2.1.304"}});
+        let server = shim.asks("initialize", &hello).await;
+        assert!(server["capabilities"]["tools"].is_object(), "a server with tools: {server}");
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        write(&mut shim.asks, &ready.to_string()).await;
+        let listed = shim.asks("tools/list", &json!({})).await;
+        shim.tools =
+            listed["tools"].as_array().unwrap().iter().map(|tool| text(&tool["name"])).collect();
+        shim
     }
+
+    /// Calls Eileen's own `tool` for `used`, and answers the result.
+    async fn calls(&mut self, tool: &str, used: &Value) -> Value {
+        assert!(self.tools.iter().any(|listed| listed == tool), "no {tool}: {:?}", self.tools);
+        let call = json!({"name": tool, "arguments": used["input"],
+            "_meta": {"claudecode/toolUseId": used["id"]}});
+        self.asks("tools/call", &call).await
+    }
+
+    /// The result of one request.
+    async fn asks(&mut self, method: &str, params: &Value) -> Value {
+        self.last += 1;
+        let ask = json!({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params});
+        write(&mut self.asks, &ask.to_string()).await;
+        loop {
+            let line = timeout(HANG, self.replies.next_line()).await.expect("a hang").unwrap();
+            let mut reply: Value = serde_json::from_str(&line.expect("the shim ended")).unwrap();
+            // Anything else is a notification.
+            if reply["id"] == self.last {
+                return reply["result"].take();
+            }
+        }
+    }
+}
+
+/// Expects the session's command line to give it `tool`: a built-in one is among its tools, and
+/// either kind among the ones it may use unasked, without which this mode refuses it.
+fn expects_given(tool: &str) {
+    let has = |list, tool: &str| var(list).unwrap().split(',').any(|listed| listed == tool);
+    let own = tool.starts_with(EILEENS);
+    assert!(own || has(TOOLS, tool), "--tools has no {tool}: {:?}", var(TOOLS));
+    let allowed = has(ALLOWED, tool) || (own && has(ALLOWED, &format!("{EILEENS}*")));
+    assert!(allowed, "--allowedTools has no {tool}: {:?}", var(ALLOWED));
+    assert!(!has(DISALLOWED, tool), "--disallowedTools has {tool}");
+    assert_eq!(var(MODE).unwrap(), "dontAsk", "--permission-mode");
 }
 
 /// The text that `value` is.
@@ -223,13 +302,6 @@ fn tool_use(line: &str) -> Option<Value> {
     let line: Value = serde_json::from_str(line).unwrap();
     let blocks = line["message"]["content"].as_array()?;
     blocks.iter().find(|block| block["type"] == "tool_use").cloned()
-}
-
-/// `text` with each `${NAME}` and `$NAME` of the session's environment in it, as the CLI has it.
-fn expanded(text: &str) -> String {
-    vars().fold(text.to_owned(), |text, (name, value)| {
-        text.replace(&format!("${{{name}}}"), &value).replace(&format!("${name}"), &value)
-    })
 }
 
 async fn write(to: &mut (impl AsyncWrite + Unpin), line: &str) {
@@ -424,7 +496,7 @@ mod e2e {
         assert_eq!(job, expected, "{lines:#?}");
 
         uses_were_judged(&folder);
-        let of_the_run = [HELPER, "eileen", BRAIN, "eileen-speech"];
+        let of_the_run = [HELPER, "eileen", BRAIN, "eileen-shim", "eileen-speech"];
         until("the worker's processes gone", &folder, || running(&folder) == of_the_run).await;
         // Twice the first answer, so that no short sound beside it passes for the announcement.
         let announced = || says_more_than(&STARTED.concat().repeat(2), &folder);
