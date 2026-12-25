@@ -19,7 +19,9 @@ use super::{LinkError, Split};
 
 /// How long the other end has to finish the handshake and prove it.
 pub const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
-/// How long the two people have to approve a pairing once the machines have found each other.
+/// How long each of the two people has to approve a pairing, from when the machines found each
+/// other. Whoever said yes first waits [`HANDSHAKE_DEADLINE`] longer, so that a yes of the last
+/// second still arrives.
 pub const APPROVAL_DEADLINE: Duration = Duration::from_secs(120);
 /// The largest message either way.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -63,8 +65,9 @@ impl std::fmt::Debug for Fresh {
 /// What the bytes that arrived amount to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// Pairing: this machine holds the code. Show its fingerprint and call [`Line::approve`], or
-    /// drop the line. Nothing may be pinned yet.
+    /// Pairing: this machine holds the code. Show the [`super::Comparison`] of its key and this
+    /// one's, and call [`Line::approve`] once this side's person saw the same at the other machine,
+    /// or drop the line. Nothing may be pinned yet.
     Found {
         /// The other machine's key.
         machine: PublicKey,
@@ -119,6 +122,8 @@ enum State {
     Proving {
         ciphers: Box<Ciphers>,
         expected: Option<Fingerprint>,
+        /// Whether this end has not sent its own proof.
+        owes: bool,
     },
     Approving {
         ciphers: Box<Ciphers>,
@@ -265,7 +270,9 @@ impl Line {
     }
 
     /// Answers a pairing hello with the offer [`super::Desk::offer`] gave. Write
-    /// [`Hello::answer`] first, and [`Offer::claim`] it once the line gives [`Event::Found`].
+    /// [`Hello::answer`] first. Once the line gives [`Event::Found`], [`Offer::claim`] it before
+    /// anything more is written: the other end finds this machine with those bytes, so one that
+    /// dials at several addresses at once finds it only where it got the code.
     pub fn accept_pairing(
         keys: &MachineKeys,
         hello: &Hello,
@@ -365,6 +372,9 @@ impl Line {
         self.sent(sent)?;
         if both {
             self.end();
+        } else {
+            let longer = |until: Duration| until.saturating_add(HANDSHAKE_DEADLINE);
+            self.deadline = self.deadline.map(longer);
         }
         Ok(both.then_some(Event::Paired(machine)))
     }
@@ -526,7 +536,7 @@ impl Line {
                 self.next(*shaking, out)?;
                 Ok(None)
             }
-            State::Proving { mut ciphers, expected } => {
+            State::Proving { mut ciphers, expected, owes } => {
                 let proof = ciphers.open(frame);
                 // An answerer without the code fails here, on its first record, not before.
                 let (kind, data) = match self.purpose {
@@ -535,6 +545,9 @@ impl Line {
                 };
                 if kind != Kind::Proof || !data.is_empty() {
                     return Err(LinkError::Protocol("a record before the proof"));
+                }
+                if owes {
+                    ciphers.seal(Kind::Proof, &[], out)?;
                 }
                 self.proved(ciphers, expected, now).map(Some)
             }
@@ -599,8 +612,12 @@ impl Line {
             return Ok(());
         }
         let mut ciphers = Box::new(Ciphers::of(noise)?);
-        ciphers.seal(Kind::Proof, &[], out)?;
-        self.state = State::Proving { ciphers, expected };
+        // Whoever shows a code proves itself last, so that its caller can claim the code first.
+        let owes = awaited == Awaited::PairThird;
+        if !owes {
+            ciphers.seal(Kind::Proof, &[], out)?;
+        }
+        self.state = State::Proving { ciphers, expected, owes };
         Ok(())
     }
 
