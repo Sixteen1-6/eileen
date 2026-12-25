@@ -4,7 +4,7 @@ use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{Agent, AgentList, AgentState, RouteOffer};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshListOutput, MeshMachine, MeshState};
 
-use super::find::Machines;
+use super::find::{Known, Machines};
 use super::fit::{name, shares, written};
 use crate::backend::{Machine, MeshError, Reach};
 use crate::node::MachineId;
@@ -59,6 +59,16 @@ pub(super) fn shown(
     }
 }
 
+/// The same as a list shows it, which leaves room beside it.
+pub(super) fn brief(
+    machines: &Machines,
+    machine: &MachineId,
+    agent: &Agent,
+    now: WallTime,
+) -> MeshAgent {
+    shown(machines, machine, agent, now, Rooms::LISTED)
+}
+
 const fn state(agent: &Agent) -> MeshState {
     match agent.state {
         AgentState::Starting => MeshState::Starting,
@@ -82,12 +92,13 @@ pub(super) type Listed = Option<Result<AgentList, MeshError>>;
 /// Some of the computers with what each has, within `most`.
 pub(super) fn list(
     machines: &Machines,
+    known: &Known,
     lists: Vec<(&Machine, Listed)>,
     now: WallTime,
     most: usize,
 ) -> MeshListOutput {
     let (mut bare, mut wanted): (Vec<_>, Vec<_>) =
-        lists.into_iter().map(|(one, list)| described(machines, one, list, now)).unzip();
+        lists.into_iter().map(|(one, list)| described(machines, known, one, list, now)).unzip();
     let form = written(&MeshListOutput { machines: bare.clone() }) + bare.len() * COUNT_ROOM;
     let wants: Vec<_> = wanted.iter().map(Offered::room).collect();
     let rooms = shares(&wants, most.saturating_sub(form));
@@ -130,6 +141,7 @@ impl Offered {
 /// A computer without what it offers, and that.
 fn described(
     machines: &Machines,
+    known: &Known,
     one: &Machine,
     list: Listed,
     now: WallTime,
@@ -142,7 +154,7 @@ fn described(
         (Reach::Up { since, .. }, Some(Ok(_)) | None) => (true, Some(*since), None),
         (Reach::Away { since, why }, _) => (false, *since, why.clone()),
     };
-    let machine = MeshMachine {
+    let mut machine = MeshMachine {
         machine: one.label.clone(),
         id: one.id.as_ref().map(|id| id.as_str().to_owned()),
         up,
@@ -159,8 +171,14 @@ fn described(
     let routes = routes.into_iter().take(MOST_ROUTES);
     let routes =
         routes.map(|offer| RouteOffer { version: offer.version.map(version), ..offer }).collect();
-    let mut agents: Vec<_> =
-        agents.iter().map(|agent| shown(machines, id, agent, now, Rooms::LISTED)).collect();
+    let count = agents.len();
+    let own = agents.iter().filter(|agent| !known.elsewhere(agent.id, id));
+    let mut agents: Vec<_> = own.map(|agent| brief(machines, id, agent, now)).collect();
+    let claimed = count.saturating_sub(agents.len());
+    if claimed > 0 {
+        let claims = "it also says that it has agents of another computer, left out here";
+        machine.why = Some(Untrusted::new(format!("{claims}: {claimed}")));
+    }
     // Those that need somebody first, and of two alike the one that got there last.
     agents.sort_by_key(|agent| (rank(agent.state), agent.for_s));
     (machine, Offered { routes, agents })

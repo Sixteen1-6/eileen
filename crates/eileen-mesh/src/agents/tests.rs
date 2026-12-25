@@ -186,7 +186,8 @@ fn only_the_latest_messages_answers_and_interrupts_of_an_agent_are_remembered() 
     assert_eq!([told.len(), answered.len(), interrupted.len()], [REMEMBERED; 3]);
     let mut known =
         |input| ask(&mut agents, name::INTERRUPT, &interrupt(1, input)).unwrap().order.is_none();
-    assert_eq!((known(last), known(0)), (true, false), "the oldest is the one forgotten");
+    assert!((0..=last).all(|_| known(last)) && known(1), "coming again it takes no second place");
+    assert!(!known(0), "the oldest is the one forgotten");
 }
 
 #[test]
@@ -256,13 +257,12 @@ fn the_state_follows_what_the_session_does() {
 fn an_agent_says_since_when_it_is_in_its_state() {
     let mut agents = Agents::default();
     let mut since = |event: Option<AgentEvent>, at| {
-        match event {
-            Some(event) => drop(agents.record(id(1), event, WallTime(at))),
-            None => {
-                let (home, start) = (Some(home()), body(&start(1)));
-                let offers = offers();
-                drop(agents.ask(home.as_ref(), name::START, start, &offers, WallTime(at)).unwrap());
-            }
+        if let Some(event) = event {
+            drop(agents.record(id(1), event, WallTime(at)));
+        } else {
+            let (home, start) = (Some(home()), body(&start(1)));
+            let offers = offers();
+            drop(agents.ask(home.as_ref(), name::START, start, &offers, WallTime(at)).unwrap());
         }
         page(&mut agents, 1, 0, 1).agent.since
     };
