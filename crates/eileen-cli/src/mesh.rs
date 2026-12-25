@@ -5,6 +5,9 @@
 //! another's arguments, so `pair` shows the code and `join` asks for it in the terminal, and takes
 //! nothing but a `HOST:PORT` on the command line.
 
+pub mod agent;
+mod question;
+
 use clap::Subcommand;
 
 /// Why a form of `eileen mesh` failed.

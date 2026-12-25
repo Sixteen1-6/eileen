@@ -219,6 +219,39 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "SessionFile": {
+      "description": "Where a running Eileen is, for the sessions the user starts (section 3.3.9): one small JSON\nfile, which that Eileen writes for this user alone and `eileen-shim --role session` reads\nagain at each try to connect. Any program of the user can write one too, so it is read only\nthrough [`Self::read`] and nothing in it is believed: the shim sends the token to Eileen's\nown process alone, which it asks the OS about.",
+      "properties": {
+        "format": {
+          "description": "The file's format, [`SESSION_FILE_FORMAT`].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pid": {
+          "description": "The process id of the Eileen that serves it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipe": {
+          "description": "The bare name of the owner's pipe.",
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/$defs/SessionToken",
+          "description": "The token that Eileen takes from the `session` role."
+        }
+      },
+      "required": [
+        "format",
+        "pipe",
+        "pid",
+        "token"
+      ],
+      "type": "object"
+    },
     "ShimHello": {
       "description": "A shim's first line.",
       "properties": {

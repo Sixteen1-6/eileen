@@ -1,11 +1,14 @@
 //! Entry points for the fuzz targets this crate owns (BUILD.md section 4.7): `uia_text` (UI
-//! Automation strings through [`sanitize`]) and `desktop_state` (`DesktopState` snapshots).
+//! Automation strings through [`sanitize`]), `desktop_state` (`DesktopState` snapshots) and
+//! `session_file` (the file that tells the user's own sessions where Eileen is).
 //! The seed corpora under `fuzz/corpus/<target>/` replay through these functions as ordinary
 //! tests (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariant it
 //! guards and `Err` naming the broken one; it never panics, because every Eileen binary links
 //! this crate. The test and the cargo-fuzz targets turn an `Err` into a failure.
 
 use crate::desktop::{DesktopState, is_bidi_control, is_invisible_format, sanitize};
+use crate::harness::SessionToken;
+use crate::tools::{SESSION_FILE_FORMAT, SESSION_FILE_MAX_BYTES, SessionFile, SessionFileError};
 
 /// UI Automation text: the first byte picks the bound, the rest is the text, decoded lossily
 /// the way the desktop server decodes a UTF-16 string it could not read whole.
@@ -48,4 +51,35 @@ pub fn desktop_state(data: &[u8]) -> Result<(), &'static str> {
     serde_json::from_slice::<DesktopState>(&text)
         .map(drop)
         .map_err(|_| "a written DesktopState did not parse back from its text")
+}
+
+/// A session file, which any program of the user can write: one that reads keeps to the bound and
+/// to this build's format, writes back to a file that reads the same, and hides its token from
+/// `Debug`.
+pub fn session_file(data: &[u8]) -> Result<(), &'static str> {
+    let file = match SessionFile::read(data) {
+        Ok(file) => file,
+        Err(SessionFileError::Format(format)) if format == u64::from(SESSION_FILE_FORMAT) => {
+            return Err("a session file of this build's own format was refused for its format");
+        }
+        Err(_) => return Ok(()),
+    };
+    if data.len() > SESSION_FILE_MAX_BYTES {
+        return Err("a session file over the bound was read");
+    }
+    if file.format != SESSION_FILE_FORMAT {
+        return Err("a session file of another format was read");
+    }
+    let text = serde_json::to_vec(&file).map_err(|_| "a read session file did not write")?;
+    match SessionFile::read(&text) {
+        Ok(again) if again == file => {}
+        Ok(_) => return Err("a written session file read back as another"),
+        Err(_) => return Err("a written session file did not read back"),
+    }
+    let shown = format!("{file:?}");
+    let other = SessionFile { token: SessionToken::new(String::new()), ..file };
+    if shown != format!("{other:?}") {
+        return Err("a session file's Debug depends on its token");
+    }
+    Ok(())
 }

@@ -43,11 +43,17 @@ pub struct Screen {
 }
 
 /// The range `hud.scale` is held to, percent, so a typed value can neither shrink the HUD
-/// past reading nor grow it past the screen.
-pub const SCALE_RANGE: (u16, u16) = (50, 300);
+/// past reading nor grow it past the screen. At the least of it, small text is 9 pixels high on a
+/// monitor at 100 percent; at half size it would be 6.
+pub const SCALE_RANGE: (u16, u16) = (75, 300);
 
 /// The range `hud.opacity` is held to, percent, so the HUD never turns invisible.
 pub const OPACITY_RANGE: (u8, u8) = (20, 100);
+
+/// The least opacity of the strip, percent, while it asks something, so a faint `hud.opacity`
+/// cannot hide what a click agrees to. At this one every text on it keeps the contrast of 4.5:1
+/// that WCAG 2.2 asks for, whatever is behind the HUD.
+const ASKING_OPACITY: u8 = 85;
 
 /// The range of DPI scales the layout accepts, percent.
 const DPI_RANGE: (u16, u16) = (100, 500);
@@ -118,7 +124,9 @@ pub fn layout(
     let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
     let rows = strip::rows(state, room, ctx);
     let strip_rect = place.strip(strip::height(&rows, ctx));
-    let mut strip = Layer { bounds: strip_rect, opacity_pct, items: Vec::new() };
+    let least = if rows.iter().any(strip::Row::asks) { ASKING_OPACITY } else { 0 };
+    let mut strip =
+        Layer { bounds: strip_rect, opacity_pct: opacity_pct.max(least), items: Vec::new() };
     strip::draw(&mut strip.items, &rows, strip_rect, place.up, ctx);
 
     let gap = scale.px(GAP);
@@ -377,7 +385,7 @@ const NORMAL: Theme = Theme {
     panel: Rgba([24, 24, 28, 230]),
     border: None,
     text: Rgba([242, 242, 242, 255]),
-    dim: Rgba([160, 160, 168, 255]),
+    dim: Rgba([180, 180, 188, 255]),
     accent: Rgba([78, 161, 255, 255]),
     on_accent: Rgba([16, 16, 20, 255]),
     live: Rgba([61, 220, 132, 255]),

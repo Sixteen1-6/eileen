@@ -87,6 +87,7 @@ Read in their code on 2026-12-23.
 | robius-authentication (`crates/authentication/src/sys`, [f5dec09](https://github.com/project-robius/robius/tree/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys), read on 2026-12-24) | `apple.rs`, `windows/mod.rs`, `linux/mod.rs` | Touch ID, Windows Hello and polkit behind one trait (decision D108); a new context for each question on macOS, since a used one lets the next pass unasked | a question can be taken back and has a deadline; its words are refused when a person could not read them whole |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
+| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
 
@@ -127,6 +128,29 @@ requests' types go there, by amendment. The envelope stays here, since only this
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home hears how, and only then do the connections say
   goodbye.
+
+## Claude on a node, as built
+
+`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
+
+- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
+  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
+  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
+  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
+  turn counts as that message's.
+- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
+  another follows every 10 s while the turn goes on, and after six the agent is ended.
+- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
+  that it does not keep a place of the node's for nothing.
+- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
+  before the call does, and only the turn that let a use through can open its question. So a call that an
+  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
+  An answer that crosses with the end of its question comes to the agent with its next message.
+- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
+- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
+  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 
 ## The backend trait, as built
 
