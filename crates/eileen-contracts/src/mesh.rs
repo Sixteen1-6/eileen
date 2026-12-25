@@ -1,5 +1,6 @@
 //! What two computers ask each other about agents (BUILD.md section 3.3.18, decision D96): list
-//! them, start one, give it words, answer its question, read what it did, interrupt and stop it.
+//! them, start one, give it words, answer its question, permit what it wants, read what it did,
+//! interrupt and stop it.
 //!
 //! Provisional: WP12 pins this module (BUILD.md section 3.3).
 //!
@@ -17,9 +18,11 @@
 //!   the event [`name::ENTRY`]; whoever finds a gap, or comes back after a cut, reads from the
 //!   last number it has ([`ReadAgent`]). An agent's id is never used again, so its numbers never
 //!   start over.
-//! - **An answer names its question.** One for a question that is no longer open is refused, and
-//!   no answer here settles a permission request: those have messages of their own, which the
-//!   package's stage S2 adds, and go to the owner's core.
+//! - **An answer names its question.** One for a question that is no longer open is refused.
+//! - **A permission has an answer of its own.** What an agent [`Want`]s is settled by
+//!   [`PermitAgent`] alone, which no tool can send. It comes from the computer that started the
+//!   agent, and carries a digest of what that one showed. So a yes never counts for something that
+//!   an older Eileen could not read and left out.
 //! - No field is one vendor's own. A [`Route`] is an open name.
 //!
 //! What a node reports is another computer's word: every text is [`Untrusted`], and the reader
@@ -37,6 +40,11 @@ use crate::schema::Registry;
 pub const MAX_ENTRIES: u16 = 256;
 /// The longest text in one entry, in bytes. A longer one is sent in parts or cut by the node.
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+/// The most bytes of all texts of a [`Want`] together. It is what a person can be asked to read, so
+/// a call with more is not cut but refused.
+pub const MAX_WANT_BYTES: usize = 16 * 1024;
+/// The most items in each list of a [`Want`].
+pub const MAX_WANT_ITEMS: usize = 16;
 
 /// The names the requests and events go under.
 pub mod name {
@@ -49,6 +57,9 @@ pub mod name {
     pub const TELL: &str = "agent.tell";
     /// [`super::AnswerAgent`], answered with [`super::Agent`].
     pub const ANSWER: &str = "agent.answer";
+    /// [`super::PermitAgent`], answered with [`super::Agent`]. Only what asked the person, or holds
+    /// the bypass mode, sends it (BUILD.md sections 2.5 and 2.20).
+    pub const PERMIT: &str = "agent.permit";
     /// [`super::ReadAgent`], answered with [`super::AgentPage`].
     pub const READ: &str = "agent.read";
     /// [`super::InterruptAgent`], answered with [`super::Agent`]. Ends the turn, not the agent.
@@ -57,6 +68,16 @@ pub mod name {
     pub const STOP: &str = "agent.stop";
     /// The event that carries a new [`super::AgentNews`].
     pub const ENTRY: &str = "agent.entry";
+}
+
+/// What a computer says in its greeting that it can do, beside the requests it serves.
+pub mod can {
+    /// It answers what the agents that it started [`super::Want`]. Without this they hear a no at
+    /// once.
+    pub const PERMITS: &str = "agent.permits";
+    /// It knows the bypass mode, so what only that allows ([`super::WantNeed::Bypass`]) can be
+    /// asked of it too.
+    pub const BYPASS: &str = "agent.bypass";
 }
 
 /// What a node can start, and what it has started.
@@ -117,6 +138,52 @@ pub struct AnswerAgent {
     pub answers: Vec<String>,
 }
 
+/// Allows or denies what an agent wants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PermitAgent {
+    /// The agent.
+    pub agent: AgentId,
+    /// The [`AgentEntry::seq`] of the [`AgentEvent::Wants`] it settles.
+    pub request: u64,
+    /// The digest of the [`Want`] as the sender read it: BLAKE3, in hex, of its JSON as RFC 8785
+    /// writes that, without what is null and without [`Want::why`] and [`Want::waits_s`].
+    pub shown: String,
+    /// The answer.
+    pub answer: PermitAnswer,
+    /// Who gave it.
+    pub by: PermitBy,
+    /// What the agent hears beside the answer; `None` for the node's own words.
+    pub words: Option<String>,
+}
+
+/// The answer to what an agent wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PermitAnswer {
+    /// It may.
+    Allow,
+    /// It may not.
+    Deny,
+    /// An answer this release does not know. It allows nothing.
+    #[serde(other)]
+    Other,
+}
+
+/// Who answered what an agent wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PermitBy {
+    /// The person: a yes by the system's check of them, or a no.
+    Person,
+    /// The bypass mode.
+    Bypass,
+    /// Eileen by itself, which is always a no: nobody can be asked, or nothing opens it.
+    Rule,
+    /// Somebody this release does not know.
+    #[serde(other)]
+    Other,
+}
+
 /// Ends what an agent is doing now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InterruptAgent {
@@ -151,9 +218,10 @@ pub struct AgentPage {
     /// The agent as it is now. There is more to read while its `last` is past this page's.
     pub agent: Agent,
     /// The first number from which on the node has every entry. When it is past the one the reader
-    /// wanted next, the entries between them are gone, except for questions that are still open.
+    /// wanted next, the entries between them are gone, except for questions and wants that are
+    /// still open.
     pub first_kept: u64,
-    /// The entries, such an open question first.
+    /// The entries, such open ones first.
     pub entries: Vec<AgentEntry>,
 }
 
@@ -175,6 +243,12 @@ pub struct Agent {
     /// The number of the entry that asks its open question, the oldest one's if it has several;
     /// `None` when it asks nothing.
     pub question: Option<u64>,
+    /// The number of the entry that says what it wants a permission for, the oldest open one's;
+    /// `None` when it waits for none.
+    pub wants: Option<u64>,
+    /// The computer that started it, by the id in that one's greeting. Only that one can permit
+    /// what it wants.
+    pub home: Option<String>,
     /// The number of its newest entry; 0 for none.
     pub last: u64,
 }
@@ -269,6 +343,15 @@ pub enum AgentEvent {
         /// Whether it was answered, not withdrawn.
         answered: bool,
     },
+    /// It wants a permission for a call, which waits for it. The entry's number names the request.
+    Wants(Want),
+    /// What it wanted is settled.
+    Permitted {
+        /// The number of the entry that wanted it.
+        request: u64,
+        /// How it ended.
+        how: PermitEnd,
+    },
     /// Its turn is over.
     TurnEnded {
         /// Whether it ended in an error.
@@ -293,6 +376,94 @@ pub struct QuestionPart {
     pub text: Untrusted<String>,
     /// The choices it offers; none when it wants words.
     pub choices: Vec<Untrusted<String>>,
+}
+
+/// A call that an agent may make only with a permission, as a person is to read it. A field that a
+/// later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that does not know it
+/// cannot say yes to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Want {
+    /// The tool, by its vendor's name.
+    pub tool: Untrusted<String>,
+    /// The folder the call works in.
+    pub folder: Untrusted<String>,
+    /// The whole call, in the order to read it. Nothing of it is cut.
+    pub shows: Vec<WantText>,
+    /// What it takes, all of it.
+    pub needs: Vec<WantNeed>,
+    /// What a yes is for.
+    pub covers: WantCovers,
+    /// Why it has to ask, the strongest reason first.
+    pub why: Vec<WantReason>,
+    /// How long the call waits, in seconds from this entry on. The two clocks may differ, so it is
+    /// no time of day.
+    pub waits_s: u32,
+}
+
+/// A part of a call, for a person to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WantText {
+    /// What it is, in a word or two of the node's own: "command", "file", "new text".
+    pub what: Untrusted<String>,
+    /// The part, as the agent wrote it.
+    pub text: Untrusted<String>,
+}
+
+/// Something a call needs before it may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WantNeed {
+    /// The person's yes, or the bypass mode in its place.
+    Yes,
+    /// The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.
+    Finger,
+    /// The bypass mode. No yes stands in for it.
+    Bypass,
+    /// Something this release does not know, so it cannot be given here.
+    #[serde(other)]
+    Other,
+}
+
+/// What a yes is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WantCovers {
+    /// This one call.
+    ThisCall,
+    /// This call, and the same one again, to the letter and in the same folder, until the agent
+    /// ends.
+    SameCall,
+    /// More than this release knows of, so nobody can say yes to it here.
+    #[serde(other)]
+    Other,
+}
+
+/// Why a call needs a permission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WantReason {
+    /// The rule, as an open name.
+    pub rule: Untrusted<String>,
+    /// The same for a person, in the words of the node's own Eileen.
+    pub text: Untrusted<String>,
+    /// What it is about, as the agent wrote it or as it was looked up: a path, a program's name.
+    pub about: Option<Untrusted<String>>,
+}
+
+/// How what an agent wanted ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PermitEnd {
+    /// It was allowed.
+    Allowed,
+    /// It was denied.
+    Denied,
+    /// Nobody answered in time, which is a no.
+    Expired,
+    /// The agent waits for it no more: its turn is over, or it was interrupted.
+    Withdrawn,
+    /// An end this release does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why an agent is gone.
@@ -320,6 +491,9 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<StartAgent>();
     r.add::<TellAgent>();
     r.add::<AnswerAgent>();
+    r.add::<PermitAgent>();
+    r.add::<PermitAnswer>();
+    r.add::<PermitBy>();
     r.add::<InterruptAgent>();
     r.add::<OneAgent>();
     r.add::<ReadAgent>();
@@ -330,6 +504,12 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<AgentEntry>();
     r.add::<AgentEvent>();
     r.add::<QuestionPart>();
+    r.add::<Want>();
+    r.add::<WantText>();
+    r.add::<WantNeed>();
+    r.add::<WantCovers>();
+    r.add::<WantReason>();
+    r.add::<PermitEnd>();
     r.add::<AgentEnd>();
 }
 
@@ -371,6 +551,7 @@ mod tests {
         });
         let agent: Agent = from_value(agent).unwrap();
         assert_eq!((agent.since, agent.question, agent.last), (None, None, 9));
+        assert_eq!((agent.wants, agent.home), (None, None));
     }
 
     #[test]
@@ -379,5 +560,46 @@ mod tests {
         let wire = json!({"kind": "settled", "question": 4, "answered": true});
         assert_eq!(to_value(&event).unwrap(), wire);
         assert_eq!(from_value::<AgentEvent>(wire).unwrap(), event);
+    }
+
+    #[test]
+    fn what_an_agent_wants_is_written_flat_and_read_back() {
+        let text = |text: &str| Untrusted::new(text.to_owned());
+        let want = Want {
+            tool: text("Bash"),
+            folder: text("/home/dana/site"),
+            shows: vec![WantText { what: text("command"), text: text("cargo test") }],
+            needs: vec![WantNeed::Yes],
+            covers: WantCovers::SameCall,
+            why: vec![WantReason {
+                rule: text("runs_project"),
+                text: text("It runs code of the project."),
+                about: Some(text("cargo")),
+            }],
+            waits_s: 1800,
+        };
+        let wire = json!({
+            "kind": "wants", "tool": "Bash", "folder": "/home/dana/site",
+            "shows": [{"what": "command", "text": "cargo test"}],
+            "needs": ["yes"], "covers": "same_call",
+            "why": [{
+                "rule": "runs_project", "text": "It runs code of the project.", "about": "cargo",
+            }],
+            "waits_s": 1800,
+        });
+        assert_eq!(to_value(AgentEvent::Wants(want.clone())).unwrap(), wire);
+        assert_eq!(from_value::<AgentEvent>(wire).unwrap(), AgentEvent::Wants(want));
+    }
+
+    /// Whoever reads one of these must be able to tell that it does not know it. A need passed
+    /// over would be a call that looks as if a plain yes were enough for it.
+    #[test]
+    fn a_need_or_an_answer_of_a_later_release_is_read_as_unknown_and_never_left_out() {
+        let needs: Vec<WantNeed> = from_value(json!(["yes", "two_people"])).unwrap();
+        assert_eq!(needs, [WantNeed::Yes, WantNeed::Other]);
+        assert_eq!(from_value::<WantCovers>(json!("the_day")).unwrap(), WantCovers::Other);
+        assert_eq!(from_value::<PermitAnswer>(json!("maybe")).unwrap(), PermitAnswer::Other);
+        assert_eq!(from_value::<PermitBy>(json!("a_friend")).unwrap(), PermitBy::Other);
+        assert_eq!(from_value::<PermitEnd>(json!("lost")).unwrap(), PermitEnd::Other);
     }
 }

@@ -16,7 +16,8 @@ use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::{ObservedSource, Route, Tier};
 use eileen_contracts::mesh::{
     Agent, AgentEnd, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent,
-    InterruptAgent, QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent,
+    InterruptAgent, PermitEnd, QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent, Want,
+    WantCovers, WantNeed, WantReason, WantText,
 };
 use eileen_contracts::tools::mesh::{
     MeshAgent, MeshListOutput, MeshReadOutput, MeshRecap, MeshWaitOutput,
@@ -117,9 +118,24 @@ impl Maker {
         })
     }
 
+    fn want(&mut self) -> Want {
+        Want {
+            tool: self.words(),
+            folder: self.words(),
+            shows: self.many(30, |make| WantText { what: make.words(), text: make.words() }),
+            needs: self.many(30, |_| WantNeed::Finger),
+            covers: WantCovers::SameCall,
+            why: self.many(30, |make| {
+                let (rule, text) = (make.words(), make.words());
+                WantReason { rule, text, about: make.some(Self::words) }
+            }),
+            waits_s: u32::MAX,
+        }
+    }
+
     fn event(&mut self) -> AgentEvent {
         let reasons = [AgentEnd::Stopped, AgentEnd::Exited, AgentEnd::SignIn, AgentEnd::Other];
-        match self.0.below(10) {
+        match self.0.below(12) {
             0 => {
                 let model = self.some(Self::words);
                 AgentEvent::Started { model, folder: self.some(Self::words) }
@@ -137,6 +153,8 @@ impl Maker {
             6 => AgentEvent::Asked { parts: self.parts() },
             7 => AgentEvent::TurnEnded { failed: self.0.chance(1, 2), summary: self.words() },
             8 => AgentEvent::Ended { reason: self.one(&reasons) },
+            9 => AgentEvent::Wants(self.want()),
+            10 => AgentEvent::Permitted { request: self.number(), how: PermitEnd::Allowed },
             _ => AgentEvent::Other,
         }
     }
@@ -158,6 +176,8 @@ impl Maker {
             state: self.one(&states),
             since: self.some(Self::at),
             question: self.some(Self::number),
+            wants: self.some(Self::number),
+            home: self.some(Self::text),
             last: self.number(),
         }
     }

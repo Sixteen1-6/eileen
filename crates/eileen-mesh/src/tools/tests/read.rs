@@ -78,7 +78,8 @@ impl Script {
 fn agent(id: AgentId, question: Option<u64>, last: u64) -> Agent {
     let [label, folder] = ["notes", "/home/me"].map(|text| Untrusted::new(text.to_owned()));
     let (route, state) = (Route::CLAUDE, AgentState::Idle);
-    Agent { id, route, label, folder, state, since: None, question, last }
+    let (since, wants, home) = (None, None, None);
+    Agent { id, route, label, folder, state, since, question, wants, home, last }
 }
 
 impl Carry for &Script {

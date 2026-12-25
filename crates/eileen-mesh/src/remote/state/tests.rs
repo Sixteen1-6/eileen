@@ -58,6 +58,8 @@ impl Kept {
             state: if self.ended { AgentState::Ended } else { AgentState::Working },
             since: None,
             question: None,
+            wants: None,
+            home: None,
             last: self.last,
         }
     }

@@ -3493,6 +3493,7 @@ The bodies of Mesh's requests and events about agents (decision D96, section 6.1
 | `agent.start` | `StartAgent` | `Agent` |
 | `agent.tell` | `TellAgent` | `Agent` |
 | `agent.answer` | `AnswerAgent` | `Agent` |
+| `agent.permit` | `PermitAgent` | `Agent` |
 | `agent.read` | `ReadAgent` | `AgentPage`: numbered entries after the one the reader has |
 | `agent.interrupt` | `InterruptAgent` | `Agent` |
 | `agent.stop` | `OneAgent` | `Agent` |
@@ -3503,7 +3504,7 @@ Four rules:
 1. **Asking twice is asking once.** The asker makes the id of the agent, of each message and of each interrupt, so after a lost connection it asks again, and nothing is started, told or interrupted twice. A second interrupt would end the work that the agent was given after the first. This holds within one run of the node: one that started again has forgotten its agents, and what got no answer is not asked again there.
 2. **Nothing is missed.** A node numbers an agent's entries from 1. A reader that finds a gap, or comes back after a cut, reads on from the last number it has.
 3. **Types only grow.** A later field is optional or has a default, and an event, a state or an end that a release does not know reads as `Other` and keeps its number. Changing what a field means takes a new version of the request in the node's greeting.
-4. **No answer here settles a permission request.** Those get messages of their own in stage S2, and go to the owner's core.
+4. **A permission has an answer of its own, which no tool can give.** An agent that needs one makes the entry `wants`: the whole call, for a person to read and never cut; what it takes (a yes, the finger, the bypass mode); what a yes covers; why it has to ask; and how long it waits. A call that is too long to read so is refused instead. Only the computer that started the agent answers, with `agent.permit`, and there only what asked the person (section 2.5) or holds the bypass mode (section 2.20). The answer carries a digest of the request as that computer read it, without the reasons and the time, so a yes never counts for something that an older Eileen there could not show. A home says in its greeting that it answers such requests (`agent.permits`) and that it knows the bypass mode (`agent.bypass`). Without the first an agent hears a no at once, and without the second it does so for what only that mode allows.
 
 ### 3.4 Platform traits
 

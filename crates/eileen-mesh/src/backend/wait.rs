@@ -143,6 +143,8 @@ const fn moves(event: &AgentEvent) -> bool {
     match event {
         AgentEvent::Started { .. }
         | AgentEvent::Asked { .. }
+        | AgentEvent::Wants(_)
+        | AgentEvent::Permitted { .. }
         | AgentEvent::TurnEnded { .. }
         | AgentEvent::Ended { .. }
         | AgentEvent::Other => true,

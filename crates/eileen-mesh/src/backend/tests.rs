@@ -58,6 +58,8 @@ fn agent(state: AgentState) -> Agent {
         state,
         since: None,
         question: None,
+        wants: None,
+        home: None,
         last: 0,
     }
 }

@@ -289,6 +289,8 @@ impl<'a> Gist<'a> {
                 | AgentEvent::ToolDone { .. }
                 | AgentEvent::Asked { .. }
                 | AgentEvent::Settled { .. }
+                | AgentEvent::Wants(_)
+                | AgentEvent::Permitted { .. }
                 | AgentEvent::TurnEnded { .. }
                 | AgentEvent::Other => {}
             }
@@ -298,11 +300,13 @@ impl<'a> Gist<'a> {
                 AgentEvent::Told { .. }
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
-                | AgentEvent::Asked { .. } => gist.failed = Some(false),
+                | AgentEvent::Asked { .. }
+                | AgentEvent::Wants(_) => gist.failed = Some(false),
                 // A tool may outlast the turn that used it.
                 AgentEvent::ToolDone { .. }
                 | AgentEvent::Started { .. }
                 | AgentEvent::Settled { .. }
+                | AgentEvent::Permitted { .. }
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Other => {}
             }

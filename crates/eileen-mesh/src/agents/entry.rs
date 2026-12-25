@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
-use eileen_contracts::mesh::{AgentEntry, AgentEvent, MAX_TEXT_BYTES, QuestionPart};
+use eileen_contracts::mesh::{
+    AgentEntry, AgentEvent, MAX_TEXT_BYTES, MAX_WANT_BYTES, MAX_WANT_ITEMS, QuestionPart, Want,
+};
 use serde_json::Value;
 
 use super::{KEPT_BYTES, KEPT_ENTRIES};
@@ -133,10 +135,25 @@ pub(crate) fn within(event: AgentEvent) -> AgentEvent {
             };
             AgentEvent::Asked { parts: parts.iter().take(MAX_PARTS).map(part).collect() }
         }
-        event @ (AgentEvent::Settled { .. } | AgentEvent::Ended { .. } | AgentEvent::Other) => {
-            event
-        }
+        // A part of it is nothing that anybody can say yes to.
+        AgentEvent::Wants(want) if !is_within(&want) => AgentEvent::Other,
+        event @ (AgentEvent::Settled { .. }
+        | AgentEvent::Wants(_)
+        | AgentEvent::Permitted { .. }
+        | AgentEvent::Ended { .. }
+        | AgentEvent::Other) => event,
     }
+}
+
+/// Whether a want is within the limits of the contract.
+fn is_within(want: &Want) -> bool {
+    let Want { tool, folder, shows, needs, covers: _, why, waits_s: _ } = want;
+    let shown = shows.iter().flat_map(|part| [&part.what, &part.text]);
+    let reasons = why.iter().flat_map(|why| [&why.rule, &why.text].into_iter().chain(&why.about));
+    let texts = [tool, folder].into_iter().chain(shown).chain(reasons);
+    let bytes = texts.map(|text| text.get().len()).fold(0_usize, usize::saturating_add);
+    let items = [shows.len(), needs.len(), why.len()];
+    bytes <= MAX_WANT_BYTES && items.iter().all(|items| *items <= MAX_WANT_ITEMS)
 }
 
 /// `text` in pieces that fit an entry; none for an empty one.

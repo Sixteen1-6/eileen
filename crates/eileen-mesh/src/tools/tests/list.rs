@@ -26,6 +26,8 @@ fn agent(number: u128, state: AgentState, question: Option<u64>, for_s: i64) -> 
         state,
         since: Some(WallTime(NOW.0 - for_s * 1_000_000)),
         question,
+        wants: None,
+        home: None,
         last: 1,
     }
 }

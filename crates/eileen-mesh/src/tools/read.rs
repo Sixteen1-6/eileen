@@ -1,12 +1,14 @@
 //! Reading what an agent did, for a recap or whole.
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
-use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, ReadAgent};
+use eileen_contracts::mesh::{
+    Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, MAX_WANT_ITEMS, ReadAgent, Want,
+};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshEntry, MeshReadOutput};
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
-use super::fit::{halves, name, room, text, written};
+use super::fit::{halves, name, room, shares, text, written};
 use super::list::seconds_since;
 use super::recap::{Story, TOOL_ROOM, is_explained, last_turn, question, was_told};
 use super::{ask, spec};
@@ -314,8 +316,32 @@ fn cut(entry: MeshEntry, most: usize) -> MeshEntry {
             let parts = question(&asked, most).map(|question| question.parts).unwrap_or_default();
             AgentEvent::Asked { parts }
         }
+        AgentEvent::Wants(want) => AgentEvent::Wants(wanted(want, most)),
         // These are short.
-        AgentEvent::Settled { .. } | AgentEvent::Ended { .. } | AgentEvent::Other => event,
+        AgentEvent::Settled { .. }
+        | AgentEvent::Permitted { .. }
+        | AgentEvent::Ended { .. }
+        | AgentEvent::Other => event,
     };
     MeshEntry { entry, ago_s, event }
+}
+
+/// What an agent wants within `most`, each text of the call cut to a fair share. Why it has to ask
+/// is left out.
+fn wanted(want: &Want, most: usize) -> Want {
+    let mut want = Want { why: Vec::new(), ..want.clone() };
+    want.shows.truncate(MAX_WANT_ITEMS);
+    want.needs.truncate(MAX_WANT_ITEMS);
+    let short = |words: &Untrusted<String>, most| Untrusted::new(name(words.get(), most));
+    (want.tool, want.folder) = (short(&want.tool, TOOL_ROOM), short(&want.folder, most / 8));
+    for part in &mut want.shows {
+        part.what = short(&part.what, TOOL_ROOM);
+    }
+    let wants: Vec<_> = want.shows.iter().map(|part| room(part.text.get())).collect();
+    let form = written(&AgentEvent::Wants(want.clone())).saturating_sub(wants.iter().sum());
+    let rooms = shares(&wants, most.saturating_sub(form));
+    for (part, room) in want.shows.iter_mut().zip(rooms) {
+        part.text = Untrusted::new(text(part.text.get(), room));
+    }
+    want
 }
