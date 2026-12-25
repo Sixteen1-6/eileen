@@ -1,12 +1,12 @@
 //! The strip's rows: the controls the user can click (the mic, "Ask me again" on the bypass mode's
 //! bar, the first run's choices, the open approvals with Allow and Deny, the pages of a long one,
 //! Continue after the user took over, "start it anyway" for each queued job, the open panel, Back
-//! and "Save a test", and a greyed heard line), a line that names what waits without room, the
-//! lease's countdown, what was heard, and the live thumbnail of a window a job works in (a DWM
-//! thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most often come
-//! last, so streaming words never move a button under the pointer. The strip sends what a click
-//! hits with the click's `physical` flag; the core ignores an approval, a mute change, "start it
-//! anyway" or first-run consent that was not physical.
+//! and "Save a test", and a greyed heard line), a line that names what waits for the user and has
+//! no room, the lease's countdown, what was heard, and the live thumbnail of a window a job works
+//! in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most
+//! often come last, so streaming words never move a button under the pointer. The strip sends what
+//! a click hits with the click's `physical` flag; the core ignores an approval, a mute change,
+//! "start it anyway" or first-run consent that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -19,7 +19,7 @@ use super::bypass::{self, Bypass};
 use super::first_run::{self, FirstRun};
 use super::pager::Pager;
 use super::panel::{self as hud_panel, Panel};
-use super::room::{Part, Waiting};
+use super::room::{Intro, Part, Waiting};
 use super::words::{BODY, ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
     ASKING_OPACITY, BUTTON, Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH,
@@ -233,13 +233,15 @@ impl Row<'_> {
     }
 
     /// Whether the user must be able to read the row, however faint they set the HUD: it waits for
-    /// their answer, is a panel that they opened, or says that everything is allowed.
+    /// their answer, names what does, is a panel that they opened, or says that everything is
+    /// allowed.
     pub(super) const fn must_be_read(&self) -> bool {
         matches!(
             self,
             Self::Bypass(_)
                 | Self::FirstRun(_)
                 | Self::Approval(_)
+                | Self::More(_)
                 | Self::Panel(_)
                 | Self::Lease(Lease::TookOver { .. })
         )
@@ -247,10 +249,11 @@ impl Row<'_> {
 }
 
 /// The rows that fit in `room` pixels: the mic always, and the bypass mode's bar while it is on,
-/// then the first run's row while it shows, what waits for the user as [`room`](super::room) shares
-/// what is left (the open approvals, a line that names what has no room, the lease and the open
-/// panel) with one row per queued job before the panel, Back and "Save a test" when the indicators
-/// offer them, what was heard (unless the user turned the transcript off), and the watched window.
+/// then what waits for the user as [`room`](super::room) shares what is left (the first run's row,
+/// the open approvals, a line that names what has no room, the lease and the open panel) with one
+/// row per queued job before the panel, Back and "Save a test" when the indicators offer them, what
+/// was heard (unless the user turned the transcript off), and the watched window. A queued job
+/// waits for memory and not for the user, so it takes no room from the rest and is not named.
 /// Controls come first, so they keep the room when it is short, and words that change as they
 /// stream come after them. Back and "Save a test" come last of the controls, but for the greyed
 /// line that a click runs: they come and go without a question asked, so they neither move an
@@ -264,26 +267,21 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     let left = room.saturating_sub(height(&rows, ctx));
     let mut strip = Filling { rows, left };
-    let open = state.approvals.iter().take(MAX_APPROVALS);
-    let asked: Vec<_> = open.map(|approval| Asked::new(approval, ctx)).collect();
+    let asked = asked(&state.approvals, ctx);
+    let first_run = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx));
     let panel = state.panel.as_ref().map(|open| hud_panel::build(open, state, ctx));
     let waiting = Waiting {
         asked: &asked,
         more: state.approvals.len() - asked.len(),
         job: state.lease.is_some(),
+        intro: first_run.as_ref().map(FirstRun::height),
         panel: panel.as_ref().map(|panel| panel.heights),
     };
-    let mut shown = waiting.share(strip.left, ctx);
-    if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
-        let left = strip.left.checked_sub(tall(first_run.height(), ctx));
-        let beside = left.map(|left| waiting.share(left, ctx));
-        // It comes back once the user has answered what it would hide.
-        if let Some(beside) = beside.filter(|beside| beside.names_rest) {
-            strip.push(Row::FirstRun(first_run), 0, ctx);
-            shown = beside;
-        }
-    }
+    let shown = waiting.share(strip.left, ctx);
     let line = waiting.line(&shown);
+    if let Some(first_run) = first_run.filter(|_| shown.intro == Intro::Row) {
+        strip.push(Row::FirstRun(first_run), 0, ctx);
+    }
     for (asked, part) in asked.into_iter().zip(&shown.questions) {
         let row = match part {
             Part::Nothing => continue,
@@ -327,6 +325,20 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         strip.push(Row::Watch(watch), 0, ctx);
     }
     strip.rows
+}
+
+/// The approvals that may show: the first ones, but one that can be allowed before the last of
+/// those that nobody can, because of what they hide.
+fn asked<'a>(open: &'a [HudApproval], ctx: Ctx<'_>) -> Vec<Asked<'a>> {
+    let mut open = open.iter().map(|approval| Asked::new(approval, ctx));
+    let mut asked: Vec<_> = open.by_ref().take(MAX_APPROVALS).collect();
+    if !asked.iter().any(Asked::can_be_read)
+        && let Some(other) = open.find(Asked::can_be_read)
+    {
+        asked.truncate(MAX_APPROVALS - 1);
+        asked.push(other);
+    }
+    asked
 }
 
 /// The strip's rows so far, and the pixels left for more of them.

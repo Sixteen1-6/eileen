@@ -24,7 +24,7 @@ use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 
 use self::pages::Lines;
-pub(super) use self::settings::sizes_instead_of;
+pub(super) use self::settings::sizes_under;
 use super::pager::Pager;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, indent, plate, stripe};
 use super::words::{BODY, FINE, Face, ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words};
@@ -35,9 +35,6 @@ use super::{
 use crate::draw::{Item, Rect, Rgba};
 use crate::text::Answers;
 
-/// The least height of a panel: its title with Close, and a line that says there is no room for
-/// more.
-const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
 /// An image across the panel: 16 by 9 of its width.
 const IMAGE: u32 = INNER * 9 / 16;
 /// The least height of an image that a question is about.
@@ -342,9 +339,6 @@ pub(super) struct Heights {
     pub(super) page: u32,
     /// All of it, or a page with room for every answer of a question.
     pub(super) answers: u32,
-    /// The room for a page even where it needs less now, because more of a reply may stream in, and
-    /// each new line would else take one from a question's page beside it.
-    pub(super) later: u32,
 }
 
 /// The open panel, until the strip knows how much room it gets.
@@ -358,13 +352,15 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn new(open: &HudPanel, panel: Panel, answers: Option<u64>) -> Self {
-        let all = panel.height();
+    fn new(open: &HudPanel, panel: Panel, answers: Option<u64>, ctx: Ctx<'_>) -> Self {
+        // One that can grow has the room for a page from its first line on, or each new one would
+        // take room from what waits beside it.
+        let least = if grows(open) { pages::LEAST } else { 0 };
+        let all = panel.height().max(least);
         let heights = Heights {
-            title: LEAST,
+            title: pages::height(&[no_room(ctx)]).saturating_add(CONTROL),
             page: all.min(pages::LEAST),
             answers: all.min(panel.least_with_answers()),
-            later: if matches!(open, HudPanel::Markdown(_)) { pages::LEAST } else { 0 },
         };
         Self { panel, answers, heights }
     }
@@ -373,6 +369,17 @@ impl Open {
     pub(super) fn fit(self, room: u32, ctx: Ctx<'_>) -> Panel {
         self.panel.fit(room, self.answers, ctx)
     }
+}
+
+/// Whether more of the panel may come while it is open: of a reply that streams in, or of the list
+/// of what the bypass mode let through.
+const fn grows(panel: &HudPanel) -> bool {
+    matches!(panel, HudPanel::Markdown(_) | HudPanel::Bypassed { .. })
+}
+
+/// What a panel says when there is no room for a page of it.
+fn no_room(ctx: Ctx<'_>) -> Block {
+    Block::line("There is no room to show this here.", Tone::Warn, ctx)
 }
 
 /// Whether a click on the panel can agree to more than the control says that it lands on, such as
@@ -438,7 +445,7 @@ pub(super) fn build(open: &HudPanel, state: &HudState, ctx: Ctx<'_>) -> Open {
             bypassed::panel(calls, *older, state.indicators.bypass.as_ref(), ctx)
         }
     };
-    Open::new(open, panel, asks(open).then(|| answers.number()))
+    Open::new(open, panel, asks(open).then(|| answers.number()), ctx)
 }
 
 /// Draws the panel in `row`. Each block's top and height come from the running total in

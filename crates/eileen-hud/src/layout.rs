@@ -141,9 +141,9 @@ pub fn layout(
     let always = always(indicators);
     let mut fitted = at(Scale::new(state.layout.scale_pct, screen, always));
     if state.panel == Some(HudPanel::CommonSettings) && !strip::offers_sizes(&fitted.2) {
-        // Draws it at another size on offer that has room for them, or a click on a size could take
-        // away the click that takes it back.
-        let mut others = panel::sizes_instead_of(state.layout.scale_pct)
+        // Draws it at a smaller size on offer that has room for them, or a click on a size could
+        // take away the click that takes it back.
+        let mut others = panel::sizes_under(state.layout.scale_pct)
             .map(|pct| at(Scale { fitted: true, ..Scale::new(pct, screen, always) }));
         fitted = others.find(|(.., rows)| strip::offers_sizes(rows)).unwrap_or(fitted);
     }

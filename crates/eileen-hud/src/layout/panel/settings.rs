@@ -21,12 +21,10 @@ const OPACITIES: [u8; 5] = [30, 50, 70, 90, 100];
 const CORNERS: [Corner; 4] =
     [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
 
-/// The other sizes on offer, for a strip without room for them at `scale_pct`: the next smaller
-/// one first, and the larger ones last. On a low screen a larger one can have the room where the
-/// smaller ones have not, because the first run's row does not fit beside the panel there.
-pub(in crate::layout) fn sizes_instead_of(scale_pct: u16) -> impl Iterator<Item = u16> {
-    let smaller = SCALES.into_iter().rev().filter(move |pct| *pct < scale_pct);
-    smaller.chain(SCALES.into_iter().filter(move |pct| *pct > scale_pct))
+/// The sizes on offer that are smaller than `scale_pct`, for a strip without room for them there:
+/// the next smaller one first. A larger one never has more room for them.
+pub(in crate::layout) fn sizes_under(scale_pct: u16) -> impl Iterator<Item = u16> {
+    SCALES.into_iter().rev().filter(move |pct| *pct < scale_pct)
 }
 
 /// The panel for `layout`. The size comes first: at a large one the work area can be too short for

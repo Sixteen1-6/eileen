@@ -1,18 +1,20 @@
 //! How the strip's room goes to what waits for the user: the open approvals, the row about a job
-//! that holds the foreground or was stopped, and the open panel.
+//! that holds the foreground or was stopped, the first run's row, and the open panel.
 //!
-//! Each of them can show in more than one size. [`Waiting::share`] starts with none and makes one
-//! after the other larger wherever all of it still fits, in this order:
+//! [`Waiting::share`] starts with none of it and makes one after the other larger wherever all of
+//! it still fits, in this order:
 //!
 //! 1. the first question that can be allowed, if only from page to page, then the line that names
 //!    what has no room, then four lines of the question;
 //! 2. what else can be answered beside it: the job's row, the panel's title, a page of the panel
 //!    with all of its answers, and each other question that is short;
-//! 3. comfort: eight lines of the question, all of it at once, the starts of the others, all of
+//! 3. the first run's name on that line, then its row, which comes back when there is room again;
+//! 4. comfort: eight lines of the question, all of it at once, the starts of the others, all of
 //!    those, longer pages.
 //!
 //! So what comes earlier never loses its room to what comes later, and nothing that waits is left
-//! out without a word where the question leaves room for one line.
+//! out without a word where the question leaves room for one line. A panel that can grow by itself,
+//! as a reply streams in, has the same room from its first line on, so it moves nothing here.
 
 use super::pager::PAGER;
 use super::panel::Heights;
@@ -52,6 +54,17 @@ impl Part {
     }
 }
 
+/// How much of the first run's row shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Intro {
+    /// Nothing says that there is one.
+    Nothing,
+    /// The line that names what has no room names it.
+    Name,
+    /// All of it.
+    Row,
+}
+
 /// What waits for the user.
 #[derive(Debug)]
 pub(super) struct Waiting<'w> {
@@ -61,6 +74,8 @@ pub(super) struct Waiting<'w> {
     pub(super) more: usize,
     /// Whether a job holds the foreground or was stopped.
     pub(super) job: bool,
+    /// The height of the first run's row, when it has one.
+    pub(super) intro: Option<u32>,
     /// The heights that the open panel can have.
     pub(super) panel: Option<Heights>,
 }
@@ -72,6 +87,8 @@ pub(super) struct Shown {
     pub(super) questions: Vec<Part>,
     /// Whether the row about the job does.
     pub(super) job: bool,
+    /// How much of the first run's row.
+    pub(super) intro: Intro,
     /// The height that the open panel has at least, or 0 when it does not show.
     pub(super) panel: u32,
     /// Whether what does not show, if anything, is named on a line.
@@ -82,7 +99,8 @@ impl Waiting<'_> {
     /// What shows of it in `room` pixels.
     pub(super) fn share(&self, room: u32, ctx: Ctx<'_>) -> Shown {
         let questions = vec![Part::Nothing; self.asked.len()];
-        let shown = Shown { questions, job: false, panel: 0, names_rest: false };
+        let intro = Intro::Nothing;
+        let shown = Shown { questions, job: false, intro, panel: 0, names_rest: false };
         let mut strip = Sharing { waiting: self, room, shown, ctx };
         let all = 0..self.asked.len();
         let short = |at: &usize| self.asked.get(*at).is_some_and(Asked::is_short);
@@ -102,13 +120,18 @@ impl Waiting<'_> {
         // The panel comes before the other questions, which take the first one's place when that is
         // answered. It can also be what the user asked about the question.
         strip.grant(|shown| shown.job = self.job);
-        if let Some(Heights { title, page, answers, .. }) = self.panel {
+        if let Some(Heights { title, page, answers }) = self.panel {
             for height in [title, page, answers] {
                 strip.grant(|shown| shown.panel = height);
             }
         }
         for at in all.clone().filter(short) {
             strip.show(at, Part::Whole);
+        }
+        if self.intro.is_some() {
+            for intro in [Intro::Name, Intro::Row] {
+                strip.grant(|shown| shown.intro = intro);
+            }
         }
 
         strip.lengthen(first, PAGE_LINES);
@@ -123,8 +146,6 @@ impl Waiting<'_> {
             }
         }
         if let Some(at) = strip.in_pages() {
-            let later = self.panel.map_or(0, |panel| panel.later);
-            strip.grant(|shown| shown.panel = later.max(shown.panel));
             strip.lengthen(at, WHOLE_LINES);
         }
         strip.shown
@@ -132,38 +153,39 @@ impl Waiting<'_> {
 
     /// The line that names what `shown` leaves out, if anything.
     pub(super) fn line(&self, shown: &Shown) -> Option<String> {
-        let (approvals, job, panel) = self.left_out(shown);
+        let (approvals, others) = self.left_out(shown);
         let noun = if approvals == 1 { "approval" } else { "approvals" };
-        if approvals > 0 && !job && !panel {
+        if approvals > 0 && others == [false; 3] {
             return Some(format!("{approvals} more {noun} waiting"));
         }
-        let names = [
-            (approvals > 0).then(|| format!("{approvals} {noun}")),
-            job.then(|| "a job".to_owned()),
-            panel.then(|| "a panel".to_owned()),
-        ];
-        let names: Vec<_> = names.into_iter().flatten().collect();
+        let others = others.into_iter().zip(["a job", "a panel", "the intro"]);
+        let others = others.filter(|(out, _)| *out).map(|(_, name)| name.to_owned());
+        let approvals = (approvals > 0).then(|| format!("{approvals} {noun}"));
+        let names: Vec<_> = approvals.into_iter().chain(others).collect();
         let (last, rest) = names.split_last()?;
         let and = if rest.is_empty() { "" } else { " and " };
         Some(format!("No room for {}{and}{last}", rest.join(", ")))
     }
 
-    /// How many approvals `shown` leaves out, and whether it leaves out the job and the panel.
-    fn left_out(&self, shown: &Shown) -> (usize, bool, bool) {
+    /// How many approvals `shown` leaves out, and whether it leaves out the job and the panel, and
+    /// has no more of the first run than its name.
+    fn left_out(&self, shown: &Shown) -> (usize, [bool; 3]) {
         let hidden = shown.questions.iter().filter(|part| **part == Part::Nothing).count();
+        let job = self.job && !shown.job;
         let panel = self.panel.is_some() && shown.panel == 0;
-        (self.more + hidden, self.job && !shown.job, panel)
+        (self.more + hidden, [job, panel, shown.intro == Intro::Name])
     }
 
     /// The pixels that `shown` takes, or `None` when an approval cannot show so.
     fn height(&self, shown: &Shown, ctx: Ctx<'_>) -> Option<u32> {
-        let line = shown.names_rest && self.left_out(shown) != (0, false, false);
+        let line = shown.names_rest && self.left_out(shown) != (0, [false; 3]);
         let line = if line { SMALL_LINE } else { 0 };
         let job = if shown.job { CONTROL } else { 0 };
+        let intro = self.intro.filter(|_| shown.intro == Intro::Row).unwrap_or(0);
         let mut height = 0_u32;
         let questions = self.asked.iter().zip(&shown.questions);
         let questions = questions.map(|(asked, part)| part.height(asked));
-        for row in questions.chain([line, job, shown.panel].map(Some)) {
+        for row in questions.chain([line, job, intro, shown.panel].map(Some)) {
             let row = row?;
             height = height.saturating_add(if row > 0 { tall(row, ctx) } else { 0 });
         }
