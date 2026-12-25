@@ -6,16 +6,17 @@
 //!
 //! The lines are every one of up to three characters from the alphabet below (as a command, and as
 //! a word, bare and in either quotes), and random ones with redirections and `cd` among them, from
-//! a fixed seed. Each shell runs them as the CLI does, through `eval`: once with its own defaults,
-//! and once with the options that a user's own set-up could bring and that change how a line is
-//! read. Left out are zsh's `extended_glob`, which the CLI turns off and which would make a pattern
-//! of `HEAD^`, and options that only make a line fail (`no_clobber`, `csh_junkie_quotes`).
+//! a fixed seed. Each shell runs them as the CLI does, through `eval` with nothing to read: once
+//! with its own defaults, and once with the options that a user's own set-up could bring and that
+//! change how a line is read. Left out are zsh's `extended_glob`, which the CLI turns off and which
+//! would make a pattern of `HEAD^`, and options that only make a line fail (`no_clobber`,
+//! `csh_junkie_quotes`).
 //!
 //! Nothing here can do harm. The environment holds a `PATH` that names an empty folder and nothing
-//! else, so no program can start. Every name a line can hold is made of `p`, `a`, digits and
-//! punctuation, and stands for a function that writes down its words and ends; the only builtin
-//! among them is `cd`. The lines run in folders made for them, and a line that would touch a file
-//! outside its own is not run.
+//! else, so no program can start by its name, and every name a line can hold is made of `p`, `a`,
+//! digits and punctuation, so none starts by its path either. A name stands for a function that
+//! writes down its words and ends; the only builtin among them is `cd`. The lines run in folders
+//! made for them, and a line that would touch a file outside its own is not run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -43,7 +44,7 @@ const RECORD: char = '\u{1e}';
 
 /// Runs the cases in the file `$1`, each a number, a folder or nothing, and a line. The functions
 /// write down the folder they run in and their words, and those whose name begins with an `a` end
-/// the other way than the rest. It is one function, so it is read before the options change.
+/// the other way than the rest. The loop is a function, so it is read before the options change.
 const RUN: &str = r#"
 E=$(printf '\036')
 record() { printf '%s\037' "$PWD" "$@" "$E" >&7; }
@@ -53,6 +54,7 @@ command_not_found_handler() { record "$@"; ends "$1"; }
 cat() { while IFS= read -r l; do printf '%s\n' "$l"; done; }
 run() {
   FLIP=$2
+  SHARED=$PWD
   HOME=/h
   if [ -n "$ZSH_VERSION" ]; then
     for option in $=3; do setopt "$option"; done
@@ -62,13 +64,16 @@ run() {
   while IFS= read -r -d "$E" id && IFS= read -r -d "$E" own && IFS= read -r -d "$E" line; do
     printf 'CASE\037%s\037\036\037' "$id" >&7
     if [ -n "$own" ]; then
-      ( HOME=$own/home; cd "$own" && eval "$line" </dev/null )
+      HOME=$own/home
+      cd "$own" && eval "$line"
+      cd "$SHARED"
+      HOME=/h
     else
-      eval "$line" </dev/null
+      eval "$line"
     fi
   done <&8
 }
-exec 7>&1 1>/dev/null 2>/dev/null 8<"$1"
+exec 7>&1 1>/dev/null 2>/dev/null 8<"$1" </dev/null
 run "$@"
 "#;
 
@@ -101,20 +106,20 @@ struct Shell {
 }
 
 impl Shell {
-    /// Whether a function can have that name there.
-    fn can_name(&self, name: &str) -> bool {
-        let plain = |c: char| c.is_ascii_alphanumeric() || "_.,:@%+-".contains(c);
+    /// Whether a command of that name is a function here. A path has one only with a `p` in it:
+    /// the rest (`..`, `/`, `~`) are folders, which a shell might move to (`autocd`).
+    fn has(&self, name: &str) -> bool {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "_.,:@%+-/".contains(c);
         let digits = name.chars().all(|c| c.is_ascii_digit());
-        name.chars().all(plain) && !name.is_empty() && name != "." && (self.zsh || !digits)
+        let path = name.contains('/') && !name.contains('p');
+        name.chars().all(plain) && name != "." && !path && (self.zsh || !digits)
     }
 
-    /// Whether it can say what it made of a command of that name: a function can have it, or the
-    /// shell asks a function about names it does not know, which bash does since version 4. A `.`
-    /// reads a file, so no line with one runs.
-    fn can_say(&self, name: &Word) -> bool {
+    /// Whether something writes down a command of that name: its function, or the one that the
+    /// shell asks about a name that is no path and that it does not know (bash does since 4).
+    fn writes_down(&self, name: &str) -> bool {
         let asks = self.zsh || !self.version.starts_with(['1', '2', '3']);
-        let path = name.home || name.text.contains('/');
-        path || self.can_name(&name.text) || asks && name.text != "."
+        self.has(name) || asks && !name.contains('/')
     }
 }
 
@@ -155,7 +160,7 @@ async fn output(program: &Path, args: &[&str], folder: &Path) -> String {
 }
 
 /// A folder of one test's own, emptied first.
-fn folder(test: &str) -> PathBuf {
+fn folder(test: impl AsRef<Path>) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shells").join(test);
     let _ignored = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -272,7 +277,7 @@ impl Case<'_> {
 
     /// What it does, by what `eileen_core::shell` says of it: the commands that run, and the files
     /// that are written.
-    fn expected(&self, flip: bool) -> (Ran, BTreeSet<PathBuf>) {
+    fn expected(&self, shell: &Shell, flip: bool) -> (Ran, BTreeSet<PathBuf>) {
         let (mut here, mut well) = (self.start.clone(), true);
         let (mut ran, mut written) = (Ran::new(), BTreeSet::new());
         let mut runs = true;
@@ -296,19 +301,19 @@ impl Case<'_> {
                     written.insert(self.path(&here, file));
                 }
             }
-            let name = &command.words[0];
-            if name.home || name.text.contains('/') {
-                // No such program: nothing is written down, and the command fails.
-                well = false;
-            } else if name.text == "cd" {
+            let name = self.word(&command.words[0]);
+            if name == "cd" {
                 let there = self.path(&here, &command.words[1]);
                 well = there.is_dir();
                 here = if well { there } else { here };
-            } else {
+            } else if shell.writes_down(&name) {
                 let words = command.words.iter().map(|word| self.word(word));
                 let record = [here.display().to_string()].into_iter().chain(words).collect();
                 ran.last_mut().unwrap().push(record);
-                well = name.text.starts_with('a') == flip;
+                well = name.starts_with('a') == flip;
+            } else {
+                // No such program.
+                well = false;
             }
         }
         (ran, written)
@@ -318,11 +323,12 @@ impl Case<'_> {
     /// files that were there. The commands of a pipeline run at the same time, so in any order.
     fn differs(
         &self,
+        shell: &Shell,
         flip: bool,
         records: Option<&Vec<Vec<String>>>,
         before: &BTreeSet<PathBuf>,
     ) -> Option<String> {
-        let (mut expected, written) = self.expected(flip);
+        let (mut expected, written) = self.expected(shell, flip);
         let mut left = records.into_iter().flatten().cloned();
         let mut ran: Ran =
             expected.iter().map(|pipeline| left.by_ref().take(pipeline.len()).collect()).collect();
@@ -361,9 +367,7 @@ fn cases<'a>(lines: &'a [(String, Line)], shell: &Shell, flip: bool, root: &Path
     let mut cases = Vec::new();
     for (number, (text, line)) in lines.iter().enumerate() {
         let any = |test: fn(&Command) -> bool| line.commands.iter().any(test);
-        if flip && !any(|command| matches!(command.joined, Joined::And | Joined::Or))
-            || !line.commands.iter().all(|command| shell.can_say(&command.words[0]))
-        {
+        if flip && !any(|command| matches!(command.joined, Joined::And | Joined::Or)) {
             continue;
         }
         let own = any(|command| {
@@ -372,7 +376,12 @@ fn cases<'a>(lines: &'a [(String, Line)], shell: &Shell, flip: bool, root: &Path
         let start = root.join(if own { format!("own/{number}") } else { "shared".to_owned() });
         let home = if own { start.join("home") } else { PathBuf::from("/h") };
         let case = Case { text, line, start, own, home };
-        if !own || case.prepare(&mut random) {
+        // A `.` reads a file.
+        let says = |command: &Command| {
+            let name = case.word(&command.words[0]);
+            name != "." && (shell.writes_down(&name) || name.contains('/'))
+        };
+        if line.commands.iter().all(says) && (!own || case.prepare(&mut random)) {
             cases.push(case);
         }
     }
@@ -387,11 +396,10 @@ async fn run(
     cases: &[Case<'_>],
     root: &Path,
 ) -> BTreeMap<usize, Vec<Vec<String>>> {
-    let commands = cases.iter().flat_map(|case| &case.line.commands);
-    let names: BTreeSet<_> = commands
-        .map(|command| command.words[0].text.as_str())
-        .filter(|name| shell.can_name(name) && *name != "cd")
-        .collect();
+    let names = cases
+        .iter()
+        .flat_map(|case| case.line.commands.iter().map(|command| case.word(&command.words[0])));
+    let names: BTreeSet<_> = names.filter(|name| shell.has(name) && name != "cd").collect();
     let functions = names
         .iter()
         .map(|name| format!("function {name} {{ record {name} \"$@\"; ends {name}; }}\n"));
@@ -422,15 +430,16 @@ async fn run(
     ran
 }
 
-/// Compares every shell of that name with what `eileen_core::shell` says; how many shells.
+/// Compares every shell of that name, with these options set, with what `eileen_core::shell` says;
+/// how many shells.
 async fn compare(name: &str, options: &str) -> usize {
-    let root = folder(name);
+    let root = folder(if options.is_empty() { name.to_owned() } else { format!("{name}-options") });
     let shells = shells(name, &root).await;
     let lines = lines();
     for (number, shell) in shells.iter().enumerate() {
         let (mut wrong, mut count) = (Vec::new(), 0);
-        for (options, flip) in [("", false), ("", true), (options, false), (options, true)] {
-            let root = root.join(format!("{number}-{}-{flip}", options.len()));
+        for flip in [false, true] {
+            let root = root.join(format!("{number}-{flip}"));
             fs::create_dir_all(root.join("shared")).unwrap();
             let cases = cases(&lines, shell, flip, &root);
             let own = |case: &Case<'_>| {
@@ -440,8 +449,7 @@ async fn compare(name: &str, options: &str) -> usize {
             let ran = run(shell, options, flip, &cases, &root).await;
             let differ = cases.iter().zip(&before).enumerate();
             wrong.extend(differ.filter_map(|(number, (case, before))| {
-                let how = case.differs(flip, ran.get(&number), before)?;
-                Some(format!("with {options:?}: {how}"))
+                case.differs(shell, flip, ran.get(&number), before)
             }));
             assert!(files_under(&root.join("shared")).is_empty(), "a file that no line names");
             count += cases.len();
@@ -449,7 +457,7 @@ async fn compare(name: &str, options: &str) -> usize {
         let shown = wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n");
         let about = format!("{} {}", shell.program.display(), shell.version);
         assert!(wrong.is_empty(), "{about}: {} of {count} differ:\n{shown}", wrong.len());
-        assert!(count > 10_000, "{about}: only {count} lines ran");
+        assert!(count > 5_000, "{about}: only {count} lines ran");
         println!("{about}: {count} lines");
     }
     shells.len()
@@ -457,14 +465,25 @@ async fn compare(name: &str, options: &str) -> usize {
 
 #[tokio::test]
 async fn bash_makes_of_a_line_what_eileen_reads_in_it() {
+    assert!(compare("bash", "").await > 0, "no bash in {PLACES:?}");
+}
+
+#[tokio::test]
+async fn bash_does_so_with_a_users_options_too() {
     assert!(compare("bash", BASH_OPTIONS).await > 0, "no bash in {PLACES:?}");
 }
 
-/// Not every Linux has a zsh; every Mac does.
+/// Every Mac has a zsh, not every Linux.
+const NEEDS_ZSH: bool = cfg!(target_os = "macos");
+
 #[tokio::test]
 async fn zsh_makes_of_a_line_what_eileen_reads_in_it() {
-    let shells = compare("zsh", ZSH_OPTIONS).await;
-    assert!(shells > 0 || cfg!(not(target_os = "macos")), "no zsh in {PLACES:?}");
+    assert!(compare("zsh", "").await > 0 || !NEEDS_ZSH, "no zsh in {PLACES:?}");
+}
+
+#[tokio::test]
+async fn zsh_does_so_with_a_users_options_too() {
+    assert!(compare("zsh", ZSH_OPTIONS).await > 0 || !NEEDS_ZSH, "no zsh in {PLACES:?}");
 }
 
 /// The words of a shell's own grammar, from the shell itself: each is unclear where a command
