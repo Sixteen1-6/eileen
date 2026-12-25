@@ -62,7 +62,7 @@ they reached and, for a failure, what it said and the commands that replay it, w
 failing input.
 
 On GitHub, every pull request that changes code builds all the targets before it can merge
-(`fuzz-build`). The `nightly` workflow fuzzes every target for 10 minutes each, and an issue tells
+(`fuzz-build`). The `nightly` workflow fuzzes every target for 20 minutes each, and an issue tells
 of what failed. The `long` workflow fuzzes the targets you name for as long as you say (Actions tab,
 "Run workflow"), and the `fuzz-10m` label on a pull request fuzzes the targets it touches for 10
 minutes each. The run's page shows the same report.

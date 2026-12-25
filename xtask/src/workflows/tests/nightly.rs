@@ -131,7 +131,7 @@ fn what_is_not_repeated_is_still_called_that() {
 #[test]
 fn seeds_and_fuzzing_run_as_long_as_the_plan_says() {
     for (name, minutes, more) in
-        [("simulator", 30, &[][..]), ("fuzz", 10, &["targets: every", "keep: true"])]
+        [("simulator", 30, &[][..]), ("fuzz", 20, &["targets: every", "keep: true"])]
     {
         let call = job(NIGHTLY, name);
         let (file, minutes) = (format!("{name}.yml"), format!("minutes: \"{minutes}\""));

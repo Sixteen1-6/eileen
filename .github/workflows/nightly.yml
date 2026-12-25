@@ -6,7 +6,8 @@
 #   now and then costs whichever pull request it hits an hour, so it is looked for here.
 # - `loom`: every order in which the audio ring's two threads can meet.
 # - `simulator` and `fuzz`: 30 minutes of random seeds for each simulator profile, on Linux and on
-#   Windows, and 10 minutes for each fuzz target, from what the nights before have found.
+#   Windows, and 20 minutes for each fuzz target, from what the nights before have found. That is
+#   more in a week than the hour more that the plan gives only the hot targets.
 # - `deny`: cargo-deny over every feature, which also finds what became known of the versions in
 #   use since they were taken.
 # - `report`: an issue for each of these that failed, with what its logs say, and one for what
@@ -144,7 +145,7 @@ jobs:
     uses: $/.github/workflows/fuzz.yml
     with:
       targets: every
-      minutes: "10"
+      minutes: "20"
       keep: true
 
   deny:

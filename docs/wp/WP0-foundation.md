@@ -415,6 +415,10 @@ the newest once in `plan`, so that all runners of a run start from the same, and
 `corpus`. If another run has kept one in the meantime, or somebody starts a night again, `corpus`
 takes nothing away, and the prune of the next night drops what is then too much.
 
+A night gives every target 20 minutes, where the plan has 10 and, once a week, an hour for the hot
+ones. Nights that go on from each other do as much as one long run, so this is more time than both
+for every target. It tells of a find the next morning, and nobody has to say which targets are hot.
+
 `cargo xtask fuzz --prune` is libFuzzer's merge (`xtask/src/fuzz/prune.rs`): from the smallest input
 to the largest, it keeps each one that reaches something new. libFuzzer leaves out an input that
 fails and still says the merge went well. While a parser is broken, that would lose what it fails
