@@ -17,8 +17,9 @@ use eileen_contracts::mesh::{AgentNews, name};
 use eileen_stdx::clock::ManualClock;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, advance, sleep, timeout};
 
+use self::leaving::go_on;
 use self::world::{
     Computer, Disk, HOME, Line, Wires, connected, copy, id, key, paired, parts, reached_at,
 };
@@ -94,6 +95,31 @@ async fn a_computer_that_joined_dials_its_home_and_takes_its_orders() {
     assert_eq!(list(&home, 3).await, Err(MeshError::NoMachine));
 
     // Each knows the other from now on.
+    for (computer, other) in [(&home, 2), (&node, 1)] {
+        assert_eq!(computer.disk.last().paired()[0].machine(), Some(&id(other)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_computers_that_meet_wait_for_no_disk() {
+    let wires = Wires::default();
+    let (home, node) = paired();
+    let (home, node) = (parts(home, &wires, 1), parts(node, &wires, 2));
+    let disks = [&home, &node].map(|(_, disk)| disk.takes_long());
+    let home = Computer::start(home, Some(wires.listen(HOME).1));
+    let node = Computer::start(node, None);
+    // The disks keep the time from passing by itself.
+    for _ in 0..10 {
+        advance(SECOND / 10).await;
+        go_on().await;
+    }
+    for computer in [&home, &node] {
+        assert!(matches!(computer.other(), Reach::Up { .. }), "{:?}", computer.other());
+    }
+    for disk in disks {
+        disk.wait();
+    }
+    settle().await;
     for (computer, other) in [(&home, 2), (&node, 1)] {
         assert_eq!(computer.disk.last().paired()[0].machine(), Some(&id(other)));
     }

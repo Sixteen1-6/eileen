@@ -60,7 +60,7 @@ use tokio::time::timeout;
 use self::pipe::Pipe;
 use self::signs::Signs;
 use crate::link::{
-    Event, Fingerprint, Fresh, HANDSHAKE_DEADLINE, Line, LinkError, MachineKeys, Offer,
+    Comparison, Event, Fingerprint, Fresh, HANDSHAKE_DEADLINE, Line, LinkError, MachineKeys, Offer,
     PairingCode, PublicKey, Purpose, SendError,
 };
 use crate::node::{About, AskError, Body, Heard, MAX_OPEN, Peer, Refusal, Talk, TalkError};
@@ -122,7 +122,7 @@ pub enum End {
     #[error("the other computer could not be reached")]
     Unreachable,
     /// It answered, then hung up before the link was up. It does not know this computer's key, or
-    /// the code did not match; it does not say which.
+    /// the code did not match, or was used up just then; it does not say which.
     #[error("the other computer did not accept this one")]
     TurnedAway,
     /// The link refused it.
@@ -193,7 +193,7 @@ pub async fn dial_pairing<S: AsyncRead + AsyncWrite>(
     let mut pipe = Pipe::new(stream);
     let (line, hello) = Line::dial_pairing(keys, code, expected, fresh, pipe.now());
     pipe.queue(&hello);
-    meet(pipe, line).await
+    meet(pipe, line, keys.public()).await
 }
 
 /// What a computer that connected wants.
@@ -201,7 +201,7 @@ pub async fn dial_pairing<S: AsyncRead + AsyncWrite>(
 pub enum Accepted<S> {
     /// A paired computer, linked and greeted.
     Linked(Box<Conn<S>>),
-    /// A computer that holds the code. Show its fingerprint.
+    /// A computer that holds the code. Show [`Meeting::comparison`].
     Meeting(Box<Meeting<S>>),
 }
 
@@ -241,7 +241,7 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
         let conn = up(pipe, line).await?.greet(roster, about).await?;
         return Ok(Accepted::Linked(Box::new(conn)));
     };
-    let mut meeting = meet(pipe, line).await?;
+    let mut meeting = meet(pipe, line, roster.keys().public()).await?;
     // Before the other end hears that the code was right.
     if !offer.claim() {
         return Err(End::NoOffer);
@@ -303,13 +303,15 @@ impl<S: AsyncRead + AsyncWrite> Proved<S> {
 async fn meet<S: AsyncRead + AsyncWrite>(
     mut pipe: Pipe<S>,
     mut line: Line,
+    own: PublicKey,
 ) -> Result<Meeting<S>, End> {
     let mut events = VecDeque::new();
     loop {
         pipe.first(&mut line, &mut events).await?;
         match events.pop_front() {
             Some(Event::Found { machine, expected }) => {
-                return Ok(Meeting { pipe, line, events, machine, expected });
+                let comparison = Comparison::of(own, machine);
+                return Ok(Meeting { pipe, line, events, machine, comparison, expected });
             }
             Some(_) => return Err(LinkError::Protocol("an event before the code matched").into()),
             None => {}
@@ -324,11 +326,20 @@ pub struct Meeting<S> {
     line: Line,
     events: VecDeque<Event>,
     machine: PublicKey,
+    comparison: Comparison,
     expected: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite> Meeting<S> {
-    /// The other computer's key. Show its fingerprint; pin nothing yet.
+    /// What to show this computer's person. The other computer shows the same, unless somebody sits
+    /// between the two.
+    #[must_use]
+    pub const fn comparison(&self) -> Comparison {
+        self.comparison
+    }
+
+    /// The other computer's key. Pin nothing yet. Its fingerprint is not what to show: somebody
+    /// between the two has the same one shown on both.
     #[must_use]
     pub const fn machine(&self) -> PublicKey {
         self.machine
@@ -372,7 +383,10 @@ impl<S: AsyncRead + AsyncWrite> Meeting<S> {
         self.events.extend(event);
         loop {
             match self.events.pop_front() {
-                Some(Event::Paired(key)) => return Ok(Agreed { pipe: self.pipe, key }),
+                Some(Event::Paired(key)) => {
+                    let since = self.pipe.now();
+                    return Ok(Agreed { pipe: self.pipe, key, since });
+                }
                 Some(event) => return Err(parted(&event)),
                 None => self.pipe.step(&mut self.line, None, &mut self.events).await?,
             }
@@ -404,22 +418,39 @@ fn parted(event: &Event) -> End {
 /// it any more.
 ///
 /// If the connection breaks at this very moment, one of the two can still end up paired alone. No
-/// exchange of messages rules that out. After a cut it is the one whose person said yes last, whose
-/// yes may not have arrived. After a silence it is the other one, whose goodbye may not have. The
-/// two cannot talk then, and pairing again puts it right.
+/// exchange of messages rules that out.
+///
+/// - Mostly it is the one whose person said yes first. It heard the last yes and hung up, and the
+///   other one did not learn that in time.
+/// - It is the one whose person said yes last if the first hung up without pairing: because it gave
+///   up while that yes was on its way, or because nothing came after that yes, not even a goodbye.
+///
+/// Two that were not paired before cannot talk then. Two that were, and wanted to change their
+/// roles, each count the other as their home, or each as the one that takes their orders, and
+/// neither can give the other any. Pairing again puts either right.
 #[derive(Debug)]
 #[must_use]
 pub struct Agreed<S> {
     pipe: Pipe<S>,
     key: PublicKey,
+    /// When both had said yes, by the clock of the pipe.
+    since: Duration,
 }
 
 impl<S: AsyncRead + AsyncWrite> Agreed<S> {
     /// The key to pin, once the other computer has hung up, as it does when it has heard the last
-    /// yes. [`End::Silent`] if it does not in time: most likely it has not heard it.
+    /// yes. [`End::Silent`] if it does not in time, and [`End::Cut`] if the connection broke
+    /// instead: it may not have heard it.
     pub async fn key(mut self) -> Result<PublicKey, End> {
         let left = timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await;
-        left.map(|()| self.key).map_err(|_| End::Silent)
+        // The timer stands still while this computer sleeps. By then the other one may have given
+        // up, and it hangs up in the same way.
+        let took = self.pipe.now().saturating_sub(self.since);
+        match left {
+            Ok(Ok(())) if took <= HANDSHAKE_DEADLINE => Ok(self.key),
+            Ok(Err(_)) => Err(End::Cut),
+            Ok(Ok(())) | Err(_) => Err(End::Silent),
+        }
     }
 }
 
@@ -644,7 +675,8 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// limit, and drop the connection afterwards.
     pub async fn leave(&mut self) {
         self.line.close(self.pipe.out());
-        self.pipe.leave().await;
+        // Whatever becomes of it, this end is done.
+        drop(self.pipe.leave().await);
     }
 
     /// [`Conn::leave`], for at most [`CLOSE_DEADLINE`].

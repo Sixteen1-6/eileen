@@ -8,7 +8,7 @@ use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentNews, AgentState, name};
 use eileen_rt::task::spawn;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, advance, sleep, timeout};
 
 use super::world::{self, Computer, HOME, Line, Wires, connected, copy, id, key, paired, parts};
 use super::{SECOND, list, told};
@@ -179,7 +179,7 @@ async fn whoever_waits_for_a_computer_that_is_forgotten_hears_so_at_once() {
 }
 
 /// Lets every task go on, while a disk that takes long keeps the time from passing.
-async fn go_on() {
+pub(super) async fn go_on() {
     for _ in 0..1000 {
         yield_now().await;
     }
@@ -318,6 +318,57 @@ async fn what_cannot_be_stored_counts_until_eileen_ends() {
     assert_eq!(home.disk.stored.lock().unwrap().len(), 0);
     settle().await;
     assert_eq!(node.other(), away(End::Closed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_has_ended_has_stored_what_was_forgotten() {
+    let home = of_three();
+    let (disk, written) = (home.disk.clone(), home.disk.takes_long());
+    let forgets = timeout(Duration::ZERO, home.node.forget(key(2))).await;
+    assert!(forgets.is_err(), "nobody waits for it any more");
+    let closes = async {
+        home.close().await;
+        disk.stored.lock().unwrap().len()
+    };
+    let opens = async {
+        go_on().await;
+        written.wait();
+    };
+    let (stored, ()) = tokio::join!(closes, opens);
+    assert_eq!(stored, 1, "it is stored, and only once");
+    assert_eq!(disk.last().paired().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disk_that_does_not_answer_holds_up_the_end_of_a_node_for_a_second() {
+    let home = of_three();
+    let written = home.disk.takes_long();
+    let forgets = timeout(Duration::ZERO, home.node.forget(key(2))).await;
+    assert!(forgets.is_err(), "nobody waits for it any more");
+    let closes = spawn("test.closes", home.close());
+    go_on().await;
+    for (millis, over) in [(999, false), (1, true)] {
+        advance(Duration::from_millis(millis)).await;
+        go_on().await;
+        assert_eq!(closes.is_finished(), over);
+    }
+    written.wait();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_ends_stores_only_what_is_not_stored_yet() {
+    for full in [true, false] {
+        let home = of_three();
+        let disk = home.disk.clone();
+        if full {
+            disk.full.store(true, Ordering::Relaxed);
+            let forgot = home.node.forget(key(2)).await;
+            assert!(matches!(forgot, Err(NodeError::NotKept(_))), "{forgot:?}");
+            disk.full.store(false, Ordering::Relaxed);
+        }
+        home.close().await;
+        assert_eq!(disk.stored.lock().unwrap().len(), usize::from(full));
+    }
 }
 
 #[tokio::test(start_paused = true)]

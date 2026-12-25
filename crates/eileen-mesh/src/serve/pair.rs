@@ -2,17 +2,22 @@
 //! yes to the computer at the other end (decision D96). [`crate::link`] does the proving.
 //!
 //! - **Both people are asked**, since the code tells neither of them who came with it. Somebody who
-//!   saw it could join in the other computer's place, or answer in the home's. So each computer
-//!   shows the fingerprint of the one it met, for its person to compare with what that one shows.
+//!   saw it could join in the other computer's place, answer in the home's, or sit between the two
+//!   and do both. So both computers show one value of both keys ([`Candidate::comparison`]). It is
+//!   the same on both only if they met each other, and a person says yes only if it is.
 //! - **A code is good for one computer and one minute**, and only until a newer one is shown or its
 //!   [`Invite`] is dropped. It is taken back also from the connections that try it at that moment.
 //! - **All addresses of the home are tried side by side**, so that somebody who takes connections
 //!   at one of them and says nothing holds up nobody. The home answers the right code on only one
 //!   of them ([`crate::link::Line::accept_pairing`]).
 //! - **The last yes cannot be taken back.** From then on the other computer may count this one as
-//!   paired. So the rest is done also when nobody waits for it any more, and what it needs here is
-//!   made sure of before: a computer that cannot be paired is told no. One of the two can still end
-//!   up paired alone ([`crate::conn::Agreed`] says when), and pairing again puts it right.
+//!   paired. So the rest is done also when nobody waits for it any more, for as long as this
+//!   program runs ([`Node::settled`]). What it needs here is made sure of before: a computer that
+//!   cannot be paired is told no.
+//! - **One of the two can still end up paired alone**, if the connection breaks at that moment
+//!   ([`crate::conn::Agreed`] says which). If they were not paired before, they cannot talk then.
+//!   If they were, and wanted to change their roles, neither can give the other orders any more.
+//!   Pairing again puts either right.
 //!
 //! # Prior art
 //!
@@ -21,12 +26,13 @@
 //! and Matter `src/app/server/CommissioningWindowManager.cpp` (5a205d1).
 //!
 //! - Taken: an invitation is good for one computer and can be taken back (Paseo); both people
-//!   compare (KDE Connect); one end picks the connection, and the other learns which one it is by
-//!   what is sent on it (magic-wormhole).
-//! - Better here: whoever has the code still needs a person's yes, where Paseo lets them in. The
-//!   end that says yes last waits to hear that it arrived, where KDE Connect counts itself as
-//!   paired once it is sent. A wrong code costs nothing, where Matter closes the window after 20,
-//!   and so any stranger can close it.
+//!   compare one value of both keys (KDE Connect); one end picks the connection, and the other
+//!   learns which one it is by what is sent on it (magic-wormhole).
+//! - Better here: whoever has the code still needs a person's yes, where Paseo lets them in. That
+//!   value has 125 bits ([`Comparison`]), where KDE Connect's has 32. The end that says yes last
+//!   waits to hear that it arrived, where KDE Connect counts itself as paired once it is sent. A
+//!   wrong code costs nothing, where Matter closes the window after 20, and so any stranger can
+//!   close it.
 
 use std::fmt;
 use std::future::Future;
@@ -36,6 +42,7 @@ use std::time::Duration;
 
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_rt::task::spawn;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::dial::{first_of, ways};
@@ -45,7 +52,7 @@ use super::several::Several;
 use crate::conn::{End, Meeting, dial_pairing};
 use crate::elapsed::Elapsed;
 use crate::link::{
-    CODE_LIFETIME, Desk, Fingerprint, HANDSHAKE_DEADLINE, Offer, PairingCode, PublicKey,
+    CODE_LIFETIME, Comparison, Desk, Fingerprint, HANDSHAKE_DEADLINE, Offer, PairingCode, PublicKey,
 };
 use crate::roster::{Paired, RosterError, is_place};
 
@@ -61,6 +68,8 @@ pub(super) struct Front {
     show: Mutex<Show>,
     /// The computers that are being paired now, each of which has a place kept in the roster.
     seats: Mutex<Vec<PublicKey>>,
+    /// Told whenever one of them is done.
+    done: Notify,
 }
 
 /// The code on show, if there is one.
@@ -74,7 +83,7 @@ struct Show {
 impl Default for Front {
     fn default() -> Self {
         let show = Show { desk: Desk::default(), clock: Elapsed::start(), guests: None };
-        Self { show: Mutex::new(show), seats: Mutex::default() }
+        Self { show: Mutex::new(show), seats: Mutex::default(), done: Notify::new() }
     }
 }
 
@@ -145,6 +154,34 @@ impl Invite {
     }
 }
 
+/// The computer at the other end, which has the same code. This one's person has not said yes to
+/// it yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Candidate {
+    key: PublicKey,
+    comparison: Comparison,
+}
+
+impl Candidate {
+    const fn by(meeting: &Meeting<Wire>) -> Self {
+        Self { key: meeting.machine(), comparison: meeting.comparison() }
+    }
+
+    /// What to show this computer's person, who says yes only if the other computer shows the same
+    /// at that moment. That one shows another value, or none, if this one met somebody else.
+    #[must_use]
+    pub const fn comparison(&self) -> Comparison {
+        self.comparison
+    }
+
+    /// Its key, to see whether it is paired already. Its fingerprint is not what to show: somebody
+    /// between the two computers has the same one shown on both.
+    #[must_use]
+    pub const fn key(&self) -> PublicKey {
+        self.key
+    }
+}
+
 /// A computer that has the code, and waits for this one's person. Dropping it turns it away.
 pub struct Guest {
     node: Node,
@@ -153,16 +190,15 @@ pub struct Guest {
 
 impl fmt::Debug for Guest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Guest").field("key", &self.key()).finish_non_exhaustive()
+        f.debug_struct("Guest").field("candidate", &self.candidate()).finish_non_exhaustive()
     }
 }
 
 impl Guest {
-    /// Its key. Show the fingerprint, for the person to compare with what that computer shows as
-    /// its own ([`Node::fingerprint`]).
+    /// Who came, and what to show this computer's person.
     #[must_use]
-    pub const fn key(&self) -> PublicKey {
-        self.meeting.machine()
+    pub const fn candidate(&self) -> Candidate {
+        Candidate::by(&self.meeting)
     }
 
     /// Pairs with it once both people have said yes, and from then on gives it orders. `answer` is
@@ -170,7 +206,11 @@ impl Guest {
     ///
     /// It ends early if that computer leaves, or its person says no. A yes that comes later than
     /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE), as after a sleep, does not count.
-    /// Dropping this turns the other computer away, but only until both have said yes.
+    /// Dropping this turns the other computer away, but only until both have said yes. From then on
+    /// it is finished without this ([`Node::settled`]).
+    ///
+    /// [`End::Silent`], and [`End::Cut`] after this person's yes, do not say what became of it at
+    /// the other computer. It may count this one as paired ([`crate::conn::Agreed`]).
     pub async fn settle(
         self,
         answer: impl Future<Output = Option<String>> + Send,
@@ -223,10 +263,13 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let mut seats = self.node.front().seats();
+        let front = self.node.front();
+        let mut seats = front.seats();
         if let Some(at) = seats.iter().position(|key| *key == self.key) {
             seats.swap_remove(at);
         }
+        drop(seats);
+        front.done.notify_waiters();
     }
 }
 
@@ -250,19 +293,20 @@ impl Node {
     /// Joins the computer at `place` (`host:port`) that shows `code`, and takes its orders from
     /// then on. `expected` is its fingerprint, if it is known.
     ///
-    /// `ask` is called with the key of the computer that has the code there. Show its fingerprint,
-    /// for this computer's person to compare with what that one shows as its own
-    /// ([`Node::fingerprint`]). The answer is what to call it, or `None` to refuse it. It is asked
-    /// within half a minute, or not at all. What [`Guest::settle`] says of the rest holds here too.
+    /// `ask` is called with the computer that has the code there, and shows this one's person its
+    /// [`Candidate::comparison`]. The answer is what to call it, or `None` to refuse it. The person
+    /// is asked within half a minute, or not at all. What [`Guest::settle`] says of the rest holds
+    /// here too.
     ///
-    /// Mostly the code is wrong if this ends with [`End::TurnedAway`], and no longer shown there
-    /// if it ends with [`End::Cut`].
+    /// If this ends with [`End::TurnedAway`], the code is wrong, or another computer has just used
+    /// it, or it was taken back just now. [`End::Cut`] before `ask` is called mostly means that no
+    /// code is shown there any more.
     pub async fn join<A>(
         &self,
         place: &str,
         code: &PairingCode,
         expected: Option<Fingerprint>,
-        ask: impl FnOnce(PublicKey) -> A + Send,
+        ask: impl FnOnce(Candidate) -> A + Send,
     ) -> Result<Paired, NodeError>
     where
         A: Future<Output = Option<String>> + Send,
@@ -279,8 +323,23 @@ impl Node {
             });
         }
         let meeting = first_of(tries).await?;
-        let answer = ask(meeting.machine());
+        let answer = ask(Candidate::by(&meeting));
         self.settle(meeting, Some(place), answer).await
+    }
+
+    /// Waits until no pairing goes on to which this computer's person said yes. After the last yes
+    /// one is finished also if its question is dropped, within [`HANDSHAKE_DEADLINE`] and the time
+    /// that storing it takes, but not if the program ends first. So a program that is told to stop
+    /// drops its question and waits for this. What was stored then says what became of it:
+    /// [`Node::paired`] also has a pairing that could not be stored, and is lost with the program.
+    pub async fn settled(&self) {
+        loop {
+            let done = self.front().done.notified();
+            if self.front().seats().is_empty() {
+                return;
+            }
+            done.await;
+        }
     }
 
     /// Pairs with the computer that was met once both people said yes. `home` is where it is
